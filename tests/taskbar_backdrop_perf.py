@@ -225,11 +225,14 @@ def run_session(args, binary, mode, kernel, destination, client, traced, timer_e
         left, right = output['x'] + width // 16, output['x'] + width // 2
         window_width, window_height = width * 7 // 16, height // 3
         y = bar['y'] - window_height // 3
+        window_boxes = []
         for name, gray, x, top in (('back', 0xd8, left + width // 8, y - 64),
                                     ('middle', 0x78, left + width // 4, y - 32),
                                     ('front', 0x28, left, y)):
             window = session.window(name, gray, decoration='server')
             session.place(window, x, top, window_width, window_height)
+            if getattr(args, 'renderer_screen', False):
+                window_boxes.append(ipc.get_window_debug(window)['client_box'])
         ipc.focus_window(window)
         session.cursor_to_top(output)
         time.sleep(0.5)
@@ -265,6 +268,8 @@ def run_session(args, binary, mode, kernel, destination, client, traced, timer_e
         if not args.timer_audit:
             record_popup(args, ipc, session, move, record, warmup_rate, refresh_hz)
         result = dict(mode=mode, kernel=kernel, traced=traced, output=output, runtime=runtime, measurements=measures)
+        if window_boxes:
+            result['scene_geometry'] = dict(taskbar=bar, windows=window_boxes, motion=[left, right, y])
         if args.timer_audit:
             result['timer_enabled'] = timer_enabled
         write_json(destination / 'results.json', result)
@@ -290,7 +295,12 @@ def record_popup(args, ipc, session, move, record, warmup_rate, refresh_hz):
         check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during refresh-paced measurement')
         ipc.close_panel('start_menu')
         time.sleep(1)
-        if not (args.quick and args.renderer == 'vulkan'):
+        renderer_screen = getattr(args, 'renderer_screen', False)
+        if renderer_screen and args.warmup:
+            animate_menu(ipc, args.warmup)
+            ipc.close_panel('start_menu')
+            session.settle()
+        if renderer_screen or not (args.quick and args.renderer == 'vulkan'):
             record('menu_animation', lambda: animate_menu(ipc, args.seconds))
 
 

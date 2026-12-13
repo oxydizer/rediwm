@@ -151,7 +151,9 @@ The original limits remain two RGBA8 codes and 0.003 in linear FP16. The observe
 
 At full resolution, both kernels passed all four taskbar reconstruction cases per renderer, including server-framed overlap at scales 1 and 1.5. The paired kernel passed all 25 taskbar contrast cases on each backend. The paired Panorama runs passed the wallpaper, transition, picking and drag cases and all four desktop modes on each backend. The linear-light contrast fixture passed on both renderers.
 
-### BC5.4 native Vulkan screening
+### BC5.4 historical Vulkan Gaussian screening
+
+This profile remains available to reproduce the earlier kernel screen. Use the [native renderer comparison](#native-gles2-and-vulkan-comparison) for the current BC5 checkpoint.
 
 Use an active text VT with one fixed-refresh, tear-free SDR output at scale 1. Set `WLR_RENDER_DRM_DEVICE` if the Vulkan display GPU uses another render node. The runner validates that the selected backend and output match throughout the run.
 
@@ -289,21 +291,15 @@ Each profile held one graphics submission with two command buffers. The acquire 
 
 #### Native GLES2 and Vulkan comparison
 
-Use one enabled fixed-refresh SDR output at scale 1 and an active text VT. Build both Debug variants from the same revision against the same private wlroots library. Set the render node for the GPU under test.
+Use one enabled fixed-refresh SDR output at scale 1 and an active text VT. The launcher builds both Debug variants against the same private wlroots library, runs the comparison, and writes one `bc5-native-renderers-*.tar.gz` archive in your home directory. It defaults to `/dev/dri/renderD128`. Set `WLR_RENDER_DRM_DEVICE` if the display GPU uses another render node, or `REDIWM_WLROOTS_PREFIX` to reuse a cached private wlroots build.
 
 ```sh
-prefix="$PWD/zig-out/bc5-native-wlroots"
-export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
-scripts/build-wlroots.sh "$prefix"
-scripts/with-wlroots.sh "$prefix" zig build -Dwlroots-prefix="$prefix" -p zig-out/bc5-native-debug
-scripts/with-wlroots.sh "$prefix" zig build -Dwlroots-prefix="$prefix" -Dframe-trace=true -p zig-out/bc5-native-trace
-scripts/with-wlroots.sh "$prefix" python3 tests/taskbar_renderer_perf.py \
-    --binary zig-out/bc5-native-debug/bin/rediwm \
-    --trace-binary zig-out/bc5-native-trace/bin/rediwm \
-    --out "zig-out/test-artifacts/bc5-native-renderers-$(date +%Y%m%d-%H%M%S)"
+scripts/taskbar-backdrop-renderers.sh
 ```
 
-Each build runs GLES2 then Vulkan, followed by Vulkan then GLES2, with full capture and the paired Gaussian in every session. The runner records idle, overlap and popup motion at 60 Hz and at the output refresh rate, and autonomous menu animation. `summary.csv` holds the raw workload summaries. `paired.csv` keeps each Vulkan-minus-GLES2 observation by trial direction. Read CPU/GPU percentiles from regular rows and hardware cadence, missed refreshes and storage from traced rows. GPU elapsed uses backend-specific timestamp boundaries, as described above. Check input delivery and commit counts before interpreting cadence. Compare appearance on the same output during overlap movement and with a popup open, including output edges, text polarity and incremental damage.
+Each build runs GLES2 then Vulkan, followed by Vulkan then GLES2, with full capture and the paired 25-lookup Gaussian in every session. The screen measures refresh-paced overlap motion, refresh-paced popup motion, and autonomous menu animation. Each workload measures 26 seconds after a two-second warm-up. The eight sessions provide 10 minutes 24 seconds of measurement. Allow approximately 10–15 minutes with cached builds, including session setup and warm-up.
+
+The archive includes `metadata.json`, `summary.csv`, `paired.csv`, and raw per-session logs and counters. `paired.csv` reports Vulkan minus GLES2 in the original units and as a percentage of the GLES2 measurement, with a blank percentage when the reference is zero. Read CPU and GPU p50/p95/p99 from the regular build and physical cadence, missed refreshes, and tracked storage from the tracing build. For autonomous menu animation, cadence and missed refreshes use the intervals within animation bursts. Both builds record dropped GPU queries and late inputs. GPU elapsed uses backend-specific timestamp boundaries, as described above. Compare appearance on the same output during overlap movement and with a popup open, including output edges, text polarity and incremental damage. The direct Python runner without `--screen` retains the earlier six-workload profile.
 
 ## BC6 — Paired Gaussian sampling
 

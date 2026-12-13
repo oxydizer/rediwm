@@ -30,10 +30,14 @@ def main():
     parser.add_argument('--binary', type=Path, required=True, help='regular Debug compositor')
     parser.add_argument('--trace-binary', type=Path, required=True, help='Debug compositor built with -Dframe-trace=true')
     parser.add_argument('--backend', choices=('drm', 'headless'), default='drm', help='use headless for a runner smoke test')
-    parser.add_argument('--seconds', type=float, default=12)
+    parser.add_argument('--screen', dest='renderer_screen', action='store_true',
+                        help='run refresh-paced overlap, popup and autonomous menu animation')
+    parser.add_argument('--seconds', type=float, help='seconds per workload (screen: 26; full profile: 12)')
     parser.add_argument('--warmup', type=float, default=2)
     parser.add_argument('--repeats', type=int, default=1, help='forward/reverse pairs per build')
     args = parser.parse_args()
+    if args.seconds is None:
+        args.seconds = 26 if args.renderer_screen else 12
     if args.backend == 'drm' and os.environ.get('XDG_SESSION_TYPE') != 'tty':
         parser.error('DRM takes the display. Run from an active text VT (XDG_SESSION_TYPE=tty).')
     if (not math.isfinite(args.seconds) or args.seconds <= 0 or
@@ -46,20 +50,29 @@ def main():
     if args.out.exists():
         parser.error(f'choose a new results directory: {args.out}')
 
-    args.bc4 = args.quick = args.timer_audit = False
+    args.bc4 = args.timer_audit = False
+    args.quick = args.renderer_screen
     args.out.mkdir(parents=True)
-    write_json(args.out / 'metadata.json', dict(backend=args.backend, seconds=args.seconds, warmup=args.warmup,
+    metadata = dict(backend=args.backend, seconds=args.seconds, warmup=args.warmup,
         repeats=args.repeats, renderers=RENDERERS, mode='full', kernel='paired',
-        render_node=os.environ.get('WLR_RENDER_DRM_DEVICE'), builds=[binary_info(*build) for build in binaries]))
+        render_node=os.environ.get('WLR_RENDER_DRM_DEVICE'), builds=[binary_info(*build) for build in binaries])
+    fields = ('traced', 'repeat', 'order', 'workload', 'metric', 'gles2', 'vulkan', 'vulkan_minus_gles2')
+    metrics = METRICS
+    if args.renderer_screen:
+        metadata.update(profile='screen', reference_renderer='gles2')
+        fields += ('vulkan_pct_change_vs_gles2',)
+        metrics += ('presentation_hardware_vsync', 'presentation_missed_refreshes_in_bursts')
+    write_json(args.out / 'metadata.json', metadata)
 
     expected_output = None
+    expected_geometry = None
     with TemporaryDirectory(prefix='rediwm-renderer-perf-') as tmp, \
             (args.out / 'summary.csv').open('w') as summary, (args.out / 'paired.csv').open('w') as paired:
         fixture = Path(tmp)
         build_client(fixture)
         summary_writer = None
         pair_writer = csv.writer(paired)
-        pair_writer.writerow(('traced', 'repeat', 'order', 'workload', 'metric', 'gles2', 'vulkan', 'vulkan_minus_gles2'))
+        pair_writer.writerow(fields)
         for binary, traced in binaries:
             series = 'trace' if traced else 'timing'
             for repeat in range(1, args.repeats + 1):
@@ -74,6 +87,11 @@ def main():
                         if expected_output is None:
                             expected_output = output
                         check(output == expected_output, f'output changed across trials: {output} vs {expected_output}')
+                        if args.renderer_screen:
+                            geometry = run['scene_geometry']
+                            if expected_geometry is None:
+                                expected_geometry = geometry
+                            check(geometry == expected_geometry, f'scene geometry changed in {label}')
                         rows[renderer] = {}
                         for measurement in run['measurements']:
                             row = summary_row(run, measurement, repeat, order)
@@ -86,10 +104,14 @@ def main():
                     check(rows['gles2'].keys() == rows['vulkan'].keys(), 'renderer workloads differ')
                     for workload, base in rows['gles2'].items():
                         candidate = rows['vulkan'][workload]
-                        for metric in METRICS:
+                        for metric in metrics:
                             before, after = base[metric], candidate[metric]
                             if before is not None and after is not None:
-                                pair_writer.writerow((traced, repeat, order, workload, metric, before, after, after - before))
+                                delta = after - before
+                                values = (traced, repeat, order, workload, metric, before, after, delta)
+                                if args.renderer_screen:
+                                    values += (100 * delta / before if before else None,)
+                                pair_writer.writerow(values)
                     paired.flush()
     print(f'Results: {args.out / "summary.csv"}')
 
