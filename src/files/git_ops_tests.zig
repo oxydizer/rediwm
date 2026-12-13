@@ -299,6 +299,19 @@ test "invalid Git ancestor markers do not capture a folder" {
     }
 }
 
+test "invalid nested marker falls back to the real ancestor repository" {
+    var repo = try Repo.init();
+    defer repo.deinit();
+
+    try repo.tmp.dir.createDirPath(io, "nested/.git");
+    try repo.tmp.dir.createDirPath(io, "nested/child");
+    const child = try std.fmt.allocPrint(mem, "{s}/nested/child", .{repo.root});
+    defer mem.free(child);
+
+    try std.testing.expectEqualStrings(repo.root, (try git_discovery.markerRoot(mem, child)).?);
+    try std.testing.expect(!git_ops.init(mem, io, std.testing.environ, child).ok);
+}
+
 test "linked worktree gitfile points to valid Git metadata" {
     var repo = try Repo.init();
     defer repo.deinit();
