@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const git_ops = @import("git_ops.zig");
-const git = @import("git.zig");
+const git_discovery = @import("git.zig");
 const c = @import("c_gfx");
 
 const mem = std.testing.allocator;
@@ -287,29 +287,29 @@ test "invalid Git ancestor markers do not capture a folder" {
     try dir.createDirPath(io, "empty/.git");
     try dir.createDirPath(io, "empty/child");
     try dir.createDirPath(io, "malformed/child");
-    try dir.writeFile(io, .{ .sub_path = "malformed/.git", .data = "not a gitdir\\n" });
+    try dir.writeFile(io, .{ .sub_path = "malformed/.git", .data = "not a gitdir\n" });
 
     const env = std.testing.environ;
     for ([_][]const u8{ "empty/child", "malformed/child" }) |relative| {
         const child = try std.fmt.allocPrint(mem, "{s}/{s}", .{ root, relative });
         defer mem.free(child);
-        try std.testing.expect((try git.markerRoot(mem, child)) == null);
+        try std.testing.expect((try git_discovery.markerRoot(mem, child)) == null);
         try std.testing.expect(git_ops.init(mem, io, env, child).ok);
-        try std.testing.expectEqualStrings(child, (try git.markerRoot(mem, child)).?);
+        try std.testing.expectEqualStrings(child, (try git_discovery.markerRoot(mem, child)).?);
     }
 }
 
 test "linked worktree gitfile points to valid Git metadata" {
     var repo = try Repo.init();
     defer repo.deinit();
-    try repo.write("tracked.txt", "example\\n");
+    try repo.write("tracked.txt", "example\n");
     try repo.git(&.{ "add", "tracked.txt" });
     try repo.git(&.{ "commit", "--quiet", "-m", "base" });
 
     const linked = try std.fmt.allocPrint(mem, "{s}/linked", .{repo.root});
     defer mem.free(linked);
     try repo.git(&.{ "worktree", "add", "--quiet", "--detach", linked });
-    try std.testing.expectEqualStrings(linked, (try git.markerRoot(mem, linked)).?);
+    try std.testing.expectEqualStrings(linked, (try git_discovery.markerRoot(mem, linked)).?);
 }
 
 test "initialize: a plain folder, never inside a repository" {
