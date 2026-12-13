@@ -255,6 +255,12 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         const bounds = self.iconRect(drag_index.?);
         if (damage.intersects(bounds)) drawStack(self, cr, bounds, context, stack[0..stack_len], drag_count);
     }
+    if (self.dragging and self.ctrl) {
+        if (drag_index) |index| {
+            const bounds = self.iconRect(index);
+            if (damage.intersects(bounds)) drawCopyBadge(cr, bounds, self.drag_hand);
+        }
+    }
     if (self.rubber) {
         if (self.band) |band| {
             c.cairo_set_source(cr, band);
@@ -533,4 +539,24 @@ test "desktop drag badge chooses the higher contrast foreground" {
     try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0.5, 1 }));
     try std.testing.expectEqual([4]f32{ 0, 0, 0, 1 }, badgeForeground(.{ 1, 1, 1, 1 }));
     try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0, 1 }));
+}
+
+/// Copy feedback occupies a separate corner from the stack count.
+pub fn drawCopyBadge(cr: *c.cairo_t, rect: grid.Rect, hand: @import("../ui/drag_preview.zig").Hand) void {
+    const x: f64 = @floatFromInt(rect.x + @import("../ui/drag_preview.zig").localX(hand, @divTrunc(rect.w - grid.width, 2) + 68, 16, rect.w) + 8);
+    const y: f64 = @floatFromInt(rect.y + 20);
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_arc(cr, x, y, 8, 0, 2 * std.math.pi);
+    c.cairo_set_source_rgba(cr, 0.08, 0.48, 0.24, 1);
+    c.cairo_fill_preserve(cr);
+    c.cairo_set_source_rgba(cr, 1, 1, 1, 1);
+    c.cairo_set_line_width(cr, 1.5);
+    c.cairo_stroke(cr);
+    c.cairo_move_to(cr, x - 3.5, y);
+    c.cairo_line_to(cr, x + 3.5, y);
+    c.cairo_move_to(cr, x, y - 3.5);
+    c.cairo_line_to(cr, x, y + 3.5);
+    c.cairo_set_line_width(cr, 2);
+    c.cairo_stroke(cr);
 }
