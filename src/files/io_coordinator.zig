@@ -60,19 +60,6 @@ pub const Published = struct {
     terminal_decided: bool = false,
     terminal_finished_at_ms: i64 = 0,
 
-    /// Claim terminal side effects independently of record publication.
-    fn claimTerminal(self: *Published, next: *io_service.JobRecord, now: i64) bool {
-        if (!next.state.isTerminal()) return false;
-        if (self.terminal_decided) {
-            next.finished_at_ms = self.terminal_finished_at_ms;
-            return false;
-        }
-        self.terminal_decided = true;
-        self.terminal_finished_at_ms = if (next.finished_at_ms != 0) next.finished_at_ms else now;
-        const first = next.finished_at_ms == 0;
-        next.finished_at_ms = self.terminal_finished_at_ms;
-        return first;
-    }
     /// The job's first source and its destination, owned: where a stuck
     /// task may be waiting (`io_coordinator_stalls.zig`). Null when unknown.
     source_path: ?[]u8 = null,
@@ -86,6 +73,20 @@ pub const Published = struct {
     /// Submitted by an endpoint client: its per-source results are built
     /// when it ends (`io_coordinator_results.zig`).
     report_results: bool = false,
+
+    /// Claim terminal side effects independently of record publication.
+    fn claimTerminal(self: *Published, next: *io_service.JobRecord, now: i64) bool {
+        if (!next.state.isTerminal()) return false;
+        if (self.terminal_decided) {
+            next.finished_at_ms = self.terminal_finished_at_ms;
+            return false;
+        }
+        self.terminal_decided = true;
+        self.terminal_finished_at_ms = if (next.finished_at_ms != 0) next.finished_at_ms else now;
+        const first = next.finished_at_ms == 0;
+        next.finished_at_ms = self.terminal_finished_at_ms;
+        return first;
+    }
 
     pub fn setPaths(self: *Published, allocator: std.mem.Allocator, source: ?[]const u8, destination: ?[]const u8) void {
         if (source) |path| self.source_path = allocator.dupe(u8, path) catch null;
