@@ -1,6 +1,6 @@
 # Desktop mounted volume drop targets
 
-Status: owner-approved revised scope; implementation not started.
+Status: interim implementation complete; qualification exceptions accepted by owner; final integration pending.
 Base: 23ff0c921d2f8fcbbc27fd652b27cf569dcd99d2.
 
 ## Release requirements
@@ -67,4 +67,10 @@ FS owns general containment, guarded mutation and collision authorization. Deskt
 
 ## Checkpoint
 
-Initial audit complete for interim scope. Owner approved standard Move/Ctrl+Copy behavior and deferred stronger authorization to mandatory FS work for 0.5.0. No production edits or tests yet.
+Interim implementation at 40d5c416 reuses folder classification and existing transfer submission. Both internal and external mounted drops validate the selected mount on the watcher before submission; external validation follows URI receipt. Internal commands own source paths until retirement, and transfer submission consumes independently owned request paths on success or failure. Static review found no new ownership defect in these paths; allocation-failure injection was not performed.
+
+Owner-reported qualification at 40d5c416: Debug build, diff check, project unit tests, Files unit tests, desktop volume monitor and storage transport tests PASS. Eight native checks PASS: internal/external Move and Ctrl+Copy, Ctrl changes before release, conflict dialog, mounted icon repositioning, and ordinary destination regression checks. Read-only mount rejected the drop, but no user-facing error appeared. Owner deferred feedback to the dedicated notification center project, including busy-volume and safe-removal notices. Individual read-only action/source combinations were not separately reported.
+
+Files now uses the Desktop localized default `New file` without an extension (b1a7c928); browser expectation updated at a9e111da. Browser test passed the creation checkpoint but failed permanent folder deletion at line 307 on both a9e111da and unchanged baseline 23ff0c92. Tracked as #281; owner accepted this specific exception. Full browser suite is not PASS. Translation catalog regeneration and final integrated qualification remain pending.
+
+Unsupported-copy negotiation, mixed-selection native coverage, independently confirmed cross-filesystem behavior and FreeBSD native qualification were not separately reported. No durable mount authorization is claimed. The 0.4.0 exclusion and mandatory 0.5.0 FS gate remain unchanged.
