@@ -97,15 +97,7 @@ pub fn dropSnapshot(self: *App, snap: DragSnapshot, ctrl: bool) void {
 /// desktop's own; otherwise it is found again by path.
 fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
     const target_index = self.hit(self.x, self.y);
-    const target: ?dnd.DropTarget = if (target_index) |i| .{
-        .builtin = switch (self.icons.items[i].item.builtin) {
-            .none => .none,
-            .home => .home,
-            .trash => .trash,
-        },
-        .folder = self.icons.items[i].item.folder or self.icons.items[i].item.volume != null,
-        .dragged = self.icons.items[i].item.isFile() and snap.holds(self.icons.items[i].item.path),
-    } else null;
+    const target: ?dnd.DropTarget = if (target_index) |i| classifyDropTarget(self.icons.items[i].item, snap) else null;
     const action = dnd.dropAction(target, ctrl);
     const operation: transfers.Operation = switch (action) {
         .refuse => return,
@@ -162,6 +154,32 @@ fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
         .destination = destination,
         .places = places,
     });
+}
+
+fn classifyDropTarget(item: @import("watcher.zig").Item, snap: DragSnapshot) dnd.DropTarget {
+    return .{
+        .builtin = switch (item.builtin) {
+            .none => .none,
+            .home => .home,
+            .trash => .trash,
+        },
+        .folder = dnd.destination(item.builtin == .trash, item.folder, item.volume != null) == .folder,
+        .dragged = item.isFile() and snap.holds(item.path),
+    };
+}
+
+test "internal mounted destination uses standard actions without becoming a source" {
+    const item: @import("watcher.zig").Item = .{
+        .path = "/mnt/Backup",
+        .name = "Backup",
+        .icon = null,
+        .volume = .{ .target = .{ .mount_id = 41, .revision = 1 } },
+    };
+    const snap: DragSnapshot = .{ .paths = &.{item.path}, .cells = &.{} };
+    const target = classifyDropTarget(item, snap);
+    try std.testing.expect(!target.dragged);
+    try std.testing.expectEqual(dnd.DropAction.move_into, dnd.dropAction(target, false));
+    try std.testing.expectEqual(dnd.DropAction.copy_into, dnd.dropAction(target, true));
 }
 
 fn iconOf(self: *App, path: []const u8) ?usize {
