@@ -13,7 +13,8 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 
 BASE = ('[compositor]\nxwayland = false\ntaskbar_previews = false\n'
         'popup_projection = false\nprojection_beams = false\n'
-        'projection_motion = "off"\n')
+        'projection_motion = "off"\n'
+        '[input]\ncaret_blink_ms = 0\n')
 
 
 def material(enabled, projected=False, preset="smoke", animated=False, reduced=False):
@@ -124,6 +125,8 @@ def run(binary, scale):
                 assert frames >= 10, "live projection-on did not resume frame scheduling"
                 assert paints == 0, "live projection-on rebuilt the menu during drift"
 
+                # A focused search caret normally keeps the output awake for
+                # ten seconds. Blink is disabled above so this isolates drift.
                 # Reduced motion stops the drift but does not remove the fill.
                 reopen(material(True, projected=True, animated=True, reduced=True))
                 time.sleep(.25)
