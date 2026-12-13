@@ -352,10 +352,16 @@ pub const Transfers = struct {
         if (object.get("id")) |id_value| if (id_value == .string and id_value.string.len > 1 and id_value.string[0] == 'r') {
             const request_id = std.fmt.parseInt(u64, id_value.string[1..], 10) catch return;
             const index = self.jobIndex(.request, request_id) orelse return;
-            if (object.get("result")) |result| if (result == .object) if (result.object.get("job_id")) |job_id| if (job_id == .integer and job_id.integer > 0) {
-                self.jobs.items[index].job_id = @intCast(job_id.integer);
-                return;
-            };
+            switch (classifyReceipt(object, self.jobs.items[index].job_id)) {
+                .duplicate => return,
+                .unknown => return self.lost(),
+                .accepted => |job_id| {
+                    if (self.jobIndex(.job, job_id) != null) return self.lost();
+                    self.jobs.items[index].job_id = job_id;
+                    return;
+                },
+                .refused => {},
+            }
             var message: [1024]u8 = undefined;
             self.notice(i18n.fmt(&message, i18n.tr("Could not change {item}: {error}"), .{ .item = self.jobs.items[index].label(), .@"error" = errorMessage(object) }) catch i18n.tr("File operation failed"));
             const rejected = self.jobs.orderedRemove(index);
@@ -461,6 +467,56 @@ fn allResultsDone(value: ?std.json.Value, count: usize) bool {
         if (!resultDone(result)) return false;
     }
     return true;
+}
+
+const Receipt = union(enum) {
+    accepted: u64,
+    refused,
+    duplicate,
+    unknown,
+};
+
+/// A receipt cannot replace an already recorded admission.
+fn classifyReceipt(object: std.json.ObjectMap, admitted: u64) Receipt {
+    const result = object.get("result");
+    const failure = object.get("error");
+    if (result != null and failure != null) return .unknown;
+    if (result) |value| {
+        if (value != .object) return .unknown;
+        const id = value.object.get("job_id") orelse return .unknown;
+        if (id != .integer or id.integer <= 0) return .unknown;
+        const job_id: u64 = @intCast(id.integer);
+        if (admitted != 0) return if (admitted == job_id) .duplicate else .unknown;
+        return .{ .accepted = job_id };
+    }
+    if (failure) |value| {
+        if (admitted != 0 or value != .object) return .unknown;
+        const message = value.object.get("message") orelse return .unknown;
+        if (message != .string) return .unknown;
+        return .refused;
+    }
+    return .unknown;
+}
+
+test "desktop transfers: admission receipt classification" {
+    const Case = struct { json: []const u8, admitted: u64, expected: std.meta.Tag(Receipt) };
+    const cases = [_]Case{
+        .{ .json = "{\"result\":{\"job_id\":7}}", .admitted = 0, .expected = .accepted },
+        .{ .json = "{\"result\":{\"job_id\":7}}", .admitted = 7, .expected = .duplicate },
+        .{ .json = "{\"result\":{\"job_id\":8}}", .admitted = 7, .expected = .unknown },
+        .{ .json = "{\"error\":{\"message\":\"refused\"}}", .admitted = 0, .expected = .refused },
+        .{ .json = "{\"error\":{\"message\":\"refused\"}}", .admitted = 7, .expected = .unknown },
+        .{ .json = "{\"result\":{}}", .admitted = 0, .expected = .unknown },
+        .{ .json = "{\"result\":{\"job_id\":0}}", .admitted = 0, .expected = .unknown },
+        .{ .json = "{\"error\":{}}", .admitted = 0, .expected = .unknown },
+        .{ .json = "{\"result\":{\"job_id\":7},\"error\":{\"message\":\"refused\"}}", .admitted = 0, .expected = .unknown },
+        .{ .json = "{}", .admitted = 0, .expected = .unknown },
+    };
+    for (cases) |case| {
+        var parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, case.json, .{});
+        defer parsed.deinit();
+        try std.testing.expectEqual(case.expected, std.meta.activeTag(classifyReceipt(parsed.value.object, case.admitted)));
+    }
 }
 
 /// The `message` of an answer's `error`, or "".
