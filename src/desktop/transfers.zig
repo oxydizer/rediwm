@@ -732,3 +732,37 @@ test "desktop transfers: removed nonterminal and snapshot omission retire only a
     transfers.handleLine("{\"version\":1,\"event\":\"snapshot\",\"jobs\":[{\"id\":7,\"state\":\"running\"}]}");
     try std.testing.expectEqual(@as(usize, 1), transfers.jobs.items.len);
 }
+
+test "desktop transfers: socket EOF before and after receipt never resubmits" {
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    worker.drop_done = .init(false);
+    worker.drop_success = .init(false);
+    var transfers: Transfers = .{ .worker = &worker };
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&transfers.mutex, null));
+    defer transfers.deinit();
+    for (0..2) |epoch| {
+        var pair: [2]c_int = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0, &pair));
+        transfers.fd = pair[0];
+        defer _ = c.close(pair[1]);
+        const request_id: u64 = @intCast(epoch + 1);
+        try transfers.jobs.append(a, .{ .request_id = request_id, .tracked_drop = true });
+        if (epoch == 1) {
+            const receipt = "{\"version\":1,\"id\":\"r2\",\"result\":{\"job_id\":7,\"notification_origin\":\"desktop\"}}\n";
+            try std.testing.expectEqual(@as(isize, receipt.len), c.send(pair[1], receipt.ptr, receipt.len, c.MSG_NOSIGNAL));
+            transfers.receive();
+            try std.testing.expectEqual(@as(u64, 7), transfers.jobs.items[0].job_id);
+            try std.testing.expect(transfers.jobs.items[0].files_notifies);
+        }
+        try std.testing.expectEqual(@as(c_int, 0), c.shutdown(pair[1], c.SHUT_WR));
+        transfers.receive();
+        try std.testing.expectEqual(@as(c_int, -1), transfers.fd);
+        try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
+        try std.testing.expectEqual(@as(usize, 0), transfers.queue.items.len);
+        try std.testing.expectEqual(@as(usize, 0), transfers.input.items.len);
+        try std.testing.expectEqual(@as(usize, epoch + 1), transfers.notifications.messages.items.len);
+        try std.testing.expect(worker.drop_done.load(.acquire));
+        try std.testing.expect(!worker.drop_success.load(.acquire));
+    }
+}
