@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure backdrop modes on a physical display from a dedicated text VT."""
+"""Measure Gaussian kernels on a physical display from a dedicated text VT."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from taskbar_backdrop import bar_box
 from taskbar_contrast import ROOT, Options, Profile, Run, Session, check, wait_until
 
 MODES = ('reduced', 'half', 'full', 'filtered')
+KERNELS = ('original', 'paired')
 STORAGE = re.compile(r'scene storage tex=(\d+) bytes=(\d+) (ok=[01]|release)')
 HARDWARE_VSYNC = 0x1 | 0x2  # WLR_OUTPUT_PRESENT_VSYNC | WLR_OUTPUT_PRESENT_HW_CLOCK
 
@@ -52,44 +53,88 @@ def storage_window(before, during):
                 allocations=allocations, failed_allocations=failed, releases=releases)
 
 
-def presentation_window(text, physical, moving):
+def presentation_window(text, physical, moving, refresh_hz, bursts):
     _, presented = trace_rows(text, 0)
     hardware = [row for row in presented if row['flags'] & HARDWARE_VSYNC == HARDWARE_VSYNC]
     rows = hardware if physical else presented
+    reported_periods = [row['refresh'] for row in rows if row['refresh'] > 0]
+    reported_refresh_hz = 1e9 / median(reported_periods) if reported_periods else None
+    if physical and moving and reported_refresh_hz:
+        check(math.isclose(reported_refresh_hz, refresh_hz, rel_tol=.01),
+              f'output metadata {refresh_hz:g} Hz differs from hardware feedback {reported_refresh_hz:g} Hz')
     intervals = []
     missed = 0
+    missed_in_bursts = 0
     for previous, current in zip(rows, rows[1:]):
         gap = current['when'] - previous['when']
-        refresh = current['refresh'] or previous['refresh']
-        if refresh and 0 < gap < refresh * BURST_PERIODS:
+        refresh = current['refresh'] or previous['refresh'] or 1e9 / refresh_hz
+        if gap <= 0:
+            continue
+        lost = max(0, round(gap / refresh) - 1)
+        if gap < refresh * BURST_PERIODS:
+            missed_in_bursts += lost
+        if not bursts or gap < refresh * BURST_PERIODS:
             intervals.append(gap / 1e6)
-            missed += max(0, round(gap / refresh) - 1)
+            missed += lost
     if physical and moving:
         check(intervals, 'no hardware-clock vsync intervals during motion')
     return dict(hardware_vsync=len(hardware), presented=len(presented), interval_samples=len(intervals),
-                missed_refreshes_in_bursts=missed,
+                cadence_hz=1000 / (sum(intervals) / len(intervals)) if intervals else None,
+                reported_refresh_hz=reported_refresh_hz, missed_refreshes=missed if moving else None,
+                missed_refreshes_in_bursts=missed_in_bursts if moving else None,
                 **{f'p{p}_ms': percentile(intervals, p) if intervals else None for p in (50, 95, 99)})
 
 
-def move_window(ipc, window, left, right, y, seconds):
-    """A deterministic four-second round trip, paced at 60 IPC updates per second."""
-    started = time.monotonic()
-    skipped = 0
-    steps = round(seconds * 60)
+def sleep_until(deadline_ns):
+    time.sleep(max(0, (deadline_ns - time.monotonic_ns()) / 1e9))
+
+
+def move_window(ipc, window, left, right, y, seconds, rate=60):
+    """Follow the same four-second round trip at every requested rate."""
+    started = time.monotonic_ns()
+    finish = started + round(seconds * 1e9)
+    period_ns = 1e9 / rate
+    steps = round(seconds * rate)
+    events = []
+    skipped = late = late_dispatch = ipc_over_budget = 0
     for step in range(steps):
-        delay = started + step / 60 - time.monotonic()
-        if delay < -1 / 60:
+        deadline = started + round(step * period_ns)
+        next_deadline = min(finish, started + round((step + 1) * period_ns))
+        sleep_until(deadline)
+        dispatched = time.monotonic_ns()
+        if dispatched >= next_deadline:
             skipped += 1
             continue
-        time.sleep(max(0, delay))
-        phase = step % 240
-        x = left + round((right - left) * min(phase, 240 - phase) / 120)
+        phase = (step / rate) % 4
+        x = left + round((right - left) * min(phase, 4 - phase) / 2)
         ipc.action('move_window_to', {'id': window, 'x': x, 'y': y})
-    time.sleep(max(0, started + seconds - time.monotonic()))
-    return dict(sent=steps - skipped, skipped=skipped)
+        acknowledged = time.monotonic_ns()
+        events.append((deadline, dispatched, acknowledged))
+        late += acknowledged >= next_deadline
+        late_dispatch += dispatched - deadline >= period_ns / 2
+        ipc_over_budget += acknowledged - dispatched >= period_ns
+    sleep_until(finish)
+    round_trips = [(acknowledged - dispatched) / 1e6 for _, dispatched, acknowledged in events]
+    return dict(rate_hz=rate, requested=steps, sent=len(events), skipped=skipped, late=late,
+                late_dispatch=late_dispatch, ipc_over_budget=ipc_over_budget,
+                input_limited=bool(skipped or late),
+                ipc_p95_ms=percentile(round_trips, 95) if events else None,
+                events_ns=events)
 
 
-def measure(ipc, path, name, workload, traced, physical):
+def animate_menu(ipc, seconds):
+    """Trigger reveal and close bursts and let the compositor schedule their frames."""
+    started = time.monotonic_ns()
+    for step in range(math.ceil(seconds)):
+        sleep_until(started + step * 1_000_000_000)
+        if step % 2:
+            ipc.close_panel('start_menu')
+        else:
+            ipc.open_start_menu()
+    sleep_until(started + round(seconds * 1e9))
+
+
+def measure(ipc, path, name, workload, traced, physical, refresh_hz):
     ipc.get_perf()  # Collect ready queries from warm-up before taking the counter baseline.
     ipc.reset_perf()
     start = path.stat().st_size
@@ -99,8 +144,11 @@ def measure(ipc, path, name, workload, traced, physical):
     perf = ipc.get_perf()
     end = path.stat().st_size
     moving = name != 'idle'
+    bursts = name == 'menu_animation'
     check(perf['output_failed_commits'] == 0, f'{name}: an output commit failed')
-    check(not moving or perf['glass_reblurs'] > 0, f'{name}: no backdrop reblurs')
+    check(not moving or bursts or perf['glass_reblurs'] > 0, f'{name}: no backdrop reblurs')
+    if bursts:
+        check(perf['anim_frames_scheduled'] > 0, f'{name}: no autonomous animation frames')
     work = perf['frame_work']
     if physical and moving and not traced:
         check(work['gpu_timing_available'] and work['gpu_elapsed']['samples'] > 0,
@@ -108,16 +156,16 @@ def measure(ipc, path, name, workload, traced, physical):
     result = dict(workload=name, seconds=elapsed, inputs=inputs, perf=perf, log_offsets=[start, end])
     if traced:
         text = log_slice(path, start, end)
-        result['presentation'] = presentation_window(text, physical, moving)
+        result['presentation'] = presentation_window(text, physical, moving, refresh_hz, bursts)
         result['storage'] = storage_window(log_slice(path, 0, start), text)
     return result
 
 
-def run_session(args, binary, mode, destination, client, traced):
+def run_session(args, binary, mode, kernel, destination, client, traced):
     destination.mkdir()
     path = destination / 'compositor.log'
     # Start on the same private configuration and client fixtures as the D5 harness.
-    session = Session(Run(binary, client, destination, False), Profile('scale1'), Options())
+    session = Session(Run(binary, client, destination, False), Profile('scale1'), Options(animations=not args.bc4))
     physical = args.backend == 'drm'
     try:
         config = session.config_text()
@@ -125,13 +173,16 @@ def run_session(args, binary, mode, destination, client, traced):
         (destination / 'config.toml').write_text(config)
         env = session_env(args, session.dir)
         for key in tuple(env):
-            if key.startswith('REDIWM_D3_') or key in ('REDIWM_BACKDROP_CAPTURE', 'REDIWM_NO_GLASS'):
+            if key.startswith('REDIWM_D3_') or key in (
+                    'REDIWM_BACKDROP_CAPTURE', 'REDIWM_BACKDROP_GAUSSIAN', 'REDIWM_NO_GLASS'):
                 del env[key]
         env.update(WLR_RENDERER='gles2', REDIWM_SCALE='1', REDIWM_DESKTOP_BUILTINS='0')
         if physical:
             env.pop('WLR_RENDERER_ALLOW_SOFTWARE', None)
         if mode != 'reduced':
             env['REDIWM_BACKDROP_CAPTURE'] = mode
+        if not args.bc4:
+            env['REDIWM_BACKDROP_GAUSSIAN'] = kernel
         session.log = path.open('w')
         session.process = subprocess.Popen([str(binary)], env=env, stdout=session.log, stderr=session.log)
 
@@ -151,6 +202,11 @@ def run_session(args, binary, mode, destination, client, traced):
         outputs = session.outputs()
         check(len(outputs) == 1 and outputs[0]['scale'] == 1, 'use one enabled output at scale 1')
         output = outputs[0]
+        refresh_hz = output['refresh_hz']
+        check(math.isfinite(refresh_hz) and refresh_hz > 0, f'invalid output refresh metadata: {refresh_hz}')
+        if physical:
+            check(not output['adaptive_sync_active'] and not output['tearing_active'] and not output['hdr_active'],
+                  'use fixed-refresh, tear-free SDR output')
         session.background(0xb0)
         bar = bar_box(session, output)
         width, height = output['logical_width'], output['logical_height']
@@ -166,27 +222,44 @@ def run_session(args, binary, mode, destination, client, traced):
         session.cursor_to_top(output)
         time.sleep(0.5)
 
-        def move(seconds):
-            return move_window(ipc, window, left, right, y, seconds)
+        def move(seconds, rate=60):
+            return move_window(ipc, window, left, right, y, seconds, rate)
+
+        measures = []
+
+        def record(name, workload):
+            measures.append(measure(ipc, path, name, workload, traced, physical, refresh_hz))
 
         log = log_slice(path, 0)
         check(f'backdrop capture: {mode}\n' in log and 'filtered fell back' not in log,
               f'{mode}: compositor did not use the requested mode; see {path}')
+        if not args.bc4:
+            check(f'backdrop gaussian: {kernel}\n' in log, f'{kernel}: requested kernel unavailable; see {path}')
         check(not traced or STORAGE.search(log), 'the trace binary emitted no scene storage events')
         ipc.get_perf()  # Enable the D5 GPU timer before warm-up.
         move(args.warmup)
         session.settle()
-        measurements = [measure(ipc, path, 'idle', lambda: time.sleep(args.seconds), traced, physical)]
-        measurements.append(measure(ipc, path, 'overlap', lambda: move(args.seconds), traced, physical))
+        record('idle', lambda: time.sleep(args.seconds))
+        record('overlap', lambda: move(args.seconds))
+        if not args.bc4:
+            move(args.warmup, refresh_hz)
+            record('overlap_refresh', lambda: move(args.seconds, refresh_hz))
 
         ipc.open_start_menu()
         wait_until(lambda: ipc.get_shell_state().get('start_menu'), 'open Start menu')
         move(args.warmup)
         session.settle()
         check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during warm-up')
-        measurements.append(measure(ipc, path, 'popup', lambda: move(args.seconds), traced, physical))
+        record('popup', lambda: move(args.seconds))
         check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during measurement')
-        result = dict(mode=mode, traced=traced, output=output, runtime=runtime, measurements=measurements)
+        if not args.bc4:
+            move(args.warmup, refresh_hz)
+            record('popup_refresh', lambda: move(args.seconds, refresh_hz))
+            check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during refresh-paced measurement')
+            ipc.close_panel('start_menu')
+            time.sleep(1)
+            record('menu_animation', lambda: animate_menu(ipc, args.seconds))
+        result = dict(mode=mode, kernel=kernel, traced=traced, output=output, runtime=runtime, measurements=measures)
         write_json(destination / 'results.json', result)
         return result
     finally:
@@ -196,10 +269,12 @@ def run_session(args, binary, mode, destination, client, traced):
 
 def summary_row(run, measurement, repeat, order):
     perf = measurement['perf']
-    row = dict(repeat=repeat, order=order, mode=run['mode'], traced=run['traced'],
-               workload=measurement['workload'], seconds=round(measurement['seconds'], 3),
-               late_inputs=(measurement['inputs'] or {}).get('skipped', 0))
-    for name in ('output_commits', 'output_skipped_commits', 'missed_frames', 'glass_reblurs'):
+    row = dict(repeat=repeat, order=order, mode=run['mode'], kernel=run['kernel'], traced=run['traced'],
+               workload=measurement['workload'], seconds=round(measurement['seconds'], 3))
+    for name in ('rate_hz', 'requested', 'sent', 'skipped', 'late', 'late_dispatch', 'ipc_over_budget',
+                 'input_limited', 'ipc_p95_ms'):
+        row[f'input_{name}'] = (measurement['inputs'] or {}).get(name)
+    for name in ('output_commits', 'output_skipped_commits', 'missed_frames', 'glass_reblurs', 'anim_frames_scheduled'):
         row[name] = perf.get(name)
     work = perf['frame_work']
     row['gpu_samples_dropped'] = work['gpu_samples_dropped']
@@ -207,7 +282,9 @@ def summary_row(run, measurement, repeat, order):
         stats = work[name]
         for item in ('samples', 'p50_ms', 'p95_ms', 'p99_ms'):
             row[f'{name}_{item}'] = stats[item] if stats['samples'] else None
-    for group, fields in (('presentation', ('hardware_vsync', 'interval_samples', 'p50_ms', 'p95_ms', 'p99_ms',
+    for group, fields in (('presentation', ('hardware_vsync', 'interval_samples', 'reported_refresh_hz',
+                                           'cadence_hz', 'missed_refreshes',
+                                           'p50_ms', 'p95_ms', 'p99_ms',
                                            'missed_refreshes_in_bursts')),
                           ('storage', ('start_bytes', 'end_bytes', 'peak_bytes', 'allocations', 'releases',
                                        'failed_allocations'))):
@@ -216,25 +293,33 @@ def summary_row(run, measurement, repeat, order):
     return row
 
 
-def compare_pairs(path, rows):
-    bases = {(r['traced'], r['repeat'], r['order'], r['workload']): r for r in rows if r['mode'] == 'reduced'}
+def compare_pairs(path, rows, bc4):
+    def pairing(row):
+        return row['traced'], row['repeat'], row['order'], row['workload'], None if bc4 else row['mode']
+
+    def is_baseline(row):
+        return row['mode'] == 'reduced' if bc4 else row['kernel'] == 'original'
+
+    bases = {pairing(row): row for row in rows if is_baseline(row)}
     deltas = {}
     metrics = ('output_commits', 'missed_frames', 'glass_reblurs', 'cpu_frame_p50_ms', 'cpu_frame_p95_ms',
                'cpu_frame_p99_ms', 'gpu_elapsed_p50_ms', 'gpu_elapsed_p95_ms', 'gpu_elapsed_p99_ms',
                'presentation_p50_ms', 'presentation_p95_ms', 'presentation_p99_ms',
-               'presentation_missed_refreshes_in_bursts', 'storage_peak_bytes', 'storage_allocations')
+               'presentation_cadence_hz', 'presentation_missed_refreshes', 'storage_peak_bytes',
+               'storage_allocations', 'gpu_samples_dropped', 'input_sent', 'input_late', 'input_skipped')
     for row in rows:
-        if row['mode'] == 'reduced':
+        if is_baseline(row):
             continue
         traced, workload = row['traced'], row['workload']
-        base = bases[traced, row['repeat'], row['order'], workload]
+        base = bases[pairing(row)]
         for metric in metrics:
             if row[metric] is not None and base[metric] is not None:
                 key = (traced, workload, row['mode'], metric)
                 deltas.setdefault(key, []).append(row[metric] - base[metric])
     with path.open('w') as out:
         writer = csv.writer(out)
-        writer.writerow(('traced', 'workload', 'mode', 'metric', 'pairs', 'median_mode_minus_reduced'))
+        delta = 'median_mode_minus_reduced' if bc4 else 'median_paired_minus_original'
+        writer.writerow(('traced', 'workload', 'mode', 'metric', 'pairs', delta))
         for key, values in deltas.items():
             writer.writerow((*key, len(values), median(values)))
 
@@ -248,7 +333,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True, help='new results directory')
     parser.add_argument('--binary', type=Path, default=ROOT / 'zig-out/bin/rediwm')
-    parser.add_argument('--trace-binary', type=Path, default=ROOT / 'zig-out/bc4-trace/bin/rediwm')
+    parser.add_argument('--trace-binary', type=Path)
+    parser.add_argument('--build', action='store_true', help='build both Debug binaries before running')
+    parser.add_argument('--bc4', action='store_true', help='repeat the BC4 capture-mode matrix with the 60 Hz workload')
+    parser.add_argument('--modes', nargs='+', choices=MODES, help='capture modes for the Gaussian pairs (default: full filtered)')
     parser.add_argument('--backend', choices=('drm', 'headless'), default='drm', help='headless is for runner smoke tests')
     parser.add_argument('--seconds', type=float, default=20)
     parser.add_argument('--warmup', type=float, default=4, help='motion warm-up per scene, in seconds')
@@ -259,15 +347,27 @@ def main():
     if (not math.isfinite(args.seconds) or args.seconds <= 0 or
             not math.isfinite(args.warmup) or args.warmup < 0 or args.repeats < 1):
         parser.error('duration and repeats must be positive, and warm-up must be nonnegative')
-    binaries = [(args.binary.resolve(), False), (args.trace_binary.resolve(), True)]
+    if args.bc4 and args.modes:
+        parser.error('--bc4 uses all four capture modes')
+    modes = MODES if args.bc4 else tuple(dict.fromkeys(args.modes or ('full', 'filtered')))
+    kernels = ('original',) if args.bc4 else KERNELS
+    trials = [(mode, kernel) for mode in modes for kernel in kernels]
+    trace_prefix = ROOT / 'zig-out' / ('bc4-trace' if args.bc4 else 'bc6-trace')
+    trace_binary = args.trace_binary or trace_prefix / 'bin/rediwm'
+    binaries = [(args.binary.resolve(), False), (trace_binary.resolve(), True)]
+    if args.out.exists():
+        parser.error(f'choose a new results directory: {args.out}')
+    if args.build:
+        if args.binary.resolve() != ROOT / 'zig-out/bin/rediwm' or args.trace_binary:
+            parser.error('--build requires the default binary paths')
+        subprocess.run(['zig', 'build'], cwd=ROOT, check=True)
+        subprocess.run(['zig', 'build', '-Dframe-trace=true', '-p', str(trace_prefix)], cwd=ROOT, check=True)
     for binary, _ in binaries:
         if not binary.is_file():
             parser.error(f'missing build: {binary}')
-    if args.out.exists():
-        parser.error(f'choose a new results directory: {args.out}')
     args.out.mkdir(parents=True)
     write_json(args.out / 'metadata.json', dict(backend=args.backend, seconds=args.seconds, warmup=args.warmup,
-        repeats=args.repeats, render_node=os.environ.get('WLR_RENDER_DRM_DEVICE'),
+        repeats=args.repeats, modes=modes, kernels=kernels, render_node=os.environ.get('WLR_RENDER_DRM_DEVICE'),
         builds=[binary_info(binary, traced) for binary, traced in binaries]))
 
     rows = []
@@ -278,11 +378,13 @@ def main():
         for binary, traced in binaries:
             series = 'trace' if traced else 'timing'
             for repeat in range(1, args.repeats + 1):
-                for order, modes in (('AB', MODES), ('BA', MODES[::-1])):
-                    for mode in modes:
+                for order, ordered in (('AB', trials), ('BA', trials[::-1])):
+                    for mode, kernel in ordered:
                         label = f'{series}-{repeat}-{order}-{mode}'
+                        if not args.bc4:
+                            label += f'-{kernel}'
                         print(label, flush=True)
-                        run = run_session(args, binary, mode, args.out / label, Path(tmp) / 'client', traced)
+                        run = run_session(args, binary, mode, kernel, args.out / label, Path(tmp) / 'client', traced)
                         output = {key: value for key, value in run['output'].items()
                                   if key in ('name', 'buffer_width', 'buffer_height', 'scale', 'transform', 'refresh_hz')}
                         if expected_output is None:
@@ -296,7 +398,7 @@ def main():
                                 writer.writeheader()
                             writer.writerow(row)
                         summary.flush()
-    compare_pairs(args.out / 'paired.csv', rows)
+    compare_pairs(args.out / 'paired.csv', rows, args.bc4)
     print(f'Results: {args.out / "summary.csv"}')
 
 

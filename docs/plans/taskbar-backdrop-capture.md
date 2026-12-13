@@ -86,7 +86,7 @@ From the worktree, build both Debug binaries. Run the harness as a regular user 
 ```bash
 zig build
 zig build -Dframe-trace=true -p zig-out/bc4-trace
-python3 tests/taskbar_backdrop_perf.py \
+python3 tests/taskbar_backdrop_perf.py --bc4 \
     --out "zig-out/test-artifacts/bc4-native-$(date +%Y%m%d-%H%M%S)"
 ```
 
@@ -105,7 +105,7 @@ Headless runner smoke command:
 
 ```bash
 REDIWM_TEST_RENDERER=gles2 python3 tests/taskbar_backdrop_perf.py \
-    --backend headless --repeats 1 --seconds 1 --warmup 1 \
+    --bc4 --backend headless --repeats 1 --seconds 1 --warmup 1 \
     --out zig-out/test-artifacts/bc4-perf-smoke
 ```
 
@@ -123,9 +123,55 @@ BC4 native qualification is complete. BC6 precedes the owner's production decisi
 
 Preserve material appearance and support all current output configurations.
 
-## BC6 — Optional independent Gaussian optimization
+## BC6 — Paired Gaussian sampling
 
-After filtered capture qualifies, evaluate combining adjacent Gaussian weights using bilinear interpolation: W = wi + wi+1; offset = i + wi+1/W. Potentially 25 instead of 49 lookups per pass. Precompute weights and offsets when sigma changes; verify numerical equivalence including boundary clamping. Measure rather than assume savings. Do not mix this change into initial capture experiments.
+`REDIWM_BACKDROP_GAUSSIAN=original` selects the default 49-tap kernel. `REDIWM_BACKDROP_GAUSSIAN=paired` opts into the 25-lookup GLES2 kernel. The process reads the selector once and logs the effective mode once. Vulkan retains its original SPIR-V and kernel. GLES2 needs at least 23 bits of fragment precision and a linked paired shader. A draw with inverted valid limits or a degenerate effective sigma also uses the original path.
+
+Both the material effect replay in `scene_output_draw.c` and the Panorama wallpaper cache in `scene_output_panorama.c` use the shared blur in `scene_pass_backdrop.c`. Material effects include taskbar, titlebar, panel, sidebar and client glass. The blur uses the same `sigma / blur_factor` on both axes. Panorama still supplies its own quarter-logical factor. The existing SDR and FP16 textures, filtering, active viewport, capture replay, area reduction, damage and cache ownership apply to both kernels. The 16-entry renderer cache holds normalized center and pair weights plus each fractional offset. The bound program keeps those uniforms until the effective sigma changes.
+
+### Sampling contract
+
+The original Gaussian assigns tap `i` weight `exp(-i² / (2σ²))` for `i = -24 … 24`. The paired kernel keeps tap 0 and groups taps `1,2` through `23,24` and their negatives. For adjacent taps of weights `w₀,w₁`, the pair has weight `W = w₀ + w₁`. Its interior position is `x₀ + w₁ / W` along the signed sampling direction. The center and paired weights share the original normalizer `1 + 2 ΣW`, accumulated on the CPU.
+
+For output pixel `i`, interpolated UV times active extent divided by allocation extent gives `(i + 0.5) / allocation_extent`. Integer tap offsets therefore land at adjacent texel centers even when the active viewport occupies only part of scratch. The other axis is fixed for each pair. With `GL_LINEAR` and `GL_CLAMP_TO_EDGE`, the sampled value along the blur axis is affine over the interval between those centers. The original valid-region clamps either move the two coordinates inward within that interval or collapse both to the same coordinate. The paired shader mixes **the two clamped coordinates** with fraction `w₁ / W`. Evaluating the sampler there gives the same weighted sum in exact arithmetic. Clamping only the precombined position would give a different result when a fractional edge splits the pair. The argument applies to both passes and to the filled prefix produced by area reduction.
+
+The direct pixel gate covers uniform fields, one-input-texel impulses, broad transitions and thin horizontal, vertical and diagonal geometry. It crosses all output edges, uses partial capture blocks and reuses larger scratch and cached backdrop images. Device sigmas of 0.5, 8, 18, 22, 24, 26, 32 and 48 cover the fixed material defaults, representative configurable widths and a narrow kernel. They are tested at blur factors 1, 2, 4 and 6, including the filtered factor-4 input. Adjustable material blur and output scale can produce intermediate effective sigmas, which obey the same sampling contract.
+
+The comparison gate allows two RGBA8 codes per RGB channel, one code per pass for quantized sampling and storage. For unit-range FP16 RGB the limit is 0.003, about six binary16 steps near one, allowing precision loss from interpolation and storage in both passes. Exact arithmetic predicts zero error. The gate measures the combined effect of finite coordinate precision, hardware interpolation, summation order and two texture writes.
+
+### Automated verification on the RX 6700 XT
+
+The headless GLES2 gate compared 3,726,144 RGB channels per encoding. SDR errors are in 8-bit codes. FP16 errors are in linear units relative to SDR white.
+
+| Capture | SDR max | SDR mean | FP16 max | FP16 mean |
+|---|---:|---:|---:|---:|
+| Reduced | 1 | 0.005152 | 0.000977 | 0.00002315 |
+| Half | 1 | 0.009789 | 0.000977 | 0.00001715 |
+| Full | 1 | 0.002411 | 0.000977 | 0.00003376 |
+| Filtered | 1 | 0.003753 | 0.000977 | 0.00003722 |
+| Reduced at scale 1.5 | 1 | 0.008382 | 0.000732 | 0.00002425 |
+
+Shader regeneration and verification passed with unchanged SPIR-V. Both Debug builds, the GLES2, HDR, Vulkan and glass gates, and the Debug unit suite passed. The first unit invocation reported two failing subprocess steps. A rerun of the same suite completed successfully. The renderer gates skipped linear NV12 and P010 allocations unavailable on the host. The paired-selector runs passed 25 taskbar contrast cases, 10 incremental backdrop reconstruction cases across the four capture modes and Panorama's wallpaper and transition cases.
+
+The headless benchmark smoke completed 16 full/filtered sessions with both kernels and both builds, including the autonomous menu workload. The final full-resolution smoke completed eight sessions and 48 workload rows. A controlled clock test covered 60, 120 and 164.958 Hz, including missed deadlines under overloaded IPC. The new presentation parser also matched the prior burst counts in all 48 traced BC4 hardware-feedback windows. Native BC6 pacing and optical comparisons remain to be measured on the display.
+
+### Native benchmark
+
+Run from an active text VT in this worktree with one fixed-refresh SDR output at scale 1. On the qualification host the RX 6700 XT is `/dev/dri/renderD128`. Use the matching render node if device enumeration changes.
+
+```bash
+WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 python3 tests/taskbar_backdrop_perf.py \
+    --build --out "zig-out/test-artifacts/bc6-native-$(date +%Y%m%d-%H%M%S)"
+```
+
+The default matrix uses full and filtered capture to cover the owner's visual preference and the smaller Gaussian workload with area reduction. `--modes` can request any of the four capture paths. Each Debug build runs two original/paired forward/reverse comparisons per mode. Regular and frame-tracing builds have separate trial series. The runner starts and stops each private compositor session and records the binary hashes, output metadata, configuration and raw counters. The default 32 sessions each measure six 20-second intervals, plus motion warm-up, compositor start and fixture setup. Allow roughly 80–85 minutes, including cached builds.
+
+- The 60 Hz overlap and popup workloads keep BC4's four-second round trip and scene geometry. The refresh-paced versions use output mode metadata and compute positions from elapsed schedule time. Both use monotonic absolute deadlines. Each delivered input records its deadline, dispatch and acknowledgement, and the summary records requested, delivered, skipped and late updates, half-period dispatch delays, round trips longer than one period and IPC p95. BC6 enables animations for the additional menu measurement and settles the scene before the timed motion intervals.
+- The autonomous workload triggers Start menu opening and closing at one-second intervals. The compositor schedules frames during each transition. The trace summary counts intervals and missed refreshes within animation bursts, excluding deliberate gaps between bursts.
+- Regular-build rows report GPU and CPU frame p50/p95/p99 and sample counts. Traced rows report hardware-clock vsync interval p50/p95/p99, cadence and missed refreshes, plus tracked peak scene texture bytes and allocation attempts after warm-up. Both report output commits, reblurs, idle results and dropped GPU queries. `paired.csv` summarizes paired-minus-original deltas within the same mode, build, repeat, direction and workload.
+- A skipped input or an acknowledgement past the next deadline flags an input-limited trial. Dispatch delay and IPC round-trip duration help locate the limit. Compare that evidence with hardware presentation separately. A presentation gap at 60 Hz on a faster output can be expected. At output rate, input and vblank phase can still cause coalescing with every input acknowledged on time. Use the autonomous workload to check presentation through compositor-driven transitions without frame-paced IPC.
+
+The analytical reduction is 24 of 49 lookups per pass (48.98%). Native GPU savings and visual qualification are pending. The owner retains production capture selection.
 
 ## BC7 — Final qualification
 
