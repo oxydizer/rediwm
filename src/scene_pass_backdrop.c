@@ -1,6 +1,7 @@
 // ---- Backdrops (stage 5b) -------------------------------------------------------
 // Part of scene_pass.c.
 #include "scene_pass_internal.h"
+#include <float.h>
 
 void rediwm_scene_renderer_destroy_backdrop(struct rediwm_scene_renderer *r, struct rediwm_backdrop *b) {
     if (!b) return;
@@ -115,6 +116,36 @@ static void reduce_backdrop(struct pass *p, struct blur_scratch *scratch) {
     scene_pass_sample_target(p, &scratch->capture, false);
     scene_pass_draw(p, NULL);
 }
+static void upload_paired_blur(struct rediwm_scene_renderer *r, float sigma) {
+    if (r->uploaded_blur_sigma == sigma) return;
+    const size_t capacity = sizeof(r->blur_kernels) / sizeof(r->blur_kernels[0]);
+    size_t index = 0;
+    while (index < capacity && r->blur_kernels[index].sigma != sigma) index++;
+    if (index == capacity) {
+        index = r->next_blur_kernel;
+        r->next_blur_kernel = (index + 1) % capacity;
+        struct blur_kernel *kernel = &r->blur_kernels[index];
+        const double exponent = -.5 / ((double)sigma * sigma);
+        double weights[12], norm = 1;
+        for (int i = 0; i < 12; i++) {
+            const double near_at = 2 * i + 1, far_at = near_at + 1;
+            const double near_weight = exp(exponent * near_at * near_at);
+            const double far_weight = exp(exponent * far_at * far_at);
+            weights[i] = near_weight + far_weight;
+            kernel->pairs[i][1] = weights[i] > 0 ? far_weight / weights[i] : 0;
+            norm += 2 * weights[i];
+        }
+        kernel->sigma = sigma;
+        kernel->center_weight = 1 / norm;
+        for (int i = 0; i < 12; i++) kernel->pairs[i][0] = weights[i] / norm;
+    }
+    const struct blur_kernel *kernel = &r->blur_kernels[index];
+    struct program *g = &r->blur_paired;
+    uniform_1f(g, g->loc.center_weight, kernel->center_weight);
+    uniform_2fv(g, g->loc.tap_pairs, 12, &kernel->pairs[0][0]);
+    r->uploaded_blur_sigma = sigma;
+}
+
 void rediwm_scene_pass_end_backdrop(struct wlr_render_pass *base, struct rediwm_backdrop **out, float sigma) {
     struct pass *p = owned_pass(base);
     struct rediwm_scene_renderer *r = p->renderer;
@@ -145,16 +176,22 @@ void rediwm_scene_pass_end_backdrop(struct wlr_render_pass *base, struct rediwm_
     if (filtered) reduce_backdrop(p, scratch);
     // Separable blur: horizontal into scratch, vertical into the backdrop. Only
     // what lies in the buffer is read: beyond it the edge is replicated.
-    struct program *g = &r->blur;
-    scene_pass_bind(p, g, WLR_RENDER_BLEND_MODE_NONE);
     const float aw = scratch->prefix.width, ah = scratch->prefix.height;
     const float factor = p->blur_factor;
     const float vx1 = filtered ? 0 : (p->valid.x - p->region.x) / factor;
     const float vy1 = filtered ? 0 : (p->valid.y - p->region.y) / factor;
     const float vx2 = filtered ? small_w : fminf(small_w, (p->valid.x + p->valid.width - p->region.x) / factor);
     const float vy2 = filtered ? small_h : fminf(small_h, (p->valid.y + p->valid.height - p->region.y) / factor);
+    const float effective_sigma = sigma / factor;
+    // Below one valid texel the original limits can be inverted. Keep those
+    // cases and degenerate shader sigma values on their existing path.
+    const bool paired = r->blur_paired.id && vx2 - vx1 >= 1 && vy2 - vy1 >= 1 &&
+        effective_sigma * effective_sigma >= FLT_MIN;
+    struct program *g = paired ? &r->blur_paired : &r->blur;
+    scene_pass_bind(p, g, WLR_RENDER_BLEND_MODE_NONE);
     uniform_2f(g, g->loc.src_scale, small_w / aw, small_h / ah);
-    uniform_1f(g, g->loc.sigma, sigma / factor);
+    if (paired) upload_paired_blur(r, effective_sigma);
+    else uniform_1f(g, g->loc.sigma, effective_sigma);
     scene_pass_target(p, &scratch->temp, small_w, small_h);
     scene_pass_sample_target(p, &scratch->prefix, false);
     uniform_2f(g, g->loc.step_uv, 1.f / aw, 0);

@@ -15,7 +15,7 @@ FLAG_BITS = {"POLY": 1, "LINEAR": 2, "CLIENT_COLOR": 4, "EXTERNAL": 8}
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = ROOT / "src/shaders"
-PROGRAMS = ("shaped", "blur", "pane", "ribbon", "encode", "area_reduce")
+PROGRAMS = ("shaped", "blur", "pane", "ribbon", "encode", "area_reduce", "blur_paired")
 STAGES = ("vert", "frag")
 
 
@@ -46,7 +46,7 @@ def expand(filename):
 
 
 def variants(program, api):
-    if program == "area_reduce" and api == "vulkan":
+    if program in ("area_reduce", "blur_paired") and api == "vulkan":
         return
     flags = ()
     if program == "shaped":

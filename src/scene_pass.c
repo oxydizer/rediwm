@@ -254,6 +254,7 @@ void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *r) {
             glDeleteProgram(r->ribbon.id);
             glDeleteBuffers(1, &r->ribbon_vertices);
             glDeleteProgram(r->blur.id);
+            glDeleteProgram(r->blur_paired.id);
             glDeleteProgram(r->area_reduce.id);
             glDeleteProgram(r->pane.id);
             for (size_t i = 0; i < CLIENT_PROGRAMS; i++) glDeleteProgram(r->client[i].id);
@@ -321,6 +322,30 @@ bool rediwm_scene_renderer_enable_polygons(struct rediwm_scene_renderer *r) {
     return r->has_polys;
 }
 
+static void enable_paired_blur(struct rediwm_scene_renderer *r) {
+    static enum { UNREAD, ORIGINAL, PAIRED } requested = UNREAD;
+    static bool logged;
+    if (requested == UNREAD) {
+        const char *name = getenv("REDIWM_BACKDROP_GAUSSIAN");
+        requested = name && strcmp(name, "paired") == 0 ? PAIRED : ORIGINAL;
+    }
+    const char *reason = "";
+    if (requested == PAIRED) {
+        if (r->vk) reason = " (paired requires GLES2)";
+        else {
+            GLint range[2], precision;
+            glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, range, &precision);
+            if (precision < 23) reason = " (paired requires 23-bit fragment precision)";
+            else if (!scene_pass_program_init(r, &r->blur_paired, PROGRAM_BIT_NONE, SHADER_BLUR_PAIRED, 0))
+                reason = " (paired shader unavailable)";
+        }
+    }
+    if (!logged) {
+        wlr_log(WLR_INFO, "backdrop gaussian: %s%s", r->blur_paired.id ? "paired" : "original", reason);
+        logged = true;
+    }
+}
+
 bool rediwm_scene_renderer_enable_backdrops(struct rediwm_scene_renderer *r) {
     assert(!r->active);
     if (r->backdrops_tried) return r->has_backdrops;
@@ -333,7 +358,7 @@ bool rediwm_scene_renderer_enable_backdrops(struct rediwm_scene_renderer *r) {
         wlr_log(WLR_ERROR, "scene pass: blur program failed to build, glass is a plain tint");
         glDeleteProgram(r->blur.id);
         r->blur.id = 0;
-    }
+    } else enable_paired_blur(r);
     scene_pass_leave(r, &state);
     return r->has_backdrops;
 }

@@ -127,6 +127,7 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 #include "scene_pass_test_backdrop.c"
 #include "scene_pass_test_ribbon.c"
 #include "scene_pass_test_linear.c"
+#include "scene_pass_test_gaussian.c"
 
 int main(int argc, char **argv) {
     const bool hdr_only = argc == 2 && strcmp(argv[1], "--hdr") == 0;
@@ -201,6 +202,7 @@ int main(int argc, char **argv) {
         ribbon_gate(r, actual);
         r->has_vao = true;
     }
+    gate_paired_gaussian(r, actual);
 done:
     rediwm_scene_renderer_destroy(r);
     wlr_buffer_drop(actual);

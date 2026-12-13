@@ -107,7 +107,12 @@ struct rediwm_scene_renderer {
     bool polys_tried, has_polys;
     // Backdrops (stage 5b), built by enable_backdrops: the blur, and scratch the
     // size of the largest region so far: the copy, and the horizontal pass.
-    struct program blur, area_reduce, ribbon;
+    struct program blur, blur_paired, area_reduce, ribbon;
+    struct blur_kernel {
+        float sigma, center_weight, pairs[12][2];
+    } blur_kernels[16];
+    unsigned next_blur_kernel;
+    float uploaded_blur_sigma;
     bool area_reduce_tried;
     GLint area_viewport[2];
     struct program pane;
