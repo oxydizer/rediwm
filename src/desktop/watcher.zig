@@ -119,7 +119,7 @@ pub const VolumeCapacityResult = struct {
 };
 
 pub const Command = struct {
-    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
+    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
     terminal: bool = false,
@@ -949,6 +949,26 @@ pub const Worker = struct {
                     try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = path, .data = "# RediWM desktop (~/.config/rediwm-desktop): choose Refresh after editing\nwallpaper = \"\"\nwallpaper_mode = \"fill\"\nbottom_exclusion = 64\nicon_only_input = false\n" });
                 }
                 try self.execute(.{ .kind = .launch, .path = path });
+            },
+            .volume_drop => {
+                const target = cmd.volume orelse return error.VolumeGone;
+                if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path))
+                    return error.VolumeGone;
+                const operation = cmd.drop_operation orelse return error.EmptyTransfer;
+                if (operation != .move and operation != .copy) return error.InvalidTransfer;
+                const selected = cmd.paths orelse return error.EmptyTransfer;
+                const list = try a.alloc([]const u8, selected.len);
+                var count: usize = 0;
+                errdefer {
+                    for (list[0..count]) |source| a.free(source);
+                    a.free(list);
+                }
+                for (selected.items[0..selected.len], list) |source, *owned| {
+                    owned.* = try a.dupe(u8, source);
+                    count += 1;
+                }
+                const destination = try a.dupe(u8, cmd.path);
+                self.transfers.submit(.{ .operation = operation, .sources = list, .destination = destination });
             },
             .drop => {
                 defer _ = c.close(cmd.fd);
