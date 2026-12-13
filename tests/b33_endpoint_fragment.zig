@@ -160,3 +160,91 @@ const QaEndpoint = struct {
 test "QA B33 endpoint lost receipt reconnect own scope refusal and tombstone" {
     try QaEndpoint.run();
 }
+
+
+fn qaThreadLine(fd: c_int, buf: []u8) ![]const u8 {
+    const deadline = nowMs() + 5000;
+    for (buf, 0..) |*byte, i| {
+        if (!waitFor(fd, c.POLLIN, deadline)) return error.QaTimeout;
+        if (c.recv(fd, byte, 1, c.MSG_DONTWAIT) != 1) return error.QaClosed;
+        if (byte.* == '\n') return buf[0..i];
+    }
+    return error.QaLineTooLong;
+}
+
+fn qaThreadConnect(paths: *const Paths) !c_int {
+    const fd = c.socket(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0);
+    if (fd < 0) return error.QaSocket;
+    errdefer _ = c.close(fd);
+    var address = paths.sockaddr();
+    if (std.c.connect(fd, @ptrCast(&address), @sizeOf(c.struct_sockaddr_un)) != 0) return error.QaConnect;
+    return fd;
+}
+
+test "QA B33 endpoint threaded listener admission and subscriber wake" {
+    const a = std.testing.allocator;
+    var template = "/tmp/rediwm_qa_b33_XXXXXX".*;
+    const runtime = std.mem.span(@as([*:0]const u8, @ptrCast(c.mkdtemp(&template) orelse return error.QaMkdtemp)));
+    defer _ = c.rmdir(runtime.ptr);
+    var paths = try Paths.init(a, runtime, "qa");
+    defer paths.deinit(a);
+    defer _ = c.unlink(paths.lock);
+    defer _ = c.unlink(paths.socket);
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    const listen_fd = switch (claim(a, &paths, null)) {
+        .instance => |fd| fd,
+        else => return error.QaClaim,
+    };
+    var ep: Endpoint = undefined;
+    try ep.start(a, listen_fd, paths.socket, &service);
+    defer ep.deinit();
+    const first = try qaThreadConnect(&paths);
+    var first_open = true;
+    defer if (first_open) { _ = c.close(first); };
+    const other = try qaThreadConnect(&paths);
+    defer _ = c.close(other);
+    var buf: [16384]u8 = undefined;
+    for ([_]c_int{first, other}) |fd| {
+        try QaEndpoint.send(fd, QaEndpoint.subscribe);
+        try std.testing.expect(wire.isOk(a, try qaThreadLine(fd, &buf), "s1"));
+        try std.testing.expect(QaEndpoint.has(try qaThreadLine(fd, &buf), "\"jobs\":[]"));
+    }
+    try QaEndpoint.send(first, QaEndpoint.submit);
+    const receipt = try qaThreadLine(first, &buf);
+    try std.testing.expect(QaEndpoint.has(receipt, "\"id\":\"r1\""));
+    try std.testing.expect(QaEndpoint.has(receipt, "\"notification_origin\":\"desktop\""));
+    var job = service.tryReceiveCommand() orelse return error.MissingAdmission;
+    defer job.command.deinitPayload();
+    try QaEndpoint.record(&service, job);
+    try std.testing.expect(QaEndpoint.has(try qaThreadLine(first, &buf), "\"state\":\"running\""));
+    _ = c.close(first);
+    first_open = false;
+    // Wait for actual endpoint close, not a guessed scheduling delay.
+    const deadline = nowMs() + 5000;
+    while (ep.holdsSubmitters()) {
+        if (nowMs() >= deadline) return error.QaTimeout;
+        _ = c.poll(null, 0, 10);
+    }
+    const next = try qaThreadConnect(&paths);
+    defer _ = c.close(next);
+    try QaEndpoint.send(next, QaEndpoint.subscribe);
+    try std.testing.expect(wire.isOk(a, try qaThreadLine(next, &buf), "s1"));
+    try std.testing.expect(QaEndpoint.has(try qaThreadLine(next, &buf), "\"jobs\":[]"));
+    try QaEndpoint.send(next, QaEndpoint.submit);
+    try std.testing.expect(QaEndpoint.has(try qaThreadLine(next, &buf), "\"notification_origin\":\"desktop\""));
+    var second = service.tryReceiveCommand() orelse return error.MissingAdmission;
+    defer second.command.deinitPayload();
+    try std.testing.expect(job.window_id != second.window_id);
+    try std.testing.expect(job.command.job_id != second.command.job_id);
+    try QaEndpoint.record(&service, second);
+    try std.testing.expect(QaEndpoint.has(try qaThreadLine(next, &buf), "\"state\":\"running\""));
+    try service.retireJobRecord(job.command.job_id);
+    try service.retireJobRecord(second.command.job_id);
+    try std.testing.expect(QaEndpoint.has(try qaThreadLine(next, &buf), "\"removed\":true"));
+    // The unrelated subscriber must receive no job event before its reply.
+    try QaEndpoint.send(other, "{\"version\":1,\"id\":\"ping\",\"command\":\"Hello\"}\n");
+    try std.testing.expect(wire.isOk(a, try qaThreadLine(other, &buf), "ping"));
+    try std.testing.expect(service.tryReceiveCommand() == null);
+}
