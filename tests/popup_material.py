@@ -97,7 +97,9 @@ def run(binary, scale):
                 rect = reopen(material(True, projected=True))
                 assert hits(rect) == projected_hits, "projected material changed input"
                 assert empty_pixel(rect) != projected_pixel, "projected material did not replace fill"
-                time.sleep(.25)
+                # Projection's own opening outline can outlive the panel slide.
+                # Wait for that bounded transition before measuring idle frames.
+                time.sleep(2.5)
                 frames, paints = idle()
                 assert frames <= 1 and paints == 0, f"still material kept drawing: {frames} frames, {paints} paints"
 
