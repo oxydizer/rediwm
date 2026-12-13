@@ -20,12 +20,16 @@ pub const Notifier = struct {
     children: [max_children]platform.child.Pid = undefined,
     count: usize = 0,
     missing: bool = false,
+    sink: ?*const fn (io_service.JobRecord, []const u8, []const u8) void = null,
 
     /// Collects the notifications that are done.
     pub fn reap(self: *Notifier) void {
         var kept: usize = 0;
         for (self.children[0..self.count]) |pid| {
-            if (platform.child.reap(pid) != null) continue;
+            if (platform.child.reap(pid)) |status| {
+                if (status != 0) std.log.warn("Files notification child failed: wait status {d}", .{status});
+                continue;
+            }
             self.children[kept] = pid;
             kept += 1;
         }
@@ -35,6 +39,7 @@ pub const Notifier = struct {
     /// At shutdown: whatever is left is collected, killed if need be.
     pub fn deinit(self: *Notifier) void {
         self.reap();
+        if (self.count != 0) std.log.warn("Files notification shutdown: {d} pending children", .{self.count});
         for (self.children[0..self.count]) |pid| platform.child.killAndReap(pid);
         self.count = 0;
     }
@@ -67,8 +72,16 @@ pub const Notifier = struct {
 /// A job ended: with no window open, tell the desktop.
 pub fn jobEnded(self: *Coordinator, record: io_service.JobRecord) void {
     // Tests end jobs headless all the time: never on a developer's desktop.
-    if (@import("builtin").is_test) return;
-    if (!record.desktop_notification and self.service.anyWindowOpen()) return;
+    decide(&self.notifier, record, self.service.anyWindowOpen());
+}
+
+pub fn shouldNotify(record: io_service.JobRecord, window_open: bool) bool {
+    return record.state.isTerminal() and (record.desktop_notification or !window_open);
+}
+
+fn decide(self: *Notifier, record: io_service.JobRecord, window_open: bool) void {
+    if (!shouldNotify(record, window_open)) return;
+    if (@import("builtin").is_test and self.sink == null) return;
     const title = switch (record.state) {
         .completed => switch (record.kind) {
             .copy => tr("Copy finished"),
@@ -91,5 +104,15 @@ pub fn jobEnded(self: *Coordinator, record: io_service.JobRecord) void {
         i18n.fmt(&buf, tr("{name} and {count} more"), .{ .name = record.label(), .count = record.source_count - 1 }) catch record.label()
     else
         record.label();
-    self.notifier.send(title, body);
+    if (self.sink) |sink| sink(record, title, body) else self.send(title, body);
+}
+
+test "notification policy is terminal and independent of unrelated windows" {
+    for ([_]io_service.JobState{ .completed, .completed_with_errors, .cancelled, .failed }) |state| {
+        try std.testing.expect(shouldNotify(.{ .state = state, .desktop_notification = true }, true));
+        try std.testing.expect(shouldNotify(.{ .state = state, .desktop_notification = true }, false));
+        try std.testing.expect(!shouldNotify(.{ .state = state }, true));
+        try std.testing.expect(shouldNotify(.{ .state = state }, false));
+    }
+    try std.testing.expect(!shouldNotify(.{ .state = .planning, .desktop_notification = true }, false));
 }

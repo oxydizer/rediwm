@@ -526,10 +526,11 @@ pub const Coordinator = struct {
         record.finished_at_ms = record.started_at_ms;
         self.service.createJobRecord(record.*, true) catch |create_err| {
             std.log.err("Files failed-submit record failed: {s}", .{@errorName(create_err)});
+            if (record.desktop_notification) notify.jobEnded(self, record.*);
             return;
         };
         self.service.retireJobRecord(record.id) catch {};
-        if (record.desktop_notification) notify.jobEnded(self, record);
+        if (record.desktop_notification) notify.jobEnded(self, record.*);
     }
 
     /// Ends a job that never left `planning`: discards it and retires its

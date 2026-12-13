@@ -59,6 +59,8 @@ pub fn submitDeletion(self: *Coordinator, routed: *io_service.RoutedCommand, rec
     record.state = .queued;
     self.service.createJobRecord(record, true) catch |err| {
         std.log.err("Files job record for deletion failed: {s}", .{@errorName(err)});
+        record.state = .failed;
+        if (record.desktop_notification) @import("io_coordinator_notify.zig").jobEnded(self, record);
         self.allocator.destroy(control);
         return;
     };
