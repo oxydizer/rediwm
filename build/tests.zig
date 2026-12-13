@@ -524,6 +524,19 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
+    const storage_tests = b.step("test-storage-transport", "Test shared volume transport and private D-Bus lifecycle");
+    inline for (.{ .{ "volumes-transport-test", "tests/volumes_transport.c" }, .{ "volumes-dbus-test", "tests/volumes_dbus.c" } }) |fixture| {
+        const exe = b.addExecutable(.{
+            .name = fixture[0],
+            .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
+        });
+        exe.root_module.addCSourceFile(.{ .file = b.path(fixture[1]), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| exe.root_module.linkSystemLibrary(lib, .{});
+        const run = b.addRunArtifact(exe);
+        storage_tests.dependOn(&run.step);
+    }
+    test_step.dependOn(storage_tests);
+
     const gpu_timing_tests = b.addExecutable(.{
         .name = "gpu-timing-tests",
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
