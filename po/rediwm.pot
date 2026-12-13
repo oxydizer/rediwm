@@ -11752,3 +11752,55 @@ msgstr ""
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
+
+#: src/desktop/app.zig
+msgid "Could not load applications: {error}"
+msgstr ""
+
+#: src/desktop/app_pointer.zig
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Could not start file operations"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files cannot be reached: no Wayland display"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files cannot be reached: no runtime directory"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files did not start; nothing was changed"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files is not available; nothing was changed"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Could not start Files; nothing was changed"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Could not start the file operation"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Could not change {item}: {error}"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Some items of {item} could not be changed"
+msgstr ""
+
+#: src/desktop/watcher.zig
+msgid "This volume is read-only."
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Unknown transfer outcome, check device connection"
+msgstr ""

@@ -278,9 +278,9 @@ fn dupePaths(paths: []const []const u8) ?[]const []const u8 {
 /// Each tick: messages from file operations, and drop points for what they
 /// created.
 pub fn stepTransfers(self: *App, now: i64) void {
-    var notice: [256]u8 = undefined;
-    const length = self.worker.transfers.takeNotice(&notice);
-    if (length > 0) self.notify("{s}", .{notice[0..length]});
+    var notifications = self.worker.transfers.takeNotifications();
+    defer notifications.deinit(a);
+    for (notifications.messages.items) |message| self.host.notify(message);
 
     var landed: [16]transfers.Landed = undefined;
     const count = self.worker.transfers.takeLanded(&landed);

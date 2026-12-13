@@ -131,9 +131,6 @@ pub const App = struct {
     presented_selection: ?grid.Rect = null,
     /// The selection band's raster during one `paint`.
     band: ?*c.cairo_pattern_t = null,
-    notice: [256]u8 = undefined,
-    notice_len: usize = 0,
-    notice_until: i64 = 0,
     clipboard: std.ArrayList([]const u8) = .empty,
     cut: bool = false,
     /// Drop points waiting for what a file operation created
@@ -258,7 +255,8 @@ pub const App = struct {
                     result.apps = null;
                     self.open_with_error_len = 0;
                 } else {
-                    self.notify("Could not load applications: {s}", .{result.errorText()});
+                    var message: [1024]u8 = undefined;
+                    self.notify("{s}", .{@import("i18n").fmt(&message, @import("i18n").tr("Could not load applications: {error}"), .{ .@"error" = result.errorText() }) catch @import("i18n").tr("Could not load applications")});
                     self.edit = .none;
                 }
                 self.invalidate();
@@ -268,7 +266,7 @@ pub const App = struct {
             if (self.acceptsOpenWithLaunch(result.token)) {
                 self.open_with_launch_pending = false;
                 if (result.opened()) {
-                    if (result.default_failed) self.notify("Opened, but could not save the default app", .{});
+                    if (result.default_failed) self.notify("{s}", .{@import("i18n").tr("Opened, but could not save the default app")});
                     self.closePicker();
                     self.edit = .none;
                 } else {
@@ -464,11 +462,10 @@ pub const App = struct {
     pub const rasterBand = app_paint.rasterBand;
     pub const drawBand = app_paint.drawBand;
 
-    /// When the app next needs a tick without input: a notice expiring, or a
+    /// When the app next needs a tick without input: a
     /// press becoming a drag. Past the drag threshold, motion drives the rest.
     pub fn nextDeadline(self: *const App, now: i64) ?i64 {
         var deadline: ?i64 = null;
-        if (self.notice_until != 0) deadline = self.notice_until;
         if (self.pressed != null and !self.dragging and now < self.down_at + 150) {
             const drag_at = self.down_at + 150;
             deadline = if (deadline) |at| @min(at, drag_at) else drag_at;
@@ -476,10 +473,12 @@ pub const App = struct {
         return deadline;
     }
     pub fn notify(self: *App, comptime format: []const u8, args: anytype) void {
-        const message: []const u8 = std.fmt.bufPrint(&self.notice, format, args) catch "";
-        self.notice_len = message.len;
-        self.notice_until = nowMs() + 5000;
-        self.invalidate();
+        const message = std.fmt.allocPrint(a, format, args) catch |err| {
+            std.log.err("desktop notification format: {}", .{err});
+            return;
+        };
+        defer a.free(message);
+        self.host.notify(message);
     }
     pub fn tick(self: *App) bool {
         const now = nowMs();
@@ -487,18 +486,11 @@ pub const App = struct {
             if (card.poll()) self.invalidate();
             if (self.edit != .trash_properties and card.task == null) self.closeTrashCard();
         }
-        const error_len = self.worker.takeError(&self.notice);
-        if (error_len > 0) {
-            self.notice_len = error_len;
-            self.notice_until = now + 5000;
-            self.invalidate();
-        }
+        var notifications = self.worker.takeNotifications();
+        defer notifications.deinit(std.heap.c_allocator);
+        for (notifications.messages.items) |message| self.host.notify(message);
         self.updateLaunch(now);
         self.stepTransfers(now);
-        if (self.notice_until != 0 and now >= self.notice_until) {
-            self.notice_until = 0;
-            self.invalidate();
-        }
         var active = app_pointer.stepPromptButtons(self, now) or now < self.launching_until;
         if (self.pressed != null and !self.dragging and now - self.down_at >= 150 and (@abs(self.x - self.down_x) > 4 or @abs(self.y - self.down_y) > 4)) {
             self.damageIcon(self.pressed.?);

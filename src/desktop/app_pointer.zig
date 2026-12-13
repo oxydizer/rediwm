@@ -441,7 +441,7 @@ pub fn openSelected(self: *App) void {
     var launching = false;
     for (self.icons.items) |icon| if (icon.selected and icon.removed == null) {
         if (icon.item.untrusted) {
-            self.notify("This launcher is not trusted. Right-click it and choose Allow Launching.", .{});
+            self.notify("{s}", .{@import("i18n").tr("This launcher is not trusted. Right-click it and choose Allow Launching.")});
             continue;
         }
         self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = icon.item.exec, .terminal = icon.item.terminal, .folder = icon.item.folder, .prepare_trash = icon.item.builtin == .trash, .volume = if (icon.item.volume) |volume| volume.target else null, .token = self.launch_token });

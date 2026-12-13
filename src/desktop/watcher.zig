@@ -219,8 +219,7 @@ pub const Worker = struct {
     theme_owned: bool = false,
     mutex: c.pthread_mutex_t = undefined,
     pending: ?*Snapshot = null,
-    error_message: [256]u8 = undefined,
-    error_len: usize = 0,
+    notifications: @import("notification_queue.zig").Queue = .{},
     commands: std.ArrayList(Command) = .empty,
     stop: std.atomic.Value(bool) = .init(false),
     refresh: std.atomic.Value(bool) = .init(true),
@@ -282,6 +281,7 @@ pub const Worker = struct {
         if (self.trash_monitor) |monitor| monitor.stop();
         // Before the mutex and environment it borrows.
         self.transfers.deinit();
+        self.notifications.deinit(a);
         for (self.started[0..self.started_len]) |launch| {
             _ = platform.child.reap(launch.pid);
         }
@@ -369,24 +369,20 @@ pub const Worker = struct {
         self.volume_revision.store(current +% 1, .release);
         self.requestRefresh();
     }
-    pub fn takeError(self: *Worker, out: []u8) usize {
+    pub fn takeNotifications(self: *Worker) @import("notification_queue.zig").Queue {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const length = @min(out.len, self.error_len);
-        @memcpy(out[0..length], self.error_message[0..length]);
-        self.error_len = 0;
-        return length;
+        return self.notifications.detach();
     }
     fn reportError(self: *Worker, operation: []const u8, err: anyerror) void {
-        _ = c.pthread_mutex_lock(&self.mutex);
-        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        var buf: [256]u8 = undefined;
         const message = if (err == error.VolumeGone)
             i18n.tr("This volume is no longer available.")
+        else if (err == error.ReadOnlyVolume)
+            i18n.tr("This volume is read-only.")
         else
-            i18n.fmt(&self.error_message, i18n.tr("Could not {operation}: {error}"), .{ .operation = operation, .@"error" = @errorName(err) }) catch i18n.tr("File operation failed");
-        self.error_len = message.len;
-        if (message.ptr != &self.error_message) @memcpy(self.error_message[0..message.len], message);
-        signal(self.wake_main);
+            i18n.fmt(&buf, i18n.tr("Could not {operation}: {error}"), .{ .operation = operation, .@"error" = @errorName(err) }) catch i18n.tr("File operation failed");
+        self.publishVolumeNotice(message);
     }
     /// Launches spawned since the last call, copied into `out`.
     pub fn takeStarted(self: *Worker, out: *[8]Launched) []const Launched {
@@ -433,8 +429,10 @@ pub const Worker = struct {
     fn publishVolumeNotice(self: *Worker, message: []const u8) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        self.error_len = @min(message.len, self.error_message.len);
-        @memcpy(self.error_message[0..self.error_len], message[0..self.error_len]);
+        self.notifications.append(a, message) catch |err| {
+            std.log.err("desktop notification queue: {}: {s}", .{ err, message });
+            return;
+        };
         signal(self.wake_main);
     }
 
@@ -819,6 +817,12 @@ pub const Worker = struct {
     fn validateVolumeDrop(self: *Worker, target: mounted_volumes.Target, path: []const u8) !void {
         if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, path))
             return error.VolumeGone;
+        // Advisory rejection only. Files still validates and performs the transfer.
+        if (@import("volume_capacity.zig").probe(path, target.mount_id)) |capacity| {
+            if (capacity.read_only) return error.ReadOnlyVolume;
+        } else |err| {
+            if (err == error.MountChanged) return error.VolumeGone;
+        }
     }
 
     fn execute(self: *Worker, cmd: Command) !void {

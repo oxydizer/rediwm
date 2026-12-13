@@ -282,7 +282,7 @@ desktop_fg = "rgba(238,241,251,1)"  desktop_text_shadow = "rgba(0,0,0,0.22)"
 desktop_hover = "rgba(255,255,255,0.06)"  desktop_selected = "rgba(237,27,46,0.12)"
 desktop_selection = "rgba(237,27,46,0.15)"  desktop_selection_border = "rgba(237,27,46,1)"
 desktop_drop_border = "rgba(237,27,46,0.8)"  desktop_dialog_bg = "rgba(9,11,24,0.98)"
-desktop_notice_bg = "rgba(31,9,15,0.95)"  desktop_icon_start = "rgba(64,166,168,1)"
+desktop_icon_start = "rgba(64,166,168,1)"
 desktop_icon_end = "rgba(89,79,158,1)"  file_broken = "rgba(239,68,68,1)"
 file_folder_back = "rgba(163,171,181,1)"  file_folder_front = "rgba(184,191,201,1)"
 file_document = "rgba(148,163,184,1)"  file_document_lines = "rgba(203,213,225,1)"
@@ -434,3 +434,5 @@ and **Menu height** (360–900) set `start_menu_width` and `start_menu_max_heigh
 capped to the output. At `0` the menu is sized to the screen: 560 x 600 on
 about 1700 x 1070 logical px or more, otherwise 33% wide and 56% high, never
 below 400 x 360. **Size to screen** returns to that.
+
+The legacy `desktop_notice_bg` key is accepted for compatibility but has no visual effect. Desktop feedback uses the notification daemon.

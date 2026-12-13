@@ -7850,3 +7850,42 @@ msgstr "grosor panel lateral"
 #, fuzzy
 msgid "taskbar compact titles"
 msgstr "barra tareas compacta títulos"
+
+msgid "Could not load applications: {error}"
+msgstr "No se pudieron cargar las aplicaciones: {error}"
+
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr "Este lanzador no es de confianza. Haga clic con el botón derecho y elija Permitir el inicio."
+
+msgid "Could not start file operations"
+msgstr "No se pudieron iniciar las operaciones de archivos"
+
+msgid "Files cannot be reached: no Wayland display"
+msgstr "No se puede acceder a Files: no hay pantalla Wayland"
+
+msgid "Files cannot be reached: no runtime directory"
+msgstr "No se puede acceder a Files: no hay directorio de ejecución"
+
+msgid "Files did not start; nothing was changed"
+msgstr "Files no se inició; no se cambió nada"
+
+msgid "Files is not available; nothing was changed"
+msgstr "Files no está disponible; no se cambió nada"
+
+msgid "Could not start Files; nothing was changed"
+msgstr "No se pudo iniciar Files; no se cambió nada"
+
+msgid "Could not start the file operation"
+msgstr "No se pudo iniciar la operación de archivos"
+
+msgid "Could not change {item}: {error}"
+msgstr "No se pudo cambiar {item}: {error}"
+
+msgid "Some items of {item} could not be changed"
+msgstr "No se pudieron cambiar algunos elementos de {item}"
+
+msgid "This volume is read-only."
+msgstr "Este volumen es de solo lectura."
+
+msgid "Unknown transfer outcome, check device connection"
+msgstr "Resultado de transferencia desconocido, compruebe la conexión del dispositivo"

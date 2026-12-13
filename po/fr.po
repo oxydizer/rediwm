@@ -7853,3 +7853,42 @@ msgstr "épaisseur panneau latéral"
 #, fuzzy
 msgid "taskbar compact titles"
 msgstr "barre tâches compacte titres"
+
+msgid "Could not load applications: {error}"
+msgstr "Impossible de charger les applications : {error}"
+
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr "Ce lanceur n’est pas approuvé. Faites un clic droit dessus et choisissez Autoriser le lancement."
+
+msgid "Could not start file operations"
+msgstr "Impossible de démarrer les opérations sur les fichiers"
+
+msgid "Files cannot be reached: no Wayland display"
+msgstr "Impossible de joindre Files : aucun affichage Wayland"
+
+msgid "Files cannot be reached: no runtime directory"
+msgstr "Impossible de joindre Files : aucun répertoire d’exécution"
+
+msgid "Files did not start; nothing was changed"
+msgstr "Files n’a pas démarré ; rien n’a été modifié"
+
+msgid "Files is not available; nothing was changed"
+msgstr "Files est indisponible ; rien n’a été modifié"
+
+msgid "Could not start Files; nothing was changed"
+msgstr "Impossible de démarrer Files ; rien n’a été modifié"
+
+msgid "Could not start the file operation"
+msgstr "Impossible de démarrer l’opération sur les fichiers"
+
+msgid "Could not change {item}: {error}"
+msgstr "Impossible de modifier {item} : {error}"
+
+msgid "Some items of {item} could not be changed"
+msgstr "Certains éléments de {item} n’ont pas pu être modifiés"
+
+msgid "This volume is read-only."
+msgstr "Ce volume est en lecture seule."
+
+msgid "Unknown transfer outcome, check device connection"
+msgstr "Résultat du transfert inconnu, vérifiez la connexion du périphérique"

@@ -459,6 +459,7 @@ pub const Theme = struct {
     desktop_selection_border: ?[4]f32 = null,
     desktop_drop_border: ?[4]f32 = null,
     desktop_dialog_bg: [4]f32 = .{ 0.035, 0.043, 0.094, 0.98 },
+    // Deprecated compatibility key; Desktop uses the notification daemon.
     desktop_notice_bg: [4]f32 = .{ 0.12, 0.035, 0.06, 0.95 },
     desktop_icon_start: [4]f32 = .{ 0.25, 0.65, 0.66, 1 },
     desktop_icon_end: [4]f32 = .{ 0.35, 0.31, 0.62, 1 },
