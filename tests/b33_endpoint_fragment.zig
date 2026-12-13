@@ -120,6 +120,40 @@ const QaEndpoint = struct {
         try std.testing.expect(has(removed, "\"removed\":true"));
         try std.testing.expect(has(removed, "\"state\":\"running\""));
         try std.testing.expect(service.tryReceiveCommand() == null);
+
+        // A separate service lifetime starts its own numeric ID sequence.
+        // Keep the old service alive to detect accidental cross-service state.
+        var fresh: io_service.Service = .{};
+        try fresh.init();
+        defer fresh.deinit();
+        var fresh_ep: Endpoint = .{ .allocator = a, .service = &fresh };
+        var fresh_conn: Connection = .{};
+        defer if (fresh_conn.active()) fresh_ep.closeConnection(&fresh_conn);
+        const fresh_fd = try pair(&fresh_conn);
+        defer _ = c.close(fresh_fd);
+        try send(fresh_fd, subscribe);
+        fresh_ep.serve(&fresh_conn, 9);
+        const fresh_snapshot = try read(fresh_fd, &buf);
+        try std.testing.expect(has(fresh_snapshot, "\"jobs\":[]"));
+        try send(fresh_fd, submit);
+        fresh_ep.serve(&fresh_conn, 10);
+        const fresh_receipt = try read(fresh_fd, &buf);
+        try std.testing.expect(has(fresh_receipt, "\"notification_origin\":\"desktop\""));
+        var fresh_job = fresh.tryReceiveCommand() orelse return error.MissingAdmission;
+        defer fresh_job.command.deinitPayload();
+        try std.testing.expectEqual(old.command.job_id, fresh_job.command.job_id);
+        try std.testing.expect(fresh_job.command.desktop_notification);
+        try record(&fresh, fresh_job);
+        fresh_ep.pumpSubscriber(&fresh_conn, 11);
+        try std.testing.expect(has(try read(fresh_fd, &buf), "\"state\":\"running\""));
+        ep.pumpSubscriber(&second, 12);
+        try std.testing.expectEqual(@as(usize, 0), (try read(fd2, &buf)).len);
+        try std.testing.expect(service.getJobRecord(fresh_job.command.job_id) == null);
+        try std.testing.expect(fresh.getJobRecord(fresh_job.command.job_id) != null);
+        try fresh.retireJobRecord(fresh_job.command.job_id);
+        fresh_ep.pumpSubscriber(&fresh_conn, 13);
+        try std.testing.expect(has(try read(fresh_fd, &buf), "\"removed\":true"));
+        try std.testing.expect(fresh.tryReceiveCommand() == null);
     }
 };
 
