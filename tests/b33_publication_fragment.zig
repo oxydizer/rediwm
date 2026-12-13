@@ -11,7 +11,7 @@ const QaB33 = struct {
         finish: ?i64 = null,
         mismatch: bool = false,
     };
-    slots: [2]Slot = .{ .{}, .{} };
+    slots: [2]Slot = .{ .{}, .{} },
     threadlocal var active: ?*QaB33 = null;
 
     fn slot(self: *QaB33, id: JobId) *Slot {
