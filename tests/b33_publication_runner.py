@@ -19,6 +19,69 @@ STEP = """
     b.step("test-qa-b33", "Independent B3.3 publication tests").dependOn(&run_qa_b33.step);
 """
 
+
+# Rewrite only known injected diagnostics in the disposable checkout. Real
+# service/runtime errors retain error severity and fail the Zig test runner.
+FAULT_LOG_REWRITES = (
+    (
+        'std.log.err("Files job record update for job {d} failed: {s}", .{ summary.id, @errorName(err) });',
+        '''if (err == error.QaInjectedUpdate) {
+                        std.log.warn("QA injected update for job {d}: {s}", .{ summary.id, @errorName(err) });
+                    } else {
+                        std.log.err("Files job record update for job {d} failed: {s}", .{ summary.id, @errorName(err) });
+                    }''',
+    ),
+    (
+        'std.log.err("Files terminal record publication abandoned for job {d}", .{summary.id});',
+        '''if (err == error.QaInjectedUpdate) {
+                        std.log.warn("QA injected publication abandonment for job {d}", .{summary.id});
+                    } else {
+                        std.log.err("Files terminal record publication abandoned for job {d}", .{summary.id});
+                    }''',
+    ),
+    (
+        'std.log.err("Files job {d} retirement request failed: {s}", .{ summary.id, @errorName(err) });',
+        '''if (err == error.QaInjectedRetirement) {
+                        std.log.warn("QA injected retirement for job {d}: {s}", .{ summary.id, @errorName(err) });
+                    } else {
+                        std.log.err("Files job {d} retirement request failed: {s}", .{ summary.id, @errorName(err) });
+                    }''',
+    ),
+)
+
+EXPECTED_FAULTS = {
+    "QA B33 A transient publication failure": (1, 0, 0),
+    "QA B33 B bounded publication abandonment": (2, 1, 0),
+    "QA B33 C transient retirement failure": (0, 0, 1),
+    "QA B33 D abandonment then retirement failure": (2, 1, 1),
+    "QA B33 persistent retirement failure retains ownership": (0, 0, 4),
+}
+
+def verify_cases(output, names):
+    # Zig prints injected diagnostics between the case heading and its OK.
+    # Split at each test heading; never search ahead into a different case.
+    sections = re.split(r"(?m)(?=^\d+/\d+\s+)", output)
+    seen = set()
+    for section in sections:
+        match = re.match(r"^\d+/\d+\s+\S+\.test\.(QA B33 [^\r\n]*?)\.\.\.", section)
+        if not match:
+            continue
+        name = match.group(1)
+        if name not in names or name in seen:
+            raise RuntimeError("unexpected or repeated QA B33 test: " + name)
+        seen.add(name)
+        if not section.rstrip().endswith("OK"):
+            raise RuntimeError("named QA B33 test did not end in OK: " + name)
+        counts = (
+            section.count("QA injected update for job"),
+            section.count("QA injected publication abandonment for job"),
+            section.count("QA injected retirement for job"),
+        )
+        if counts != EXPECTED_FAULTS[name]:
+            raise RuntimeError(f"{name}: expected faults {EXPECTED_FAULTS[name]}, got {counts}")
+    if seen != set(names):
+        raise RuntimeError("missing QA B33 named tests: " + ", ".join(sorted(set(names) - seen)))
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
@@ -57,19 +120,25 @@ def main():
                 raise RuntimeError("candidate already contains fixture")
             with target.open("ab") as output:
                 output.write(b"\n" + fragment)
+            injected_source = target.read_text()
+            for original, replacement in FAULT_LOG_REWRITES:
+                if injected_source.count(original) != 1:
+                    raise RuntimeError("unsupported candidate diagnostic layout: " + original)
+                injected_source = injected_source.replace(original, replacement)
+            target.write_text(injected_source)
             result = subprocess.run(
                 ["zig", "build", "test-qa-b33", "-Doptimize=Debug"],
                 cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, errors="replace", timeout=600,
             )
             print(result.stdout, end="")
-            for name in names:
-                count = len(re.findall(r"^.*test\." + re.escape(name) + r"\.\.\.OK\s*$", result.stdout, re.M))
-                if count != 1:
-                    print("NOT QUALIFIED: expected one passing marker:", name, count)
-                    return 1
             if result.returncode:
                 print("NOT QUALIFIED: nonzero runner exit", result.returncode)
+                return 1
+            try:
+                verify_cases(result.stdout, names)
+            except RuntimeError as err:
+                print("NOT QUALIFIED:", err)
                 return 1
             print("PASS: all five independent B3.3 cases")
             return 0
