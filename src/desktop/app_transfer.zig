@@ -98,13 +98,12 @@ pub fn dropSnapshot(self: *App, snap: DragSnapshot, ctrl: bool) void {
 fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
     const target_index = self.hit(self.x, self.y);
     const target: ?dnd.DropTarget = if (target_index) |i| .{
-        .blocked = self.icons.items[i].item.volume != null,
         .builtin = switch (self.icons.items[i].item.builtin) {
             .none => .none,
             .home => .home,
             .trash => .trash,
         },
-        .folder = self.icons.items[i].item.folder,
+        .folder = self.icons.items[i].item.folder or self.icons.items[i].item.volume != null,
         .dragged = self.icons.items[i].item.isFile() and snap.holds(self.icons.items[i].item.path),
     } else null;
     const action = dnd.dropAction(target, ctrl);
@@ -144,6 +143,19 @@ fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
         },
         else => null,
     };
+    if (target_index) |i| {
+        if (self.icons.items[i].item.volume) |volume| {
+            defer a.free(destination.?);
+            self.worker.enqueue(.{
+                .kind = .volume_drop,
+                .path = destination.?,
+                .volume = volume.target,
+                .drop_operation = operation,
+                .paths = .{ .items = @constCast(sources), .len = sources.len },
+            });
+            return;
+        }
+    }
     self.worker.transfers.submit(.{
         .operation = operation,
         .sources = sources,
