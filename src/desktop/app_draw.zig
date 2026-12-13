@@ -50,8 +50,8 @@ pub fn iconPattern(cr: *c.cairo_t, desktop_icon: *Icon, key: IconRaster.Key, nam
     }
     if (desktop_icon.item.icon) |icon| {
         if (key.hand == .left) {
-            const transform = @import("../ui/drag_preview.zig").artworkTransform(key.hand, 56);
-            c.cairo_translate(cr, @floatFromInt(2 * (ox + 20) + transform.translate_x), 0);
+            const transform = @import("../ui/drag_preview.zig").artworkTransform(key.hand, key.rect.w);
+            c.cairo_translate(cr, @floatFromInt(2 * key.rect.x + transform.translate_x), 0);
             c.cairo_scale(cr, @floatFromInt(transform.scale_x), 1);
         }
         const surface = c.cairo_image_surface_create_for_data(@ptrCast(@constCast(icon.pixels.ptr)), c.CAIRO_FORMAT_ARGB32, icon.size, icon.size, icon.size * 4);
