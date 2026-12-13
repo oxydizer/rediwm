@@ -100,8 +100,7 @@ pub const Transfers = struct {
     // Guarded by the mutex.
     queue: std.ArrayList(Request) = .empty,
     landed: std.ArrayList(Landed) = .empty,
-    notice_buf: [256]u8 = undefined,
-    notice_len: usize = 0,
+    notifications: @import("notification_queue.zig").Queue = .{},
     // The thread's own.
     fd: c_int = -1,
     input: std.ArrayList(u8) = .empty,
@@ -126,6 +125,7 @@ pub const Transfers = struct {
         self.closeConnection();
         for (self.queue.items) |request| request.deinit();
         self.queue.deinit(a);
+        self.notifications.deinit(a);
         for (self.landed.items) |landed| a.free(landed.path);
         self.landed.deinit(a);
         self.input.deinit(a);
@@ -176,29 +176,30 @@ pub const Transfers = struct {
         return count;
     }
 
-    /// Main thread: a message for the user, once.
-    pub fn takeNotice(self: *Transfers, out: []u8) usize {
+    /// Main thread: detach pending messages, then publish outside the mutex.
+    pub fn takeNotifications(self: *Transfers) @import("notification_queue.zig").Queue {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const length = @min(out.len, self.notice_len);
-        @memcpy(out[0..length], self.notice_buf[0..length]);
-        self.notice_len = 0;
-        return length;
+        return self.notifications.detach();
     }
 
-    fn setNoticeLocked(self: *Transfers, text: []const u8) void {
-        const length = @min(text.len, self.notice_buf.len);
-        @memcpy(self.notice_buf[0..length], text[0..length]);
-        self.notice_len = length;
+    fn setNoticeLocked(self: *Transfers, message: []const u8) void {
+        self.notifications.append(a, message) catch |err| {
+            std.log.err("desktop transfer notification queue: {}: {s}", .{ err, message });
+            return;
+        };
         signal(self.worker.wake_main);
     }
 
     fn notice(self: *Transfers, comptime fmt: []const u8, args: anytype) void {
-        var buf: [256]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, fmt, args) catch buf[0..];
+        const message = std.fmt.allocPrint(a, fmt, args) catch |err| {
+            std.log.err("desktop transfer notification format: {}", .{err});
+            return;
+        };
+        defer a.free(message);
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        self.setNoticeLocked(text);
+        self.setNoticeLocked(message);
     }
 
     fn run(self: *Transfers) void {

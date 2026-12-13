@@ -486,12 +486,9 @@ pub const App = struct {
             if (card.poll()) self.invalidate();
             if (self.edit != .trash_properties and card.task == null) self.closeTrashCard();
         }
-        const error_len = self.worker.takeError(&self.notice);
-        if (error_len > 0) {
-            self.notice_len = error_len;
-            self.notice_until = now + 5000;
-            self.invalidate();
-        }
+        var notifications = self.worker.takeNotifications();
+        defer notifications.deinit(std.heap.c_allocator);
+        for (notifications.messages.items) |message| self.host.notify(message);
         self.updateLaunch(now);
         self.stepTransfers(now);
         if (self.notice_until != 0 and now >= self.notice_until) {
