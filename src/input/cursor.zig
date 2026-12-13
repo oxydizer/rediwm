@@ -57,6 +57,7 @@ pub fn reloadCursorTheme(input: *Input) void {
 /// Xwayland exactly as they were. A reload keeps the requested Hyprcursor
 /// id, drops a native theme that will not load and draws the companion.
 pub fn applyCursorThemeImpl(input: *Input, theme: []const u8, hypr_id: []const u8, size: u32, force: bool, picker: bool) bool {
+    defer input.server.shell.cursor_preferences.publish();
     const same_xcursor = size == input.cursor_theme_size and std.mem.eql(u8, theme, cursorThemeName(input));
     const same_hypr = std.mem.eql(u8, hypr_id, hypr_cursor.requested(input));
     if (!force and same_xcursor and same_hypr and !input.hypr.failed) return true;
