@@ -364,7 +364,7 @@ bool vk_frame_submit(struct pass *pass) {
         !vk_ok(device, vkEndCommandBuffer(commands->acquire), "end acquire"))
         goto discard;
     size_t count = frame->waits.size / sizeof(VkSemaphore);
-    VkPipelineStageFlags *stages = calloc(count, sizeof(*stages));
+    VkPipelineStageFlags *stages = count ? calloc(count, sizeof(*stages)) : NULL;
     if (!stages && count) goto discard;
     for (size_t i = 0; i < count; i++)
         stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
