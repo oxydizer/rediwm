@@ -4,6 +4,7 @@
 //! It owns all access to Runtime after startup; windows retain only Service
 //! handles and immutable updates.
 const std = @import("std");
+const builtin = @import("builtin");
 const io_thread_guard = @import("io_thread_guard.zig");
 const stalls_mod = @import("io_coordinator_stalls.zig");
 const io_service_tasks = @import("io_service_tasks.zig");
@@ -149,10 +150,19 @@ const codes = @import("io_coordinator_codes.zig");
 pub const RejectionCode = codes.RejectionCode;
 pub const rejectionCode = codes.rejectionCode;
 
+/// Test-only callbacks observe each attempted boundary and may inject an error.
+/// Returning null delegates to the real service/runtime. Fixture owns context.
+pub const PublicationTestHooks = struct {
+    context: *anyopaque,
+    before_update: *const fn (*anyopaque, io_service.JobRecord) ?anyerror,
+    before_retirement: *const fn (*anyopaque, JobId) ?anyerror,
+};
+
 pub const Coordinator = struct {
     allocator: Allocator,
     service: *io_service.Service,
     runtime: *io_runtime.Runtime,
+    publication_test_hooks: if (builtin.is_test) ?PublicationTestHooks else void = if (builtin.is_test) null else {},
     /// Delete, trash and empty-trash jobs (`io_coordinator_deletions.zig`).
     deletion_pool: *io_deletion.Pool = undefined,
     deletion_context: io_deletion.Context = undefined,
@@ -716,6 +726,33 @@ pub const Coordinator = struct {
     /// cancellation and conflict changes are written at once; progress at
     /// most every `progress_interval_ms`; a speed sample every second.
     /// Returns the next time throttled work is due, if any.
+    fn updatePublishedRecord(self: *Coordinator, record: io_service.JobRecord) anyerror!void {
+        if (builtin.is_test) {
+            if (self.publication_test_hooks) |hooks| {
+                if (hooks.before_update(hooks.context, record)) |err| return err;
+            }
+        }
+        return self.service.updateJobRecord(record);
+    }
+
+    fn requestPublishedRetirement(self: *Coordinator, job_id: JobId) anyerror!void {
+        if (builtin.is_test) {
+            if (self.publication_test_hooks) |hooks| {
+                if (hooks.before_retirement(hooks.context, job_id)) |err| return err;
+            }
+        }
+        return self.runtime.requestJobRetirement(job_id);
+    }
+
+    /// Drive the actual publication and retirement passes without a thread.
+    /// The fixture owns the coordinator, runtime, service and notifier.
+    pub fn testPublicationPass(self: *Coordinator, now: i64) ?i64 {
+        if (!builtin.is_test) @compileError("test fixture only");
+        const deadline = self.publishRecords(now);
+        self.retireReadyJobs();
+        return deadline;
+    }
+
     fn publishRecords(self: *Coordinator, now: i64) ?i64 {
         const manager = &self.runtime.manager;
         const head = manager.nextConflict();
@@ -763,7 +800,7 @@ pub const Coordinator = struct {
                 next.rate_bytes_per_second != previous.rate_bytes_per_second;
 
             if (!entry.terminal_publication_abandoned and (structural or (progressed and now - entry.last_progress_ms >= progress_interval_ms))) {
-                if (self.service.updateJobRecord(next)) |_| {
+                if (self.updatePublishedRecord(next)) |_| {
                     entry.record = next;
                     entry.last_progress_ms = now;
                     entry.terminal_publication_failures = 0;
@@ -784,7 +821,7 @@ pub const Coordinator = struct {
             // Request retirement only after terminal publication or explicit
             // abandonment. A failed request retains ownership for retry.
             if (next.state.isTerminal() and !entry.retirement_requested) {
-                if (self.runtime.requestJobRetirement(summary.id)) |_| {
+                if (self.requestPublishedRetirement(summary.id)) |_| {
                     entry.retirement_requested = true;
                 } else |err| {
                     std.log.err("Files job {d} retirement request failed: {s}", .{ summary.id, @errorName(err) });
