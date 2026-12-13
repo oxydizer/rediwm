@@ -27,14 +27,14 @@ const QaB33 = struct {
         if (s.finish) |first| {
             if (first != record.finished_at_ms) s.mismatch = true;
         } else s.finish = record.finished_at_ms;
-        if (s.updates <= s.fail_updates) return error.UnknownJob;
+        if (s.updates <= s.fail_updates) return error.QaInjectedUpdate;
         return null;
     }
     fn retirement(ctx: *anyopaque, id: JobId) ?anyerror {
         const self: *QaB33 = @ptrCast(@alignCast(ctx));
         const s = self.slot(id);
         s.requests += 1;
-        if (s.requests <= s.fail_requests) return error.OutOfMemory;
+        if (s.requests <= s.fail_requests) return error.QaInjectedRetirement;
         return null;
     }
     fn receive(record: io_service.JobRecord, _: []const u8, _: []const u8) void {
