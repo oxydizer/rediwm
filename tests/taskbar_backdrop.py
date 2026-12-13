@@ -42,7 +42,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from taskbar_contrast import (  # noqa: E402
-    CONTROLS, DARK, LIGHT, REFERENCE_TOLERANCE, Options, Profile, Run, Session,
+    CONTROLS, DARK, LIGHT, REFERENCE_TOLERANCE, Options, Profile, Run, Sample, Session,
     check, same_minute,
 )
 
@@ -64,6 +64,27 @@ BACKDROP_PROFILES: Dict[str, Profile] = {p.name: p for p in (
 
 def tolerance_of(output: dict) -> int:
     return TOLERANCE.get(round(float(output["scale"]), 2), REFERENCE_TOLERANCE)
+
+
+def mean_relative_luminance(sample: Sample) -> float:
+    """Mean Rec. 709 luminance of the decoded sRGB screenshot pixels."""
+    def linear(level: int) -> float:
+        value = level / 255
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+    levels = [linear(level) for level in range(256)]
+    return sum(0.2126 * levels[r] + 0.7152 * levels[g] + 0.0722 * levels[b]
+               for r, g, b in sample.pixels) / len(sample.pixels)
+
+
+def check_filtered_mode(session: Session, output: dict) -> None:
+    if os.environ.get("REDIWM_BACKDROP_CAPTURE") != "filtered":
+        return
+    log = Path(session.log.name).read_text(errors="replace")
+    check(log.count("backdrop capture: filtered\n") == 1, "missing or repeated backdrop capture selection")
+    unsupported = session.renderer != "gles2" or float(output["scale"]) != 1
+    fallbacks = log.count("backdrop capture: filtered fell back to reduced")
+    check(fallbacks == int(unsupported), f"expected {int(unsupported)} capture fallback messages, got {fallbacks}")
 
 
 def bar_box(session: Session, output: dict) -> dict:
@@ -117,7 +138,12 @@ def run_sweep(session: Session, output: dict, window_id: int, what: str) -> None
     x = bar["x"] + bar["width"] // 2 - width // 2
     box = sweep_band(output, bar, x, width)
     clock = session.control_box(output, CLOCK)
-    for step, y in sweep_tops(bar, output):
+    steps = sweep_tops(bar, output)
+    phase_values = []
+    if float(output["scale"]) == 1:
+        # Consecutive device-pixel steps through one quarter-size grid cycle.
+        steps += [(f"phase-{phase}", bar["y"] - 80 + phase) for phase in range(4)]
+    for step, y in steps:
         session.place(window_id, x, y, width, 160)
         where = f"{what}, window top at {step}"
 
@@ -134,6 +160,8 @@ def run_sweep(session: Session, output: dict, window_id: int, what: str) -> None
         band_partial, clock_partial, band_full, clock_full = same_minute(pair)
         difference = band_partial.max_difference(band_full)
         session.notes[f"{what} {step}: band partial vs full"] = difference
+        if step.startswith("phase-"):
+            phase_values.append(mean_relative_luminance(band_full))
         check(difference <= tolerance_of(output),
               f"{where}: the incrementally drawn bar differs from a full redraw by {difference} levels")
         if clock_partial is None:
@@ -149,6 +177,15 @@ def run_sweep(session: Session, output: dict, window_id: int, what: str) -> None
             check(polarity == clock_full.polarity(),
                   f"{where}: the clock was {polarity} after the move and {clock_full.polarity()} "
                   f"after a full redraw")
+    if phase_values:
+        # The live sweep changes geometric coverage as well as sampling phase.
+        # The renderer's constant-coverage oracle isolates sampling variance.
+        spread = max(phase_values) - min(phase_values)
+        session.notes[f"{what}: phase luminance"] = phase_values
+        session.notes[f"{what}: phase luminance range"] = spread
+        print(f"  {what} phase mean Y: {', '.join(f'{value:.6f}' for value in phase_values)} "
+              f"(range {spread:.6f})", flush=True)
+    check_filtered_mode(session, output)
 
 
 def stationary(session: Session, output: dict, window_id: int, what: str) -> None:

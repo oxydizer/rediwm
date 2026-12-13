@@ -773,12 +773,15 @@ static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, str
     }
     printf("PASS: %s resists isolated bright and dark taps, turns exactly at its majority, follows fills, reads its own statistic in its diagnostic and falls back without a blur\n", name);
 }
+#include "scene_pass_test_backdrop_area.c"
+
 static void backdrop_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator) {
     struct image img = {0};
     gate_backdrop_blur(r, allocator, &img);
     gate_backdrop_properties(r, allocator, &img);
     gate_backdrop_front(r, allocator, &img);
     gate_backdrop_redirect(r, allocator, &img);
+    gate_backdrop_area(r, allocator);
     gate_backdrop_dim(r, allocator, &img);
     gate_backdrop_contrast(r, allocator, &img);
     gate_contrast_votes_oracle();
