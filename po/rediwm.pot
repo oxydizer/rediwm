@@ -944,7 +944,7 @@ msgstr ""
 msgid "Automatic updates are off. Applications keep the last applied colors."
 msgstr ""
 
-#: src/system_monitor/app_summary_ram.zig
+#: src/desktop/volume_properties.zig
 msgid "Available"
 msgstr ""
 
@@ -1308,7 +1308,7 @@ msgstr ""
 msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
 msgstr ""
 
-#: src/files/trash_properties.zig
+#: src/desktop/volume_properties.zig
 msgid "Calculating…"
 msgstr ""
 
@@ -1394,6 +1394,10 @@ msgstr ""
 
 #: src/osd_paint.zig
 msgid "Canvas zoom undone"
+msgstr ""
+
+#: src/desktop/volume_properties.zig
+msgid "Capacity"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -2634,6 +2638,10 @@ msgstr ""
 msgid "Could not start deleting this file."
 msgstr ""
 
+#: src/desktop/app_actions.zig
+msgid "Could not start device operation"
+msgstr ""
+
 #: src/files/app_archives.zig
 msgid "Could not start extraction"
 msgstr ""
@@ -3404,15 +3412,15 @@ msgstr ""
 msgid "Effects"
 msgstr ""
 
-#: src/files/app_model.zig
+#: src/desktop/app_actions.zig
 msgid "Eject"
 msgstr ""
 
-#: src/files/app_places.zig
+#: src/desktop/mounted_volumes.zig
 msgid "Ejected"
 msgstr ""
 
-#: src/files/app_places.zig
+#: src/desktop/watcher.zig
 msgid "Ejecting…"
 msgstr ""
 
@@ -3830,6 +3838,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Files transfers (BitTorrent)"
+msgstr ""
+
+#: src/desktop/volume_properties.zig
+msgid "Filesystem"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -5408,6 +5420,10 @@ msgstr ""
 msgid "Mounted"
 msgstr ""
 
+#: src/desktop/volume_properties.zig
+msgid "Mounted volume"
+msgstr ""
+
 #: src/files/app_places.zig
 msgid "Mounting…"
 msgstr ""
@@ -5658,10 +5674,6 @@ msgstr ""
 
 #: src/desktop/app_actions.zig
 msgid "New File"
-msgstr ""
-
-#: src/files/app_dialogs.zig
-msgid "New File.txt"
 msgstr ""
 
 #: src/desktop/app_actions.zig
@@ -9924,7 +9936,7 @@ msgstr ""
 msgid "Use wallpaper"
 msgstr ""
 
-#: src/system_monitor/app_summary_ram.zig
+#: src/desktop/volume_properties.zig
 msgid "Used"
 msgstr ""
 
@@ -11445,7 +11457,7 @@ msgstr ""
 msgid "{name} and {count} more"
 msgstr ""
 
-#: src/files/app_places.zig
+#: src/desktop/mounted_volumes.zig
 msgid "{name} can be safely removed"
 msgstr ""
 

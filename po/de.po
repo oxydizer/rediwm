@@ -3472,8 +3472,8 @@ msgid "New File"
 msgstr "Neue Datei"
 
 #: src/files/app_dialogs.zig
-msgid "New File.txt"
-msgstr "Neue Datei.txt"
+msgid "New file"
+msgstr "Neue Datei"
 
 #: src/desktop/app_actions.zig
 msgid "New Folder"
