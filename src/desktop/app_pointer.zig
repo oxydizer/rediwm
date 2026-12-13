@@ -462,7 +462,7 @@ pub fn endLaunch(self: *App) void {
 }
 
 pub fn wantedCursor(self: *App) host_mod.Cursor {
-    if (self.dragging) return .grabbing;
+    if (self.dragging) return .normal;
     if (self.edit == .open_with and self.pointer_present) {
         if (self.applications) |*picker| {
             const search = picker.searchRect(self.geometry.w, self.geometry.h - self.geometry.bottom);
