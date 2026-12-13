@@ -94,6 +94,18 @@ descriptors:
     return chunk;
 }
 
+static bool texture_set_matches(const struct vk_texture_set *cached, const struct vk_layout *layout,
+                                const struct vk_binding bindings[2]) {
+    if (!cached || cached->layout != layout) return false;
+    for (unsigned i = 0; i < 2; i++) {
+        const struct vk_binding *previous = &cached->bindings[i];
+        if (bindings[i].view != previous->view || bindings[i].layout != previous->layout ||
+            bindings[i].nearest != previous->nearest)
+            return false;
+    }
+    return true;
+}
+
 bool vk_draw(struct pass *pass, const pixman_region32_t *clip, const float *vertices, unsigned count) {
     struct vk_frame *frame = pass->vk;
     struct vk_device *device = frame->device;
@@ -126,14 +138,17 @@ bool vk_draw(struct pass *pass, const pixman_region32_t *clip, const float *vert
     if (vertex_bytes) memcpy(chunk->mapped + vertex_offset, vertices, vertex_bytes);
     chunk->used = offset + bytes;
     VkDescriptorSet sets[2] = {VK_NULL_HANDLE, chunk->uniforms};
-    bool same = frame->last_textures && frame->last_layout == layout;
-    for (unsigned i = 0; i < 2; i++) {
-        same = same && bindings[i].view == frame->last_bindings[i].view &&
-               bindings[i].layout == frame->last_bindings[i].layout &&
-               bindings[i].nearest == frame->last_bindings[i].nearest;
+    struct vk_texture_set *cached = frame->last_texture_set;
+    if (!texture_set_matches(cached, layout, bindings)) {
+        cached = NULL;
+        for (unsigned i = 0; i < FRAME_TEXTURE_SET_CACHE_SIZE; i++) {
+            if (!texture_set_matches(&frame->texture_sets[i], layout, bindings)) continue;
+            cached = &frame->texture_sets[i];
+            break;
+        }
     }
-    if (same)
-        sets[0] = frame->last_textures;
+    if (cached)
+        sets[0] = cached->set;
     else {
         if (!vk_ok(device,
                    vkAllocateDescriptorSets(
@@ -159,10 +174,12 @@ bool vk_draw(struct pass *pass, const pixman_region32_t *clip, const float *vert
                                                .pImageInfo = &info[i]};
         }
         vkUpdateDescriptorSets(device->dev, 2, writes, 0, NULL);
-        frame->last_layout = layout;
-        frame->last_textures = sets[0];
-        memcpy(frame->last_bindings, bindings, sizeof(bindings));
+        // Eviction forgets the set. Its pool and image views stay live until frame retirement.
+        cached = &frame->texture_sets[frame->next_texture_set];
+        *cached = (struct vk_texture_set){.bindings = {bindings[0], bindings[1]}, .layout = layout, .set = sets[0]};
+        frame->next_texture_set = (frame->next_texture_set + 1) % FRAME_TEXTURE_SET_CACHE_SIZE;
     }
+    frame->last_texture_set = cached;
     vk_render_begin(frame);
     VkCommandBuffer draw_commands = frame->commands->draws;
     if (pipeline != frame->bound_pipeline) {

@@ -265,6 +265,14 @@ The patched and stock Debug fixtures passed query exhaustion, discarded recordin
 
 A combined API and validation capture tied both leaked handles to a wlroots `B8G8R8A8_UNORM` upload image and its bound memory. wlroots waited for device idle and drained deferred command-buffer resources, then went through its remaining live textures. A live upload still retaining its last command-buffer pointer was deferred again to a list that had already been drained. Patch `0006` clears that pointer during the final texture walk. It uses the existing idle wait. Replaying the same application binary with the patched library passed all 96 window captures, four Vulkan resize/disconnect cycles and the two-output release check. Khronos validation reported zero attachment hazards and zero teardown diagnostics in the replay. Stock wlroots builds require equivalent upstream or distribution fixes. Logs are in `zig-out/test-artifacts/bc5-teardown-objects/` and `zig-out/test-artifacts/bc5-teardown-fixed/`.
 
+#### Frame-local descriptor reuse
+
+Replaying the overlap binding sequence predicted 21.6% hits with one entry, 46.9% with eight entries and 52.1% with sixteen. The eight-entry cache keeps the consecutive fast path and looks for older sets by descriptor layout, both image views, both image layouts, and both filters. Entries belong to one frame. Eviction only forgets an entry and the immutable Vulkan set remains allocated in its frame chunk. The frame's existing fence still protects the descriptor pools and sampled image views.
+
+Separate API captures confirmed 21.5% versus 46.9% hits in comparable overlap runs. Descriptor allocations, including the uniform set, fell from 54.7 per frame to 37.3 per frame, a 31.8% reduction. On the same patched wlroots build, paired headless CPU p95 fell by 0.169/0.044 ms for overlap and 0.013/0.008 ms for popup in forward/reverse order. Instrumented GPU p95 fell by 0.006/0.005 ms and 0.008/0.006 ms, respectively. Both directions delivered all inputs with zero dropped GPU samples and zero tracked texture allocations. These are short headless trials. The saved API counts isolate the descriptor reduction. Raw data is in `zig-out/test-artifacts/bc5-descriptor-abba/`.
+
+Vulkan/GLES2 pixel gates and the explicit-sync capture and two-output stress passed with the cache enabled. The patched run reported zero Khronos attachment or teardown diagnostics. Logs are in `zig-out/test-artifacts/bc5-descriptor-validation/`.
+
 ## BC6 — Paired Gaussian sampling
 
 `REDIWM_BACKDROP_GAUSSIAN=original` selects the default 49-tap kernel. `REDIWM_BACKDROP_GAUSSIAN=paired` opts into the 25-lookup GLES2 kernel. The process reads the selector once and logs the effective mode once. Vulkan retains its original SPIR-V and kernel. GLES2 needs at least 23 bits of fragment precision and a linked paired shader. A draw with inverted valid limits or a degenerate effective sigma also uses the original path.
