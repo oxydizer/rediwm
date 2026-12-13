@@ -15,7 +15,7 @@ FLAG_BITS = {"POLY": 1, "LINEAR": 2, "CLIENT_COLOR": 4, "EXTERNAL": 8}
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = ROOT / "src/shaders"
-PROGRAMS = ("shaped", "blur", "pane", "ribbon", "encode")
+PROGRAMS = ("shaped", "blur", "pane", "ribbon", "encode", "area_reduce")
 STAGES = ("vert", "frag")
 
 
@@ -42,10 +42,12 @@ def fields(program):
 
 def expand(filename):
     source = (SHADERS / filename).read_text()
-    return re.sub(r'^#include "(\w+\.glsl)"$', lambda match: expand(match[1]), source, flags=re.M)
+    return re.sub(r'^#include "(\w+(?:\.\w+)*\.glsl)"$', lambda match: expand(match[1]), source, flags=re.M)
 
 
 def variants(program, api):
+    if program == "area_reduce" and api == "vulkan":
+        return
     flags = ()
     if program == "shaped":
         flags = ("POLY", "LINEAR", "CLIENT_COLOR")

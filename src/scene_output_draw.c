@@ -133,13 +133,10 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         return;
     }
     if (e->reblur && !backdrop) {
-        // Draw what lies below the effect, bottom up, into a quarter-size image of
-        // the region the blur reads, and blur that (stage 5f): no full-size copy.
+        // Replay what lies below the effect, bottom up, over its padded region.
         c->region = device_box(e->padded, v);
         c->sigma = e->sigma * v->scale;
-        // A quarter of the logical size, as glass.c blurred: the same pixels at any
-        // scale (a quarter of the device size cost 2.25 times more at 1.5).
-        rediwm_scene_pass_begin_backdrop(pass, c->region, 4 * (float)v->scale);
+        rediwm_scene_pass_begin_effect_backdrop(pass, c->region, (float)v->scale);
         struct entry *entries = r->entries.data;
         const size_t len = r->entries.size / sizeof(*entries);
         const size_t here = (size_t)(e - entries);

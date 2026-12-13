@@ -37,6 +37,8 @@ Read once and log once: REDIWM_BACKDROP_CAPTURE unset = existing path; half = ha
 
 Gate: Debug build, shader regeneration/verification and renderer unit tests.
 
+BC2 implementation checkpoint. The material entry point selects reduced (quarter logical), half (factor 2 in device pixels), full (factor 1), or filtered (factor 1 replay followed by factor 4 Gaussian input). Panorama wallpaper retains its explicit factor. Filtered uses a separate GLES-only program and renderer-wide capture texture for each encoding. Its aligned blocks start at the padded region origin, including for nonmultiples of four and offscreen regions. Each of the four bilinear centers is clamped before normalization by scratch capacity. The Gaussian reads the filled reduced viewport and retains its existing 49-tap kernel and device sigma. Unsupported backend/scale, shader or viewport limitations, and capture allocation failure select reduced replay before drawing. Shader regeneration and verification preserve the existing SPIR-V artifacts. Renderer gates passed with existing backdrop callers; BC3 exercises the new path and the material entry point.
+
 ## BC3 — Deterministic visual qualification
 
 Extend renderer backdrop tests and tests/taskbar_backdrop.py. Compare reduction against CPU area-average oracle (test only). Sweep one- and two-pixel horizontal, vertical and diagonal features across sampling phases; quantify luminance variation and coverage rather than only screenshot equality. Test uniform fields, broad brightness transitions, moving windows, output boundaries, overlapping glass, incremental versus full reconstruction, stationary stability and scratch reuse. Require measurable improvement over existing capture.

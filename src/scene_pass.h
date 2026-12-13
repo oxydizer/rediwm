@@ -172,6 +172,8 @@ void rediwm_scene_renderer_destroy_backdrop(struct rediwm_scene_renderer *, stru
 // which starts black. The caller draws the items below the effect, bottom up,
 // clipped as it likes; nothing reaches the buffer meanwhile.
 void rediwm_scene_pass_begin_backdrop(struct wlr_render_pass *, struct wlr_box region, float factor);
+// Material replay with the process's experimental capture mode and output scale.
+void rediwm_scene_pass_begin_effect_backdrop(struct wlr_render_pass *, struct wlr_box region, float scale);
 // Blurs that image with a Gaussian of `sigma` device pixels into `*backdrop`
 // (created if NULL) and returns drawing to the buffer. Beyond the buffer's edge
 // the blur replicates it.

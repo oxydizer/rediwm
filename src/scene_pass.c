@@ -254,6 +254,7 @@ void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *r) {
             glDeleteProgram(r->ribbon.id);
             glDeleteBuffers(1, &r->ribbon_vertices);
             glDeleteProgram(r->blur.id);
+            glDeleteProgram(r->area_reduce.id);
             glDeleteProgram(r->pane.id);
             for (size_t i = 0; i < CLIENT_PROGRAMS; i++) glDeleteProgram(r->client[i].id);
             scene_pass_linear_destroy(r);
@@ -269,6 +270,7 @@ void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *r) {
             free(r->card_target);
         }
         for (unsigned i = 0; i < 2; i++) {
+            scene_target_finish(r, &r->scratch[i].capture);
             scene_target_finish(r, &r->scratch[i].prefix);
             scene_target_finish(r, &r->scratch[i].temp);
         }
