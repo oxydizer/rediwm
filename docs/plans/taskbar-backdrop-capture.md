@@ -287,6 +287,24 @@ Each capture reported twelve invalidations and four flushes. There were two inva
 
 Each profile held one graphics submission with two command buffers. The acquire buffer took 2.8–3.4 µs and its end timestamp overlapped the draw buffer's start timestamp by 0.16–0.20 µs. The captures show no positive gap at that boundary and cannot establish normal inter-submit gaps. The ASIC metadata recorded graphics clocks of 2,387–2,390 MHz and a 1,000 MHz memory clock. The barrier cost in these samples does not justify narrowing a synchronization dependency.
 
+#### Native GLES2 and Vulkan comparison
+
+Use one enabled fixed-refresh SDR output at scale 1 and an active text VT. Build both Debug variants from the same revision against the same private wlroots library. Set the render node for the GPU under test.
+
+```sh
+prefix="$PWD/zig-out/bc5-native-wlroots"
+export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+scripts/build-wlroots.sh "$prefix"
+scripts/with-wlroots.sh "$prefix" zig build -Dwlroots-prefix="$prefix" -p zig-out/bc5-native-debug
+scripts/with-wlroots.sh "$prefix" zig build -Dwlroots-prefix="$prefix" -Dframe-trace=true -p zig-out/bc5-native-trace
+scripts/with-wlroots.sh "$prefix" python3 tests/taskbar_renderer_perf.py \
+    --binary zig-out/bc5-native-debug/bin/rediwm \
+    --trace-binary zig-out/bc5-native-trace/bin/rediwm \
+    --out "zig-out/test-artifacts/bc5-native-renderers-$(date +%Y%m%d-%H%M%S)"
+```
+
+Each build runs GLES2 then Vulkan, followed by Vulkan then GLES2, with full capture and the paired Gaussian in every session. The runner records idle, overlap and popup motion at 60 Hz and at the output refresh rate, and autonomous menu animation. `summary.csv` holds the raw workload summaries. `paired.csv` keeps each Vulkan-minus-GLES2 observation by trial direction. Read CPU/GPU percentiles from regular rows and hardware cadence, missed refreshes and storage from traced rows. GPU elapsed uses backend-specific timestamp boundaries, as described above. Check input delivery and commit counts before interpreting cadence. Compare appearance on the same output during overlap movement and with a popup open, including output edges, text polarity and incremental damage.
+
 ## BC6 — Paired Gaussian sampling
 
 `REDIWM_BACKDROP_GAUSSIAN=original` selects the default 49-tap kernel. `REDIWM_BACKDROP_GAUSSIAN=paired` opts into the 25-lookup GLES2 kernel. The process reads the selector once and logs the effective mode once. Vulkan retains its original SPIR-V and kernel. GLES2 needs at least 23 bits of fragment precision and a linked paired shader. A draw with inverted valid limits or a degenerate effective sigma also uses the original path.
