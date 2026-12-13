@@ -331,14 +331,13 @@ static void enable_paired_blur(struct rediwm_scene_renderer *r) {
     }
     const char *reason = "";
     if (requested == PAIRED) {
-        if (r->vk) reason = " (paired requires GLES2)";
-        else {
+        if (!r->vk) {
             GLint range[2], precision;
             glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, range, &precision);
             if (precision < 23) reason = " (paired requires 23-bit fragment precision)";
-            else if (!scene_pass_program_init(r, &r->blur_paired, PROGRAM_BIT_NONE, SHADER_BLUR_PAIRED, 0))
-                reason = " (paired shader unavailable)";
         }
+        if (!*reason && !scene_pass_program_init(r, &r->blur_paired, PROGRAM_BIT_NONE, SHADER_BLUR_PAIRED, 0))
+            reason = " (paired shader unavailable)";
     }
     if (!logged) {
         wlr_log(WLR_INFO, "backdrop gaussian: %s%s", r->blur_paired.id ? "paired" : "original", reason);

@@ -46,7 +46,7 @@ def expand(filename):
 
 
 def variants(program, api):
-    if program in ("area_reduce", "blur_paired") and api == "vulkan":
+    if program == "area_reduce" and api == "vulkan":
         return
     flags = ()
     if program == "shaped":
