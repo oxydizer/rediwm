@@ -289,18 +289,24 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
         // 0: the theme's own blur.
         glass.Effect.setSigma(menu.glass_effect, materialBlur(menu));
     }
-    if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| menu.material.sync(output, menu.buffer_node, .{
-        .final = menu.panel_box,
-        .radius = theme.global.start_menu_radius,
-        .reveal = menu.projector.reveal,
-        .fill = theme.global.start_menu_bg,
-    });
+    if (menu.wantsMaterial()) {
+        if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| menu.material.sync(output, menu.buffer_node, .{
+            .final = menu.panel_box,
+            .radius = theme.global.start_menu_radius,
+            .reveal = menu.projector.reveal,
+            .fill = theme.global.start_menu_bg,
+        });
+    } else {
+        // Do not leave a moving Start material in the global frame hub.
+        menu.material.release();
+    }
     menu.projector.restack(menu.buffer_node);
     if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
 }
 
 /// The backdrop blur the menu's background material asks for, 0 for none.
 fn materialBlur(menu: *const StartMenu) f32 {
+    if (!menu.wantsMaterial()) return 0;
     const look = @import("../effects/material_scene.zig").current(menu.server) orelse return 0;
     return look.blur;
 }
@@ -309,14 +315,11 @@ fn materialBlur(menu: *const StartMenu) f32 {
 const chevron_tail: i32 = 16;
 const popup_gap: i32 = 12;
 
-/// Start in start mode, not projected, on a theme whose popups keep their
-/// tail (glass popups have none).
+/// Unprojected Start always keeps its conventional tail, including over
+/// blurred backdrops. The independent popup-material switch cannot hide it.
 fn chevronWanted(menu: *const StartMenu) bool {
-    return menu.mode == .start and !menu.server.config.compositor.taskbar_position.vertical() and !menu.projector.on() and
-        !@import("../effects/laser_scene.zig").enabled(menu.server, .start) and
-        !theme.global.popup_blur and
-        // No filled tail under a panel whose fill a material replaces.
-        @import("../effects/material_scene.zig").current(menu.server) == null;
+    return menu.mode == .start and !menu.server.config.compositor.taskbar_position.vertical() and
+        !menu.server.config.compositor.start_projection and !menu.projector.on();
 }
 
 /// Paint and place the chevron under the panel, its tip over the start
