@@ -127,7 +127,11 @@ def run(binary, scale):
                 # Reduced motion stops the drift but does not remove the fill.
                 reopen(material(True, projected=True, animated=True, reduced=True))
                 time.sleep(.25)
+                assert ipc.get_perf()["anim_reduced_motion"], "reduced motion config not active"
                 frames, paints = idle()
+                if frames > 1 or paints:
+                    print("REDUCED MOTION DIAGNOSTICS:", ipc.get_perf(), flush=True)
+                    print("LIVE ANIMATIONS:", ipc.query("get_animations"), flush=True)
                 assert frames <= 1 and paints == 0, f"reduced motion still drifted: {frames} frames"
 
                 for preset in ("clear", "frosted"):
