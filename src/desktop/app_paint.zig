@@ -177,6 +177,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
             .selection = icon.selection_amount,
             .pulse = if (now < self.launching_until and icon.selected) 1 + 0.035 * @sin(@as(f64, @floatFromInt(@mod(now, 800))) / 800.0 * 2 * std.math.pi) else 1,
             .renaming = self.edit == .rename and icon.selected,
+            .hand = if (drag_index == i) self.drag_hand else .right,
         };
         const group = iconPattern(cr, icon, raster_key, name, cached);
         c.cairo_set_source(cr, group);
@@ -512,7 +513,7 @@ pub fn paintDragImage(self: *App, cr: *c.cairo_t) void {
     }
     if (count > 1) return drawStack(self, cr, rect, context, stack[0..stack_len], count);
     const icons = &self.icons.items[index];
-    const group = iconPattern(cr, icons, .{ .context = context, .rect = rect, .hover = 0, .selection = icons.selection_amount, .pulse = 1, .renaming = false }, icons.item.name, false);
+    const group = iconPattern(cr, icons, .{ .context = context, .rect = rect, .hover = 0, .selection = icons.selection_amount, .pulse = 1, .renaming = false, .hand = self.drag_hand }, icons.item.name, false);
     c.cairo_set_source(cr, group);
     c.cairo_paint_with_alpha(cr, 0.85);
     c.cairo_pattern_destroy(group);
