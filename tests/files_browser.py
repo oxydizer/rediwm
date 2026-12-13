@@ -231,9 +231,9 @@ fi
 
             # 2. New File creation (Ctrl+N)
             send_key(49, modifiers=[29])  # Ctrl+N
-            send_key(28)  # Enter confirms default "New File.txt"
-            wait_for(lambda: (browse_dir / 'New File.txt').is_file(), 'New File.txt was not created on disk')
-            print("Verified New File creation: 'New File.txt'")
+            send_key(28)  # Enter confirms default "New file"
+            wait_for(lambda: (browse_dir / 'New file').is_file(), 'New file was not created on disk')
+            print("Verified New File creation: 'New file'")
 
             # 3. Rename via F2
             # Home key (102) selects the first item (folders first: "New Folder")

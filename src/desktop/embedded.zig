@@ -106,6 +106,7 @@ pub const Desktop = struct {
     const DropAt = struct {
         destination: dnd.Destination,
         path: ?[]const u8 = null,
+        volume: ?@import("mounted_volumes.zig").Target = null,
     };
 
     const WallpaperView = struct {
@@ -581,6 +582,7 @@ pub const Desktop = struct {
         return .{
             .destination = dnd.destination(item.builtin == .trash, item.folder, item.volume != null),
             .path = item.path,
+            .volume = if (item.volume) |volume| volume.target else null,
         };
     }
 
@@ -615,6 +617,7 @@ pub const Desktop = struct {
         self.worker.enqueue(.{
             .kind = .drop,
             .path = if (is_folder) target.path.? else self.worker.dir,
+            .volume = target.volume,
             .drop_operation = if (is_trash) .trash else if (taken.action == .move) .move else .copy,
             .fd = taken.fd,
         });
