@@ -183,20 +183,27 @@ Resolved by this audit: metadata (basename only, above); keyboard routing
 (both wheel paths region-checked); DnD gating (client-side target checks in
 Batch C); footer geometry (one shared source, no third copy).
 
-Provisional, with recommendations for owner review at the Batch B/C checkpoints:
+Owner-approved 2026-12-13 (formerly provisional):
 
-- Collapsed-player play/pause: recommend keeping it in the collapsed header
-  (the 32-px header row fits one 24-px control beside the expand chevron).
-- Narrow arrangement: at the 360 px minimum the single row fits Back/
+- Collapsed player: keep play/pause in the collapsed header, beside the
+  title, expand chevron and playlist toggle. Playback continues while
+  collapsed.
+- Narrow arrangement: at the 360 px minimum the single row keeps Back/
   Forward/Up, a ≥170 px field with the search chevron, the view toggle and
-  one overflow chevron; labelled Sort/Filter/New cannot fit there and fold
-  into the overflow menu below roughly 520 px. Exact split and thresholds to
-  be confirmed visually in Batch D qualification.
-- Git card in playlist mode: recommend suppressing it exactly like Places
-  and Drives (state preserved, input excluded) rather than special-casing.
-- Persistence: player expansion can ride `preferences.zig` (a v7 byte);
-  playlist mode is recommended ephemeral per window. Deferred until the
-  owner confirms both.
+  one overflow chevron; labelled Sort/Filter/New fold into the overflow
+  menu below roughly 520 px. Confirm the exact threshold visually in
+  Batch D qualification.
+- Git card in playlist mode: suppressed exactly like Places and Drives
+  (input excluded, state preserved), no special case.
+- Persistence: player expansion is persisted as a `preferences.zig` v7
+  byte with backward-compatible migration (older layouts load with the
+  expanded default); playlist mode stays ephemeral per window.
+
+Standing requirements from the owner: migrate preferences to v7 without
+breaking older files; retain the basename fallback without introducing a
+metadata subsystem; preserve playback ownership and command semantics
+(`player_link` untouched); keep DnD region gating inside Batch C; keep
+commits focused with restartable checkpoints; do not merge master.
 
 ### Implementation sequence
 
@@ -241,10 +248,12 @@ sidebar-player and playlist-region unit tests.
 Batch A resolved the hidden-sidebar media label (track basename; no artist
 metadata exists end to end, so the artist and separator are omitted, and no
 new metadata subsystem is introduced) and the input-routing approach
-(explicit focus, region-checked routing, gated DnD targets). Provisional
-until owner review: collapsed-header play/pause, the narrow-window overflow
-split, suppressing the Git card like Places and Drives in playlist mode,
-and persistence of player expansion (playlist mode recommended ephemeral).
-The audit section above is the record of what was inspected at `fe204ce0`;
-keep work on feat/files-layout-consolidation; do not merge master without
-owner approval. No implementation or qualification has started.
+(explicit focus, region-checked routing, gated DnD targets). The owner
+approved the four former provisional decisions on 2026-12-13 (collapsed
+play/pause kept; narrow overflow split; Git card suppressed like Places and
+Drives in playlist mode; player expansion persisted via a backward-compatible
+preferences v7 byte, playlist mode ephemeral). The audit section above is
+the record of what was inspected at `fe204ce0`; keep work on
+feat/files-layout-consolidation; do not merge master without owner approval.
+Implementation began with the shared-geometry foundation; qualification
+(Batch E) is pending.
