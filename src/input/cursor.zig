@@ -31,6 +31,14 @@ pub fn hyprcursorThemeName(input: *const Input) []const u8 {
     return hypr_cursor.requested(input);
 }
 
+/// Resolve preview handedness from installed runtime state, not saved preferences.
+pub fn dragPreviewHand(input: *const Input) @import("../ui/drag_preview.zig").Hand {
+    return @import("../drag_preview_handedness.zig").activeHand(
+        cursorThemeName(input),
+        if (input.hypr.theme != null) hyprcursorThemeName(input) else null,
+    );
+}
+
 /// Config reload: switch to a changed `cursor_theme`/`cursor_size`, and the
 /// Hyprcursor id already stored on the running config.
 pub fn applyCursorTheme(input: *Input, theme: []const u8, size: u32) void {
