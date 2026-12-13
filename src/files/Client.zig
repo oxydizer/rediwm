@@ -154,6 +154,7 @@ app: app_mod.App,
 
 fn cursorPreferencesEvent(_: *@import("wayland").client.rediwm.CursorPreferencesV1, event: @import("wayland").client.rediwm.CursorPreferencesV1.Event, self: *Client) void {
     self.drag_hand = if (event.handedness.hand == 1) .left else .right;
+    std.log.info("drag-hand Files received: {d}", .{event.handedness.hand});
 }
 
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
