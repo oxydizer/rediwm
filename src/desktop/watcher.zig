@@ -1013,6 +1013,10 @@ pub const Worker = struct {
                     };
                 }
                 if (operation) |current| {
+                    if (cmd.volume) |target| {
+                        if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path))
+                            return error.VolumeGone;
+                    }
                     if (sources.items.len == 0) return error.EmptyTransfer;
                     const list = try sources.toOwnedSlice(a);
                     const destination: ?[]const u8 = if (current == .trash) null else a.dupe(u8, cmd.path) catch |err| {
