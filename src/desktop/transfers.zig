@@ -383,7 +383,12 @@ pub const Transfers = struct {
         const state = if (job.get("state")) |state_value| if (state_value == .string) state_value.string else "" else "";
         const ended = std.mem.eql(u8, state, "completed") or std.mem.eql(u8, state, "completed_with_errors") or
             std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "cancelled");
-        if (!ended) return;
+        if (!ended) {
+            if (job.get("removed")) |removed| {
+                if (removed == .bool and removed.bool) self.retireUnknown(index);
+            }
+            return;
+        }
         const entry = self.jobs.orderedRemove(index);
         defer entry.deinit();
         const success = std.mem.eql(u8, state, "completed") and
@@ -427,15 +432,18 @@ pub const Transfers = struct {
         return null;
     }
 
+    /// Retire local tracking without claiming a filesystem result.
+    fn retireUnknown(self: *Transfers, index: usize) void {
+        const entry = self.jobs.orderedRemove(index);
+        defer entry.deinit();
+        self.notice(i18n.tr("Unknown transfer outcome, check device connection"));
+        self.completeDrop(entry.tracked_drop, false);
+    }
+
     /// The connection dropped: jobs already accepted carry on in Files.
     fn lost(self: *Transfers) void {
         self.closeConnection();
-        for (self.jobs.items) |job| {
-            self.notice(i18n.tr("Unknown transfer outcome, check device connection"));
-            self.completeDrop(job.tracked_drop, false);
-            job.deinit();
-        }
-        self.jobs.clearRetainingCapacity();
+        while (self.jobs.items.len != 0) self.retireUnknown(0);
     }
 
     fn closeConnection(self: *Transfers) void {
