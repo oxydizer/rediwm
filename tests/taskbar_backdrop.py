@@ -20,7 +20,7 @@ damage audit's does.
 
 Reuses the session, sampling and verdict machinery of
 taskbar_contrast.py; see that module for the environment requirements.
-Runs on GLES2 (`REDIWM_TEST_RENDERER`, default gles2) at scales 1 and 1.5.
+Runs on GLES2 and Vulkan (`REDIWM_TEST_RENDERER`, default gles2).
 Never touches the user's configuration or desktop.
 
   python3 tests/taskbar_backdrop.py                # every scenario, both scales
@@ -59,6 +59,7 @@ TOLERANCE = {1.0: REFERENCE_TOLERANCE, 1.5: 3}
 BACKDROP_PROFILES: Dict[str, Profile] = {p.name: p for p in (
     Profile("scale1"),
     Profile("scale1.5", scale="1.5"),
+    Profile("mixed_geometry", scale="auto", outputs=2),
 )}
 
 
@@ -254,7 +255,7 @@ class Scenario:
 SCENARIOS: Dict[str, Scenario] = {}
 
 
-def scenario(profiles: Tuple[str, ...] = tuple(BACKDROP_PROFILES),
+def scenario(profiles: Tuple[str, ...] = ("scale1", "scale1.5"),
              options: Callable[[], Options] = Options):
     def register(function: Callable[[Session], None]) -> Callable[[Session], None]:
         summary = " ".join((function.__doc__ or "").split("\n\n")[0].split())
@@ -286,6 +287,75 @@ def sweep_framed(session: Session) -> None:
     run_sweep(session, output, framed, "framed")
     stationary(session, output, framed, "framed")
     session.park(framed)
+
+
+@scenario(profiles=("mixed_geometry",))
+def mixed_geometry(session: Session) -> None:
+    """Reconfigure a second output beneath a spanning titlebar and compare the rebuilt caches."""
+    first, second = session.outputs()
+    session.ipc.action("set_desktop_mode", {"mode": "canvas", "persist": True})
+    session.ipc.action("set_output_config", {"output": first["name"], "x": 0, "y": 0})
+    first = session.output(first["name"])
+    seam = first["x"] + first["logical_width"]
+    name = second["name"]
+    session.ipc.action("set_output_config", {"output": name, "x": seam, "y": first["y"]})
+    session.background(LIGHT)
+    wallpaper = session.ipc.query("get_wallpaper")["displayed_path"]
+    # Output settings reload the saved configuration, including the wallpaper.
+    session.ipc.action("set_wallpaper", {"path": wallpaper, "persist": True})
+    session.settle()
+    window_id = session.window("spanning", DARK, decoration="server")
+    session.place(window_id, seam - 128, first["y"] + 82, 320, 180)
+    for scale, transform in ((1.5, "90"), (2, "normal"), (1, "180")):
+        session.ipc.reset_perf()
+        session.ipc.action("set_output_config", {"output": name, "scale": scale, "transform": transform})
+        session.settle(3)
+        second = session.output(name)
+        check(second["scale"] == scale and second["transform"] == transform and second["x"] == seam,
+              f"the second output did not reach the requested geometry: {second}")
+        axes = ("height", "width") if transform == "90" else ("width", "height")
+        check(all(second[f"logical_{axis}"] == int(second[f"buffer_{device_axis}"] / scale)
+                  for axis, device_axis in zip(("width", "height"), axes)),
+              f"unexpected physical dimensions for {second}")
+        check(session.counters()["glass_reblurs"] > 0, f"{scale}/{transform}: no blur rebuilt on reconfiguration")
+
+        window = next(item for item in session.ipc.get_windows() if item["id"] == window_id)
+        titlebar = session.ipc.get_window_debug(window_id)["titlebar_height"]
+        check(window["x"] < seam - 32 and window["x"] + window["width"] > seam + 32 and titlebar >= 16,
+              f"titlebar does not span the seam: {window}, height {titlebar}")
+        label = f"{scale}-{transform}"
+        bands = []
+        for output, x in ((first, seam - 32), (second, seam)):
+            hit = session.ipc.hit_test(x + 16 - output["x"], window["y"] + 12 - output["y"], output=output["name"])
+            check(hit.get("window_id") == window_id, f"titlebar is absent on {output['name']}: {hit}")
+            title_band = {"x": x, "y": window["y"] + 8, "width": 32, "height": 8}
+            bar = bar_box(session, output)
+            bar_x = min(max(bar["x"] + 2, x), bar["x"] + bar["width"] - 34)
+            bar_band = {"x": bar_x, "y": bar["y"] + (bar["height"] - 8) // 2, "width": 32, "height": 8}
+            bands.extend((output, box, kind) for box, kind in ((title_band, "title"), (bar_band, "bar")))
+
+        def pair():
+            before = [session.sample(out, box, f"{label}-{out['name']}-{kind}-partial") for out, box, kind in bands]
+            session.full_redraw(LIGHT)
+            after = [session.sample(out, box, f"{label}-{out['name']}-{kind}-full") for out, box, kind in bands]
+            return before, after
+
+        partial, full = same_minute(pair)
+        for (output, _, kind), before, after in zip(bands, partial, full):
+            difference = before.max_difference(after)
+            check(difference <= tolerance_of(output),
+                  f"{label}: {kind} on {output['name']} differs from full reconstruction by {difference} codes")
+
+    session.ipc.action("set_output_config", {"output": name, "enabled": False})
+    session.settle(3)
+    check(len(session.outputs()) == 1, "second output remained enabled")
+    session.ipc.reset_perf()
+    session.ipc.action("set_output_config", {"output": name, "enabled": True})
+    session.settle(3)
+    second = session.output(name)
+    check(session.counters()["glass_reblurs"] > 0, "no blur reconstructed after re-enabling output")
+    clock = session.control(second, CLOCK, "re-enabled")
+    check(clock.polarity() == "black", f"re-enabled clock over light wallpaper is {clock.polarity()}")
 
 
 # ---- Running -----------------------------------------------------------------

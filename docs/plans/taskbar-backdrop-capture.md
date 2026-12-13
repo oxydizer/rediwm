@@ -149,6 +149,8 @@ The RX 6700 XT full-resolution gate measured 2,626,560 RGB channels per comparis
 
 The original limits remain two RGBA8 codes and 0.003 in linear FP16. The observed two-code cross-backend maximum fits one code per quantized filtering and store pass. For FP16 the cross-backend maximum was one binary16 step immediately below one. The within-backend maximum was two steps there. The existing FP16 budget covers rounding in the hardware interpolation, accumulation and stores for two passes. The half, reduced and fractional-scale reduced cases also passed on both renderers. The experimental filtered capture retains its GLES2-only gate.
 
+At full resolution, both kernels passed all four taskbar reconstruction cases per renderer, including server-framed overlap at scales 1 and 1.5. The paired kernel passed all 25 taskbar contrast cases on each backend. The paired Panorama runs passed the wallpaper, transition, picking and drag cases and all four desktop modes on each backend. The linear-light contrast fixture passed on both renderers.
+
 ### BC5.4 native Vulkan screening
 
 Use an active text VT with one fixed-refresh, tear-free SDR output at scale 1. Set `WLR_RENDER_DRM_DEVICE` if the Vulkan display GPU uses another render node. The runner validates that the selected backend and output match throughout the run.
@@ -176,6 +178,12 @@ sha256sum "zig-out/test-artifacts/$run.tar.gz"
 Use regular rows for CPU and GPU p50/p95/p99 and traced rows for hardware intervals, missed refreshes and tracked texture storage. Texture storage counts logical internal image bytes through final Vulkan release, including images still referenced by frames. It excludes imported swapchain images, driver padding and other GPU allocations. The archive includes `metadata.json`, `summary.csv`, `paired.csv`, and the original session logs and counters. Check reblurs, commits, allocations, releases, dropped queries and late inputs before comparing times. Keep the autonomous animation cadence investigation separate from the quick-screen verdict.
 
 The headless smoke passed all eight Vulkan sessions and produced 16 workload rows. The regular series returned 861 GPU timing samples. Traced peak tracked storage was 9,171,268 bytes, with zero allocation attempts during the measured intervals. Physical presentation and owner visual qualification remain pending.
+
+### BC5.5 output geometry
+
+Both backends passed the headless mixed-output gate with full-resolution paired capture. The gate keeps a server-framed titlebar spanning the seam in Canvas mode and reconfigures the second output at scale 1.5 and transform 90, scale 2 and normal transform, then scale 1 and transform 180. It checks physical dimensions, a reblur on reconfiguration, incremental versus full reconstruction across both outputs and adaptive contrast after disabling and re-enabling the second output.
+
+For native geometry qualification, use two outputs at different verified physical refresh rates with one at fractional scale. Run full resolution with the paired kernel on each renderer. Span a server-framed window across the seam in Canvas mode, move it in both directions, and inspect the titlebar, each taskbar and a popup close to the seam. Rotate or rescale one output, disable and re-enable it, and confirm that both sides rebuild their glass and retain the expected foreground polarity. Include each output's active device mode, scale, transform and refresh and any visual discrepancy with the qualification archive. Headless checks cover geometry and cache behavior. Physical mixed-refresh presentation requires the native display pair.
 
 ## BC6 — Paired Gaussian sampling
 
