@@ -10,6 +10,7 @@ pub const Capacity = struct {
     total: u64,
     free: u64,
     available: u64,
+    read_only: bool = false,
 
     pub fn used(self: Capacity) u64 {
         return self.total -| self.free;
@@ -48,6 +49,7 @@ pub fn probe(path: []const u8, mount_id: u64) Error!Capacity {
 
     const block_size: u128 = @intCast(if (stats.f_frsize != 0) stats.f_frsize else stats.f_bsize);
     return .{
+        .read_only = (stats.f_flag & c.ST_RDONLY) != 0,
         .total = checkedBytes(stats.f_blocks, block_size) orelse return error.CapacityUnavailable,
         .free = checkedBytes(stats.f_bfree, block_size) orelse return error.CapacityUnavailable,
         .available = checkedBytes(stats.f_bavail, block_size) orelse return error.CapacityUnavailable,

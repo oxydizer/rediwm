@@ -378,6 +378,8 @@ pub const Worker = struct {
         var buf: [256]u8 = undefined;
         const message = if (err == error.VolumeGone)
             i18n.tr("This volume is no longer available.")
+        else if (err == error.ReadOnlyVolume)
+            i18n.tr("This volume is read-only.")
         else
             i18n.fmt(&buf, i18n.tr("Could not {operation}: {error}"), .{ .operation = operation, .@"error" = @errorName(err) }) catch i18n.tr("File operation failed");
         self.publishVolumeNotice(message);
@@ -815,6 +817,12 @@ pub const Worker = struct {
     fn validateVolumeDrop(self: *Worker, target: mounted_volumes.Target, path: []const u8) !void {
         if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, path))
             return error.VolumeGone;
+        // Advisory rejection only. Files still validates and performs the transfer.
+        if (@import("volume_capacity.zig").probe(path, target.mount_id)) |capacity| {
+            if (capacity.read_only) return error.ReadOnlyVolume;
+        } else |err| {
+            if (err == error.MountChanged) return error.VolumeGone;
+        }
     }
 
     fn execute(self: *Worker, cmd: Command) !void {
