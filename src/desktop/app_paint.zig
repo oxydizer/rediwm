@@ -298,15 +298,7 @@ pub fn promptRect(self: *App) ?grid.Rect {
 }
 
 pub fn overlayRect(self: *App) ?grid.Rect {
-    var rect = self.promptRect();
-    if (self.notice_until > nowMs()) {
-        const notice_rect = grid.Rect{ .x = 24, .y = @max(24, self.geometry.h - self.geometry.bottom - 50), .w = @min(500, self.geometry.w - 48), .h = 36 };
-        if (rect) |bounds| {
-            const x = @min(bounds.x, notice_rect.x);
-            const y = @min(bounds.y, notice_rect.y);
-            rect = .{ .x = x, .y = y, .w = @max(bounds.x + bounds.w, notice_rect.x + notice_rect.w) - x, .h = @max(bounds.y + bounds.h, notice_rect.y + notice_rect.h) - y };
-        } else rect = notice_rect;
-    }
+    const rect = self.promptRect();
     // Context-menu shadows extend five pixels sideways and eight below.
     return if (rect) |bounds| damage_mod.expand(bounds, 8) else null;
 }
@@ -334,7 +326,7 @@ pub fn stepMenu(self: *App, now: i64) bool {
     return self.menu_glide.animating(now);
 }
 
-pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
+pub fn paintOverlay(self: *App, cr: *c.cairo_t, _: i64) void {
     if (self.renameGeometry()) |placed| {
         // Rasterize the complete overlay independently of the repair clip,
         // just like icons: clipping Cairo arcs changes their edge coverage.
@@ -422,14 +414,6 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             else
                 card.draw(cr, w, h, null, self.picker_theme, self.worker.io);
         }
-    }
-    if (self.notice_until > now) {
-        const w = @min(500, self.geometry.w - 48);
-        const y = @max(24, self.geometry.h - self.geometry.bottom - 50);
-        rounded(cr, 24, y, w, 36, 8);
-        shell_cairo.setSource(cr, appearance_theme.global.desktop_notice_bg);
-        c.cairo_fill(cr);
-        label(cr, self.notice[0..self.notice_len], 32, y, w - 16, 36, false);
     }
 }
 

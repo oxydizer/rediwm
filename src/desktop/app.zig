@@ -130,9 +130,6 @@ pub const App = struct {
     presented_selection: ?grid.Rect = null,
     /// The selection band's raster during one `paint`.
     band: ?*c.cairo_pattern_t = null,
-    notice: [256]u8 = undefined,
-    notice_len: usize = 0,
-    notice_until: i64 = 0,
     clipboard: std.ArrayList([]const u8) = .empty,
     cut: bool = false,
     /// Drop points waiting for what a file operation created
@@ -464,11 +461,10 @@ pub const App = struct {
     pub const rasterBand = app_paint.rasterBand;
     pub const drawBand = app_paint.drawBand;
 
-    /// When the app next needs a tick without input: a notice expiring, or a
+    /// When the app next needs a tick without input: a
     /// press becoming a drag. Past the drag threshold, motion drives the rest.
     pub fn nextDeadline(self: *const App, now: i64) ?i64 {
         var deadline: ?i64 = null;
-        if (self.notice_until != 0) deadline = self.notice_until;
         if (self.pressed != null and !self.dragging and now < self.down_at + 150) {
             const drag_at = self.down_at + 150;
             deadline = if (deadline) |at| @min(at, drag_at) else drag_at;
@@ -494,10 +490,6 @@ pub const App = struct {
         for (notifications.messages.items) |message| self.host.notify(message);
         self.updateLaunch(now);
         self.stepTransfers(now);
-        if (self.notice_until != 0 and now >= self.notice_until) {
-            self.notice_until = 0;
-            self.invalidate();
-        }
         var active = app_pointer.stepPromptButtons(self, now) or now < self.launching_until;
         if (self.pressed != null and !self.dragging and now - self.down_at >= 150 and (@abs(self.x - self.down_x) > 4 or @abs(self.y - self.down_y) > 4)) {
             self.damageIcon(self.pressed.?);
