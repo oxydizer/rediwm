@@ -475,10 +475,12 @@ pub const App = struct {
         return deadline;
     }
     pub fn notify(self: *App, comptime format: []const u8, args: anytype) void {
-        const message: []const u8 = std.fmt.bufPrint(&self.notice, format, args) catch "";
-        self.notice_len = message.len;
-        self.notice_until = nowMs() + 5000;
-        self.invalidate();
+        const message = std.fmt.allocPrint(a, format, args) catch |err| {
+            std.log.err("desktop notification format: {}", .{err});
+            return;
+        };
+        defer a.free(message);
+        self.host.notify(message);
     }
     pub fn tick(self: *App) bool {
         const now = nowMs();
