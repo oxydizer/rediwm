@@ -162,6 +162,7 @@ pub const Transfers = struct {
         self.queue.append(a, request) catch {
             self.completeDrop(request.tracked_drop, false);
             request.deinit();
+            self.setNoticeLocked(i18n.tr("Could not start the file operation"));
             return;
         };
         signal(self.wake);
@@ -292,6 +293,7 @@ pub const Transfers = struct {
             self.jobs.append(a, job) catch {
                 self.completeDrop(job.tracked_drop, false);
                 job.deinit();
+                self.notice(i18n.tr("Could not start the file operation"));
                 continue;
             };
             self.write(line);
@@ -333,8 +335,8 @@ pub const Transfers = struct {
         }
         while (std.mem.indexOfScalar(u8, self.input.items, '\n')) |end| {
             self.handleLine(self.input.items[0..end]);
-            self.input.replaceRangeAssumeCapacity(0, end + 1, &.{});
             if (self.fd < 0) return;
+            self.input.replaceRangeAssumeCapacity(0, end + 1, &.{});
         }
         if (disconnected) self.lost();
     }
@@ -421,6 +423,7 @@ pub const Transfers = struct {
     fn lost(self: *Transfers) void {
         self.closeConnection();
         for (self.jobs.items) |job| {
+            self.notice(i18n.tr("Unknown transfer outcome, check device connection"));
             self.completeDrop(job.tracked_drop, false);
             job.deinit();
         }

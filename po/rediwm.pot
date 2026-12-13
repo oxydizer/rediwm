@@ -11800,3 +11800,7 @@ msgstr ""
 #: src/desktop/watcher.zig
 msgid "This volume is read-only."
 msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Unknown transfer outcome, check device connection"
+msgstr ""
