@@ -1,6 +1,7 @@
 const std = @import("std");
 const platform = @import("platform");
 const ClientCursor = @import("ui").client_cursor;
+const drag_preview = @import("../ui/drag_preview.zig");
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
@@ -57,38 +58,51 @@ pub const DragIcon = struct {
     buffer: *Buffer,
     retired: std.ArrayList(*Buffer) = .empty,
     copy: bool = false,
+    hand: drag_preview.Hand = .right,
+
+    const width = 48;
+    const height = 56;
 
     pub fn create(client: *Client) !DragIcon {
+        return createWithHand(client, .right);
+    }
+
+    pub fn createWithHand(client: *Client, hand: drag_preview.Hand) !DragIcon {
         const surface = try client.compositor.?.createSurface();
         errdefer surface.destroy();
-        const buffer = try Buffer.create(client, 48 * client.scale, 56 * client.scale);
+        const buffer = try Buffer.create(client, width * client.scale, height * client.scale);
         errdefer buffer.destroy();
         buffer.counts_frame = false;
 
         const cr = c.cairo_create(buffer.image) orelse return error.CairoFailed;
         defer c.cairo_destroy(cr);
         c.cairo_scale(cr, @floatFromInt(client.scale), @floatFromInt(client.scale));
-        drawFile(client, cr);
+        drawPreview(client, cr, hand, false);
         c.cairo_surface_flush(buffer.image);
 
         surface.setBufferScale(client.scale);
-        surface.attach(buffer.wl_buffer, 0, 0);
+        const offset = drag_preview.surfaceOffsetX(hand, width);
+        if (surface.getVersion() >= 5) {
+            surface.attach(buffer.wl_buffer, 0, 0);
+            if (offset != 0) surface.offset(offset, 0);
+        } else {
+            surface.attach(buffer.wl_buffer, offset, 0);
+        }
         surface.damageBuffer(0, 0, buffer.w, buffer.h);
-        return .{ .surface = surface, .buffer = buffer };
+        return .{ .surface = surface, .buffer = buffer, .hand = hand };
     }
 
     pub fn update(self: *DragIcon, client: *Client, copy: bool) !void {
         if (self.copy == copy) return;
 
-        const buffer = try Buffer.create(client, 48 * client.scale, 56 * client.scale);
+        const buffer = try Buffer.create(client, width * client.scale, height * client.scale);
         errdefer buffer.destroy();
         buffer.counts_frame = false;
 
         const cr = c.cairo_create(buffer.image) orelse return error.CairoFailed;
         defer c.cairo_destroy(cr);
         c.cairo_scale(cr, @floatFromInt(client.scale), @floatFromInt(client.scale));
-        drawFile(client, cr);
-        if (copy) drawCopyBadge(cr);
+        drawPreview(client, cr, self.hand, copy);
         c.cairo_surface_flush(buffer.image);
 
         try self.retired.append(a, self.buffer);
@@ -98,6 +112,18 @@ pub const DragIcon = struct {
         self.surface.attach(buffer.wl_buffer, 0, 0);
         self.surface.damageBuffer(0, 0, buffer.w, buffer.h);
         self.surface.commit();
+    }
+
+    fn drawPreview(client: *Client, cr: *c.cairo_t, hand: drag_preview.Hand, copy: bool) void {
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        if (hand == .left) {
+            const transform = drag_preview.artworkTransform(hand, width);
+            c.cairo_translate(cr, @floatFromInt(transform.translate_x), 0);
+            c.cairo_scale(cr, @floatFromInt(transform.scale_x), 1);
+        }
+        drawFile(client, cr);
+        if (copy) drawCopyBadge(cr);
     }
 
     fn drawFile(client: *Client, cr: *c.cairo_t) void {
