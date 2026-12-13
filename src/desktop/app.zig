@@ -8,6 +8,7 @@ pub const Damage = damage_mod.Damage;
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
 const trash_properties = @import("../files/trash_properties.zig");
+const volume_properties = @import("volume_properties.zig");
 const Host = @import("host.zig").Host;
 const host_mod = @import("host.zig");
 const Menu = @import("menu.zig").Menu;
@@ -95,10 +96,13 @@ pub const App = struct {
     menu_cell: grid.Cell = .{},
     menu_x: i32 = 0,
     menu_y: i32 = 0,
-    edit: enum { none, rename, folder, file, trash, trash_properties, properties, add_app, open_with } = .none,
+    edit: enum { none, rename, folder, file, trash, trash_properties, volume_properties, properties, add_app, open_with } = .none,
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
+    volume_card: ?volume_properties.State = null,
+    volume_card_target: ?@import("mounted_volumes.zig").Target = null,
+    volume_card_token: u64 = 0,
     properties_dialog: @import("app_properties.zig").Dialog = .{},
     catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
@@ -196,6 +200,7 @@ pub const App = struct {
         app_transfer.deinitPlacements(self);
         self.closePicker();
         self.closeTrashCard();
+        self.closeVolumeCard();
         self.deletion.deinit();
         self.rename_editor.deinit();
         if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
@@ -228,7 +233,20 @@ pub const App = struct {
         return self.launch_token;
     }
 
+    pub fn acceptsVolumeCapacity(self: *const App, result: watcher.VolumeCapacityResult) bool {
+        return self.edit == .volume_properties and result.token == self.volume_card_token and
+            self.volume_card_target != null and std.meta.eql(self.volume_card_target.?, result.target);
+    }
+
     pub fn sync(self: *App) void {
+        if (self.worker.takeVolumeCapacityResult()) |result| {
+            if (self.acceptsVolumeCapacity(result)) {
+                if (self.volume_card) |*card| {
+                    card.accept(result.filesystemType(), result.capacity, result.failure);
+                    self.invalidate();
+                }
+            }
+        }
         if (self.worker.takeOpenWithResult()) |result_value| {
             var result = result_value;
             defer result.deinit();
@@ -436,6 +454,9 @@ pub const App = struct {
     pub const propertiesAction = app_actions.propertiesAction;
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
+    pub const beginVolumeProperties = app_actions.beginVolumeProperties;
+    pub const closeVolumeCard = app_actions.closeVolumeCard;
+    pub const volumePropertiesAction = app_actions.volumePropertiesAction;
     pub const finishEdit = app_actions.finishEdit;
 
     // app_paint.zig
@@ -543,4 +564,6 @@ pub const App = struct {
 
 test {
     _ = @import("app_tests.zig");
+    _ = @import("volume_capacity.zig");
+    _ = @import("volume_properties.zig");
 }

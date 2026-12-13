@@ -60,9 +60,9 @@ void vol_clear_wake(vol_monitor *m);
  * is NULL for an empty list. */
 int vol_take(vol_monitor *m, vol_record **out, size_t *count);
 
-/* Starts a mount or unmount of the volume with this `object`. */
-void vol_mount(vol_monitor *m, const char *object);
-void vol_unmount(vol_monitor *m, const char *object);
+/* Returns 1 on acceptance, 0 on rejection. Acceptance is not success. */
+int vol_try_mount(vol_monitor *m, const char *object);
+int vol_try_unmount(vol_monitor *m, const char *object);
 
 /* Pops the oldest finished operation; 0 when there is none. */
 int vol_next_result(vol_monitor *m, vol_result *out);

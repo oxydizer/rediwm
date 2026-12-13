@@ -7,6 +7,7 @@ const watcher = @import("watcher.zig");
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
 const trash_properties = @import("../files/trash_properties.zig");
+const volume_properties = @import("volume_properties.zig");
 const a = std.heap.c_allocator;
 
 pub fn copy(self: *App, cut: bool) void {
@@ -40,7 +41,9 @@ pub fn menuLabels(self: *App) []const []const u8 {
     const trash_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Empty Trash…"), i18n.msg("Properties") };
     if (menuVolume(self)) {
         self.menu_labels[0] = i18n.tr("Open");
-        return self.menu_labels[0..1];
+        self.menu_labels[1] = i18n.tr("Eject");
+        self.menu_labels[2] = i18n.tr("Properties");
+        return self.menu_labels[0..3];
     }
     const messages: []const i18n.Message = switch (self.menuBuiltin()) {
         .home => &home_labels,
@@ -53,7 +56,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
 
 pub fn menuIcon(self: *App, row: usize) @import("ui").layout.IconId {
     const IconId = @import("ui").layout.IconId;
-    if (menuVolume(self)) return .chevron_right;
+    if (menuVolume(self)) return ([_]IconId{ .chevron_right, .eject, .view_list })[row];
     if (self.menuBuiltin() == .home) return ([_]IconId{ .chevron_right, .view_list })[row];
     if (self.menuBuiltin() != .none) return ([_]IconId{ .chevron_right, .trash, .view_list })[row];
     return if (self.menu_icon != null)
@@ -76,7 +79,13 @@ pub fn untrustedLauncher(self: *const App, index: usize) bool {
 
 pub fn menuAction(self: *App, row: usize) void {
     if (menuVolume(self)) {
-        if (row == 0) self.openSelected();
+        if (row == 0) self.openSelected() else if (row == 1) {
+            const index = self.menu_icon orelse return;
+            const item = self.icons.items[index].item;
+            const volume = item.volume orelse return;
+            if (!self.worker.requestVolumeEject(item.path, item.name, volume.target))
+                self.notify("{s}", .{i18n.tr("Could not start device operation")});
+        } else if (row == 2) self.beginVolumeProperties();
         return;
     }
     const builtin = self.menuBuiltin();
@@ -155,6 +164,7 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
     self.deletion.deinit();
     self.closePicker();
     self.closeTrashCard();
+    self.closeVolumeCard();
     self.properties_dialog.close();
     self.edit = kind;
     if (kind == .properties) {
@@ -258,11 +268,70 @@ pub fn beginTrashProperties(self: *App) void {
     self.deletion.deinit();
     self.closePicker();
     self.closeTrashCard();
+    self.closeVolumeCard();
     self.trash_card = trash_properties.State.init(self.icons.items[index].item.path, self.worker.wake_main) catch {
         self.notify("{s}", .{i18n.tr("Could not read file properties")});
         return;
     };
     self.edit = .trash_properties;
+    self.invalidate();
+}
+
+/// The menu points at one mounted volume; keep the runtime mount target
+/// separately from the label and path displayed by the dialog.
+pub fn beginVolumeProperties(self: *App) void {
+    const index = self.menu_icon orelse return;
+    if (index >= self.icons.items.len) return;
+    const item = self.icons.items[index].item;
+    const volume = item.volume orelse return;
+    self.deletion.deinit();
+    self.closePicker();
+    self.closeTrashCard();
+    self.properties_dialog.close();
+    self.closeVolumeCard();
+    self.volume_card = volume_properties.State.init(item.path, item.name) catch {
+        self.notify("{s}", .{i18n.tr("Could not read file properties")});
+        return;
+    };
+    self.volume_card_target = volume.target;
+    self.volume_card_token +%= 1;
+    if (self.volume_card_token == 0) self.volume_card_token = 1;
+    self.edit = .volume_properties;
+    if (!self.worker.requestVolumeCapacity(item.path, volume.target, self.volume_card_token)) {
+        if (self.volume_card) |*card| card.accept("", null, error.CapacityUnavailable);
+    }
+    self.invalidate();
+}
+
+pub fn closeVolumeCard(self: *App) void {
+    if (self.volume_card) |*card| card.deinit();
+    self.volume_card = null;
+    self.volume_card_target = null;
+    self.volume_card_token +%= 1;
+}
+
+pub fn volumePropertiesAction(self: *App, action: volume_properties.Action) void {
+    switch (action) {
+        .none => {},
+        .close => {
+            self.closeVolumeCard();
+            self.edit = .none;
+        },
+        .open => {
+            const target = self.volume_card_target orelse return;
+            const card = self.volume_card orelse return;
+            for (self.icons.items) |*icon| {
+                if (icon.removed != null) continue;
+                const entry = icon.item.volume orelse continue;
+                if (!std.meta.eql(entry.target, target) or !std.mem.eql(u8, icon.item.path, card.path)) continue;
+                for (self.icons.items) |*other| other.selected = other == icon;
+                self.closeVolumeCard();
+                self.edit = .none;
+                self.openSelected();
+                break;
+            }
+        },
+    }
     self.invalidate();
 }
 
@@ -382,6 +451,11 @@ pub fn finishEdit(self: *App) void {
             }
         }
         self.deletion.deinit();
+        return;
+    }
+    if (self.edit == .volume_properties) {
+        self.closeVolumeCard();
+        self.edit = .none;
         return;
     }
     if (self.edit == .properties) {

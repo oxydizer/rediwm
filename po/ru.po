@@ -821,7 +821,7 @@ msgstr "Отменить настройку"
 msgid "Cancel test"
 msgstr "Отменить проверку"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Cancelled"
 msgstr "Отменено"
 
@@ -1340,7 +1340,7 @@ msgstr "Не удалось удалить все объекты"
 msgid "Could not delete. The file was kept."
 msgstr "Не удалось удалить файл. Файл сохранён."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not eject {name}"
 msgstr "Не удалось извлечь {name}"
 
@@ -1360,7 +1360,7 @@ msgstr "Не удалось загрузить приложения"
 msgid "Could not load services. Try Refresh."
 msgstr "Не удалось загрузить службы. Попробуйте обновить."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not mount {name}"
 msgstr "Не удалось подключить {name}"
 
@@ -1658,7 +1658,7 @@ msgstr "Не удалось начать запрос."
 msgid "Could not subscribe to service updates."
 msgstr "Не удалось подписаться на обновления служб."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not use the device"
 msgstr "Не удалось использовать устройство"
 
@@ -3697,11 +3697,11 @@ msgstr "Не является папкой"
 msgid "Not accepting new jobs"
 msgstr "Новые задания не принимаются"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to eject {name}"
 msgstr "Недостаточно прав для извлечения {name}"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to mount {name}"
 msgstr "Недостаточно прав для подключения {name}"
 
@@ -7067,15 +7067,15 @@ msgstr "{name} можно безопасно извлечь"
 msgid "{name} could not be loaded · showing the default R"
 msgstr "Не удалось загрузить {name} · показан стандартный логотип R"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is already mounted"
 msgstr "{name} уже подключено"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is busy"
 msgstr "{name} занято"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is no longer available"
 msgstr "{name} больше недоступно"
 

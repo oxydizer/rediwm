@@ -98,7 +98,7 @@ src/files/open_with.zig
 src/files/ops.zig
 src/files/properties.zig
 src/files/torrents.zig
-src/files/volumes.zig
+src/storage/volumes.zig
 src/files/worker.zig
 src/files_main.zig
 src/images/app.zig
