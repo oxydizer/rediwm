@@ -445,6 +445,12 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
     c.cairo_save(cr);
     c.cairo_rectangle(cr, @floatFromInt(rect.x), @floatFromInt(rect.y), @floatFromInt(rect.w), @floatFromInt(rect.h));
     c.cairo_clip(cr);
+    c.cairo_save(cr);
+    if (self.drag_hand == .left) {
+        const transform = @import("../ui/drag_preview.zig").artworkTransform(self.drag_hand, rect.w);
+        c.cairo_translate(cr, @floatFromInt(2 * rect.x + transform.translate_x), 0);
+        c.cairo_scale(cr, @floatFromInt(transform.scale_x), 1);
+    }
     // Draw the back cards first, leaving the grabbed icon on top.
     var remaining = stack.len;
     while (remaining > 0) {
@@ -470,11 +476,12 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
         c.cairo_restore(cr);
         c.cairo_pattern_destroy(group);
     }
+    c.cairo_restore(cr);
     var buf: [48]u8 = undefined;
     const count = std.fmt.bufPrint(&buf, "{d}", .{drag_count}) catch "";
     const tokens = appearance_theme.global;
     const badge_w: i32 = @min(88, @max(24, @as(i32, @intCast(count.len)) * 10 + 12));
-    const badge_x = ox + 84 - badge_w;
+    const badge_x = rect.x + @import("../ui/drag_preview.zig").localX(self.drag_hand, ox + 84 - badge_w - rect.x, badge_w, rect.w);
     const badge_y = rect.y + 52;
     rounded(cr, badge_x, badge_y, badge_w, 24, 12);
     var accent = tokens.shell_accent orelse tokens.start_menu_selected_marker;
