@@ -452,19 +452,13 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
     c.cairo_save(cr);
     c.cairo_rectangle(cr, @floatFromInt(rect.x), @floatFromInt(rect.y), @floatFromInt(rect.w), @floatFromInt(rect.h));
     c.cairo_clip(cr);
-    c.cairo_save(cr);
-    if (self.drag_hand == .left) {
-        const transform = @import("../ui/drag_preview.zig").artworkTransform(self.drag_hand, rect.w);
-        c.cairo_translate(cr, @floatFromInt(2 * rect.x + transform.translate_x), 0);
-        c.cairo_scale(cr, @floatFromInt(transform.scale_x), 1);
-    }
     // Draw the back cards first, leaving the grabbed icon on top.
     var remaining = stack.len;
     while (remaining > 0) {
         remaining -= 1;
         const offset: i32 = @as(i32, @intCast(remaining)) * 8;
         var card = rect;
-        card.x += offset;
+        card.x += if (self.drag_hand == .left) -offset else offset;
         card.y += 8 - offset;
         const icon = &self.icons.items[stack[remaining]];
         const group = iconPattern(cr, icon, .{
@@ -474,16 +468,17 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
             .selection = 0,
             .pulse = 1,
             .renaming = true,
+            .hand = self.drag_hand,
         }, icon.item.name, false);
         c.cairo_save(cr);
-        c.cairo_rectangle(cr, @floatFromInt(ox + 20 + offset), @floatFromInt(card.y + 8), 56, 56);
+        const artwork_x = rect.x + @import("../ui/drag_preview.zig").localX(self.drag_hand, ox + 20 + offset - rect.x, 56, rect.w);
+        c.cairo_rectangle(cr, @floatFromInt(artwork_x), @floatFromInt(card.y + 8), 56, 56);
         c.cairo_clip(cr);
         c.cairo_set_source(cr, group);
         c.cairo_paint_with_alpha(cr, 0.9);
         c.cairo_restore(cr);
         c.cairo_pattern_destroy(group);
     }
-    c.cairo_restore(cr);
     var buf: [48]u8 = undefined;
     const count = std.fmt.bufPrint(&buf, "{d}", .{drag_count}) catch "";
     const tokens = appearance_theme.global;
