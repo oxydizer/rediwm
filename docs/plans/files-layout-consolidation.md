@@ -1,6 +1,6 @@
 # Files layout consolidation
 
-Status: design checkpoint; implementation not started.
+Status: Batch A audit complete at `fe204ce0`; implementation not started.
 
 ## Objective and scope
 
@@ -51,6 +51,179 @@ D — Navigation consolidation. Remove action row, integrate location/search, re
 
 E — Qualification. Add focused geometry, input routing, focus, scroll, capture, queue replacement and sidebar restoration regressions. Exercise minimum and wide windows, sidebar resizing/hiding, empty and long playlists, playback start/stop, repeat, seek, menu/dialog precedence, chooser mode, search scope, Git-enabled and Git-disabled layouts, file selection, DnD, clipboard and Trash. Run Debug build and existing Files tests; inspect relevant integration tests and run them with the headless GLES2 renderer where supported. Perform visual qualification with the native theme. Record exact tested HEAD, commands, results and limitations. Do not claim qualification before evidence.
 
+## Batch A audit (baseline `fe204ce0`, recorded 2026-12-13)
+
+Read-only audit of every geometry, input, damage, focus, metadata, coverage
+and test consumer. No code changed. Baseline evidence: `zig build` (Debug)
+OK; `zig build test-files` — 1025 passed, 6 skipped, 0 failed.
+
+### Geometry inventory and hazards
+
+Window partition today: nav row 42 px (Back/Forward/Up, integrated
+location/search field with a split Search button, Refresh far right), action
+row 40 px (New 92, Cut/Copy/Paste/Trash, right-aligned Grid/Details-split/
+Sort 104/Filter 78), second action row under 600 px (122 px total header);
+list column header 30 px; file viewport; sidebar 160..w/2 (default 208,
+hidden under 500 px window width); footer 26 px, sidebar reaching the bottom
+edge beside it (`sidebarFooter` 0 unless chooser). Window minimums 360 ×
+(214 + footer), chooser 600; `App.resize` clamps 360 × 240. Breakpoints to
+respect: 600 (header), 520 (audio stacked), 374 (audio inline), 700/500/160
+(sidebar), 800 (chooser footer), 632/592 + audio extra (sidebar row pitch),
+96 (terminal), 80 (compact list).
+
+- `extraHeight` is read by exactly two functions plus one transitive:
+  `contentTop` (app_layout.zig:127), `placeTargetStep` (:195, flips sidebar
+  row pitch with playback on short windows) and `terminalToggle`'s seed
+  height through `contentTop` (app_terminal.zig:166). Playback state changes
+  call full `invalidate()` (app_audio.zig:59), so starting/stopping playback
+  resizes the file viewport today — all three must be decoupled in Batch B.
+- The audio bar's inline width derives from `header.rect(w, .grid).x`
+  (app_audio_bar.zig:41) and its row from `header.nav_height/action_height`;
+  the playlist anchors on `bar.rect()` and computes its row budget from the
+  window height with an 8-row cap. All of this is replaced, not moved.
+- Duplicated geometry to consolidate before adding regions:
+  `renderStatusBar` hardcodes 26 (app_paint.zig:540,546) against
+  `footerHeight()`; `terminalControl(0)` hardcodes `h-25`, 28×24
+  (app_terminal.zig:65); the sidebar viewport rect is written inline 4×
+  (app_places.zig:294, app_trash.zig:79, app_hover.zig:646,
+  app_sidebar_paint.zig:388); the sidebar scroll maximum 4× (app_layout.zig:231,
+  app_scroll.zig:77/148, app_menu.zig:714); the 30-px column header strip 5×.
+  A media segment must not add a third copy of the footer geometry.
+- Reusable contracts: the sidebar already has a card model
+  (`SidebarLayout`, header 32, gap 8) whose bottom-anchored placement the
+  player section can reuse; hover keys 920–926 already damage the audio bar
+  via `hoverBounds`, and can survive the move by re-pointing bounds only.
+
+### Input routing
+
+The playlist is a four-way global grab: buttons (app_buttons.zig:37), motion
+(app_pointer.zig:249), keys (app_keyboard.zig:105) and wheel
+(app_scroll.zig:81) each check `active()` first and return true
+unconditionally; a press outside `box()` closes it. `handleScroll`
+(finger/pixel path) lacks the branch, so touchpads already fall through —
+the redesign must route both paths by region. Dialogs and menus win only
+because `active()` requires both null; that ordering stays.
+
+- Focus today is the `App.focus` enum (terminal, file_view, location_bar,
+  search, filename, chooser states) plus implicit gating. Playlist keyboard
+  ownership becomes a new `Focus` value; `activeEditor()` then returns null
+  (IME stays off) and `keyRepeats` needs a terminal-like branch.
+- Hover identity is `hoverKey`: 200+action toolbar, 300+i/800+j/600+k/700+k
+  sidebar rows, 940+i section headers, 920–926 audio bar, 900+i terminal,
+  1000+i items. The playlist is not in `hoverKey` (its highlight lives in
+  `playlist_selected`, glided by the shared `stepMenu` menu/playlist
+  highlight). Hidden sidebar targets are excluded by gating
+  `updateSidebarSurface`, `placeAt`, `gitRowAt`, sidebar header hits, the
+  sidebar wheel branch and the sidebar secondary-click path on playlist
+  mode — state (`pins`, `sidebar_expanded`, `git_result`) is preserved
+  because those systems are suppressed, not cleared.
+- Drag-and-drop bypasses the App input chain (client_dnd.zig): `dragOver`
+  priority trash > pin > terminal > folder, and no DnD path checks
+  `playlist_open`. Batch C must region-gate `trashDropAt`, `pinSlotAt` and
+  `dropDirectoryAt` so hidden sidebar rows cannot accept drops; an active
+  file drag keeps capture outside its region until release or cancellation,
+  and captures terminate on hide, resize and mode change.
+- The footer has exactly one hit target (terminal icon, hover key 900 with
+  whole-window damage bounds). The media segment adds the first
+  footer-local hover/damage path; its bounds must be footer-local.
+
+### Playback metadata
+
+`player_link` reads only `mpris:trackid`, `xesam:url` (→ file path) and
+`mpris:length`; the bundled player publishes `xesam:title` as the filename
+without extension (player/queue.c:42-45) and no artist anywhere. Resolved:
+the hidden-sidebar media segment shows `basename(audio_state.file())` only;
+the artist and its separator are omitted permanently, not conditionally. No
+new metadata subsystem, no player or link changes.
+
+### Toolbar action coverage
+
+Safe to remove as buttons (verified equivalents, unchanged enablement):
+Cut/Copy/Paste (Ctrl+X/C/V plus file, background and paste-into menus),
+Trash (Delete, Shift+Delete, file menu; Trash view keeps Delete
+Permanently), Refresh (F5 plus every background-menu variant), Back/
+Forward/Up (Alt+arrows and side buttons, enablement from history). All are
+already hidden or no-op in choosers except navigation and Refresh.
+
+Toolbar-only accesses that must keep compact controls in the navigation row
+(no menu entry, no shortcut exists): Grid/Details toggle; the Details
+chevron menu (File View, Git View, Initialize repository — unreachable with
+`git-integration=false` by design and the replacement must preserve that);
+Sort menu (Reset Folder View is menu-only; the grid has no column headers);
+Filter menu (Folders only, changed files, full paths are menu-only); the
+search-scope chevron; the New menu (New Torrent… and New Branch… exist only
+there, never in choosers). Empty Trash stays reachable through the sidebar
+Trash row and the Trash background menu, plus the context-sensitive
+navigation-row button. `runHeader` remains the dispatcher and its
+enablement re-checks are reused verbatim.
+
+### Baseline test coverage and pins
+
+`tests/files_audio.py` (via `zig build test-files-audio`, real player code
+on a null audio device over a private session bus) is the only audio/playlist
+coverage; every hardcoded bar/playlist coordinate in it is rewritten with
+the move. Geometry pins that move with the batches: `contentTop() == 82/122`
+(app_tests.zig), the `placeAt`/`GIT_HEADER`/`header.rect(960, .grid/.list)`
+pin block (app_sidebar_tests.zig:746-789, kept in lockstep with
+`files_controls.py`'s `GRID_X/LIST_X` and `y=62` clicks),
+`check_toolbar_relief` in `files_chrome.py` (retire or re-point at the
+navigation row), `files_fixes.py:212`, `files_terminal.py:597`,
+`files_torrent_browse.py:169`. `app_hover_tests.zig` enumerates
+`header.Action` and adapts as the action set shrinks; `app_trash_tests` and
+`app_archives_tests` exercise `toolbarButtonEnabled` logic and survive if
+the API stays. No Zig unit tests exist for the audio bar or playlist — the
+sidebar player and playlist region get net-new `*_tests.zig`. Chooser-mode
+audio is fully off (`startAudio` refuses, `visible()` false), so the media
+segment is automatically absent in choosers.
+
+### Resolved and provisional decisions
+
+Resolved by this audit: metadata (basename only, above); keyboard routing
+(explicit `Focus` value replacing the global grab); finger-scroll routing
+(both wheel paths region-checked); DnD gating (client-side target checks in
+Batch C); footer geometry (one shared source, no third copy).
+
+Provisional, with recommendations for owner review at the Batch B/C checkpoints:
+
+- Collapsed-player play/pause: recommend keeping it in the collapsed header
+  (the 32-px header row fits one 24-px control beside the expand chevron).
+- Narrow arrangement: at the 360 px minimum the single row fits Back/
+  Forward/Up, a ≥170 px field with the search chevron, the view toggle and
+  one overflow chevron; labelled Sort/Filter/New cannot fit there and fold
+  into the overflow menu below roughly 520 px. Exact split and thresholds to
+  be confirmed visually in Batch D qualification.
+- Git card in playlist mode: recommend suppressing it exactly like Places
+  and Drives (state preserved, input excluded) rather than special-casing.
+- Persistence: player expansion can ride `preferences.zig` (a v7 byte);
+  playlist mode is recommended ephemeral per window. Deferred until the
+  owner confirms both.
+
+### Implementation sequence
+
+Foundation (reviewable, no behavior change): add the shared region getters
+to `app_layout.zig` — footer rect from `footerHeight()` (adopted by
+`renderStatusBar` and `terminalControl`), one sidebar viewport rect, one
+sidebar scroll maximum — each initially returning today's values; then
+ batches change values behind them. `contentTop` loses `extraHeight` only
+when the sidebar player exists (Batch B), never before.
+
+Batch B order: player section geometry in the sidebar (expanded/collapsed,
+fitting the 160 px minimum width — three 32-px controls per row fit);
+re-point `app_audio_bar` rect/hover/damage/paint and the playlist anchor;
+decouple `contentTop` and `placeTargetStep` from playback and verify the
+viewport no longer resizes (update the `contentTop` pins); then the
+hidden-sidebar status-bar segment (paint, footer-local hover, hit-test,
+open-sidebar-and-playlist action). Batch C order: playlist as the sidebar
+upper region (drop the 8-row cap, independent scrollbar, region-checked
+button/motion/wheel/finger/key routing, new `Focus` value, DnD target
+gating, hidden-target exclusion, capture termination on hide/resize/mode
+change, state restoration). Batch D order: single navigation row in
+`header.zig` keeping the split-button chevrons and the compact controls
+listed above, overflow below the confirmed threshold, `runHeader` dispatch
+and enablement reused; update every pin listed above in the same commit as
+the geometry change. Batch E: the qualification list below plus the new
+sidebar-player and playlist-region unit tests.
+
 ## Acceptance
 
 - No dedicated action toolbar, including narrow windows.
@@ -65,4 +238,13 @@ E — Qualification. Add focused geometry, input routing, focus, scroll, capture
 
 ## Decisions and limitations
 
-Provisional: collapsed play/pause, narrow overflow, and hiding Git alongside Places and Drives in playlist mode. Hidden-sidebar playback access is resolved by the owner-approved status bar design. Exact minimum-width arrangement and preference persistence require audit and owner confirmation. The initial source inspection was targeted, not a full dependency audit. No implementation or tests are included in this design checkpoint. Keep work on feat/files-layout-consolidation; do not merge master without owner approval.
+Batch A resolved the hidden-sidebar media label (track basename; no artist
+metadata exists end to end, so the artist and separator are omitted, and no
+new metadata subsystem is introduced) and the input-routing approach
+(explicit focus, region-checked routing, gated DnD targets). Provisional
+until owner review: collapsed-header play/pause, the narrow-window overflow
+split, suppressing the Git card like Places and Drives in playlist mode,
+and persistence of player expansion (playlist mode recommended ephemeral).
+The audit section above is the record of what was inspected at `fe204ce0`;
+keep work on feat/files-layout-consolidation; do not merge master without
+owner approval. No implementation or qualification has started.
