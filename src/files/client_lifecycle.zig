@@ -117,6 +117,10 @@ pub fn create(
 
     const registry = try display.getRegistry();
     self.registry = registry;
+    errdefer {
+        if (self.cursor_preferences) |preferences| preferences.destroy();
+        registry.destroy();
+    }
     self.outputs.onChange(*Client, self, Client.recomputeScale);
     registry.setListener(*Client, Client.registryEvent, self);
 
