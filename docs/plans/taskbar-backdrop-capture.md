@@ -273,6 +273,20 @@ Separate API captures confirmed 21.5% versus 46.9% hits in comparable overlap ru
 
 Vulkan/GLES2 pixel gates and the explicit-sync capture and two-output stress passed with the cache enabled. The patched run reported zero Khronos attachment or teardown diagnostics. Logs are in `zig-out/test-artifacts/bc5-descriptor-validation/`.
 
+#### Retained RADV captures
+
+The offline Radeon GPU Profiler 2.7.1 viewer opened all three Mesa captures in a private Xvfb display on the Arch host. The capture path was RADV's per-submit recording. The preserved views and captures are in `zig-out/test-artifacts/bc5-audit-driver/radv-per-submit/`. [AMD RGP](https://gpuopen.com/rgp/), [Mesa capture format](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.2/src/amd/common/ac_rgp.c)
+
+| Capture | RGP barrier share | Full graphics and DMA drain | Draw command buffer | Mean memory-unit stall samples | Mean L1 / L2 hit samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Early | 0.58% | 1.207 µs | 218.52 µs | 27.6% | 35.9% / 53.0% |
+| Middle | 0.53% | 1.214 µs | 214.56 µs | 28.1% | 34.3% / 51.0% |
+| Late | 0.64% | 1.130 µs | 221.92 µs | 27.4% | 35.3% / 50.7% |
+
+Each capture reported twelve invalidations and four flushes. There were two invalidations each for scalar, L0, L1, L2, color and depth, plus two color and two depth flushes. The DCC decompression column showed no recorded decompression. DCC modifier use alone does not measure compression effectiveness. Counter values are arithmetic means of derived SPM samples inside each draw command buffer's GPU timestamp interval. They describe memory activity in these captured submits and do not identify the cause of individual shader stalls.
+
+Each profile held one graphics submission with two command buffers. The acquire buffer took 2.8–3.4 µs and its end timestamp overlapped the draw buffer's start timestamp by 0.16–0.20 µs. The captures show no positive gap at that boundary and cannot establish normal inter-submit gaps. The ASIC metadata recorded graphics clocks of 2,387–2,390 MHz and a 1,000 MHz memory clock. The barrier cost in these samples does not justify narrowing a synchronization dependency.
+
 ## BC6 — Paired Gaussian sampling
 
 `REDIWM_BACKDROP_GAUSSIAN=original` selects the default 49-tap kernel. `REDIWM_BACKDROP_GAUSSIAN=paired` opts into the 25-lookup GLES2 kernel. The process reads the selector once and logs the effective mode once. Vulkan retains its original SPIR-V and kernel. GLES2 needs at least 23 bits of fragment precision and a linked paired shader. A draw with inverted valid limits or a degenerate effective sigma also uses the original path.
