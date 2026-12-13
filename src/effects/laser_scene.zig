@@ -515,6 +515,9 @@ pub const Hub = struct {
     }
 
     fn wakeDrift(server: *Server) c_int {
+        // A previously armed drift tick can arrive after a live animation
+        // settings reload. Do not rearm outputs after reduced motion wins.
+        if (!motionAllowed(server)) return 0;
         for (server.laser.live.items) |projector| {
             if (projector.beam != null) if (projector.output) |output| output.wlr_output.scheduleFrame();
         }
