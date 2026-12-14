@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 /* Standalone white-box transport test; no system bus or real disks.
  * Build with cc and pkg-config gio-2.0. Never link into production.
  */
@@ -48,9 +51,29 @@ static void expect_result(vol_monitor *m, const char *id, int unmount)
 
 int main(void)
 {
+    command mode = {0};
+    GVariantBuilder options;
+    assert(command_options(&mode, &options) == G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION);
+    GVariant *dict = g_variant_ref_sink(g_variant_builder_end(&options));
+    assert(g_variant_n_children(dict) == 0);
+    g_variant_unref(dict);
+    mode.automatic = TRUE;
+    assert(command_options(&mode, &options) == G_DBUS_CALL_FLAGS_NONE);
+    dict = g_variant_ref_sink(g_variant_builder_end(&options));
+    gboolean no_prompt = FALSE;
+    assert(g_variant_lookup(dict, "auth.no_user_interaction", "b", &no_prompt) && no_prompt);
+    assert(g_variant_n_children(dict) == 1);
+    g_variant_unref(dict);
     vol_monitor m;
     vol_result result;
     init(&m);
+    GDBusObject *first = G_DBUS_OBJECT(g_dbus_object_skeleton_new("/a"));
+    GDBusObject *replacement = G_DBUS_OBJECT(g_dbus_object_skeleton_new("/a"));
+    uint64_t token = incarnation(&m, first);
+    assert(token != 0 && incarnation(&m, first) == token);
+    assert(incarnation(&m, replacement) != token);
+    g_object_unref(first);
+    g_object_unref(replacement);
     assert(!vol_try_mount(&m, "invalid"));
     assert(!vol_try_unmount(&m, NULL));
     fail_allocation = 1;
@@ -76,6 +99,29 @@ int main(void)
     expect_result(&m, "/b", 1);
     assert(!vol_next_result(&m, &result));
     fail_allocation = 0;
+    cleanup(&m);
+
+    init(&m);
+    assert(!vol_try_auto_mount(&m, "/a", 1, 1, 1));
+    vol_set_automatic(&m, 1);
+    assert(!vol_try_auto_mount(&m, "/a", 0, 1, 1));
+    assert(!vol_try_auto_mount(&m, "/a", 1, 0, 1));
+    assert(!vol_try_auto_mount(&m, "/a", 1, 1, 0));
+    assert(vol_try_auto_mount(&m, "/a", 1, 1, 1));
+    assert(g_main_context_iteration(m.context, FALSE));
+    assert(vol_next_result(&m, &result));
+    assert(!result.ok && !strcmp(result.code, "rediwm.Error.StaleAutomaticMount"));
+    cleanup(&m);
+
+    /* Revocation after admission must complete without dispatch. */
+    init(&m);
+    vol_set_automatic(&m, 1);
+    assert(vol_try_auto_mount(&m, "/a", 1, 1, 1));
+    vol_set_automatic(&m, 0);
+    assert(g_main_context_iteration(m.context, FALSE));
+    assert(vol_next_result(&m, &result));
+    assert(!result.ok && !strcmp(result.code, "rediwm.Error.StaleAutomaticMount"));
+    assert(!vol_next_result(&m, &result));
     cleanup(&m);
 
     /* Model an in-flight callback and an unread completion at retirement. */

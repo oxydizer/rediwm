@@ -265,6 +265,7 @@ login_hdr_published: ?@import("session/login_appearance.zig").HdrList = null,
 login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,
+storage_owner: ?*@import("storage/session_owner.zig").Owner = null,
 ipc_socket_path: ?[]const u8 = null,
 wl_server_socket_name: ?[]const u8 = null,
 next_toplevel_id: u64 = 1,
@@ -359,6 +360,8 @@ pub fn initIpc(server: *Server, wayland_display: []const u8) !void {
 }
 
 pub fn deinitIpc(server: *Server) void {
+    if (server.storage_owner) |owner| owner.destroy();
+    server.storage_owner = null;
     if (server.ipc) |ipc| {
         ipc.deinit();
         server.ipc = null;

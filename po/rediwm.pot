@@ -964,6 +964,10 @@ msgstr ""
 msgid "Automatic updates are off. Applications keep the last applied colors."
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Automatically mount removable storage"
+msgstr ""
+
 #: src/desktop/volume_properties.zig
 msgid "Available"
 msgstr ""
@@ -3166,6 +3170,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Device node"
+msgstr ""
+
+#: src/files/app_places.zig
+msgid "Device operation outcome unknown"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -8517,7 +8525,7 @@ msgid "Show more"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "Show mounted volumes"
+msgid "Show mounted removable storage"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -10026,6 +10034,10 @@ msgstr ""
 
 #: src/system_monitor/app_footer.zig
 msgid "UPTIME"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "USB SD automount"
 msgstr ""
 
 #: src/printing/ladder.zig

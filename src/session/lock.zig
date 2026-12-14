@@ -142,6 +142,7 @@ pub const Lock = struct {
         server.switcher.cancel();
         server.screenshot_selector.cancel();
         server.locker = self;
+        @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
         @import("../taskbar/preview.zig").closeAll(server);
         server.recording.stop();
         @import("../world/panorama.zig").close(server);
@@ -284,6 +285,7 @@ pub const Lock = struct {
         server.input.seat.keyboardClearFocus();
         server.input.seat.pointerClearFocus();
         server.locker = null;
+        @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
         // Clear undo across the lock boundary.
         server.undo.clear();
         var iterator = server.outputs.iterator(.forward);

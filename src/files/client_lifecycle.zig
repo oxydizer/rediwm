@@ -22,12 +22,13 @@ const a = std.heap.c_allocator;
 
 /// Where each descriptor sits in the block of poll entries one window owns.
 /// An entry with nothing to wait on keeps fd -1. Entry 0 is unused (the display
-/// is polled once for all windows, ahead of them), and so are 5 and 18.
+/// is polled once for all windows, ahead of them), and so is 18.
 const slot = struct {
     const preview_return = 1;
     const receive = 2;
     const worker = 3;
     const dirsize = 4;
+    const storage_ipc = 5;
     /// The first of `max_sends` entries, one for each clipboard send.
     const sends = 6;
     const devices = 14;
@@ -252,6 +253,7 @@ pub fn pollFill(self: *Client, fds: *[poll_slots]c.struct_pollfd) void {
     fds[slot.worker].fd = self.app.worker.wake_main;
     fds[slot.dirsize].fd = if (self.app.dirsize_pool) |pool| pool.done_fd else -1;
     fds[slot.devices].fd = self.app.devicesWakeFd();
+    if (self.app.storage_ipc) |*connection| fds[slot.storage_ipc] = .{ .fd = connection.fd, .events = @intCast(c.POLLIN | @as(c_int, if (connection.wantsWrite()) c.POLLOUT else 0)), .revents = 0 };
     fds[slot.drop_receive].fd = if (self.drop_receiving) |receive| receive.fd else -1;
     fds[slot.children].fd = self.app.children.fd;
     fds[slot.extract_picker].fd = self.app.extract_picker_fd orelse -1;
@@ -282,6 +284,7 @@ pub fn pollDrain(self: *Client, fds: *const [poll_slots]c.struct_pollfd) void {
         if (self.app.dirsize_pool) |pool| pool.drainDone();
     }
     if (fds[slot.devices].revents & c.POLLIN != 0) self.app.drainDevices();
+    if (self.app.storage_ipc != null) @import("app_places.zig").drainStorageIpc(&self.app, fds[slot.storage_ipc].revents);
     if (fds[slot.audio].revents & c.POLLIN != 0) self.app.drainAudio();
     if (fds[slot.children].revents != 0) while (self.app.children.next() != null) {};
     if (fds[slot.extract_picker].revents != 0) self.app.extractionFolderReady();

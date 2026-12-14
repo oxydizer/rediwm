@@ -1,6 +1,10 @@
 /* UDisks2 volume monitor; see volumes.h. */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include "volumes.h"
+#include "automount_sysfs.h"
+#include "automount_uevent.h"
 
 #include <gio/gio.h>
 #include <stdlib.h>
@@ -23,10 +27,15 @@ struct vol_monitor {
     GMainContext *context;
     GMainLoop *loop;
     GDBusObjectManager *manager; /* monitor thread only; NULL when UDisks2 is unreachable */
+    uint64_t provider_generation;
+    uint64_t next_incarnation;
     gboolean rebuild_pending;    /* monitor thread only */
     int wake_fd;
 
     GMutex lock;
+    uint64_t ready_generation;
+    uint64_t automatic_epoch;
+    gboolean automatic_enabled;
     vol_record *records; /* the newest list */
     size_t count;
     int dirty; /* `records` has not been taken yet */
@@ -38,6 +47,8 @@ struct vol_monitor {
 typedef struct {
     vol_monitor *m;
     int unmount;
+    gboolean automatic;
+    uint64_t generation, incarnation, disk_sequence, epoch;
     char object[sizeof(((vol_record *)0)->object)];
     vol_result result;
     GList link;
@@ -114,13 +125,26 @@ static uint8_t flag_property(GDBusProxy *proxy, const char *name)
     return flag;
 }
 
+static gboolean known_flag(GDBusProxy *proxy, const char *name)
+{
+    GVariant *value = property(proxy, name);
+    gboolean known = value && g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN);
+    if (value)
+        g_variant_unref(value);
+    return known;
+}
+
 static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
 {
-    if (!drive_path[0] || strcmp(drive_path, "/") == 0)
+    if (!drive_path[0] || strcmp(drive_path, "/") == 0) {
+        r->policy_flags_known = 0;
         return;
+    }
     GDBusObject *drive = g_dbus_object_manager_get_object(m->manager, drive_path);
-    if (!drive)
+    if (!drive) {
+        r->policy_flags_known = 0;
         return;
+    }
     GDBusProxy *proxy = interface_of(drive, UD_DRIVE);
     text_property(proxy, "ConnectionBus", r->bus, sizeof r->bus, 0);
     text_property(proxy, "Media", r->media, sizeof r->media, 0);
@@ -129,9 +153,25 @@ static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
         text_property(proxy, "Serial", r->hardware, sizeof r->hardware, 1);
     r->removable = flag_property(proxy, "Removable");
     r->optical = flag_property(proxy, "Optical");
+    r->policy_flags_known = r->policy_flags_known && known_flag(proxy, "Optical");
     if (proxy)
         g_object_unref(proxy);
     g_object_unref(drive);
+}
+
+/* Proxy lifetime evidence is local to this monitor. Never infer physical
+ * reconnect from this token alone. Zero is reserved for unavailable evidence. */
+static uint64_t incarnation(vol_monitor *m, GDBusObject *object)
+{
+    uint64_t *token = g_object_get_data(G_OBJECT(object), "rediwm-volume-incarnation");
+    if (token)
+        return *token;
+    if (m->next_incarnation == UINT64_MAX)
+        return 0;
+    token = g_new(uint64_t, 1);
+    *token = ++m->next_incarnation;
+    g_object_set_data_full(G_OBJECT(object), "rediwm-volume-incarnation", token, g_free);
+    return *token;
 }
 
 static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
@@ -143,6 +183,8 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
     if (usable && strlen(path) >= sizeof r->object)
         usable = FALSE; /* Cannot be addressed later. */
     if (usable) {
+        r->provider_generation = m->provider_generation;
+        r->object_incarnation = incarnation(m, object);
         copy_path(r->object, sizeof r->object, path);
         text_property(block, "Device", r->device, sizeof r->device, 1);
         text_property(block, "PreferredDevice", r->preferred_device, sizeof r->preferred_device, 1);
@@ -152,6 +194,17 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
         text_property(block, "IdType", r->fstype, sizeof r->fstype, 0);
         r->hint_ignore = flag_property(block, "HintIgnore");
         r->hint_system = flag_property(block, "HintSystem");
+        r->policy_flags_known = known_flag(block, "HintIgnore") && known_flag(block, "HintSystem");
+        GVariant *number = property(block, "DeviceNumber");
+        if (number) {
+            if (g_variant_is_of_type(number, G_VARIANT_TYPE_UINT64)) {
+                uint64_t raw = g_variant_get_uint64(number);
+                dev_t dev = (dev_t)raw;
+                if (raw && (uint64_t)dev == raw)
+                    r->disk_sequence = automount_disk_sequence(dev);
+            }
+            g_variant_unref(number);
+        }
         GVariant *size = property(block, "Size");
         if (size) {
             if (g_variant_is_of_type(size, G_VARIANT_TYPE_UINT64))
@@ -165,6 +218,7 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
         if (mounts && g_variant_is_of_type(mounts, G_VARIANT_TYPE("aay"))) {
             gsize n = 0;
             const gchar **list = g_variant_get_bytestring_array(mounts, &n);
+            r->mount_state = n == 0 ? 1 : 2;
             if (n > 0)
                 copy_path(r->mount, sizeof r->mount, list[0]);
             g_free(list);
@@ -188,6 +242,10 @@ static void rebuild(vol_monitor *m)
 {
     if (!m->manager)
         return;
+    char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(m->manager));
+    if (!owner)
+        return;
+    g_free(owner);
     GList *objects = g_dbus_object_manager_get_objects(m->manager);
     size_t capacity = g_list_length(objects), n = 0;
     vol_record *records = capacity ? calloc(capacity, sizeof *records) : NULL;
@@ -200,6 +258,10 @@ static void rebuild(vol_monitor *m)
     g_list_free_full(objects, g_object_unref);
 
     g_mutex_lock(&m->lock);
+    if (m->ready_generation != m->provider_generation) {
+        m->ready_generation = m->provider_generation;
+        wake(m);
+    }
     /* The records are zero-filled before each copy, so equal lists compare equal. */
     if (n != m->count || (n > 0 && memcmp(records, m->records, n * sizeof *records) != 0)) {
         free(m->records);
@@ -230,6 +292,29 @@ static void schedule(vol_monitor *m)
     g_source_set_callback(source, rebuild_later, m, NULL);
     g_source_attach(source, m->context);
     g_source_unref(source);
+}
+
+static void on_owner(GObject *manager, GParamSpec *property_spec, gpointer data)
+{
+    (void)property_spec;
+    vol_monitor *m = data;
+    char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(manager));
+    if (m->provider_generation != UINT64_MAX)
+        m->provider_generation++;
+    /* An absent owner cannot authorize any request. Rebuild even when the
+     * next provider exposes identical paths and properties. */
+    if (!owner) {
+        g_mutex_lock(&m->lock);
+        m->ready_generation = 0;
+        free(m->records);
+        m->records = NULL;
+        m->count = 0;
+        m->dirty = 1;
+        wake(m);
+        g_mutex_unlock(&m->lock);
+    }
+    g_free(owner);
+    schedule(m);
 }
 
 static void on_object(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
@@ -298,6 +383,37 @@ static void finish_command(GObject *source, GAsyncResult *res, gpointer data)
     push_result(cmd, &result);
 }
 
+/* Kept separate from admission: automatic calls never permit a prompt. */
+static GDBusCallFlags command_options(const command *cmd, GVariantBuilder *options)
+{
+    g_variant_builder_init(options, G_VARIANT_TYPE("a{sv}"));
+    if (cmd->automatic) {
+        g_variant_builder_add(options, "{sv}", "auth.no_user_interaction", g_variant_new_boolean(TRUE));
+        return G_DBUS_CALL_FLAGS_NONE;
+    }
+    return G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION;
+}
+
+static gboolean automatic_current(vol_monitor *m, command *cmd, GDBusObject *object)
+{
+    if (m->retiring || !object || !cmd->generation || !cmd->incarnation ||
+        cmd->generation != m->provider_generation || m->provider_generation == UINT64_MAX)
+        return FALSE;
+    char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(m->manager));
+    if (!owner)
+        return FALSE;
+    g_free(owner);
+    vol_record record = {0};
+    if (!fill_record(m, object, &record) || record.object_incarnation != cmd->incarnation ||
+        !cmd->disk_sequence || record.disk_sequence != cmd->disk_sequence ||
+        record.mount_state != 1 || record.mount[0] || !record.fstype[0] ||
+        !record.policy_flags_known || record.hint_ignore || record.hint_system || record.optical)
+        return FALSE;
+    return !strcmp(record.bus, "usb") || !strcmp(record.bus, "sdio") ||
+        !strcmp(record.media, "flash_sd") || !strcmp(record.media, "flash_sdhc") ||
+        !strcmp(record.media, "flash_sdxc");
+}
+
 static gboolean run_command(gpointer data)
 {
     command *cmd = data;
@@ -305,7 +421,8 @@ static gboolean run_command(gpointer data)
     GDBusProxy *filesystem = NULL;
     GDBusObject *object = m->manager ? g_dbus_object_manager_get_object(m->manager, cmd->object) : NULL;
     if (object) {
-        filesystem = interface_of(object, UD_FILESYSTEM);
+        if (!cmd->automatic || automatic_current(m, cmd, object))
+            filesystem = interface_of(object, UD_FILESYSTEM);
         g_object_unref(object);
     }
     if (!filesystem) {
@@ -313,14 +430,27 @@ static gboolean run_command(gpointer data)
         memset(&result, 0, sizeof result);
         result.unmount = cmd->unmount;
         copy_path(result.object, sizeof result.object, cmd->object);
-        copy_text(result.code, sizeof result.code, "rediwm.Error.Gone");
+        copy_text(result.code, sizeof result.code, cmd->automatic ? "rediwm.Error.StaleAutomaticMount" : "rediwm.Error.Gone");
         push_result(cmd, &result);
         return G_SOURCE_REMOVE;
     }
     GVariantBuilder options;
-    g_variant_builder_init(&options, G_VARIANT_TYPE("a{sv}"));
+    GDBusCallFlags flags = command_options(cmd, &options);
+    g_mutex_lock(&m->lock);
+    if (cmd->automatic && (!m->automatic_enabled || cmd->epoch != m->automatic_epoch)) {
+        g_mutex_unlock(&m->lock);
+        g_object_unref(filesystem);
+        g_variant_builder_clear(&options);
+        vol_result result = {0};
+        result.unmount = cmd->unmount;
+        copy_path(result.object, sizeof result.object, cmd->object);
+        copy_text(result.code, sizeof result.code, "rediwm.Error.StaleAutomaticMount");
+        push_result(cmd, &result);
+        return G_SOURCE_REMOVE;
+    }
     g_dbus_proxy_call(filesystem, cmd->unmount ? "Unmount" : "Mount", g_variant_new("(a{sv})", &options),
-                      G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, CALL_TIMEOUT_MS, NULL, finish_command, cmd);
+                      flags, CALL_TIMEOUT_MS, NULL, finish_command, cmd);
+    g_mutex_unlock(&m->lock);
     g_object_unref(filesystem); /* The call holds its own reference. */
     return G_SOURCE_REMOVE;
 }
@@ -370,6 +500,8 @@ static gpointer monitor_thread(gpointer data)
     if (error)
         g_error_free(error);
     if (m->manager) {
+        m->provider_generation = 1;
+        g_signal_connect(m->manager, "notify::name-owner", G_CALLBACK(on_owner), m);
         g_signal_connect(m->manager, "object-added", G_CALLBACK(on_object), m);
         g_signal_connect(m->manager, "object-removed", G_CALLBACK(on_object), m);
         g_signal_connect(m->manager, "interface-added", G_CALLBACK(on_interface), m);
@@ -467,7 +599,7 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count)
     return changed;
 }
 
-static int submit(vol_monitor *m, const char *object, int unmount)
+static int submit(vol_monitor *m, const char *object, int unmount, uint64_t generation, uint64_t token, uint64_t disk_sequence)
 {
     if (!object || strlen(object) >= sizeof(((command *)0)->object) || !g_variant_is_object_path(object))
         return 0;
@@ -476,8 +608,18 @@ static int submit(vol_monitor *m, const char *object, int unmount)
         return 0;
     cmd->m = m;
     cmd->unmount = unmount;
+    cmd->automatic = generation != 0;
+    cmd->generation = generation;
+    cmd->incarnation = token;
+    cmd->disk_sequence = disk_sequence;
     copy_path(cmd->object, sizeof cmd->object, object);
     g_mutex_lock(&m->lock);
+    if (cmd->automatic && !m->automatic_enabled) {
+        g_mutex_unlock(&m->lock);
+        free(cmd);
+        return 0;
+    }
+    cmd->epoch = m->automatic_epoch;
     m->outstanding++;
     g_mutex_unlock(&m->lock);
     GSource *source = g_idle_source_new();
@@ -490,12 +632,18 @@ static int submit(vol_monitor *m, const char *object, int unmount)
 
 int vol_try_mount(vol_monitor *m, const char *object)
 {
-    return submit(m, object, 0);
+    return submit(m, object, 0, 0, 0, 0);
 }
 
 int vol_try_unmount(vol_monitor *m, const char *object)
 {
-    return submit(m, object, 1);
+    return submit(m, object, 1, 0, 0, 0);
+}
+
+int vol_try_auto_mount(vol_monitor *m, const char *object, uint64_t generation, uint64_t token, uint64_t disk_sequence)
+{
+    if (!generation || !token || !disk_sequence) return 0;
+    return submit(m, object, 0, generation, token, disk_sequence);
 }
 
 int vol_next_result(vol_monitor *m, vol_result *out)
@@ -519,4 +667,47 @@ void vol_stop(vol_monitor *m)
     g_source_set_callback(source, quit_loop, m, NULL);
     g_source_attach(source, m->context);
     g_source_unref(source);
+}
+
+/* Bind before sampling the baseline, so events during setup are queued. */
+int vol_attachment_open(uint64_t *baseline)
+{
+    *baseline = 0;
+    int fd = automount_uevent_open();
+    if (fd < 0) return -1;
+    int dir = open("/sys/kernel", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir >= 0) {
+        *baseline = automount_read_number(dir, "uevent_seqnum");
+        close(dir);
+    }
+    if (!*baseline) { close(fd); return -1; }
+    return fd;
+}
+
+int vol_attachment_next(int fd, uint64_t *sequence, uint64_t *disk, int *added)
+{
+    automount_event event = {0};
+    int status = automount_uevent_next(fd, &event);
+    if (status == 1) {
+        *sequence = event.sequence;
+        *disk = event.disk_sequence;
+        *added = event.added;
+    }
+    return status;
+}
+
+uint64_t vol_ready_generation(vol_monitor *m)
+{
+    g_mutex_lock(&m->lock);
+    uint64_t generation = m->ready_generation;
+    g_mutex_unlock(&m->lock);
+    return generation;
+}
+
+void vol_set_automatic(vol_monitor *m, int enabled)
+{
+    g_mutex_lock(&m->lock);
+    m->automatic_epoch++;
+    m->automatic_enabled = enabled != 0;
+    g_mutex_unlock(&m->lock);
 }

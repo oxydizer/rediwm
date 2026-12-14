@@ -206,6 +206,7 @@ pub const Desktop = struct {
     }
 
     pub fn destroy(self: *Desktop) void {
+        if (self.server.storage_owner) |owner| owner.detachDesktop();
         self.retireProperties();
         if (self.notification_timer) |source| source.remove();
         self.reapNotifications();
@@ -777,6 +778,7 @@ pub const Desktop = struct {
 
     fn workerWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
         Worker.drain(fd);
+        if (self.worker.takeEjectRequest()) |request| @import("../storage/session_owner.zig").submitDesktop(self.server, request);
         self.takeChildren();
         self.schedule();
         return 0;

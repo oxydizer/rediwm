@@ -35,8 +35,13 @@ typedef struct {
     char bus[16];       /* the drive's ConnectionBus ("usb", "sdio", ...) */
     char media[24];     /* the drive's Media ("flash_sd", ...) */
     char mount[512];    /* first mount point; empty when not mounted */
+    uint64_t provider_generation; /* monitor-local; zero means unknown */
+    uint64_t object_incarnation; /* monitor-local proxy lifetime, not physical insertion */
+    uint64_t disk_sequence; /* zero when sysfs correlation unavailable */
     uint64_t size;      /* bytes */
+    uint8_t mount_state; /* 0 unknown, 1 unmounted, 2 mounted (even if path unavailable) */
     uint8_t hint_ignore, hint_system;
+    uint8_t policy_flags_known; /* HintIgnore, HintSystem and Optical are known */
     uint8_t removable, optical; /* the drive's Removable and Optical */
 } vol_record;
 
@@ -63,6 +68,8 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count);
 /* Returns 1 on acceptance, 0 on rejection. Acceptance is not success. */
 int vol_try_mount(vol_monitor *m, const char *object);
 int vol_try_unmount(vol_monitor *m, const char *object);
+/* Evidence must originate from this monitor. Session admission is separate. */
+int vol_try_auto_mount(vol_monitor *m, const char *object, uint64_t generation, uint64_t token, uint64_t disk_sequence);
 
 /* Pops the oldest finished operation; 0 when there is none. */
 int vol_next_result(vol_monitor *m, vol_result *out);
@@ -71,5 +78,12 @@ int vol_next_result(vol_monitor *m, vol_result *out);
  * is never joined, so this cannot block on a bus that does not answer. `m` and
  * its wake fd are invalid afterwards. */
 void vol_stop(vol_monitor *m);
+
+uint64_t vol_ready_generation(vol_monitor *m);
+void vol_set_automatic(vol_monitor *m, int enabled);
+
+/* Physical attachment source; caller owns fd. Status matches uevent parser. */
+int vol_attachment_open(uint64_t *baseline);
+int vol_attachment_next(int fd, uint64_t *sequence, uint64_t *disk, int *added);
 
 #endif

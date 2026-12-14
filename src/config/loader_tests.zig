@@ -193,11 +193,20 @@ test "the desktop follows its section, then a legacy rediwm-desktop autostart" {
     defer legacy.deinit();
     try std.testing.expect(desktopEnabled(&legacy));
     try std.testing.expect(legacy.desktop.show_home and legacy.desktop.show_trash);
-    try std.testing.expect(!legacy.desktop.show_mounted_volumes);
+    try std.testing.expect(legacy.desktop.show_mounted_volumes);
     var off = try parse(std.testing.allocator, "[[autostart]]\ncmd = \"rediwm-desktop\"\n[desktop]\nenabled = false\n", "off");
     defer off.deinit();
     try std.testing.expect(!desktopEnabled(&off));
     try std.testing.expect(!isDesktopClient("rediwm-desktop-helper"));
+}
+
+test "mounted removable storage visibility defaults on and preserves explicit false" {
+    var empty = try parse(std.testing.allocator, "", "empty");
+    defer empty.deinit();
+    try std.testing.expect(empty.desktop.show_mounted_volumes);
+    var off = try parse(std.testing.allocator, "[desktop]\nshow_mounted_volumes = false\n", "off");
+    defer off.deinit();
+    try std.testing.expect(!off.desktop.show_mounted_volumes);
 }
 
 test "documented default parses all sections" {
@@ -208,6 +217,7 @@ test "documented default parses all sections" {
     try std.testing.expectEqual(@as(u8, 40), cfg.compositor.zoom_percents[4]);
     try std.testing.expectEqual(@as(usize, 0), cfg.autostart.len);
     try std.testing.expect(desktopEnabled(&cfg));
+    try std.testing.expect(cfg.desktop.show_mounted_volumes);
     try std.testing.expect(cfg.input.natural_scroll);
     try std.testing.expectEqual(@as(u32, 400), cfg.input.key_repeat_delay);
     try std.testing.expectEqual(AccelProfile.bezier, cfg.input.accel_profile);

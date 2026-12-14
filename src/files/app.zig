@@ -298,6 +298,7 @@ pub const App = struct {
     device_list: volumes_mod.List = .{},
     /// The mount or eject in flight. One at a time: a polkit prompt may be waiting.
     device_op: ?DeviceOp = null,
+    storage_ipc: ?@import("storage_ipc_client.zig").Connection = null,
     /// Counts navigations, so a mount can tell the view moved on while it ran.
     navigation_count: u32 = 0,
     /// The folder-size service to use instead of the process's (tests).
@@ -563,6 +564,7 @@ pub const App = struct {
         if (self.size_owner) |*owner| owner.deinit();
         if (self.dirsize_pool) |pool| reaper_mod.retire(self.reaper, pool, dirsize.Pool.deinit);
         if (self.thumbs) |shared| if (shared.service) |service| service.removeView(&self.thumb_viewport);
+        if (self.storage_ipc) |*connection| connection.deinit(self.allocator);
         if (self.devices) |monitor| monitor.stop();
         self.device_list.deinit();
         if (self.device_op) |operation| self.allocator.free(operation.id);

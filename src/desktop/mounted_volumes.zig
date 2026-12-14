@@ -23,7 +23,7 @@ pub const Storage = struct {
     mount_fd: c_int = -1,
     pending: ?Pending = null,
 
-    const Pending = struct {
+    pub const Pending = struct {
         object: [160]u8 = @splat(0),
         name: [160]u8 = @splat(0),
     };
@@ -89,6 +89,13 @@ pub const Storage = struct {
     pub fn eject(self: *Storage, target: Target, path: []const u8, name: []const u8) !void {
         if (self.pending != null) return error.DeviceOperationPending;
         const monitor = self.monitor orelse return error.VolumeGone;
+        const pending = try self.validateEject(target, path, name);
+        if (!monitor.tryUnmount(volumes.text(&pending.object))) return error.DeviceSubmissionFailed;
+        self.pending = pending;
+    }
+
+    pub fn validateEject(self: *Storage, target: Target, path: []const u8, name: []const u8) !Pending {
+        if (self.monitor == null) return error.VolumeGone;
         if (target.revision != self.revision or self.revision & 1 == 0) return error.VolumeGone;
         _ = self.drain();
         var table = mounts.Table.load(a);
@@ -102,9 +109,7 @@ pub const Storage = struct {
             @memcpy(pending.object[0..id.len], id);
             const len = @min(name.len, pending.name.len - 1);
             @memcpy(pending.name[0..len], name[0..len]);
-            if (!monitor.tryUnmount(id)) return error.DeviceSubmissionFailed;
-            self.pending = pending;
-            return;
+            return pending;
         }
         return error.VolumeGone;
     }
@@ -166,7 +171,7 @@ fn containsMount(items: []const watcher.Item, id: u64, path: []const u8) bool {
 
 fn eligiblePath(record: *const volumes.Record) ?[]const u8 {
     const path = volumes.text(&record.mount);
-    if (!volumes.shown(record) or !volumes.inUserRoot(path)) return null;
+    if (!volumes.eligibleRemovable(record) or !volumes.inUserRoot(path)) return null;
     var parts = std.mem.splitScalar(u8, path[1..], '/');
     while (parts.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return null;
@@ -207,6 +212,8 @@ fn fixture(field: []u8, value: []const u8) void {
 
 test "desktop volume policy requires a usable mount in a shared user root" {
     var record = std.mem.zeroes(volumes.Record);
+    record.policy_flags_known = 1;
+    fixture(&record.bus, "usb");
     try std.testing.expectEqual(null, eligiblePath(&record));
     for ([_][]const u8{ "/home/user", "/run/media", "/mnt/../boot", "/media//volume" }) |path| {
         fixture(&record.mount, path);
@@ -246,6 +253,8 @@ test "desktop volume Open rejects removed records and mounts replaced at the sam
     const mem = std.testing.allocator;
     const path = "/mnt/backup";
     var record = std.mem.zeroes(volumes.Record);
+    record.policy_flags_known = 1;
+    fixture(&record.bus, "usb");
     fixture(&record.mount, path);
     fixture(&record.device, "/dev/sdb1");
     fixture(&record.fstype, "ext4");

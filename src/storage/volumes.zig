@@ -48,6 +48,24 @@ pub fn shown(record: *const c.vol_record) bool {
     return !(record.hint_system != 0 and mount.len > 0 and !inUserRoot(mount));
 }
 
+/// Desktop and automatic-mount policy, independent of the Files sidebar.
+pub fn eligibleRemovable(record: *const Record) bool {
+    if (record.policy_flags_known == 0 or record.hint_ignore != 0 or record.hint_system != 0 or record.optical != 0) return false;
+    const bus = text(&record.bus);
+    const media = text(&record.media);
+    return std.mem.eql(u8, bus, "usb") or
+        std.mem.eql(u8, bus, "sdio") or
+        std.mem.eql(u8, media, "flash_sd") or
+        std.mem.eql(u8, media, "flash_sdhc") or
+        std.mem.eql(u8, media, "flash_sdxc");
+}
+
+/// Automatic admission requires affirmative evidence of an empty MountPoints array.
+pub fn eligibleUnmounted(record: *const Record) bool {
+    return eligibleRemovable(record) and record.mount_state == 1 and
+        text(&record.mount).len == 0 and text(&record.fstype).len != 0;
+}
+
 pub fn kindOf(record: *const c.vol_record) Kind {
     if (record.optical != 0) return .drive;
     return if (record.removable != 0 or std.mem.startsWith(u8, text(&record.media), "flash")) .stick else .drive;
@@ -160,6 +178,41 @@ pub fn failureMessage(buf: []u8, result: *const Result, name: []const u8) []cons
 }
 
 /// The GLib thread. Created once, after the window exists.
+pub const AttachmentSource = struct {
+    fd: c_int,
+    baseline: u64,
+
+    pub const Event = union(enum) {
+        added: @import("automount_insertion.zig").Attachment,
+        removed: @import("automount_insertion.zig").Attachment,
+        ignored,
+        drained,
+        lost,
+    };
+
+    pub fn open() ?AttachmentSource {
+        if (@import("builtin").os.tag != .linux) return null;
+        var baseline: u64 = 0;
+        const fd = c.vol_attachment_open(&baseline);
+        return if (fd < 0) null else .{ .fd = fd, .baseline = baseline };
+    }
+
+    pub fn close(self: AttachmentSource) void {
+        _ = std.c.close(self.fd);
+    }
+
+    pub fn next(self: AttachmentSource) Event {
+        var event: @import("automount_insertion.zig").Attachment = undefined;
+        var added: c_int = 0;
+        return switch (c.vol_attachment_next(self.fd, &event.event_sequence, &event.disk_sequence, &added)) {
+            1 => if (event.event_sequence <= self.baseline) .ignored else if (added != 0) .{ .added = event } else .{ .removed = event },
+            0 => .ignored,
+            -2 => .drained,
+            else => .lost,
+        };
+    }
+};
+
 pub const Monitor = struct {
     handle: *c.vol_monitor,
 
@@ -209,6 +262,19 @@ pub const Monitor = struct {
         var buf: [160]u8 = @splat(0);
         @memcpy(buf[0..id.len], id);
         return c.vol_try_unmount(self.handle, &buf) != 0;
+    }
+
+    pub fn readyGeneration(self: Monitor) u64 {
+        return c.vol_ready_generation(self.handle);
+    }
+
+    pub fn setAutomatic(self: Monitor, enabled: bool) void {
+        c.vol_set_automatic(self.handle, @intFromBool(enabled));
+    }
+
+    pub fn tryAutoMount(self: Monitor, record: *const Record) bool {
+        if (!eligibleUnmounted(record)) return false;
+        return c.vol_try_auto_mount(self.handle, &record.object, record.provider_generation, record.object_incarnation, record.disk_sequence) != 0;
     }
 
     pub fn nextResult(self: Monitor) ?Result {
@@ -316,4 +382,48 @@ test "volumes: invalid request IDs never reach the transport" {
         try std.testing.expect(!monitor.tryMount(id));
         try std.testing.expect(!monitor.tryUnmount(id));
     }
+}
+
+test "removable policy requires positive transport and known exclusion flags" {
+    var record = testRecord("/block/sdb1");
+    set(&record.bus, "usb");
+    try std.testing.expect(!eligibleRemovable(&record));
+    record.policy_flags_known = 1;
+    try std.testing.expect(eligibleRemovable(&record)); // USB HDD or SSD, Removable=false.
+    record.hint_system = 1;
+    try std.testing.expect(!eligibleRemovable(&record));
+    record.hint_system = 0;
+    record.hint_ignore = 1;
+    try std.testing.expect(!eligibleRemovable(&record));
+    record.hint_ignore = 0;
+    record.optical = 1;
+    try std.testing.expect(!eligibleRemovable(&record));
+    record.optical = 0;
+    @memset(&record.bus, 0);
+    set(&record.bus, "ata");
+    record.removable = 1;
+    set(&record.mount, "/mnt/internal");
+    try std.testing.expect(!eligibleRemovable(&record));
+    try std.testing.expect(shown(&record));
+    @memset(&record.bus, 0);
+    set(&record.bus, "sdio");
+    try std.testing.expect(eligibleRemovable(&record));
+    @memset(&record.bus, 0);
+    set(&record.media, "flash_sd");
+    try std.testing.expect(eligibleRemovable(&record));
+}
+
+test "automatic eligibility requires known empty mount points" {
+    var record = testRecord("/block/sdb1");
+    record.policy_flags_known = 1;
+    set(&record.bus, "usb");
+    set(&record.fstype, "ext4");
+    try std.testing.expect(!eligibleUnmounted(&record));
+    record.mount_state = 1;
+    try std.testing.expect(eligibleUnmounted(&record));
+    record.mount_state = 2;
+    try std.testing.expect(!eligibleUnmounted(&record));
+    record.mount_state = 1;
+    set(&record.mount, "/mnt/backup");
+    try std.testing.expect(!eligibleUnmounted(&record));
 }
