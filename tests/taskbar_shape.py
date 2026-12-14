@@ -78,6 +78,7 @@ def run():
 
                 ipc.action("open_appearance")
                 ipc.wait_for_panel_settled("control_center")
+                ui.open_disclosure("taskbar_geometry")
                 gap = slider("taskbar_edge_gap", .25)
                 length = slider("taskbar_length", .5)
                 radius = slider("taskbar_radius", .5)

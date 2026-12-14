@@ -259,7 +259,8 @@ PROFILES: Dict[str, Profile] = {p.name: p for p in (
 @dataclass
 class Options:
     """What a session's configuration asks for (written to its private config)."""
-    material: str = "clear"            # popup_material preset
+    material: str = "clear"            # taskbar preset
+    popup_material: str = "clear"      # independent popup preset
     taskbar_material: bool = True
     auto_hide: bool = False
     animations: bool = False
@@ -298,7 +299,8 @@ class Session:
         lines = ["[compositor]", "xwayland = false", "inactive_dim = false",
                  "popup_material_enabled = true",
                  f"taskbar_material_enabled = {str(o.taskbar_material).lower()}",
-                 f'popup_material = "{o.material}"', "popup_material_animated = false",
+                 f'popup_material = "{o.popup_material}"', "popup_material_animated = false",
+                 f'taskbar_material = "{o.material}"',
                  f"taskbar_auto_hide = {str(o.auto_hide).lower()}",
                  f"taskbar_items = {o.items}",
                  "[desktop]", "enabled = false",
@@ -815,14 +817,14 @@ def material_states(session: Session, control: Control, output: dict, label: str
 
 @scenario(profiles=("scale1",))
 def material_switching(session: Session) -> None:
-    """Switching to Frosted, Smoke and no material (by config reload, nothing
-    else touched) restores the theme colour, back to one raster for the tray;
-    switching back restores adaptation and the glyph layers."""
+    """Only the taskbar preset controls adaptation, including when popups use Smoke."""
     output = session.outputs()[0]
-    steps = (("clear", True), ("frosted", True), ("smoke", True), ("clear", False), ("clear", True))
-    for material, enabled in steps:
-        session.reconfigure(material=material, taskbar_material=enabled)
-        label = f"{material}-{'on' if enabled else 'off'}"
+    steps = (("clear", "clear", True), ("clear", "smoke", True),
+             ("frosted", "smoke", True), ("frosted", "clear", True),
+             ("clear", "smoke", False), ("clear", "smoke", True))
+    for material, popup, enabled in steps:
+        session.reconfigure(material=material, popup_material=popup, taskbar_material=enabled)
+        label = f"{material}-{popup}-{'on' if enabled else 'off'}"
         for control, _ in session.shown(output):
             light, dark = material_states(session, control, output, f"{label}-{control.name}")
             what = f"{control.name} with {material}, taskbar materials {'on' if enabled else 'off'}"
