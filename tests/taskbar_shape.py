@@ -78,7 +78,12 @@ def run():
                     ipc.click_at(round(box["x"] + min(box["width"] - 1, box["width"] * fraction)),
                                  round(box["y"] + box["height"] / 2))
                     ipc.wait_for_panel_settled("control_center")
-                    return tomllib.loads(config_path.read_text())["theme"][name]
+                    saved = config_path.read_text()
+                    print(f"slider {name}: before={widget!r}", flush=True)
+                    print(f"slider {name}: after={ui.find(name)!r}", flush=True)
+                    print(f"slider {name}: bar={bar_box()!r}", flush=True)
+                    print(f"saved config:\n{saved}", flush=True)
+                    return tomllib.loads(saved)["theme"][name]
 
                 ipc.action("open_appearance")
                 ipc.wait_for_panel_settled("control_center")
