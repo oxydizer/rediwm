@@ -76,3 +76,7 @@ No merge authorization is implied by this plan.
 - A.2: internal and inbound drop classification refuse volume destinations; worker validation independently rejects volume transfers. Path-only Files submission cannot preserve selected mount authority.
 - A.3: configuration defaults on, explicit false retained, Control Center wording updated. App initial false remains a sentinel so Server applies configuration and starts the monitor after the greeter guard.
 - A.2/A.3 qualification pending, including physical USB/SD. Automatic mounting remains unimplemented.
+
+### Owner decision — retain existing direct volume drops
+
+The owner explicitly accepts the existing path-only destination authorization risk for this increment. Restore the existing internal and inbound volume drop behavior and worker mount revalidation without weakening either. The architectural correction is the next work item after removable-storage work; do not introduce a temporary drop restriction or require a later re-enable change. This decision supersedes the A.2 refusal checkpoint above. Automated qualification of the restored behavior is pending.

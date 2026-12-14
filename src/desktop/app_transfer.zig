@@ -158,7 +158,6 @@ fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
 
 fn classifyDropTarget(item: @import("watcher.zig").Item, snap: DragSnapshot) dnd.DropTarget {
     return .{
-        .blocked = item.volume != null,
         .builtin = switch (item.builtin) {
             .none => .none,
             .home => .home,
@@ -169,7 +168,7 @@ fn classifyDropTarget(item: @import("watcher.zig").Item, snap: DragSnapshot) dnd
     };
 }
 
-test "internal mounted destination refuses both actions without becoming a source" {
+test "internal mounted destination uses standard actions without becoming a source" {
     const item: @import("watcher.zig").Item = .{
         .path = "/mnt/Backup",
         .name = "Backup",
@@ -179,8 +178,8 @@ test "internal mounted destination refuses both actions without becoming a sourc
     const snap: DragSnapshot = .{ .paths = &.{item.path}, .cells = &.{} };
     const target = classifyDropTarget(item, snap);
     try std.testing.expect(!target.dragged);
-    try std.testing.expectEqual(dnd.DropAction.refuse, dnd.dropAction(target, false));
-    try std.testing.expectEqual(dnd.DropAction.refuse, dnd.dropAction(target, true));
+    try std.testing.expectEqual(dnd.DropAction.move_into, dnd.dropAction(target, false));
+    try std.testing.expectEqual(dnd.DropAction.copy_into, dnd.dropAction(target, true));
 }
 
 fn iconOf(self: *App, path: []const u8) ?usize {
