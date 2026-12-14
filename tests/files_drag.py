@@ -576,7 +576,9 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                 if copy:
                     ipc.action('key', {"keycode": 29, "pressed": True})
                 button(True)
-                time.sleep(.08)
+                # Desktop needs a 150 ms press before motion can pick up an
+                # icon. Files uses a movement threshold without this delay.
+                time.sleep(.22 if from_desktop else .08)
                 if from_desktop:
                     # Confirm the Desktop handed the drag to Wayland before
                     # entering the folder. This point is inside Files but below
@@ -584,8 +586,14 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     move(sx - 24, sy + 16)
                     move(dest["x"] + 300, dest["y"] + 335)
                     target_log = tmp / "files-10.log"
-                    wait_for(lambda: ".data_offer(" in target_log.read_text(errors="replace"),
-                             "Desktop did not hand a drag offer to Files")
+                    try:
+                        wait_for(lambda: ".data_offer(" in target_log.read_text(errors="replace"),
+                                 "Desktop did not hand a drag offer to Files")
+                    except TimeoutError:
+                        print(f"Desktop press: {(sx, sy)}; Files content: {dest}")
+                        print((tmp / "compositor.log").read_text(errors="replace")[-5000:]
+                              if (tmp / "compositor.log").exists() else "See REDIWM_TEST_LOG_DIR for compositor log")
+                        raise
                     move(tx, ty)
                 else:
                     for step in range(1, 17):
