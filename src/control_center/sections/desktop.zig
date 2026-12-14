@@ -167,6 +167,11 @@ fn systemIconsCard(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             .owner = cc,
             .on_change = showMountedVolumesChanged,
         } } }),
+        try panel.allocatedRow(a, i18n.tr("Automatically mount removable storage"), .{ .name = "automount_removable", .kind = .{ .toggle = .{
+            .on = cc.server.config.automount_removable,
+            .owner = cc,
+            .on_change = automountChanged,
+        } } }),
     });
 }
 
@@ -176,6 +181,22 @@ fn showHomeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 
 fn showTrashChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     saveIconVisibility(owner, "show_trash", on);
+}
+
+fn automountChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
+    if (@import("builtin").os.tag != .linux) {
+        cc.refresh();
+        return;
+    }
+    @import("config").setting_save.saveAutomount(gpa, cc.server.io, cc.server.config.path, on) catch {
+        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
+        cc.refresh();
+        return;
+    };
+    cc.server.config.automount_removable = on;
+    @import("../../storage/session_owner.zig").configure(cc.server, on);
+    cc.refresh();
 }
 
 fn showMountedVolumesChanged(owner: ?*anyopaque, _: usize, on: bool) void {

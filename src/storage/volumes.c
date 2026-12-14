@@ -33,6 +33,9 @@ struct vol_monitor {
     int wake_fd;
 
     GMutex lock;
+    uint64_t ready_generation;
+    uint64_t automatic_epoch;
+    gboolean automatic_enabled;
     vol_record *records; /* the newest list */
     size_t count;
     int dirty; /* `records` has not been taken yet */
@@ -45,7 +48,7 @@ typedef struct {
     vol_monitor *m;
     int unmount;
     gboolean automatic;
-    uint64_t generation, incarnation, disk_sequence;
+    uint64_t generation, incarnation, disk_sequence, epoch;
     char object[sizeof(((vol_record *)0)->object)];
     vol_result result;
     GList link;
@@ -255,6 +258,10 @@ static void rebuild(vol_monitor *m)
     g_list_free_full(objects, g_object_unref);
 
     g_mutex_lock(&m->lock);
+    if (m->ready_generation != m->provider_generation) {
+        m->ready_generation = m->provider_generation;
+        wake(m);
+    }
     /* The records are zero-filled before each copy, so equal lists compare equal. */
     if (n != m->count || (n > 0 && memcmp(records, m->records, n * sizeof *records) != 0)) {
         free(m->records);
@@ -298,6 +305,7 @@ static void on_owner(GObject *manager, GParamSpec *property_spec, gpointer data)
      * next provider exposes identical paths and properties. */
     if (!owner) {
         g_mutex_lock(&m->lock);
+        m->ready_generation = 0;
         free(m->records);
         m->records = NULL;
         m->count = 0;
@@ -428,8 +436,17 @@ static gboolean run_command(gpointer data)
     }
     GVariantBuilder options;
     GDBusCallFlags flags = command_options(cmd, &options);
+    g_mutex_lock(&m->lock);
+    if (cmd->automatic && (!m->automatic_enabled || cmd->epoch != m->automatic_epoch)) {
+        g_mutex_unlock(&m->lock);
+        g_object_unref(filesystem);
+        /* Re-enter the existing refusal path without a remote call. */
+        cmd->generation = 0;
+        return run_command(cmd);
+    }
     g_dbus_proxy_call(filesystem, cmd->unmount ? "Unmount" : "Mount", g_variant_new("(a{sv})", &options),
                       flags, CALL_TIMEOUT_MS, NULL, finish_command, cmd);
+    g_mutex_unlock(&m->lock);
     g_object_unref(filesystem); /* The call holds its own reference. */
     return G_SOURCE_REMOVE;
 }
@@ -593,6 +610,12 @@ static int submit(vol_monitor *m, const char *object, int unmount, uint64_t gene
     cmd->disk_sequence = disk_sequence;
     copy_path(cmd->object, sizeof cmd->object, object);
     g_mutex_lock(&m->lock);
+    if (cmd->automatic && !m->automatic_enabled) {
+        g_mutex_unlock(&m->lock);
+        free(cmd);
+        return 0;
+    }
+    cmd->epoch = m->automatic_epoch;
     m->outstanding++;
     g_mutex_unlock(&m->lock);
     GSource *source = g_idle_source_new();
@@ -667,4 +690,20 @@ int vol_attachment_next(int fd, uint64_t *sequence, uint64_t *disk, int *added)
         *added = event.added;
     }
     return status;
+}
+
+uint64_t vol_ready_generation(vol_monitor *m)
+{
+    g_mutex_lock(&m->lock);
+    uint64_t generation = m->ready_generation;
+    g_mutex_unlock(&m->lock);
+    return generation;
+}
+
+void vol_set_automatic(vol_monitor *m, int enabled)
+{
+    g_mutex_lock(&m->lock);
+    m->automatic_epoch++;
+    m->automatic_enabled = enabled != 0;
+    g_mutex_unlock(&m->lock);
 }

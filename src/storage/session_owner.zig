@@ -46,10 +46,12 @@ pub const Owner = struct {
             return;
         };
         self.attachments = source;
+        self.monitor.setAutomatic(true);
         self.admission.baseline(.{ .enabled = true, .ready = true, .active = true, .unlocked = true, .linux = true }, self.admission.provider, source.baseline);
     }
 
     pub fn stopAttachments(self: *Owner) void {
+        self.monitor.setAutomatic(false);
         if (self.attachment_source) |source| source.remove();
         self.attachment_source = null;
         if (self.attachments) |source| source.close();
@@ -79,14 +81,14 @@ pub const Owner = struct {
         if (self.monitor.takeRecords()) |records| {
             volumes.freeRecords(self.records);
             self.records = records;
-            const generation = if (records.len == 0) 0 else records[0].provider_generation;
+        }
+        const generation = self.monitor.readyGeneration();
             if (generation != self.admission.provider) {
                 self.admission.invalidate();
                 self.admission.provider = generation;
                 self.stopAttachments();
                 if (self.enabled and generation != 0) self.startAttachments();
             }
-        }
     }
 
     fn suppressManual(self: *Owner, object: []const u8) void {

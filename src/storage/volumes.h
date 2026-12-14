@@ -79,6 +79,9 @@ int vol_next_result(vol_monitor *m, vol_result *out);
  * its wake fd are invalid afterwards. */
 void vol_stop(vol_monitor *m);
 
+uint64_t vol_ready_generation(vol_monitor *m);
+void vol_set_automatic(vol_monitor *m, int enabled);
+
 /* Physical attachment source; caller owns fd. Status matches uevent parser. */
 int vol_attachment_open(uint64_t *baseline);
 int vol_attachment_next(int fd, uint64_t *sequence, uint64_t *disk, int *added);

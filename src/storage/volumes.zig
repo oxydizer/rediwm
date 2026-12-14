@@ -264,6 +264,14 @@ pub const Monitor = struct {
         return c.vol_try_unmount(self.handle, &buf) != 0;
     }
 
+    pub fn readyGeneration(self: Monitor) u64 {
+        return c.vol_ready_generation(self.handle);
+    }
+
+    pub fn setAutomatic(self: Monitor, enabled: bool) void {
+        c.vol_set_automatic(self.handle, @intFromBool(enabled));
+    }
+
     pub fn tryAutoMount(self: Monitor, record: *const Record) bool {
         if (!eligibleUnmounted(record)) return false;
         return c.vol_try_auto_mount(self.handle, &record.object, record.provider_generation, record.object_incarnation, record.disk_sequence) != 0;

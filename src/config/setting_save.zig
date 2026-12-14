@@ -40,6 +40,10 @@ pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, co
     } else try save(allocator, io, path, "compositor", key, value);
 }
 
+pub fn saveAutomount(allocator: std.mem.Allocator, io: Io, path: []const u8, value: bool) !void {
+    try save(allocator, io, path, "storage", "automount_removable", value);
+}
+
 pub fn saveDesktop(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: bool) !void {
     try save(allocator, io, path, "desktop", key, value);
 }

@@ -175,6 +175,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .desktop, .title = i18n.msg("Show Home"), .target = "show_home", .heading = i18n.msg("Desktop icons") },
     .{ .page = .desktop, .title = i18n.msg("Show Trash"), .target = "show_trash", .heading = i18n.msg("Desktop icons") },
     .{ .page = .desktop, .title = i18n.msg("Show mounted removable storage"), .target = "show_mounted_volumes", .heading = i18n.msg("Desktop icons") },
+    .{ .page = .desktop, .title = i18n.msg("Automatically mount removable storage"), .target = "automount_removable", .keywords = i18n.msg("USB SD automount") },
     .{ .page = .desktop, .title = i18n.msg("Show window chrome"), .target = "workspace_window_chrome", .keywords = i18n.msg("tiling scrolling decorations title bars borders") },
     .{ .page = .desktop, .title = i18n.msg("Show grid while scrolling"), .target = "canvas_scroll_grid", .keywords = i18n.msg("canvas panning grid") },
     .{ .page = .desktop, .title = i18n.msg("Minimum canvas zoom"), .target = "camera_zoom_min", .heading = i18n.msg("Minimum canvas zoom"), .keywords = i18n.msg("zoom panning area") },
