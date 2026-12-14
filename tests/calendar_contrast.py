@@ -13,7 +13,6 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 CONFIG = """[compositor]
 xwayland = false
 taskbar_position = "bottom"
-taskbar_items = ["left:start", "right:clock"]
 popup_projection = {projected}
 projection_blur = 0
 projection_outline_trace = false
@@ -40,6 +39,8 @@ def run(binary, scale, projected, captures):
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                status = ipc.query("get_config_status")
+                assert status.get("config_path") == str(tmp / "rediwm-config.toml"), f"fixture config fell back to defaults: {status}"
                 taskbar = ipc.get_shell_state()["taskbars"][0]
                 bar = taskbar["box"]
                 clock = next(item["box"] for item in taskbar["right_items"] if item["name"] == "clock")
@@ -112,7 +113,12 @@ def run(binary, scale, projected, captures):
                 light_image = screenshot("light")
                 light = rgb_pixels(light_image.crop(crop))
                 light_ink = sum(min(p) > 170 for p in dark)
-                dark_ink = sum(max(p) < 85 for p in light)
+                # Require the same glyph pixels to reverse color. A dark
+                # fallback fill would otherwise count as dark ink.
+                dark_ink = sum(min(a) > 170 and max(b) < 85 for a, b in zip(dark, light))
+                light_blank = rgb_pixels(light_image.crop(blank))
+                check(sum(min(p) > 200 for p in light_blank) * 20 >= len(light_blank) * 19,
+                      "light backdrop is not visible through the blank Calendar surface")
                 print(f"Month ink: light/dark counts={light_ink}/{dark_ink}; "
                       f"dark-crop peak={max(map(min, dark))}; light-crop low={min(map(max, light))}; "
                       f"origin=({x},{y}), crop={crop}")
@@ -137,7 +143,10 @@ def run(binary, scale, projected, captures):
                     return max(pixel) - min(pixel) < 15
 
                 split_light = sum(neutral(p) and min(p) > 170 for p in grid(26, 135))
-                split_dark = sum(neutral(p) and max(p) < 85 for p in grid(229, 344))
+                bright_grid = grid(229, 344)
+                split_dark = sum(neutral(p) and max(p) < 85 for p in bright_grid)
+                check(sum(min(p) > 200 for p in bright_grid) * 10 >= len(bright_grid) * 9,
+                      "light half is covered by a fallback fill")
                 print(f"Split wallpaper day ink: light/dark counts={split_light}/{split_dark}")
                 check(split_light >= 12, "dark half lost its day numbers")
                 check(split_dark >= 12, "light half lost its day numbers")
