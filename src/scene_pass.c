@@ -332,7 +332,7 @@ static void enable_paired_blur(struct rediwm_scene_renderer *r) {
     static bool logged;
     if (requested == UNREAD) {
         const char *name = getenv("REDIWM_BACKDROP_GAUSSIAN");
-        requested = name && strcmp(name, "paired") == 0 ? PAIRED : ORIGINAL;
+        requested = !name || strcmp(name, "paired") == 0 ? PAIRED : ORIGINAL;
     }
     const char *reason = "";
     if (requested == PAIRED) {

@@ -104,12 +104,12 @@ void rediwm_scene_pass_begin_effect_backdrop(struct wlr_render_pass *base, struc
     if (mode == UNREAD) {
         const char *name = getenv("REDIWM_BACKDROP_CAPTURE");
         if (name && strcmp(name, "half") == 0) mode = HALF;
-        else if (name && strcmp(name, "full") == 0) mode = FULL;
+        else if (!name || strcmp(name, "full") == 0) mode = FULL;
         else if (name && strcmp(name, "filtered") == 0) mode = FILTERED;
         else mode = REDUCED;
         if (name && mode == REDUCED && strcmp(name, "reduced") != 0)
             wlr_log(WLR_INFO, "backdrop capture: unknown mode '%s', using reduced", name);
-        else wlr_log(WLR_INFO, "backdrop capture: %s", mode == REDUCED ? "reduced" : name);
+        else wlr_log(WLR_INFO, "backdrop capture: %s", mode == REDUCED ? "reduced" : mode == FULL ? "full" : name);
     }
     struct pass *p = owned_pass(base);
     if (p->failed) return;
