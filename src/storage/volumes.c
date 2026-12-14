@@ -180,6 +180,7 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
         if (mounts && g_variant_is_of_type(mounts, G_VARIANT_TYPE("aay"))) {
             gsize n = 0;
             const gchar **list = g_variant_get_bytestring_array(mounts, &n);
+            r->mount_state = n == 0 ? 1 : 2;
             if (n > 0)
                 copy_path(r->mount, sizeof r->mount, list[0]);
             g_free(list);

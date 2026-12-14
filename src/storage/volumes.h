@@ -36,6 +36,7 @@ typedef struct {
     char media[24];     /* the drive's Media ("flash_sd", ...) */
     char mount[512];    /* first mount point; empty when not mounted */
     uint64_t size;      /* bytes */
+    uint8_t mount_state; /* 0 unknown, 1 unmounted, 2 mounted (even if path unavailable) */
     uint8_t hint_ignore, hint_system;
     uint8_t policy_flags_known; /* HintIgnore, HintSystem and Optical are known */
     uint8_t removable, optical; /* the drive's Removable and Optical */

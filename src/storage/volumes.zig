@@ -60,6 +60,12 @@ pub fn eligibleRemovable(record: *const Record) bool {
         std.mem.eql(u8, media, "flash_sdxc");
 }
 
+/// Automatic admission requires affirmative evidence of an empty MountPoints array.
+pub fn eligibleUnmounted(record: *const Record) bool {
+    return eligibleRemovable(record) and record.mount_state == 1 and
+        text(&record.mount).len == 0 and text(&record.fstype).len != 0;
+}
+
 pub fn kindOf(record: *const c.vol_record) Kind {
     if (record.optical != 0) return .drive;
     return if (record.removable != 0 or std.mem.startsWith(u8, text(&record.media), "flash")) .stick else .drive;
@@ -357,4 +363,19 @@ test "removable policy requires positive transport and known exclusion flags" {
     @memset(&record.bus, 0);
     set(&record.media, "flash_sd");
     try std.testing.expect(eligibleRemovable(&record));
+}
+
+test "automatic eligibility requires known empty mount points" {
+    var record = testRecord("/block/sdb1");
+    record.policy_flags_known = 1;
+    set(&record.bus, "usb");
+    set(&record.fstype, "ext4");
+    try std.testing.expect(!eligibleUnmounted(&record));
+    record.mount_state = 1;
+    try std.testing.expect(eligibleUnmounted(&record));
+    record.mount_state = 2;
+    try std.testing.expect(!eligibleUnmounted(&record));
+    record.mount_state = 1;
+    set(&record.mount, "/mnt/backup");
+    try std.testing.expect(!eligibleUnmounted(&record));
 }
