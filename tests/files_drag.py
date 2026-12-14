@@ -659,11 +659,14 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     else:
                         wait_for(lambda: not (source / "bundle").exists(), "folder move left the source behind")
                 assert peers[0].poll() is None, "Files display owner exited during transfer"
-                if not same_window:
-                    # Files forwards the second launch to the display owner.
-                    assert peers[1].wait(timeout=3) == 0, "Forwarded Files launch failed"
+                # Files forwards any later launches to the display owner.
+                for launcher in peers[1:]:
+                    assert launcher.wait(timeout=3) == 0, "Forwarded Files launch failed"
+                expected_windows = {dst["id"]}
+                if src is not None:
+                    expected_windows.add(src["id"])
                 open_windows = {w["id"] for w in ipc.get_windows()}
-                assert {src["id"], dst["id"]} <= open_windows, "A Files window closed during transfer"
+                assert expected_windows <= open_windows, "A Files window closed during transfer"
                 changes = f" Ctrl changes={ctrl_changes}" if ctrl_changes else ""
                 route = "from Desktop" if from_desktop else "within window" if same_window else "between windows"
                 print(f"PASS Files {'copy' if expected_copy else 'move'} {route} {'folder' if folder else 'background'} {'list' if list_view else 'grid'}{changes}")
