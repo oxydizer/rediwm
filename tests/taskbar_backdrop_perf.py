@@ -175,7 +175,7 @@ def measure(ipc, path, name, workload, traced, physical, refresh_hz, timer_enabl
     return result
 
 
-def run_session(args, binary, mode, kernel, destination, client, traced, timer_enabled=True):
+def run_session(args, binary, mode, kernel, destination, client, traced, timer_enabled=True, contrast_method='median'):
     destination.mkdir()
     path = destination / 'compositor.log'
     # Start on the same private configuration and client fixtures as the D5 harness.
@@ -195,6 +195,11 @@ def run_session(args, binary, mode, kernel, destination, client, traced, timer_e
             env.pop('WLR_RENDERER_ALLOW_SOFTWARE', None)
         env['REDIWM_BACKDROP_CAPTURE'] = mode
         env['REDIWM_BACKDROP_GAUSSIAN'] = kernel
+        if contrast_method == 'mean':
+            check(args.renderer == 'gles2', 'arithmetic-mean baseline is GLES2-only')
+            env['REDIWM_D3_CONTRAST_MEAN'] = '1'
+        else:
+            check(contrast_method == 'median', f'unknown contrast method: {contrast_method}')
         session.log = path.open('w')
         session.process = subprocess.Popen([str(binary)], env=env, stdout=session.log, stderr=session.log)
 
@@ -257,6 +262,9 @@ def run_session(args, binary, mode, kernel, destination, client, traced, timer_e
         warmup_rate = refresh_hz if args.quick else 60
         move(args.warmup, warmup_rate)
         session.settle()
+        if contrast_method == 'mean':
+            check('D3 contrast: arithmetic-mean baseline active (median decision off)' in log_slice(path, 0),
+                  f'mean control did not activate; see {path}')
         if not args.quick:
             record('idle', lambda: time.sleep(args.seconds))
             record('overlap', lambda: move(args.seconds))
@@ -267,7 +275,8 @@ def run_session(args, binary, mode, kernel, destination, client, traced, timer_e
 
         if not args.timer_audit:
             record_popup(args, ipc, session, move, record, warmup_rate, refresh_hz)
-        result = dict(mode=mode, kernel=kernel, traced=traced, output=output, runtime=runtime, measurements=measures)
+        result = dict(mode=mode, kernel=kernel, contrast_method=contrast_method, traced=traced,
+                      output=output, runtime=runtime, measurements=measures)
         if window_boxes:
             result['scene_geometry'] = dict(taskbar=bar, windows=window_boxes, motion=[left, right, y])
         if args.timer_audit:
