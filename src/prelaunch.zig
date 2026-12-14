@@ -1,4 +1,4 @@
-//! One-shot prelaunch for explicitly selected catalogue entries. Third-party
+//! Background prelaunch for explicitly selected catalogue entries. Third-party
 //! clients never receive the bundled apps' control socket or a recycle request.
 //! Bind only a new xdg client of a live launch, never a title or app-id guess.
 const std = @import("std");
@@ -70,7 +70,7 @@ fn identity(entry: *const apps.AppEntry) u64 {
     return hash.final();
 }
 
-pub const Phase = enum { queued, starting, checking, parked, opening, released, skipped };
+pub const Phase = enum { queued, starting, checking, parked, opening, active, released, skipped };
 pub const Entry = struct {
     server: *Server,
     id: []const u8,
@@ -159,9 +159,16 @@ pub const Entry = struct {
         warm.refresh(server);
     }
 
-    fn exited(owner: ?*anyopaque, _: *Child, _: ?u32) void {
+    fn exited(owner: ?*anyopaque, child: *Child, status: ?u32) void {
         const self: *Entry = @ptrCast(@alignCast(owner.?));
         self.child = null;
+        if (self.phase == .active) {
+            // Observed foreground launches are reaped by session services.
+            self.phase = if (self.mode == .always_ready and (!child.reaps or status == 0)) .queued else .released;
+            warm.refresh(self.server);
+            self.server.warm_apps.schedule(self.server);
+            return;
+        }
         const requested = self.phase == .opening and !self.cancelled;
         const had_window = self.hasMapped();
         self.publish(if (requested and policy.canPresent(self.server)) .reveal else .background, false);
@@ -218,6 +225,7 @@ pub const Entry = struct {
             self.server.warm_apps.reconcile(self.server);
             return;
         }
+        if (self.phase == .queued) return self.server.warm_apps.schedule(self.server);
         if (self.phase != .checking and self.phase != .parked) return;
         self.pss = bytes;
         for (self.windows.items) |top| {
@@ -275,9 +283,17 @@ pub const Entry = struct {
     /// refused. Never signal a third-party process or keep its next window.
     fn publish(self: *Entry, admission: warm.Map, close: bool) void {
         self.disarm();
-        if (self.child) |child| child.detach();
-        self.child = null;
-        self.phase = if (self.hasMapped()) .released else .skipped;
+        const mapped_window = self.hasMapped();
+        if (admission == .reveal and mapped_window and self.child != null and self.mode == .always_ready) {
+            // Retain only the exit watch. Later windows belong to the user.
+            self.phase = .active;
+        } else {
+            if (self.child) |child| child.detach();
+            self.child = null;
+            self.phase = if (mapped_window) .released else .skipped;
+        }
+        self.waiting_ping = false;
+        self.pss = null;
         self.publishing = admission;
         while (self.windows.items.len > 0) {
             const top = self.windows.items[0];
@@ -315,6 +331,12 @@ pub fn reconcile(self: *Self, server: *Server) bool {
             if (std.mem.eql(u8, entry.id, choice.id)) break choice.mode;
         } else Mode.never;
         if (mode != entry.mode) {
+            if (entry.phase == .active) {
+                entry.child.?.detach();
+                entry.child = null;
+                entry.phase = .released;
+            }
+            if (entry.phase == .queued and entry.launch_key != 0) entry.phase = .released;
             entry.mode = mode;
             entry.score = 0;
             changed = true;
@@ -386,7 +408,11 @@ pub fn next(self: *Self, server: *Server) void {
         for (self.entries.items) |item| {
             if (item.mode != mode or item.phase != .queued or !item.selected()) continue;
             const entry = defaults.find(snap.entries, item.id) orelse continue;
-            if (!eligible(entry)) continue;
+            if (item.sample != null or !eligible(entry)) continue;
+            if (item.launch_key != 0 and item.launch_key != identity(entry)) {
+                item.phase = .skipped;
+                continue;
+            }
             if (busy(server, entry)) {
                 item.phase = .skipped;
                 continue;
@@ -423,13 +449,25 @@ pub fn opened(self: *Self, id: []const u8) void {
 
 pub fn open(self: *Self, entry: *const apps.AppEntry) bool {
     const item = self.find(entry.id) orelse return false;
-    if (item.phase == .queued) item.phase = .released;
+    if (item.phase == .queued and item.mode != .always_ready) item.phase = .released;
     if (item.mode == .never or !eligible(entry) or identity(entry) != item.launch_key) return false;
     return item.request();
 }
 
+/// A foreground launch can beat the delayed prelaunch. Observe its exit
+/// without changing launch feedback, environment or child reaping.
+pub fn launched(self: *Self, entry: *const apps.AppEntry, pid: i32) void {
+    const item = self.find(entry.id) orelse return;
+    if (item.phase != .queued or item.mode != .always_ready or !eligible(entry)) return;
+    item.child = Child.observe(gpa, item.server.wl_server.getEventLoop(), pid, item, Entry.exited) catch return;
+    item.launch_key = identity(entry);
+    item.phase = .active;
+    warm.refresh(item.server);
+}
+
 pub fn created(self: *Self, top: *Top) void {
     for (self.entries.items) |item| {
+        if (item.phase == .active) continue;
         const child = item.child orelse continue;
         const pid = top.clientPid() orelse return;
         if (child.handle.exited() or !match.matchesPidChain(pid, child.pid)) continue;

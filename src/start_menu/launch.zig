@@ -341,6 +341,7 @@ fn launchExec(allocator: Allocator, server: *Server, entry: *const AppEntry, uri
     }
     if (child_pid) |pid| {
         app_scope.place(server, pid, trimDesktopSuffix(entry.id));
+        if (uris.len == 0) server.warm_apps.external.launched(entry, pid);
         if (server.services) |services| services.trackChild(pid) catch {};
     }
 

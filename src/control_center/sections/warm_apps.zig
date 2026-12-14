@@ -1,4 +1,4 @@
-//! Settings → General. Managed retention and user-selected one-shot prelaunch.
+//! Settings → General. Managed retention and user-selected prelaunch.
 const std = @import("std");
 const i18n = @import("i18n");
 const panel = @import("../panel.zig");
@@ -109,8 +109,8 @@ fn additional(cc: *panel.ControlCenter, a: std.mem.Allocator, rows: *std.ArrayLi
     var choices: std.ArrayList([]const u8) = .empty;
     var listed: std.ArrayList([]const u8) = .empty;
     try labels.append(a, i18n.tr("Add application…"));
-    try rows.append(a, panel.sectionTitle(i18n.tr("Prelaunch at login")));
-    try rows.append(a, panel.description(i18n.tr("These apps start in the background once per login and close normally.")));
+    try rows.append(a, panel.sectionTitle(i18n.tr("Background prelaunch")));
+    try rows.append(a, panel.description(i18n.tr("Always ready starts a fresh copy in the background after the app exits. Automatic prelaunches once per login.")));
     var retained = false;
     for (snap.entries) |*entry| {
         if (!Extra.eligible(entry)) continue;
@@ -167,6 +167,7 @@ fn externalRow(a: std.mem.Allocator, cc: *panel.ControlCenter, name: []const u8,
             try i18n.allocPrint(a, i18n.tr("Prelaunched · {memory} MiB PSS"), .{ .memory = @max(1, bytes / policy.mib) })
         else
             i18n.tr("Prelaunched"),
+        .active => i18n.tr("Running"),
         .released => i18n.tr("Next prelaunch at login"),
         .skipped => i18n.tr("Skipped this login"),
     } else i18n.tr("Start normally");

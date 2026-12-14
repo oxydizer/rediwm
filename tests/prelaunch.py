@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot prelaunch in a private compositor with disposable Wayland clients."""
+"""Background prelaunch in a private compositor with disposable Wayland clients."""
 import json
 import os
 from pathlib import Path
@@ -97,20 +97,35 @@ def picker(ipc, runtime, instances):
     assert "CLIENT_COMMITTED" in (runtime / "compositor.log").read_text()
     close(ipc, settings_id)
     assert not ipc.get_windows()
+    originals = {}
     for name in ("sample", "firefox"):
         child, = instances(name)
+        originals[name] = child
         win = click_pin(ipc, name)
         assert win["pid"] == child.pid and len(ipc.get_windows()) == 1
         close(ipc, win["id"])
         wait_for(lambda: not instances(name), f"{name} Close must exit")
-    time.sleep(2)
-    assert not instances("firefox") and not instances("sample")
+    settings_id = settings(ipc, ui)
+    wait_for(lambda: sum("Prelaunched" in (w.get("label") or "") for w in ui.widgets()) == 2,
+             "both apps must prepare fresh windows after exit", timeout=22)
+    assert ipc.get_focused_window()["id"] == settings_id and len(ipc.get_windows()) == 1
+    close(ipc, settings_id)
+    replacement, = instances("firefox")
+    assert replacement != originals["firefox"]
+    assert instances("sample")[0] != originals["sample"]
+    reopened = click_pin(ipc, "firefox")
+    assert reopened["pid"] == replacement.pid
+    close(ipc, reopened["id"])
+    wait_for(lambda: not instances("firefox"), "replacement must exit")
     settings_id = settings(ipc, ui)
     choose("warm_prelaunch_sample.desktop", "Up", "Up")
     wait_for(lambda: values() == ["firefox.desktop"], "Never removes selected entry")
     choose(firefox, "Up", "Up")
     wait_for(lambda: not values(), "Never removes Firefox")
     close(ipc, settings_id)
+    wait_for(lambda: not instances("sample"), "Never must release the replacement")
+    time.sleep(2)
+    assert not instances("firefox") and not instances("sample")
     print("PASS: Firefox and catalogue selection, two hidden clients, focus, PSS, reuse and real close")
 
 
@@ -145,6 +160,8 @@ def release(ipc, runtime, instances):
     assert "CLIENT_SIGTERM" not in (runtime / "compositor.log").read_text()
     assert ipc.get_focused_window()["id"] == settings_id
     close(ipc, settings_id)
+    time.sleep(2)
+    assert not instances("sample")
     print("PASS: release uses the client close handler without stealing focus")
 
 
@@ -156,7 +173,13 @@ def early_click(ipc, runtime, instances):
     assert instances("sample") == [original]
     close(ipc, window["id"])
     wait_for(lambda: not instances("sample"), "slow app quit")
-    print("PASS: click during startup uses the existing process")
+    immediate = click_pin(ipc, "sample")
+    assert immediate["pid"] != original.pid
+    close(ipc, immediate["id"])
+    wait_for(lambda: not instances("sample"), "immediate relaunch quit")
+    wait_for(lambda: instances("sample"), "prepare again after immediate relaunch")
+    assert not ipc.get_windows()
+    print("PASS: startup clicks join the existing process and quick relaunches rearm")
 
 
 def cancelled(ipc, runtime, instances):

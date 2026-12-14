@@ -80,7 +80,9 @@ output placement, drags or Xwayland. General rules remain in
 * Third-party prelaunch uses `prelaunch.zig` and a live launch handle. Only
   use the PID ancestry check for Wayland peer credentials. No X11 property
   or app ID can authorize hiding. Hold initial xdg toplevels outside the
-  world and relinquish the entire group on activation. Never send these
+  world and relinquish the entire group on activation. For Always ready,
+  keep only an exit watch after reveal. Queue fresh preparation on normal
+  exit, never on unmap, hidden startup failure or explicit release. Never send these
   processes a recycle request or a termination signal. A pressure release
   makes them ordinary minimized windows. The one-shot PSS worker has its own
   process handle and no access to compositor objects on the worker thread.

@@ -198,8 +198,12 @@ Both modes respect memory pressure and power saver. RediWM stores only
 bounded counters with keyed app identifiers for Automatic. Changing to
 Never clears that app's counter.
 
-**Other apps**, including Firefox, use one-shot experimental prelaunch.
-RediWM starts the selected launcher's default command once per login.
+**Other apps**, including Firefox, use experimental background prelaunch.
+**Automatic** prepares the selected launcher at most once per login.
+**Always ready** also starts a fresh hidden copy after the app exits normally,
+including after Quit. Allow a few quiet seconds before reopening it. Closing
+a window while the process keeps running does not start a second copy.
+Choose **Never** to stop background starts.
 **Prelaunched** means a window mapped and the Wayland client answered a
 ping. Only cooperating apps report **Ready**. Click the icon to reveal the
 existing window. Close and Quit go to the app as usual, including in private

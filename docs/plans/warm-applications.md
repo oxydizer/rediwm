@@ -7,7 +7,8 @@ and [integration test](../../tests/warm_apps.py). The managed client closes
 the old window and reinitializes in the same process. It reports readiness
 and PSS through a private socket. Automatic uses a bounded frequency score.
 Firefox and other user-selected launchers now have a separate experimental
-one-shot prelaunch path. They close normally. Settings distinguishes their
+prelaunch path. They close normally. Always ready queues a new prelaunch
+after a revealed app exits cleanly. Automatic remains one-shot. Settings distinguishes their
 Wayland responsiveness check from the private readiness acknowledgement.
 Freezing remains a proposal. The original design and qualification goals follow.
 

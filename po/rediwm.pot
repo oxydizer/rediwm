@@ -516,6 +516,10 @@ msgstr ""
 msgid "Always ready"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Always ready starts a fresh copy in the background after the app exits. Automatic prelaunches once per login."
+msgstr ""
+
 #: src/taskbar/window_menu.zig
 msgid "Always tile this app"
 msgstr ""
@@ -990,6 +994,10 @@ msgstr ""
 
 #: src/printing/ladder.zig
 msgid "Backend communication and device identity have not been confirmed."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Background prelaunch"
 msgstr ""
 
 #: src/control_center/sections/sound.zig
@@ -6882,10 +6890,6 @@ msgstr ""
 msgid "Prefix length"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Prelaunch at login"
-msgstr ""
-
 #: src/control_center/sections/warm_apps.zig
 msgid "Prelaunched"
 msgstr ""
@@ -7776,7 +7780,7 @@ msgstr ""
 msgid "Run"
 msgstr ""
 
-#: src/system_monitor/app_table.zig
+#: src/control_center/sections/warm_apps.zig
 msgid "Running"
 msgstr ""
 
@@ -9362,10 +9366,6 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "Themes & colours"
-msgstr ""
-
-#: src/control_center/sections/warm_apps.zig
-msgid "These apps start in the background once per login and close normally."
 msgstr ""
 
 #: src/printing/cups.zig
