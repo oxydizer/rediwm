@@ -380,8 +380,8 @@ def ui_tests(tmp, home, env):
             command('printf done > ' + shlex.quote(str(interrupted)))
             wait_for(lambda: interrupted.exists(), 'Ctrl+C interrupts foreground command')
             # The external action preserves desktop-entry argv and Files' cwd.
-            # Default Files chrome: 82px above content, 26px footer.
-            default_height = max(100, (box['height'] - 26 - 82) // 3)
+            # Default Files chrome: 42px above content, 26px footer.
+            default_height = max(100, (box['height'] - 26 - 42) // 3)
             top = box['height'] - 26 - default_height
             click(box['width'] - 49, top + 16)
             wait_for(lambda: external_args.exists(), 'configured external terminal')
@@ -456,7 +456,9 @@ def ui_tests(tmp, home, env):
             key(62)
             state = tmp / 'state/rediwm/files-view'
             wait_for(lambda: state.exists(), 'drawer height saved')
-            assert state.read_bytes()[0:1] == b'6'
+            # Batch B of the layout consolidation made the file v7 (the
+            # player expansion byte); older layouts still load.
+            assert state.read_bytes()[0:1] == b'7'
             # Hidden drawer is idle. Check all Files and shell threads together.
             time.sleep(.8)
             before = task_switches(first.pid) + task_switches(shell)
@@ -603,7 +605,7 @@ def terminal_drop_test(tmp, home, env, list_view=False):
             # Build a command before giving focus to the list. The drop must
             # insert arguments, preserve that command and return keyboard focus.
             ipc.type_text("printf '%s\\0' > " + shlex.quote(str(output)) + ' ')
-            sx, sy = 250, (148 if list_view else 128)
+            sx, sy = 250, (108 if list_view else 88)
             click(500, 300)  # Focus empty space so single-click opening cannot navigate.
             key(30, (29,))
             move(sx, sy)

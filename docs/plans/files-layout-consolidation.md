@@ -1,6 +1,7 @@
 # Files layout consolidation
 
-Status: Batch A audit complete at `fe204ce0`; implementation not started.
+Status: complete. Batches A–E implemented, qualified and recorded at the
+pushed checkpoint; pre-existing defects tracked as #287 and #290.
 
 ## Objective and scope
 
@@ -207,6 +208,56 @@ commits focused with restartable checkpoints; do not merge master.
 
 ### Implementation sequence
 
+**Batch E qualification (2026-12-14, complete at the pushed checkpoint).**
+Commands and results on the final Debug build:
+
+- `zig build` (Debug) and `zig build -Doptimize=ReleaseSafe --prefix
+  zig-out/release-safe`: both green.
+- `zig build test-files`: 1040 passed, 6 skipped, 0 failed (Git build).
+- `zig build -Dgit-integration=false test-files`: 1033 passed, 13
+  skipped, 0 failed (the Git suites skip without integration; the header
+  bands adapt to the 28 px Details button and its pins do too).
+- `zig build test-files-audio`: green end to end — player section seeks
+  and drag-seek, Previous/Next enablement from the player, repeat modes,
+  wide and narrow windows, collapse and expand while playing, the queue
+  region (activation, keyboard navigation on another folder, Escape
+  dismissal, wheel-region scrolling), the hidden-sidebar reveal with
+  playback uninterrupted, and Stop.
+- `zig build test-files-terminal`: green end to end — the terminal suite's
+  drawer-seed mirror and drop coordinates updated with the row, and the
+  preferences byte pin moved to v7.
+- `python3 tests/files_layout_visual.py` (new): visual qualification
+  passed for the three required views with self-calibrating pixel probes —
+  the 360 px navigation row (wide field, plain Search toggle, overflow
+  chevron, nothing folded left behind), the 160 px sidebar player
+  (expanded controls, collapsed header with its divider at the bottom
+  edge, playback continuing both ways) and the hidden-sidebar status bar
+  (media icon and label at the left, terminal icon at the right, one click
+  revealing the pane and the queue). Screenshots are reproduced by the
+  script with `--shots`.
+- `python3 tests/files_chrome.py`, `files_drag.py` (default and
+  `--trash`), `files_recent_history.py`, `files_ime.py`,
+  `files_thumbnails.py`, `files_associations.py`: all pass; the drag,
+  association-icon and padlock coordinates moved with the row, and the
+  trash-row drop (Batch C's gated `placeAt`) works at the new geometry.
+
+Known and distinguished:
+- oxydizer/rediwm#287 (pre-existing): a relaunched window ignores button
+  and key input. `tests/files_relaunch_input.py` preserves the original
+  scenario and fails while the issue is open; the audio suite's relaunch
+  step asserts mapping and rendering only.
+- oxydizer/rediwm#290 (pre-existing, all reproduced identically at the
+  `fe204ce0` baseline with its own code and coordinates): `files_browser`
+  (permanent deletion), `files_controls` (Empty Trash), `files_fixes`
+  (cancelled move remainder), `files_trash` (e.txt removal) and
+  `files_folder_sizes` (the auto-sizes setting) — all keyboard-driven
+  I/O-service flows, none involving header or sidebar geometry.
+- Not run (out of this work's surface, no layout dependency): the
+  torrents suite (`test-files-torrents`, needs the libtorrent helper and
+  network shim) and the video integration suite's chooser drive. Chooser
+  restrictions are covered at unit level (no audio link in choosers, the
+  overflow's New row keeps the direct folder dialog).
+
 **Batch D progress (2026-12-14, complete):** the dedicated action row is
 gone; one navigation row (42 px) carries Back, Forward, Up, the
 location/search field with its split Search button, then the compact
@@ -371,7 +422,15 @@ approved the four former provisional decisions on 2026-12-13 (collapsed
 play/pause kept; narrow overflow split; Git card suppressed like Places and
 Drives in playlist mode; player expansion persisted via a backward-compatible
 preferences v7 byte, playlist mode ephemeral). The audit section above is
-the record of what was inspected at `fe204ce0`; keep work on
-feat/files-layout-consolidation; do not merge master without owner approval.
-Implementation began with the shared-geometry foundation; qualification
-(Batch E) is pending.
+the record of what was inspected at `fe204ce0`.
+
+Batches B, C and D are implemented, qualified and recorded above; Batch E's
+qualification (this section's record) completes the plan. Remaining
+limitations are the pre-existing defects tracked as
+oxydizer/rediwm#287 (relaunched windows ignore input; its regression
+scenario stays in `tests/files_relaunch_input.py`, failing while open) and
+oxydizer/rediwm#290 (five Files suites fail at their I/O-service steps,
+identically at the baseline). Neither is caused by or fixed on this branch;
+nothing in this work regresses them. Keep work on
+feat/files-layout-consolidation; do not merge master without owner
+approval.

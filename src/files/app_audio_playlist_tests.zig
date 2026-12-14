@@ -139,4 +139,6 @@ test "file selection is independent of the queue's selection" {
     app.selectIndex(0);
     try std.testing.expect(app.items.items[0].selected);
     try std.testing.expectEqual(@as(usize, 7), app.audio_bar.playlist_selected);
+    // The fixture has no deinit: return what the test allocated.
+    app.items.clearAndFree(app.allocator);
 }

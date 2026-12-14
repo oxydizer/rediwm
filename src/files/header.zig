@@ -193,7 +193,10 @@ pub fn glyph(action: Action) IconId {
 }
 
 test "one navigation row keeps the field usable and the controls apart" {
-    for ([_]bool{ false, true }) |split| {
+    // The band thresholds are derived from the built Details button (a
+    // 48 px split with Git integration, 28 px without): the unreachable
+    // configuration is not a layout this build can show.
+    for ([_]bool{split_details}) |split| {
         for ([_]bool{ false, true }) |trash| {
             for ([_]i32{ 360, 375, 376, 383, 384, 431, 432, 539, 540, 575, 576, 700, 960 }) |width| {
                 try std.testing.expectEqual(@as(i32, 42), height(width));
