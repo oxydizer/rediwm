@@ -2,7 +2,7 @@
 //!
 //! Preference order (Mutter's RTKit integration, KWin's policy):
 //! 1. RTKit `MakeThreadRealtime` at the system's minimum `SCHED_RR` priority,
-//!    after lowering `RLIMIT_RTTIME` to RTKit's `RTTimeUSecMax`;
+//!    after lowering `RLIMIT_RTTIME` to the lesser of 200 ms and RTKit's maximum;
 //! 2. direct minimum-priority `SCHED_RR`, when the process may set it itself
 //!    (`RLIMIT_RTPRIO` or an existing capability) and the runtime limit and
 //!    guard are in place;
@@ -28,7 +28,7 @@ const sched = platform.scheduling;
 const log = std.log.scoped(.scheduling);
 
 pub const preferred_nice = -5;
-/// RTKit's default `RTTimeUSecMax`; the bound used when RTKit is absent.
+/// RTKit's default `RTTimeUSecMax`; also our ceiling for more permissive daemons.
 pub const direct_runtime_limit_us: u64 = 200_000;
 
 pub const rtkit_service = "org.freedesktop.RealtimeKit1";
@@ -171,7 +171,8 @@ pub const Sequencer = struct {
             self.note(.rtkit_priority_above_maximum);
             return self.direct();
         }
-        self.ops.limit_runtime(self.ops.context, @intCast(limits.rttime_usec_max)) catch {
+        const maximum: u64 = @intCast(limits.rttime_usec_max);
+        self.ops.limit_runtime(self.ops.context, @min(direct_runtime_limit_us, maximum)) catch {
             self.note(.runtime_limit_failed);
             return self.highPriority();
         };
@@ -262,14 +263,19 @@ pub const EntryOps = struct {
 
 pub const Inherited = enum { normal, demoted, guarded };
 
-/// Drops inherited real time; if that cannot be done, protects it with the
-/// runtime limit and guard instead. With neither, the compositor must not
-/// start: it would run real time with nothing to stop a runaway thread.
-pub fn protectInheritedRealtime(ops: EntryOps) error{Unprotected}!Inherited {
-    if (!realtime(ops.effective())) return .normal;
-    if (ops.set_normal()) |_| {
-        if (!realtime(ops.effective())) return .demoted;
-    } else |_| {}
+/// Normalize inherited scheduling before spawning workers. Retaining an
+/// elevated policy requires reset-on-fork and, for RR or FIFO, a guard.
+pub fn protectInheritedScheduling(ops: EntryOps) error{Unprotected}!Inherited {
+    const inherited = ops.effective() orelse return .normal;
+    // Early workers and autostarts precede the asynchronous RTKit request.
+    // A runtime guard alone cannot stop a child inheriting the policy.
+    if (!inherited.elevated()) return .normal;
+    if (ops.set_normal()) |_| return .demoted else |_| {}
+    const remaining = ops.effective() orelse return error.Unprotected;
+    if (!remaining.elevated()) return .demoted;
+    if (!remaining.reset_on_fork) return error.Unprotected;
+    if (remaining.policy == .deadline) return error.Unprotected;
+    if (!realtime(remaining)) return .normal;
     ops.limit_runtime(direct_runtime_limit_us) catch return error.Unprotected;
     _ = ops.install_guard() catch return error.Unprotected;
     return .guarded;
@@ -291,7 +297,9 @@ pub fn restartMayExec() bool {
 /// Whether the runtime guard may be removed: only with the thread off real
 /// time and no real-time request that could still land.
 fn guardRemovable() bool {
-    return !realtime(sched.current()) and !realtime_unresolved;
+    if (realtime_unresolved) return false;
+    const state = sched.current() orelse return false;
+    return !realtime(state);
 }
 
 /// Owns the RTKit connection and the guard's event source. Create on the
@@ -322,7 +330,7 @@ pub const Elevation = struct {
             self.finish();
             return self;
         }
-        if (sched.current() == null) {
+        if (!sched.supports_elevation or sched.current() == null) {
             self.sequencer.note(.unsupported_platform);
             self.finish();
             return self;
@@ -355,7 +363,7 @@ pub const Elevation = struct {
         if (self.awaiting == .realtime) realtime_unresolved = true;
         if (self.conn) |conn| conn.destroy();
         self.conn = null;
-        if (realtime(sched.current())) {
+        if (sched.supports_elevation and realtime(sched.current())) {
             sched.setNormal() catch
                 log.err("cannot leave real-time scheduling; keeping the runtime guard", .{});
         }
@@ -414,6 +422,7 @@ pub const Elevation = struct {
 
     fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Elevation = @ptrCast(@alignCast(owner.?));
+        if (self.closing or self.finished) return;
         const reply = result catch return self.run(self.sequencer.rtkitUnavailable(.rtkit_unreachable));
         if (reply.kind != .method_return) return self.run(self.sequencer.rtkitUnavailable(.rtkit_unreachable));
         // Properties.Get one at a time is what every RTKit version answers
@@ -446,7 +455,7 @@ pub const Elevation = struct {
 
     fn property(owner: ?*anyopaque, result: dbus.Connection.Failure!wire.Message, comptime sig: []const u8, comptime which: enum { runtime, max_priority, min_nice }) void {
         const self: *Elevation = @ptrCast(@alignCast(owner.?));
-        if (self.finished or self.reads == 0) return;
+        if (self.closing or self.finished or self.reads == 0) return;
         self.reads -= 1;
         const value = readVariant(result, sig) orelse {
             // First failure decides; later replies find reads == 0.
@@ -526,7 +535,7 @@ fn report(mechanism: Mechanism, reasons: []const Reason) void {
     }
     const why = writer.buffered();
     const state = sched.current() orelse {
-        log.info("compositor scheduling: normal (not measured on this platform){s}{s}", .{ if (why.len != 0) "; " else "", why });
+        log.info("compositor scheduling: unknown (could not read policy){s}{s}", .{ if (why.len != 0) "; " else "", why });
         return;
     };
     log.info("compositor scheduling: {t} priority {d} nice {d}{s} via {t}{s}{s}", .{

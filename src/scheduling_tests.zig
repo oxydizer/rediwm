@@ -87,6 +87,17 @@ test "RTKit grants minimum-priority real time after the runtime limit is set" {
     try std.testing.expectEqual(@as(usize, 0), sequencer.fallbacks().len);
 }
 
+test "RTKit cannot relax the local runtime ceiling" {
+    for ([_]i64{ 80_000, 2_000_000 }) |maximum| {
+        var fake: Fake = .{};
+        var sequencer: Sequencer = .{ .ops = fake.ops(), .guard = true };
+        var limits = rtkit_defaults;
+        limits.rttime_usec_max = maximum;
+        _ = sequencer.rtkitLimits(limits);
+        try std.testing.expectEqual(@as(?u64, @intCast(@min(maximum, direct_runtime_limit_us))), fake.limited_us);
+    }
+}
+
 test "missing RTKit falls back to direct real time when permitted" {
     var fake: Fake = .{ .realtime = {} };
     var sequencer: Sequencer = .{ .ops = fake.ops(), .guard = true };
@@ -422,6 +433,7 @@ const EntryFake = struct {
     fn setNormal() sched.Error!void {
         try demote;
         state.?.policy = .normal;
+        state.?.nice = 0;
     }
     fn limitRuntime(_: u64) sched.Error!void {
         return limit;
@@ -441,27 +453,35 @@ const EntryFake = struct {
 
 test "inherited real time at entry is dropped, else guarded, else startup is refused" {
     EntryFake.reset(.normal);
-    try std.testing.expectEqual(scheduling.Inherited.normal, try scheduling.protectInheritedRealtime(EntryFake.ops));
+    try std.testing.expectEqual(scheduling.Inherited.normal, try scheduling.protectInheritedScheduling(EntryFake.ops));
 
     EntryFake.reset(.round_robin);
-    try std.testing.expectEqual(scheduling.Inherited.demoted, try scheduling.protectInheritedRealtime(EntryFake.ops));
+    try std.testing.expectEqual(scheduling.Inherited.demoted, try scheduling.protectInheritedScheduling(EntryFake.ops));
     try std.testing.expect(!EntryFake.guarded);
+
+    EntryFake.reset(.normal);
+    EntryFake.state.?.nice = -5;
+    try std.testing.expectEqual(scheduling.Inherited.demoted, try scheduling.protectInheritedScheduling(EntryFake.ops));
 
     EntryFake.reset(.fifo);
     EntryFake.demote = error.Failed;
-    try std.testing.expectEqual(scheduling.Inherited.guarded, try scheduling.protectInheritedRealtime(EntryFake.ops));
+    try std.testing.expectError(error.Unprotected, scheduling.protectInheritedScheduling(EntryFake.ops));
+    EntryFake.state.?.reset_on_fork = true;
+    try std.testing.expectEqual(scheduling.Inherited.guarded, try scheduling.protectInheritedScheduling(EntryFake.ops));
     try std.testing.expect(EntryFake.guarded);
 
     EntryFake.reset(.round_robin);
+    EntryFake.state.?.reset_on_fork = true;
     EntryFake.demote = error.Failed;
     EntryFake.limit = error.PermissionDenied;
-    try std.testing.expectError(error.Unprotected, scheduling.protectInheritedRealtime(EntryFake.ops));
+    try std.testing.expectError(error.Unprotected, scheduling.protectInheritedScheduling(EntryFake.ops));
     try std.testing.expect(!EntryFake.guarded);
 
     EntryFake.reset(.round_robin);
+    EntryFake.state.?.reset_on_fork = true;
     EntryFake.demote = error.Failed;
     EntryFake.guard = error.Failed;
-    try std.testing.expectError(error.Unprotected, scheduling.protectInheritedRealtime(EntryFake.ops));
+    try std.testing.expectError(error.Unprotected, scheduling.protectInheritedScheduling(EntryFake.ops));
 }
 
 test "Elevation.start compiles for the compositor" {
