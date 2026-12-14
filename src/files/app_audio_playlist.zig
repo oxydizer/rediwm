@@ -13,7 +13,7 @@ const row_height = 32;
 const heading = 44;
 
 fn active(self: *App) bool {
-    return self.audio_bar.playlist_open and bar.visible(self) and self.dialog == null and self.menu == null;
+    return self.audio_bar.playlist_open and bar.sectionVisible(self) and self.dialog == null and self.menu == null;
 }
 
 fn count(self: *App) usize {
@@ -22,14 +22,17 @@ fn count(self: *App) usize {
 
 fn rows(self: *App) usize {
     const anchor = bar.rect(self) orelse return 1;
-    const room: usize = @intFromFloat(@max(32, @as(f64, @floatFromInt(self.h)) - anchor.y - anchor.h - heading - 24));
+    const room: usize = @intFromFloat(@max(32, anchor.y - @as(f64, @floatFromInt(self.contentTop())) - heading - 24));
     return @max(1, @min(8, @min(count(self), room / row_height)));
 }
 
+/// The popover opens upward from the player section, inside the sidebar's
+/// width. (Batch C replaces it with the persistent sidebar region.)
 fn box(self: *App) menu.Rect {
     const anchor = bar.rect(self).?;
-    const width = @min(360, @as(f64, @floatFromInt(self.w - 16)));
-    return .{ .x = @max(8, anchor.x + anchor.w - width), .y = anchor.y + anchor.h + 4, .w = width, .h = heading + @as(f64, @floatFromInt(rows(self) * row_height)) + 6 };
+    const width = @max(0, anchor.w - 16);
+    const height = heading + @as(f64, @floatFromInt(rows(self) * row_height)) + 6;
+    return .{ .x = anchor.x + 8, .y = anchor.y - height - 4, .w = width, .h = height };
 }
 
 fn damage(self: *App) void {

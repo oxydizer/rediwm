@@ -210,7 +210,7 @@ pub fn audioDeadline(self: *App) ?i64 {
 
 fn progressDeadline(self: *App) ?i64 {
     if (self.audio_state.status != .playing or self.audio_state.length_us <= 0 or self.audio_link == null) return null;
-    if (@import("app_audio_bar.zig").visible(self)) return self.audio_tick_at;
+    if (@import("app_audio_bar.zig").sectionVisible(self)) return self.audio_tick_at;
     // Only a track in the folder on screen shows a ring.
     const dir = std.fs.path.dirname(self.audio_state.file()) orelse return null;
     if (!std.mem.eql(u8, dir, self.history.current)) return null;

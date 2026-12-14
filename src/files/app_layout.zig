@@ -124,19 +124,24 @@ pub fn sidebarFooter(self: *const App) i32 {
     return if (self.chooser != null) self.footerHeight() else 0;
 }
 
-/// The sidebar's visible column below the toolbar, beside the footer.
-/// One rect for painting, clipping, hover, damage and scroll sizing.
+/// The sidebar's visible column below the toolbar, beside the footer and
+/// above the player section. One rect for painting, clipping, hover,
+/// damage and scroll sizing.
 pub fn sidebarViewport(self: *App) header.Rect {
-    return .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()) };
+    const player = @import("app_audio_bar.zig").sectionHeight(self);
+    return .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter() - player) };
 }
 
 /// How far the sidebar's content may scroll: the shared clamp maximum.
 pub fn sidebarScrollMax(self: *App) i32 {
-    return @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter()));
+    const player = @import("app_audio_bar.zig").sectionHeight(self);
+    return @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter() - player));
 }
 
+/// The header's height and nothing else: playback never moves the file
+/// viewport (the player lives in the sidebar, the plan's Batch B).
 pub fn contentTop(self: *App) i32 {
-    return header.height(self.w) + @import("app_audio_bar.zig").extraHeight(self);
+    return header.height(self.w);
 }
 
 pub fn viewTop(self: *App) i32 {
@@ -206,7 +211,7 @@ pub fn damageSidebarDivider(self: *App) void {
 pub fn placeTargetStep(self: *App) i32 {
     // Keep the sidebar's window-height breakpoints when the toolbar gets shorter.
     const threshold: i32 = if (header.isNarrow(self.w)) 632 else 592;
-    return if (self.h < threshold + @import("app_audio_bar.zig").extraHeight(self)) 32 else 40;
+    return if (self.h < threshold) 32 else 40;
 }
 
 /// Moves `px` toward `target` along the panel slide curve; true when the

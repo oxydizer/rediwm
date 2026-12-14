@@ -726,6 +726,7 @@ test {
 
 test {
     _ = @import("app_sidebar_tests.zig");
+    _ = @import("app_audio_bar_tests.zig");
 }
 
 test {
@@ -994,8 +995,7 @@ test "grouped startup reveal rejects unrelated folders without losing existing s
     };
     defer listing.cancelInitialSelection(&app);
     app.selectOnLoad("/downloads/original");
-    try std.testing.expectError(error.InvalidSelectionParent,
-        app.selectManyOnLoad(&.{ "/downloads/a", "/other/b" }));
+    try std.testing.expectError(error.InvalidSelectionParent, app.selectManyOnLoad(&.{ "/downloads/a", "/other/b" }));
     try std.testing.expectEqualStrings("/downloads/original", app.initial_selection.?);
     const too_many: [17][]const u8 = @splat("/downloads/file");
     try std.testing.expectError(error.InvalidSelectionCount, app.selectManyOnLoad(&too_many));

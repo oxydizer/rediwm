@@ -119,7 +119,6 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
             } else ui_button.paintBackground(&layer.renderer, box, opts, state);
         }
     }
-    @import("app_audio_bar.zig").paint(self, cr);
 }
 
 fn renderToolbarChip(self: *App, cr: *c.cairo_t) void {
@@ -174,6 +173,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     self.renderHeader(cr);
 
     self.renderSidebar(cr);
+    @import("app_audio_bar.zig").paint(self, cr);
     self.renderSidebarScrollbar(cr);
 
     // 3. Content Area (Files View)

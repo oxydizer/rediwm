@@ -207,6 +207,37 @@ commits focused with restartable checkpoints; do not merge master.
 
 ### Implementation sequence
 
+**Batch B progress (2026-12-14, pre-B2):** the player section moved to the
+sidebar bottom (expanded 158 px: header with expand chevron and playlist
+toggle, title, seek slider, time, Previous/Play/Next/Repeat/Stop on one
+row; collapsed 32 px header with play/pause, title, playlist toggle).
+`contentTop` and `placeTargetStep` no longer read playback state
+(`extraHeight` is gone); the sidebar viewport and scroll maximum yield the
+section's height through the shared getters; the playlist popover anchors
+upward inside the sidebar until Batch C replaces it. Player expansion
+persists via `preferences.zig` v7 (older layouts load with the expanded
+default). Evidence: `zig build test-files` 1031/6/0; `zig build
+test-files-audio` green with the rewritten suite.
+
+**Pre-existing defect found while qualifying (not caused by this work):**
+`tests/files_audio.py` did not pass at the `fe204ce0` baseline on the
+default Git-integration build — its old toolbar coordinates were 2 px off
+(the playlist toggle at x=660 hit nothing; "Repeat" at x=592 hit Stop), so
+it never ran past the popover. With those corrected at baseline, the suite
+still fails later, at its reopen step: **a Files window relaunched after
+the previous Files window closed receives pointer motion and paints, but
+button presses and key events produce no effect** (a fresh process, no
+Files log output, compositor reports both pointer and keyboard focus; a
+second window opened by socket handover in the living process takes input
+normally). This reproduces at `fe204ce0` and blocks input-driven checks on
+any relaunched window. The suite now covers double-click activation in the
+first window and asserts only mapping/rendering on relaunch; the
+explicit-default scenario is dropped from this suite (GIO reads defaults
+only at launch, and a relaunch is input-dead; the defaults machinery
+stays covered by `tests/files_associations.py`). Fixing the relaunch
+input defect is outside this layout work; it needs its own investigation
+in the window lifecycle/seat path.
+
 Foundation (reviewable, no behavior change): add the shared region getters
 to `app_layout.zig` — footer rect from `footerHeight()` (adopted by
 `renderStatusBar` and `terminalControl`), one sidebar viewport rect, one

@@ -503,6 +503,7 @@ pub const App = struct {
             self.terminal.requested_height = @intCast(prefs.terminal_height);
             self.sort_mode = @fromBackingInt(@intCast(prefs.sort));
             self.default_sort = self.sort_mode;
+            self.audio_bar.expanded = prefs.player_expanded;
         }
         self.default_folders_first = @import("app_kit").settings.foldersFirst();
         self.folders_first = self.default_folders_first;
@@ -691,7 +692,7 @@ pub const App = struct {
 
     pub fn savePreferences(self: *App) void {
         const path = self.preferences_path orelse return;
-        (Preferences{ .list = self.default_list_view, .sort = @backingInt(self.default_sort), .unpinned_places = self.unpinned_places, .git_view = self.git_view, .terminal_height = @intCast(self.terminal.requested_height), .search_recursive = if (self.search_scope) |store| store.get() == .recursive else false }).save(self.allocator, self.io, path) catch {
+        (Preferences{ .list = self.default_list_view, .sort = @backingInt(self.default_sort), .unpinned_places = self.unpinned_places, .git_view = self.git_view, .terminal_height = @intCast(self.terminal.requested_height), .search_recursive = if (self.search_scope) |store| store.get() == .recursive else false, .player_expanded = self.audio_bar.expanded }).save(self.allocator, self.io, path) catch {
             self.setStatusNotice(tr("Could not save view preferences"), true);
         };
     }
