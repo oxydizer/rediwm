@@ -55,18 +55,19 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
 
         const enabled = self.toolbarButtonEnabled(action);
         const active = (action == .grid and !self.list_view) or (action == .list and self.list_view) or
-            (action == .filter and (self.folders_only or self.show_hidden or self.changedOnly())) or (action == .search and self.search_visible);
+            (action == .search and self.search_visible);
         // Compact controls: one glyph each; the split buttons add their
-        // chevron; the names stay the buttons' accessible labels.
+        // chevron; the names stay the buttons' accessible labels. Grid and
+        // Details keep the quiet secondary pill of the old toolbar, the
+        // pair restored as one connected toggle group; the embedded Search
+        // draws inside the location field's border.
         var opts: ui_button.Options = switch (action) {
+            .grid => .{ .icon = .view_grid, .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
             .list => if (header.split_details)
                 .{ .leading_icon = .view_list, .trailing_icon = .chevron_down, .label = "" }
             else
-                .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
-            .search => if (header.band(self.w, self.trashContext()) == .plain)
-                .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) }
-            else
-                .{ .leading_icon = .search, .trailing_icon = .chevron_down, .label = "" },
+                .{ .icon = .view_list, .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
+            .search => .{ .leading_icon = .search, .trailing_icon = .chevron_down, .label = "" },
             else => .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = switch (action) {
                 .trash => tr("Empty Trash"),
                 .overflow => tr("More actions"),
@@ -97,7 +98,14 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
             .hover_elevation = elevation,
         };
         const box: ui_button.Rect = .{ .x = @floatCast(bounds.x - layer.box.x), .y = @floatCast(bounds.y - layer.box.y), .w = @floatCast(bounds.w), .h = @floatCast(bounds.h) };
-        ui_button.paintContent(&layer.renderer, box, opts, state);
+        // The view group keeps its connected pill backgrounds (the active
+        // half tinted); the rest of the row paints ink only, with the
+        // sliding chip and the proximity glow behind them.
+        if (action == .grid or action == .list) {
+            ui_button.paint(&layer.renderer, box, opts, state);
+        } else {
+            ui_button.paintContent(&layer.renderer, box, opts, state);
+        }
     }
 }
 

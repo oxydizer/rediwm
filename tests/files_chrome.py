@@ -13,7 +13,7 @@ from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from desktop_zoom import wait_for
 
 
-def run(binaries, screenshots, baseline):
+def run(binaries, screenshots):
     with tempfile.TemporaryDirectory(prefix="rediwm-files-chrome-") as directory:
         tmp = Path(directory)
         home = tmp / "Home"
@@ -136,15 +136,19 @@ def run(binaries, screenshots, baseline):
                 ipc.action("type_text", {"text": str(repo)})
                 key(28)
                 title("Project")
-                ipc.click_at(*local(727 if baseline else 734, 82 if baseline else 74))
+                # The Details toggle: switch the repository to list view.
+                def nav_center(offset):
+                    width = ipc.get_window_debug(wid)["client_box"]["width"]
+                    return local(width - offset, 21)
+                ipc.click_at(*nav_center(36))
                 shot("wide-repository-list")
 
-                # Hover Filter and verify the existing menu opens from its new anchor.
-                filter_y = 82 if baseline else 74
-                ipc.move_cursor(*local(910, filter_y))
-                shot("wide-filter-hover")
-                ipc.click_at(*local(910, filter_y))
-                shot("wide-filter-menu")
+                # Hover Sort — which now also hosts the retired Filter menu's
+                # rows — and verify the menu opens from its new anchor.
+                ipc.move_cursor(*nav_center(112))
+                shot("wide-sort-hover")
+                ipc.click_at(*nav_center(112))
+                shot("wide-sort-menu")
                 key(1)
 
                 resize(362, 500)
@@ -195,9 +199,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binaries", type=Path, default=ROOT / "zig-out/bin")
     parser.add_argument("--screenshots", type=Path)
-    parser.add_argument("--baseline", action="store_true", help="drive the upstream geometry")
     args = parser.parse_args()
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
-    run(args.binaries, args.screenshots, args.baseline)
+    run(args.binaries, args.screenshots)
     print("Files chrome checks passed")

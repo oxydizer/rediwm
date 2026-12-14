@@ -1,11 +1,14 @@
 // Header geometry is shared by painting and pointer hit testing. One
-// navigation row at every width: Back, Forward, Up, the location/search
-// field with its split Search button, then the compact controls. Controls
-// fold right-to-left into an overflow chevron as the width shrinks, and the
-// field never drops below its approved minimum.
+// navigation row at every width: Back, Forward, Up, the location field
+// with the Search control embedded at its right end — glyph, then scope
+// chevron, inside the border — then New, Sort and the connected
+// Grid/Details toggle group, with the contextual Empty Trash control and
+// the overflow chevron at the right edge. Controls fold right-to-left
+// into an overflow chevron as the width shrinks, and the field never
+// drops below its approved minimum.
 const std = @import("std");
 const IconId = @import("ui").layout.IconId;
-pub const Action = enum { back, forward, up, search, grid, list, sort, filter, new, trash, overflow };
+pub const Action = enum { back, forward, up, search, grid, list, sort, new, trash, overflow };
 pub const Rect = struct {
     x: f64,
     y: f64,
@@ -32,7 +35,6 @@ pub const nav_height = 2 * row_pad_y + field_height;
 const nav_y = (nav_height - button_side) / 2;
 const nav_span = 3 * button_side + 2 * 2;
 const field_left = row_pad + nav_span + cluster_gap;
-const search_gap = 2;
 /// The approved minimum for the location/search field: secondary controls
 /// fold into the overflow before the field gives up another pixel.
 pub const field_min = 170;
@@ -44,19 +46,25 @@ pub const split_details = @import("install_paths").git_integration;
 const list_w_split = 48;
 /// The chevron end of the split buttons.
 const chevron_w = 24;
-/// Search is always a split button while the width allows the field its
-/// minimum; at the very narrowst it becomes a plain toggle and the scope
-/// menu moves into the overflow.
+/// Search is a split button embedded at the field's right end, inside the
+/// border: the glyph toggles the query, the chevron end opens the scope
+/// menu, at every width the window can reach.
 pub const search_w_split = 48;
+/// The embedded control's height inside the 30 px field.
+const search_h = field_height - 6;
 const list_w: i32 = if (split_details) list_w_split else button_side;
+/// Grid and Details form one connected toggle group: Grid sits a button
+/// pitch to the left of Details, so the pair reads as one segmented
+/// control while each half keeps its own hit rect.
+const group_w = button_side + 2 + list_w;
 /// Bands, each the width where the field still keeps `field_min` with what
-/// stays inline: all five controls, then the Details toggle, then only the
-/// overflow with the split Search.
-pub const full_min = field_left + search_gap + search_w_split + cluster_gap + 4 * button_side + list_w + 4 * cluster_gap + row_pad + field_min;
-pub const toggle_min = field_left + search_gap + search_w_split + cluster_gap + list_w + cluster_gap + button_side + row_pad + field_min;
-pub const split_min = field_left + search_gap + search_w_split + cluster_gap + button_side + row_pad + field_min;
+/// stays inline: all four controls, then only the Details toggle beside
+/// the overflow chevron, then only the overflow chevron itself.
+pub const full_min = field_left + field_min + cluster_gap + 2 * button_side + 2 * cluster_gap + group_w + row_pad;
+pub const toggle_min = field_left + field_min + cluster_gap + list_w + cluster_gap + button_side + row_pad;
+pub const split_min = field_left + field_min + cluster_gap + button_side + row_pad;
 
-pub const Band = enum { full, toggle, split, plain };
+pub const Band = enum { full, toggle, split };
 
 pub fn band(width: i32, trash: bool) Band {
     // A folded Trash control costs the row its overflow chevron: the full
@@ -65,8 +73,7 @@ pub fn band(width: i32, trash: bool) Band {
     const overflow_cost: i32 = if (trash and !trashInline(width, trash)) button_side + cluster_gap else 0;
     if (width >= full_min + overflow_cost) return .full;
     if (width >= toggle_min) return .toggle;
-    if (width >= split_min) return .split;
-    return .plain;
+    return .split;
 }
 
 /// The Trash context gains its inline Empty Trash control only while the
@@ -92,14 +99,14 @@ fn layoutRect(width: i32, split: bool, trash: bool, action: Action) Rect {
     const w: f64 = @floatFromInt(width);
     const the_band = band(width, trash);
     const show_grid = the_band == .full;
-    const show_toggle = the_band == .full or the_band == .toggle;
-    const show_sort = the_band == .full;
+    const show_toggle = the_band != .split;
+    const show_controls = the_band == .full;
     const trash_inline = trashInline(width, trash);
     const overflow = overflowShown(width, trash);
-    const search_w: f64 = if (the_band == .plain) button_side else search_w_split;
 
     // The controls march right-to-left; `right` is the next item's right
-    // edge, each item followed by a cluster gap.
+    // edge, each item followed by a cluster gap. The owner's row order
+    // after the field: New, Sort, then Grid beside Details.
     var right = w - row_pad;
     if (overflow) {
         if (action == .overflow) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
@@ -109,25 +116,29 @@ fn layoutRect(width: i32, split: bool, trash: bool, action: Action) Rect {
         if (action == .trash) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
         right -= button_side + cluster_gap;
     }
-    if (show_sort) {
-        if (action == .new) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
-        right -= button_side + cluster_gap;
-        if (action == .filter) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
-        right -= button_side + cluster_gap;
-        if (action == .sort) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
-        right -= button_side + cluster_gap;
-    }
     if (show_toggle) {
         const list_width: f64 = if (split) list_w_split else button_side;
         if (action == .list) return .{ .x = right - list_width, .y = nav_y, .w = list_width, .h = button_side };
-        right -= list_width + cluster_gap;
+        if (show_grid) {
+            // The connected group: Grid a button pitch left of Details.
+            right -= list_width + 2;
+            if (action == .grid) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
+            right -= button_side + cluster_gap;
+        } else right -= list_width + cluster_gap;
     }
-    if (show_grid) {
-        if (action == .grid) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
+    if (show_controls) {
+        if (action == .sort) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
+        right -= button_side + cluster_gap;
+        if (action == .new) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
         right -= button_side + cluster_gap;
     }
-    // The Search split abuts the leftmost control.
-    if (action == .search) return .{ .x = right - search_w, .y = nav_y, .w = search_w, .h = button_side };
+    // The embedded Search ends where the leftmost control begins.
+    if (action == .search) return .{
+        .x = right - search_w_split,
+        .y = @as(f64, @floatFromInt(row_pad_y)) + (field_height - search_h) / 2,
+        .w = search_w_split,
+        .h = search_h,
+    };
     return switch (action) {
         .back, .forward, .up => .{ .x = @floatFromInt(row_pad + @as(i32, @backingInt(action)) * button_pitch), .y = nav_y, .w = button_side, .h = button_side },
         else => .{ .x = 0, .y = 0, .w = 0, .h = 0 },
@@ -140,10 +151,8 @@ pub fn chevronHit(width: i32, trash: bool, x: f64, y: f64) bool {
     return chevronAt(width, split_details, trash, x, y);
 }
 
-/// The right half of Search opens the search-scope menu; the plainest band
-/// has no chevron, and the scope menu lives in the overflow instead.
+/// The chevron end of the embedded Search opens the search-scope menu.
 pub fn searchChevronHit(width: i32, trash: bool, x: f64, y: f64) bool {
-    if (band(width, trash) == .plain) return false;
     const area = layoutRect(width, split_details, trash, .search);
     return area.contains(x, y) and x >= area.x + area.w - chevron_w;
 }
@@ -155,9 +164,10 @@ fn chevronAt(width: i32, split: bool, trash: bool, x: f64, y: f64) bool {
 }
 
 /// The location/search field, shared by painting, editing and hit testing.
+/// One border wraps the text area and the embedded Search control.
 fn fieldWith(width: i32, split: bool, trash: bool) Rect {
     const search = layoutRect(width, split, trash, .search);
-    return .{ .x = field_left, .y = row_pad_y, .w = search.x - search_gap - field_left, .h = field_height };
+    return .{ .x = field_left, .y = @floatFromInt(row_pad_y), .w = search.x + search.w - field_left, .h = field_height };
 }
 
 pub fn field(width: i32, trash: bool) Rect {
@@ -185,7 +195,6 @@ pub fn glyph(action: Action) IconId {
         .grid => .view_grid,
         .list => .view_list,
         .sort => .sort,
-        .filter => .filter,
         .new => .plus,
         .trash => .trash,
         .overflow => .chevron_down,
@@ -195,10 +204,22 @@ pub fn glyph(action: Action) IconId {
 test "one navigation row keeps the field usable and the controls apart" {
     // The band thresholds are derived from the built Details button (a
     // 48 px split with Git integration, 28 px without): the unreachable
-    // configuration is not a layout this build can show.
+    // configuration is not a layout this build can show. The window's own
+    // minimum is 360 px, so the probes start there.
+    const trash_cost = button_side + cluster_gap;
     for ([_]bool{split_details}) |split| {
         for ([_]bool{ false, true }) |trash| {
-            for ([_]i32{ 360, 375, 376, 383, 384, 431, 432, 539, 540, 575, 576, 700, 960 }) |width| {
+            for ([_]i32{
+                360,
+                toggle_min - 1,
+                toggle_min,
+                full_min - 1,
+                full_min,
+                full_min + trash_cost - 1,
+                full_min + trash_cost,
+                700,
+                960,
+            }) |width| {
                 try std.testing.expectEqual(@as(i32, 42), height(width));
                 const the_band = band(width, trash);
                 const trash_inline = trashInline(width, trash);
@@ -218,29 +239,35 @@ test "one navigation row keeps the field usable and the controls apart" {
                         try std.testing.expect(r.x + r.w <= b.x or b.x + b.w <= r.x or r.y + r.h <= b.y or b.y + b.h <= r.y);
                     }
                 }
-                // The field keeps its approved minimum at every width, with
-                // the split Search and without it, and every control stays
-                // right of it.
+                // One border wraps the text area and the embedded Search:
+                // the field's right edge is the control's, the control sits
+                // inside the field's height, and the field keeps its
+                // approved minimum at every width.
                 const f = fieldWith(width, split, trash);
-                try std.testing.expect(f.w >= @as(f64, @floatFromInt(field_min)));
                 const search = layoutRect(width, split, trash, .search);
-                try std.testing.expectEqual(search.x - search_gap, f.x + f.w);
+                try std.testing.expect(f.w >= @as(f64, @floatFromInt(field_min)));
+                try std.testing.expectEqual(search.x + search.w, f.x + f.w);
+                try std.testing.expect(search.y >= f.y and search.y + search.h <= f.y + f.h);
+                // Grid and Details are one connected group at the full
+                // band: a button pitch apart, nothing between them.
+                if (the_band == .full) {
+                    const grid = layoutRect(width, split, trash, .grid);
+                    try std.testing.expectEqual(grid.x + grid.w + 2, layoutRect(width, split, trash, .list).x);
+                }
                 // The split Details chevron is its right end and nothing else.
-                const show_toggle = the_band == .full or the_band == .toggle;
                 const list = layoutRect(width, split, trash, .list);
-                if (show_toggle) {
+                if (the_band != .split) {
                     try std.testing.expectEqual(split, chevronAt(width, split, trash, list.x + list.w - 1, list.y + 1));
                     try std.testing.expect(!chevronAt(width, split, trash, list.x + 1, list.y + 1));
                     try std.testing.expect(!chevronAt(width, split, trash, list.x + list.w, list.y + 1));
                     try std.testing.expect(chevronAt(width, split, trash, list.x + list.w - chevron_w, list.y + 1) == split);
                     try std.testing.expect(!chevronAt(width, split, trash, list.x + list.w - chevron_w - 1, list.y + 1));
                 } else try std.testing.expectEqual(@as(f64, 0), list.w);
-                // The search chevron exists exactly while the split shows;
-                // the helper follows the built-in split, so probe it under
-                // the same one.
-                if (split == split_details) {
-                    try std.testing.expectEqual(the_band != .plain, searchChevronHit(width, trash, search.x + search.w - 1, search.y + 1));
-                }
+                // The search chevron exists at every width: the control is
+                // embedded in the border, never folded away.
+                try std.testing.expect(searchChevronHit(width, trash, search.x + search.w - 1, search.y + 1));
+                try std.testing.expect(!searchChevronHit(width, trash, search.x + search.w - chevron_w - 1, search.y + 1));
+                try std.testing.expect(!searchChevronHit(width, trash, search.x + search.w, search.y + 1));
                 // A folded Trash control never starves the field: the band
                 // gives up its controls first.
                 if (trash and !trash_inline) try std.testing.expect(the_band != .full or overflow);

@@ -268,7 +268,7 @@ pub const App = struct {
     opened_place_actions: [8]app_model.PlaceAction = undefined,
     opened_place_action_count: ?usize = null,
     file_menu_labels: [@typeInfo(app_model.FileAction).@"enum".field_names.len][]const u8 = undefined,
-    menu_label_text: [9][]const u8 = undefined,
+    menu_label_text: [13][]const u8 = undefined,
     column_label_text: [5][]const u8 = undefined,
     place_menu_labels: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len][]const u8 = undefined,
     /// Labels of the New and View (Details) menus, whose rows depend on the folder.

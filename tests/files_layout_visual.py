@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Visual qualification of the consolidated Files layout.
 
-Captures and pixel-checks the three views the layout consolidation plan
-requires: the 360 px navigation row (plain band: nav trio, a wide field,
-a plain Search toggle, one overflow chevron), the 160 px sidebar player
-section (expanded and collapsed) and the hidden-sidebar status bar with
-its media segment. Probes are self-calibrating: each compares against
-background sampled from an empty region of the same screenshot, so they
-do not depend on the theme.
+Captures and pixel-checks the views the layout consolidation plan
+requires: the navigation row at its 960 px default and at the 360 px
+minimum (nav trio, one wide field whose border wraps the embedded Search
+control and its scope chevron, the connected Grid/Details group, one
+overflow chevron), the 160 px sidebar player section (expanded and
+collapsed, wearing the sidebar card) and the hidden-sidebar status bar
+with its media segment. Probes are self-calibrating: each compares
+against background sampled from an empty region of the same screenshot,
+so they do not depend on the theme.
 
 Needs the audio player fixture (the same one tests/files_audio.py uses,
 built by `zig build test-files-audio`) as the first argument, because two
@@ -171,22 +173,43 @@ def run():
                 time.sleep(.3)
                 wait_for(lambda: status() == 's "Playing"', "playback did not start")
 
-                # 1. The 360 px navigation row: the plain band keeps a wide
-                #    field, a plain Search toggle and one overflow chevron.
+                # 0. The default-width navigation row: New, Sort and the
+                #    connected Grid/Details group follow the field, whose
+                #    border wraps the embedded Search control.
+                resize(960, 500)
+                image = window_image(shot("nav-960"))
+                toolbar_bg = image.getpixel((60, 2))
+                field_ink = probe(image, (110, 8, 600, 34), toolbar_bg)
+                search_ink = probe(image, (746, 8, 788, 34), toolbar_bg)
+                field_edge = probe(image, (780, 8, 792, 34), toolbar_bg)
+                group_ink = probe(image, (872, 8, 898, 34), toolbar_bg)
+                details_ink = probe(image, (900, 8, 948, 34), toolbar_bg)
+                assert field_ink > 60, f"960 px field frame missing ({field_ink} px)"
+                assert search_ink > 4, f"embedded Search missing at 960 px ({search_ink} px)"
+                assert field_edge > 2, f"field border does not wrap the Search control ({field_edge} px)"
+                assert group_ink > 4, f"Grid half of the view group missing ({group_ink} px)"
+                assert details_ink > 8, f"Details half of the view group missing ({details_ink} px)"
+
+                # 1. The 360 px navigation row: the field keeps its minimum
+                #    with the Search control inside the border, and one
+                #    overflow chevron folds the rest.
                 resize(360, 500)
                 image = window_image(shot("nav-360"))
                 toolbar_bg = image.getpixel((160, 2))
                 field_ink = probe(image, (110, 8, 280, 34), toolbar_bg)
-                search_ink = probe(image, (286, 8, 310, 34), toolbar_bg)
+                search_ink = probe(image, (270, 8, 306, 34), toolbar_bg)
+                field_edge = probe(image, (305, 8, 312, 34), toolbar_bg)
                 overflow_ink = probe(image, (322, 8, 346, 34), toolbar_bg)
-                empty_gap = probe(image, (283, 8, 285, 34), toolbar_bg)
+                gap_ink = probe(image, (314, 8, 319, 34), toolbar_bg)
                 assert field_ink > 60, f"360 px field frame missing ({field_ink} px)"
-                assert search_ink > 4, f"plain Search toggle missing ({search_ink} px)"
+                assert search_ink > 4, f"embedded Search missing at 360 px ({search_ink} px)"
+                assert field_edge > 2, f"field border does not wrap the Search control at 360 px ({field_edge} px)"
                 assert overflow_ink > 4, f"overflow chevron missing ({overflow_ink} px)"
-                assert empty_gap <= 2, f"unexpected ink between field and Search at 360 px ({empty_gap} px)"
+                assert gap_ink <= 2, f"unexpected ink between field and overflow at 360 px ({gap_ink} px)"
 
                 # 2. The 160 px sidebar player: expanded, then collapsed,
-                #    with playback continuing.
+                #    with playback continuing. The section wears the same
+                #    quiet card as the Drives and Git sections.
                 resize(560, 500)
                 image = window_image(shot("player-160"))
 
@@ -201,19 +224,31 @@ def run():
                 sidebar_bg = sidebar_background(image)
                 section_ink = probe(image, (10, 346, 150, 498), sidebar_bg)
                 assert section_ink > 150, f"expanded player section missing at 160 px ({section_ink} px)"
+                # Both states keep the playlist toggle at the left end and
+                # the expand chevron at the right.
+                header_left = probe(image, (10, 346, 42, 374), sidebar_bg)
+                header_right = probe(image, (118, 346, 154, 374), sidebar_bg)
+                assert header_left > 4, f"playlist toggle missing at the expanded header's left end ({header_left} px)"
+                assert header_right > 3, f"expand chevron missing at the expanded header's right end ({header_right} px)"
                 assert status() == 's "Playing"', "playback stopped while qualifying the section"
-                click(20, 358)  # collapse
+                click(140, 358)  # collapse (the expand chevron, at the right end)
                 time.sleep(.4)
                 image = window_image(shot("player-160-collapsed"))
                 sidebar_bg = sidebar_background(image)
-                header_ink = probe(image, (8, 470, 152, 498), sidebar_bg)
-                # Collapsed, the section is its header alone at the window's
-                # bottom edge; the rows above it are the restored sidebar.
-                divider_low = probe(image, (0, 464, 152, 470), sidebar_bg)
+                header_ink = probe(image, (8, 476, 152, 498), sidebar_bg)
+                # Collapsed, the section is its 26 px card at the window's
+                # bottom edge, level with the status bar beside it; the rows
+                # above it are the restored sidebar.
+                bar_bg = image.getpixel((300, 489))
+                bar_divider = probe(image, (200, 471, 320, 477), bar_bg)
+                header_left = probe(image, (10, 476, 66, 498), sidebar_bg)
+                header_right = probe(image, (118, 476, 154, 498), sidebar_bg)
                 assert header_ink > 30, f"collapsed header missing ({header_ink} px)"
-                assert divider_low > 60, f"collapsed section divider missing ({divider_low} px)"
+                assert bar_divider > 40, f"collapsed band is not level with the status bar ({bar_divider} px)"
+                assert header_left > 5, f"collapsed header's left controls missing ({header_left} px)"
+                assert header_right > 3, f"collapsed expand chevron missing at the right end ({header_right} px)"
                 assert status() == 's "Playing"', "collapsing stopped playback"
-                click(20, 484)  # expand again
+                click(140, 484)  # expand again (still the right end)
                 time.sleep(.4)
 
                 # 3. The hidden-sidebar status bar: the media segment at the

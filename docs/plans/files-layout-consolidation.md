@@ -1,6 +1,6 @@
 # Files layout consolidation
 
-Status: complete. Batches A–E implemented, qualified and recorded at the
+Status: complete. Batches A–F implemented, qualified and recorded at the
 pushed checkpoint; pre-existing defects tracked as #287 and #290.
 
 ## Objective and scope
@@ -22,11 +22,11 @@ Preserve existing tabs, themes, icons, fonts, resizable sidebar, file views, pro
 
 ## Target layout
 
-Keep the native tab strip and window controls unchanged. No branding tag before tabs. Use one navigation row: Back, Forward, Up, location/search field with search options, compact view controls, Sort, Filter and New. Keep Git View accessible through the existing Details split menu where enabled. Retain Empty Trash in the appropriate Trash context. Remove the visible Refresh button but retain its command. Cut, Copy, Paste and Trash remain accessible through existing context menus and shortcuts. Audit menu coverage and enablement before removing buttons; add missing access through existing command dispatch if necessary. Keep existing search semantics and filters; do not import invented prototype options. Preserve all view modes. Use compact icons and overflow for narrow widths rather than restoring an action toolbar (provisional placement; verify minimum width and owner preference).
+Keep the native tab strip and window controls unchanged. No branding tag before tabs. Use one navigation row: Back, Forward, Up, the location field with the Search control and its scope chevron embedded inside the field's border, then New, Sort, the connected Grid/Details toggle group, with the contextual Empty Trash control and the overflow chevron at the right edge. Keep Git View accessible through the existing Details split chevron where enabled. Retain Empty Trash in the appropriate Trash context. Remove the visible Refresh button but retain its command. Cut, Copy, Paste and Trash remain accessible through existing context menus and shortcuts. Audit menu coverage and enablement before removing buttons; add missing access through existing command dispatch if necessary. Keep existing search semantics and filters — the retired Filter button's rows live in the Sort menu — and do not import invented prototype options. Preserve all view modes. Use compact icons and overflow for narrow widths rather than restoring an action toolbar (provisional placement; verify minimum width and owner preference).
 
 The sidebar has a scrollable upper content region and a bottom-anchored player section. Normal mode shows existing Places, Drives, bookmarks and Git content. Playlist mode replaces that upper region with the existing queue. It does not overlay files or change the file viewport. Preserve normal sidebar scroll and expansion state across mode changes. Player expansion changes only sidebar available height. Use existing theme, widgets, hover and animation conventions.
 
-Expanded player: header and playlist toggle, title, seek slider, elapsed/total time, previous/play-pause/next/repeat/stop. Collapsed player: header, proposed play/pause and playlist toggle; playback continues. Do not add a volume control or other playback features as part of this work. Fit controls to actual sidebar width, including minimum width, without overlap. Existing chooser restrictions remain. Preserve existing playback visibility policy unless owner approves a change. When the sidebar is hidden, expose playback access in the existing bottom status bar as specified below.
+Expanded player: header and playlist toggle, title, seek slider, elapsed/total time, previous/play-pause/next/repeat/stop. Collapsed player: header, proposed play/pause and playlist toggle; playback continues. Both player states keep the playlist toggle at the left end and the expand chevron at the right, and both wear the sidebar's existing card styling. The collapsed section matches the status bar's height. Do not add a volume control or other playback features as part of this work. Fit controls to actual sidebar width, including minimum width, without overlap. Existing chooser restrictions remain. Preserve existing playback visibility policy unless owner approves a change. When the sidebar is hidden, expose playback access in the existing bottom status bar as specified below.
 
 ## Hidden-sidebar playback access
 
@@ -376,6 +376,82 @@ covered by `tests/files_associations.py`). Fixing the relaunch input
 defect belongs to the window lifecycle/seat path, outside this layout
 work.
 
+**Batch F progress (2026-12-14, complete): the owner's visual refinements.**
+Seven changes on the qualified Batch E layout, each reusing existing
+widgets, geometry and styling (no new visual infrastructure):
+
+1. The collapsed player section is 26 px — the status bar's height
+   (`footerHeight` for a non-chooser window, the only window that can
+   play) — so the two bands sit level along the bottom edge. Its controls
+   are one size smaller (24 px) to fit the slimmer band; expanded keeps
+   the 28 px row.
+2. Search and its scope chevron are inside the location field's border:
+   one frame wraps the text area and the embedded control, using the
+   trailing-accessory reserve `editor_field` had already been withholding
+   for the split button, so the text stops 4 px short of the control at
+   every band. The control is 48 px with its chevron at every width the
+   window can reach (360 px minimum included), which retires the
+   plain-toggle band and the overflow's search-scope row — `Band` is now
+   `full`, `toggle`, `split`.
+3. Grid and Details are a connected toggle group again: two adjacent
+   quiet secondary pills a button pitch (2 px) apart, the active half
+   accent-tinted, Details keeping its split chevron with Git integration
+   — the arrangement the pre-consolidation toolbar had.
+4. The player section wears the sidebar's own card (`drawSidebarCard`,
+   now exported from `app_sidebar_paint.zig`): the same rounded quiet
+   fill and hairline stroke as Drives and Git, flush with the window's
+   bottom edge; the old divider is gone.
+5. The playlist toggle sits at the left end and the expand chevron at the
+   right, consistently in both player states (Batch E had expand left).
+6. The Filter button and its overflow entry are removed. The menu's rows
+   — Folders only, Show hidden files, and in a repository Show changed
+   files / Show full paths — moved into the Sort menu under a separator,
+   keeping their check marks, dispatch, repository conditions and
+   keyboard reachability at every width (the overflow's Sort… row
+   rehosts them when the Sort button folds). A regression test drives
+   the moved rows; `MenuKind.filter` and the `.filter` header action are
+   gone with their button.
+7. The row order after the field is New, Sort, Grid, Details, with the
+   contextual Empty Trash control and the overflow chevron at the right
+   edge. Bands shift with the integrated field and the retired button:
+   full controls at 448 px (484 with folded Empty Trash), the Details
+   toggle at 382, below that only the overflow beside the embedded
+   Search. The field keeps its approved 170 px minimum at every width —
+   204 px of bordered field at the 360 px window, of which 142 px is text
+   (Batch E gave the text 112 px there).
+
+Every geometry consumer moved together: header rects (paint, hit tests,
+hover chip and proximity glow, menu anchors, overflow enablement), the
+field's frame and text arrangement (crumbs, editors, caret and IME all
+derive from the one field rect), the sidebar viewport/scroll/damage
+getters behind the section height, the player control boxes, hover keys
+920–926, the sidebar test's row pins and the Python suites' coordinates
+(`files_audio.py`'s player clicks, `files_controls.py`'s view/sort/filter
+steps behind `sort_menu_row`, `files_chrome.py`'s list/sort anchors and
+its retired `--baseline` flag, `files_relaunch_input.py`'s list-toggle
+click).
+
+Evidence, all on the final Debug build: `zig build` (Debug) and
+`zig build -Doptimize=ReleaseSafe --prefix zig-out/release-safe` green;
+`zig build test-files` 1041/6/0 (Git) and 1034/13/0
+(`-Dgit-integration=false`), the +1 a new regression for the filter rows
+in the Sort menu; `zig build test-files-audio` green end to end at the
+new player geometry; `zig build test-files-terminal` green;
+`python3 tests/files_layout_visual.py` passes with regenerated evidence
+(`nav-960`, `nav-360`, `player-160`, `player-160-collapsed`,
+`statusbar-460`, `statusbar-460-revealed` via `--shots`) — the probes now
+assert the embedded Search inside the border at both widths, the
+connected group's two halves, the collapsed band level with the status
+bar, and the playlist/expand ends in both states; `files_chrome`,
+`files_drag` (default and `--trash`), `files_recent_history`,
+`files_ime`, `files_thumbnails`, `files_associations` green; the
+`files_fixes` path-bar step passes at the wider field before the suite
+stops at its pre-existing #290 step. `files_controls` stops at the same
+pre-existing #290 Empty Trash step; its git-section coordinates were
+moved to the new geometry but stay unexecuted behind that failure, as at
+Batch E. #287 is unchanged: `tests/files_relaunch_input.py` keeps failing
+loudly with its list-toggle click at the new Details position.
+
 Foundation (reviewable, no behavior change): add the shared region getters
 to `app_layout.zig` — footer rect from `footerHeight()` (adopted by
 `renderStatusBar` and `terminalControl`), one sidebar viewport rect, one
@@ -425,12 +501,15 @@ preferences v7 byte, playlist mode ephemeral). The audit section above is
 the record of what was inspected at `fe204ce0`.
 
 Batches B, C and D are implemented, qualified and recorded above; Batch E's
-qualification (this section's record) completes the plan. Remaining
+qualification and Batch F's owner refinements complete the plan. Remaining
 limitations are the pre-existing defects tracked as
 oxydizer/rediwm#287 (relaunched windows ignore input; its regression
 scenario stays in `tests/files_relaunch_input.py`, failing while open) and
 oxydizer/rediwm#290 (five Files suites fail at their I/O-service steps,
 identically at the baseline). Neither is caused by or fixed on this branch;
-nothing in this work regresses them. Keep work on
+nothing in this work regresses them. Batch F's one gap rides on #290:
+`files_controls.py`'s git-section steps (the Details chevron menu, the
+Sort menu's repository filter rows) were moved to the new geometry but the
+failure at the Empty Trash step still precedes them. Keep work on
 feat/files-layout-consolidation; do not merge master without owner
 approval.

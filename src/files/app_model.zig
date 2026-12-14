@@ -17,7 +17,7 @@ const archive_create_dialog = @import("archive_create_dialog.zig");
 
 pub const DeviceOp = struct { id: []u8, unmount: bool, open: bool, navigation: u32 };
 
-pub const MenuKind = enum { new, sort, filter, file, background, sidebar, device, chooser_filter, app, details, search_scope, overflow };
+pub const MenuKind = enum { new, sort, file, background, sidebar, device, chooser_filter, app, details, search_scope, overflow };
 pub const PlaceAction = enum {
     open,
     open_window,

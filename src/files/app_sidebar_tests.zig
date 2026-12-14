@@ -789,12 +789,12 @@ test "sidebar rows sit where files_controls.py clicks them" {
     }
 
     const header = @import("header.zig");
-    try std.testing.expect(header.rect(960, false, .grid).contains(if (header.split_details) 770 else 790, 20));
-    try std.testing.expect(header.rect(960, false, .list).contains(if (header.split_details) 800 else 826, 20));
+    try std.testing.expect(header.rect(960, false, .grid).contains(if (header.split_details) 884 else 904, 20));
+    try std.testing.expect(header.rect(960, false, .list).contains(if (header.split_details) 910 else 934, 20));
     // The split button's left half switches; only its chevron end opens the
     // View menu.
-    try std.testing.expect(!header.chevronHit(960, false, if (header.split_details) 800 else 826, 20));
+    try std.testing.expect(!header.chevronHit(960, false, if (header.split_details) 910 else 934, 20));
     if (header.split_details) {
-        try std.testing.expect(header.chevronHit(960, false, 830, 20));
-    } else try std.testing.expect(!header.chevronHit(960, false, 838, 20));
+        try std.testing.expect(header.chevronHit(960, false, 940, 20));
+    } else try std.testing.expect(!header.chevronHit(960, false, 946, 20));
 }

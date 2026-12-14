@@ -47,6 +47,13 @@ const time_row = 20;
 const controls_row = 32;
 const row_gap = 6;
 const after_slider_gap = 4;
+/// The collapsed header matches the status bar's height (footerHeight for a
+/// non-chooser window, which is every window that can play): the two bands
+/// sit side by side along the bottom edge.
+pub const collapsed_height = 26;
+/// The collapsed header's controls, one size smaller than the expanded
+/// row's so they fit the slimmer band.
+const collapsed_side = 24;
 
 /// What the sidebar gives up at its bottom edge for the player section.
 pub fn sectionHeight(self: *App) i32 {
@@ -55,7 +62,6 @@ pub fn sectionHeight(self: *App) i32 {
 }
 
 pub const expanded_height = header_row + row_gap + title_row + row_gap + slider_row + after_slider_gap + time_row + row_gap + controls_row;
-pub const collapsed_height = header_row;
 
 /// The section's rect: anchored at the sidebar's bottom edge, beside the
 /// status bar. Null while hidden, so hit tests and damage follow it.
@@ -76,25 +82,33 @@ pub const count = std.enums.values(Id).len;
 
 const control_side = 28;
 
-/// The controls' boxes in the section. Expanded, top to bottom: the header
-/// (expand chevron, title, playlist toggle), the title, the seek slider, the
-/// time readout, then Previous, Play, Next, Repeat and Stop on one row.
-/// Collapsed, the header alone keeps play/pause, the title and the toggles.
+/// The controls' boxes in the section. Both states keep the same ends:
+/// the playlist toggle at the left edge, the expand chevron at the right.
+/// Expanded adds the title row, the seek slider, the time readout, then
+/// Previous, Play, Next, Repeat and Stop on one row; collapsed keeps
+/// play/pause beside the title between the toggles.
 fn box(area: header.Rect, expanded: bool, id: Id) ?header.Rect {
+    if (!expanded) {
+        const y = area.y + (collapsed_height - collapsed_side) / 2;
+        return switch (id) {
+            .playlist => .{ .x = area.x + 10, .y = y, .w = collapsed_side, .h = collapsed_side },
+            .play => .{ .x = area.x + 40, .y = y, .w = collapsed_side, .h = collapsed_side },
+            .expand => .{ .x = area.x + area.w - collapsed_side - 10, .y = y, .w = collapsed_side, .h = collapsed_side },
+            else => null,
+        };
+    }
     const header_y = area.y + (header_row - control_side) / 2;
     switch (id) {
-        .expand => return .{ .x = area.x + 6, .y = header_y, .w = control_side, .h = control_side },
-        .playlist => return .{ .x = area.x + area.w - control_side - 6, .y = header_y, .w = control_side, .h = control_side },
-        .play => if (!expanded) return .{ .x = area.x + control_side + 10, .y = header_y, .w = control_side, .h = control_side },
-        .slider => if (expanded) return .{
+        .playlist => return .{ .x = area.x + 10, .y = header_y, .w = control_side, .h = control_side },
+        .expand => return .{ .x = area.x + area.w - control_side - 10, .y = header_y, .w = control_side, .h = control_side },
+        .slider => return .{
             .x = area.x + 10,
             .y = area.y + header_row + row_gap + title_row + row_gap,
             .w = area.w - 20,
             .h = slider_row,
         },
-        .previous, .next, .repeat, .stop => if (!expanded) return null,
+        .previous, .next, .repeat, .stop, .play => {},
     }
-    if (!expanded) return null;
     // The expanded controls row: Previous, Play, Next, Repeat, Stop, with a
     // 3 px pitch gap, centered; the sidebar's 160 px minimum holds them.
     const span = 5 * control_side + 4 * 3;
@@ -154,14 +168,19 @@ fn seek(self: *App, value: f32) void {
     link.seek(@intFromFloat(delta));
 }
 
-/// The title's box on the row under the header, or between the header's
-/// controls while collapsed.
+/// The title's box on the row under the header, or between the collapsed
+/// header's play control and the expand chevron.
 fn titleBox(self: *App) header.Rect {
     const area = rect(self).?;
     if (!self.audio_bar.expanded) {
-        // Between the collapsed header's play control and playlist toggle.
-        const left = 2 * control_side + 16;
-        return .{ .x = area.x + left, .y = area.y + (header_row - title_row) / 2, .w = @max(0, area.w - left - control_side - 12), .h = title_row };
+        // Between the collapsed header's play control and expand chevron.
+        const left = 10 + collapsed_side + 6 + collapsed_side + 6;
+        return .{
+            .x = area.x + left,
+            .y = area.y + (collapsed_height - title_row) / 2,
+            .w = @max(0, area.w - left - collapsed_side - 16),
+            .h = title_row,
+        };
     }
     return .{ .x = area.x + 10, .y = area.y + header_row + row_gap, .w = @max(0, area.w - 20), .h = title_row };
 }
@@ -247,16 +266,13 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
     c.cairo_clip(cr);
     const tokens = ui.theme.global;
 
-    // The section is part of the sidebar column: its background and top
-    // divider follow the sidebar's, not the toolbar's.
+    // The section is part of the sidebar column: its base follows the
+    // sidebar's, and the player itself wears the same quiet card as the
+    // Drives and Git sections, flush with the bottom edge.
     setSource(cr, tokens.app_sidebar);
     c.cairo_rectangle(cr, area.x, area.y, area.w, area.h);
     c.cairo_fill(cr);
-    setSource(cr, tokens.app_divider);
-    c.cairo_set_line_width(cr, 1);
-    c.cairo_move_to(cr, area.x, area.y + 0.5);
-    c.cairo_line_to(cr, area.x + area.w, area.y + 0.5);
-    c.cairo_stroke(cr);
+    @import("app_sidebar_paint.zig").drawSidebarCard(cr, 8, area.y, @max(0, self.sidebarContentWidth() - 16), area.h);
 
     const foreground = tokens.sidebarForeground();
     const size = ui.cairo.statusSize();

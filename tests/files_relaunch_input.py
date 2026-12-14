@@ -144,7 +144,7 @@ def run():
                 win = launch()
                 click_at(box_for(win), 263, 138)  # song.wav is the only card (column 0)
                 wait_for(lambda: status() == 's "Playing"', "the first window did not start playback")
-                click_at(box_for(win), 734, 62)   # list view
+                click_at(box_for(win), 924, 20)   # list view: the Details toggle
                 time.sleep(.4)
                 action("close_window", {"id": win["id"]})
                 wait_for(lambda: not windows(), "Files did not close")

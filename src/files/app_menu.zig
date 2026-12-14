@@ -63,15 +63,16 @@ pub fn openSearchScopeMenu(self: *App) void {
 
 /// Rows of the overflow chevron: whatever the single row could not keep
 /// inline at this width. The View rows appear only when the Details toggle
-/// itself folded; Sort, Filter and New appear whenever they folded; Empty
-/// Trash whenever the Trash context did not gain the inline control; the
-/// search scope when even the split Search folded to a plain toggle.
-pub const OverflowAction = enum { file_view, grid_view, git_view, init_repository, sort, filter, new, empty_trash, search_scope };
+/// itself folded; Sort and New appear whenever they folded; Empty Trash
+/// whenever the Trash context did not gain the inline control. The filter
+/// rows live in the Sort menu, and the search scope never folds: its
+/// chevron is embedded in the location field at every width.
+pub const OverflowAction = enum { file_view, grid_view, git_view, init_repository, sort, new, empty_trash };
 
 pub fn overflowActions(self: *App) []const OverflowAction {
     var count: usize = 0;
     const the_band = header.band(self.w, self.trashContext());
-    if (the_band == .split or the_band == .plain) {
+    if (the_band == .split) {
         self.overflow_menu_actions[count] = .file_view;
         count += 1;
         self.overflow_menu_actions[count] = .grid_view;
@@ -90,17 +91,11 @@ pub fn overflowActions(self: *App) []const OverflowAction {
     if (the_band != .full) {
         self.overflow_menu_actions[count] = .sort;
         count += 1;
-        self.overflow_menu_actions[count] = .filter;
-        count += 1;
         self.overflow_menu_actions[count] = .new;
         count += 1;
     }
     if (self.trashContext() and !header.trashInline(self.w, true)) {
         self.overflow_menu_actions[count] = .empty_trash;
-        count += 1;
-    }
-    if (the_band == .plain) {
-        self.overflow_menu_actions[count] = .search_scope;
         count += 1;
     }
     return self.overflow_menu_actions[0..count];
@@ -153,12 +148,9 @@ pub fn runHeader(self: *App, action: header.Action) void {
             const area = header.rect(self.w, self.trashContext(), .new);
             self.openMenu(.new, area.x, area.y + area.h + 4);
         },
-        .sort, .filter => {
-            const area = header.rect(self.w, self.trashContext(), action);
-            self.openMenu(switch (action) {
-                .sort => .sort,
-                else => .filter,
-            }, area.x, area.y + area.h + 4);
+        .sort => {
+            const area = header.rect(self.w, self.trashContext(), .sort);
+            self.openMenu(.sort, area.x, area.y + area.h + 4);
         },
         .search => {
             self.search_visible = !self.search_visible;
@@ -221,12 +213,12 @@ pub fn menuSeparatorBefore(self: *App, row: usize) bool {
             .clear_history, .properties => true,
             else => false,
         },
-        .sort => row == 2 or row == 4 or row == 6 or row == sort_options.len,
+        .sort => row == 2 or row == 4 or row == 6 or row == sort_options.len or row == sort_options.len + 1,
         .new => newActions(self)[row] == .branch,
         .details => detailsActions(self)[row] == .init_repository,
         .overflow => switch (overflowActions(self)[row]) {
             .sort => row > 0,
-            .empty_trash, .search_scope => row > 0,
+            .empty_trash => row > 0,
             else => false,
         },
         .app => row == @backingInt(AppAction.select_all) or row == @backingInt(AppAction.show_hidden) or row == @backingInt(AppAction.terminal) or
@@ -292,10 +284,8 @@ pub fn menuIcon(self: *App, row: usize) ?IconId {
             .grid_view => IconId.view_grid,
             .git_view, .init_repository => IconId.git_branch,
             .sort => IconId.sort,
-            .filter => IconId.filter,
             .new => IconId.plus,
             .empty_trash => IconId.trash,
-            .search_scope => IconId.search,
         },
         else => null,
     };
@@ -633,18 +623,40 @@ pub fn menuLabels(self: *App) []const []const u8 {
                 .git_view => tr("Git View"),
                 .init_repository => tr("Initialize Git repository"),
                 .sort => tr("Sort…"),
-                .filter => tr("Filter…"),
                 .new => tr("New…"),
                 .empty_trash => tr("Empty Trash…"),
-                .search_scope => tr("Search scope…"),
             };
             return self.overflow_menu_labels[0..actions.len];
         },
-        .sort => &.{ i18n.msg("Name: A to Z"), i18n.msg("Name: Z to A"), i18n.msg("Largest first"), i18n.msg("Smallest first"), i18n.msg("Newest first"), i18n.msg("Oldest first"), i18n.msg("Type: A to Z"), i18n.msg("Type: Z to A"), i18n.msg("Reset Folder View") },
-        .filter => if (self.repository() != null)
-            &.{ i18n.msg("Folders only"), i18n.msg("Show hidden files"), i18n.msg("Show changed files"), i18n.msg("Show full paths") }
-        else
-            &.{ i18n.msg("Folders only"), i18n.msg("Show hidden files") },
+        // The retired Filter button's rows live here: the sort options and
+        // Reset Folder View, then the folder's filters under a separator.
+        .sort => blk: {
+            const sort_rows = [_]i18n.Message{
+                i18n.msg("Name: A to Z"),
+                i18n.msg("Name: Z to A"),
+                i18n.msg("Largest first"),
+                i18n.msg("Smallest first"),
+                i18n.msg("Newest first"),
+                i18n.msg("Oldest first"),
+                i18n.msg("Type: A to Z"),
+                i18n.msg("Type: Z to A"),
+                i18n.msg("Reset Folder View"),
+            };
+            var rows: [sort_rows.len + 4]i18n.Message = undefined;
+            @memcpy(rows[0..sort_rows.len], &sort_rows);
+            var count = sort_rows.len;
+            rows[count] = i18n.msg("Folders only");
+            count += 1;
+            rows[count] = i18n.msg("Show hidden files");
+            count += 1;
+            if (self.repository() != null) {
+                rows[count] = i18n.msg("Show changed files");
+                count += 1;
+                rows[count] = i18n.msg("Show full paths");
+                count += 1;
+            }
+            break :blk rows[0..count];
+        },
         .file => {
             const actions = self.fileActions();
             for (actions, 0..) |action, i| self.file_menu_labels[i] = action.label();
@@ -854,7 +866,7 @@ pub fn runMenu(self: *App, row: usize) void {
             .init_repository => @import("app_git.zig").initRepository(self),
             // The folded controls reopen from the overflow chevron; a
             // chooser keeps its direct New Folder dialog.
-            .sort, .filter, .new, .search_scope => {
+            .sort, .new => {
                 const area = header.rect(self.w, self.trashContext(), .overflow);
                 if (overflowActions(self)[row] == .new and self.chooser != null) {
                     self.openNewFolderDialog();
@@ -862,9 +874,7 @@ pub fn runMenu(self: *App, row: usize) void {
                 }
                 self.openMenu(switch (overflowActions(self)[row]) {
                     .sort => .sort,
-                    .filter => .filter,
-                    .new => .new,
-                    else => .search_scope,
+                    else => .new,
                 }, area.x, area.y + area.h + 4);
             },
             .empty_trash => self.openEmptyTrashDialog(),
@@ -882,31 +892,34 @@ pub fn runMenu(self: *App, row: usize) void {
             }
         },
         .sort => {
-            if (row >= sort_options.len) {
+            if (row < sort_options.len) {
+                self.setSort(sort_options[row]);
+                self.rebuildView();
+                self.recordFolderView();
+                self.scroll_y = 0;
+                if (self.focused_index) |idx| self.revealIndex(idx);
+                self.startSortFeedback(nowMs());
+            } else if (row == sort_options.len) {
                 self.resetFolderView();
                 return;
-            }
-            self.setSort(sort_options[row]);
-            self.rebuildView();
-            self.recordFolderView();
-            self.scroll_y = 0;
-            if (self.focused_index) |idx| self.revealIndex(idx);
-            self.startSortFeedback(nowMs());
-        },
-        .filter => {
-            if (row == 0) {
-                self.folders_only = !self.folders_only;
-                self.scroll_y = 0;
-                self.rebuildView();
-            } else if (row == 1) {
-                self.toggleHidden();
-            } else if (row == 2 and self.repository() != null) {
-                self.changed_only = !self.changed_only;
-                self.scroll_y = 0;
-                self.rebuildView();
-            } else if (row == 3 and self.repository() != null) {
-                self.full_paths = !self.full_paths;
-                self.rebuildView();
+            } else switch (row - sort_options.len - 1) {
+                // The filter rows, moved in from the retired Filter menu.
+                0 => {
+                    self.folders_only = !self.folders_only;
+                    self.scroll_y = 0;
+                    self.rebuildView();
+                },
+                1 => self.toggleHidden(),
+                2 => if (self.repository() != null) {
+                    self.changed_only = !self.changed_only;
+                    self.scroll_y = 0;
+                    self.rebuildView();
+                },
+                3 => if (self.repository() != null) {
+                    self.full_paths = !self.full_paths;
+                    self.rebuildView();
+                },
+                else => {},
             }
         },
         .file => if (file_action) |action| switch (action) {
@@ -974,7 +987,14 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
     };
     for (labels, 0..) |label, i| {
         const row = self.menuRowRect(i);
-        const checked = (self.menu == .sort and i < sort_options.len and sort_options[i] == self.effectiveSort()) or
+        const checked = (self.menu == .sort and switch (i) {
+            0...sort_options.len - 1 => sort_options[i] == self.effectiveSort(),
+            sort_options.len + 1 => self.folders_only,
+            sort_options.len + 2 => self.show_hidden,
+            sort_options.len + 3 => self.changed_only,
+            sort_options.len + 4 => self.full_paths,
+            else => false,
+        }) or
             (self.menu == .app and switch (@as(AppAction, @fromBackingInt(@intCast(i)))) {
                 .show_hidden => self.show_hidden,
                 .folders_first => self.folders_first,
@@ -995,8 +1015,7 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
             }) or
             (self.menu == .search_scope and self.search_scope != null and
                 ((i == 0 and @import("app_search.zig").effectiveScope(self) == .current_folder) or
-                    (i == 1 and @import("app_search.zig").effectiveScope(self) == .recursive))) or
-            (self.menu == .filter and ((i == 0 and self.folders_only) or (i == 1 and self.show_hidden) or (i == 2 and self.changed_only) or (i == 3 and self.full_paths)));
+                    (i == 1 and @import("app_search.zig").effectiveScope(self) == .recursive)));
         context_menu.row(cr, .{ .x = row.x, .y = row.y, .w = row.w, .h = row.h }, .{
             .label = label,
             .icon = self.menuIcon(i) orelse if (checked) @as(?IconId, .checkmark) else null,

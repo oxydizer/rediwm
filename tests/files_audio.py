@@ -159,7 +159,7 @@ def run():
 
                     # The player section sits at the sidebar's bottom edge.
                     # At the 960x540 default (208 px sidebar) its rows are the
-                    # header 382-414 (expand chevron left, playlist toggle
+                    # header 382-414 (playlist toggle left, expand chevron
                     # right), the title, the seek slider, the time, then
                     # Previous/Play/Next/Repeat/Stop on 508-540.
                     found = (SONG_X, SONG_Y)
@@ -210,7 +210,7 @@ def run():
                     click(92, 28)  # Up to Home
                     shot("player-other-folder")
                     assert status() == 's "Paused"'
-                    click(188, 398)
+                    click(24, 398)
                     shot("playlist-region")
                     # Only supported audio appears: song.wav then z-second.wav.
                     # The queue replaced the sidebar's upper region and keeps
@@ -254,7 +254,7 @@ def run():
                     # The wheel routes by region: over the queue it scrolls
                     # the queue and leaves the file view alone. The queue
                     # still shows, scrolled to the last track.
-                    click(188, 398)
+                    click(24, 398)
                     time.sleep(.4)
                     move(100, 200)
                     action("scroll", {"dx": 0, "dy": -600})
@@ -278,7 +278,7 @@ def run():
                     shot("player-narrow")
                     # Collapsing keeps playback running and keeps play/pause
                     # in the collapsed header.
-                    click(20, 358)
+                    click(140, 358)
                     time.sleep(.4)
                     assert status() == 's "Paused"', "collapsing the player stopped playback"
                     shot("player-collapsed")
@@ -286,7 +286,7 @@ def run():
                     wait_for(lambda: status() == 's "Playing"', "collapsed header did not resume")
                     click(52, 484)
                     wait_for(lambda: status() == 's "Paused"', "collapsed header did not pause")
-                    click(20, 484)  # expand again
+                    click(140, 484)  # expand again
                     time.sleep(.4)
                     click(49, 484)
                     wait_for(lambda: status() == 's "Playing"', "narrow section did not resume")
@@ -313,7 +313,7 @@ def run():
                     wait_for(lambda: "zz-01.wav" in mpris("Metadata"),
                              "the status bar's playlist did not open the queue")
                     assert status() == 's "Playing"', "opening the queue interrupted playback"
-                    click(140, 358)  # the section's playlist toggle dismisses the queue
+                    click(24, 358)  # the section's playlist toggle dismisses the queue
                     time.sleep(.3)
                     click(142, 484)
                     wait_for(lambda: status() == "", "section Stop did not exit player")
@@ -328,7 +328,7 @@ def run():
                     wait_for(lambda: status() == 's "Paused"', "player section did not pause restarted track")
                     click(73, 524)
                     wait_for(lambda: status() == 's "Playing"', "player section did not resume")
-                    click(816, 20)  # list view: the Details toggle
+                    click(924, 20)  # list view: the Details toggle
                     time.sleep(.6)
                     shot("list-playing")
                     # Double click plays in the built-in player: z-second.wav is

@@ -25,8 +25,9 @@ const drawText = @import("app_draw.zig").drawText;
 const fontMetrics = @import("app_draw.zig").fontMetrics;
 const deviceLabel = App.deviceLabel;
 
-/// A quiet surface separating the sidebar's four functional sections.
-fn drawSidebarCard(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64) void {
+/// A quiet surface separating the sidebar's functional sections — the same
+/// card the Drives and Git sections and the audio player wear.
+pub fn drawSidebarCard(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64) void {
     if (w <= 0 or h <= 0) return;
     roundedRect(cr, x, y, w, h, 9);
     setSource(cr, withAlpha(ui_theme.global.app_item_hover, 0.18));

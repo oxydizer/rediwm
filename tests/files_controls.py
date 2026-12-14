@@ -148,12 +148,14 @@ def run():
                 def place_y(row):
                     return 81 + 32 * row + (8 if row >= 3 else 0) + 16
                 HOME, TRASH, RECENT, DOCUMENTS = place_y(0), place_y(1), place_y(2), place_y(4)
-                # Built with Git (the default), the Details button is 20 px
-                # wider (a split button with a chevron), which moves Grid left
-                # with it. Pass --no-git for a -Dgit-integration=false build.
+                # Built with Git (the default), the Details button is a
+                # 48 px split (chevron included) with Grid connected at its
+                # left; without Git both halves are 28 px. Pass --no-git
+                # for a -Dgit-integration=false build.
                 git_enabled = "--no-git" not in sys.argv
                 split_details = git_enabled
-                GRID_X, LIST_X = (770, 816) if split_details else (790, 826)
+                GRID_X, LIST_X = (884, 924) if split_details else (904, 934)
+                SORT_X, NEW_X = (848, 812) if split_details else (868, 832)
 
                 def text(value):
                     action('type_text', {"text": value})
@@ -162,6 +164,18 @@ def run():
                 def search(value):
                     key(33, ctrl=True)  # Ctrl+F selects the local query.
                     text(value)
+
+                def sort_menu_row(row):
+                    """Open the Sort menu and run its `row`-th entry.
+
+                    The retired Filter button's rows moved in here: the
+                    eight sort options and Reset Folder View, then the
+                    folder's filters under a separator.
+                    """
+                    click(SORT_X, 20)
+                    for _ in range(row):
+                        key(108)
+                    key(28)
 
                 def title(value):
                     wait_for(lambda: windows() and windows()[0]["title"] == value + " — RediWM Files",
@@ -206,9 +220,7 @@ def run():
                     # Down advances by a grid row in grid view. Use list
                     # view so keyboard enumeration visits every result.
                     click(LIST_X, 20)
-                    click(910, 20)
-                    key(108)
-                    key(28)
+                    sort_menu_row(10)  # Show hidden files
                     search("needle-")
 
                     def open_row(index):
@@ -307,9 +319,7 @@ def run():
                     target.write_text("target")
                     (target.parent / ".hidden").write_text(target.name + "\n")
                     (home / "Downloads" / target.name).write_text("decoy")
-                    click(910, 20)  # Search scope chevron
-                    key(108)
-                    key(28)
+                    sort_menu_row(10)  # Show hidden files
                     search(target.name)
                     containing_folder("Documents")
                     key(28)
@@ -317,8 +327,7 @@ def run():
 
                     # Change the shared scope in the destination. Back should
                     # still run the saved recursive search and restore focus.
-                    click(910, 20)
-                    key(28)
+                    sort_menu_row(9)  # Folders only
                     key(105, alt=True)
                     title("Home")
                     key(28)
@@ -720,10 +729,7 @@ def run():
                 # Sort by size, retaining the current query.
                 search("-file.txt")
                 key(28)
-                click(862, 20)  # Sort
-                key(108)
-                key(108)
-                key(28)  # Largest first
+                sort_menu_row(2)  # Largest first
                 key(102)
                 key(28)
                 opened("zeta-file.txt")
@@ -735,13 +741,11 @@ def run():
                 opened("alpha-file.txt")
 
                 # Folders-only filter yields no matches for this file query.
-                click(898, 20)
-                key(28)
+                sort_menu_row(9)  # Folders only
                 key(102)
                 key(28)
                 assert not marker.exists(), "filtered file was still activatable"
-                click(898, 20)
-                key(28)
+                sort_menu_row(9)  # Folders only, off again
                 key(102)
                 key(28)
                 opened("zeta-file.txt")
@@ -750,8 +754,7 @@ def run():
                 key(38, ctrl=True)  # Ctrl+L clears query and restores location mode.
                 key(1)
                 click(GRID_X, 20)  # Grid
-                click(862, 20)
-                key(28)  # Name ascending
+                sort_menu_row(0)  # Name ascending
                 key(102)
                 time.sleep(.2)
                 # Sidebar context menus target the clicked place without navigating first.
@@ -882,9 +885,9 @@ def run():
                     # The Details split button: its body switches to Details,
                     # its chevron opens the View menu (File View, Git View).
                     def details_body():
-                        click(git_shot().width - 144, 20)
+                        click(git_shot().width - 48, 20)
                     def view_menu(row):
-                        click(git_shot().width - 144, 20)
+                        click(git_shot().width - 24, 20)
                         for _ in range(row):
                             key(108)
                         key(28)
@@ -968,10 +971,7 @@ def run():
                     assert nested_row()[0], "nested changed file was not listed flat"
                     with_path = nested_row()[1]
                     def toggle_full_paths():
-                        click(898, 20)  # Filter: folders only, hidden, changed files, full paths
-                        for _ in range(3):
-                            key(108)
-                        key(28)
+                        sort_menu_row(12)  # Show full paths (a repository's filter rows)
                     toggle_full_paths()
                     wait_for(lambda: nested_row()[1] != with_path, "Show full paths did not change the Name column")
                     toggle_full_paths()
