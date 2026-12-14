@@ -41,7 +41,7 @@ const drift_rate: f32 = 0.35;
 
 /// Whether any projection or popup material needs the ribbon program.
 pub fn wanted(config: CompositorConfig) bool {
-    return config.popup_projection or config.start_projection or config.taskbar_previews or config.popup_material_enabled;
+    return config.popup_projection or config.start_projection or config.taskbar_previews or config.popup_material_enabled or config.taskbar_material_enabled;
 }
 
 pub fn enabled(server: *const Server, kind: Kind) bool {
