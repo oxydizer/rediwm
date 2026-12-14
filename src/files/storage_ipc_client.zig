@@ -1,6 +1,6 @@
 //! One nonblocking connection per manual device operation.
 const std = @import("std");
-const c = @import("c");
+const c = @import("c_gfx");
 const wire = @import("storage_ipc_wire.zig");
 
 pub const Connection = struct {

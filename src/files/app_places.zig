@@ -537,6 +537,66 @@ pub fn drainDevices(self: *App) void {
     while (monitor.nextResult()) |result| self.deviceResult(&result);
 }
 
+fn closeStorageIpc(self: *App) void {
+    if (self.storage_ipc) |*connection| connection.deinit(self.allocator);
+    self.storage_ipc = null;
+}
+
+fn storageFailure(self: *App) void {
+    closeStorageIpc(self);
+    if (self.device_op) |operation| self.allocator.free(operation.id);
+    self.device_op = null;
+    self.setStatusNotice(tr("Could not start device operation"), true);
+}
+
+pub fn drainStorageIpc(self: *App, events: c_short) void {
+    const connection = if (self.storage_ipc) |*value| value else return;
+    const operation = self.device_op orelse {
+        closeStorageIpc(self);
+        return;
+    };
+    if (events & c.POLLOUT != 0) connection.flush() catch {
+        storageFailure(self);
+        return;
+    };
+    if (events & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0) {
+        const event = connection.receive(self.allocator, operation.id, operation.unmount) catch {
+            storageFailure(self);
+            return;
+        };
+        switch (event) {
+            .waiting => {
+                if (events & (c.POLLHUP | c.POLLERR) != 0) storageFailure(self);
+            },
+            .unsupported => {
+                closeStorageIpc(self);
+                const monitor = self.devices orelse {
+                    storageFailure(self);
+                    return;
+                };
+                const accepted = if (operation.unmount) monitor.tryUnmount(operation.id) else monitor.tryMount(operation.id);
+                if (!accepted) storageFailure(self);
+            },
+            .completed => |completion| {
+                defer self.allocator.free(completion.path);
+                defer self.allocator.free(completion.code);
+                var result = std.mem.zeroes(volumes_mod.Result);
+                if (completion.object.len >= result.object.len or completion.path.len >= result.path.len or completion.code.len >= result.code.len) {
+                    storageFailure(self);
+                    return;
+                }
+                @memcpy(result.object[0..completion.object.len], completion.object);
+                @memcpy(result.path[0..completion.path.len], completion.path);
+                @memcpy(result.code[0..completion.code.len], completion.code);
+                result.unmount = @intFromBool(completion.unmount);
+                result.ok = @intFromBool(completion.ok);
+                closeStorageIpc(self);
+                self.deviceResult(&result);
+            },
+        }
+    } else if (events & c.POLLNVAL != 0) storageFailure(self);
+}
+
 pub fn devicesChanged(self: *App) void {
     // Row indices can move whenever the device list is replaced.
     if (self.menu == .device) self.dismissMenu();
@@ -549,7 +609,18 @@ pub fn startDeviceOp(self: *App, volume: *const volumes_mod.Volume, unmount: boo
     const monitor = self.devices orelse return;
     if (self.device_op != null) return;
     const id = self.allocator.dupe(u8, volume.id) catch return;
-    const accepted = if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+    const accepted = blk: {
+        if (@import("builtin").os.tag != .linux) break :blk if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+        const explicit = self.environ.getPosix("REDIWM_SOCKET");
+        const path = explicit orelse path: {
+            const runtime = self.environ.getPosix("XDG_RUNTIME_DIR") orelse break :blk if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+            const display = self.environ.getPosix("WAYLAND_DISPLAY") orelse break :blk if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+            break :path std.fmt.allocPrint(self.allocator, "{s}/rediwm-{s}.sock", .{ runtime, display }) catch break :blk false;
+        };
+        defer if (explicit == null) self.allocator.free(path);
+        self.storage_ipc = @import("storage_ipc_client.zig").Connection.connect(self.allocator, path, id, unmount) catch break :blk false;
+        break :blk true;
+    };
     if (!accepted) {
         self.allocator.free(id);
         self.setStatusNotice(tr("Could not start device operation"), true);
