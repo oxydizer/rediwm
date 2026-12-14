@@ -35,6 +35,7 @@ pub const Options = struct {
 
 pub const State = struct {
     focused: bool = false,
+    trace_phase: ?f32 = null,
     disabled: bool = false,
     invalid: bool = false,
     /// A secret is shown in the clear, and the `.reveal` eye is open.
@@ -119,6 +120,9 @@ pub fn paintFrame(renderer: *Renderer, box: Rect, opts: Options, state: State) L
     else
         palette.field_border;
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = field_bg, .radius = sizes.radius, .border_width = 1, .border_color = border, .relief = if (state.disabled) .flat else palette.field_relief });
+    if (state.focused and !state.disabled and !state.invalid) {
+        if (state.trace_phase) |phase| paintTrace(renderer, box, sizes.radius, phase);
+    }
     if (out.icon) |icon| renderer.drawIcon(icon.x, icon.y, icon.w, icon.h, .{
         .id = opts.leading_icon.?,
         .color = if (state.disabled) palette.faint else opts.leading_icon_color orelse palette.dim,
@@ -139,6 +143,19 @@ pub fn paintFrame(renderer: *Renderer, box: Rect, opts: Options, state: State) L
         },
     };
     return out;
+}
+
+fn paintTrace(renderer: *Renderer, box: Rect, radius: f32, phase: f32) void {
+    const inset = 0.85;
+    if (box.w <= 2 * inset or box.h <= 2 * inset) return;
+    const p = @import("field_trace.zig").point(box.w - 2 * inset, box.h - 2 * inset, @max(0, radius - inset), phase);
+    const x = box.x + inset + p.x;
+    const y = box.y + inset + p.y;
+    const clip = renderer.clip;
+    defer renderer.clip = clip;
+    renderer.clip = @import("../paint.zig").intersectClip(clip, box);
+    renderer.fillRect(x - 1.85, y - 1.85, 3.7, 3.7, .{ .radius = 1.85, .color = .{ 1, 0.72, 0.24, 0.24 } });
+    renderer.fillRect(x - 0.95, y - 0.95, 1.9, 1.9, .{ .radius = 0.95, .color = .{ 1, 0.93, 0.72, 0.75 } });
 }
 
 /// A password or other secret: bullets unless `state.revealed`, rasterized

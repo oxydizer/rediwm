@@ -118,21 +118,10 @@ pub const Focus = struct {
 
 // ---- Geometry ---------------------------------------------------------------
 //
-// Relative opacities are tuning targets, not fixed shader constants: the
-// beam's intensity and the shader's curves scale them all.
-
-/// The four corner rays.
-pub const ray_opacity: f32 = 0.2;
-/// The fainter filaments converging on the perimeter.
-pub const filament_opacity: f32 = 0.065;
-/// What is left of the diffuse curtains (the shader's curtain light times
-/// this, through `Mesh.collapse`): about 3 % at full strength.
-pub const curtain_light: f32 = 0.06;
 /// The outline's alpha at full strength.
 pub const outline_opacity: f32 = 0.35;
-/// Half-width of a corner ray or filament, logical px: fine lines.
-pub const ray_width: f32 = 1.25;
-pub const filament_count = 6;
+/// Hover smoke is fainter than the opening cone.
+pub const smoke_strength: f32 = 0.36;
 /// How far the outline's glow reaches outside the control, logical px.
 pub const outline_width: f32 = 3;
 
@@ -142,37 +131,13 @@ pub const Look = struct {
     color: [3]f32,
     intensity: f32 = 1,
     drift: f32 = 0,
+    haze: f32 = 1,
 };
 
-/// The beams onto a control, drawn behind the controls: four fine rays from
-/// the aperture's midpoint to its corners, fainter
-/// filaments converging on its perimeter and extremely faint curtains. No
-/// fill: nothing covers the control itself. Null when nothing shows.
+/// A faint, ray-free cone from the midpoint, behind the hovered control.
 pub fn beam(ap: laser.Aperture, look: Look) ?ribbon.Geometry {
-    const rect = look.shown.rect;
     const strength = std.math.clamp(look.shown.strength, 0, 1);
-    if (rect.w <= 0 or rect.h <= 0 or strength <= 0) return null;
-    var g: ribbon.Geometry = .{};
-    const m = &g.mesh;
-    meshLook(m, look);
-    // Curtains: the shader's curtain light, collapsed to a trace of itself.
-    m.collapse = 1 - curtain_light * strength;
-    const corners = laser.cornersOf(rect);
-    const radius = std.math.clamp(look.shown.radius, 0, @min(rect.w, rect.h) / 2);
-    const origin: laser.Point = .{ (ap.a[0] + ap.b[0]) / 2, (ap.a[1] + ap.b[1]) / 2 };
-    laser.curtains(m, ap, rect, corners, laser.inward_dirs, radius, origin);
-    for (corners, laser.inward_dirs) |corner, inward| {
-        const tip = laser.cornerTip(corner, inward, radius);
-        laser.ray(m, ap, origin, tip, ray_opacity * strength, ray_width);
-    }
-    for (0..filament_count) |i| {
-        // Around the perimeter, between the corners.
-        const s = (@as(f32, @floatFromInt(i)) + 0.5) / filament_count;
-        const target = laser.perimeterPoint(corners, laser.inward_dirs, radius, s);
-        laser.ray(m, ap, origin, target, filament_opacity * strength, ray_width);
-    }
-    g.enclose();
-    return g;
+    return laser.smoke(ap, look.shown.rect, look.shown.radius, look.color, smoke_strength * look.haze * look.intensity * strength, look.drift);
 }
 
 /// A thin accent outline just outside the control, following its rounded
@@ -202,7 +167,7 @@ fn meshLook(m: *ribbon.Mesh, look: Look) void {
     m.edge = laser.beam_mode;
     m.color = .{ look.color[0], look.color[1], look.color[2], std.math.clamp(look.intensity, 0, 1) };
     const core = laser.coreColor(look.color);
-    // No smoke and no sheen: the beams only.
+    // This mesh draws only the outline.
     m.core_color = .{ core[0], core[1], core[2], 0 };
     m.fade = .{ 1, look.drift };
     m.motion = .{ -1, -1, -1, 0 };

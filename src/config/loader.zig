@@ -311,7 +311,10 @@ pub const CompositorConfig = struct {
     /// Backdrop blur behind a projected surface, logical px; 0 turns it off.
     projection_blur: f32 = 18,
     projection_opening: types.ProjectionOpening = .scan_in,
-    projection_motion: types.ProjectionMotion = .periodic,
+    projection_outline_trace: bool = true,
+    text_field_focus_trace: bool = true,
+    // Legacy keys remain readable for existing configuration files.
+    projection_motion: types.ProjectionMotion = .off,
     projection_motion_style: types.ProjectionMotionStyle = .scan,
     /// Seconds from one pass to the next (always: the length of one pass).
     projection_motion_period: f32 = 5,

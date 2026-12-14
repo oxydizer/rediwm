@@ -134,7 +134,7 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
         .y = widget.computed_y,
         .w = widget.computed_width,
         .h = widget.computed_height,
-    }, data.field, .{ .focused = focused });
+    }, data.field, .{ .focused = focused, .trace_phase = ui_input.activeDispatcher().field_trace_phase });
 
     const inner_x = frame.text.x;
     const inner_w = frame.text.w;

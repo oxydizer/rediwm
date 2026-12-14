@@ -3,9 +3,8 @@
 
 The laser lights the control under the pointer as soon as the menu has
 grown open (with the emitter's own beams off): an outline appears just
-outside it, nothing washes over it, input lands where it did, the beams
-animate without repainting the menu, and they retract when the pointer
-leaves. Needs the GLES2 ribbon program.
+outside it, nothing washes over it, input lands where it did, and the outline
+does not repaint the menu or remain after the pointer leaves. Needs the GLES2 ribbon program.
 """
 import argparse
 import time
@@ -13,11 +12,11 @@ from pathlib import Path
 import tempfile
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
-# Emitter beams off: widget projection must not depend on them, and the
-# opening's tracing rays then cannot cross the sampled pixels.
+# Emitter smoke off: the hover outline must remain independent of smoke.
 BASE = ('[compositor]\nxwayland = false\ntaskbar_previews = false\npopup_projection = false\n'
         'start_projection = true\nprojection_opening = "grow"\nprojection_motion = "off"\n'
-        'projection_beams = false\n')
+        'projection_beams = false\n'
+        'text_field_focus_trace = false\n')
 
 
 def config(focus):
@@ -51,10 +50,15 @@ def run(binary, scale):
                     ipc.wait_for_frame()
                     ipc.open_start_menu()
                     ipc.wait_for_panel_settled("start_menu")
-                    # Hover answers once the menu has grown open, while its
-                    # outline is still tracing (about 1.4 s): no long wait.
+                    # Hover works even while the outer outline loops.
                     time.sleep(0.1)
                     return {w["path"]: w for w in ipc.get_widget_tree("start_menu")["widgets"] if w["path"]}
+
+                def edge_pixels(box):
+                    # Sample the thin rim and its falloff rather than one
+                    # pixel at the edge of the softer glow.
+                    mid = box["x"] + box["width"] // 2
+                    return [pixel(mid + dx, box["y"] - dy) for dx in (-2, 0, 2) for dy in (1, 2, 3)]
 
                 def look_at(box, outside):
                     ipc.move_cursor(*centre(box))
@@ -62,7 +66,7 @@ def run(binary, scale):
                     time.sleep(0.3)
                     ipc.wait_for_frame()
                     # Just outside the control's top edge, and its middle.
-                    return pixel(box["x"] + box["width"] // 2, box["y"] - 2), pixel(*centre(box)), \
+                    return edge_pixels(box), pixel(*centre(box)), \
                         [ipc.hit_test(*p).get("target_type") for p in outside]
 
                 widgets = open_menu(False)
@@ -79,20 +83,20 @@ def run(binary, scale):
                 # No fill over the control: its middle keeps its colour.
                 channels = lambda p: [(p >> s) & 0xFF for s in (16, 8, 0)]
                 worst = max(abs(a - b) for a, b in zip(channels(lit_middle), channels(plain_middle)))
-                assert worst <= 24, f"the beams washed over the control ({worst})"
+                assert worst <= 24, f"the effect washed over the control ({worst})"
 
-                # Settled on a control, the beams drift without repainting the menu.
+                # A settled focus outline should not repaint the menu.
                 ipc.reset_perf()
                 time.sleep(1)
-                assert ipc.get_perf()["panel_paints"] == 0, "the menu repainted while only the beams moved"
+                assert ipc.get_perf()["panel_paints"] == 0, "the menu repainted with a settled hover outline"
 
-                # To the next control, then away: the beams retract.
+                # Move to the next control, then away. The outline retracts.
                 ipc.move_cursor(*centre(other))
                 time.sleep(0.5)
                 ipc.move_cursor(menu["x"] + menu["width"] + 40, menu["y"] + 10)
                 time.sleep(0.6)
                 ipc.wait_for_frame()
-                assert pixel(button["x"] + button["width"] // 2, button["y"] - 2) == plain_edge, "the outline stayed after the pointer left"
+                assert edge_pixels(button) == plain_edge, "the outline stayed after the pointer left"
                 print("widget projection: ok")
         finally:
             stop_process(process)
