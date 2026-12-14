@@ -124,7 +124,12 @@ All values are logical px of the frame (layout units at zoom 1).
   band is a sliver; that matches today's titlebar and resize grab, which also
   scale. No special case in phase 1.
 
-## 3. Commands (`src/window_commands.zig`, Stage 1)
+## 3. Commands (`src/window_commands.zig`)
+
+**Stage 1 shipped the runner only:** `window_commands.setLayout(server, top,
+target)` is the old `tileFocused` body with the target passed in, and
+keyboard tiling calls it. `Command`, `forSlot` and `label` arrive in Stage 3
+with their first callers (no code without callers).
 
 ```zig
 pub const Command = union(enum) { layout: snap.Layout, minimize, close, toggle_floating };
@@ -174,24 +179,29 @@ Slot → command:
 
 ### 4.1 One chrome hit test (Stage 1 refactor)
 
-Add `toplevel/chrome_hit.zig`:
+**Done in Stage 1.** `Toplevel.chromeHitAt(sx, sy)` in
+`toplevel/chrome_actions.zig`, beside `controlAt` and `iconAt`, in frame
+coordinates (the `.chrome` hit's `sx, sy` already are frame-local, so one pair
+of coordinates serves all three callers):
 
 ```zig
 pub const ChromeHit = union(enum) {
-    resize: resize.Edges, band: Slot, control: chrome.ControlKind,
-    tab: TabHit, icon, title, none,
+    control: chrome.ControlKind, tab, icon, resize: resize.Edges,
+    title,   // titlebar space that is none of the above
+    frame,   // sides and footer, or outside the resize reach
 };
-pub fn chromeHitAt(top: *Toplevel, local_x: f64, local_y: f64, sx: f64, sy: f64) ChromeHit
 ```
 
-Order: control / tab / icon (titlebar items win), then resize, then band, then
-title, then none. `passthroughMotion`, the `.chrome` press in `buttons.zig` and
-`chromeAcceptsInput` all switch on it. Stage 1 ships it with the band absent:
-no behaviour change (compare hover cursors and IPC pointer tests).
+Order: control / tab / icon (titlebar items win), then resize, then title,
+then frame. `passthroughMotion`, the `.chrome` press in `buttons.zig` and
+`chromeAcceptsInput` all switch on it, and `detectResizeEdges` lost its
+`has_control_at_point` argument (the rule lives in `chromeHitAt` now).
+Stage 3 adds `band: Slot` between resize and title.
 
 ### 4.2 Resize in border mode
 
-`detectResizeEdges` gains `inside: f64` (today `reach_inside`, 4). Border mode
+`detectResizeEdges` gains `inside: f64` (today `reach_inside`, 4) in Stage 3,
+when border mode first needs it. Border mode
 passes 0: resize lives only in `reach_outside`, the band owns the frame's own
 pixels. Buttons mode passes 4 and is unchanged. Corner zones stay 16 px along
 each edge, outside only.
@@ -385,8 +395,8 @@ tests only where named. Owner does strict QC on the real machine.
 
 | Stage | Branch / PR | Content | Behaviour change |
 |---|---|---|---|
-| 1 | `refactor/chrome-hit-and-commands` | `chrome_hit.zig` (§4.1), `window_commands.zig` (§3) with `tileFocused` on top of it, `detectResizeEdges(inside)` | none |
-| 1b | same PR, separate commit | restore-to-tile after maximize | un-maximize of a tiled window |
+| 1 | `refactor/chrome-hit-and-commands` | `chromeHitAt` (§4.1), `window_commands.setLayout` (§3) under `tileFocused` | none |
+| 1b | same PR, separate commit | restore-to-tile after maximize (`Toplevel.maximize_from`) | un-maximize of a tiled window |
 | 2 | `feat/border-controls` | config keys, theme tokens, `chrome.frameBorder` + `controlBand`, titlebar buttons hidden in border mode, settings rows, search, docs | only in border mode |
 | 3 | same branch | band hit, press/click/drag, tear-off y fraction, hover, hint | border mode |
 | 4 | same branch | `control_band.zig` painting, preset updates | border mode |

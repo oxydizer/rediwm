@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const Input = @import("../Input.zig");
+const Toplevel = @import("../Toplevel.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const control_center = @import("../control_center/panel.zig");
@@ -296,6 +297,11 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
     }
 }
 
+/// Over chrome that is not a resize edge: the rail's width handle, else the arrow.
+fn railOrDefaultCursor(input: *Input, toplevel: *Toplevel) void {
+    if (toplevel.rail.hover == .resize) input.setNamedCursor("ew-resize") else input.setDefaultCursor();
+}
+
 fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void {
     if (input.rail_drag) |top| return @import("../toplevel/rail.zig").dragMotion(top);
     if (input.tab_drag) |toplevel| {
@@ -535,20 +541,25 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             if (focus_follows_mouse and !toplevel.rail.parked) {
                 input.server.world.focus(toplevel);
             }
-            const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
-            const has_control = toplevel.controlAt(hit_chrome.sx, hit_chrome.sy) != null or toplevel.tabAt(hit_chrome.sx, hit_chrome.sy) != .none or toplevel.iconAt(hit_chrome.sx, hit_chrome.sy);
             toplevel.hoverTab(hit_chrome.sx, hit_chrome.sy);
-            if (resize.detectResizeEdges(local.x, local.y, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), chrome.frameBorder(), chrome.frameBorder(), has_control)) |edges| {
-                input.hovered_resize_edges = edges;
-                input.setHover(toplevel, null);
-                input.setNamedCursor(edges.cursorName());
-                input.seat.pointerClearFocus();
-            } else {
-                input.hovered_resize_edges = null;
-                input.setHover(toplevel, toplevel.controlAt(hit_chrome.sx, hit_chrome.sy));
-                if (toplevel.rail.hover == .resize) input.setNamedCursor("ew-resize") else input.setDefaultCursor();
-                input.seat.pointerClearFocus();
+            switch (toplevel.chromeHitAt(hit_chrome.sx, hit_chrome.sy)) {
+                .resize => |edges| {
+                    input.hovered_resize_edges = edges;
+                    input.setHover(toplevel, null);
+                    input.setNamedCursor(edges.cursorName());
+                },
+                .control => |kind| {
+                    input.hovered_resize_edges = null;
+                    input.setHover(toplevel, kind);
+                    railOrDefaultCursor(input, toplevel);
+                },
+                .tab, .icon, .title, .frame => {
+                    input.hovered_resize_edges = null;
+                    input.setHover(toplevel, null);
+                    railOrDefaultCursor(input, toplevel);
+                },
             }
+            input.seat.pointerClearFocus();
         },
         .wifi_popup => |res| {
             input.hovered_resize_edges = null;

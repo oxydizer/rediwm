@@ -546,18 +546,16 @@ pub fn processClientButton(
             if (!res.toplevel.rail.parked) input.server.world.focus(res.toplevel);
             if (button == btn_left and @import("../toplevel/rail.zig").press(res.toplevel, res.sx, res.sy)) return;
             if (button == btn_left) {
-                const local = res.toplevel.frameLocal(input.cursor.x, input.cursor.y);
-                const has_control = res.toplevel.controlAt(res.sx, res.sy) != null or res.toplevel.tabAt(res.sx, res.sy) != .none or res.toplevel.iconAt(res.sx, res.sy);
-                if (resize.detectResizeEdges(local.x, local.y, res.toplevel.chrome_width, res.toplevel.chrome_height, res.toplevel.titlebarHeight(), chrome.frameBorder(), chrome.frameBorder(), has_control)) |edges| {
-                    input.startResize(res.toplevel, edges.toWlr(), device, button);
+                const chrome_hit = res.toplevel.chromeHitAt(res.sx, res.sy);
+                if (chrome_hit == .resize) {
+                    input.startResize(res.toplevel, chrome_hit.resize.toWlr(), device, button);
                     return;
                 }
-                const on_title = !has_control and res.toplevel.onTitle(res.sx, res.sy);
-                if (on_title and input.titleDoubleClick(res.toplevel, time_msec)) {
+                if (chrome_hit == .title and input.titleDoubleClick(res.toplevel, time_msec)) {
                     res.toplevel.toggleMaximize();
                     return;
                 }
-                if (res.toplevel.tabPress(res.sx, res.sy, local.x)) {
+                if (res.toplevel.tabPress(res.sx, res.sy, res.sx)) {
                     input.tab_drag = res.toplevel;
                     return;
                 }
