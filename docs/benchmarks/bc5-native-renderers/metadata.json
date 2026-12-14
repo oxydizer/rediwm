@@ -1,0 +1,27 @@
+{
+  "backend": "drm",
+  "seconds": 26,
+  "warmup": 2,
+  "repeats": 1,
+  "renderers": [
+    "gles2",
+    "vulkan"
+  ],
+  "mode": "full",
+  "kernel": "paired",
+  "render_node": "/dev/dri/renderD128",
+  "builds": [
+    {
+      "binary": "/home/anon/Projects/rediwm-taskbar-surface-material/zig-out/bc5-native-debug/bin/rediwm",
+      "traced": false,
+      "sha256": "067b6a7e88dab022c7faf11efd12850f3860c120944b35ca4a317f2571fa0787"
+    },
+    {
+      "binary": "/home/anon/Projects/rediwm-taskbar-surface-material/zig-out/bc5-native-trace/bin/rediwm",
+      "traced": true,
+      "sha256": "59f087eef81a3d595f838edd870247c2db69e7fe02f54fae3bc3cb6fcfd805c5"
+    }
+  ],
+  "profile": "screen",
+  "reference_renderer": "gles2"
+}
