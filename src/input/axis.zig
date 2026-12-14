@@ -160,8 +160,9 @@ pub fn processAxis(
     {
         const hit = scroll_hit.chrome;
         const window = hit.toplevel;
-        if (window.in_world and !window.minimized and !window.fullscreen and window.hasServerDecorations() and
-            hit.sy >= 0 and hit.sy < @as(f64, @floatFromInt(window.titlebarHeight())) and
+        if (window.in_world and !window.minimized and !window.fullscreen and !window.rail.parked and
+            hit.sy >= 0 and window.onTitle(hit.sx, hit.sy) and
+            (!window.verticalChrome() or window.railLayout().action(hit.sx, hit.sy) == .none) and
             window.controlAt(hit.sx, hit.sy) == null and !window.iconAt(hit.sx, hit.sy))
         {
             const motion = if (delta_discrete != 0) @as(f64, @floatFromInt(delta_discrete)) else delta;

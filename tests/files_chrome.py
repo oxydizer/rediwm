@@ -13,7 +13,7 @@ from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from desktop_zoom import wait_for
 
 
-def run(binaries, screenshots):
+def run(binaries, screenshots, monolith=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-files-chrome-") as directory:
         tmp = Path(directory)
         home = tmp / "Home"
@@ -42,6 +42,8 @@ def run(binaries, screenshots):
         config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
                   '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
                   '[theme]\nchrome_height = 46\n')
+        if monolith:
+            config = config.replace("chrome_height = 46", 'base = "monolith"').replace("[animations]\nenabled = false", "[animations]\nenabled = true")
         comp, log = spawn_compositor(tmp, config_content=config, binary=binaries / "rediwm",
                                      env_extra=isolated)
         env["REDIWM_CONFIG"] = str(tmp / "rediwm-config.toml")
@@ -117,6 +119,68 @@ def run(binaries, screenshots):
                 resize(962, 590)
                 wait_for(lambda: len(tabs()) == 1, "single tab did not publish")
                 title("Documents")
+                def check_rail():
+                    ipc.action("move_window_to", {"id": wid, "x": 144, "y": 70})
+
+                    def settled():
+                        ipc.wait_for("window_geometry_settled", window_id=wid)
+                        return ipc.get_window_debug(wid)
+
+                    def click_and_wait(name):
+                        click_widget(name)
+                        return settled()
+
+                    frame = settled()["chrome_box"]
+                    bar = widgets()["titlebar"]["box"]
+                    assert bar["x"] + bar["width"] == frame["width"] and bar["height"] == frame["height"]
+                    click_widget("tab_new")
+                    wait_for(lambda: len(tabs()) == 2, "rail did not add a tab")
+                    first, second = tabs()
+                    assert first["box"]["y"] < second["box"]["y"]
+                    box = second["global_box"]
+                    ipc.move_cursor(box["x"] + 15, box["y"] + 15)
+                    close = second["name"] + "/close"
+                    wait_for(lambda: close in widgets() and widgets()[close]["box"]["width"] > 0, "compact flyout")
+                    wait_for(lambda: settled()["client_box"]["y"] == frame["y"] + 33, "active tab header")
+                    shot("monolith-compact")
+                    click_widget(close)
+                    wait_for(lambda: len(tabs()) == 1, "flyout close")
+                    click_widget("tab_new")
+                    wait_for(lambda: len(tabs()) == 2, "second rail tab")
+                    before = settled()
+                    expanded = click_and_wait("toggle")
+                    assert expanded["chrome_box"] == frame, expanded
+                    assert before["client_box"]["width"] - expanded["client_box"]["width"] == 172, expanded
+                    shot("monolith-expanded")
+                    first, second = tabs()
+                    a, b = first["global_box"], second["global_box"]
+                    ipc.drag(a["x"] + 24, a["y"] + 12, b["x"] + 24, b["y"] + 20)
+                    wait_for(lambda: tabs()[0]["name"] == second["name"], "vertical reorder")
+                    click_widget(first["name"] + "/close")
+                    wait_for(lambda: len(tabs()) == 1, "expanded close")
+                    parked = click_and_wait("collapse")
+                    assert parked["chrome_box"]["width"] == widgets()["titlebar"]["box"]["width"]
+                    shot("monolith-parked")
+                    assert click_and_wait("collapse")["chrome_box"] == frame
+                    assert click_and_wait("toggle")["chrome_box"] == frame
+                    config_path = tmp / "rediwm-config.toml"
+                    config_path.write_text(config_path.read_text().replace('[theme]', '[theme]\nchrome_position = "left"'))
+                    ipc.reload_config()
+                    wait_for(lambda: widgets()["titlebar"]["box"]["x"] == 0, "left rail")
+                    assert settled()["client_box"]["x"] == frame["x"] + bar["width"]
+                    shot("monolith-left")
+                    click_widget("maximize")
+                    wait_for(lambda: find_window()["is_maximized"], "rail maximize")
+                    settled()
+                    click_widget("restore")
+                    wait_for(lambda: not find_window()["is_maximized"], "rail restore")
+                    assert settled()["chrome_box"] == frame
+                    click_widget("close")
+                    wait_for(lambda: find_window() is None, "window close on left rail")
+
+                if monolith:
+                    check_rail()
+                    return
                 bar = widgets()["titlebar"]["box"]
                 # Files uses the same titlebar as the editor and terminal.
                 assert bar["height"] == 46, bar
@@ -203,4 +267,5 @@ if __name__ == "__main__":
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     run(args.binaries, args.screenshots)
+    run(args.binaries, args.screenshots, monolith=True)
     print("Files chrome checks passed")

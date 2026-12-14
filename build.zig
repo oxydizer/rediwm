@@ -129,6 +129,7 @@ pub fn build(b: *std.Build) void {
     ui_mod.addImport("c_gfx", c_headers.gfx);
     ui_mod.linkSystemLibrary("xkbcommon", .{});
     addShellUi(b, ui_mod);
+    ui_mod.addAnonymousImport("theme-monolith", .{ .root_source_file = b.path("assets/themes/monolith.toml") });
     ui_mod.addAnonymousImport("theme-rediwm-dark", .{ .root_source_file = b.path("assets/themes/rediwm-dark.toml") });
     ui_mod.addAnonymousImport("theme-rediwm-light", .{ .root_source_file = b.path("assets/themes/rediwm-light.toml") });
     ui_mod.addAnonymousImport("theme-redi-blue", .{ .root_source_file = b.path("assets/themes/redi-blue.toml") });

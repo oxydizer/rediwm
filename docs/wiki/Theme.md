@@ -7,7 +7,28 @@ Appearance saves custom tokens along with its sliders and selectors.
 
 ## Theme packs and the picker
 
-The picker offers RediWM Dark, RediWM Light and Redi Blue. Redi Blue uses deep
+New configurations use **MONOLITH**, with smoked glass, crimson accents, a
+top taskbar and a left dock. Existing configurations keep their selected
+theme. Choose MONOLITH in Settings → Appearance or set `base = "monolith"`
+in `[theme]`. Explicit colour and layout overrides still apply.
+
+In Settings → Appearance → Windows, **Titlebar position** places the controls
+on the right, left or top. The corresponding `[theme]` key is
+`chrome_position = "right"`, `"left"` or `"top"`. Packs that omit this key use
+the horizontal titlebar. Applications that draw their own decorations keep them.
+
+On a side titlebar, the bottom arrows widen the rail from 52 to up to 224
+logical pixels, subject to the window width and the application's minimum
+size. Hover over a letter to see the tab title and close button. The wider
+view shows the application name, active document and full tab rows. Scroll
+over a tab to step through pages, or drag a tab vertically to reorder it.
+These actions are available for applications that publish titlebar tabs.
+
+The double chevron below the window controls collapses the window to a
+strip beside the dock. Click it again to restore the window. Drag the grip
+onto another collapsed strip to swap their positions.
+
+The picker also offers RediWM Dark, RediWM Light and Redi Blue. Redi Blue uses deep
 navy surfaces, blue selection fills and brighter azure focus outlines. Window
 edges have a subtle hover glow, and the close button turns RediWM red on hover.
 Title bars are 82% opaque, and text selections use a 30% blue tint. Light uses
