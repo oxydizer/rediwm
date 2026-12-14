@@ -401,6 +401,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_lifecycle_tests = b.addRunArtifact(lifecycle_tests);
     b.step("test-lifecycle", "Check callback ownership under allocation failure").dependOn(&run_lifecycle_tests.step);
     test_step.dependOn(&run_ui_tests.step);
+    const chip_look_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{"soft taskbar chips"} });
+    b.step("test-taskbar-chip-look", "Check the soft taskbar chip raster").dependOn(&b.addRunArtifact(chip_look_tests).step);
     const panel_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{"transfers panel"} });
     b.step("test-transfers-panel", "Paint the Transfers panel and icon off screen").dependOn(&b.addRunArtifact(panel_tests).step);
     const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centred launcher" } });
