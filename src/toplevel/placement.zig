@@ -31,7 +31,7 @@ pub fn restoreGeometryNow(toplevel: *Toplevel, saved: RestoreGeometry) void {
         // A restore may have been captured before transfer or hot-unplug.
         // Keep its titlebar on the workspace's current output.
         const usable = if (@import("../hybrid_zones.zig").forWindow(toplevel)) |zone_view| zone_view.logical else output.usableBox();
-        const width = saved.width +| (2 * toplevel.borderWidth());
+        const width = saved.width +| toplevel.horizontalFrame();
         const height = saved.height +| toplevel.titlebarHeight() +| toplevel.footerHeight();
         x = std.math.clamp(x, usable.x, usable.x + @max(0, usable.width - width));
         y = std.math.clamp(y, usable.y, usable.y + @max(0, usable.height - height));
@@ -289,7 +289,7 @@ pub fn configureInitialXdgState(toplevel: *Toplevel) void {
             const panorama = @import("../world/panorama.zig");
             const usable = panorama.maximizeFor(toplevel, out);
             const footer = if (toplevel.hasServerDecorations()) chrome.frameBorder() else 0;
-            const mw = usable.width - 2 * toplevel.borderWidth();
+            const mw = usable.width - toplevel.horizontalFrame();
             const mh = usable.height - toplevel.titlebarHeight() - footer;
             _ = adapter.xdg_toplevel.setSize(@max(1, mw), @max(1, mh));
             toplevel.setupInitialRestoreGeometry(out);

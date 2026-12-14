@@ -67,7 +67,7 @@ pub fn chromeSizeForClient(toplevel: *const Toplevel, client_w: i32, client_h: i
     if (!toplevel.hasServerDecorations()) return .{ .w = client_w, .h = client_h };
     const footer = chrome.frameBorder();
     return .{
-        .w = client_w + 2 * chrome.frameBorder(),
+        .w = client_w + toplevel.horizontalFrame(),
         .h = client_h + toplevel.titlebarHeight() + footer,
     };
 }
@@ -96,8 +96,8 @@ pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
     else
         1.0;
     const lift = toplevel.dragLiftOffset();
-    const x = visualX(toplevel, now_ms) + animOffset(toplevel.dodge_x, now_ms) + animOffset(toplevel.switch_x, now_ms) - lift.x;
-    const y = visualY(toplevel, now_ms) + animOffset(toplevel.dodge_y, now_ms) + animOffset(toplevel.switch_y, now_ms) - lift.y;
+    const x = visualX(toplevel, now_ms) + toplevel.rail.dx + animOffset(toplevel.dodge_x, now_ms) + animOffset(toplevel.switch_x, now_ms) - lift.x;
+    const y = visualY(toplevel, now_ms) + toplevel.rail.dy + animOffset(toplevel.dodge_y, now_ms) + animOffset(toplevel.switch_y, now_ms) - lift.y;
     if (toplevel.in_world and !toplevel.closing) {
         const shown = toplevel.switch_leaving or @import("../window_visibility.zig").visible(toplevel);
         toplevel.frame_tree.node.setEnabled(toplevel.server.world.overview.contains(toplevel.id) or

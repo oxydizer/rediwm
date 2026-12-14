@@ -281,6 +281,10 @@ def run(scale, external_theme=False):
                 open_appearance()
                 assert ui.scroll_into_view("chrome_height")["value"] == 84
                 assert ui.scroll_into_view("chrome_control_gap")["value"] == 24
+                for fraction, edge in ((.83, "right"), (.5, "left"), (.17, "top")):
+                    slider("chrome_position", fraction)
+                    wait_for(lambda: tomllib.loads(theme_path.read_text())["theme"].get("chrome_position", "top") == edge,
+                             f"Titlebar position {edge} did not persist")
             print(f"PASS: chrome round buttons, height/gap, pixels and controls (scale={scale}, external={external_theme})")
         finally:
             if focus_client is not None:

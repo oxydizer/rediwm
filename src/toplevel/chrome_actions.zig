@@ -9,7 +9,13 @@ const xdg = @import("../xdg.zig");
 const fromSurface = Toplevel.fromSurface;
 
 pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
-    if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return null;
+    if (!toplevel.onTitle(sx, sy)) return null;
+    if (toplevel.verticalChrome()) return switch (toplevel.railLayout().action(sx, sy)) {
+        .close => .close,
+        .maximize, .restore => .maximize,
+        .collapse => .minimize,
+        else => null,
+    };
     const width = toplevel.chrome_width - toplevel.controlInsets().right;
     inline for (.{ chrome.ControlKind.close, .maximize, .minimize }) |kind| {
         if (chrome.controlRectFor(width, kind, toplevel.chromeMetrics()).contains(sx, sy)) return kind;
@@ -20,6 +26,7 @@ pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
 /// Whether (`sx`, `sy`) is on the app icon of a titlebar without tabs.
 pub fn iconAt(toplevel: *Toplevel, sx: f64, sy: f64) bool {
     if (!toplevel.hasServerDecorations() or toplevel.hasTabStrip()) return false;
+    if (toplevel.verticalChrome()) return toplevel.railLayout().icon().contains(sx, sy);
     return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics()).contains(sx, sy);
 }
 
@@ -27,7 +34,7 @@ pub fn iconAt(toplevel: *Toplevel, sx: f64, sy: f64) bool {
 /// right press on the app icon, or a right press on the leading button of
 /// published tabs (its left press belongs to the client, as its app menu).
 pub fn windowMenuAt(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) ?chrome.Rect {
-    if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return null;
+    if (!toplevel.onTitle(sx, sy)) return null;
     if (toplevel.hasTabStrip()) {
         if (button != Input.btn_right or toplevel.tabAt(sx, sy) != .leading) return null;
         var storage: [@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
@@ -43,6 +50,7 @@ pub fn windowMenuAt(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) ?chrome.
     }
     if (button != Input.btn_left and button != Input.btn_right) return null;
     if (!toplevel.iconAt(sx, sy)) return null;
+    if (toplevel.verticalChrome()) return toplevel.railLayout().icon();
     return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics());
 }
 
@@ -64,7 +72,7 @@ pub fn openWindowMenu(toplevel: *Toplevel, slot: chrome.Rect) void {
 }
 
 pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) void {
-    if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return;
+    if (!toplevel.onTitle(sx, sy)) return;
     if (toplevel.windowMenuAt(sx, sy, button)) |slot| return toplevel.openWindowMenu(slot);
 
     // Tabs the client published: it owns them, so a click is a request. (A
@@ -88,6 +96,7 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
         }
         return;
     };
+    if (toplevel.verticalChrome() and button != Input.btn_left) return;
     if (toplevel.controlAt(sx, sy)) |kind| switch (kind) {
         .close => toplevel.sendClose(),
         .maximize => toplevel.toggleMaximize(),

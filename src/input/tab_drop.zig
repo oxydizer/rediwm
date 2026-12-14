@@ -18,8 +18,8 @@ pub fn target(input: *Input, source: *Toplevel) ?Toplevel.DropTarget {
     if (!other.active() or !other.detachable) return null;
     // Never another application's strip.
     if (other.resource.getClient() != own.resource.getClient()) return null;
-    if (res.sy >= @as(f64, @floatFromInt(res.toplevel.titlebarHeight()))) return null;
-    const index = res.toplevel.tabDropIndex(res.sx) orelse return null;
+    if (!res.toplevel.onTitle(res.sx, res.sy)) return null;
+    const index = res.toplevel.tabDropIndex(if (res.toplevel.verticalChrome()) res.sy else res.sx) orelse return null;
     return .{ .toplevel = res.toplevel, .index = index };
 }
 

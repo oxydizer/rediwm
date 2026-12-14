@@ -36,9 +36,10 @@ pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
 
     const decorated = toplevel.hasWindowedDecorations();
     const border = if (decorated) chrome.frameBorder() else 0;
-    const titlebar = if (decorated) (chrome.Metrics{ .density = toplevel.chromeDensity() }).titlebarHeight() else 0;
+    const rail_width = if (decorated) toplevel.railWidth() else 0;
+    const titlebar = if (rail_width > 0) border else if (decorated) (chrome.Metrics{ .density = toplevel.chromeDensity() }).titlebarHeight() else 0;
     const scale = toplevel.zoom();
-    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - 2 * border;
+    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - 2 * border - rail_width;
     const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.height)) / scale))) - titlebar - border;
     if (width <= 0 or height <= 0) return;
 
@@ -164,7 +165,7 @@ fn releaseScrollingCover(toplevel: *Toplevel, saved: ?RestoreGeometry) void {
 }
 
 pub fn setScrollingCover(toplevel: *Toplevel, rect: wlr.Box, animate: bool) void {
-    const horizontal = if (toplevel.fullscreen) 0 else 2 * toplevel.borderWidth();
+    const horizontal = if (toplevel.fullscreen) 0 else toplevel.horizontalFrame();
     const vertical = if (toplevel.fullscreen) 0 else toplevel.titlebarHeight() + toplevel.footerHeight();
     const target: RestoreGeometry = .{
         .x = rect.x,
@@ -222,7 +223,7 @@ pub fn setTiledOn(toplevel: *Toplevel, output: *Output, tile: tiling.Tile) void 
     // cornerRadius() still reads maximized until an xdg client acks leaving it.
     const footer = if (toplevel.hasServerDecorations()) chrome.frameBorder() else 0;
     const scale = toplevel.zoom();
-    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(rect.width)) / scale))) - 2 * toplevel.borderWidth();
+    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(rect.width)) / scale))) - toplevel.horizontalFrame();
     const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(rect.height)) / scale))) - toplevel.titlebarHeight() - footer;
     if (width <= 0 or height <= 0) return;
 
@@ -256,7 +257,7 @@ pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool) void {
     const target: RestoreGeometry = .{
         .x = rect.x,
         .y = rect.y,
-        .width = @max(1, rect.width - 2 * toplevel.borderWidth()),
+        .width = @max(1, rect.width - toplevel.horizontalFrame()),
         .height = @max(1, rect.height - toplevel.titlebarHeight() - footer),
     };
     // An unchanged tile keeps a glide in flight (an earlier reflow, a restore).

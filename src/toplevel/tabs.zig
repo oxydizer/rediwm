@@ -19,6 +19,7 @@ pub fn hasTabStrip(toplevel: *const Toplevel) bool {
 pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrome_tabs.Strip {
     const metrics = toplevel.chromeMetrics();
     var strip: chrome_tabs.Strip = .{
+        .rail = if (toplevel.verticalChrome()) toplevel.railLayout() else null,
         .first = toplevel.tab_first,
         .hover = toplevel.tab_hover,
         .drag = toplevel.tab_drag,
@@ -47,13 +48,16 @@ fn fillTabs(toplevel: *Toplevel, storage: *[max_tabs]chrome_tabs.Tab, strip: *ch
 pub fn tabAt(toplevel: *Toplevel, x: f64, y: f64) chrome_tabs.Hit {
     if (!toplevel.hasServerDecorations() or !toplevel.hasTabStrip()) return .none;
     var storage: [max_tabs]chrome_tabs.Tab = undefined;
+    if (toplevel.rail.flyHit(x, y)) |hit| return hit;
     return chrome_tabs.hit(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), toplevel.tabStrip(&storage), x, y);
 }
 
 pub fn hoverTab(toplevel: *Toplevel, x: f64, y: f64) void {
-    const next = chrome_tabs.key(toplevel.tabAt(x, y));
-    if (next == toplevel.tab_hover) return;
+    const hit = toplevel.tabAt(x, y);
+    const next = chrome_tabs.key(hit);
+    const changed = next != toplevel.tab_hover;
     toplevel.tab_hover = next;
+    if (@import("rail.zig").hover(toplevel, x, y, hit) or !changed) return;
     toplevel.syncChrome(false, nowMs()) catch {};
 }
 
@@ -75,7 +79,7 @@ pub fn tabPress(toplevel: *Toplevel, sx: f64, sy: f64, lx: f64) bool {
     var storage: [max_tabs]chrome_tabs.Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
     const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
-    return toplevel.tab_drag.press(strip, layout, id, @floatCast(lx));
+    return toplevel.tab_drag.press(strip, layout, id, @floatCast(if (layout.vertical) sy else lx));
 }
 
 /// The pointer moved while a tab is pressed; true once that is a reorder. A
@@ -91,12 +95,13 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
         if (was_dragging) toplevel.syncChrome(false, nowMs()) catch {};
         return false;
     }
-    var changed = toplevel.tab_drag.motion(@floatCast(lx), toplevel.chromeDensity());
+    const vertical = toplevel.verticalChrome();
+    var changed = toplevel.tab_drag.motion(@floatCast(if (vertical) ly else lx), toplevel.chromeDensity());
     if (toplevel.titlebar_tabs.?.detachable) {
-        const band: f32 = @floatFromInt(toplevel.titlebarHeight());
+        const band: f32 = @floatFromInt(if (vertical) toplevel.railLayout().width else toplevel.titlebarHeight());
         const width: f64 = @floatFromInt(toplevel.chrome_width);
-        const outside_x = lx < 0 or lx >= width;
-        if (toplevel.tab_drag.pointerBounds(@floatCast(ly), band, outside_x)) changed = true;
+        const outside_x = if (vertical) ly < 0 or ly >= @as(f64, @floatFromInt(toplevel.chrome_height)) else lx < 0 or lx >= width;
+        if (toplevel.tab_drag.pointerBounds(@floatCast(if (vertical) lx - @as(f64, @floatFromInt(toplevel.railLayout().x)) else ly), band, outside_x)) changed = true;
     }
     if (changed) toplevel.syncChrome(false, nowMs()) catch {};
     return toplevel.tab_drag.dragging();
@@ -129,7 +134,7 @@ pub fn activateLeading(toplevel: *Toplevel) void {
     const strip = toplevel.tabStrip(&storage);
     const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
     const leading = layout.leading orelse return;
-    published.sendLeadingActivated(leading.x, leading.y, leading.w, leading.h, toplevel.borderWidth(), toplevel.titlebarHeight());
+    published.sendLeadingActivated(leading.x, leading.y, leading.w, leading.h, toplevel.clientLeft(), toplevel.clientTop());
 }
 
 /// Another strip of the same client that a dragged-out tab would join.

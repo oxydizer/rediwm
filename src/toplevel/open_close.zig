@@ -42,12 +42,12 @@ pub fn applySizeClip(toplevel: *Toplevel) void {
     // scene_tree is then still the bare placeholder tree from createXwayland,
     // with no subsurface tree to clip.
     if (!toplevel.isInitialized()) return;
-    if (toplevel.size_w.settle_ms == 0 and toplevel.size_h.settle_ms == 0) {
+    if (!toplevel.rail.park.active() and toplevel.rail.outer == 0 and toplevel.size_w.settle_ms == 0 and toplevel.size_h.settle_ms == 0) {
         toplevel.setSizeClip(null);
         return;
     }
     const decorated = toplevel.hasServerDecorations();
-    const cw = if (decorated) @max(toplevel.chrome_width - 2 * chrome.frameBorder(), 0) else toplevel.chrome_width;
+    const cw = if (decorated) @max(toplevel.chrome_width - toplevel.horizontalFrame(), 0) else toplevel.chrome_width;
     const ch = if (decorated)
         @max(toplevel.chrome_height - toplevel.titlebarHeight() - chrome.frameBorder(), 0)
     else

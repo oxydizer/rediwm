@@ -237,14 +237,14 @@ fn windowDebug(server: *Server, allocator: std.mem.Allocator, id: u64) !protocol
     const footer = chrome.frameBorder();
 
     const client_box: protocol.RectData = .{
-        .x = toplevel.x + if (decorated) chrome.frameBorder() else 0,
-        .y = toplevel.y + toplevel.titlebarHeight(),
+        .x = toplevel.x + toplevel.clientLeft(),
+        .y = toplevel.y + toplevel.clientTop(),
         .width = geometry_box.width,
         .height = geometry_box.height,
     };
     const chrome_box: protocol.RectData = .{
-        .x = toplevel.x,
-        .y = toplevel.y,
+        .x = toplevel.x + toplevel.rail.dx,
+        .y = toplevel.y + toplevel.rail.dy,
         .width = toplevel.chrome_width,
         .height = toplevel.chrome_height,
     };

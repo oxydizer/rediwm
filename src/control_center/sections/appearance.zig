@@ -319,6 +319,7 @@ pub const Section = struct {
     darkness_group_children: [2]Widget = undefined,
     darkness_value_buf: [16]u8 = undefined,
     /// Chrome geometry and tint share one card.
+    chrome_position_children: [2]Widget = undefined,
     chrome_group_children: [4]Widget = undefined,
     inactive_opacity_header_children: [2]Widget = undefined,
     inactive_opacity_group_children: [2]Widget = undefined,
@@ -613,6 +614,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         panel.settingRow(&out.shadow_row_children),
         panel.settingRow(&out.glow_row_children),
         panel.settingRow(&out.button_hover_glow_row_children),
+        panel.settingRow(&out.chrome_position_children),
         out.chrome_group_children[0],
         advanced_windows,
         panel.settingRow(&out.dim_row_children),
@@ -695,6 +697,7 @@ pub const Row = enum {
     shadow,
     edge_glow,
     button_hover_glow,
+    chrome_position,
     chrome_height,
     window_advanced,
     inactive_dim,
@@ -712,7 +715,7 @@ pub const row_count = @typeInfo(Row).@"enum".field_names.len;
 pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row, full_width: bool = false }{
     .{ .title = i18n.msg("Themes & colours"), .rows = &.{ .theme, .taskbar_theme, .theme_pack, .icon_theme, .dark_mode, .app_colors } },
     .{ .title = i18n.msg("Wallpaper"), .rows = &.{.wallpaper} },
-    .{ .title = i18n.msg("Windows"), .full_width = true, .rows = &.{ .radius, .shadow, .edge_glow, .button_hover_glow, .chrome_height, .inactive_dim, .window_gap, .scrollbar_width, .dialog_button_order, .window_advanced } },
+    .{ .title = i18n.msg("Windows"), .full_width = true, .rows = &.{ .radius, .shadow, .edge_glow, .button_hover_glow, .chrome_position, .chrome_height, .inactive_dim, .window_gap, .scrollbar_width, .dialog_button_order, .window_advanced } },
     .{ .title = i18n.msg("Fonts & cursor"), .rows = &.{ .font_family, .font_size, .font_rendering, .cursor, .cursor_appearance, .cursor_hand } },
     .{ .title = i18n.msg("Motion & feedback"), .rows = &.{ .animations, .reduced_motion, .focus_zoom, .switcher_style, .drag_feedback, .dodge_file_drags, .launch_splash, .animation_speed } },
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },

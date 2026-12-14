@@ -127,7 +127,7 @@ fn parentToplevel(self: *Unmanaged) ?*@import("Toplevel.zig") {
 fn syncPosition(self: *Unmanaged) void {
     const factor = self.server.xwaylandScale();
     if (parentToplevel(self)) |parent| {
-        const px = parent.x + parent.borderWidth();
+        const px = parent.x + parent.clientLeft();
         const py = parent.y + parent.titlebarHeight();
         const parent_x: i32 = parent.backend.xwayland.xsurface.x;
         const parent_y: i32 = parent.backend.xwayland.xsurface.y;

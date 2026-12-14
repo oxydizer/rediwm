@@ -66,6 +66,7 @@ pub const Theme = struct {
     radius_md: f32 = 7.0,
     radius_lg: f32 = 10.0,
     title_size: f32 = 13.5,
+    chrome_position: []const u8 = "top",
     /// Window titlebar height; icons and controls scale with it.
     chrome_height: f32 = 46.0,
     /// Space between window controls, independent of their size.

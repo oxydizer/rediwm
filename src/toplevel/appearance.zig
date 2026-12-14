@@ -100,6 +100,7 @@ pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
 }
 
 pub fn applyHover(toplevel: *Toplevel, hovered: bool, control: ?chrome.ControlKind) void {
+    if (!hovered) @import("rail.zig").leave(toplevel);
     if (!hovered and toplevel.tab_hover != 0) {
         toplevel.tab_hover = 0;
         toplevel.syncChrome(false, nowMs()) catch {};
@@ -114,7 +115,7 @@ pub fn applyHover(toplevel: *Toplevel, hovered: bool, control: ?chrome.ControlKi
         toplevel.hover_anim.retargetTo(nowMs(), if (hovered) 1 else 0, anim.curveFor(.titlebar_hover));
         toplevel.server.scheduleFrames();
     }
-    if (control_changed) {
+    if (control_changed and !toplevel.verticalChrome()) {
         toplevel.retargetChip(control);
         toplevel.server.scheduleFrames();
     }
@@ -204,6 +205,7 @@ pub fn tickGlow(toplevel: *Toplevel, now_ms: i64) bool {
 }
 
 pub fn tickHover(toplevel: *Toplevel, now_ms: i64) bool {
+    const rail_active = @import("rail.zig").tick(toplevel,now_ms);
     const corners = toplevel.tickCornerAccents(now_ms);
     // Every sampler must run each frame (they track their own last value).
     const border = toplevel.hover_anim.sampleChanged(now_ms, anim.rasterAlphaQuantum());
@@ -220,7 +222,7 @@ pub fn tickHover(toplevel: *Toplevel, now_ms: i64) bool {
             log.err("tickHover: could not update window decoration: {}", .{err});
         };
     }
-    return spinner or corners or !toplevel.hover_anim.settled(now_ms) or !toplevel.chip_pos.settled(now_ms) or !toplevel.chip_alpha.settled(now_ms);
+    return rail_active or spinner or corners or !toplevel.hover_anim.settled(now_ms) or !toplevel.chip_pos.settled(now_ms) or !toplevel.chip_alpha.settled(now_ms);
 }
 
 pub fn nowMs() i64 {

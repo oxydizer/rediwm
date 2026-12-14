@@ -231,6 +231,7 @@ glow_toplevel: ?*Toplevel = null,
 hovered_taskbar: ?*Taskbar = null,
 taskbar_drag: ?TaskbarDragSession = null,
 /// The window whose published tab is pressed (a click, or a reorder once the pointer travels).
+rail_drag: ?*Toplevel = null,
 tab_drag: ?*Toplevel = null,
 /// The window whose strip shows the drop marker for that drag.
 tab_drop_target: ?*Toplevel = null,
@@ -583,6 +584,7 @@ pub fn detachOutput(input: *Input, output: *Output) void {
 pub fn detachToplevel(input: *Input, toplevel: *Toplevel) void {
     if (toplevel.backend == .xwayland) if (input.server.xwayland) |xwayland| xwayland.pointer_queue.forget(xwayland, toplevel.id);
     if (input.window_menu.references(toplevel)) input.window_menu.close();
+    if (input.rail_drag == toplevel) input.rail_drag = null;
     if (input.tab_drag == toplevel) {
         @import("input/tab_drop.zig").clear(input);
         input.tab_drag = null;

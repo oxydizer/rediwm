@@ -91,6 +91,13 @@ pub fn onFontSizeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     applyThemeChange(section(owner));
 }
 
+pub fn onChromePositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const positions = [_][]const u8{ "top", "left", "right" };
+    if (index >= positions.len) return;
+    theme.global.chrome_position = positions[index];
+    applyThemeChange(section(owner));
+}
+
 pub fn onRadiusChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     theme.applyRadiusPreset(&theme.global, @fromBackingInt(@intCast(index)));
     applyThemeChange(section(owner));

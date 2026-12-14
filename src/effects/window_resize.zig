@@ -79,7 +79,7 @@ pub fn update(self: *Self, host: *Host, top: *Top, now: i64) void {
     const target: geometry.Box = .{
         .x = (@as(f32, @floatFromInt(x)) - origin.x) / scale,
         .y = (@as(f32, @floatFromInt(y)) - origin.y) / scale,
-        .width = @floatFromInt(desired.width + 2 * self.snapshot.frame_border),
+        .width = @floatFromInt(desired.width + self.snapshot.horizontal_frame),
         .height = @floatFromInt(desired.height + self.snapshot.titlebar_height + self.snapshot.footer_height),
     };
     const decorated = top.hasServerDecorations() and @import("../chrome.zig").shapes;

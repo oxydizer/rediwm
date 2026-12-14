@@ -16,6 +16,7 @@ const xdg = @import("../xdg.zig");
 const border_glow = @import("ui").border_glow;
 const gpa = @import("../main.zig").gpa;
 const log = std.log.scoped(.toplevel);
+const rail = @import("rail.zig");
 const titlebar_stretch = Toplevel.titlebar_stretch;
 const applySizeClip = Toplevel.applySizeClip;
 const nowMs = Toplevel.nowMs;
@@ -36,9 +37,14 @@ pub fn repaintTheme(toplevel: *Toplevel) void {
 fn paintTheme(toplevel: *Toplevel, refit: bool) void {
     defer @import("../auto_tiling.zig").observe(toplevel);
     const geometry_changed = if (toplevel.last_titlebar) |memo|
-        memo.chrome_height != theme.global.chrome_height or memo.border_width != chrome.frameBorder()
+        (memo.rail != null) != toplevel.verticalChrome() or memo.chrome_height != theme.global.chrome_height or memo.border_width != chrome.frameBorder()
     else
         false;
+    if (toplevel.verticalChrome()) {
+        toplevel.clearChromeCache();
+        toplevel.rail.title.key = null;
+        toplevel.rail.fly.key = null;
+    }
     switch (toplevel.backend) {
         .placeholder => |*placeholder| col.setRect(placeholder.body_rect, col.Straight.fromRgba(theme.global.window_bg).premultiply()),
         .shell => |*shell| if (shell.control_center) |cc| cc.requestRepaint(),
@@ -49,7 +55,9 @@ fn paintTheme(toplevel: *Toplevel, refit: bool) void {
     };
     // Changed decoration extents must keep tiled frames inside their tile.
     if (refit and geometry_changed and toplevel.in_world) {
-        if (toplevel.tile) |tile| {
+        if (toplevel.maximized and !toplevel.fullscreen) {
+            if (toplevel.currentOutput()) |out| toplevel.setMaximizedOn(out);
+        } else if (toplevel.tile) |tile| {
             if (toplevel.currentOutput()) |out| toplevel.setTiledOn(out, tile);
         }
     }
@@ -126,6 +134,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     defer toplevel.syncSidebarGlass(geometry_box.width, geometry_box.height);
 
     const decorated = toplevel.hasServerDecorations();
+    if (!toplevel.verticalChrome()) rail.reset(toplevel);
     toplevel.titlebar_buffer.node.setEnabled(decorated);
     for (toplevel.frame_fills) |rect| rect.node.setEnabled(decorated);
     // A decorated window's border is the shape's ring; the rects only outline
@@ -155,19 +164,21 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     }
 
     const radius: f32 = toplevel.cornerRadius();
-    const natural_w = geometry_box.width + 2 * chrome.frameBorder();
+    const natural_w = geometry_box.width + toplevel.horizontalFrame();
     const natural_h = geometry_box.height + toplevel.titlebarHeight() + chrome.frameBorder();
     const animated = visualChromeSize(toplevel, now_ms, natural_w, natural_h);
-    const width = animated.w;
-    const height = animated.h;
+    const displayed = rail.frame(toplevel, animated.w, animated.h, now_ms);
+    const width = displayed.w;
+    const height = displayed.h;
     const window_title = toplevel.title();
     const app_id = toplevel.appId();
-    const icon_lookup = toplevel.server.iconLookup(app_id, geometry.devicePixels(toplevel.chromeMetrics().iconSize(), toplevel.render_scale));
+    const icon_side = if (toplevel.verticalChrome()) @as(i32, 64) else toplevel.chromeMetrics().iconSize();
+    const icon_lookup = toplevel.server.iconLookup(app_id, geometry.devicePixels(icon_side, toplevel.render_scale));
     const icon: ?icon_service.Entry = switch (icon_lookup) {
         .ready => |ready| ready,
         .pending => null,
         // Every server-decorated window shows an icon: it opens the window menu.
-        .missing => fallbackIcon(geometry.devicePixels(toplevel.chromeMetrics().iconSize(), toplevel.render_scale)),
+        .missing => fallbackIcon(geometry.devicePixels(icon_side, toplevel.render_scale)),
     };
     const hover = toplevel.hover_anim.value(now_ms);
     const chip_alpha = toplevel.chip_alpha.value(now_ms);
@@ -201,18 +212,34 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         if (state.tabs.hasSpinner(strip_geometry)) state.tabs.spinner_phase = @import("ui").widgets.progress_ring.frame(now_ms);
     }
 
-    const title_memo = chrome.TitlebarMemo.capture(width, toplevel.titlePtr(), state);
-    const skip_titlebar = if (toplevel.last_titlebar) |prev| prev.eql(title_memo) or toplevel.stretchesTitlebar(prev, title_memo, now_ms) else false;
+    const bounds: chrome.Rect = if (state.tabs.rail) |layout| layout.bounds() else .{ .x = 0, .y = 0, .w = width, .h = toplevel.titlebarHeight() };
+    const catalog = if (state.tabs.rail != null and state.tabs.rail.?.wide) toplevel.server.start_menu_catalog.retainSnapshot() else null;
+    defer if (catalog) |snapshot| snapshot.release();
+    if (state.tabs.rail != null) {
+        state.rail_app = app_id;
+        if (catalog) |snapshot| {
+            if (@import("../start_menu/applications.zig").entryForAppId(snapshot.entries, app_id)) |entry| state.rail_app = entry.name;
+        }
+        state.rail_hover = toplevel.rail.hover;
+        state.parked = toplevel.rail.parked;
+        state.chip_alpha = if (state.rail_hover == .none) 0 else toplevel.rail.highlight.value(now_ms);
+        state.chip_pos = 0;
+        state.hover = 0;
+        try rail.overlays(toplevel, state, now_ms);
+    }
+    const title_memo = chrome.TitlebarMemo.capture(bounds.w, toplevel.titlePtr(), state);
+    const skip_titlebar = toplevel.cached_titlebar != null and if (toplevel.last_titlebar) |prev| prev.eql(title_memo) or toplevel.stretchesTitlebar(prev, title_memo, now_ms) else false;
     if (!skip_titlebar) {
         const rendered = if (toplevel.cached_titlebar != null and toplevel.last_titlebar != null and toplevel.last_titlebar.?.reusableFor(title_memo))
             chrome.ChromeBuffer.createUpdated(toplevel.cached_titlebar.?, state, toplevel.last_titlebar.?.title_ptr != title_memo.title_ptr)
         else
-            chrome.ChromeBuffer.create(width, state);
+            chrome.ChromeBuffer.create(bounds.w, state);
         try publishTitlebar(toplevel, title_memo, rendered);
     }
     toplevel.last_painted_hover = hover;
 
-    toplevel.titlebar_buffer.setDestSize(width, toplevel.titlebarHeight());
+    toplevel.titlebar_buffer.node.setPosition(bounds.x, bounds.y);
+    toplevel.titlebar_buffer.setDestSize(bounds.w, bounds.h);
     glass.Effect.configure(toplevel.glass_effect, radius, 1);
 
     toplevel.syncBorders(width, height);
@@ -223,7 +250,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     if (rebuild_shadow) try toplevel.syncShadow(width, height, radius);
 
     // wlr_scene_xdg_surface_create origin is the geometry top-left.
-    toplevel.content_tree.node.setPosition(chrome.frameBorder(), toplevel.titlebarHeight());
+    toplevel.content_tree.node.setPosition(toplevel.clientLeft(), toplevel.clientTop());
     switch (toplevel.backend) {
         .placeholder => |*placeholder| placeholder.body_rect.setSize(geometry_box.width, geometry_box.height),
         else => {},
@@ -358,7 +385,7 @@ pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !vo
 // sync. Off while maximized, like the shadow: `startResize` refuses then.
 pub fn syncResizeGrab(toplevel: *Toplevel, width: i32, height: i32) void {
     const reach: i32 = @intFromFloat(@ceil(resize.reach_outside));
-    toplevel.resize_grab.node.setEnabled(!toplevel.isMaximized());
+    toplevel.resize_grab.node.setEnabled(!toplevel.isMaximized() and !toplevel.rail.parked);
     toplevel.resize_grab.node.setPosition(-reach, -reach);
     toplevel.resize_grab.setDestSize(width + 2 * reach, height + 2 * reach);
 }
@@ -429,6 +456,18 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
     const edge = chrome.frameBorder();
     const body_height = @max(0, height - body_top - edge);
     for (toplevel.frame_fills) |rect| col.setRect(rect, chrome.fillColor());
+    if (toplevel.verticalChrome()) {
+        const layout = toplevel.railLayout();
+        const x = if (layout.left) layout.width else 0;
+        const span = @max(0, width - layout.width);
+        toplevel.frame_fills[0].node.setPosition(x, 0);
+        toplevel.frame_fills[0].setSize(span, edge);
+        toplevel.frame_fills[1].node.setPosition(if (layout.left) width - edge else 0, body_top);
+        toplevel.frame_fills[1].setSize(edge, body_height);
+        toplevel.frame_fills[2].node.setPosition(x, height - edge);
+        toplevel.frame_fills[2].setSize(span, edge);
+        return;
+    }
     toplevel.frame_fills[0].node.setPosition(0, body_top);
     toplevel.frame_fills[0].setSize(edge, body_height);
     toplevel.frame_fills[1].node.setPosition(width - edge, body_top);

@@ -48,6 +48,7 @@ pub fn focusSurface(world: *World, requested: *Toplevel, requested_surface: ?*wl
         world.workspaces.reveal(toplevel);
         if (!@import("../workspaces.zig").visible(toplevel)) return;
     }
+    if (toplevel.rail.parked) @import("../toplevel/rail.zig").setParked(toplevel, false);
     world.workspaces.rememberFocus(toplevel);
     @import("../window_visibility.zig").restoreOwners(toplevel);
     var boosted = world.toplevels.iterator(.forward);

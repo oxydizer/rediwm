@@ -354,7 +354,7 @@ fn handleRequestConfigure(
         }
     }
 
-    const conf_x = xscale.surfacePosition((x + toplevel.borderWidth()), factor);
+    const conf_x = xscale.surfacePosition((x + toplevel.clientLeft()), factor);
     const conf_y = xscale.surfacePosition((y + toplevel.titlebarHeight()), factor);
     adapter.configure(conf_x, conf_y, width_x, height_x);
     if (!toplevel.in_world and (x != 0 or y != 0)) {

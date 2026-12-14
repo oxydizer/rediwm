@@ -31,6 +31,7 @@ pub const Tab = struct {
     }
 };
 pub const Strip = struct {
+    rail: ?@import("title_rail.zig").Layout = null,
     tabs: []const Tab = &.{},
     /// Window controls sit right of the strip (the titlebar). An app's own
     /// strip inside its window has none and may run to the edge.
@@ -67,6 +68,8 @@ pub fn key(target: Hit) u64 {
     };
 }
 pub const Geometry = struct {
+    vertical: bool = false,
+    compact: bool = false,
     x: f32,
     y: f32,
     height: f32,
@@ -77,12 +80,20 @@ pub const Geometry = struct {
     previous: ?Rect,
     next: ?Rect,
     leading: ?Rect = null,
+    pub fn pitch(layout: Geometry) f32 {
+        return (if (layout.vertical) layout.height else layout.width) + 4;
+    }
+    pub fn start(layout: Geometry) f32 {
+        return if (layout.vertical) layout.y else layout.x;
+    }
     pub fn tab(layout: Geometry, i: usize) Rect {
+        if (layout.vertical) return .{ .x = layout.x, .y = layout.y + @as(f32, @floatFromInt(i)) * layout.pitch(), .w = layout.width, .h = layout.height };
         return .{ .x = layout.x + @as(f32, @floatFromInt(i)) * (layout.width + 4), .y = layout.y, .w = layout.width, .h = layout.height };
     }
     pub fn close(layout: Geometry, i: usize) Rect {
+        if (layout.compact) return .{ .x = 0, .y = 0, .w = 0, .h = 0 };
         const bounds = layout.tab(i);
-        const size = @min(22, layout.height - 4);
+        const size = @max(0, @min(22, layout.height - 4));
         return .{ .x = bounds.x + bounds.w - size - 3, .y = bounds.y + (bounds.h - size) / 2, .w = size, .h = size };
     }
 };
@@ -91,6 +102,7 @@ pub const Geometry = struct {
 pub const drag_gap: f32 = 48;
 
 pub fn geometry(width: i32, density: f32, strip: Strip) Geometry {
+    if (strip.rail) |rail| return rail.geometry(strip);
     const metrics: window_chrome.Metrics = .{ .density = density };
     const height: f32 = @floatFromInt(metrics.titlebarHeight());
     const h = @max(18, height - 12 * density);
@@ -142,7 +154,7 @@ pub fn hit(width: i32, density: f32, strip: Strip, x: f64, y: f64) Hit {
 /// 0..tabs.len, within the visible ones.
 pub fn dropIndex(layout: Geometry, x: f32) usize {
     if (layout.count == 0) return layout.first;
-    const slot = @round((x - layout.x) / (layout.width + 4));
+    const slot = @round((x - layout.start()) / layout.pitch());
     return layout.first + @as(usize, @intFromFloat(std.math.clamp(slot, 0, @as(f32, @floatFromInt(layout.count)))));
 }
 
@@ -222,7 +234,7 @@ pub const Drag = struct {
         drag.* = .{};
         for (strip.tabs[layout.first..][0..layout.count], 0..) |entry, i| {
             if (entry.id != id) continue;
-            drag.* = .{ .id = id, .from = layout.first + i, .press_x = x, .grab = x - layout.tab(i).x, .x = x };
+            drag.* = .{ .id = id, .from = layout.first + i, .press_x = x, .grab = x - (if (layout.vertical) layout.tab(i).y else layout.tab(i).x), .x = x };
             return true;
         }
         return false;
@@ -257,9 +269,9 @@ pub const Drag = struct {
     /// The index, among all tabs, where the dragged tab would land now.
     pub fn target(drag: Drag, layout: Geometry) usize {
         if (layout.count == 0) return drag.from;
-        const pitch = layout.width + 4;
-        const centre = drag.x - drag.grab + layout.width / 2;
-        const slot = @floor((centre - layout.x) / pitch);
+        const pitch = layout.pitch();
+        const centre = drag.x - drag.grab + (pitch - 4) / 2;
+        const slot = @floor((centre - layout.start()) / pitch);
         const last: f32 = @floatFromInt(layout.count - 1);
         return layout.first + @as(usize, @intFromFloat(std.math.clamp(slot, 0, last)));
     }
@@ -269,16 +281,17 @@ pub const Drag = struct {
     pub fn rect(drag: Drag, layout: Geometry, i: usize) Rect {
         var bounds = layout.tab(i);
         if (!drag.dragging() or drag.out or layout.count == 0) return bounds;
-        const pitch = layout.width + 4;
+        const pitch = layout.pitch();
         const index = layout.first + i;
         const to = drag.target(layout);
         if (index == drag.from) {
             const last: f32 = @floatFromInt(layout.count - 1);
-            bounds.x = std.math.clamp(drag.x - drag.grab, layout.x, layout.x + last * pitch);
+            const axis = std.math.clamp(drag.x - drag.grab, layout.start(), layout.start() + last * pitch);
+            if (layout.vertical) bounds.y = axis else bounds.x = axis;
         } else if (drag.from < to and index > drag.from and index <= to) {
-            bounds.x -= pitch;
+            if (layout.vertical) bounds.y -= pitch else bounds.x -= pitch;
         } else if (to < drag.from and index >= to and index < drag.from) {
-            bounds.x += pitch;
+            if (layout.vertical) bounds.y += pitch else bounds.x += pitch;
         }
         return bounds;
     }

@@ -170,7 +170,7 @@ pub fn syncGeometry(self: *Xwayland) void {
         if (toplevel.backend != .xwayland or toplevel.backend_gone) continue;
         const adapter = &toplevel.backend.xwayland;
         const surface = adapter.xsurface;
-        const px = xscale.surfacePosition(toplevel.x + toplevel.borderWidth(), self.scale) - x;
+        const px = xscale.surfacePosition(toplevel.x + toplevel.clientLeft(), self.scale) - x;
         const py = xscale.surfacePosition(toplevel.y + toplevel.titlebarHeight(), self.scale) - y;
         if (px != surface.x or py != surface.y) {
             surface.configure(@import("xwayland_surface.zig").clampPos(px), @import("xwayland_surface.zig").clampPos(py), surface.width, surface.height);

@@ -124,7 +124,7 @@ pub fn floatGrabbed(input: *Input, toplevel: *Toplevel) void {
     toplevel.leaveLayout();
     const geom = restore orelse return;
     _ = toplevel.requestSize(geom.width, geom.height);
-    const new_w = @as(f64, @floatFromInt(geom.width + 2 * toplevel.borderWidth())) * scale;
+    const new_w = @as(f64, @floatFromInt(geom.width + toplevel.horizontalFrame())) * scale;
     const title_h = @as(f64, @floatFromInt(@max(1, toplevel.titlebarHeight()))) * scale;
     input.grab_x = fraction * new_w;
     input.grab_y = @min(input.grab_y, title_h - 1);
@@ -297,7 +297,7 @@ pub fn startResize(
     if (edges.isNone()) return;
     const peer = manualHalfPeer(input, toplevel, edges);
 
-    if (toplevel.minimized or
+    if (toplevel.minimized or toplevel.rail.parked or
         toplevel.isMaximized() or
         toplevel.isFullscreen() or
         !toplevel.isMapped())
@@ -340,7 +340,7 @@ pub fn startResize(
     const cursor_wx = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).x / toplevel.worldScale();
     const cursor_wy = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).y / toplevel.worldScale();
 
-    const snapshot = resize.createSnapshot(
+    var snapshot = resize.createSnapshot(
         cursor_wx,
         cursor_wy,
         toplevel.x,
@@ -352,6 +352,8 @@ pub fn startResize(
         footer,
         edges,
     );
+
+    snapshot.horizontal_frame = toplevel.horizontalFrame();
 
     // The peer tracks the same pointer, but resizes its opposite edge:
     // growing one half therefore shrinks the other by the same amount.

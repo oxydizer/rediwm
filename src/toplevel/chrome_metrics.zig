@@ -47,6 +47,7 @@ pub fn chromeDensity(toplevel: *const Toplevel) f32 {
 }
 
 pub fn titlebarHeight(toplevel: *const Toplevel) i32 {
+    if (toplevel.verticalChrome()) return chrome.frameBorder();
     return if (toplevel.hasServerDecorations()) toplevel.chromeMetrics().titlebarHeight() else 0;
 }
 
@@ -76,7 +77,7 @@ pub fn footerHeight(toplevel: *const Toplevel) i32 {
 pub fn frameLocal(toplevel: *const Toplevel, lx: f64, ly: f64) geometry.Vec2 {
     const point = @import("../world/panorama.zig").worldFor(toplevel, lx, ly);
     const lift = toplevel.dragLiftOffset();
-    const local = geometry.toLocal(point.x, point.y, toplevel.x - lift.x, toplevel.y - lift.y);
+    const local = geometry.toLocal(point.x, point.y, toplevel.x + toplevel.rail.dx - lift.x, toplevel.y + toplevel.rail.dy - lift.y);
     const scale = toplevel.worldScale() * toplevel.drag_lift_value;
     return .{ .x = local.x / scale, .y = local.y / scale };
 }
@@ -85,7 +86,45 @@ pub fn frameWorld(toplevel: *const Toplevel, x: f64, y: f64) geometry.Vec2 {
     const lift = toplevel.dragLiftOffset();
     const scale = toplevel.worldScale() * toplevel.drag_lift_value;
     return .{
-        .x = @as(f64, @floatFromInt(toplevel.x - lift.x)) + x * scale,
-        .y = @as(f64, @floatFromInt(toplevel.y - lift.y)) + y * scale,
+        .x = @as(f64, @floatFromInt(toplevel.x + toplevel.rail.dx - lift.x)) + x * scale,
+        .y = @as(f64, @floatFromInt(toplevel.y + toplevel.rail.dy - lift.y)) + y * scale,
     };
+}
+
+const rail_widget = @import("ui").widgets.title_rail;
+const theme = @import("ui").theme;
+
+pub fn verticalChrome(top: *const Toplevel) bool {
+    return !std.mem.eql(u8, theme.global.chrome_position, "top") and top.hasServerDecorations();
+}
+
+pub fn railWidth(top: *const Toplevel) i32 {
+    if (std.mem.eql(u8, theme.global.chrome_position, "top")) return 0;
+    // The outer frame ring occupies the outside edge of the painted rail.
+    const band: i32 = @intFromFloat(@round(rail_widget.compact_width * top.chromeDensity()));
+    return @max(1, band - chrome.frameBorder()) + top.rail.extra;
+}
+
+pub fn horizontalFrame(top: *const Toplevel) i32 {
+    return if (top.hasServerDecorations()) 2 * chrome.frameBorder() + top.railWidth() else 0;
+}
+
+pub fn clientTop(top: *const Toplevel) i32 {
+    return @max(top.titlebarHeight(), top.rail.header.h);
+}
+
+pub fn clientLeft(top: *const Toplevel) i32 {
+    return top.borderWidth() + if (top.verticalChrome() and std.mem.eql(u8, theme.global.chrome_position, "left")) top.railWidth() else @as(i32, 0);
+}
+
+pub fn railLayout(top: *const Toplevel) rail_widget.Layout {
+    const left = std.mem.eql(u8, theme.global.chrome_position, "left");
+    const width = @min(top.chrome_width, top.railWidth() + chrome.frameBorder());
+    return .{ .x = if (left) 0 else top.chrome_width - width, .width = width, .height = top.chrome_height, .density = top.chromeDensity(), .left = left, .wide = top.rail.extra >= @as(i32, @intFromFloat(rail_widget.label_threshold * top.chromeDensity())) };
+}
+
+pub fn onTitle(top: *const Toplevel, x: f64, y: f64) bool {
+    if (!top.hasServerDecorations()) return false;
+    if (top.verticalChrome()) return top.railLayout().bounds().contains(x, y) or top.rail.flyHit(x, y) != null or top.rail.header.contains(x, y);
+    return y < @as(f64, @floatFromInt(top.titlebarHeight()));
 }

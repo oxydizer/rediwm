@@ -69,6 +69,7 @@ pub fn createChromeNodes(server: *Server) !ChromeNodes {
     }
 
     const content_tree = try frame_tree.createSceneTree();
+    titlebar_buffer.node.raiseToTop();
     return .{
         .frame_tree = frame_tree,
         .shadow_tree = shadow_tree,
@@ -323,7 +324,7 @@ pub fn createPlaceholder(
             const panorama = @import("../world/panorama.zig");
             const usable = panorama.maximizeFor(toplevel, out);
             const footer = chrome.frameBorder();
-            const mw = usable.width - 2 * chrome.frameBorder();
+            const mw = usable.width - toplevel.horizontalFrame();
             const mh = usable.height - toplevel.titlebarHeight() - footer;
             toplevel.backend.placeholder.client_width = @max(1, mw);
             toplevel.backend.placeholder.client_height = @max(1, mh);
@@ -334,7 +335,7 @@ pub fn createPlaceholder(
         }
     } else if (target_out) |out| {
         const footer = chrome.frameBorder();
-        const natural_w = init_w + 2 * chrome.frameBorder();
+        const natural_w = init_w + toplevel.horizontalFrame();
         const natural_h = init_h + toplevel.titlebarHeight() + footer;
         const geom = pickInitialPlacement(server, out, open_rules, null, false, natural_w, natural_h);
         toplevel.setPosition(geom.x, geom.y);

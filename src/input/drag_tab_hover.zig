@@ -71,7 +71,7 @@ fn tabUnderDrag(self: *Self) ?Found {
     };
     const published = res.toplevel.titlebar_tabs orelse return null;
     if (!published.active()) return null;
-    if (res.sy >= @as(f64, @floatFromInt(res.toplevel.titlebarHeight()))) return null;
+    if (!res.toplevel.onTitle(res.sx, res.sy)) return null;
     return switch (res.toplevel.tabAt(res.sx, res.sy)) {
         .tab => |id| .{ .toplevel = res.toplevel, .tab_id = id },
         else => null,

@@ -56,6 +56,18 @@ output placement, drags or Xwayland. General rules remain in
   (`desktop_drop.Target`) end the grab before negotiating;
   `wlr_data_source_send` closes its fd.
 
+## Vertical titlebars
+
+* `ui/widgets/title_rail.zig` supplies frame-local control and tab geometry
+  to the shared tab model, painter, input and IPC. The frame includes
+  `horizontalFrame()` beyond the client width. Position the client using
+  `clientLeft()` and `clientTop()`. The temporary header slides the content
+  down while the stable vertical frame inset stays at `titlebarHeight()`.
+* `toplevel/rail.zig` holds a window's outer width during expansion and
+  coalesces changes behind the client configure acknowledgement. Parking
+  keeps the window mapped. Its offset is visual, and focus restores it.
+  Exercise both sides and horizontal fallback with `tests/files_chrome.py`.
+
 ## Xwayland
 
 * X11 renders at N = `ceil(max output scale)`. `Xwayland.create` runs before

@@ -318,7 +318,11 @@ pub fn buildWindowWidgetTree(
     if (!toplevel.hasServerDecorations()) return;
 
     // 1: Titlebar
-    const tbh = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.titlebarHeight())) * toplevel.worldScale())));
+    const vertical = toplevel.verticalChrome();
+    const band: chrome.Rect = if (vertical) toplevel.railLayout().bounds() else .{ .x = 0, .y = 0, .w = toplevel.chrome_width, .h = toplevel.titlebarHeight() };
+    const start = toplevel.frameWorld(@floatFromInt(band.x), 0);
+    const tbw: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(band.w)) * toplevel.worldScale()));
+    const tbh: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(band.h)) * toplevel.worldScale()));
     const tb_path = try std.fmt.allocPrint(allocator, "window/{d}/titlebar", .{toplevel.id});
     try widgets.append(allocator, .{
         .id = 2,
@@ -327,8 +331,8 @@ pub fn buildWindowWidgetTree(
         .name = "titlebar",
         .path = tb_path,
         .label = try allocator.dupe(u8, toplevel.title()),
-        .box = .{ .x = 0, .y = 0, .width = toplevel.chrome_width, .height = toplevel.titlebarHeight() },
-        .global_box = .{ .x = @as(i32, @intFromFloat(@round(origin.x))), .y = @as(i32, @intFromFloat(@round(origin.y))), .width = ww, .height = tbh },
+        .box = .{ .x = band.x, .y = 0, .width = band.w, .height = band.h },
+        .global_box = .{ .x = @as(i32, @intFromFloat(@round(start.x))), .y = @as(i32, @intFromFloat(@round(start.y))), .width = tbw, .height = tbh },
         .visible = is_visible,
         .is_focused = is_focused,
         .is_disabled = false,
@@ -341,7 +345,18 @@ pub fn buildWindowWidgetTree(
         .{ .name = "minimize", .kind = .minimize },
     };
 
-    for (controls) |control| {
+    if (vertical) {
+        const rail = @import("ui").widgets.title_rail;
+        for (rail.actions) |action| {
+            const name = @tagName(action);
+            const disabled = switch (action) {
+                .maximize => toplevel.maximized,
+                .restore => !toplevel.maximized,
+                else => false,
+            };
+            try appendTabWidget(toplevel, widgets, allocator, name, name, rail.rect(toplevel.railLayout().control(action)), is_visible, false, disabled);
+        }
+    } else for (controls) |control| {
         const crect = chrome.controlRectFor(toplevel.chrome_width - toplevel.controlInsets().right, control.kind, toplevel.chromeMetrics());
         const cpt = toplevel.frameWorld(@floatFromInt(crect.x), @floatFromInt(crect.y));
         const cw = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(crect.w)) * toplevel.worldScale())));
@@ -371,7 +386,10 @@ pub fn buildWindowWidgetTree(
         const geom = @import("../chrome_tabs.zig").geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
         for (strip.tabs[geom.first..][0..geom.count], 0..) |tab, i| {
             try appendTabWidget(toplevel, widgets, allocator, try std.fmt.allocPrint(allocator, "tab/{d}", .{tab.id}), tab.title, geom.tab(i), is_visible, tab.active, false);
-            try appendTabWidget(toplevel, widgets, allocator, try std.fmt.allocPrint(allocator, "tab/{d}/close", .{tab.id}), "Close tab", geom.close(i), is_visible, false, false);
+            if (!geom.compact or (toplevel.rail.fly_id == tab.id and toplevel.rail.fly_box.w > 0)) {
+                const close = if (geom.compact) @import("ui").widgets.title_rail.rect(toplevel.rail.fly_close) else geom.close(i);
+                try appendTabWidget(toplevel, widgets, allocator, try std.fmt.allocPrint(allocator, "tab/{d}/close", .{tab.id}), "Close tab", close, is_visible, false, false);
+            }
         }
         try appendTabWidget(toplevel, widgets, allocator, "tab_new", "New tab", geom.plus, is_visible, false, false);
         if (geom.previous) |rect| try appendTabWidget(toplevel, widgets, allocator, "tab_previous", "Previous tab", rect, is_visible, false, false);

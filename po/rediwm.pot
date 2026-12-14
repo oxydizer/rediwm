@@ -9820,6 +9820,10 @@ msgstr ""
 msgid "Titlebar opacity"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Titlebar position"
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "To"
 msgstr ""
@@ -9892,7 +9896,7 @@ msgstr ""
 msgid "Too slow to read"
 msgstr ""
 
-#: src/control_center/sections/appearance_sections.zig
+#: src/control_center/sections/appearance_rows.zig
 msgid "Top"
 msgstr ""
 

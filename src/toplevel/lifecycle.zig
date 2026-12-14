@@ -21,6 +21,7 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
     if (toplevel.kde_decoration) |decoration| decoration.commit();
     if (toplevel.decoration) |decoration| decoration.applyMode();
 
+    @import("rail.zig").committed(toplevel);
     if (toplevel.size_wait == .x11_commit or toplevel.configureCompleted(toplevel.size_wait)) toplevel.size_wait = .none;
     if (toplevel.server.input.resize_session) |*session| {
         if (session.toplevel == toplevel) {
@@ -97,6 +98,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     toplevel.server.holdTaskbars();
     defer toplevel.server.releaseTaskbars();
     if (toplevel.closing) toplevel.cancelClose();
+    @import("rail.zig").reset(toplevel);
     toplevel.minimized = false;
     toplevel.needs_attention = false;
     toplevel.syncChrome(true, nowMs()) catch |err| {

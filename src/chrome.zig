@@ -68,7 +68,11 @@ pub const ControlKind = window_chrome.ControlKind;
 const drm_format_argb8888: u32 = 0x34325241;
 
 // Everything the rasterizer needs to reproduce a window's current appearance.
+const rail_widget = @import("ui").widgets.title_rail;
 pub const ChromeState = struct {
+    rail_app: []const u8 = "",
+    rail_hover: rail_widget.Action = .none,
+    parked: bool = false,
     tabs: @import("chrome_tabs.zig").Strip = .{},
     active: bool = false,
     workspace_focus: bool = false,
@@ -114,6 +118,10 @@ pub const ChromeState = struct {
 // Inputs that produced the titlebar currently on screen. `rasterize` also reads
 // `theme.global`; those are snapshotted here so a live reskin cannot be skipped.
 pub const TitlebarMemo = struct {
+    rail: ?rail_widget.Layout = null,
+    rail_hover: rail_widget.Action = .none,
+    parked: bool = false,
+    rail_app: u64 = 0,
     font_generation: u32 = 0,
     tabs_hash: u64 = 0,
     // The band's width. The frame's height is not an input: a window resized
@@ -163,6 +171,10 @@ pub const TitlebarMemo = struct {
     pub fn capture(width: i32, title_ptr: ?[*:0]const u8, state: ChromeState) TitlebarMemo {
         const tokens = theme.global;
         return .{
+            .rail = state.tabs.rail,
+            .rail_hover = state.rail_hover,
+            .parked = state.parked,
+            .rail_app = std.hash.Wyhash.hash(0, state.rail_app),
             .font_generation = text.font_generation,
             .width = width,
             .density = state.density,
@@ -219,6 +231,7 @@ pub const TitlebarMemo = struct {
     /// painted for `a`: only hover, focus, the hovered control, title or weight differ.
     pub fn reusableFor(first: TitlebarMemo, second: TitlebarMemo) bool {
         var normalized = first;
+        if (first.rail != null or second.rail != null) return false;
         normalized.title_ptr = second.title_ptr;
         normalized.tabs_hash = second.tabs_hash;
         normalized.active = second.active;
@@ -227,6 +240,8 @@ pub const TitlebarMemo = struct {
     }
 
     pub fn eql(first: TitlebarMemo, second: TitlebarMemo) bool {
+        if (!std.meta.eql(first.rail, second.rail) or first.rail_hover != second.rail_hover or
+            first.parked != second.parked or first.rail_app != second.rail_app) return false;
         if (first.font_generation != second.font_generation) return false;
         if (first.width != second.width) return false;
         if (first.border_width != second.border_width) return false;
@@ -328,7 +343,7 @@ pub const ChromeBuffer = struct {
         errdefer gpa.destroy(frame);
 
         const width = devicePixels(logical_width, state.scale);
-        const height = devicePixels(state.metrics().titlebarHeight(), state.scale);
+        const height = devicePixels(if (state.tabs.rail) |rail| rail.height else state.metrics().titlebarHeight(), state.scale);
         const length: usize = @intCast(width * height);
         const pixels = try gpa.alloc(u32, length);
         errdefer gpa.free(pixels);
@@ -342,8 +357,23 @@ pub const ChromeBuffer = struct {
             .pixels = pixels,
         };
         frame.base.init(&impl, width, height);
-        try frame.rasterize(null);
-        frame.title_extent = frame.titleExtent();
+        if (state.tabs.rail != null) {
+            @memset(pixels, 0);
+            var renderer = @import("ui").paint.Renderer.init(pixels, width, height, state.scale);
+            rail_widget.paint(&renderer, state.tabs, .{
+                .app = state.rail_app,
+                .title = state.title,
+                .hover = state.rail_hover,
+                .highlight = state.chip_alpha,
+                .maximized = state.maximized,
+                .parked = state.parked,
+                .image = if (state.icon) |image| .{ .pixels = image.pixels, .width = image.size, .height = image.size } else null,
+            });
+            frame.state.rail_app = "";
+        } else {
+            try frame.rasterize(null);
+            frame.title_extent = frame.titleExtent();
+        }
         frame.rememberTabs();
         // The title belongs to wlroots and can change while this buffer lives.
         frame.state.title = "";

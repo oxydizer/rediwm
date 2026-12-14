@@ -367,7 +367,8 @@ pub fn isResizing(toplevel: *Toplevel) bool {
 
 pub fn isGeometrySettled(toplevel: *Toplevel, now_ms: i64) bool {
     if (toplevel.isResizing()) return false;
-    return toplevel.move_x.settled(now_ms) and toplevel.move_y.settled(now_ms) and
+    return toplevel.rail.outer == 0 and toplevel.rail.park.settled(now_ms) and
+        toplevel.move_x.settled(now_ms) and toplevel.move_y.settled(now_ms) and
         toplevel.size_w.settled(now_ms) and toplevel.size_h.settled(now_ms) and
         toplevel.drag_lift.settled(now_ms) and
         toplevel.switch_x.settled(now_ms) and toplevel.switch_y.settled(now_ms) and
@@ -397,5 +398,5 @@ pub fn chromeAcceptsInput(buffer: *sn.Buffer, sx: *f64, sy: *f64) callconv(.c) b
     const py = @as(f32, @floatCast(local.y)) + 0.5;
     if (!toplevel.insideFrame(px, py)) return false;
 
-    return local.y < @as(f64, @floatFromInt(toplevel.titlebarHeight()));
+    return toplevel.onTitle(local.x, local.y);
 }

@@ -462,6 +462,19 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
 
 /// Window chrome height, control gap, opacity and darkness.
 pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
+    out.chrome_position_children = .{
+        labelWidget(i18n.tr("Titlebar position")),
+        .{
+            .name = "chrome_position",
+            .kind = .{ .segmented = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Left"), i18n.msg("Right") }),
+                .selected = if (std.mem.eql(u8, tokens.chrome_position, "top")) 0 else if (std.mem.eql(u8, tokens.chrome_position, "left")) 1 else 2,
+                .owner = out,
+                .on_change = &appearance_chrome.onChromePositionChanged,
+            } },
+            .width = .{ .fixed = segmented_width },
+        },
+    };
     const opacity_val = std.math.clamp(tokens.window_bg[3], 0.0, 1.0);
     const opacity_formatted = std.fmt.bufPrint(&out.opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(opacity_val * 100.0)))}) catch "?";
     const opacity_slider: Widget = .{

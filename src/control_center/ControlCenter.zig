@@ -376,7 +376,7 @@ pub fn adoptOutput(cc: *ControlCenter, output: *wlr.Output) void {
 /// The content's on-screen box in layout coordinates, for IPC.
 pub fn screenBox(cc: *const ControlCenter) wlr.Box {
     const toplevel = cc.toplevel;
-    const origin = toplevel.frameWorld(@floatFromInt(toplevel.borderWidth()), @floatFromInt(toplevel.titlebarHeight()));
+    const origin = toplevel.frameWorld(@floatFromInt(toplevel.clientLeft()), @floatFromInt(toplevel.clientTop()));
     const layout_origin = cc.server.world.toLayout(origin.x, origin.y);
     return .{
         .x = @intFromFloat(@round(layout_origin.x)),
@@ -391,8 +391,8 @@ pub fn localPoint(cc: *const ControlCenter, lx: f64, ly: f64) struct { x: f64, y
     const toplevel = cc.toplevel;
     const local = toplevel.frameLocal(lx, ly);
     return .{
-        .x = local.x - @as(f64, @floatFromInt(toplevel.borderWidth())),
-        .y = local.y - @as(f64, @floatFromInt(toplevel.titlebarHeight())),
+        .x = local.x - @as(f64, @floatFromInt(toplevel.clientLeft())),
+        .y = local.y - @as(f64, @floatFromInt(toplevel.clientTop())),
     };
 }
 

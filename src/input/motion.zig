@@ -297,6 +297,7 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
 }
 
 fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void {
+    if (input.rail_drag != null) return input.setNamedCursor("ew-resize");
     if (input.tab_drag) |toplevel| {
         const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
         const dragging = toplevel.tabMotion(local.x, local.y);
@@ -531,7 +532,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         .chrome => |hit_chrome| {
             input.clearTaskbarHover();
             const toplevel = hit_chrome.toplevel;
-            if (focus_follows_mouse) {
+            if (focus_follows_mouse and !toplevel.rail.parked) {
                 input.server.world.focus(toplevel);
             }
             const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
@@ -616,6 +617,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();
             input.setHover(res.toplevel, null);
+            @import("../toplevel/rail.zig").surfaceMotion(res.toplevel);
             if (focus_follows_mouse) {
                 input.server.world.focusSurface(res.toplevel, res.surface);
             }

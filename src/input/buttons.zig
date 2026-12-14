@@ -262,6 +262,12 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
 
     // A published tab is selected on release, unless the press became a reorder.
     if (state == .released and button == btn_left) {
+        if (input.rail_drag) |top| {
+            input.rail_drag = null;
+            @import("../toplevel/rail.zig").drop(top, input.cursor.x);
+            input.processCursorMotion(time_msec);
+            return;
+        }
         if (input.tab_drag) |toplevel| {
             input.tab_drag = null;
             @import("tab_drop.zig").finish(input, toplevel);
@@ -537,7 +543,8 @@ pub fn processClientButton(
             return;
         },
         .chrome => |res| {
-            input.server.world.focus(res.toplevel);
+            if (!res.toplevel.rail.parked) input.server.world.focus(res.toplevel);
+            if (button == btn_left and @import("../toplevel/rail.zig").press(res.toplevel, res.sx, res.sy)) return;
             if (button == btn_left) {
                 const local = res.toplevel.frameLocal(input.cursor.x, input.cursor.y);
                 const has_control = res.toplevel.controlAt(res.sx, res.sy) != null or res.toplevel.tabAt(res.sx, res.sy) != .none or res.toplevel.iconAt(res.sx, res.sy);
@@ -545,7 +552,7 @@ pub fn processClientButton(
                     input.startResize(res.toplevel, edges.toWlr(), device, button);
                     return;
                 }
-                const on_title = !has_control and res.sy < @as(f64, @floatFromInt(res.toplevel.titlebarHeight()));
+                const on_title = !has_control and res.toplevel.onTitle(res.sx, res.sy);
                 if (on_title and input.titleDoubleClick(res.toplevel, time_msec)) {
                     res.toplevel.toggleMaximize();
                     return;

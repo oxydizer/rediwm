@@ -134,7 +134,7 @@ fn state(top: *Top) State {
     return .{
         .workspace = top.workspace_id,
         .constraints = constraints,
-        .horizontal = 2 * top.borderWidth(),
+        .horizontal = top.horizontalFrame(),
         // Fullscreen/maximize decoration suppression must not alter the saved tile.
         .vertical = top.titlebarHeight() + if (top.hasServerDecorations()) @import("chrome.zig").frameBorder() else @as(i32, 0),
         .excluded = isFloating(top) or top.tile != null or floatsBySize(top, constraints) or top.currentIdentity().dialog,
@@ -498,7 +498,7 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
     const usable = @import("world/panorama.zig").workspaceBox(output, drop.workspace);
     if (!server.world.workspaces.tiles(drop.workspace)) {
         const saved = top.auto_restore orelse top.rememberGeometry();
-        const width = saved.width + 2 * top.borderWidth();
+        const width = saved.width + top.horizontalFrame();
         const height = saved.height + top.titlebarHeight() + top.footerHeight();
         return .{ .tree = null, .rect = .{
             .x = std.math.clamp(@as(i32, @intFromFloat(server.input.cursor.x)) - @divTrunc(width, 2), usable.x, usable.x + @max(0, usable.width - width)),

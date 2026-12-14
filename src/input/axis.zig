@@ -180,7 +180,7 @@ pub fn processAxis(
     const desktop_zoom = input.isDesktopZoomHeld();
     const target: ?*Toplevel = if (!canvas or desktop_zoom) null else switch (scroll_hit) {
         .surface => |res| if (input.isAltHeld()) res.toplevel else null,
-        .chrome => |res| if (input.isAltHeld() or (res.sy >= 0 and res.sy < res.toplevel.titlebarHeight())) res.toplevel else null,
+        .chrome => |res| if (input.isAltHeld() or res.toplevel.onTitle(res.sx, res.sy)) res.toplevel else null,
         else => null,
     };
     const target_id = if (target) |window| window.id else 0;

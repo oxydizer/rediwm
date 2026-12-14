@@ -625,14 +625,14 @@ pub fn focusFallback(server: *Server, workspace: ?u8) void {
     // `window_visibility.visible` also rules out a dialog hidden with its minimized
     // owner: focusing it would restore the owner.
     if (workspace) |id| if (id != 0) if (server.world.workspaces.slots[id - 1].focus) |remembered| {
-        if (server.findToplevelById(remembered)) |top| if (top.workspace_id == id and @import("window_visibility.zig").visible(top)) {
+        if (server.findToplevelById(remembered)) |top| if (top.workspace_id == id and !top.rail.parked and @import("window_visibility.zig").visible(top)) {
             server.world.focus(top);
             return;
         };
     };
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| {
-        if (!@import("window_visibility.zig").visible(top)) continue;
+        if (top.rail.parked or !@import("window_visibility.zig").visible(top)) continue;
         if (workspace) |id| if (top.workspace_id != id) continue;
         server.world.focus(top);
         return;

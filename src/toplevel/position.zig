@@ -188,7 +188,7 @@ pub fn commitPosition(toplevel: *Toplevel, x: i32, y: i32, update_scene: bool) v
                         else
                             null;
                         adapter.configure(
-                            xscale.surfacePosition((x + toplevel.borderWidth()), factor),
+                            xscale.surfacePosition((x + toplevel.clientLeft()), factor),
                             xscale.surfacePosition((y + toplevel.titlebarHeight()), factor),
                             if (target) |size| xscale.surfaceLength(size.width, factor) else geom.width,
                             if (target) |size| xscale.surfaceLength(size.height, factor) else geom.height,

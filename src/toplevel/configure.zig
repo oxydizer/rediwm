@@ -28,7 +28,7 @@ pub fn requestSize(toplevel: *Toplevel, width: i32, height: i32) ConfigureWait {
         .xwayland => |*adapter| blk: {
             const factor = toplevel.surfaceScale();
             adapter.configure(
-                xscale.surfacePosition((toplevel.x + toplevel.borderWidth()), factor),
+                xscale.surfacePosition((toplevel.x + toplevel.clientLeft()), factor),
                 xscale.surfacePosition((toplevel.y + toplevel.titlebarHeight()), factor),
                 xscale.surfaceLength(width, factor),
                 xscale.surfaceLength(height, factor),
