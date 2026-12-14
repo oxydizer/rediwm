@@ -25,3 +25,17 @@ On master `4541c304`, taskbar [PR #289](https://github.com/oxydizer/rediwm/pull/
 - Check normal, hover, selection, keyboard focus, disabled controls, alerts, and full-color app icons. No change to hit tests, selection, input caret, or focus. Confirm the existing gold edge and projection also stay unchanged.
 - Test live material switches and projector grow/scan-in/close, including right/left taskbars, reduced motion, and effect recreation. Compare GLES2 and Vulkan. Run existing popup/material and taskbar contrast/backdrop tests; add mixed-output coverage and verify that idle and backdrop-only updates do not repaint UI buffers.
 - Coordinate with `feat/appearance-materials-consolidation`: this work owns popup foreground rendering, not material setting names, configuration migration, or Control Center layout.
+
+## Surface inventory for the native pass
+
+| Surface | Scope and check |
+| --- | --- |
+| Start and centered launcher | App names and neutral shell glyphs; search, keyboard selection and scroll still work. App icons and search field keep their colors. Start with its projection setting off retains its conventional presentation. |
+| Clock / Calendar | Date, month, day labels and navigation; selected day keeps its accent. |
+| Volume / Media | Neutral labels and controls on the transparent surface; art, active states and the device dropdown keep their original paint order. |
+| Network / Wi-Fi | Titles, network rows and passive icons; signal status, password field and caret keep their original treatment. |
+| Battery | Percent, charge estimate and profile labels; charge ring and selected profile keep their original treatment. |
+| Transfers | Header, job names, neutral controls and empty state; graph, progress, error and completion colors stay intact. |
+| Power, external status-notifier menus, desktop mode and input-source pickers | Separate conventional or frosted paths, not Clear Air. No material or foreground change. Check that opening them still works. |
+
+Switch between Clear Air and a conventional material while a popup is open. Use a dark backdrop, a bright backdrop, and one with both. For projection, check that the foreground follows the reveal and disappears on close. Clear Air Start repaints its paired rasters when widget content changes, but not when only the backdrop changes. The conventional Start path retains incremental painting.

@@ -71,6 +71,7 @@ server: *Server,
 wlr_output: *wlr.Output,
 buffer_node: *sn.Buffer,
 glass_effect: ?*glass.Effect = null,
+foreground: @import("../popup_foreground.zig").Surface = .{},
 /// The chevron joining Start to the start button when it is not projected
 /// (`menu_present.syncChevron`); created on first use.
 chevron: ?*sn.Buffer = null,
@@ -201,6 +202,7 @@ pub fn destroy(menu: *StartMenu) void {
     menu.background.deinit(gpa);
     menu.projector.release();
     menu.material.release();
+    menu.foreground.deinit();
     if (menu.chevron) |chevron| chevron.node.destroy();
     menu.buffer_node.node.destroy();
     PanelBuffer.drainPool();

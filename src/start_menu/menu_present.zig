@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const glass = @import("../glass.zig");
+const popup_foreground = @import("../popup_foreground.zig");
 const wlr = @import("wlroots");
 const gpa = @import("../main.zig").gpa;
 const anim = @import("ui").anim;
@@ -255,6 +256,16 @@ pub fn paintContent(menu: *StartMenu) void {
     var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
     renderer.palette = menuPalette();
     renderer.animate_text_caret = true;
+    const adaptive = menu.wantsMaterial() and popup_foreground.Surface.wanted(menu.server);
+    var frame: ?popup_foreground.Frame = if (adaptive)
+        popup_foreground.Frame.init(menu.panel_box.width, menu.panel_box.height, scale, 1) catch null
+    else
+        null;
+    defer if (frame) |*ink| ink.atlas.base.drop();
+    if (frame) |*ink| ink.bind(&renderer);
+    // Each split frame needs a complete atlas. Ordinary Start retains its
+    // existing incremental renderer; backdrop-only updates never call this.
+    if (adaptive or menu.foreground.active) menu.background.invalidate();
     ui.input.active_dispatcher = &menu.dispatcher;
     menu.background.paintIncremental(gpa, &menu.root, &renderer, &buf.stamp);
     ui.input.active_dispatcher = null;
@@ -262,6 +273,7 @@ pub fn paintContent(menu: *StartMenu) void {
 
     const projecting = menu.projector.on() and
         !menu.projector.settled(anim.nowMs());
+    menu.foreground.publish(menu.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
     buf.publish(menu.buffer_node, scale, if (projecting) null else menu.background.damage);
     menu.buffer_node.setDestSize(menu.panel_box.width, menu.panel_box.height);
     buf.base.drop();
@@ -274,6 +286,14 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     const progress = menu.slide.value(now_ms);
     // Keep the rounded blur inside a straight corner cut, as on the dock.
     const radius = @max(theme.global.start_menu_radius, theme.global.start_menu_bevel * 1.71);
+    const clear = menu.wantsMaterial() and popup_foreground.clearAir(menu.server);
+    const visual_blur = @max(materialBlur(menu), if (menu.projector.on()) @import("../effects/laser_scene.zig").blur(menu.server) else 0);
+    if (clear and visual_blur <= 0) {
+        glass.Effect.detach(menu.glass_effect);
+        menu.glass_effect = null;
+    } else if (menu.glass_effect == null) {
+        menu.glass_effect = glass.Engine.attach(menu.server.glass_engine, menu.buffer_node, &menu.buffer_node.node, .panel);
+    }
     if (menu.projector.on()) {
         if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| if (output.taskbar) |bar| menu.projector.retrigger(bar.startButtonBox());
         _ = menu.projector.present(menu.buffer_node, menu.panel_box, now_ms);
@@ -301,6 +321,7 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
         menu.material.release();
     }
     menu.projector.restack(menu.buffer_node);
+    menu.foreground.place(menu.server, menu.buffer_node, menu.projector.reveal, menu.glass_effect);
     if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
 }
 

@@ -12,6 +12,7 @@ const popup_style = @import("../popup_style.zig");
 const laser_scene = @import("../effects/laser_scene.zig");
 const material_scene = @import("../effects/material_scene.zig");
 const glass = @import("../glass.zig");
+const popup_foreground = @import("../popup_foreground.zig");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
 const Output = @import("../Output.zig");
@@ -58,6 +59,7 @@ pub const Popup = struct {
     buffer_node: *sn.Buffer,
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
+    foreground: popup_foreground.Surface = .{},
     factor: f32 = 1,
     height: f32 = 300,
     footer_height: f32 = footer,
@@ -121,6 +123,7 @@ pub const Popup = struct {
 
     pub fn destroy(self: *Popup) void {
         if (self.output.server.input.open_transfers == self) self.output.server.input.open_transfers = null;
+        self.foreground.retire(self.buffer_node, self.projector.on());
         if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
             self.material.release();
@@ -132,6 +135,7 @@ pub const Popup = struct {
     fn place(self: *Popup, now: i64) bool {
         const moving = self.placeBuffer(now);
         popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        self.foreground.place(self.output.server, self.buffer_node, self.projector.reveal, self.glass_effect);
         return moving;
     }
 
@@ -146,6 +150,7 @@ pub const Popup = struct {
     }
 
     pub fn tick(self: *Popup, now: i64) bool {
+        if (self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
@@ -398,6 +403,13 @@ pub const Popup = struct {
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         popup_style.background(&renderer, buf, width, self.height, if (side) 0 else popup_tail, tip, top, surface);
+        const adaptive = popup_foreground.Surface.wanted(self.output.server);
+        var frame: ?popup_foreground.Frame = if (adaptive)
+            popup_foreground.Frame.init(w, h, scale, self.factor) catch null
+        else
+            null;
+        defer if (frame) |*ink| ink.atlas.base.drop();
+        if (frame) |*ink| ink.bind(&renderer);
         self.hit_count = 0;
         self.glow_count = 0;
         const summary = model.summary();
@@ -411,6 +423,7 @@ pub const Popup = struct {
         if (scrollbar.Geometry.compute(.vertical, .{ .x = width - strip, .y = self.list_top, .w = strip, .h = viewport }, viewport, self.content_height, self.scroll)) |geometry|
             scrollbar.paint(&renderer, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, tokens));
         self.paintFooter(&renderer, model);
+        self.foreground.publish(self.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);

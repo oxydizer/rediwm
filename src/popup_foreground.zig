@@ -9,7 +9,19 @@ const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 const projection = @import("projection.zig");
 const over = @import("taskbar/glyph_layers.zig").over;
 
-const capacity = 3 + 2 + 7 + 42;
+const glass = @import("glass.zig");
+const Server = @import("Server.zig");
+const layout = @import("ui").layout;
+
+// Limit scene leaves even on a very tall output. Overflow uses the normal
+// body renderer, as does ink whose source would overlap an atlas entry.
+const capacity = 192;
+const transparent: [4]f32 = @splat(0);
+
+pub fn clearAir(server: *const Server) bool {
+    const look = @import("effects/material_scene.zig").current(server) orelse return false;
+    return look.preset == .clear;
+}
 
 fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
     return false;
@@ -28,6 +40,7 @@ pub const Frame = struct {
     renderer: paint.Renderer,
     /// Panel logical pixels, not the normalized coordinates used by its layout.
     boxes: [capacity]wlr.Box = undefined,
+    under: [capacity][4]f32 = undefined,
     count: usize = 0,
     width: i32,
     height: i32,
@@ -56,17 +69,76 @@ pub const Frame = struct {
             return;
         }
         self.boxes[self.count] = .{ .x = left, .y = top, .width = end_x - left, .height = end_y - top };
+        self.under[self.count] = transparent;
         self.count += 1;
         self.renderer.clip = .{ .x = box.x - 1, .y = box.y, .w = right - box.x + 1, .h = box.h };
         self.renderer.drawText(box.x, box.y, box.w, box.h, style);
     }
 
+    pub fn bind(self: *Frame, renderer: *paint.Renderer) void {
+        renderer.ink_route = .{ .context = self, .text = routeText, .icon = routeIcon };
+    }
+
+    fn neutral(renderer: *const paint.Renderer, color: [4]f32) bool {
+        const pal = renderer.palette orelse @import("ui").theme.global;
+        if (std.meta.eql(color, pal.accent) or std.meta.eql(color, pal.danger)) return false;
+        for ([_][4]f32{ pal.fg, pal.dim, pal.window_fg, pal.window_dim }) |candidate| {
+            if (std.meta.eql(color, candidate)) return true;
+        }
+        return false;
+    }
+
+    fn routeText(context: *anyopaque, body: *paint.Renderer, box: paint.ClipRect, style: layout.TextStyle) bool {
+        if (!neutral(body, style.color)) return false;
+        const self: *Frame = @ptrCast(@alignCast(context));
+        // Tight horizontal extent also keeps adjacent text runs independent.
+        const ink: paint.ClipRect = .{ .x = box.x - 1, .y = box.y, .w = @min(box.w, body.textWidth(style) + 2) + 1, .h = box.h };
+        if (!self.reserve(body, ink)) return false;
+        self.renderer.drawText(box.x, box.y, box.w, box.h, style);
+        return true;
+    }
+
+    fn routeIcon(context: *anyopaque, body: *paint.Renderer, box: paint.ClipRect, style: layout.IconStyle) bool {
+        if (!neutral(body, style.color)) return false;
+        const self: *Frame = @ptrCast(@alignCast(context));
+        if (!self.reserve(body, box)) return false;
+        self.renderer.drawIcon(box.x, box.y, box.w, box.h, style);
+        return true;
+    }
+
+    fn reserve(self: *Frame, body: *paint.Renderer, ink: paint.ClipRect) bool {
+        if (self.count == capacity) return false;
+        const clip = if (body.effectiveClip()) |bounds| clipIntersection(ink, bounds) orelse return false else ink;
+        const x = @max(0, floorInt(clip.x * self.factor));
+        const y = @max(0, floorInt(clip.y * self.factor));
+        const right = @min(self.width, ceilInt((clip.x + clip.w) * self.factor));
+        const bottom = @min(self.height, ceilInt((clip.y + clip.h) * self.factor));
+        if (right <= x or bottom <= y) return false;
+        const box: wlr.Box = .{ .x = x, .y = y, .width = right - x, .height = bottom - y };
+        for (self.boxes[0..self.count]) |existing| {
+            if (intersectionLocal(box, existing) != null) return false;
+        }
+        const sx = @as(f32, @floatFromInt(body.width)) / @as(f32, @floatFromInt(self.width));
+        const sy = @as(f32, @floatFromInt(body.height)) / @as(f32, @floatFromInt(self.height));
+        const px = @min(body.width - 1, floorInt((@as(f32, @floatFromInt(x)) + @as(f32, @floatFromInt(box.width)) / 2) * sx));
+        const py = @min(body.height - 1, floorInt((@as(f32, @floatFromInt(y)) + @as(f32, @floatFromInt(box.height)) / 2) * sy));
+        const sample = body.pixels[@intCast(py * body.width + px)];
+        // A field, button or card with an opaque local fill owns its own text
+        // color. For a translucent fill, combine its premultiplied color with
+        // the captured backdrop in the existing contrast shader.
+        if (sample >> 24 >= 250) return false;
+        self.boxes[self.count] = box;
+        self.under[self.count] = pixelColor(sample);
+        self.count += 1;
+        self.renderer.clip = clip;
+        self.renderer.palette = body.palette;
+        return true;
+    }
+
     /// The retirement path consumes a single buffer. Bake the ordinary colors
     /// into that buffer once, rather than leaving glyph nodes behind on close.
     pub fn composite(self: *const Frame, body: *const PanelBuffer, dest: *PanelBuffer) void {
-        for (dest.pixels, body.pixels, self.atlas.pixels) |*pixel, base, glyph| {
-            pixel.* = if (glyph == 0) base else over(glyph, base);
-        }
+        compositePixels(dest.pixels, body.pixels, self.atlas.pixels);
     }
 };
 
@@ -101,9 +173,10 @@ pub const LayerSet = struct {
         }
         const sx = @as(f64, @floatFromInt(frame.atlas.width)) / @as(f64, @floatFromInt(frame.width));
         const sy = @as(f64, @floatFromInt(frame.atlas.height)) / @as(f64, @floatFromInt(frame.height));
-        for (self.nodes[0..frame.count], frame.boxes[0..frame.count], self.boxes[0..frame.count]) |slot, box, *stored| {
+        for (self.nodes[0..frame.count], frame.boxes[0..frame.count], self.boxes[0..frame.count], frame.under[0..frame.count]) |slot, box, *stored, under| {
             const node = slot.?;
             node.setBuffer(&frame.atlas.base);
+            node.setContrastUnder(&under);
             node.setSourceBox(&.{
                 .x = @as(f64, @floatFromInt(box.x)) * sx,
                 .y = @as(f64, @floatFromInt(box.y)) * sy,
@@ -148,6 +221,89 @@ pub const LayerSet = struct {
     }
 };
 
+/// Shared host lifetime. The body and its atlas are locked by the scene
+/// until replacement. The host clears these references before retirement.
+pub const Surface = struct {
+    layers: LayerSet = .{},
+    sample: ?*glass.Effect = null,
+    body: ?*PanelBuffer = null,
+    atlas: ?*PanelBuffer = null,
+    scale: f32 = 1,
+    active: bool = false,
+
+    pub fn wanted(server: *const Server) bool {
+        return server.glass_engine != null and clearAir(server);
+    }
+
+    pub fn publish(self: *Surface, node: *sn.Buffer, body: *PanelBuffer, frame: ?*const Frame, scale: f32, active: bool) void {
+        self.active = active;
+        self.body = null;
+        self.atlas = null;
+        if (frame) |ink| if (ink.count != 0) {
+            if (node.node.parent) |parent| {
+                if (self.layers.publish(parent, ink)) |_| {
+                    self.body = body;
+                    self.atlas = ink.atlas;
+                    self.scale = scale;
+                    return;
+                } else |_| {}
+            }
+            ink.composite(body, body);
+        };
+        self.layers.deinit();
+        glass.Effect.detach(self.sample);
+        self.sample = null;
+    }
+
+    pub fn place(self: *Surface, server: *Server, node: *sn.Buffer, reveal: ?wlr.Box, visual: ?*glass.Effect) void {
+        if (self.layers.count == 0) return;
+        if (visual != null) {
+            glass.Effect.detach(self.sample);
+            self.sample = null;
+        } else if (self.sample == null) {
+            self.sample = glass.Engine.attach(server.glass_engine, node, &node.node, .contrast_sample);
+        }
+        const serial = if (wanted(server)) glass.Effect.serial(visual orelse self.sample) else 0;
+        self.layers.place(node, reveal, serial);
+    }
+
+    pub fn deinit(self: *Surface) void {
+        self.layers.deinit();
+        glass.Effect.detach(self.sample);
+        self.* = .{};
+    }
+
+    pub fn retire(self: *Surface, node: *sn.Buffer, projected: bool) void {
+        if (projected) if (self.body) |body| if (self.atlas) |atlas| {
+            const raster = PanelBuffer.createUnpooled(self.layers.width, self.layers.height, self.scale) catch null;
+            if (raster) |dest| {
+                compositePixels(dest.pixels, body.pixels, atlas.pixels);
+                node.setBuffer(&dest.base);
+                dest.base.drop();
+            }
+        };
+        self.deinit();
+    }
+};
+
+fn compositePixels(dest: []u32, body: []const u32, atlas: []const u32) void {
+    for (dest, body, atlas) |*pixel, base, glyph| pixel.* = if (glyph == 0) base else over(glyph, base);
+}
+
+fn pixelColor(pixel: u32) [4]f32 {
+    var color: [4]f32 = undefined;
+    for ([_]u5{ 16, 8, 0, 24 }, 0..) |shift, i| color[i] = @as(f32, @floatFromInt((pixel >> shift) & 255)) / 255;
+    return color;
+}
+
+fn clipIntersection(a: paint.ClipRect, b: paint.ClipRect) ?paint.ClipRect {
+    const x = @max(a.x, b.x);
+    const y = @max(a.y, b.y);
+    const right = @min(a.x + a.w, b.x + b.w);
+    const bottom = @min(a.y + a.h, b.y + b.h);
+    return if (right > x and bottom > y) .{ .x = x, .y = y, .w = right - x, .h = bottom - y } else null;
+}
+
 fn mapped(box: wlr.Box, width: i32, height: i32, dst_w: i32, dst_h: i32) wlr.Box {
     const x0 = edge(box.x, width, dst_w);
     const y0 = edge(box.y, height, dst_h);
@@ -179,4 +335,8 @@ test "popup foreground follows grow geometry and uses its own reveal clip" {
     const half_visible: wlr.Box = .{ .x = 0, .y = 24, .width = 50, .height = 26 };
     try std.testing.expectEqual(wlr.Box{ .x = 0, .y = 4, .width = 10, .height = 4 }, intersectionLocal(half, half_visible).?);
     try std.testing.expect(intersectionLocal(half, .{ .x = 0, .y = 30, .width = 50, .height = 20 }) == null);
+}
+
+test "popup contrast retains the premultiplied local fill" {
+    try std.testing.expectEqual([4]f32{ 32.0 / 255.0, 16.0 / 255.0, 8.0 / 255.0, 64.0 / 255.0 }, pixelColor(0x40201008));
 }
