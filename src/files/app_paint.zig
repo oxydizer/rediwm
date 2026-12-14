@@ -222,6 +222,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     self.filename_tip_rect = null;
     if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null and self.selection_band == null) self.renderFilenameTip(cr);
     self.renderPermissionTip(cr);
+    self.renderPlaylistTip(cr);
     if (self.menu != null) self.renderMenu(cr);
     if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null) self.renderTorrentTip(cr);
 
@@ -254,6 +255,26 @@ pub fn renderPermissionTip(self: *App, cr: *c.cairo_t) void {
     // Drawn into the window with nothing blurred behind it, so it is opaque.
     const style = tooltip.look(ui_theme.global.app_toolbar, ui_theme.global.window_fg, ui_theme.shellPalette().accent, false);
     shell_ui.drawTooltip(cr, .{ .x = @floatCast(x), .y = @floatCast(y), .w = @floatCast(width), .h = @floatCast(height) }, &.{label}, style);
+}
+
+pub fn renderPlaylistTip(self: *App, cr: *c.cairo_t) void {
+    // The status bar's playlist segment: hovering it shows the queue's
+    // source folder in full, in the same window-drawn card as the
+    // permission tip.
+    const area = self.playlist_status_rect orelse return;
+    if (self.dialog != null or self.menu != null) return;
+    if (!area.contains(self.mouse_x, self.mouse_y)) return;
+    const list = self.audio_bar.playlist orelse return;
+    if (list.count() == 0) return;
+    const source = std.fs.path.dirname(list.path(0)) orelse return;
+    if (source.len == 0) return;
+    const width: f64 = tooltip.width(@floatCast(measureText(cr, source, shell_ui.textSize(), false)));
+    const height: f64 = tooltip.height(1);
+    const x = std.math.clamp(self.mouse_x + 12, 8, @max(8, @as(f64, @floatFromInt(self.w)) - width - 8));
+    const y = std.math.clamp(self.mouse_y - 34, 8, @max(8, @as(f64, @floatFromInt(self.h - self.footerHeight())) - height));
+    // Drawn into the window with nothing blurred behind it, so it is opaque.
+    const style = tooltip.look(ui_theme.global.app_toolbar, ui_theme.global.window_fg, ui_theme.shellPalette().accent, false);
+    shell_ui.drawTooltip(cr, .{ .x = @floatCast(x), .y = @floatCast(y), .w = @floatCast(width), .h = @floatCast(height) }, &.{source}, style);
 }
 
 pub fn renderButton(self: *App, cr: *c.cairo_t, rect: header.Rect, label_text: []const u8, target_id: usize) void {
@@ -611,6 +632,30 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
             status_x += song_w + sep_w;
             drawText(cr, separator, status_x - sep_w, baseline, shell_ui.statusSize(), false);
         }
+    }
+
+    // The queue's source folder while playlist mode shows: a note icon and
+    // the basename after the filesystem status, which keeps priority — the
+    // basename ellipsizes first, and the segment hides when nothing fits.
+    // The full path rides a tooltip.
+    self.playlist_status_rect = null;
+    const status_separator = " · ";
+    var playlist_source: []const u8 = "";
+    if (@import("app_audio_playlist.zig").mode(self)) {
+        if (self.audio_bar.playlist) |list| {
+            if (list.count() > 0) playlist_source = std.fs.path.dirname(list.path(0)) orelse "";
+        }
+    }
+    if (@import("app_layout.zig").playlistStatusGeometry(self, playlist_source, status_x, measureText(cr, status_text, shell_ui.statusSize(), false), measureText(cr, status_separator, shell_ui.statusSize(), false))) |segment| {
+        setSource(cr, ui_theme.global.window_fg);
+        drawText(cr, status_separator, segment.x, y + 17, shell_ui.statusSize(), false);
+        if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(segment.icon_x), .y = @floatCast(y + 5), .w = 16, .h = 16 })) |icon_layer| {
+            var layer = icon_layer;
+            layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .music, .color = ui_theme.global.window_fg });
+            layer.finish();
+        }
+        drawEllipsis(cr, std.fs.path.basename(playlist_source), segment.text_x, y + 17, segment.text_w, shell_ui.statusSize(), false);
+        self.playlist_status_rect = .{ .x = segment.x, .y = y, .w = (w_f - 52) - segment.x, .h = bar_h };
     }
 
     drawEllipsis(cr, status_text, status_x, y + 17, @max(0, w_f - 52 - status_x), shell_ui.statusSize(), false);

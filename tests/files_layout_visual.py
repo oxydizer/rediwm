@@ -269,8 +269,16 @@ def run():
                 time.sleep(.6)
                 image = window_image(shot("statusbar-460-revealed"))
                 sidebar_bg = image.getpixel((80, 100))
-                queue_ink = probe(image, (10, 86, 150, 300), sidebar_bg)
-                assert queue_ink > 100, f"the reveal did not open the queue ({queue_ink} px)"
+                # The queue is the sidebar's card now: the uppercase heading,
+                # the close button in the Places lock slot, and the row
+                # margins all sit inside the region.
+                queue_ink = probe(image, (8, 44, 152, 300), sidebar_bg)
+                assert queue_ink > 100, f"the reveal did not open the queue card ({queue_ink} px)"
+                # While the queue shows, its source folder rides the status
+                # bar: a note icon and the basename after the statistics.
+                bar_bg = image.getpixel((image.width - 56, 490))
+                source_ink = probe(image, (208, 477, 300, 497), bar_bg)
+                assert source_ink > 4, f"the playlist source segment is missing ({source_ink} px)"
                 assert status() == 's "Playing"', "the reveal interrupted playback"
             print("visual qualification passed")
         finally:

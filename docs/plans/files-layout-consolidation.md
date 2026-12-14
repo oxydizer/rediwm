@@ -1,6 +1,6 @@
 # Files layout consolidation
 
-Status: complete. Batches A–F implemented, qualified and recorded at the
+Status: complete. Batches A–G implemented, qualified and recorded at the
 pushed checkpoint; pre-existing defects tracked as #287 and #290.
 
 ## Objective and scope
@@ -24,7 +24,7 @@ Preserve existing tabs, themes, icons, fonts, resizable sidebar, file views, pro
 
 Keep the native tab strip and window controls unchanged. No branding tag before tabs. Use one navigation row: Back, Forward, Up, the location field with the Search control and its scope chevron embedded inside the field's border, then New, Sort, the connected Grid/Details toggle group, with the contextual Empty Trash control and the overflow chevron at the right edge. Keep Git View accessible through the existing Details split chevron where enabled. Retain Empty Trash in the appropriate Trash context. Remove the visible Refresh button but retain its command. Cut, Copy, Paste and Trash remain accessible through existing context menus and shortcuts. Audit menu coverage and enablement before removing buttons; add missing access through existing command dispatch if necessary. Keep existing search semantics and filters — the retired Filter button's rows live in the Sort menu — and do not import invented prototype options. Preserve all view modes. Use compact icons and overflow for narrow widths rather than restoring an action toolbar (provisional placement; verify minimum width and owner preference).
 
-The sidebar has a scrollable upper content region and a bottom-anchored player section. Normal mode shows existing Places, Drives, bookmarks and Git content. Playlist mode replaces that upper region with the existing queue. It does not overlay files or change the file viewport. Preserve normal sidebar scroll and expansion state across mode changes. Player expansion changes only sidebar available height. Use existing theme, widgets, hover and animation conventions.
+The sidebar has a scrollable upper content region and a bottom-anchored player section. Normal mode shows existing Places, Drives, bookmarks and Git content. Playlist mode replaces that upper region with the existing queue, wearing the sidebar's own card: the uppercase heading, a Close button in the Places lock slot, and Places-style rows; the queue's source folder rides the status bar (a note icon and the basename after the statistics, the full path in a hover tooltip). It does not overlay files or change the file viewport. Preserve normal sidebar scroll and expansion state across mode changes. Player expansion changes only sidebar available height. Use existing theme, widgets, hover and animation conventions.
 
 Expanded player: header and playlist toggle, title, seek slider, elapsed/total time, previous/play-pause/next/repeat/stop. Collapsed player: header, proposed play/pause and playlist toggle; playback continues. Both player states keep the playlist toggle at the left end and the expand chevron at the right, and both wear the sidebar's existing card styling. The collapsed section matches the status bar's height. Do not add a volume control or other playback features as part of this work. Fit controls to actual sidebar width, including minimum width, without overlap. Existing chooser restrictions remain. Preserve existing playback visibility policy unless owner approves a change. When the sidebar is hidden, expose playback access in the existing bottom status bar as specified below.
 
@@ -376,9 +376,10 @@ covered by `tests/files_associations.py`). Fixing the relaunch input
 defect belongs to the window lifecycle/seat path, outside this layout
 work.
 
-**Batch F progress (2026-12-14, complete): the owner's visual refinements.**
-Seven changes on the qualified Batch E layout, each reusing existing
-widgets, geometry and styling (no new visual infrastructure):
+**Batch F progress (2026-12-14, complete): the owner's visual
+refinements.** Seven changes on the qualified Batch E layout, each
+reusing existing widgets, geometry and styling (no new visual
+infrastructure):
 
 1. The collapsed player section is 26 px — the status bar's height
    (`footerHeight` for a non-chooser window, the only window that can
@@ -452,6 +453,57 @@ moved to the new geometry but stay unexecuted behind that failure, as at
 Batch E. #287 is unchanged: `tests/files_relaunch_input.py` keeps failing
 loudly with its list-toggle click at the new Details position.
 
+**Batch G progress (2026-12-14, complete): three further owner
+refinements.** Each reuses existing styling, icons, tooltip
+infrastructure and geometry helpers:
+
+1. The queue is the sidebar's own card: `drawSidebarCard` and the shared
+   `drawSidebarHeader` (now exported) give it the PLACES look — the quiet
+   border and corner radius, the uppercase "PLAYLIST" heading in the
+   section header's band and margins, and rows laid out like the Places
+   rows (icons at 21, labels at 54, 32 px pitch, the playing track in
+   the shared `drawSidebarSelected` pill, the menu-glide hover kept).
+   The heading band drops from 44 px (title plus the source path) to the
+   32 px section header height, so one more row fits at every window
+   height.
+2. The card's header carries a Close (X) button in the slot where the
+   PLACES header keeps its bookmark lock (`closeRect`, ghost button with
+   the native `close` icon). One click restores the normal sidebar
+   content — the queue's own toggle path, which never touches playback.
+   The hover cursor answers over it and its band repaints from motion
+   inside the region, bounded to the button.
+3. The source path left the sidebar header. While playlist mode is
+   active the status bar carries the queue's actual source folder — the
+   first track's directory, not the browsed folder — as a native musical
+   note icon and the folder's basename after the filesystem statistics
+   (`9 items · ♫ Music`): the statistics keep priority, the basename
+   ellipsizes first and the segment hides when a stub no longer fits;
+   the terminal control stays anchored right and the bar keeps its
+   height. Hovering the segment (hover key 951, the stored
+   `playlist_status_rect`) lifts the full source path in the same
+   window-drawn tooltip card as the permission tip, following the
+   pointer like the sidebar transfer tooltips. The segment and the
+   hidden-sidebar media segment are mutually exclusive by construction.
+
+Evidence, all on the final Debug build: `zig build` and
+`-Doptimize=ReleaseSafe` green; `zig build test-files` 1044/6/0 (Git)
+and 1037/13/0 (`-Dgit-integration=false`) — three new regressions: the
+close button's slot and click (sidebar restored, playback untouched),
+the row budget under the 32 px header band, and the status segment's
+yield-to-statistics geometry; `zig build test-files-audio` green end to
+end, now closing the queue through the card's Close button (found by its
+hover cursor, since the sidebar scrollbar shifts the lock slot) before
+reopening it, and hovering the status segment for the path tooltip;
+`zig build test-files-terminal` green; `files_layout_visual` passes
+with regenerated evidence and now probes the revealed queue card
+(heading, lock-slot button, row margins) and the status bar's note
+segment; `files_chrome`, `files_drag` (default and `--trash`),
+`files_recent_history`, `files_ime`, `files_thumbnails` and
+`files_associations` green. The audio suite's `--keep-shots` adds
+`playlist-card` and `playlist-tooltip` evidence next to the Batch F
+views. #287 and #290 are unchanged; `files_controls`' unexecuted tail
+remains behind #290 as before.
+
 Foundation (reviewable, no behavior change): add the shared region getters
 to `app_layout.zig` — footer rect from `footerHeight()` (adopted by
 `renderStatusBar` and `terminalControl`), one sidebar viewport rect, one
@@ -501,15 +553,15 @@ preferences v7 byte, playlist mode ephemeral). The audit section above is
 the record of what was inspected at `fe204ce0`.
 
 Batches B, C and D are implemented, qualified and recorded above; Batch E's
-qualification and Batch F's owner refinements complete the plan. Remaining
+qualification, Batch F's owner refinements and Batch G's three further
+refinements complete the plan. Remaining
 limitations are the pre-existing defects tracked as
 oxydizer/rediwm#287 (relaunched windows ignore input; its regression
 scenario stays in `tests/files_relaunch_input.py`, failing while open) and
 oxydizer/rediwm#290 (five Files suites fail at their I/O-service steps,
 identically at the baseline). Neither is caused by or fixed on this branch;
-nothing in this work regresses them. Batch F's one gap rides on #290:
-`files_controls.py`'s git-section steps (the Details chevron menu, the
-Sort menu's repository filter rows) were moved to the new geometry but the
-failure at the Empty Trash step still precedes them. Keep work on
+nothing in this work regresses them. Batches F and G ride on #290 only
+through `files_controls.py`'s unexecuted git-section tail: the Empty Trash
+failure still precedes those steps. Keep work on
 feat/files-layout-consolidation; do not merge master without owner
 approval.

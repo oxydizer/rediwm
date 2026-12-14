@@ -212,11 +212,36 @@ def run():
                     assert status() == 's "Paused"'
                     click(24, 398)
                     shot("playlist-region")
+                    # The queue wears the sidebar's own card and heading; its
+                    # close button sits in the Places lock slot. The source
+                    # folder rides the status bar with a note icon while the
+                    # queue shows, and hovering it lifts the full path.
+                    shot("playlist-card")
+                    move(300, 527)
+                    time.sleep(.4)
+                    assert cursor() == "default", "the source segment is not a click target: " + cursor()
+                    shot("playlist-tooltip")
+                    move(500, 300)
+                    # The close button is the header band's rightmost pointer
+                    # target; find it and press it: the normal sidebar returns
+                    # without touching playback.
+                    close_x = None
+                    for x in range(200, 150, -2):
+                        move(x, 58)
+                        if cursor() == "pointer":
+                            close_x = x
+                            break
+                    assert close_x is not None, "the queue card's close button is not hit-testable"
+                    click(close_x, 58)
+                    time.sleep(.3)
+                    assert status() == 's "Paused"', "closing the queue interrupted playback"
+                    click(24, 398)  # the section's toggle brings the queue back
+                    time.sleep(.3)
                     # Only supported audio appears: song.wav then z-second.wav.
                     # The queue replaced the sidebar's upper region and keeps
-                    # Music even though Files now shows Home (rows start at
-                    # y 86, 32 px apart, no cap but the space).
-                    click(100, 134)
+                    # Music even though Files now shows Home (the card's
+                    # rows start at y 74, 32 px apart, no cap but the space).
+                    click(100, 122)
                     wait_for(lambda: "z-second.wav" in mpris("Metadata"),
                              "playlist did not play the second audio file from Music")
                     # Keyboard navigation reaches tracks below the visible rows.
@@ -259,7 +284,7 @@ def run():
                     move(100, 200)
                     action("scroll", {"dx": 0, "dy": -600})
                     time.sleep(.4)
-                    click(100, 102)
+                    click(100, 90)
                     wait_for(lambda: "song.wav" in mpris("Metadata"),
                              "wheel scrolling did not reach the queue")
                     click(73, 524)
@@ -306,10 +331,10 @@ def run():
                     time.sleep(.6)
                     shot("player-statusbar-open")
                     # The queue fills the sidebar's region above the section:
-                    # seven rows fit at this size. The playing track (song.wav,
+                    # eight rows fit at this size. The playing track (song.wav,
                     # after the wheel step) is the first row, so the fourth
                     # visible row is zz-01.
-                    click(76, 198)
+                    click(76, 186)
                     wait_for(lambda: "zz-01.wav" in mpris("Metadata"),
                              "the status bar's playlist did not open the queue")
                     assert status() == 's "Playing"', "opening the queue interrupted playback"

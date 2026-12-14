@@ -37,7 +37,7 @@ pub fn drawSidebarCard(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64) void {
     c.cairo_stroke(cr);
 }
 
-fn drawSidebarHeader(
+pub fn drawSidebarHeader(
     cr: *c.cairo_t,
     label: []const u8,
     y: i32,

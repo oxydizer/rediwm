@@ -355,6 +355,9 @@ pub const App = struct {
     filename_tip_visible: bool = false,
     /// Window-local bounds, refreshed by renderFilenameTip for the glass subsurface.
     filename_tip_rect: ?header.Rect = null,
+    /// The status bar's playlist-source segment, refreshed by
+    /// renderStatusBar: hovering it shows the queue's source path.
+    playlist_status_rect: ?header.Rect = null,
     sort_feedback: SelectionFade = .{},
     drag_origin: ?struct { x: f64, y: f64 } = null,
     drag_ready: bool = false,
@@ -1249,6 +1252,7 @@ pub const App = struct {
     pub const renderGitViewToggle = app_paint.renderGitViewToggle;
     pub const render = app_paint.render;
     pub const renderPermissionTip = app_paint.renderPermissionTip;
+    pub const renderPlaylistTip = app_paint.renderPlaylistTip;
     pub const renderButton = app_paint.renderButton;
     pub const renderConflictButton = app_paint.renderConflictButton;
     pub const fieldFontSize = app_paint.fieldFontSize;

@@ -132,6 +132,12 @@ pub fn hoverKey(self: *App) usize {
     if (@import("app_layout.zig").statusMediaRect(self)) |area| {
         if (area.contains(x, y)) return 950;
     }
+    // The queue's source segment in the status bar: a hover that carries a
+    // tooltip, so the transition repaints the whole window (the tooltip
+    // floats above the footer, outside any bounded key).
+    if (self.playlist_status_rect) |area| {
+        if (area.contains(x, y)) return 951;
+    }
     if (self.terminalHit(x, y)) |index| return 900 + index;
     if (self.sidebar_resize != null or self.overSidebarDivider(x, y)) return 0;
     // The queue replaced the section headers: they take no hover.
@@ -357,11 +363,13 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         }
         self.invalidateHover(old_hover, new_hover);
     } else if (new_hover == std.math.maxInt(usize) - 2001 or
-        new_hover == std.math.maxInt(usize) - 2002)
+        new_hover == std.math.maxInt(usize) - 2002 or
+        new_hover == 951)
     {
-        // Sidebar transfer tooltips follow the pointer even while their
-        // owning hover key remains unchanged. Repaint to clear the old
-        // tooltip position before drawing it at the new one.
+        // Sidebar transfer tooltips and the status bar's playlist-source
+        // tooltip follow the pointer even while their owning hover key
+        // remains unchanged. Repaint to clear the old tooltip position
+        // before drawing it at the new one.
         self.invalidate();
     }
 

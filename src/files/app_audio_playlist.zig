@@ -14,8 +14,11 @@ const draw = @import("app_draw.zig");
 const c = @import("c_gfx");
 const tr = @import("i18n").tr;
 const header = @import("header.zig");
+const sidebar_paint = @import("app_sidebar_paint.zig");
 const row_height = 32;
-const heading = 44;
+/// The card header band, the same height as the sidebar's own section
+/// headers (`SidebarLayout.header_height`); the rows begin under it.
+const heading = 32;
 
 /// Playlist mode: the queue replaces the sidebar's upper content region.
 /// Painting follows this whenever the section shows; input handlers add
@@ -48,6 +51,29 @@ pub fn rows(self: *App) usize {
     return @intFromFloat(@max(0, area.h - heading - 6) / row_height);
 }
 
+/// One queue row's box, in the sidebar's own row geometry (the Places
+/// rows' margins): the shared hit, highlight and damage rectangle.
+fn rowRect(self: *App, area: header.Rect, row: usize) header.Rect {
+    const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
+    return .{
+        .x = area.x + 10,
+        .y = area.y + heading + @as(f64, @floatFromInt(row * row_height)),
+        .w = @max(0, self.sidebarContentWidth() - 20 - gutter),
+        .h = row_height,
+    };
+}
+
+/// The card's close button, in the slot where the Places header keeps its
+/// bookmark lock: it restores the normal sidebar content without touching
+/// playback.
+pub fn closeRect(self: *App) ?header.Rect {
+    if (!mode(self)) return null;
+    const area = region(self) orelse return null;
+    const right = @min(self.sidebarContentWidth() - 8, @as(f64, @floatFromInt(self.sidebarWidth())));
+    if (right < 64) return null;
+    return .{ .x = right - 24, .y = area.y + 4, .w = 24, .h = 24 };
+}
+
 /// The queue's box (the region with its side padding) for the highlight
 /// glide, damage and empty-state text.
 fn box(self: *App) menu.Rect {
@@ -78,8 +104,9 @@ fn scrollGeometry(self: *App) ?scrollbar.Geometry {
 
 fn rowAt(self: *App, x: f64, y: f64) ?usize {
     const area = region(self) orelse return null;
-    const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
-    if (x < area.x + 6 or x >= area.x + area.w - 6 - gutter or y < area.y + heading or y >= area.y + heading + @as(f64, @floatFromInt(rows(self) * row_height))) return null;
+    if (y < area.y + heading or y >= area.y + heading + @as(f64, @floatFromInt(rows(self) * row_height))) return null;
+    const first = rowRect(self, area, 0);
+    if (x < first.x or x >= first.x + first.w) return null;
     const index = self.audio_bar.playlist_first + @as(usize, @intFromFloat((y - area.y - heading) / row_height));
     return if (index < count(self)) index else null;
 }
@@ -146,7 +173,6 @@ pub fn damageArea(self: *App) header.Rect {
 pub fn highlightBox(self: *App, pos: f32) ?header.Rect {
     if (!mode(self) or count(self) == 0) return null;
     const area = region(self).?;
-    const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
     const local = pos - @as(f32, @floatFromInt(self.audio_bar.playlist_first));
     var y = area.y + heading + @as(f64, local) * row_height;
     var h: f64 = row_height;
@@ -158,7 +184,8 @@ pub fn highlightBox(self: *App, pos: f32) ?header.Rect {
     }
     if (y + h > bottom) h = bottom - y;
     if (h < 1) return null;
-    return .{ .x = area.x + 6, .y = y, .w = area.w - 12 - gutter, .h = h };
+    const first = rowRect(self, area, 0);
+    return .{ .x = first.x, .y = y, .w = first.w, .h = h };
 }
 
 /// The playing track's place in the snapshot, if it is there.
@@ -224,6 +251,13 @@ pub fn button(self: *App, code: u32, pressed: bool) bool {
         self.focus = .playlist;
     }
     if (code != 0x110) return true;
+    // The card's close button: the normal sidebar content returns.
+    if (closeRect(self)) |close| {
+        if (close.contains(x, y)) {
+            if (self.audio_bar.playlist_open) toggle(self);
+            return true;
+        }
+    }
     if (scrollGeometry(self)) |geo| {
         if (scrollbar.press(geo, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first))) |press| {
             switch (press) {
@@ -251,6 +285,9 @@ pub fn motion(self: *App, x: f64, y: f64) bool {
     if (!area.contains(x, y)) return false;
     self.mouse_x = x;
     self.mouse_y = y;
+    // The close button paints its hover from the pointer; keep its band
+    // fresh without touching the rest of the window.
+    if (closeRect(self)) |close| self.addDamage(.{ .x = close.x - 2, .y = close.y - 2, .w = close.w + 4, .h = close.h + 4 });
     if (rowAt(self, x, y)) |index| {
         if (index != self.audio_bar.playlist_selected) {
             self.audio_bar.playlist_selected = index;
@@ -312,39 +349,70 @@ pub fn cursor(self: *App) ?[:0]const u8 {
     if (!active(self)) return null;
     const area = region(self) orelse return null;
     if (!area.contains(self.mouse_x, self.mouse_y)) return null;
+    if (closeRect(self)) |close| {
+        if (close.contains(self.mouse_x, self.mouse_y)) return "pointer";
+    }
     return if (rowAt(self, self.mouse_x, self.mouse_y) != null) "pointer" else "default";
 }
 
 pub fn paint(self: *App, cr: *c.cairo_t) void {
     if (!mode(self)) return;
     const area = region(self) orelse return;
-    const bounds = box(self);
-    draw.setSource(cr, ui.theme.global.sidebarForeground());
-    draw.drawText(cr, tr("Playlist"), area.x + 12, area.y + 18, ui.cairo.textSize(), true);
-    const list = self.audio_bar.playlist;
-    const origin = if (list != null and list.?.count() > 0) std.fs.path.dirname(list.?.path(0)) orelse "" else "";
-    draw.drawEllipsis(cr, origin, area.x + 12, area.y + 36, bounds.w - 24, ui.cairo.statusSize(), false);
+    const content_width = self.sidebarContentWidth();
+    // The queue wears the sidebar's own card: the same quiet fill and
+    // hairline stroke as the other sections, the uppercase heading, and
+    // rows laid out like the Places rows.
+    sidebar_paint.drawSidebarCard(cr, 8, area.y, @max(0, content_width - 16), area.h);
+    sidebar_paint.drawSidebarHeader(cr, tr("PLAYLIST"), @intFromFloat(area.y), content_width, true, false);
+    if (closeRect(self)) |close| {
+        if (ui.cairo.Layer.begin(cr, .{ .x = @floatCast(close.x), .y = @floatCast(close.y), .w = @floatCast(close.w), .h = @floatCast(close.h) })) |begun| {
+            var layer = begun;
+            ui.widgets.button.paint(&layer.renderer, layer.local(), .{
+                .variant = .ghost,
+                .icon = .close,
+                .icon_scale = 16.0 / 24.0,
+                .label = tr("Close playlist"),
+            }, .{
+                .pointer = if (self.dialog == null and self.menu == null and close.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
+            });
+            layer.finish();
+        }
+    }
     const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
     if (self.menu_glide.frame.alpha > 0) if (highlightBox(self, self.menu_glide.frame.pos)) |hl| {
         c.cairo_save(cr);
-        c.cairo_rectangle(cr, area.x + 6, area.y + heading, area.w - 12 - gutter, @as(f64, @floatFromInt(rows(self) * row_height)));
+        c.cairo_rectangle(cr, area.x + 10, area.y + heading, @max(0, content_width - 20 - gutter), @as(f64, @floatFromInt(rows(self) * row_height)));
         c.cairo_clip(cr);
         menu.highlight(cr, .{ .x = hl.x, .y = hl.y, .w = hl.w, .h = hl.h }, self.menu_glide.frame.alpha, true);
         c.cairo_restore(cr);
     };
+    const metrics = draw.fontMetrics(cr, ui.cairo.textSize());
     for (0..rows(self)) |row| {
         const index = self.audio_bar.playlist_first + row;
         if (index >= count(self)) break;
-        const path = list.?.path(index);
-        const row_box: menu.Rect = .{ .x = area.x + 6, .y = area.y + heading + @as(f64, @floatFromInt(row * row_height)), .w = area.w - 12 - gutter, .h = row_height };
+        const path = self.audio_bar.playlist.?.path(index);
+        const row_box = rowRect(self, area, row);
         c.cairo_save(cr);
         c.cairo_rectangle(cr, row_box.x, row_box.y, row_box.w, row_box.h);
         c.cairo_clip(cr);
-        menu.row(cr, row_box, .{ .label = "", .icon = if (self.audio_state.isTrack(path)) .music else .play, .selected = false }, true);
+        if (self.audio_state.isTrack(path)) {
+            ui.cairo.drawSidebarSelected(cr, .{ .x = @floatCast(row_box.x), .y = @floatCast(row_box.y), .w = @floatCast(row_box.w), .h = @floatCast(row_box.h) });
+        }
+        if (ui.cairo.Layer.begin(cr, .{ .x = 21, .y = @floatCast(row_box.y + 3), .w = 24, .h = 24 })) |icon_layer| {
+            var layer = icon_layer;
+            layer.renderer.drawIcon(0, 0, 24, 24, .{
+                .id = if (self.audio_state.isTrack(path)) .music else .play,
+                .color = ui.theme.global.app_icon,
+            });
+            layer.finish();
+        }
         draw.setSource(cr, ui.theme.global.sidebarForeground());
-        draw.drawEllipsis(cr, std.fs.path.basename(path), row_box.x + 36, row_box.y + 21, row_box.w - 44, ui.cairo.textSize(), false);
+        draw.drawEllipsis(cr, std.fs.path.basename(path), 54, row_box.y + (30 - metrics.ascent - metrics.descent) / 2 + metrics.ascent, @max(0, row_box.w - 54 + 10), ui.cairo.textSize(), false);
         c.cairo_restore(cr);
     }
-    if (count(self) == 0) draw.drawText(cr, tr("No audio files"), area.x + 12, area.y + heading + 21, ui.cairo.textSize(), false);
+    if (count(self) == 0) {
+        draw.setSource(cr, ui.theme.global.sidebarForeground());
+        draw.drawText(cr, tr("No audio files"), 54, area.y + heading + (30 - metrics.ascent - metrics.descent) / 2 + metrics.ascent, ui.cairo.textSize(), false);
+    }
     if (scrollGeometry(self)) |g| ui.cairo.drawScrollbar(cr, scrollbar.look(g, .{}, self.scrollbar_width, ui.theme.shellPalette()));
 }

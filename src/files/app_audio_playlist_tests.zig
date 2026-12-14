@@ -39,6 +39,7 @@ test "the queue takes and restores explicit keyboard focus" {
 }
 
 const App_model_Focus = @import("app_model.zig").Focus;
+const app_layout = @import("app_layout.zig");
 
 test "queue keys consume only what they handle" {
     var app = geometryApp(true);
@@ -141,4 +142,69 @@ test "file selection is independent of the queue's selection" {
     try std.testing.expectEqual(@as(usize, 7), app.audio_bar.playlist_selected);
     // The fixture has no deinit: return what the test allocated.
     app.items.clearAndFree(app.allocator);
+}
+
+test "the queue card's close button restores the sidebar without touching playback" {
+    var app = geometryApp(true);
+    app.audio_bar.playlist_open = true;
+    app.focus = .playlist;
+    app.audio_bar.focus_restore = .file_view;
+    const close = playlist.closeRect(&app).?;
+    const area = playlist.damageArea(&app);
+    // The lock slot: the header band's right end, inside the region.
+    try std.testing.expectEqual(@as(f64, 24), close.w);
+    try std.testing.expectEqual(@as(f64, 24), close.h);
+    try std.testing.expect(close.y >= area.y and close.y + close.h <= area.y + 32);
+    try std.testing.expect(close.x + close.w <= @as(f64, @floatFromInt(app.sidebarWidth())) - 8);
+    // The hover cursor answers over it.
+    app.mouse_x = close.x + 12;
+    app.mouse_y = close.y + 12;
+    try std.testing.expectEqualStrings("pointer", playlist.cursor(&app).?);
+    // One click closes the queue and restores the focus it took; the
+    // playback state survives untouched.
+    try std.testing.expectEqual(@as(bool, true), playlist.button(&app, 0x110, true));
+    try std.testing.expect(!app.audio_bar.playlist_open);
+    try std.testing.expectEqual(App_model_Focus.file_view, app.focus);
+    try std.testing.expect(app.audio_state.status == .playing);
+    // A press elsewhere in the header band consumes without closing.
+    app.audio_bar.playlist_open = true;
+    app.focus = .playlist;
+    app.mouse_x = area.x + 40;
+    app.mouse_y = area.y + 16;
+    try std.testing.expectEqual(@as(bool, true), playlist.button(&app, 0x110, true));
+    try std.testing.expect(app.audio_bar.playlist_open);
+}
+
+test "the queue's row budget is the card below its header band" {
+    var app = geometryApp(true);
+    app.audio_bar.playlist_open = true;
+    const area = playlist.damageArea(&app);
+    // The heading is the sidebar header height; every visible row fits
+    // under it inside the region, and one more would not.
+    const shown = playlist.rows(&app);
+    const used: f64 = 32 + 6 + @as(f64, @floatFromInt(shown * 32));
+    try std.testing.expect(used <= area.h);
+    try std.testing.expect(used + 32 > area.h);
+}
+
+test "the status bar's playlist segment yields to the filesystem statistics" {
+    var app = geometryApp(true);
+    // The queue closed: no segment, whatever the source.
+    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "/music", 222, 40, 10) == null);
+    app.audio_bar.playlist_open = true;
+    // No source, no segment.
+    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "", 222, 40, 10) == null);
+    // Wide window: after the statistics, before the terminal's space.
+    const segment = app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 222, 40, 10).?;
+    try std.testing.expectEqual(@as(f64, 222 + 40 + 10), segment.x);
+    try std.testing.expect(segment.icon_x > segment.x);
+    try std.testing.expect(segment.text_x + segment.text_w <= @as(f64, @floatFromInt(app.w - 52)));
+    try std.testing.expect(segment.text_w >= 24);
+    // Statistics keep priority: a long status leaves nothing, and the
+    // segment hides rather than running under it.
+    app.w = 520;
+    app.sidebar_px = 160;
+    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 174, 280, 10) == null);
+    const short = app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 174, 200, 10).?;
+    try std.testing.expect(short.text_x + 24 <= @as(f64, @floatFromInt(app.w - 52)));
 }
