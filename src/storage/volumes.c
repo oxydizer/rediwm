@@ -41,6 +41,7 @@ typedef struct {
     vol_monitor *m;
     int unmount;
     gboolean automatic;
+    uint64_t generation, incarnation;
     char object[sizeof(((vol_record *)0)->object)];
     vol_result result;
     GList link;
@@ -371,6 +372,25 @@ static GDBusCallFlags command_options(const command *cmd, GVariantBuilder *optio
     return G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION;
 }
 
+static gboolean automatic_current(vol_monitor *m, command *cmd, GDBusObject *object)
+{
+    if (m->retiring || !object || !cmd->generation || !cmd->incarnation ||
+        cmd->generation != m->provider_generation || m->provider_generation == UINT64_MAX)
+        return FALSE;
+    char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(m->manager));
+    if (!owner)
+        return FALSE;
+    g_free(owner);
+    vol_record record = {0};
+    if (!fill_record(m, object, &record) || record.object_incarnation != cmd->incarnation ||
+        record.mount_state != 1 || record.mount[0] || !record.fstype[0] ||
+        !record.policy_flags_known || record.hint_ignore || record.hint_system || record.optical)
+        return FALSE;
+    return !strcmp(record.bus, "usb") || !strcmp(record.bus, "sdio") ||
+        !strcmp(record.media, "flash_sd") || !strcmp(record.media, "flash_sdhc") ||
+        !strcmp(record.media, "flash_sdxc");
+}
+
 static gboolean run_command(gpointer data)
 {
     command *cmd = data;
@@ -378,7 +398,8 @@ static gboolean run_command(gpointer data)
     GDBusProxy *filesystem = NULL;
     GDBusObject *object = m->manager ? g_dbus_object_manager_get_object(m->manager, cmd->object) : NULL;
     if (object) {
-        filesystem = interface_of(object, UD_FILESYSTEM);
+        if (!cmd->automatic || automatic_current(m, cmd, object))
+            filesystem = interface_of(object, UD_FILESYSTEM);
         g_object_unref(object);
     }
     if (!filesystem) {
@@ -386,7 +407,7 @@ static gboolean run_command(gpointer data)
         memset(&result, 0, sizeof result);
         result.unmount = cmd->unmount;
         copy_path(result.object, sizeof result.object, cmd->object);
-        copy_text(result.code, sizeof result.code, "rediwm.Error.Gone");
+        copy_text(result.code, sizeof result.code, cmd->automatic ? "rediwm.Error.StaleAutomaticMount" : "rediwm.Error.Gone");
         push_result(cmd, &result);
         return G_SOURCE_REMOVE;
     }
@@ -542,7 +563,7 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count)
     return changed;
 }
 
-static int submit(vol_monitor *m, const char *object, int unmount)
+static int submit(vol_monitor *m, const char *object, int unmount, uint64_t generation, uint64_t token)
 {
     if (!object || strlen(object) >= sizeof(((command *)0)->object) || !g_variant_is_object_path(object))
         return 0;
@@ -551,6 +572,9 @@ static int submit(vol_monitor *m, const char *object, int unmount)
         return 0;
     cmd->m = m;
     cmd->unmount = unmount;
+    cmd->automatic = generation != 0;
+    cmd->generation = generation;
+    cmd->incarnation = token;
     copy_path(cmd->object, sizeof cmd->object, object);
     g_mutex_lock(&m->lock);
     m->outstanding++;
@@ -565,12 +589,18 @@ static int submit(vol_monitor *m, const char *object, int unmount)
 
 int vol_try_mount(vol_monitor *m, const char *object)
 {
-    return submit(m, object, 0);
+    return submit(m, object, 0, 0, 0);
 }
 
 int vol_try_unmount(vol_monitor *m, const char *object)
 {
-    return submit(m, object, 1);
+    return submit(m, object, 1, 0, 0);
+}
+
+int vol_try_auto_mount(vol_monitor *m, const char *object, uint64_t generation, uint64_t token)
+{
+    if (!generation || !token) return 0;
+    return submit(m, object, 0, generation, token);
 }
 
 int vol_next_result(vol_monitor *m, vol_result *out)

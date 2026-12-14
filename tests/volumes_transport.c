@@ -98,6 +98,15 @@ int main(void)
     fail_allocation = 0;
     cleanup(&m);
 
+    init(&m);
+    assert(!vol_try_auto_mount(&m, "/a", 0, 1));
+    assert(!vol_try_auto_mount(&m, "/a", 1, 0));
+    assert(vol_try_auto_mount(&m, "/a", 1, 1));
+    assert(g_main_context_iteration(m.context, FALSE));
+    assert(vol_next_result(&m, &result));
+    assert(!result.ok && !strcmp(result.code, "rediwm.Error.StaleAutomaticMount"));
+    cleanup(&m);
+
     /* Model an in-flight callback and an unread completion at retirement. */
     init(&m);
     command *cmd = calloc(1, sizeof *cmd);
