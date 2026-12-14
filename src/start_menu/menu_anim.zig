@@ -54,7 +54,7 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
         menu.paintContent();
         // Painting publishes the buffer at its natural size.
         // Restore the projected geometry before rendering this frame.
-        if (menu.projector.on()) menu.applyPresentation(now_ms);
+        if (menu.projector.on() or menu.foreground.active) menu.applyPresentation(now_ms);
         // A blink phase flip or caret glide repaints without touching any
         // curve, so `sampleChanged` never sees it.
         anim.observeNoteChanged();

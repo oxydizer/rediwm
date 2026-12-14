@@ -3,6 +3,7 @@ const i18n = @import("i18n");
 const std = @import("std");
 const popup_style = @import("popup_style.zig");
 const glass = @import("glass.zig");
+const popup_foreground = @import("popup_foreground.zig");
 const wlr = @import("wlroots");
 const sn = @import("node.zig");
 const Output = @import("Output.zig");
@@ -27,6 +28,7 @@ pub const Popup = struct {
     buffer_node: *sn.Buffer,
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
+    foreground: popup_foreground.Surface = .{},
     factor: f32 = 1,
     slide: Anim = .{},
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
@@ -62,6 +64,7 @@ pub const Popup = struct {
     }
 
     pub fn tick(self: *Popup, now_ms: i64) bool {
+        if (self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
@@ -73,6 +76,7 @@ pub const Popup = struct {
     fn place(self: *Popup, now_ms: i64) bool {
         const moving = self.placeBuffer(now_ms);
         popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        self.foreground.place(self.output.server, self.buffer_node, self.projector.reveal, self.glass_effect);
         return moving;
     }
 
@@ -84,6 +88,7 @@ pub const Popup = struct {
 
     pub fn destroy(self: *Popup) void {
         if (self.output.server.input.open_battery == self) self.output.server.input.open_battery = null;
+        self.foreground.retire(self.buffer_node, self.projector.on());
         if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
             self.material.release();
@@ -159,6 +164,13 @@ pub const Popup = struct {
         renderer.palette = palette;
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         popup_style.background(&renderer, buf, 368, 536, if (side) 0 else 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
+        const adaptive = popup_foreground.Surface.wanted(self.output.server);
+        var frame: ?popup_foreground.Frame = if (adaptive)
+            popup_foreground.Frame.init(width, height, scale, self.factor) catch null
+        else
+            null;
+        defer if (frame) |*ink| ink.atlas.base.drop();
+        if (frame) |*ink| ink.bind(&renderer);
         const card_t = popup_style.cardPalette(palette);
         const state = bar.battery_state;
         var pct: [16]u8 = undefined;
@@ -233,6 +245,7 @@ pub const Popup = struct {
             .proximity_y = settings_sample.y,
         } }, .computed_x = 20, .computed_y = 474, .computed_width = 328, .computed_height = 36 };
         paint.paint(&self.settings_button, &renderer);
+        self.foreground.publish(self.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(width, height);
         self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), width, height, 12) orelse

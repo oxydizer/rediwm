@@ -22,6 +22,7 @@ pub const Surface = struct {
     blur: f32 = 0,
     /// A background material replaces the root fill.
     material: bool = false,
+    clear_air: bool = false,
 };
 
 /// The surface of a popup whose projector is `on`.
@@ -30,6 +31,7 @@ pub fn surfaceFor(server: *const Server, on: bool) Surface {
     var surface: Surface = if (on) .{ .projected = true, .alpha = laser_scene.popupSurfaceAlpha(server) orelse 1, .blur = laser_scene.blur(server) } else .{};
     if (material_scene.current(server)) |look| {
         surface.material = true;
+        surface.clear_air = look.preset == .clear;
         surface.blur = @max(surface.blur, look.blur);
     }
     return surface;
@@ -58,7 +60,12 @@ pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *
 
 pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn.Buffer, factor: f32, surface: Surface) void {
     const tokens = ui.theme.global;
-    const wanted = if (surface.projected or surface.material) surface.blur > 0 or (!surface.projected and tokens.popup_blur) else tokens.popup_blur;
+    const wanted = if (surface.clear_air)
+        surface.blur > 0
+    else if (surface.projected or surface.material)
+        surface.blur > 0 or (!surface.projected and tokens.popup_blur)
+    else
+        tokens.popup_blur;
     if (!wanted) {
         glass.Effect.detach(effect.*);
         effect.* = null;

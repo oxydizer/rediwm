@@ -61,7 +61,7 @@ static void registry_checks(void)
 	assert(!rediwm_glass_effect_info(&target->node, &info));
 	assert(rediwm_glass_effect_info(&effect->node->node, &info));
 	assert(info.target == target && info.sigma == 22 && info.saturation == 1.5f && info.opacity == 1);
-	assert(!info.held && info.serial);
+	assert(!info.held && !info.sample_only && info.serial);
 	rediwm_glass_configure(effect, 10, .5f);
 	assert(rediwm_glass_effect_info(&effect->node->node, &info) && info.radius == 10 && info.opacity == .5f);
 	// A node address may be reused; the serial is not.
@@ -90,6 +90,12 @@ static void registry_checks(void)
 	assert(other && rediwm_glass_effect_info(&other->node->node, &info));
 	assert(info.serial != other_info.serial);
 	assert(info.sigma == 8 && info.saturation == 1.6f);
+	rediwm_glass_detach(other);
+	other = rediwm_glass_attach(engine, panel, &panel->node, GLASS_CONTRAST_SAMPLE);
+	assert(other && rediwm_glass_effect_info(&other->node->node, &info));
+	assert(info.sample_only && info.target == panel && info.serial);
+	assert(info.sigma > 0 && info.sigma < 1 && info.opacity == 1);
+
 	rediwm_glass_destroy(engine);
 	assert(wl_list_length(&own->tree.children) == 1); // the panel; its effect went
 	rediwm_scene_destroy(own);

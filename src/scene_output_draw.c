@@ -172,7 +172,7 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         c->carried = false;
         rediwm_scene_output_reblurs++;
     }
-    if (!c->valid || !c->backdrop || !pixman_region32_not_empty((pixman_region32_t *)clip)) return;
+    if (e->glass.sample_only || !c->valid || !c->backdrop || !pixman_region32_not_empty((pixman_region32_t *)clip)) return;
     const struct wlr_box dst = device_box(e->box, v);
     struct rediwm_pass_shape shape = {.box = dst};
     if (e->item.clip) {

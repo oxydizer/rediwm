@@ -24,6 +24,7 @@ struct rediwm_glass_info {
   uint64_t serial;
   // Keep the last blur while this effect moves (a dragged opaque titlebar).
   bool held;
+  bool sample_only; // produce a backdrop for glyphs, not a visible glass layer
 };
 // False when `node`  is not a glass effect.
 bool rediwm_glass_effect_info(struct rediwm_node *node, struct rediwm_glass_info *out);
