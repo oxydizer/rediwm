@@ -464,3 +464,19 @@ test "projection beams default on and can be disabled independently" {
     try applyCompositorKey(&config, std.testing.allocator, "projection_beams", "true");
     try std.testing.expect(config.projection_beams);
 }
+
+
+test "taskbar material fields accept only static presets and independent intensity" {
+    const a = std.testing.allocator;
+    var c: @import("loader.zig").CompositorConfig = .{};
+    try std.testing.expectEqual(types.TaskbarMaterial.clear, c.taskbar_material);
+    try std.testing.expectEqual(@as(f32, 0.65), c.taskbar_material_intensity);
+    try applyCompositorKey(&c, a, "taskbar_material", "\"frosted\"");
+    try applyCompositorKey(&c, a, "taskbar_material_intensity", "0.25");
+    try std.testing.expectEqual(types.TaskbarMaterial.frosted, c.taskbar_material);
+    try std.testing.expectEqual(@as(f32, 0.25), c.taskbar_material_intensity);
+    try std.testing.expectEqual(types.PopupMaterial.smoke, c.popup_material);
+    try std.testing.expectEqual(@as(f32, 0.65), c.popup_material_intensity);
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&c, a, "taskbar_material", "\"smoke\""));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&c, a, "taskbar_material_intensity", "1.5"));
+}

@@ -236,8 +236,10 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     // reconciliation), so a settings change that nothing else repaints must
     // still get a frame, or the transition lingers until unrelated activity.
     // This includes the taskbar's glyph-layer policy, which follows the
-    // preset and the two enable keys.
+    // taskbar-owned preset and enable key.
     if (old.compositor.taskbar_material_enabled != new.compositor.taskbar_material_enabled or
+        old.compositor.taskbar_material != new.compositor.taskbar_material or
+        old.compositor.taskbar_material_intensity != new.compositor.taskbar_material_intensity or
         old.compositor.popup_material_enabled != new.compositor.popup_material_enabled or
         old.compositor.popup_material != new.compositor.popup_material or
         old.compositor.popup_material_intensity != new.compositor.popup_material_intensity or

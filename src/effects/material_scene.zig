@@ -35,6 +35,10 @@ pub fn current(server: *const Server) ?popup_material.Look {
     return popup_material.resolve(server.config.compositor, available(server), laser_scene.Hub.motionAllowed(server));
 }
 
+pub fn currentTaskbar(server: *const Server) ?popup_material.Look {
+    return popup_material.resolveTaskbar(server.config.compositor, available(server));
+}
+
 pub fn frosted(server: *const Server) ?popup_material.Look {
     if (!available(server)) return null;
     return popup_material.look(.{ .enabled = true, .preset = .frosted, .intensity = 1, .animated = false }, false);
@@ -51,6 +55,7 @@ pub const Surface = struct {
     /// The theme fill it replaces, straight RGB(A).
     fill: [4]f32,
     forced_frosted: bool = false,
+    taskbar: bool = false,
 };
 
 pub const Material = struct {
@@ -91,7 +96,7 @@ pub const Material = struct {
                 // Keep the material eligible for registration on the next sync.
             }
         }
-        self.look = if (surface.forced_frosted) frosted(server) else current(server);
+        self.look = if (surface.taskbar) currentTaskbar(server) else if (surface.forced_frosted) frosted(server) else current(server);
         const look = self.look orelse return self.fallback();
         const w: f32 = @floatFromInt(node.dst_width);
         const h: f32 = @floatFromInt(node.dst_height);

@@ -276,8 +276,7 @@ msgstr "Autoriser les connexions de cet appareil sans confirmation."
 msgid "Allow pairing with this device?"
 msgstr "Autoriser l'association avec cet appareil ?"
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 msgid "Allow tearing in games"
 msgstr "Autoriser le tearing dans les jeux"
 
@@ -6221,8 +6220,7 @@ msgstr "Utilisateurs"
 msgid "Uses the main theme. Apply again after changing it; restart apps to see the colors."
 msgstr "Utilise le thème principal. Appliquez de nouveau après toute modification ; redémarrez les applications pour voir les couleurs."
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 msgid "Variable refresh rate"
 msgstr "Taux de rafraîchissement variable"
 
@@ -7423,7 +7421,6 @@ msgstr ""
 msgid "mouse touchpad trackball default custom inherit"
 msgstr ""
 
-
 #. SSH settings draft; native review pending.
 #, fuzzy
 msgid "A file already exists at that location. Choose another name."
@@ -7793,8 +7790,7 @@ msgstr "Horizontal"
 msgid "Vertical"
 msgstr "Vertical"
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 #, fuzzy
 msgid "Scrolling direction"
 msgstr "Sens de défilement"
@@ -7888,3 +7884,60 @@ msgstr "Ce volume est en lecture seule."
 
 msgid "Unknown transfer outcome, check device connection"
 msgstr "Résultat du transfert inconnu, vérifiez la connexion du périphérique"
+
+msgid "Materials"
+msgstr "Matériaux"
+
+msgid "Popup material"
+msgstr "Matériau des fenêtres contextuelles"
+
+msgid "Taskbar material"
+msgstr "Matériau de la barre des tâches"
+
+msgid "Popup material intensity"
+msgstr "Intensité du matériau contextuel"
+
+msgid "Taskbar material intensity"
+msgstr "Intensité du matériau de la barre des tâches"
+
+msgid "Geometry"
+msgstr "Géométrie"
+
+msgid "Window buttons"
+msgstr "Boutons de fenêtres"
+
+msgid "Clock"
+msgstr "Horloge"
+
+msgid "Window previews"
+msgstr "Aperçus des fenêtres"
+
+msgid "Start button"
+msgstr "Bouton Démarrer"
+
+msgid "Popup projection"
+msgstr "Projection des fenêtres contextuelles"
+
+msgid "Animate material"
+msgstr "Animer le matériau"
+
+msgid "Smoke"
+msgstr "Fumée"
+
+msgid "Frosted glass"
+msgstr "Verre dépoli"
+
+msgid "Clear air"
+msgstr "Air clair"
+
+msgid "popup background smoke frosted glass clear air"
+msgstr "fond contextuel fumée verre dépoli air clair"
+
+msgid "popup background strength"
+msgstr "intensité du fond contextuel"
+
+msgid "taskbar glass clear air"
+msgstr "barre des tâches verre air clair"
+
+msgid "taskbar background strength"
+msgstr "intensité du fond de la barre des tâches"

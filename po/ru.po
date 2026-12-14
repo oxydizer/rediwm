@@ -276,8 +276,7 @@ msgstr "Разрешить подключения с этого устройст
 msgid "Allow pairing with this device?"
 msgstr "Разрешить сопряжение с этим устройством?"
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 msgid "Allow tearing in games"
 msgstr "Разрешить разрывы изображения в играх"
 
@@ -6224,8 +6223,7 @@ msgstr "Пользователи"
 msgid "Uses the main theme. Apply again after changing it; restart apps to see the colors."
 msgstr "Используется основная тема. Примените повторно после её изменения; перезапустите приложения, чтобы увидеть цвета."
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 msgid "Variable refresh rate"
 msgstr "Переменная частота обновления"
 
@@ -7435,7 +7433,6 @@ msgstr ""
 msgid "mouse touchpad trackball default custom inherit"
 msgstr ""
 
-
 #. SSH settings draft; native review pending.
 #, fuzzy
 msgid "A file already exists at that location. Choose another name."
@@ -7805,8 +7802,7 @@ msgstr "По горизонтали"
 msgid "Vertical"
 msgstr "По вертикали"
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 #, fuzzy
 msgid "Scrolling direction"
 msgstr "Направление прокрутки"
@@ -7900,3 +7896,60 @@ msgstr "Этот том доступен только для чтения."
 
 msgid "Unknown transfer outcome, check device connection"
 msgstr "Результат передачи неизвестен, проверьте подключение устройства"
+
+msgid "Materials"
+msgstr "Материалы"
+
+msgid "Popup material"
+msgstr "Материал всплывающих окон"
+
+msgid "Taskbar material"
+msgstr "Материал панели задач"
+
+msgid "Popup material intensity"
+msgstr "Интенсивность материала всплывающих окон"
+
+msgid "Taskbar material intensity"
+msgstr "Интенсивность материала панели задач"
+
+msgid "Geometry"
+msgstr "Геометрия"
+
+msgid "Window buttons"
+msgstr "Кнопки окон"
+
+msgid "Clock"
+msgstr "Часы"
+
+msgid "Window previews"
+msgstr "Предпросмотр окон"
+
+msgid "Start button"
+msgstr "Кнопка «Пуск»"
+
+msgid "Popup projection"
+msgstr "Проекция всплывающих окон"
+
+msgid "Animate material"
+msgstr "Анимация материала"
+
+msgid "Smoke"
+msgstr "Дым"
+
+msgid "Frosted glass"
+msgstr "Матовое стекло"
+
+msgid "Clear air"
+msgstr "Прозрачный воздух"
+
+msgid "popup background smoke frosted glass clear air"
+msgstr "фон всплывающих окон дым матовое стекло прозрачный воздух"
+
+msgid "popup background strength"
+msgstr "интенсивность фона всплывающих окон"
+
+msgid "taskbar glass clear air"
+msgstr "панель задач стекло прозрачный воздух"
+
+msgid "taskbar background strength"
+msgstr "интенсивность фона панели задач"

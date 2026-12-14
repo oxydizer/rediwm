@@ -259,7 +259,7 @@ fn rasterLeft(bar: *Taskbar, part: Part, area_x: i32) i32 {
 
 /// Whether this bar paints glyph layers (`glyph_layers.wanted`).
 pub fn glyphLayersWanted(bar: *Taskbar) bool {
-    const look = @import("../effects/material_scene.zig").current(bar.server);
+    const look = @import("../effects/material_scene.zig").currentTaskbar(bar.server);
     return glyph_layers.wanted(bar.server.config.compositor.taskbar_material_enabled,
         look != null and look.?.preset == .clear, bar.glass_effect != null);
 }
@@ -802,7 +802,7 @@ pub fn syncMaterial(bar: *Taskbar) void {
     const scene = @import("../effects/material_scene.zig");
     const glass = @import("../glass.zig");
     const config = bar.server.config.compositor;
-    const look = scene.current(bar.server);
+    const look = scene.currentTaskbar(bar.server);
     if (!config.taskbar_material_enabled or look == null or bar.parked or bar.fullscreen_hidden or bar.buffer_node.opacity <= 0) {
         hideMaterial(bar);
         return;
@@ -821,6 +821,7 @@ pub fn syncMaterial(bar: *Taskbar) void {
     };
     const tint = Color.bar_fill();
     const result = bar.material.syncChecked(output, bar.buffer_node, .{
+        .taskbar = true,
         .final = .{ .x = 0, .y = 0, .width = bar.box.width + bar.bleed.x, .height = bar.box.height + bar.bleed.y },
         .radius = shape.effectiveRadius(barRadius(), @min(bar.box.width, bar.box.height)),
         .fill = .{ tint.r, tint.g, tint.b, tint.a },

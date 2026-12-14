@@ -104,6 +104,19 @@ pub fn resolve(config: CompositorConfig, available: bool, motion_allowed: bool) 
 /// The smoke density in the laser's beam: `projection_haze`, only while
 /// popup background effects are on (the Control Center disables the haze
 /// and drift controls otherwise).
+pub fn resolveTaskbar(config: CompositorConfig, available: bool) ?Look {
+    if (!available or !config.taskbar_material_enabled) return null;
+    return look(.{
+        .enabled = true,
+        .preset = switch (config.taskbar_material) {
+            .frosted => .frosted,
+            .clear => .clear,
+        },
+        .intensity = config.taskbar_material_intensity,
+        .animated = false,
+    }, false);
+}
+
 pub fn beamHaze(config: CompositorConfig) f32 {
     if (!config.popup_material_enabled) return 0;
     return std.math.clamp(config.projection_haze, 0, 1);

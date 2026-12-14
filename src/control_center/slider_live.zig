@@ -20,6 +20,7 @@ const compositor_keys = .{
     "terminal_opacity",
     "drag_scale",
     "popup_material_intensity",
+    "taskbar_material_intensity",
     "projection_surface_opacity",
     "projection_beam_intensity",
     "projection_haze",

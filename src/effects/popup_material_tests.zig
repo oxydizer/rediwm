@@ -121,3 +121,29 @@ test "projector smoke and rim stay out of popup material rows" {
     const beam = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12, .outline_phase = 0.4 }, 1).?;
     for (beam.mesh.vertices[0..beam.mesh.count]) |v| try expect(v[3] < 12);
 }
+
+
+test "taskbar material resolution is independent and static" {
+    var config: @import("config").loader.CompositorConfig = .{};
+    config.taskbar_material_enabled = true;
+    config.taskbar_material = .frosted;
+    config.taskbar_material_intensity = 0.25;
+    config.popup_material = .smoke;
+    config.popup_material_intensity = 1;
+    config.popup_material_animated = true;
+    const initial = material.resolveTaskbar(config, true).?;
+    try expectEqual(material.Preset.frosted, initial.preset);
+    try expectEqual(material.look(.{ .preset = .frosted, .intensity = 0.25, .animated = false }, false), initial);
+    try expect(!initial.moving and initial.smoke == 0);
+    config.popup_material_enabled = true;
+    try expectEqual(initial, material.resolveTaskbar(config, true).?);
+    try expect(material.resolve(config, true, true).?.moving);
+    config.taskbar_material = .clear;
+    const clear = material.resolveTaskbar(config, true).?;
+    try expectEqual(material.Preset.clear, clear.preset);
+    try expect(!clear.drawn() and !clear.moving);
+    try expect(material.resolveTaskbar(config, false) == null);
+    config.taskbar_material_enabled = false;
+    try expect(material.resolveTaskbar(config, true) == null);
+    try expect(material.resolve(config, true, true).?.moving);
+}

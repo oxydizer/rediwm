@@ -4368,6 +4368,10 @@ msgstr ""
 msgid "Generate key"
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "Geometry"
+msgstr ""
+
 #: src/files/app_layout.zig
 msgid "Git"
 msgstr ""
@@ -5388,12 +5392,8 @@ msgstr ""
 msgid "Matches replaced: {count}"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Material"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Material intensity"
+#: src/control_center/sections/appearance_materials.zig
+msgid "Materials"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalogue.zig
@@ -6947,11 +6947,15 @@ msgid "Pointer speed"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "Popup background effects"
+msgid "Popup material"
 msgstr ""
 
-#: src/control_center/sections/appearance_materials.zig
-msgid "Popup backgrounds"
+#: src/control_center/search_index.zig
+msgid "Popup material intensity"
+msgstr ""
+
+#: src/control_center/sections/appearance_projection.zig
+msgid "Popup projection"
 msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
@@ -8756,6 +8760,10 @@ msgstr ""
 msgid "Start at boot"
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "Start button"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Start button gap"
 msgstr ""
@@ -9120,20 +9128,12 @@ msgstr ""
 msgid "Taskbar"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "Taskbar & previews"
-msgstr ""
-
 #: src/control_center/search_index.zig
 msgid "Taskbar alignment"
 msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Taskbar auto hide"
-msgstr ""
-
-#: src/control_center/sections/appearance_sections.zig
-msgid "Taskbar background effects"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -9158,6 +9158,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Taskbar length"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Taskbar material"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Taskbar material intensity"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10473,6 +10481,10 @@ msgstr ""
 msgid "Window and panel transitions"
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "Window buttons"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Window control gap"
 msgstr ""
@@ -10495,6 +10507,10 @@ msgstr ""
 
 #: src/osd_paint.zig
 msgid "Window move undone"
+msgstr ""
+
+#: src/control_center/sections/appearance_sections.zig
+msgid "Window previews"
 msgstr ""
 
 #: src/osd_paint.zig
@@ -11102,10 +11118,6 @@ msgid "magnification mouse"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "material smoke frosted glass transparent start menu popup"
-msgstr ""
-
-#: src/control_center/search_index.zig
 msgid "minimap overview"
 msgstr ""
 
@@ -11394,6 +11406,10 @@ msgid "systemd startup boot daemon unit enabled failed slow"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "taskbar background strength"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "taskbar chip size"
 msgstr ""
 
@@ -11403,6 +11419,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "taskbar compact titles"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "taskbar glass clear air"
 msgstr ""
 
 #: src/control_center/search_index.zig

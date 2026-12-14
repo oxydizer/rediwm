@@ -32,7 +32,7 @@ fn toggleRow(children: *[2]Widget, label: []const u8, name: []const u8, on: bool
 
 pub fn build(out: *Section) Widget {
     const config = out.cc.server.config.compositor;
-    out.projection_children[0] = panel.sectionTitle(i18n.tr("Taskbar & previews"));
+    out.projection_children[0] = panel.sectionTitle(i18n.tr("Popup projection"));
     out.projection_children[1] = toggleRow(&out.taskbar_previews_children, i18n.tr("Live window previews"), "taskbar_previews", config.taskbar_previews, out, &Toggle("taskbar_previews", "taskbar_previews_children").changed);
     out.preview_size_children = .{
         labelWidget(i18n.tr("Preview size")),
@@ -67,10 +67,12 @@ pub fn build(out: *Section) Widget {
     // Keep motion together before the surface and beam appearance controls.
     for ([_]usize{ 12, 13, 16, 5, 6, 7, 8, 9, 10, 11 }, &out.projection_details) |index, *detail|
         detail.* = out.projection_children[index];
-    @memcpy(out.projection_main[0..5], out.projection_children[0..5]);
-    out.projection_main[5] = out.projection_children[14];
-    out.projection_main[6] = out.projection_children[15];
-    out.projection_main[7] = out.projection_advanced.advanced(out.cc, .projection_advanced, .{
+    out.projection_main[0] = out.projection_children[0];
+    out.projection_main[1] = out.projection_children[3];
+    out.projection_main[2] = out.projection_children[4];
+    out.projection_main[3] = out.projection_children[14];
+    out.projection_main[4] = out.projection_children[15];
+    out.projection_main[5] = out.projection_advanced.advanced(out.cc, .projection_advanced, .{
         .kind = .container,
         .direction = .column,
         .gap = panel.metrics.row_gap,

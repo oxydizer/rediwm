@@ -214,6 +214,7 @@ pub const px_dock_opacity = 20;
 pub const px_dock_radius = 21;
 /// 22–27 are the projection sliders and 28 is the popup material intensity.
 pub const px_taskbar_width = 29;
+pub const px_taskbar_material_intensity = 30;
 
 pub const Section = struct {
     cc: *panel.ControlCenter = undefined,
@@ -325,15 +326,14 @@ pub const Section = struct {
     terminal_opacity_header_children: [2]Widget = undefined,
     terminal_opacity_group_children: [2]Widget = undefined,
     terminal_opacity_value_buf: [16]u8 = undefined,
-    px: [px_taskbar_width + 1]PxControl = @splat(.{}),
+    px: [px_taskbar_material_intensity + 1]PxControl = @splat(.{}),
     projection_children: [17]Widget = undefined,
     projection_advanced: Disclosure = .{},
     projection_details: [10]Widget = undefined,
     /// Title, the primary switches, then the folded motion and look controls.
-    projection_main: [8]Widget = undefined,
+    projection_main: [6]Widget = undefined,
     projection_widget_focus_children: [2]Widget = undefined,
-    material_children: [5]Widget = undefined,
-    material_enabled_children: [2]Widget = undefined,
+    material_children: [6]Widget = undefined,
     material_preset_children: [2]Widget = undefined,
     material_animated_children: [2]Widget = undefined,
     projection_opening_children: [2]Widget = undefined,
@@ -345,7 +345,12 @@ pub const Section = struct {
     start_projection_children: [2]Widget = undefined,
     projection_beams_children: [2]Widget = undefined,
     projection_sheen_children: [2]Widget = undefined,
-    taskbar_section_children: [17]Widget = undefined,
+    taskbar_section_children: [12]Widget = undefined,
+    taskbar_disclosures: [6]Disclosure = @splat(.{}),
+    taskbar_geometry_rows: [3]Widget = undefined,
+    taskbar_window_rows: [3]Widget = undefined,
+    taskbar_clock_rows: [2]Widget = undefined,
+    taskbar_start_rows: [2]Widget = undefined,
     taskbar_material_children: [2]Widget = undefined,
     taskbar_position_children: [2]Widget = undefined,
     taskbar_icons_children: [2]Widget = undefined,
@@ -545,6 +550,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
     const window_gap_row = pxGroup(out, px_window_gap, i18n.tr("Snapped window gap"), gap_val, 0, max_window_gap, 1, &onWindowGapChanged);
     out.px[px_window_gap].header_children[0].name = "window_gap";
 
+    const projection_section = @import("appearance_projection.zig").build(out);
     const taskbar_section = buildTaskbarSection(out, tokens, pal);
 
     const start_menu_section = buildStartMenuSection(out, arena, tokens, pal);
@@ -616,7 +622,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.dock_group_children },
         taskbar_section,
         start_menu_section,
-        @import("appearance_projection.zig").build(out),
+        projection_section,
         @import("appearance_materials.zig").build(out),
     };
     var at: usize = 0;
@@ -711,8 +717,8 @@ pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row, full_wid
     .{ .title = i18n.msg("Motion & feedback"), .rows = &.{ .animations, .reduced_motion, .focus_zoom, .switcher_style, .drag_feedback, .dodge_file_drags, .launch_splash, .animation_speed } },
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },
     .{ .title = null, .rows = &.{.dock} },
-    .{ .title = null, .rows = &.{.taskbar}, .full_width = true },
     .{ .title = null, .rows = &.{.popup_material} },
+    .{ .title = null, .rows = &.{.taskbar}, .full_width = true },
     .{ .title = null, .rows = &.{.projection} },
     .{ .title = null, .rows = &.{.start_menu} },
 };

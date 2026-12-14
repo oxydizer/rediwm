@@ -34,6 +34,18 @@ pub fn saveCursorThemes(allocator: std.mem.Allocator, io: Io, path: []const u8, 
     try writeChecked(allocator, io, path, result, original);
 }
 
+/// Save a material selection as one transaction. None retains the preset.
+pub fn saveMaterial(a: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, preset: ?@FieldType(loader.CompositorConfig, key)) !void {
+    if (path.len == 0) return error.NoConfigPath;
+    const original = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    defer a.free(original);
+    const enabled = try patch(a, original, "compositor", key ++ "_enabled", preset != null);
+    defer a.free(enabled);
+    const selected = if (preset) |value| try patch(a, enabled, "compositor", key, value) else null;
+    defer if (selected) |value| a.free(value);
+    try writeChecked(a, io, path, selected orelse enabled, original);
+}
+
 pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: @FieldType(loader.CompositorConfig, key)) !void {
     if (@typeInfo(@TypeOf(value)) == .optional) {
         try save(allocator, io, path, "compositor", key, value orelse return error.InvalidValue);
@@ -209,6 +221,23 @@ pub fn saveInputSources(allocator: std.mem.Allocator, io: Io, path: []const u8, 
     const result = try patch(allocator, with_variant, "input", "xkb_labels", labels);
     defer allocator.free(result);
     try writeValidated(allocator, io, path, result);
+}
+
+/// Persist missing material keys and any already-prepared legacy cleanup
+/// together, using the original on-disk bytes as the concurrency check.
+pub fn migrateTaskbarMaterial(a: std.mem.Allocator, io: Io, path: []const u8, original: []const u8, cleaned: ?[]const u8, cfg: *const loader.Config) !bool {
+    if (cleaned == null and cfg.taskbar_material_present and cfg.taskbar_material_intensity_present) return false;
+    const base = cleaned orelse original;
+    const preset = if (!cfg.taskbar_material_present)
+        try patch(a, base, "compositor", "taskbar_material", cfg.compositor.taskbar_material)
+    else null;
+    defer if (preset) |value| a.free(value);
+    const intensity = if (!cfg.taskbar_material_intensity_present)
+        try patch(a, preset orelse base, "compositor", "taskbar_material_intensity", cfg.compositor.taskbar_material_intensity)
+    else null;
+    defer if (intensity) |value| a.free(value);
+    try writeChecked(a, io, path, intensity orelse preset orelse base, original);
+    return true;
 }
 
 pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8) !void {

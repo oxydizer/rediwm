@@ -141,15 +141,55 @@ def test_appearance_settings():
                 ipc.wait_for_panel_settled("control_center")
                 click_widget(ui.scroll_into_view("start_logo_adaptive"))
                 wait_for(lambda: not read_config()["theme"].get("start_button_icon_adaptive", False), "adaptive logo disabled")
-                initial_material = read_config().get("compositor", {}).get("taskbar_material_enabled", False)
-                click_widget(ui.scroll_into_view("taskbar_material_enabled"))
-                wait_for(lambda: read_config()["compositor"].get("taskbar_material_enabled") == (not initial_material), "taskbar material toggled")
+                def choose_material(name, index):
+                    click_widget(ui.scroll_into_view(name))
+                    ipc.key_press("Home")
+                    for _ in range(index):
+                        ipc.key_press("Down")
+                    ipc.key_press("Return")
+                    ipc.wait_for_panel_settled("control_center")
+                    assert ui.scroll_into_view(name)["selected_index"] == index
+
+                assert ui.scroll_into_view("taskbar_material_intensity")["is_disabled"]
+                choose_material("taskbar_material", 1)
+                assert not ui.scroll_into_view("taskbar_material_intensity")["is_disabled"]
+                assert read_config()["compositor"]["taskbar_material_enabled"]
+                assert read_config()["compositor"]["taskbar_material"] == "frosted"
+                choose_material("popup_material", 1)
+                assert read_config()["compositor"]["popup_material"] == "smoke"
+                assert read_config()["compositor"]["taskbar_material"] == "frosted"
+                assert not ui.scroll_into_view("popup_material_animated")["is_disabled"]
+                def material_intensity(name, fraction):
+                    click_widget(ui.scroll_into_view(name), fraction)
+                    ipc.wait_for_panel_settled("control_center")
+                    value = read_config()["compositor"][name]
+                    assert abs(value - fraction) <= .03, (name, value)
+                    return value
+
+                taskbar_intensity = material_intensity("taskbar_material_intensity", .30)
+                popup_intensity = material_intensity("popup_material_intensity", .80)
+                assert read_config()["compositor"]["taskbar_material_intensity"] == taskbar_intensity
+                choose_material("popup_material", 2)
+                assert ui.scroll_into_view("popup_material_animated")["is_disabled"]
+                choose_material("popup_material", 1)
+                assert not ui.scroll_into_view("popup_material_animated")["is_disabled"]
+                choose_material("taskbar_material", 2)
+                assert read_config()["compositor"]["taskbar_material"] == "clear"
+                assert read_config()["compositor"]["popup_material"] == "smoke"
+                choose_material("taskbar_material", 0)
+                assert not read_config()["compositor"]["taskbar_material_enabled"]
+                assert read_config()["compositor"]["taskbar_material"] == "clear"
+                choose_material("popup_material", 0)
+                assert not read_config()["compositor"]["popup_material_enabled"]
                 ipc.reload_config()
                 ipc.wait_for_panel_settled("control_center")
-                click_widget(ui.scroll_into_view("taskbar_material_enabled"))
-                wait_for(lambda: read_config()["compositor"].get("taskbar_material_enabled", False) == initial_material, "taskbar material restored")
-                ipc.reload_config()
-                ipc.wait_for_panel_settled("control_center")
+                assert ui.scroll_into_view("taskbar_material")["selected_index"] == 0
+                assert ui.scroll_into_view("popup_material")["selected_index"] == 0
+                assert ui.scroll_into_view("taskbar_material_intensity")["is_disabled"]
+                assert ui.scroll_into_view("popup_material_intensity")["is_disabled"]
+                assert ui.scroll_into_view("popup_material_animated")["is_disabled"]
+                assert read_config()["compositor"]["taskbar_material_intensity"] == taskbar_intensity
+                assert read_config()["compositor"]["popup_material_intensity"] == popup_intensity
                 assert not ui.scroll_into_view("start_logo_reset")["is_disabled"]
 
                 click_widget(ui.scroll_into_view("start_logo_choose"))
