@@ -153,6 +153,29 @@ pub fn processAxis(
             return;
         }
     }
+    if (scroll_hit == .chrome and source == .wheel and orientation == .vertical_scroll and
+        input.server.config.input.titlebar_scroll_window_actions and
+        input.active_buttons == 0 and input.cursor_mode == .passthrough and input.resize_session == null and
+        !input.isAltHeld() and !input.isSuperHeld() and !input.isDesktopZoomHeld())
+    {
+        const hit = scroll_hit.chrome;
+        const window = hit.toplevel;
+        if (window.in_world and !window.minimized and !window.fullscreen and window.hasServerDecorations() and
+            hit.sy >= 0 and hit.sy < @as(f64, @floatFromInt(window.titlebarHeight())) and
+            window.controlAt(hit.sx, hit.sy) == null and !window.iconAt(hit.sx, hit.sy))
+        {
+            const motion = if (delta_discrete != 0) @as(f64, @floatFromInt(delta_discrete)) else delta;
+            // Follow the wheel's physical direction even if client scrolling is inverted.
+            const direction = if (relative_direction == .inverted) -motion else motion;
+            switch (input.titlebar_wheel.action(time_msec, direction, window.maximized)) {
+                .maximize => window.setMaximized(true),
+                .restore => window.setMaximized(false),
+                .minimize => window.minimize(),
+                .none => {},
+            }
+            return;
+        }
+    }
     const canvas = input.server.world.workspaces.mode == .canvas and input.server.world.panorama.output == null;
     const desktop_zoom = input.isDesktopZoomHeld();
     const target: ?*Toplevel = if (!canvas or desktop_zoom) null else switch (scroll_hit) {

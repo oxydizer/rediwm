@@ -62,6 +62,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .input, .title = i18n.msg("Disable while typing"), .target = "disable_while_typing", .keywords = i18n.msg("keyboard touchpad trackpad") },
     .{ .page = .input, .title = i18n.msg("Left-handed mode"), .target = "left_handed", .keywords = i18n.msg("mouse buttons swap primary") },
     .{ .page = .input, .title = i18n.msg("Tap and drag"), .target = "tap_drag", .keywords = i18n.msg("touchpad trackpad") },
+    .{ .page = .input, .title = i18n.msg("Scroll on titlebar to manage windows"), .target = "titlebar_scroll_window_actions", .keywords = i18n.msg("mouse wheel maximize restore minimize window title bar") },
     .{ .page = .input, .title = i18n.msg("Natural scroll"), .target = "natural_scroll", .keywords = i18n.msg("scrolling direction reverse invert mouse touchpad") },
     .{ .page = .input, .title = i18n.msg("Tap to click"), .target = "tap_to_click", .keywords = i18n.msg("touchpad trackpad") },
     .{ .page = .input, .title = i18n.msg("Canvas pan speed"), .target = "pan_speed", .keywords = i18n.msg("desktop panning") },

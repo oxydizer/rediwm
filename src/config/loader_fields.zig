@@ -66,6 +66,7 @@ pub const input_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(InputConfig)
     .accel_max_speed = .{ .float = .{ .min = 0.0, .max = 10_000.0, .exclusive_min = true } },
     .pan_speed = .{ .float = .{ .min = 1.0, .max = 4.0 } },
     .canvas_three_finger_pan = .boolean,
+    .titlebar_scroll_window_actions = .boolean,
     .pan_modifier = .enumeration,
     .middle_button_pan = .boolean,
     .wheel_acceleration = .{ .float = .{ .min = 0.0, .max = 4.0 } },

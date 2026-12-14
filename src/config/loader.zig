@@ -110,6 +110,7 @@ pub const InputConfig = struct {
     // Multiplies camera-pan distance. At 1.0 the canvas follows the pointer or fingers 1:1.
     pan_speed: f32 = 2.0,
     canvas_three_finger_pan: bool = true,
+    titlebar_scroll_window_actions: bool = false,
     // Modifiers that, held while the pointer moves, pan the canvas
     // (`Input.isPanModifierHeld`). Super+Alt+wheel zooms the whole desktop
     // whichever is chosen.

@@ -2407,10 +2407,6 @@ msgstr "Dateivorgang fehlgeschlagen"
 msgid "Files and folders in this selection"
 msgstr "Dateien und Ordner in dieser Auswahl"
 
-#: src/files/app_paint.zig
-msgid "Filter"
-msgstr "Filter"
-
 #: src/editor/app.zig
 msgid "Find"
 msgstr "Suchen"

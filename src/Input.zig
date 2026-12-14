@@ -272,6 +272,7 @@ finger_pan: bool = false,
 zoom_scroll: @import("camera.zig").ZoomScroll = .{},
 taskbar_focus_scroll: @import("camera.zig").ZoomScroll = .{},
 zoom_device: ?*wlr.InputDevice = null,
+titlebar_wheel: @import("input/titlebar_wheel.zig") = .{},
 zoom_target_id: u64 = 0,
 active_buttons: u32 = 0,
 /// A press landed on the compositor-drawn desktop; like a client's implicit
