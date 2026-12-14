@@ -240,14 +240,20 @@ the previous Files window closed receives pointer motion and paints, but
 button presses and key events produce no effect** (a fresh process, no
 Files log output, compositor reports both pointer and keyboard focus; a
 second window opened by socket handover in the living process takes input
-normally). This reproduces at `fe204ce0` and blocks input-driven checks on
-any relaunched window. The suite now covers double-click activation in the
-first window and asserts only mapping/rendering on relaunch; the
-explicit-default scenario is dropped from this suite (GIO reads defaults
-only at launch, and a relaunch is input-dead; the defaults machinery
-stays covered by `tests/files_associations.py`). Fixing the relaunch
-input defect is outside this layout work; it needs its own investigation
-in the window lifecycle/seat path.
+normally; the nav row can answer while content clicks are dead). This
+reproduces at `fe204ce0`. Tracked as
+https://github.com/oxydizer/rediwm/issues/287 (filed with the baseline
+reproduction and diagnostic evidence); it is not fixed on this branch.
+Until it closes, this is a qualification limitation: the audio suite
+covers double-click activation in the first window and asserts only
+mapping/rendering on relaunch, and the original relaunch-input scenario
+is preserved in the separately tracked `tests/files_relaunch_input.py`,
+which fails loudly while the issue is open. The explicit-default scenario
+is temporarily dropped from the audio suite (GIO reads defaults only at
+launch, and a relaunch is input-dead; the defaults machinery stays
+covered by `tests/files_associations.py`). Fixing the relaunch input
+defect belongs to the window lifecycle/seat path, outside this layout
+work.
 
 Foundation (reviewable, no behavior change): add the shared region getters
 to `app_layout.zig` — footer rect from `footerHeight()` (adopted by

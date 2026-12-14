@@ -332,15 +332,17 @@ def run():
 
                     # A relaunch maps its window again and renders the
                     # remembered view. Input to a window relaunched after the
-                    # previous Files window closed is a pre-existing defect
-                    # (motion and painting work; button presses and keys do
-                    # nothing; it reproduces at the fe204ce0 baseline), so
-                    # activation coverage runs above, in the first window.
-                    # The same defect blocks the explicit-default scenario
-                    # here: GIO only reads a default written before the
-                    # process starts, and a relaunch is input-dead. The
-                    # defaults machinery itself stays covered by
-                    # tests/files_associations.py.
+                    # previous Files window closed is a pre-existing defect —
+                    # https://github.com/oxydizer/rediwm/issues/287 (motion
+                    # and painting work; button presses and keys do nothing;
+                    # it reproduces at the fe204ce0 baseline) — so activation
+                    # coverage runs above, in the first window, and the
+                    # original relaunch scenario lives on in the separately
+                    # tracked tests/files_relaunch_input.py. The same defect
+                    # blocks the explicit-default scenario here: GIO only
+                    # reads a default written before the process starts, and
+                    # a relaunch is input-dead. The defaults machinery itself
+                    # stays covered by tests/files_associations.py.
 
                     def open_files():
                         start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
