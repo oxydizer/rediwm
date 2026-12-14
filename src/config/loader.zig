@@ -472,6 +472,9 @@ pub const Config = struct {
     input_method: struct { env: types.InputMethod = .none } = .{},
     keyboard_keymap: ?*xkb.Keymap = null,
     compositor: CompositorConfig = .{},
+    /// Explicit key presence, independent of the parsed value.
+    taskbar_material_present: bool = false,
+    taskbar_material_intensity_present: bool = false,
     region: RegionConfig = .{},
     polkit: PolkitConfig = .{},
     idle: IdleConfig = .{},
@@ -574,14 +577,19 @@ pub fn load(path: []const u8, allocator: Allocator, io: Io, environ: std.process
     };
     defer allocator.free(bytes);
 
-    if (try loader_edit.removeLegacyInputKey(allocator, bytes)) |cleaned| {
-        defer allocator.free(cleaned);
-        Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = cleaned }) catch |err| {
-            log.warn("could not remove obsolete [input].invert_scroll from '{s}': {}", .{ path, err });
-        };
-        return loadFromBytes(allocator, cleaned, path, environ, io);
+    const cleaned = try loader_edit.removeLegacyInputKey(allocator, bytes);
+    defer if (cleaned) |value| allocator.free(value);
+    var cfg = try loadFromBytes(allocator, cleaned orelse bytes, path, environ, io);
+    errdefer cfg.deinit();
+    const saved = @import("setting_save.zig").migrateTaskbarMaterial(allocator, io, path, bytes, cleaned, &cfg) catch |err| blk: {
+        log.warn("could not persist config migration in '{s}': {}", .{ path, err });
+        break :blk false;
+    };
+    if (saved) {
+        cfg.taskbar_material_present = true;
+        cfg.taskbar_material_intensity_present = true;
     }
-    return loadFromBytes(allocator, bytes, path, environ, io);
+    return cfg;
 }
 
 pub fn loadFromBytes(

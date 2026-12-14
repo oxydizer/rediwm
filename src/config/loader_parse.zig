@@ -110,6 +110,8 @@ const ParseState = struct {
                     fail(path, line_no, "invalid compositor field '{s}': {s}", .{ key, @errorName(err) });
                     return error.InvalidConfig;
                 };
+                if (std.mem.eql(u8, key, "taskbar_material")) cfg.taskbar_material_present = true;
+                if (std.mem.eql(u8, key, "taskbar_material_intensity")) cfg.taskbar_material_intensity_present = true;
                 if (std.mem.eql(u8, key, "camera_zoom_min")) state.seen_zoom_min = true;
                 if (std.mem.eql(u8, key, "canvas_columns") or std.mem.eql(u8, key, "canvas_rows")) state.seen_canvas_grid = true;
             },
@@ -389,6 +391,13 @@ pub fn parse(allocator: Allocator, bytes: []const u8, path: []const u8) !Config 
         try state.apply(&cfg, path, line_no, key, value, raw_key);
     }
     try state.finish(&cfg, allocator, path, line_no);
+    // Also provide a safe legacy interpretation for byte-only callers and
+    // for a user file whose migration cannot be persisted.
+    if (!cfg.taskbar_material_present) cfg.compositor.taskbar_material = switch (cfg.compositor.popup_material) {
+        .frosted => .frosted,
+        .smoke, .clear => .clear,
+    };
+    if (!cfg.taskbar_material_intensity_present) cfg.compositor.taskbar_material_intensity = cfg.compositor.popup_material_intensity;
     return cfg;
 }
 

@@ -97,6 +97,11 @@ test "loading a config migrates the legacy [input].invert_scroll key on disk" {
         \\[input]
         \\natural_scroll = true
         \\pointer_speed = 0.2
+        \\
+        \\[compositor]
+        \\taskbar_material_intensity = 0.65
+        \\taskbar_material = "clear"
+        \\
     , saved);
 }
 
@@ -375,4 +380,74 @@ test {
 
 test {
     _ = @import("loader_sections_tests.zig");
+}
+
+
+test "taskbar material migration persists missing keys and preserves explicit choices" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const cases = [_]struct {
+        original: []const u8,
+        preset: types.TaskbarMaterial,
+        intensity: f32,
+    }{
+        .{ .original = "[compositor]\npopup_material = \"smoke\"\npopup_material_intensity = 0.25\ntaskbar_material_enabled = true\n", .preset = .clear, .intensity = 0.25 },
+        .{ .original = "[compositor]\npopup_material = \"frosted\"\npopup_material_intensity = 0.5\ntaskbar_material_enabled = false\n", .preset = .frosted, .intensity = 0.5 },
+        .{ .original = "[compositor]\npopup_material = \"clear\"\n", .preset = .clear, .intensity = 0.65 },
+        .{ .original = "# keep\n[input]\npointer_speed = 0.2\n", .preset = .clear, .intensity = 0.65 },
+        .{ .original = "[compositor]\npopup_material = \"frosted\"\n\"taskbar_material\" = \"clear\" # keep\n", .preset = .clear, .intensity = 0.65 },
+        .{ .original = "[compositor]\npopup_material = \"frosted\"\ntaskbar_material_intensity = 0.125 # keep\n", .preset = .frosted, .intensity = 0.125 },
+        .{ .original = "[compositor]\ntaskbar_material = \"clear\"\ntaskbar_material_intensity = 0.25\n", .preset = .clear, .intensity = 0.25 },
+    };
+    for (cases) |case| {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = case.original });
+        const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+        defer a.free(path);
+        var cfg = try load(path, a, io, .empty);
+        defer cfg.deinit();
+        try std.testing.expectEqual(case.preset, cfg.compositor.taskbar_material);
+        try std.testing.expectEqual(case.intensity, cfg.compositor.taskbar_material_intensity);
+        const saved = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(saved);
+        var persisted = try parse(a, saved, path);
+        defer persisted.deinit();
+        try std.testing.expect(persisted.taskbar_material_present and persisted.taskbar_material_intensity_present);
+        try std.testing.expectEqual(case.preset, persisted.compositor.taskbar_material);
+        try std.testing.expectEqual(case.intensity, persisted.compositor.taskbar_material_intensity);
+        var lines = std.mem.splitScalar(u8, case.original, '\n');
+        while (lines.next()) |line| try std.testing.expect(std.mem.indexOf(u8, saved, line) != null);
+        var again = try load(path, a, io, .empty);
+        defer again.deinit();
+        const second = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(second);
+        try std.testing.expectEqualStrings(saved, second);
+        try @import("setting_save.zig").saveCompositor(a, io, path, "popup_material", .smoke);
+        try @import("setting_save.zig").saveCompositor(a, io, path, "popup_material_intensity", @as(f32, 0.875));
+        var reloaded = try load(path, a, io, .empty);
+        defer reloaded.deinit();
+        try std.testing.expectEqual(case.preset, reloaded.compositor.taskbar_material);
+        try std.testing.expectEqual(case.intensity, reloaded.compositor.taskbar_material_intensity);
+    }
+}
+
+test "taskbar migration failure preserves original and uses static legacy fallback" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[compositor]\npopup_material = \"smoke\"\npopup_material_intensity = 0.25\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml.setting-save.tmp", .data = "competing writer" });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    var cfg = try load(path, a, io, .empty);
+    defer cfg.deinit();
+    try std.testing.expectEqual(types.TaskbarMaterial.clear, cfg.compositor.taskbar_material);
+    try std.testing.expectEqual(@as(f32, 0.25), cfg.compositor.taskbar_material_intensity);
+    try std.testing.expect(!cfg.taskbar_material_present and !cfg.taskbar_material_intensity_present);
+    const saved = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(saved);
+    try std.testing.expectEqualStrings(original, saved);
 }

@@ -207,6 +207,23 @@ pub fn saveInputSources(allocator: std.mem.Allocator, io: Io, path: []const u8, 
     try writeValidated(allocator, io, path, result);
 }
 
+/// Persist missing material keys and any already-prepared legacy cleanup
+/// together, using the original on-disk bytes as the concurrency check.
+pub fn migrateTaskbarMaterial(a: std.mem.Allocator, io: Io, path: []const u8, original: []const u8, cleaned: ?[]const u8, cfg: *const loader.Config) !bool {
+    if (cleaned == null and cfg.taskbar_material_present and cfg.taskbar_material_intensity_present) return false;
+    const base = cleaned orelse original;
+    const preset = if (!cfg.taskbar_material_present)
+        try patch(a, base, "compositor", "taskbar_material", cfg.compositor.taskbar_material)
+    else null;
+    defer if (preset) |value| a.free(value);
+    const intensity = if (!cfg.taskbar_material_intensity_present)
+        try patch(a, preset orelse base, "compositor", "taskbar_material_intensity", cfg.compositor.taskbar_material_intensity)
+    else null;
+    defer if (intensity) |value| a.free(value);
+    try writeChecked(a, io, path, intensity orelse preset orelse base, original);
+    return true;
+}
+
 pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8) !void {
     try writeChecked(allocator, io, path, result, null);
 }
