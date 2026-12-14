@@ -16,7 +16,7 @@
   substituteInPlace src/platform/tool.zig \
     --replace-fail 'const system_dirs = [_][]const u8{' \
       'const system_dirs = [_][]const u8{ "/run/wrappers/bin", "${lib.getBin systemd}/bin",'
-  substituteInPlace src/config_runtime/region.zig src/control_center/sections/region.zig \
+  substituteInPlace src/config/zones.zig \
     --replace-fail '/usr/share/zoneinfo' '${tzdata}/share/zoneinfo'
   # Permit only these font/character-map data directories after Landlock,
   # never the whole Nix store. The UI's selected fonts are opened beforehand.
