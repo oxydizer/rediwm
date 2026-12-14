@@ -443,11 +443,11 @@ chrome, capture, or retained panel painting. General rules remain in
   value: id, visible clipped bounds, corner radius; never a widget pointer)
   to `Projector.focusWidget` on pointer events and every frame, null during
   a press or drag; the projector ignores it while opening or closing (not
-  while the outline traces), independent of `projection_beams`. Beams
-  (corner rays, filaments, faint curtains) go on a node below
-  the surface (`Projector.restack` after the material), the outline on one
-  above. They move meshes only. Start is the first host; a popup with a
-  widget tree needs only the same two calls.
+  while the outline traces). A faint, ray-free cone goes below the surface
+  (`Projector.restack` after the material), and a thin outline goes above.
+  Both work with emitter smoke and popup materials off. The cone uses the
+  haze and drift settings. They move meshes only. Start is the first host;
+  a popup with a widget tree needs only the same two calls.
 * **Popup background materials** (`effects/popup_material.zig` presets and
   mesh, `effects/material_scene.zig` the per-surface `Material`). A material
   is a ribbon mesh (mode 5, w = 12+v) on its own node directly below the
@@ -459,8 +459,8 @@ chrome, capture, or retained panel painting. General rules remain in
   hub's drift timer runs while a material drifts, never with reduced motion
   or `popup_material_animated` off. Smoke exists only with materials on:
   off, every popup is solid (the theme's fill, or the projection's opacity)
-  and `popup_material.beamHaze` gives the beam none either, so the haze and
-  drift controls are disabled. A retiring popup hands its
+  and `popup_material.beamHaze` gives the opening beam none either. The haze
+  and drift controls still apply to the independent hovered-control cone. A retiring popup hands its
   material to the hub with its node (`Material.take`). Without the ribbon
   program every popup keeps its theme background. A new preset is one
   `popup_material.registry` entry and its `types.PopupMaterial` name.

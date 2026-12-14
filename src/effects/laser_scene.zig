@@ -290,12 +290,10 @@ pub const Projector = struct {
             .color = beamColor(self.active),
             .intensity = std.math.clamp(server.config.compositor.projection_beam_intensity, 0.08, 1),
             .drift = if (Hub.motionAllowed(server)) server.laser.drift else 0,
-            .haze = if (server.config.compositor.projection_beams)
-                @import("popup_material.zig").beamHaze(server.config.compositor)
-            else
-                0,
+            // The hovered control has its own cone. Smoke and popup material
+            // switches apply to the surface, not to this effect.
+            .haze = std.math.clamp(server.config.compositor.projection_haze, 0, 1),
         };
-        // Widget smoke follows the same haze policy as the opening cone.
         if (laser_focus.beam(ap, look)) |g| {
             const mesh = self.focus_beam orelse created: {
                 const created = mesh_scene.create(parent) orelse return;
@@ -451,6 +449,9 @@ pub const Hub = struct {
     }
 
     fn projectorMoving(projector: *const Projector, server: *const Server) bool {
+        if (projector.focus_beam) |beam| {
+            if (beam.node.enabled) return true;
+        }
         const drawn = projector.drawn orelse return false;
         return (drawn.look.beams and drawn.look.haze > 0) or
             (projector.motion.to == 1 and Projector.traceEnabled(server));
