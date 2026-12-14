@@ -147,13 +147,19 @@ fn damageFolderDwell(self: *Client) void {
 
 pub fn stepFolderDwell(self: *Client) void {
     const dwell = &self.app.folder_dwell;
-    if (dwell.progress == null) return;
-    const path = if (self.drag_here and self.spring_navigation == self.app.navigation_count) springFolder(self) else null;
-    if (path == null or !dwell.matches(path.?)) {
-        dwell.clear(self.app.allocator);
-        damageFolderDwell(self);
+    if (!self.drag_here or self.spring_navigation != self.app.navigation_count or self.spring_landed != null) {
+        if (dwell.path != null) {
+            dwell.clear(self.app.allocator);
+            damageFolderDwell(self);
+        }
         return;
     }
+    // An asynchronous listing can put a folder under a stationary pointer.
+    // Reuse the normal Wayland drop hit test and acceptance in that case.
+    const path = springFolder(self);
+    if (if (path) |p| !dwell.matches(p) else dwell.path != null)
+        self.dragOver(self.drag_x, self.drag_y + @as(f64, @floatFromInt(self.titlebarHeight())), false);
+    if (dwell.progress == null) return;
     if (dwell.advance(app_mod.nowMs())) {
         const before = self.app.navigation_count;
         self.app.highlightDrop(0, 0, false);

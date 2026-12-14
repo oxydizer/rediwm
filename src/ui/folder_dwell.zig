@@ -13,6 +13,12 @@ pub fn matches(self: *const Dwell, path: []const u8) bool {
     return std.mem.eql(u8, self.path orelse return false, path);
 }
 
+pub fn fraction(self: *const Dwell, path: []const u8) ?f64 {
+    if (!self.matches(path)) return null;
+    const percent = self.progress orelse return null;
+    return @as(f64, @floatFromInt(percent)) / 100;
+}
+
 pub fn target(self: *Dwell, allocator: std.mem.Allocator, path: ?[]const u8, now: i64) bool {
     if (path) |next| {
         if (self.matches(next)) return false;
@@ -51,7 +57,8 @@ test "folder dwell is stable across motion and fires only once" {
     try std.testing.expect(d.target(a, "/folder", 100));
     try std.testing.expect(!d.target(a, "/folder", 200));
     try std.testing.expect(!d.advance(425));
-    try std.testing.expectEqual(@as(?i8, 50), d.progress);
+    try std.testing.expectEqual(@as(?f64, 0.5), d.fraction("/folder"));
+    try std.testing.expectEqual(@as(?f64, null), d.fraction("/other"));
     try std.testing.expect(d.advance(750));
     try std.testing.expect(!d.advance(800));
     try std.testing.expect(!d.target(a, "/folder", 810));

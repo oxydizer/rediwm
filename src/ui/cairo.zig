@@ -690,6 +690,17 @@ test "a scrollbar thumb paints its look through cairo" {
     try std.testing.expectEqualSlices(u32, &expected, data[0..expected.len]);
 }
 
+/// The same centered icon overlay for transfers and spring-loaded folders.
+pub fn drawIconProgressRing(cr: *anyopaque, icon: ItemBox, fraction: f64, color: [4]f32) void {
+    const size = @min(26.0, @min(icon.w, icon.h));
+    drawProgressRing(cr, .{
+        .x = icon.x + (icon.w - size) / 2,
+        .y = icon.y + (icon.h - size) / 2,
+        .w = size,
+        .h = size,
+    }, fraction, color);
+}
+
 /// A determinate progress ring. Updates follow its data; no frame clock.
 pub fn drawProgressRing(cr_any: *anyopaque, box: ItemBox, fraction: f64, color: [4]f32) void {
     const cr: *c.cairo_t = @ptrCast(cr_any);

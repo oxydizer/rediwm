@@ -473,13 +473,13 @@ def run_trash():
             log.close()
 
 
-def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ctrl_changes=(), spring=False):
+def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ctrl_changes=(), spring=False, from_desktop=False):
     expected_copy = ctrl_changes[-1] if ctrl_changes else copy
     with tempfile.TemporaryDirectory(prefix="rediwm-files-transfer-") as directory:
         tmp = Path(directory)
         home = tmp / "home"
         home.mkdir()
-        source = home / "source"
+        source = home / ("Desktop" if from_desktop else "source")
         source.mkdir()
         target = source / "destination" if same_window else home / "target"
         target.mkdir()
@@ -492,12 +492,16 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
             (target / "child").mkdir()
         name = "a space # 雪.txt"
         (source / name).write_text("transfer payload")
-        if not same_window:
+        if not same_window and not from_desktop:
             (source / "bundle").mkdir()
             (source / "bundle" / "child.txt").write_text("nested payload")
         comp, log = spawn_compositor(tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
-                                     config_content="[compositor]\nxwayland = false\ndodge_file_drags = false\nfiles_single_click_open = false\n",
-                                     env_extra={"HOME": str(home)})
+                                     config_content="[compositor]\nxwayland = false\ndodge_file_drags = false\n" +
+                                                    f"files_single_click_open = {str(spring).lower()}\n",
+                                     env_extra={"HOME": str(home), "REDIWM_DESKTOP_DIR": str(home / "Desktop"),
+                                                "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_DATA_HOME": str(tmp / "data"),
+                                                "XDG_CACHE_HOME": str(tmp / "cache"), "REDIWM_FILES_DEVICES": "0",
+                                                "PATH": f"{ROOT / 'zig-out/bin'}:{os.environ['PATH']}"})
         peers = []
         try:
             with IPCClient(tmp).connect() as ipc:
@@ -521,28 +525,32 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     ipc.action('set_window_size', {"id": window["id"], "width": 600, "height": 500})
                     ipc.action('move_window_to', {"id": window["id"], "x": x, "y": 30})
                     return window
-                src = launch(source, 10)
+                src = None if from_desktop else launch(source, 10)
                 dst = src if same_window else launch(target.parent if folder else target, 680)
-                ipc.action('focus_window', {"id": src["id"]})
-                for window in ([src] if same_window else [src, dst]):
+                if src:
+                    ipc.action('focus_window', {"id": src["id"]})
+                for window in ([dst] if from_desktop or same_window else [src, dst]):
                     ipc.wait_for("window_geometry_settled", window_id=window["id"])
                 time.sleep(.5)
-                box = ipc.get_window_debug(src["id"])["client_box"]
+                box = ipc.get_window_debug(src["id"])["client_box"] if src else None
                 dest = ipc.get_window_debug(dst["id"])["client_box"]
                 def move(x, y):
                     ipc.action('move_cursor', {"x": round(x), "y": round(y)})
                 def button(pressed):
                     ipc.action('pointer_button', {"button": 272, "pressed": pressed})
                 if list_view:
-                    for rect in ([box] if same_window else [box, dest]):
+                    for rect in ([dest] if from_desktop or same_window else [box, dest]):
                         # Details lives at the right end of the single navigation row.
                         move(rect["x"] + rect["width"] - 38, rect["y"] + 21)
                         button(True)
                         button(False)
                     time.sleep(.3)
                 # Folders sort first: the source file is second in a shared window.
-                sx = box["x"] + (220 if spring else 250)
-                sy = box["y"] + ((146 if same_window else 108) if list_view else (182 if same_window else 88))
+                if from_desktop:
+                    sx, sy = 48, 36  # Only icon, first Desktop cell.
+                else:
+                    sx = box["x"] + (220 if spring else 250)
+                    sy = box["y"] + ((146 if same_window else 108) if list_view else (182 if same_window else 88))
                 tx = dest["x"] + 250
                 ty = dest["y"] + ((108 if list_view else 88) if folder else 350)
                 move(sx, sy)
@@ -552,7 +560,7 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     button(True)
                     button(False)
                     time.sleep(.7)
-                if not same_window:
+                if not same_window and not from_desktop:
                     # The destination was focused by the Details click. Select
                     # the payload in the source, not in the receiving window.
                     ipc.action('focus_window', {"id": src["id"]})
@@ -619,7 +627,7 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     assert (source / name).read_text() == "transfer payload"
                 else:
                     wait_for(lambda: not (source / name).exists(), "move left the source behind")
-                if not same_window:
+                if not same_window and not from_desktop:
                     wait_for(lambda: (target / "bundle" / "child.txt").exists(), "nested folder did not arrive")
                     assert (target / "bundle" / "child.txt").read_text() == "nested payload"
                     if expected_copy:
@@ -633,7 +641,8 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                 open_windows = {w["id"] for w in ipc.get_windows()}
                 assert {src["id"], dst["id"]} <= open_windows, "A Files window closed during transfer"
                 changes = f" Ctrl changes={ctrl_changes}" if ctrl_changes else ""
-                print(f"PASS Files {'copy' if expected_copy else 'move'} {'within window' if same_window else 'between windows'} {'folder' if folder else 'background'} {'list' if list_view else 'grid'}{changes}")
+                route = "from Desktop" if from_desktop else "within window" if same_window else "between windows"
+                print(f"PASS Files {'copy' if expected_copy else 'move'} {route} {'folder' if folder else 'background'} {'list' if list_view else 'grid'}{changes}")
         finally:
             for peer in peers:
                 stop_process(peer)
@@ -645,6 +654,7 @@ if __name__ == "__main__":
     if "--spring" in sys.argv:
         run_transfer(same_window=True, spring=True)
         run_transfer(copy=True, list_view=True, spring=True)
+        run_transfer(copy=True, spring=True, from_desktop=True)
         sys.exit(0)
     if "--transfer" in sys.argv:
         run_transfer(same_window=True)
