@@ -298,6 +298,9 @@ open_rules: window_rules.OpenRules = .{},
 live_rules: window_rules.LiveRules = .{},
 matched_rules: std.StaticBitSet(window_rules.max_rules) = std.StaticBitSet(window_rules.max_rules).empty,
 maximize_restore: ?RestoreGeometry = null,
+/// The half or quarter tile the window was maximized from: un-maximizing
+/// returns there, and `maximize_restore` then becomes the tile's restore.
+maximize_from: ?tiling.Tile = null,
 fullscreen_restore: ?RestoreGeometry = null,
 maximize_target: ?RestoreGeometry = null,
 fullscreen_target: ?RestoreGeometry = null,

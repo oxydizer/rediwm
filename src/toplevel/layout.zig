@@ -51,6 +51,7 @@ pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
             toplevel.setupInitialRestoreGeometry(output);
         } else {
             toplevel.maximize_restore = toplevel.floatingGeometry();
+            toplevel.maximize_from = toplevel.tile;
         }
     }
     toplevel.dropTile();
@@ -132,9 +133,13 @@ pub fn setMaximized(toplevel: *Toplevel, maximizing: bool) void {
         }
         toplevel.maximize_target = null;
         const saved = toplevel.maximize_restore;
+        const from = toplevel.maximize_from;
         toplevel.maximize_restore = null;
+        toplevel.maximize_from = null;
         if (in_strip) {
             if (!toplevel.fullscreen) releaseScrollingCover(toplevel, saved);
+        } else if (from != null and returnToTile(toplevel, from.?, saved)) {
+            // Back in the tile it was maximized from.
         } else if (saved) |geometry| {
             toplevel.restoreGeometry(geometry);
         }
@@ -148,6 +153,17 @@ pub fn setMaximized(toplevel: *Toplevel, maximizing: bool) void {
 
     const output = toplevel.currentOutput() orelse return;
     toplevel.setMaximizedOn(output);
+}
+
+/// Un-maximize into `tile`, keeping `floating` as the tile's own restore
+/// geometry. False when the tile cannot be placed (no output, no room).
+fn returnToTile(toplevel: *Toplevel, tile: tiling.Tile, floating: ?RestoreGeometry) bool {
+    if (toplevel.fullscreen) return false;
+    toplevel.tile_restore = floating;
+    toplevel.setTiled(tile);
+    if (toplevel.tile != null) return true;
+    toplevel.tile_restore = null;
+    return false;
 }
 
 fn queueScrollingCover(toplevel: *Toplevel) bool {
@@ -389,6 +405,7 @@ pub fn clearMaximized(toplevel: *Toplevel) void {
     }
     toplevel.maximize_target = null;
     toplevel.maximize_restore = null;
+    toplevel.maximize_from = null;
 }
 
 /// Forget the tile (and any restore hint) without moving the window.
