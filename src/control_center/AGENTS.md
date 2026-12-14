@@ -83,7 +83,7 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
   over locked storage, clears it on submit/cancel/hide, and never stores passwords
   in the section arena. Hiding also cancels any native authentication wait.
 
-* **The Appearance flame-effect toggles are independent** though `window_minimize`
+* **The Appearance window-effect toggles are independent** though `window_minimize`
   and `window_resize` follow `window_move` in the file. `Config.setEnabled` pins
   a following binding to what it showed before the change and `setting_save.saveEffect`
   writes it (with its `preset`) so a reload reads back what was running; the handler

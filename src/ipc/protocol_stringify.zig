@@ -53,6 +53,7 @@ pub fn stringifyResponseWithId(id: ?RequestId, response: Response, writer: anyty
 
 pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void {
     switch (payload) {
+        .storage_result => |result| try writer.print("{{\"StorageResult\":{f}}}", .{std.json.fmt(result, .{})}),
         .version => |version| {
             try writer.writeAll("{\"Version\":");
             try writer.print("{f}", .{std.json.fmt(version, .{})});

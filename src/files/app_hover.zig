@@ -15,7 +15,8 @@ const places = App.places;
 const pin_base = App.pin_base;
 
 pub fn hoverBounds(self: *App, key: usize) ?header.Rect {
-    if (key >= 920 and key < 927) return @import("app_audio_bar.zig").rect(self);
+    if (key >= 920 and key < 928) return @import("app_audio_bar.zig").rect(self);
+    if (key == 950) return self.statusMediaRect();
     if (key >= 940 and key < 944) {
         const card = self.sidebarLayout().cards[key - 940];
         return self.sidebarHeaderBounds(card);
@@ -58,8 +59,7 @@ pub fn hoverBounds(self: *App, key: usize) ?header.Rect {
     if (key >= 400 and key < 400 + column_labels.len) return self.listColumn(key - 400);
     if (key >= 200 and key < 200 + std.meta.tags(header.Action).len) {
         const action: header.Action = @fromBackingInt(@intCast(key - 200));
-        if (toolbarReliefAction(action) and toolbarReliefEnabled()) return toolbarReliefBounds(self);
-        var rect = header.rect(self.w, action);
+        var rect = header.rect(self.w, self.trashContext(), action);
         rect.x -= 1;
         rect.y -= 1;
         rect.w += 2;
@@ -353,35 +353,24 @@ pub fn itemHighlight(self: *App, frame: hover_glide.Frame) header.Rect {
 }
 
 pub fn toolbarButtonVisible(self: *App, action: header.Action) bool {
-    return !(self.chooser != null and
-        (action == .cut or action == .copy or action == .paste or action == .trash));
+    // The Trash context control never shows in a chooser.
+    return !(self.chooser != null and action == .trash);
 }
 
+/// The single navigation row's enablement. Cut, Copy and Paste lost their
+/// buttons: their rules live on in the context menus and shortcuts, and
+/// the file menu's own disabled state. New keeps its restrictions.
 pub fn toolbarButtonEnabled(self: *App, action: header.Action) bool {
-    if (self.isRecent() and (action == .new or action == .paste)) return false;
-    // Inside an archive Copy exports the selected members (`copySelected`).
-    if (self.history.archive_len > 0) switch (action) {
-        .new, .cut, .paste, .trash => return false,
-        else => {},
-    };
+    if (self.isRecent() and action == .new) return false;
+    if (self.history.archive_len > 0 and action == .new) return false;
     switch (self.trashRelation()) {
-        // Read-only: items are restored or deleted, not created, cut or pasted.
-        .root => switch (action) {
-            .new, .cut, .paste => return false,
-            else => {},
-        },
-        // Inside a trashed folder there is nothing to restore or delete either.
-        .inside => switch (action) {
-            .new, .cut, .paste, .trash => return false,
-            else => {},
-        },
+        .root, .inside => if (action == .new) return false,
         .none => {},
     }
     return switch (action) {
         .back => self.history.canBack(),
         .forward => self.history.canForward(),
         .up => self.history.canUp(),
-        .cut, .copy, .trash => self.hasSelection(),
         else => true,
     };
 }
@@ -390,9 +379,9 @@ pub fn updateToolbarSurface(self: *App) void {
     const action = if (self.dialog != null or self.menu != null)
         null
     else
-        header.hit(self.w, self.mouse_x, self.mouse_y);
+        header.hit(self.w, self.trashContext(), self.mouse_x, self.mouse_y);
     if (action) |value| {
-        const value_rect = header.rect(self.w, value);
+        const value_rect = header.rect(self.w, self.trashContext(), value);
         _ = self.toolbar_surface.pointerMotion(.{
             .id = @intCast(@backingInt(value)),
             .rect = .{ .x = @floatCast(value_rect.x), .y = @floatCast(value_rect.y), .w = @floatCast(value_rect.w), .h = @floatCast(value_rect.h) },
@@ -434,7 +423,7 @@ pub fn toolbarButtonProximity(
         !self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action))
         return absent;
 
-    const action_rect = header.rect(self.w, action);
+    const action_rect = header.rect(self.w, self.trashContext(), action);
     return button_widget.sampleProximity(
         .{
             .x = @floatCast(action_rect.x),
@@ -453,48 +442,21 @@ pub fn toolbarButtonProximity(
     );
 }
 
-pub fn toolbarReliefEnabled() bool {
-    const tokens = ui_theme.global;
-    return (tokens.button_relief != .flat or tokens.button_pressed_relief != .flat) and
-        @import("ui").relief.Spec.from(tokens, 1).enabled();
-}
-
-pub fn toolbarReliefAction(action: header.Action) bool {
-    return switch (action) {
-        .new, .grid, .list, .sort, .filter => true,
-        else => false,
-    };
-}
-
-/// Shared paint and damage bounds for shadows cast by action-row buttons.
-pub fn toolbarReliefBounds(self: *App) header.Rect {
-    return .{
-        .x = 0,
-        .y = header.nav_height,
-        .w = @floatFromInt(self.w),
-        .h = @floatFromInt(header.height(self.w) - header.nav_height - 1),
-    };
-}
-
 /// Repaint only toolbar buttons whose proximity appearance may have changed.
 pub fn damageToolbarProximity(self: *App, old_x: f64, old_y: f64, new_x: f64, new_y: f64) void {
     const reach = ui_theme.global.border_glow_reach;
     if (reach <= 0) return;
-    const relief_enabled = toolbarReliefEnabled();
-    const glow_enabled = ui_theme.global.button_hover_glow_enabled;
-    if (!glow_enabled and !relief_enabled) return;
+    if (!ui_theme.global.button_hover_glow_enabled) return;
 
     var damage: ?header.Rect = null;
     for (std.meta.tags(header.Action)) |action| {
         if (!self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action)) continue;
-        const relieved = relief_enabled and toolbarReliefAction(action);
-        if (!glow_enabled and !relieved) continue;
 
         const before = self.toolbarButtonProximity(action, old_x, old_y);
         const after = self.toolbarButtonProximity(action, new_x, new_y);
         if (@min(before.distance, after.distance) > reach) continue;
 
-        const rect = if (relieved) toolbarReliefBounds(self) else header.rect(self.w, action);
+        const rect = header.rect(self.w, self.trashContext(), action);
         damage = if (damage) |current| unionRect(current, rect) else rect;
     }
     if (damage) |rect| self.addDamage(rect);
@@ -643,7 +605,7 @@ pub fn stepHover(self: *App, now: i64) void {
         self.nav_hover.setTarget(now, if (self.hoveredPlace()) |i| .{ .col = 0, .row = @intCast(i) } else null);
         // Rows are at least 32 px apart, so this is at most a pixel.
         if (self.nav_hover.step(now, pixel, pixel / 32)) {
-            const side: header.Rect = .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()) };
+            const side = self.sidebarViewport();
             self.damageHighlight(side, if (before.alpha > 0) self.navHighlight(before) else null, if (self.nav_hover.frame.alpha > 0) self.navHighlight(self.nav_hover.frame) else null);
         }
     } else self.nav_hover.reset();
@@ -695,7 +657,7 @@ pub fn stepHover(self: *App, now: i64) void {
         }
         self.hover_active = self.hover_active or !item.selection_fill.animation.settled(now) or !item.selection_border.animation.settled(now);
     }
-    const field = header.field(self.w);
+    const field = header.field(self.w, self.trashContext());
     const hit = if (!self.search_visible and self.focus != .location_bar and
         self.dialog == null and self.menu == null and field.contains(self.mouse_x, self.mouse_y))
         self.breadcrumbs(null, self.mouse_x)

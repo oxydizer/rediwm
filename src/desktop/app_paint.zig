@@ -177,6 +177,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
             .selection = icon.selection_amount,
             .pulse = if (now < self.launching_until and icon.selected) 1 + 0.035 * @sin(@as(f64, @floatFromInt(@mod(now, 800))) / 800.0 * 2 * std.math.pi) else 1,
             .renaming = self.edit == .rename and icon.selected,
+            .hand = if (drag_index == i) self.drag_hand else .right,
         };
         const group = iconPattern(cr, icon, raster_key, name, cached);
         c.cairo_set_source(cr, group);
@@ -254,6 +255,12 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         const bounds = self.iconRect(drag_index.?);
         if (damage.intersects(bounds)) drawStack(self, cr, bounds, context, stack[0..stack_len], drag_count);
     }
+    if (self.dragging and self.ctrl) {
+        if (drag_index) |index| {
+            const bounds = self.iconRect(index);
+            if (damage.intersects(bounds)) drawCopyBadge(cr, bounds, self.drag_hand);
+        }
+    }
     if (self.rubber) {
         if (self.band) |band| {
             c.cairo_set_source(cr, band);
@@ -276,6 +283,11 @@ pub fn promptRect(self: *App) ?grid.Rect {
         const g = if (self.properties_dialog.state) |*card| card.geometry(w, h) else @import("../files/properties.zig").Geometry.init(w, h, 0);
         return .{ .x = @intFromFloat(@floor(g.box.x)), .y = @intFromFloat(@floor(g.box.y)), .w = @intFromFloat(@ceil(g.box.x + g.box.w) - @floor(g.box.x)), .h = @intFromFloat(@ceil(g.box.y + g.box.h) - @floor(g.box.y)) };
     }
+    if (self.edit == .volume_properties) {
+        const card = self.volume_card orelse return null;
+        const placed = card.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
+        return .{ .x = @intFromFloat(@floor(placed.box.x)), .y = @intFromFloat(@floor(placed.box.y)), .w = @intFromFloat(@ceil(placed.box.w)), .h = @intFromFloat(@ceil(placed.box.h)) };
+    }
     if (self.edit == .trash_properties) {
         const card = self.trash_card orelse return null;
         const placed = card.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
@@ -293,15 +305,7 @@ pub fn promptRect(self: *App) ?grid.Rect {
 }
 
 pub fn overlayRect(self: *App) ?grid.Rect {
-    var rect = self.promptRect();
-    if (self.notice_until > nowMs()) {
-        const notice_rect = grid.Rect{ .x = 24, .y = @max(24, self.geometry.h - self.geometry.bottom - 50), .w = @min(500, self.geometry.w - 48), .h = 36 };
-        if (rect) |bounds| {
-            const x = @min(bounds.x, notice_rect.x);
-            const y = @min(bounds.y, notice_rect.y);
-            rect = .{ .x = x, .y = y, .w = @max(bounds.x + bounds.w, notice_rect.x + notice_rect.w) - x, .h = @max(bounds.y + bounds.h, notice_rect.y + notice_rect.h) - y };
-        } else rect = notice_rect;
-    }
+    const rect = self.promptRect();
     // Context-menu shadows extend five pixels sideways and eight below.
     return if (rect) |bounds| damage_mod.expand(bounds, 8) else null;
 }
@@ -329,7 +333,7 @@ pub fn stepMenu(self: *App, now: i64) bool {
     return self.menu_glide.animating(now);
 }
 
-pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
+pub fn paintOverlay(self: *App, cr: *c.cairo_t, _: i64) void {
     if (self.renameGeometry()) |placed| {
         // Rasterize the complete overlay independently of the repair clip,
         // just like icons: clipping Cairo arcs changes their edge coverage.
@@ -399,6 +403,15 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             label(cr, i18n.tr("Properties"), r.x + 12, r.y + 12, r.w - 24, 32, false);
             label(cr, i18n.tr("Loading…"), r.x + 12, r.y + 56, r.w - 24, 32, false);
         }
+    } else if (self.edit == .volume_properties) {
+        if (self.volume_card) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            if (self.separate_overlays)
+                card.drawWindow(cr, w, h, null, self.picker_theme, self.worker.io)
+            else
+                card.draw(cr, w, h, null, self.picker_theme, self.worker.io);
+        }
     } else if (self.edit == .trash_properties) {
         if (self.trash_card) |*card| {
             const w = self.geometry.w;
@@ -408,14 +421,6 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             else
                 card.draw(cr, w, h, null, self.picker_theme, self.worker.io);
         }
-    }
-    if (self.notice_until > now) {
-        const w = @min(500, self.geometry.w - 48);
-        const y = @max(24, self.geometry.h - self.geometry.bottom - 50);
-        rounded(cr, 24, y, w, 36, 8);
-        shell_cairo.setSource(cr, appearance_theme.global.desktop_notice_bg);
-        c.cairo_fill(cr);
-        label(cr, self.notice[0..self.notice_len], 32, y, w - 16, 36, false);
     }
 }
 
@@ -437,7 +442,7 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
         remaining -= 1;
         const offset: i32 = @as(i32, @intCast(remaining)) * 8;
         var card = rect;
-        card.x += offset;
+        card.x += if (self.drag_hand == .left) -offset else offset;
         card.y += 8 - offset;
         const icon = &self.icons.items[stack[remaining]];
         const group = iconPattern(cr, icon, .{
@@ -447,9 +452,11 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
             .selection = 0,
             .pulse = 1,
             .renaming = true,
+            .hand = self.drag_hand,
         }, icon.item.name, false);
         c.cairo_save(cr);
-        c.cairo_rectangle(cr, @floatFromInt(ox + 20 + offset), @floatFromInt(card.y + 8), 56, 56);
+        const artwork_x = rect.x + @import("../ui/drag_preview.zig").localX(self.drag_hand, ox + 20 + offset - rect.x, 56, rect.w);
+        c.cairo_rectangle(cr, @floatFromInt(artwork_x), @floatFromInt(card.y + 8), 56, 56);
         c.cairo_clip(cr);
         c.cairo_set_source(cr, group);
         c.cairo_paint_with_alpha(cr, 0.9);
@@ -460,7 +467,7 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
     const count = std.fmt.bufPrint(&buf, "{d}", .{drag_count}) catch "";
     const tokens = appearance_theme.global;
     const badge_w: i32 = @min(88, @max(24, @as(i32, @intCast(count.len)) * 10 + 12));
-    const badge_x = ox + 84 - badge_w;
+    const badge_x = rect.x + @import("../ui/drag_preview.zig").localX(self.drag_hand, ox + 84 - badge_w - rect.x, badge_w, rect.w);
     const badge_y = rect.y + 52;
     rounded(cr, badge_x, badge_y, badge_w, 24, 12);
     var accent = tokens.shell_accent orelse tokens.start_menu_selected_marker;
@@ -491,7 +498,7 @@ pub fn paintDragImage(self: *App, cr: *c.cairo_t) void {
     }
     if (count > 1) return drawStack(self, cr, rect, context, stack[0..stack_len], count);
     const icons = &self.icons.items[index];
-    const group = iconPattern(cr, icons, .{ .context = context, .rect = rect, .hover = 0, .selection = icons.selection_amount, .pulse = 1, .renaming = false }, icons.item.name, false);
+    const group = iconPattern(cr, icons, .{ .context = context, .rect = rect, .hover = 0, .selection = icons.selection_amount, .pulse = 1, .renaming = false, .hand = self.drag_hand }, icons.item.name, false);
     c.cairo_set_source(cr, group);
     c.cairo_paint_with_alpha(cr, 0.85);
     c.cairo_pattern_destroy(group);
@@ -511,4 +518,24 @@ test "desktop drag badge chooses the higher contrast foreground" {
     try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0.5, 1 }));
     try std.testing.expectEqual([4]f32{ 0, 0, 0, 1 }, badgeForeground(.{ 1, 1, 1, 1 }));
     try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0, 1 }));
+}
+
+/// Copy feedback occupies a separate corner from the stack count.
+pub fn drawCopyBadge(cr: *c.cairo_t, rect: grid.Rect, hand: @import("../ui/drag_preview.zig").Hand) void {
+    const x: f64 = @floatFromInt(rect.x + @import("../ui/drag_preview.zig").localX(hand, @divTrunc(rect.w - grid.width, 2) + 68, 16, rect.w) + 8);
+    const y: f64 = @floatFromInt(rect.y + 20);
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_arc(cr, x, y, 8, 0, 2 * std.math.pi);
+    c.cairo_set_source_rgba(cr, 0.08, 0.48, 0.24, 1);
+    c.cairo_fill_preserve(cr);
+    c.cairo_set_source_rgba(cr, 1, 1, 1, 1);
+    c.cairo_set_line_width(cr, 1.5);
+    c.cairo_stroke(cr);
+    c.cairo_move_to(cr, x - 3.5, y);
+    c.cairo_line_to(cr, x + 3.5, y);
+    c.cairo_move_to(cr, x, y - 3.5);
+    c.cairo_line_to(cr, x, y + 3.5);
+    c.cairo_set_line_width(cr, 2);
+    c.cairo_stroke(cr);
 }

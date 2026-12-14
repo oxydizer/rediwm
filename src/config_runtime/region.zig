@@ -1,13 +1,13 @@
 //! Apply a personal timezone to libc clocks without changing system files.
 const std = @import("std");
 const c = @import("c");
+const zones = @import("config").zones;
 
 pub fn applyTimezone(allocator: std.mem.Allocator, zone: []const u8, inherited: ?[]const u8) !void {
     if (zone.len != 0) {
         // Only IANA zone files, never paths supplied by the caller or POSIX rules.
-        if (zone.len > 255 or zone[0] == '/' or std.mem.indexOf(u8, zone, "..") != null) return error.InvalidTimezone;
-        for (zone) |char| if (!std.ascii.isAlphanumeric(char) and char != '/' and char != '_' and char != '-' and char != '+') return error.InvalidTimezone;
-        const path = try std.fmt.allocPrintSentinel(allocator, "/usr/share/zoneinfo/{s}", .{zone}, 0);
+        if (!zones.validId(zone)) return error.InvalidTimezone;
+        const path = try std.fmt.allocPrintSentinel(allocator, zones.directory ++ "/{s}", .{zone}, 0);
         defer allocator.free(path);
         const fd = c.open(path, c.O_RDONLY | c.O_CLOEXEC | c.O_NONBLOCK);
         if (fd < 0) return error.InvalidTimezone;

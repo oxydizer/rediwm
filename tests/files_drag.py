@@ -108,7 +108,7 @@ def run(browser=False, select=False, list_view=False):
                 else:
                     for key, pressed in ((29, True), (30, True), (30, False), (29, False)):
                         ipc.action('key', {"keycode": key, "pressed": pressed})
-                x, y = box["x"] + 250, box["y"] + (148 if list_view else 128)
+                x, y = box["x"] + 250, box["y"] + (108 if list_view else 88)
                 tx, ty = dest["x"] + 250, dest["y"] + 300
                 def icon_pixels():
                     path = tmp / "drag.png"
@@ -229,11 +229,11 @@ def run_pin():
                     sx = 250 + 252 * card
                     # A click on an icon opens it (single-click open): the
                     # press alone selects the card the drag carries.
-                    move(sx, 128)
+                    move(sx, 88)
                     button(True)
                     time.sleep(.1)
                     for step in range(1, 11):
-                        move(sx + (x - sx) * step / 10, 128 + (y - 128) * step / 10)
+                        move(sx + (x - sx) * step / 10, 88 + (y - 88) * step / 10)
                         time.sleep(.04)
                     time.sleep(.25)
                     if line_at is not None:
@@ -258,7 +258,7 @@ def run_pin():
                 names = [home / "pinned folder", home / "second folder", home / "note.txt"]
                 drag(2, 80, 481)
                 assert not state.exists(), "locked Places added a bookmark"
-                click(165, 105)  # Unlock the Places header padlock.
+                click(165, 65)  # Unlock the Places header padlock.
                 drag(2, 80, 481, line_at=481)
                 wait_for(lambda: pins() == [str(names[2])], "the dropped file was not pinned")
                 drag(0, 80, 481, line_at=481)
@@ -303,7 +303,7 @@ def run_pin():
                 assert names[2].is_file() and not (names[1] / names[2].name).exists()
                 menu(497, 2)  # Remove the file bookmark inserted before the folder.
                 wait_for(lambda: pins() == expected[:2], "inserted file bookmark was not removed")
-                click(165, 105)  # Lock Places for file transfers.
+                click(165, 65)  # Lock Places for file transfers.
                 key(107)  # End selects the last grid file.
                 key(46, ctrl=True)
                 menu(497, 2)  # Paste into Folder
@@ -416,7 +416,7 @@ def run_trash():
                 box = ipc.get_window_debug(win["id"])["client_box"]
 
                 # Window coordinates as in run_pin: Home is centred at 145,
-                # Trash at 177 (its outline's top edge around 160).
+                # Trash at 137 (its outline's top edge around 120).
                 def move(x, y):
                     ipc.action('move_cursor', {"x": round(box["x"] + x), "y": round(box["y"] + y)})
                 def button(pressed):
@@ -432,27 +432,27 @@ def run_trash():
                     sx = 250 + 252 * card
                     # A click on an icon opens it (single-click open): the
                     # press alone selects the card the drag carries.
-                    move(sx, 128)
+                    move(sx, 88)
                     button(True)
                     time.sleep(.1)
                     for step in range(1, 11):
-                        move(sx + (x - sx) * step / 10, 128 + (y - 128) * step / 10)
+                        move(sx + (x - sx) * step / 10, 88 + (y - 88) * step / 10)
                         time.sleep(.04)
                     time.sleep(.25)
                     if outline:
-                        wait_for(lambda: accent_at(160), "no outline on the Trash row while hovering it")
+                        wait_for(lambda: accent_at(113), "no outline on the Trash row while hovering it")
                     button(False)
                     time.sleep(.5)
                 def gio_calls():
                     return calls.read_text().splitlines() if calls.exists() else []
 
                 # Cards: keep folder, trash folder, note.txt.
-                drag(2, 80, 177, outline=True)
+                drag(2, 80, 137, outline=True)
                 wait_for(lambda: (trash / "note.txt").exists(), "the dropped file was not trashed")
                 assert not (home / "note.txt").exists()
                 assert gio_calls() == [repr(["trash", "--", str(home / "note.txt")])], gio_calls()
-                assert not accent_at(160), "the Trash outline outlived the drop"
-                drag(1, 80, 177)
+                assert not accent_at(113), "the Trash outline outlived the drop"
+                drag(1, 80, 137)
                 wait_for(lambda: (trash / "trash folder").is_dir(), "the dropped folder was not trashed")
                 # Home is not a target: nothing more is trashed.
                 drag(0, 80, 145)
@@ -535,9 +535,9 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     time.sleep(.3)
                 # Folders sort first: the source file is second in a shared window.
                 sx = box["x"] + 250
-                sy = box["y"] + ((186 if same_window else 148) if list_view else (222 if same_window else 128))
+                sy = box["y"] + ((146 if same_window else 108) if list_view else (182 if same_window else 88))
                 tx = dest["x"] + 250
-                ty = dest["y"] + ((148 if list_view else 128) if folder else 350)
+                ty = dest["y"] + ((108 if list_view else 88) if folder else 350)
                 move(sx, sy)
                 button(True)
                 button(False)

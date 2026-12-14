@@ -371,45 +371,86 @@ pub fn onReducedMotionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     };
 }
 
-/// Live first, then saved. A Hyprcursor choice keeps the Xcursor companion.
-/// An Xcursor choice clears `hyprcursor_theme` in the same write. A theme
-/// that does not load leaves the previous selection in place. A selection
-/// that applies but cannot be saved stays live, is reported as temporary,
-/// and picking it again retries the save.
+/// Choose a family, or a concrete third-party theme. Preserve the current
+/// appearance and handedness where the new family has that variant.
 pub fn onCursorThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     const self = section(owner);
+    const options = self.cursor_options orelse return;
+    const themes = self.cursor_themes orelse return;
+    if (index >= options.len) return;
+    const current = cursor_theme.choiceFor(self.cc.server.input.cursorThemeName(), self.cc.server.input.hyprcursorThemeName());
+    const picked: cursor_theme.Choice = switch (options[index]) {
+        .concrete => |choice| choice,
+        .family => |family| cursor_theme.choiceForFamily(themes, family, cursor_theme.variantFor(current.id)) orelse return,
+    };
+    applyCursorChoice(self, picked);
+}
+
+pub fn onCursorAppearanceChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const self = section(owner);
+    const themes = self.cursor_themes orelse return;
+    const appearance = std.enums.fromInt(cursor_theme.Appearance, index) orelse return;
+    const current = cursor_theme.choiceFor(self.cc.server.input.cursorThemeName(), self.cc.server.input.hyprcursorThemeName());
+    const variant = cursor_theme.variantFor(current.id) orelse return;
+    const picked = cursor_theme.choiceForVariant(themes, .{
+        .family = variant.family, .appearance = appearance, .hand = variant.hand,
+    }) orelse {
+        self.cc.refresh();
+        return;
+    };
+    applyCursorChoice(self, picked);
+}
+
+pub fn onCursorHandChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const self = section(owner);
+    const themes = self.cursor_themes orelse return;
+    const hand = std.enums.fromInt(cursor_theme.Hand, index) orelse return;
+    const current = cursor_theme.choiceFor(self.cc.server.input.cursorThemeName(), self.cc.server.input.hyprcursorThemeName());
+    const variant = cursor_theme.variantFor(current.id) orelse return;
+    const picked = cursor_theme.choiceForVariant(themes, .{
+        .family = variant.family, .appearance = variant.appearance, .hand = hand,
+    }) orelse {
+        self.cc.refresh();
+        return;
+    };
+    applyCursorChoice(self, picked);
+}
+
+/// Apply before persisting. On failure the existing compositor state remains
+/// live; the UI is rebuilt from the actual current choice. With a matching
+/// Xcursor companion, save both names in one transaction.
+fn applyCursorChoice(self: *@import("appearance.zig").Section, picked: cursor_theme.Choice) void {
     const server = self.cc.server;
     const themes = self.cursor_themes orelse return;
-    if (index >= themes.len) return;
-    const picked = themes[index];
     const current = cursor_theme.choiceFor(server.input.cursorThemeName(), server.input.hyprcursorThemeName());
     const same = picked.format == current.format and std.mem.eql(u8, picked.id, current.id);
-    // The unchanged fast path skips a save that is still pending.
     if (same and !self.cursor_save_pending) return;
     const use_hyprcursor = picked.format == .hyprcursor;
-    const xcursor = if (use_hyprcursor) server.input.cursorThemeName() else picked.id;
+    const has_companion = use_hyprcursor and cursor_theme.indexOf(themes, .{ .id = picked.id, .format = .xcursor }) != null;
+    const xcursor = if (has_companion or !use_hyprcursor) picked.id else server.input.cursorThemeName();
     const hyprcursor = if (use_hyprcursor) picked.id else "";
     if (!server.input.applyCursorThemeImpl(xcursor, hyprcursor, server.config.input.cursor_size, false, true)) {
-        const select = &self.cursor_row_children[1];
-        select.kind.select.selected = cursor_theme.indexOf(themes, current);
-        select.markPaintDirty();
+        self.cc.refresh();
         reportCursorFailure(server, picked.id);
         return;
     }
-    if (use_hyprcursor) {
+    if (use_hyprcursor and !has_companion) {
         setting_save.saveInput(main.gpa, server.io, server.config.path, "hyprcursor_theme", hyprcursor) catch |err| {
             self.cursor_save_pending = true;
+            self.cc.refresh();
             reportCursorSaveFailed(server, err);
             return;
         };
     } else {
         setting_save.saveCursorThemes(main.gpa, server.io, server.config.path, xcursor, hyprcursor) catch |err| {
             self.cursor_save_pending = true;
+            self.cc.refresh();
             reportCursorSaveFailed(server, err);
             return;
         };
     }
     self.cursor_save_pending = false;
+    self.cc.refresh();
 }
 
 fn reportCursorFailure(server: *@import("../../Server.zig"), id: []const u8) void {

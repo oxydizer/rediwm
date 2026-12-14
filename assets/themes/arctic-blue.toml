@@ -97,6 +97,7 @@ taskbar_bg = "rgba(233,237,242,0.970)"
 taskbar_surface = "rgba(255,255,255,0.550)"
 taskbar_hover = "rgba(255,255,255,0.820)"
 taskbar_border = "rgba(137,157,181,0.200)"
+taskbar_chip_soft = true
 start_button_logo_color = "rgba(57,139,223,1.000)"
 
 # Inputs and controls

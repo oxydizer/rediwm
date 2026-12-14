@@ -17,7 +17,7 @@ const header = @import("header.zig");
 const draw = @import("app_draw.zig");
 const formats = @import("../player/formats.zig");
 const player_link = @import("player_link.zig");
-const volumes_mod = @import("volumes.zig");
+const volumes_mod = @import("../storage/volumes.zig");
 
 /// The progress ring repaints this often while it moves.
 const tick_ms = 250;
@@ -50,7 +50,16 @@ pub fn drainAudio(self: *App) void {
         const replaced = if (self.audio_bar.playlist) |old| list == null or old.handle != list.?.handle else list != null;
         if (self.audio_bar.playlist) |old| old.deinit();
         self.audio_bar.playlist = list;
-        if (state.status == .none) self.audio_bar.playlist_open = false;
+        if (state.status == .none) {
+            self.audio_bar.playlist_open = false;
+            if (self.focus == .playlist) self.focus = self.audio_bar.focus_restore;
+            // The status bar's icon opened the sidebar for playback that is
+            // now over: give the pane back its auto width.
+            if (self.sidebar_media_reveal) {
+                self.sidebar_media_reveal = false;
+                self.syncSidebarWidth();
+            }
+        }
         const moved = !std.mem.eql(u8, state.trackId(), self.audio_state.trackId());
         self.audio_state = state;
         // The player's queue follows its folder, so it is replaced whenever a
@@ -210,7 +219,7 @@ pub fn audioDeadline(self: *App) ?i64 {
 
 fn progressDeadline(self: *App) ?i64 {
     if (self.audio_state.status != .playing or self.audio_state.length_us <= 0 or self.audio_link == null) return null;
-    if (@import("app_audio_bar.zig").visible(self)) return self.audio_tick_at;
+    if (@import("app_audio_bar.zig").sectionVisible(self)) return self.audio_tick_at;
     // Only a track in the folder on screen shows a ring.
     const dir = std.fs.path.dirname(self.audio_state.file()) orelse return null;
     if (!std.mem.eql(u8, dir, self.history.current)) return null;

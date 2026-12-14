@@ -74,6 +74,9 @@ pub const Desktop = struct {
     wallpaper_views: std.ArrayList(WallpaperView) = .empty,
     wake: ?*wl.EventSource = null,
     timer: ?*wl.EventSource = null,
+    notification_timer: ?*wl.EventSource = null,
+    notification_children: [8]platform.child.Pid = undefined,
+    notification_count: usize = 0,
     properties_executor: ?*@import("properties_executor.zig").Executor = null,
     properties_sizes: ?*@import("../files/dirsize.zig").Pool = null,
     properties_wake: ?*wl.EventSource = null,
@@ -99,6 +102,16 @@ pub const Desktop = struct {
     own_drag_destroy: wl.Listener(*wlr.Drag) = .init(embedded_drag.ownDragDestroyed),
     /// The picture following a drag this desktop handed over.
     own_icon: ?*sn.Tree = null,
+    own_copy_badge: ?*sn.Buffer = null,
+
+    pub fn dragModifiers(self: *Desktop, ctrl: bool) void {
+        if (self.app.dragging and self.app.ctrl != ctrl) {
+            self.app.ctrl = ctrl;
+            self.app.damageDrag();
+            self.schedule();
+        }
+        if (self.own_copy_badge) |badge| badge.node.setEnabled(ctrl);
+    }
 
     pub const handOver = embedded_drag.handOver;
     pub const dropOwn = embedded_drag.dropOwn;
@@ -106,6 +119,7 @@ pub const Desktop = struct {
     const DropAt = struct {
         destination: dnd.Destination,
         path: ?[]const u8 = null,
+        volume: ?@import("mounted_volumes.zig").Target = null,
     };
 
     const WallpaperView = struct {
@@ -169,6 +183,8 @@ pub const Desktop = struct {
         errdefer self.wake.?.remove();
         self.timer = try loop.addTimer(*Desktop, deadline, self);
         errdefer self.timer.?.remove();
+        self.notification_timer = try loop.addTimer(*Desktop, notificationDeadline, self);
+        errdefer self.notification_timer.?.remove();
         // Explicit headless-test hook until the Properties menu submits requests.
         // Use the real event-loop registration and retirement paths. "paused"
         // leaves a queued metadata read for Desktop.destroy to cancel.
@@ -190,7 +206,12 @@ pub const Desktop = struct {
     }
 
     pub fn destroy(self: *Desktop) void {
+        if (self.server.storage_owner) |owner| owner.detachDesktop();
         self.retireProperties();
+        if (self.notification_timer) |source| source.remove();
+        self.reapNotifications();
+        if (self.notification_count != 0) log.warn("desktop notification shutdown: {d} pending children", .{self.notification_count});
+        for (self.notification_children[0..self.notification_count]) |pid| platform.child.killAndReap(pid);
         embedded_drag.cancelOwn(self);
         if (self.wake) |source| source.remove();
         if (self.timer) |source| source.remove();
@@ -496,6 +517,9 @@ pub const Desktop = struct {
 
     pub fn pointerButton(self: *Desktop, button: u32, pressed: bool) void {
         self.syncModifiers();
+        if (pressed and self.app.pressed == null and !self.app.dragging) {
+            self.app.drag_hand = @import("../input/cursor.zig").dragPreviewHand(&self.server.input);
+        }
         self.app.button(button, pressed);
         self.schedule();
     }
@@ -579,8 +603,9 @@ pub const Desktop = struct {
         const index = self.app.hit(self.app.x, self.app.y) orelse return .{ .destination = .link };
         const item = self.app.icons.items[index].item;
         return .{
-            .destination = dnd.destination(item.builtin == .trash, item.folder),
+            .destination = dnd.destination(item.builtin == .trash, item.folder, item.volume != null),
             .path = item.path,
+            .volume = if (item.volume) |volume| volume.target else null,
         };
     }
 
@@ -589,6 +614,7 @@ pub const Desktop = struct {
     pub fn dragHover(self: *Desktop) void {
         const target = self.dropAt();
         const seat = self.server.input.seat;
+        if (target.destination == .blocked) return self.drop_target.refuse(seat);
         const ctrl = if (seat.getKeyboard()) |keyboard| keyboard.getModifiers().ctrl else false;
         const preferred = self.drop_target.preferredAction(seat, target.destination == .trash, ctrl);
         if (target.destination == .trash and !self.drop_target.nativeSource(seat)) return self.drop_target.refuse(seat);
@@ -602,6 +628,7 @@ pub const Desktop = struct {
         if (self.dropOwn(button)) return true;
         if (self.transfer != .none) return false;
         const target = self.dropAt();
+        if (target.destination == .blocked) return false;
         const is_trash = target.destination == .trash;
         const is_folder = target.destination == .folder;
         const seat = self.server.input.seat;
@@ -613,6 +640,7 @@ pub const Desktop = struct {
         self.worker.enqueue(.{
             .kind = .drop,
             .path = if (is_folder) target.path.? else self.worker.dir,
+            .volume = target.volume,
             .drop_operation = if (is_trash) .trash else if (taken.action == .move) .move else .copy,
             .fd = taken.fd,
         });
@@ -750,6 +778,7 @@ pub const Desktop = struct {
 
     fn workerWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
         Worker.drain(fd);
+        if (self.worker.takeEjectRequest()) |request| @import("../storage/session_owner.zig").submitDesktop(self.server, request);
         self.takeChildren();
         self.schedule();
         return 0;
@@ -777,7 +806,67 @@ pub const Desktop = struct {
         return @ptrCast(@alignCast(ctx.?));
     }
 
+    fn reapNotifications(self: *Desktop) void {
+        var kept: usize = 0;
+        for (self.notification_children[0..self.notification_count]) |pid| {
+            if (platform.child.reap(pid)) |status| {
+                if (status != 0) log.warn("desktop notification child failed: wait status {d}", .{status});
+                continue;
+            }
+            self.notification_children[kept] = pid;
+            kept += 1;
+        }
+        self.notification_count = kept;
+    }
+
+    fn notificationDeadline(self: *Desktop) c_int {
+        self.reapNotifications();
+        if (self.notification_count != 0) self.armNotificationTimer();
+        return 0;
+    }
+
+    fn armNotificationTimer(self: *Desktop) void {
+        if (self.notification_timer) |timer| timer.timerUpdate(100) catch |err| {
+            log.warn("desktop notification timer failed: {}", .{err});
+        };
+    }
+
+    fn notifyExternal(self: *Desktop, message: []const u8) !void {
+        self.reapNotifications();
+        if (self.notification_count == self.notification_children.len) return error.NotificationCapacity;
+        var env = try self.server.environ.createMap(a);
+        defer env.deinit();
+        try self.server.applyChildEnv(&env);
+        var child = try std.process.spawn(self.server.io, .{
+            .argv = &.{ "notify-send", "--app-name=Desktop", "--", @import("i18n").tr("Desktop"), message },
+            .environ_map = &env,
+            .stdin = .ignore,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        self.notification_children[self.notification_count] = child.id.?;
+        child.id = null;
+        self.notification_count += 1;
+        self.armNotificationTimer();
+    }
+
     const vtable: host_mod.Host.VTable = .{
+        .notify = struct {
+            fn f(ctx: ?*anyopaque, message: []const u8) void {
+                const self = from(ctx);
+                if (self.server.config.notifications.daemon.len != 0) {
+                    self.notifyExternal(message) catch |err| log.warn("desktop external notification failed: {}: {s}", .{ err, message });
+                    return;
+                }
+                const manager = self.server.notifications orelse {
+                    log.warn("desktop notification unavailable: {s}", .{message});
+                    return;
+                };
+                _ = manager.postNotification("Desktop", 0, "", @import("i18n").tr("Desktop"), message, &.{}, 1, false, false, 0, "", null) catch |err| {
+                    log.warn("desktop notification failed: {}: {s}", .{ err, message });
+                };
+            }
+        }.f,
         .propertiesExecutor = struct {
             fn f(ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
                 return from(ctx).ensurePropertiesExecutor();

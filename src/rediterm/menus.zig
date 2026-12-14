@@ -177,7 +177,7 @@ pub fn activate(self: *App, item: Item) void {
         .new_window => self.new_window_requested = true,
         .new_tab => self.newTab(),
         .find => @import("find.zig").open(self),
-        .auto_copy => self.auto_copy_selection = !self.auto_copy_selection,
+        .auto_copy => self.auto_copy_preference.toggle(self.io),
         .ctrl_v_paste => self.paste_preference.toggle(self.io),
         .busy_caret => {
             self.busy_preference.toggle(self.io);
@@ -355,7 +355,7 @@ fn paintPanel(self: *App, cr: *c.cairo_t, panel: Panel, glide: *const menu_glide
             .new_tab => .{ .label = tr("New tab"), .hint = "CTRL+SHIFT+T", .icon = .plus },
             .find => .{ .label = tr("Find"), .hint = "CTRL+SHIFT+F", .icon = .search },
             .options => .{ .label = tr("Options"), .icon = .settings, .submenu = true },
-            .auto_copy => .{ .label = tr("Auto copy selection"), .icon = if (self.auto_copy_selection) .checkmark else null },
+            .auto_copy => .{ .label = tr("Auto copy selection"), .icon = if (self.auto_copy_preference.on) .checkmark else null },
             .ctrl_v_paste => .{ .label = tr("Paste with Ctrl+V"), .icon = if (self.paste_preference.on) .checkmark else null },
             .busy_caret => .{ .label = tr("Animate busy cursor"), .icon = if (self.busy_preference.on) .checkmark else null },
             .back => .{ .label = tr("Back"), .icon = .chevron_left },

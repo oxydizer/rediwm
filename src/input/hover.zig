@@ -56,6 +56,7 @@ pub fn clearTaskbarHover(input: *Input) void {
 
 pub fn clearToastHover(input: *Input) void {
     if (input.hovered_toast) |previous| {
+        previous.pointerLeave();
         previous.setHovered(false, @import("../Taskbar.zig").nowMs());
         input.hovered_toast = null;
     }

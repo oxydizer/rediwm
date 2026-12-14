@@ -56,7 +56,11 @@ int fsync(int fd) {
 int renameat2(int olddir, const char *oldpath, int newdir, const char *newpath, unsigned flags) {
     int (*real_rename)(int, const char *, int, const char *, unsigned) = dlsym(RTLD_NEXT, "renameat2");
     const char *mode = getenv("REDIWM_SCREENSHOT_SAVE_FAULT");
-    if (mode && !strcmp(mode, "publish_race") && strstr(oldpath, "/.rediwm-screenshot-")) {
+    // One concurrent writer wins one name, once: the capture suffixes past
+    // it instead of overwriting it (see destination.publishStaged).
+    static bool raced = false;
+    if (mode && !strcmp(mode, "publish_race") && !raced && strstr(oldpath, "/.rediwm-screenshot-")) {
+        raced = true;
         int fd = openat(newdir, newpath, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
         if (fd >= 0) { write(fd, "existing destination", 20); close(fd); }
     }

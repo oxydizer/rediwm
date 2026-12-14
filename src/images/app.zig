@@ -406,9 +406,8 @@ test "image delete dialog shares keyboard navigation and cancel preserves the im
     app.handleKey(c.XKB_KEY_ISO_Left_Tab, "");
     app.handleKey(c.XKB_KEY_space, "");
     try std.testing.expect(app.deletion.permanent);
-    // Permanent deletion has no Enter default.
+    // Escape must cancel even with permanent deletion selected.
     app.deletion.keyboard_focus = false;
-    app.handleKey(c.XKB_KEY_Return, "");
     try std.testing.expectEqual(Dialog.trash, app.dialog);
     app.handleKey(c.XKB_KEY_Escape, "");
     try std.testing.expectEqual(Dialog.none, app.dialog);

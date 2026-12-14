@@ -27,8 +27,12 @@ def run():
         tmp = Path(directory)
         build_client(tmp)
         config_path = tmp / "rediwm-config.toml"
-        config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n[desktop]\nenabled = false\n'
-                  '[animations]\nenabled = false\n[theme]\nshadow = "#00000000"\n')
+        # Geometry is independent of the selected material and theme palette.
+        config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
+                  'taskbar_material_enabled = false\npopup_material_enabled = false\n'
+                  'taskbar_items = ["left:start","right:clock"]\n'
+                  '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
+                  '[theme]\ntaskbar_bg = "#181c22"\nshadow = "#00000000"\n')
         env_extra = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "REDIWM_NO_GLASS": "1"}
         process, log = spawn_compositor(tmp, config_content=config, env_extra=env_extra)
         client = None
@@ -78,6 +82,7 @@ def run():
 
                 ipc.action("open_appearance")
                 ipc.wait_for_panel_settled("control_center")
+                ui.open_disclosure("taskbar_geometry")
                 gap = slider("taskbar_edge_gap", .25)
                 length = slider("taskbar_length", .5)
                 radius = slider("taskbar_radius", .5)
@@ -109,15 +114,17 @@ def run():
                 # Rounded ends: the corner shows what is behind the bar, the body keeps its fill.
                 pill = shot("pill")
                 left, top = expected["x"], expected["y"]
-                body = pill.getpixel((left + 150, top + 6))
+                # Sample the empty center, not a window chip or other taskbar item.
+                sample_x = left + expected["width"] // 2
+                body = pill.getpixel((sample_x, top + 6))
                 assert all(abs(a - b) <= 8 for a, b in zip(body, (24, 28, 34))), body
 
                 def apart(first, second):
                     return sum(abs(a - b) for a, b in zip(pill.getpixel(first), pill.getpixel(second)))
 
-                assert apart((left, top), (left + 150, top + 6)) > 10, "corner of the bar is not cut away"
-                assert apart((left - 8, top + BAR // 2), (left + 150, top + 6)) > 10, "bar spills past its length"
-                assert apart((left + 150, top + BAR + 4), (left + 150, top + 6)) > 10, "bar fills its gap"
+                assert apart((left, top), (sample_x, top + 6)) > 10, "corner of the bar is not cut away"
+                assert apart((left - 8, top + BAR // 2), (sample_x, top + 6)) > 10, "bar spills past its length"
+                assert apart((sample_x, top + BAR + 4), (sample_x, top + 6)) > 10, "bar fills its gap"
 
                 # The same geometry from the theme file, on the other edge.
                 config_path.write_text(config_path.read_text().replace(

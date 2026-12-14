@@ -12,6 +12,7 @@ const sn = @import("node.zig");
 const scene = @import("scene_data.zig");
 const gpa = @import("main.zig").gpa;
 const glass = @import("glass.zig");
+const popup_foreground = @import("popup_foreground.zig");
 const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 const panel_present = @import("panel_present.zig");
 const popup_style = @import("popup_style.zig");
@@ -102,6 +103,7 @@ pub const Popup = struct {
     buffer_node: *sn.Buffer,
     node_data: scene.SceneData = undefined,
     effect: ?*glass.Effect = null,
+    foreground: popup_foreground.Surface = .{},
     placement: Placement,
     slide: anim.Anim = .{},
     dispatcher: ui.input.Dispatcher = .{},
@@ -121,7 +123,7 @@ pub const Popup = struct {
     layout_dirty: bool = true,
     settings_pending: bool = false,
     pointer_down: bool = false,
-    opening_presented: bool = false,
+    content_presented: bool = false,
     theme_rebuild_pending: bool = false,
     projector: laser_scene.Projector = .{},
     /// The background material behind the controls (`effects/popup_material.zig`).
@@ -161,6 +163,7 @@ pub const Popup = struct {
         self.dispatcher.reset();
         output.volume_popup = null;
         output.server.input.open_volume = null;
+        self.foreground.retire(self.buffer_node, self.projector.on());
         if (!self.projector.retire(self.buffer_node, self.effect, &self.material, anim.nowMs())) {
             self.projector.release();
             self.material.release();
@@ -186,7 +189,7 @@ pub const Popup = struct {
     }
 
     fn inputReady(self: *const Popup) bool {
-        return self.opening_presented;
+        return self.content_presented;
     }
 
     fn inputActive(self: *Popup) bool {
@@ -323,7 +326,8 @@ pub const Popup = struct {
         self.syncMediaTimer(self.updateMediaProgress());
         const revision = ui.layout.paint_revision;
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
-        if (self.dirty or revision != ui.layout.paint_revision) self.render();
+        if (self.dirty or revision != ui.layout.paint_revision or
+            self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.render();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
         popup_style.configureGlass(
             &self.effect,
@@ -352,7 +356,7 @@ pub const Popup = struct {
             moving = !self.slide.settled(now_ms);
         }
         popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.placement.box, &self.projector);
-        self.opening_presented = !moving;
+        self.foreground.place(self.output.server, self.buffer_node, self.projector.reveal, self.effect);
         return !anim.clockOverridden() and
             (moving or feedback.pending());
     }
@@ -462,9 +466,22 @@ pub const Popup = struct {
         const previous_dispatcher = ui.input.active_dispatcher;
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = previous_dispatcher;
+        // A device dropdown is an opaque overlay that can cover other ink.
+        // Keep its entire frame in painter order while the dropdown is open.
+        const dropdown = if (self.dispatcher.focused) |focused| focused.kind == .select and focused.kind.select.open else false;
+        const adaptive = popup_foreground.Surface.wanted(self.output.server);
+        var frame: ?popup_foreground.Frame = if (adaptive and !dropdown)
+            popup_foreground.Frame.init(placement.box.width, placement.box.height, placement.scale, placement.factor) catch null
+        else
+            null;
+        defer if (frame) |*ink| ink.atlas.base.drop();
+        if (frame) |*ink| ink.bind(&renderer);
         ui.paint.paint(&self.tree.root, &renderer);
+        self.foreground.publish(self.buffer_node, buffer, if (frame) |*ink| ink else null, placement.scale, adaptive);
         self.buffer_node.setBuffer(&buffer.base);
         self.buffer_node.setDestSize(placement.box.width, placement.box.height);
+        // Input readiness follows published widget geometry, not animation.
+        self.content_presented = true;
     }
 
     pub fn widgetAt(self: *Popup, sx: f64, sy: f64) ?[]const u8 {
@@ -635,7 +652,7 @@ pub fn routeButton(input: *Input, code: u32, state: wl.Pointer.ButtonState) bool
         input.volume_buttons &= ~mask;
         if (code == Input.btn_left) if (input.open_volume) |popup| {
             if (popup.pointer_down) {
-                const local = scene.toNodeLocal(&popup.buffer_node.node, input.cursor.x, input.cursor.y);
+                const local = popup.projector.localPoint(popup.buffer_node, input.cursor.x, input.cursor.y);
                 popup.mouseButton(local.x, local.y, false);
             }
         };
@@ -653,7 +670,7 @@ pub fn routeButton(input: *Input, code: u32, state: wl.Pointer.ButtonState) bool
         input.volume_buttons |= mask;
         return true;
     }
-    if (hit == .taskbar and code == Input.btn_left) {
+    if (hit == .taskbar and (code == Input.btn_left or code == Input.btn_middle)) {
         const target = hit.taskbar;
         const item = target.bar.hitTest(target.sx, target.sy);
         if (item == .tray and item.tray == @backingInt(Taskbar.TrayKind.volume)) return false;
@@ -676,7 +693,7 @@ pub fn routeMotion(input: *Input) bool {
         if (revision != ui.layout.paint_revision) popup.requestPaint();
         return false;
     }
-    const local = scene.toNodeLocal(&popup.buffer_node.node, input.cursor.x, input.cursor.y);
+    const local = popup.projector.localPoint(popup.buffer_node, input.cursor.x, input.cursor.y);
     popup.dispatcher.pointerMotion(&popup.tree.root, popup.coordinate(local.x), popup.coordinate(local.y));
     if (revision != ui.layout.paint_revision) popup.requestPaint();
     input.hovered_resize_edges = null;
@@ -786,12 +803,13 @@ test "media tree follows player count and token selection" {
     try std.testing.expect(tree.footer[0].parent == tree.part(.footer_rule));
 }
 
-test "popup input waits for presented opening and tracks active gestures" {
+test "popup input accepts presented content during opening and tracks active gestures" {
     const popup = try std.testing.allocator.create(Popup);
     defer std.testing.allocator.destroy(popup);
     popup.* = .{ .output = undefined, .buffer_node = undefined, .placement = undefined };
     try std.testing.expect(!popup.inputReady());
-    popup.opening_presented = true;
+    popup.slide.retargetTo(0, 1, anim.curveFor(.panel_slide));
+    popup.content_presented = true;
     try std.testing.expect(popup.inputReady());
     try std.testing.expect(!popup.inputActive());
     popup.pointer_down = true;

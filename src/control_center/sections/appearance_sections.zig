@@ -182,16 +182,30 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
             i18n.tr("Warning: Screen capture is hidden. Recording and screen sharing can continue without a visible indicator or Stop sharing button. Hiding it is not recommended."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
     };
     const items_group: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .@"align" = .stretch, .children = &out.items_children };
-    out.taskbar_section_children = .{ panel.sectionTitle(i18n.tr("Taskbar")), position_row, auto_hide_row, alignment_row, taskbar_row, edge_gap_row, length_row, radius_row, icons_row, chip_width_row, chip_gap_row, start_gap_row, start_icon_row, clock_bold_row, clock_italic_row, items_group };
+    out.taskbar_geometry_rows = .{ edge_gap_row, length_row, radius_row };
     const show_chip_width = !vertical and !compositor.taskbar_icons_only;
-    var rows: []Widget = &out.taskbar_section_children;
-    if (!show_chip_width) {
-        const window_width_row = 9;
-        std.mem.copyForwards(Widget, rows[window_width_row .. rows.len - 1], rows[window_width_row + 1 ..]);
-        rows = rows[0 .. rows.len - 1];
-    }
-    const taskbar_section: Widget = .{ .kind = .container, .direction = .column, .gap = 12, .children = rows };
-    return taskbar_section;
+    out.taskbar_window_rows = .{ icons_row, chip_gap_row, chip_width_row };
+    out.taskbar_clock_rows = .{ clock_bold_row, clock_italic_row };
+    out.taskbar_start_rows = .{ start_icon_row, start_gap_row };
+    out.taskbar_section_children = .{
+        panel.sectionTitle(i18n.tr("Taskbar")),
+        position_row,
+        auto_hide_row,
+        alignment_row,
+        taskbar_row,
+        out.projection_children[1],
+        out.taskbar_disclosures[0].build(out.cc, .taskbar_geometry, i18n.tr("Geometry"), detailRows(&out.taskbar_geometry_rows)),
+        out.taskbar_disclosures[1].build(out.cc, .taskbar_windows, i18n.tr("Window buttons"), detailRows(out.taskbar_window_rows[0..if (show_chip_width) @as(usize, 3) else 2])),
+        out.taskbar_disclosures[2].build(out.cc, .taskbar_items, i18n.tr("Taskbar items"), items_group),
+        out.taskbar_disclosures[3].build(out.cc, .taskbar_clock, i18n.tr("Clock"), detailRows(&out.taskbar_clock_rows)),
+        out.taskbar_disclosures[4].build(out.cc, .taskbar_preview_options, i18n.tr("Window previews"), detailRows(out.projection_children[2..3])),
+        out.taskbar_disclosures[5].build(out.cc, .taskbar_start_button, i18n.tr("Start button"), detailRows(&out.taskbar_start_rows)),
+    };
+    return detailRows(&out.taskbar_section_children);
+}
+
+fn detailRows(rows: []Widget) Widget {
+    return .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .width = .{ .percent = 1 }, .children = rows };
 }
 
 /// The Start menu section: the button logo, menu size and paddings.
@@ -244,9 +258,14 @@ pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: th
         },
         .{ .kind = .container, .direction = .column, .gap = 8, .justify = .center, .width = .{ .flex = 1 }, .children = &out.start_logo_info },
     };
+    out.start_logo_adaptive_row = .{
+        labelWidget(i18n.tr("Adaptive contrast for custom logo")),
+        .{ .name = "start_logo_adaptive", .kind = .{ .toggle = .{ .on = tokens.start_button_icon_adaptive, .owner = out, .on_change = &appearance_themes.onStartLogoAdaptiveChanged } } },
+    };
     out.start_logo_children = .{
         labelWidget(i18n.tr("Start button logo")),
         .{ .kind = .container, .direction = .row, .stack_below = 380, .gap = panel.metrics.row_gap, .@"align" = .center, .children = &out.start_logo_body },
+        .{ .kind = .container, .direction = .row, .gap = panel.metrics.row_gap, .@"align" = .center, .children = &out.start_logo_adaptive_row },
     };
     const logo_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.start_logo_children };
     out.start_size_children = .{

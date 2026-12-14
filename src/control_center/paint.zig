@@ -45,13 +45,18 @@ pub fn tick(cc: *ControlCenter, now_ms: i64) bool {
         cc.bars = ui.widgets.scroll_container.stepBars(&cc.root, now_ms);
         if (revision != ui.layout.paint_revision) cc.dirty = true;
     }
-    if (cc.stepNavHighlights(now_ms)) cc.dirty = true;
+    const field_trace: ui.input.Dispatcher.FieldTraceStep = if (ui.input.current.tree == &cc.root)
+        ui.input.current.stepFieldTrace(now_ms, cc.hasKeyboardFocus() and @import("../effects/laser_scene.zig").fieldTraceEnabled(cc.server))
+    else
+        .{};
+    const nav_changed = cc.stepNavHighlights(now_ms);
+    if (field_trace.changed or nav_changed) cc.dirty = true;
     if (cc.dirty) cc.paintContent();
     const selection_moving = anim.observeUnsettled(cc.nav_selection, now_ms);
     const hover_moving = anim.observeUnsettled(cc.nav_hover.row, now_ms);
     const hover_fading = anim.observeUnsettled(cc.nav_hover.alpha, now_ms);
     const nav_moving = selection_moving or hover_moving or hover_fading;
-    return cc.dirty or cc.layout_pending or ((cc.scroll_gliding or cc.bars.pending() or nav_moving) and !anim.clockOverridden());
+    return cc.dirty or cc.layout_pending or ((cc.scroll_gliding or cc.bars.pending() or nav_moving or field_trace.active) and !anim.clockOverridden());
 }
 
 pub fn syncNavHover(cc: *ControlCenter) void {

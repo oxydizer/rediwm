@@ -16,6 +16,7 @@ const handleAudioWake = Server.handleAudioWake;
 pub fn terminate(server: *Server) void {
     if (server.shutting_down) return;
     server.shutting_down = true;
+    @import("../storage/session_owner.zig").configure(server, false);
     log.info("terminating compositor session", .{});
     if (server.layout_autosave) |autosave| autosave.saveNow();
     // Unwind the event callback before tearing down clients. deinit destroys
@@ -92,6 +93,7 @@ pub fn handleSessionActive(listener: *wl.Listener(void)) void {
     const server: *Server = @fieldParentPtr("session_active", listener);
     const session = server.session orelse return;
     server.session_startup.refreshFrameWait();
+    @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
     if (session.active) {
         log.info("session became active (VT switch back)", .{});
         server.reactivateSession();
@@ -132,6 +134,7 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
     if (server.greeter_mode) return false;
     switch (step) {
         0 => {
+            @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
             server.notifications = notifications_mod.Manager.create(server, @import("../main.zig").gpa) catch |err| blk: {
                 log.warn("init: could not create notifications manager: {}", .{err});
                 break :blk null;

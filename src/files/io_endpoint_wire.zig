@@ -55,6 +55,7 @@ pub const Submit = struct {
     sources: []const []const u8,
     destination: ?[]const u8 = null,
     conflicts: ConflictPolicy = .ask,
+    desktop_notification: bool = false,
     tag: ?[]const u8 = null,
     /// The submitter's XDG activation token (for the user action that caused
     /// the job): a conflict window opened for it is raised with it.
@@ -280,6 +281,7 @@ const SubmitParams = struct {
     sources: []const []const u8,
     destination: ?[]const u8 = null,
     conflicts: ?[]const u8 = null,
+    notification_origin: ?[]const u8 = null,
     tag: ?[]const u8 = null,
     activation_token: ?[]const u8 = null,
 };
@@ -298,6 +300,13 @@ fn parseSubmit(a: Allocator, value: std.json.Value, rejection: *Rejection) error
         return error.Rejected;
     };
     var submit: Submit = .{ .operation = operation, .sources = params.sources, .destination = params.destination, .tag = params.tag, .activation_token = params.activation_token };
+    if (params.notification_origin) |origin| {
+        if (!std.mem.eql(u8, origin, "desktop")) {
+            rejection.message = "Unsupported notification_origin";
+            return error.Rejected;
+        }
+        submit.desktop_notification = true;
+    }
     if (params.activation_token) |token| if (token.len > max_token or std.mem.indexOfScalar(u8, token, 0) != null) {
         rejection.message = "activation_token is at most 256 bytes, without NUL";
         return error.Rejected;
@@ -400,6 +409,10 @@ pub fn formatHello(allocator: Allocator, id: []const u8) ![]u8 {
 /// The answer to an accepted `SubmitJob`: the job's id.
 pub fn formatSubmitted(allocator: Allocator, id: []const u8, job_id: u64) ![]u8 {
     return formatLine(allocator, .{ .version = version, .id = id, .result = .{ .job_id = job_id } });
+}
+
+pub fn formatDesktopSubmitted(allocator: Allocator, id: []const u8, job_id: u64) ![]u8 {
+    return formatLine(allocator, .{ .version = version, .id = id, .result = .{ .job_id = job_id, .notification_origin = "desktop" } });
 }
 
 /// `{"version":1,"id":…,"error":{"code":…,"message":…}}` and a newline.
@@ -618,3 +631,28 @@ pub const Lines = struct {
         return out[0..end];
     }
 };
+
+test "Desktop notification admission receipt explicitly echoes policy" {
+    const allocator = std.testing.allocator;
+    const desktop = try formatDesktopSubmitted(allocator, "r1", 42);
+    defer allocator.free(desktop);
+    const legacy = try formatSubmitted(allocator, "r1", 42);
+    defer allocator.free(legacy);
+    try std.testing.expect(std.mem.indexOf(u8, desktop, "\"notification_origin\":\"desktop\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, legacy, "notification_origin") == null);
+}
+
+test "SubmitJob notification policy is opt-in and rejects unsupported values" {
+    const allocator = std.testing.allocator;
+    var desktop = try parse(allocator, "{\"version\":1,\"id\":\"r1\",\"command\":\"SubmitJob\",\"params\":{\"operation\":\"delete\",\"sources\":[\"/tmp/example\"],\"notification_origin\":\"desktop\"}}");
+    try std.testing.expect(desktop == .request);
+    defer desktop.request.deinit();
+    try std.testing.expect(desktop.request.request.submit.desktop_notification);
+    var legacy = try parse(allocator, "{\"version\":1,\"id\":\"r2\",\"command\":\"SubmitJob\",\"params\":{\"operation\":\"delete\",\"sources\":[\"/tmp/example\"]}}");
+    try std.testing.expect(legacy == .request);
+    defer legacy.request.deinit();
+    try std.testing.expect(!legacy.request.request.submit.desktop_notification);
+    var invalid = try parse(allocator, "{\"version\":1,\"id\":\"r3\",\"command\":\"SubmitJob\",\"params\":{\"operation\":\"delete\",\"sources\":[\"/tmp/example\"],\"notification_origin\":\"other\"}}");
+    if (invalid == .request) invalid.request.deinit();
+    try std.testing.expect(invalid == .rejected);
+}

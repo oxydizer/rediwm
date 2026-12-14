@@ -1,6 +1,7 @@
 // Queue ownership, explicit/implicit fences, and retirement on the Wayland
 // event loop. The last frame's buffers are released even if the desktop idles.
 #include "owned.h"
+#include "timing.h"
 #include <poll.h>
 #include "../scene_texture_ref.h"
 #include "../scene_dmabuf.h"
@@ -280,7 +281,7 @@ void vk_render_begin(struct vk_frame *frame) {
                              &(VkRenderPassBeginInfo){.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
                                                       .renderPass = target->format->pass,
                                                       .framebuffer = target->framebuffer,
-                                                      .renderArea = {{0, 0}, {target->width, target->height}}},
+                                                      .renderArea = {{0, 0}, {frame->width, frame->height}}},
                              VK_SUBPASS_CONTENTS_INLINE);
         frame->rendering = true;
     }
@@ -290,7 +291,7 @@ bool vk_clear(struct vk_frame *frame, float alpha) {
     vkCmdClearAttachments(
         frame->commands->draws, 1,
         &(VkClearAttachment){.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .clearValue.color.float32 = {0, 0, 0, alpha}},
-        1, &(VkClearRect){.rect = {{0, 0}, {frame->target->width, frame->target->height}}, .layerCount = 1});
+        1, &(VkClearRect){.rect = {{0, 0}, {frame->width, frame->height}}, .layerCount = 1});
     return true;
 }
 
@@ -405,13 +406,13 @@ static bool submit_commands(struct vk_frame *frame, bool signal) {
         !vk_ok(device, vkEndCommandBuffer(commands->acquire), "end acquire"))
         return false;
     size_t count = frame->waits.size / sizeof(VkSemaphore);
-    VkPipelineStageFlags *stages = calloc(count, sizeof(*stages));
+    VkPipelineStageFlags *stages = count ? calloc(count, sizeof(*stages)) : NULL;
     if (!stages && count) return false;
     for (size_t i = 0; i < count; i++)
         stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     bool ok =
         vk_ok(frame->device,
-              vkQueueSubmit(device->queue, 1,
+              scene_vk_timer_submit(device->renderer, device->queue,
                             &(VkSubmitInfo){.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                                             .commandBufferCount = 2,
                                             .pCommandBuffers = (VkCommandBuffer[]){commands->acquire, commands->draws},

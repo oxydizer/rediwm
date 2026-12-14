@@ -97,6 +97,7 @@ pub const source =
     \\accel_max_speed       = 10.0     # counts/ms at which curve reaches 1.0
     \\pan_speed         = 2.0      # 1.0-4.0, pan distance multiplier for drags and swipes
     \\canvas_three_finger_pan = true # pan the Canvas with a three-finger touchpad swipe
+    \\titlebar_scroll_window_actions = false # wheel on titlebar: maximize, restore, minimize
     \\pan_modifier      = "super_alt" # super_alt | super: hold to pan by moving the pointer;
     \\                              # Super+Alt+wheel always zooms the whole desktop
     \\middle_button_pan = true      # middle-mouse-button drag pans the canvas; false leaves modifier-drag
@@ -227,19 +228,21 @@ pub const source =
     \\start_projection      = true  # the start menu grows out of the start button the same way
     \\preview_size          = "balanced" # compact, balanced, detailed or quarter_max
     \\projection_surface_opacity = 0.82 # 0.55-0.92, background of a projected surface; text stays opaque
-    \\projection_beams      = true  # emitter rays; surface scan and outline remain when false
+    \\projection_beams      = true  # emitter smoke; the outline remains when false
     \\projection_beam_intensity  = 1.0  # 0.08-1.0
     \\projection_haze       = 1.0   # 0.0-1.0, smoke in the beam; only while popup_material_enabled
     \\projection_drift_speed = 0.75 # 0.2-2.0, how fast the smoke drifts (beam and popup smoke)
     \\projection_duration_ms = 225  # 140-360, opening time; reduced motion skips it
-    \\projection_sheen      = true  # a slow optical sheen across the beam and rim
+    \\projection_sheen      = true  # a subtle change in smoke illumination
     \\projection_blur       = 18    # 0-32 logical px backdrop blur behind a projected surface
     \\projection_opening    = "scan_in" # grow out of the trigger, or scan_in: revealed from the trigger's side by a scan line
-    \\projection_motion     = "periodic" # off, open_close (one pass after opening), periodic or always
-    \\projection_motion_style = "scan" # scan (a line across the surface), trace (a dot around its outline) or both
-    \\projection_motion_period = 5   # 1-20 seconds from one pass to the next; always: the length of one pass
+    \\projection_outline_trace = true # loop a light dot along the golden rim while the surface is open
+    \\text_field_focus_trace = true # loop a light dot around the focused shell text field
     \\projection_widget_focus = true # the beam also projects the control under the pointer on a projected surface
     \\popup_material_enabled = false # shader backgrounds behind the Start menu and taskbar popups' controls
+    \\taskbar_material_enabled = false # independent static taskbar material
+    \\taskbar_material = "clear" # frosted or clear
+    \\taskbar_material_intensity = 0.65 # 0.0-1.0
     \\popup_material        = "smoke" # smoke, frosted (translucent glass over the blurred backdrop) or clear (no background)
     \\popup_material_intensity = 0.65 # 0.0-1.0
     \\popup_material_animated = true # let the material drift; reduced motion keeps it still
@@ -273,7 +276,8 @@ pub const source =
     \\# ───────────────────────────────────────────────
     \\# Animations — springs by default; hot-reload keeps in-flight velocity
     \\# ───────────────────────────────────────────────
-    \\# Optional soft flame trails while dragging windows. No effect resources or
+    \\# Optional soft flame and glow effects while moving, resizing and
+    \\# minimizing windows. No effect resources or
     \\# animation wakeups while disabled. Respects animations/reduced motion.
     \\# Settings → Appearance → Effects switches each one on and off.
     \\# [effects.window_move]
@@ -402,6 +406,12 @@ pub const source =
     \\
     \\[desktop]
     \\enabled = true                # desktop icons and wallpaper from ~/Desktop
+    \\show_home = true
+    \\show_trash = true
+    \\show_mounted_volumes = true
+    \\
+    \\[storage]
+    \\automount_removable = false
     \\
     \\# [notifications]
     \\# daemon = "dunst"            # optional external daemon; restart required

@@ -481,3 +481,19 @@ test "optional ribbon presets default off, parse and reject invalid settings" {
         "[effects.presets.a]\n[effects.presets.a]\n",
     }) |bad| try std.testing.expectError(error.InvalidConfig, parse(a, bad, "test"));
 }
+
+
+test "storage automount is opt-in independently of desktop visibility" {
+    var defaults = try parse(std.testing.allocator, "", "storage_defaults");
+    defer defaults.deinit();
+    try std.testing.expect(!defaults.automount_removable);
+    try std.testing.expect(defaults.desktop.show_mounted_volumes);
+    var enabled = try parse(std.testing.allocator, "[storage]\nautomount_removable = true\n[desktop]\nshow_mounted_volumes = false\n", "storage_enabled");
+    defer enabled.deinit();
+    try std.testing.expect(enabled.automount_removable);
+    try std.testing.expect(!enabled.desktop.show_mounted_volumes);
+    var disabled = try parse(std.testing.allocator, "[storage]\nautomount_removable = false\n", "storage_disabled");
+    defer disabled.deinit();
+    try std.testing.expect(!disabled.automount_removable);
+    try std.testing.expectError(error.InvalidConfig, parse(std.testing.allocator, "[storage]\nautomount_removable = maybe\n", "storage_invalid"));
+}

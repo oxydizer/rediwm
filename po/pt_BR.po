@@ -273,8 +273,7 @@ msgstr "Permitir conexões deste dispositivo sem perguntar."
 msgid "Allow pairing with this device?"
 msgstr "Permitir o pareamento com este dispositivo?"
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 msgid "Allow tearing in games"
 msgstr "Permitir tearing em jogos"
 
@@ -818,7 +817,7 @@ msgstr "Cancelar configuração"
 msgid "Cancel test"
 msgstr "Cancelar teste"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Cancelled"
 msgstr "Cancelado"
 
@@ -1336,7 +1335,7 @@ msgstr "Não foi possível excluir todos os itens"
 msgid "Could not delete. The file was kept."
 msgstr "Não foi possível excluir. O arquivo foi mantido."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not eject {name}"
 msgstr "Não foi possível ejetar {name}"
 
@@ -1356,7 +1355,7 @@ msgstr "Não foi possível carregar os aplicativos"
 msgid "Could not load services. Try Refresh."
 msgstr "Não foi possível carregar os serviços. Tente Atualizar."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not mount {name}"
 msgstr "Não foi possível montar {name}"
 
@@ -1654,7 +1653,7 @@ msgstr "Não foi possível iniciar a solicitação."
 msgid "Could not subscribe to service updates."
 msgstr "Não foi possível assinar as atualizações de serviços."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not use the device"
 msgstr "Não foi possível usar o dispositivo"
 
@@ -2403,10 +2402,6 @@ msgstr "A operação de arquivos falhou"
 #: src/delete_dialog.zig
 msgid "Files and folders in this selection"
 msgstr "Arquivos e pastas desta seleção"
-
-#: src/files/app_paint.zig
-msgid "Filter"
-msgstr "Filtrar"
 
 #: src/editor/app.zig
 msgid "Find"
@@ -3469,8 +3464,8 @@ msgid "New File"
 msgstr "Novo arquivo"
 
 #: src/files/app_dialogs.zig
-msgid "New File.txt"
-msgstr "Novo arquivo.txt"
+msgid "New file"
+msgstr "Novo arquivo"
 
 #: src/desktop/app_actions.zig
 msgid "New Folder"
@@ -3692,11 +3687,11 @@ msgstr "Não é uma pasta"
 msgid "Not accepting new jobs"
 msgstr "Não aceita novos trabalhos"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to eject {name}"
 msgstr "Sem autorização para ejetar {name}"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to mount {name}"
 msgstr "Sem autorização para montar {name}"
 
@@ -6222,8 +6217,7 @@ msgstr "Usuários"
 msgid "Uses the main theme. Apply again after changing it; restart apps to see the colors."
 msgstr "Usa o tema principal. Aplique novamente após alterá-lo; reinicie os aplicativos para ver as cores."
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 msgid "Variable refresh rate"
 msgstr "Taxa de atualização variável"
 
@@ -7056,15 +7050,15 @@ msgstr "{name} pode ser removido com segurança"
 msgid "{name} could not be loaded · showing the default R"
 msgstr "Não foi possível carregar {name} · mostrando o R padrão"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is already mounted"
 msgstr "{name} já está montado"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is busy"
 msgstr "{name} está ocupado"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is no longer available"
 msgstr "{name} não está mais disponível"
 
@@ -7423,7 +7417,6 @@ msgstr ""
 #: src/control_center/search_index.zig
 msgid "mouse touchpad trackball default custom inherit"
 msgstr ""
-
 
 #. SSH settings draft; native review pending.
 #, fuzzy
@@ -7794,8 +7787,7 @@ msgstr "Horizontal"
 msgid "Vertical"
 msgstr "Vertical"
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 #, fuzzy
 msgid "Scrolling direction"
 msgstr "Direção da rolagem"
@@ -7850,3 +7842,99 @@ msgstr "espessura painel lateral"
 #, fuzzy
 msgid "taskbar compact titles"
 msgstr "barra tarefas compacta títulos"
+
+msgid "Could not load applications: {error}"
+msgstr "Não foi possível carregar os aplicativos: {error}"
+
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr "Este lançador não é confiável. Clique com o botão direito e escolha Permitir execução."
+
+msgid "Could not start file operations"
+msgstr "Não foi possível iniciar as operações de arquivos"
+
+msgid "Files cannot be reached: no Wayland display"
+msgstr "Não foi possível acessar o Files: sem tela Wayland"
+
+msgid "Files cannot be reached: no runtime directory"
+msgstr "Não foi possível acessar o Files: sem diretório de execução"
+
+msgid "Files did not start; nothing was changed"
+msgstr "O Files não iniciou; nada foi alterado"
+
+msgid "Files is not available; nothing was changed"
+msgstr "O Files não está disponível; nada foi alterado"
+
+msgid "Could not start Files; nothing was changed"
+msgstr "Não foi possível iniciar o Files; nada foi alterado"
+
+msgid "Could not start the file operation"
+msgstr "Não foi possível iniciar a operação de arquivos"
+
+msgid "Could not change {item}: {error}"
+msgstr "Não foi possível alterar {item}: {error}"
+
+msgid "Some items of {item} could not be changed"
+msgstr "Alguns itens de {item} não puderam ser alterados"
+
+msgid "This volume is read-only."
+msgstr "Este volume é somente leitura."
+
+msgid "Unknown transfer outcome, check device connection"
+msgstr "Resultado da transferência desconhecido, verifique a conexão do dispositivo"
+
+msgid "Materials"
+msgstr "Materiais"
+
+msgid "Popup material"
+msgstr "Material dos pop-ups"
+
+msgid "Taskbar material"
+msgstr "Material da barra de tarefas"
+
+msgid "Popup material intensity"
+msgstr "Intensidade do material dos pop-ups"
+
+msgid "Taskbar material intensity"
+msgstr "Intensidade do material da barra de tarefas"
+
+msgid "Geometry"
+msgstr "Geometria"
+
+msgid "Window buttons"
+msgstr "Botões de janelas"
+
+msgid "Clock"
+msgstr "Relógio"
+
+msgid "Window previews"
+msgstr "Pré-visualizações de janelas"
+
+msgid "Start button"
+msgstr "Botão Iniciar"
+
+msgid "Popup projection"
+msgstr "Projeção de pop-ups"
+
+msgid "Animate material"
+msgstr "Animar material"
+
+msgid "Smoke"
+msgstr "Fumaça"
+
+msgid "Frosted glass"
+msgstr "Vidro fosco"
+
+msgid "Clear air"
+msgstr "Ar transparente"
+
+msgid "popup background smoke frosted glass clear air"
+msgstr "fundo pop-up fumaça vidro fosco ar transparente"
+
+msgid "popup background strength"
+msgstr "intensidade do fundo pop-up"
+
+msgid "taskbar glass clear air"
+msgstr "barra de tarefas vidro ar transparente"
+
+msgid "taskbar background strength"
+msgstr "intensidade do fundo da barra de tarefas"

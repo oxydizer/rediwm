@@ -265,6 +265,7 @@ login_hdr_published: ?@import("session/login_appearance.zig").HdrList = null,
 login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,
+storage_owner: ?*@import("storage/session_owner.zig").Owner = null,
 ipc_socket_path: ?[]const u8 = null,
 wl_server_socket_name: ?[]const u8 = null,
 next_toplevel_id: u64 = 1,
@@ -361,6 +362,8 @@ pub fn initIpc(server: *Server, wayland_display: []const u8) !void {
 }
 
 pub fn deinitIpc(server: *Server) void {
+    if (server.storage_owner) |owner| owner.destroy();
+    server.storage_owner = null;
     if (server.ipc) |ipc| {
         ipc.deinit();
         server.ipc = null;
@@ -521,20 +524,29 @@ pub const previewTaskbarGeometry = server_taskbars.previewTaskbarGeometry;
 pub const applyTaskbarPosition = server_taskbars.applyTaskbarPosition;
 pub const updateTaskbarFullscreenVisibility = server_taskbars.updateTaskbarFullscreenVisibility;
 
-/// Starts or stops the compositor-drawn desktop to match `[desktop] enabled`.
+/// Applies the compositor-drawn desktop settings.
 pub fn syncDesktop(server: *Server) void {
-    if (config_loader.desktopEnabled(&server.config) == (server.desktop != null)) return;
-    if (server.desktop) |desktop| {
-        desktop.destroy();
-        server.desktop = null;
-        server.scheduleFrames();
+    if (!config_loader.desktopEnabled(&server.config)) {
+        if (server.desktop) |desktop| {
+            desktop.destroy();
+            server.desktop = null;
+            server.scheduleFrames();
+        }
         return;
     }
-    server.desktop = @import("desktop/embedded.zig").Desktop.create(server) catch |err| blk: {
-        log.err("desktop: {}", .{err});
-        break :blk null;
+    const desktop = server.desktop orelse blk: {
+        const created = @import("desktop/embedded.zig").Desktop.create(server) catch |err| {
+            log.err("desktop: {}", .{err});
+            return;
+        };
+        server.desktop = created;
+        created.app.worker.updateTheme(server.icon_theme_cfg);
+        break :blk created;
     };
-    if (server.desktop) |desktop| desktop.app.worker.updateTheme(server.icon_theme_cfg);
+    const settings = server.config.desktop;
+    const visibility_changed = desktop.app.setIconVisibility(settings.show_home, settings.show_trash);
+    const volumes_changed = desktop.app.setMountedVolumes(settings.show_mounted_volumes and !server.greeter_mode);
+    if (visibility_changed or volumes_changed) desktop.schedule();
 }
 
 /// Shows the control center's Appearance page on the output under the cursor.

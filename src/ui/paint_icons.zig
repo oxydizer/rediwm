@@ -170,7 +170,7 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
             const bar = sdSegment(px, py, cx, cy - half * 0.95, cx, cy - half * 0.05, half_width);
             break :blk @min(@max(ring, -gap), bar);
         },
-        .clock, .divide, .cpu, .ram => 1000, // Embedded SVG; no procedural fallback.
+        .clock, .hourglass, .stopwatch, .divide, .cpu, .ram => 1000, // Embedded SVG; no procedural fallback.
         .power_saver, .power_balanced, .power_performance => blk: {
             // Upper three quarters of a ring, open at the bottom, with a
             // needle from the hub.
@@ -262,7 +262,7 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
             const base = @min(ring_open, arrow);
             break :blk if (id == .restart_shell) @min(base, sdCircle(px, py, cx, cy, half * 0.24)) else base;
         },
-        .git_branch, .home, .generic, .folder, .document, .terminal, .settings, .keyboard, .edit, .browser, .wifi, .ethernet, .globe, .mouse, .touchpad, .trackball, .display, .music, .headphones, .bluetooth, .battery, .notification, .eye, .eye_off, .refresh, .cut, .copy, .paste, .trash, .trash_can, .view_grid, .view_list, .sort, .filter, .zoom_in, .zoom_out, .rotate, .crop, .undo, .save, .fit, .print, .open, .usb_stick, .drive, .eject, .users, .squares, .shield, .desktop_canvas, .desktop_tiles, .desktop_scroll, .pin, .pin_off, .layers, .repeat, .repeat_one => sdCircle(px, py, cx, cy, half * 0.6),
+        .git_branch, .home, .generic, .folder, .document, .terminal, .settings, .keyboard, .edit, .browser, .wifi, .ethernet, .globe, .mouse, .touchpad, .trackball, .display, .music, .headphones, .bluetooth, .battery, .notification, .eye, .eye_off, .refresh, .cut, .copy, .paste, .trash, .trash_can, .trash_can_full, .view_grid, .view_list, .sort, .filter, .zoom_in, .zoom_out, .rotate, .crop, .undo, .save, .fit, .print, .open, .usb_stick, .drive, .eject, .users, .squares, .shield, .desktop_canvas, .desktop_tiles, .desktop_scroll, .pin, .pin_off, .layers, .repeat, .repeat_one => sdCircle(px, py, cx, cy, half * 0.6),
     };
 }
 

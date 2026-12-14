@@ -185,6 +185,11 @@ test "lock authentication failure stays locked and success releases lock state" 
         .suspended = true,
     };
     server.polkit = &agent;
+    server.storage_owner = null;
+    server.config.automount_removable = false;
+    server.session = null;
+    server.greeter_mode = false;
+    server.shutting_down = false;
     server.undo = .{};
     server.wl_server = display;
     server.outputs.init();
@@ -295,6 +300,10 @@ test "greeter signs in through rediwm-dm and exits only once the session starts"
     server.wl_server = display;
     server.io = std.testing.io;
     server.shutting_down = false;
+    server.storage_owner = null;
+    server.config.automount_removable = false;
+    server.session = null;
+    server.greeter_mode = true;
     server.layout_autosave = null;
     server.reveal = .{};
     var users = [_]greeter_mod.User{
@@ -423,6 +432,10 @@ test "greeter reports a lost login service and exits to be replaced" {
     server.outputs.init();
     server.wl_server = display;
     server.shutting_down = false;
+    server.storage_owner = null;
+    server.config.automount_removable = false;
+    server.session = null;
+    server.greeter_mode = true;
     server.layout_autosave = null;
     server.reveal = .{};
     var users = [_]greeter_mod.User{.{ .name = "rediwm-test-a", .real = "", .home = "", .uid = 1000 }};

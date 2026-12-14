@@ -2,6 +2,10 @@
 #define WLR_USE_UNSTABLE
 #define WLR_PRIVATE private
 #include "scene_outputs.h"
+// The D3.5d experiment helpers live here so every executable that links the
+// effect decisions (build/tests.zig's glass and scene-pass fixtures link this
+// file beside scene_output_effects.c) sees their definitions.
+#include "scene_output_internal.h"
 #include <string.h>
 #include <assert.h>
 #include <stdlib.h>
@@ -88,6 +92,41 @@ bool rediwm_scene_output_has_pending_damage(const struct rediwm_scene_output *ou
 
 void rediwm_scene_output_hold_glass(struct rediwm_scene_output *out, bool held) {
   out->hold_glass = held;
+}
+
+// D3.5d: which diagnostic experiment REDIWM_D3_EXPERIMENT names. Read once:
+// the value is a process-wide constant, and nothing below logs per frame.
+// A: full output repaint; B: forced backdrop refresh; C: both. Combinations
+// parse per character, so "AB" selects C's behaviour under another name.
+unsigned scene_output_experiment(void) {
+  static int cached = -1;
+  if (cached < 0) {
+    cached = 0;
+    const char *value = getenv("REDIWM_D3_EXPERIMENT");
+    for (const char *c = value; c && *c; c++) {
+      if (*c == 'A' || *c == 'a') cached |= EXPERIMENT_FULL_REPAINT;
+      else if (*c == 'B' || *c == 'b') cached |= EXPERIMENT_FORCED_REFRESH;
+      else if (*c == 'C' || *c == 'c') cached |= EXPERIMENT_FULL_REPAINT | EXPERIMENT_FORCED_REFRESH;
+    }
+    if (cached)
+      wlr_log(WLR_INFO, "D3 experiment %s active: %s%s", value,
+          cached & EXPERIMENT_FULL_REPAINT ? "full output repaint; " : "",
+          cached & EXPERIMENT_FORCED_REFRESH ? "forced backdrop refresh" : "");
+  }
+  return (unsigned)cached;
+}
+
+// D3.5d: whether a forced refresh may also re-take held blurs (see
+// scene_output_internal.h). Read once, like the experiment itself.
+bool scene_output_experiment_holds(void) {
+  static int cached = -1;
+  if (cached < 0) {
+    const char *value = getenv("REDIWM_D3_HOLD_OVERRIDE");
+    cached = value && value[0] == '1' && value[1] == 0;
+    if (cached)
+      wlr_log(WLR_INFO, "D3 experiment: held blurs re-take too (hold semantics overridden)");
+  }
+  return cached != 0;
 }
 
 bool rediwm_scene_output_direct_scanout(const struct rediwm_scene_output *out) {

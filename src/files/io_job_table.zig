@@ -65,6 +65,7 @@ pub const Kind = enum(u8) { copy, move, extract, delete, trash, empty_trash, oth
 pub const Record = struct {
     id: u64 = 0,
     origin_window_id: u64 = 0,
+    desktop_notification: bool = false,
     /// Chosen by the submitting window and echoed back.
     submit_tag: u64 = 0,
     kind: Kind = .other,
@@ -306,6 +307,7 @@ pub fn Table(comptime max_consumers: usize) type {
             self.live[slot] = record;
             self.live[slot].origin_window_id = kept.origin_window_id;
             self.live[slot].submit_tag = kept.submit_tag;
+            self.live[slot].desktop_notification = kept.desktop_notification;
             self.live[slot].removed = false;
             self.live[slot].revision = self.nextRevision();
         }

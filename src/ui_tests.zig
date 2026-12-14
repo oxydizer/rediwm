@@ -2,9 +2,8 @@
 // targets in build.zig; their roots cannot import compositor code.
 test {
     _ = @import("session/login_manager.zig");
-    _ = @import("effects/ribbon.zig");
+    _ = @import("effects/border.zig");
     _ = @import("effects/laser.zig");
-    _ = @import("effects/move_heading.zig");
     _ = @import("effects/minimize_mesh.zig");
     _ = @import("effects/resize_mesh.zig");
     _ = @import("effects/resize_follow.zig");
@@ -33,6 +32,7 @@ test {
     _ = @import("input/repeat_keys.zig");
     _ = @import("keyboard/process.zig");
     _ = @import("input/wheel_debounce.zig");
+    _ = @import("input/titlebar_wheel.zig");
     _ = @import("input_sources.zig");
     _ = @import("pointer_identity.zig");
     _ = @import("pointer_presentation.zig");
@@ -72,6 +72,7 @@ test {
     _ = @import("taskbar/battery_highlight.zig");
     _ = @import("panel_present.zig");
     _ = @import("panel_buffer.zig");
+    _ = @import("popup_foreground.zig");
     _ = @import("caret_overlay.zig");
     _ = @import("panel_paint.zig");
     _ = @import("resize.zig");

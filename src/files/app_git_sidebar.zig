@@ -90,7 +90,7 @@ const git_card_pad: f64 = 4;
 
 pub fn gitCard(self: *App) header.Rect {
     const layout = self.sidebarLayout();
-    const card = layout.cards[@intFromEnum(@import("app_model.zig").SidebarSection.git)];
+    const card = layout.cards[@backingInt(@import("app_model.zig").SidebarSection.git)];
     return .{
         .x = 10,
         .y = @floatFromInt(card.y + card.header_height),
@@ -115,12 +115,16 @@ pub fn gitRowRect(self: *App, i: usize) header.Rect {
 /// The visible body of the expanded Git card, which clips rows and their light.
 fn gitBodyClip(self: *App) ?header.Rect {
     const layout = self.sidebarLayout();
-    const card = layout.cards[@intFromEnum(@import("app_model.zig").SidebarSection.git)];
+    const card = layout.cards[@backingInt(@import("app_model.zig").SidebarSection.git)];
     if (!card.visible or !card.expanded or card.body_height <= 0) return null;
+    // The gutter belongs to the clip only while the sidebar's scrollbar
+    // exists — the rows are painted without it otherwise, and their edges
+    // must stay hit-testable.
+    const gutter: i32 = if (self.sidebarScrollbar() != null) self.scrollbarGutter() else 0;
     return .{
         .x = 8,
         .y = @floatFromInt(card.y + card.header_height),
-        .w = @floatFromInt(@max(0, self.sidebarWidth() - self.scrollbarGutter() - 8)),
+        .w = @floatFromInt(@max(0, self.sidebarWidth() - gutter - 8)),
         .h = @floatFromInt(card.body_height),
     };
 }

@@ -71,6 +71,7 @@ server: *Server,
 wlr_output: *wlr.Output,
 buffer_node: *sn.Buffer,
 glass_effect: ?*glass.Effect = null,
+foreground: @import("../popup_foreground.zig").Surface = .{},
 /// The chevron joining Start to the start button when it is not projected
 /// (`menu_present.syncChevron`); created on first use.
 chevron: ?*sn.Buffer = null,
@@ -201,10 +202,34 @@ pub fn destroy(menu: *StartMenu) void {
     menu.background.deinit(gpa);
     menu.projector.release();
     menu.material.release();
+    menu.foreground.deinit();
     if (menu.chevron) |chevron| chevron.node.destroy();
     menu.buffer_node.node.destroy();
     PanelBuffer.drainPool();
     gpa.destroy(menu);
+}
+
+/// Start's popup background effect is subordinate to its projection switch.
+/// The centred launcher is a separate mode and keeps its existing material.
+pub fn wantsMaterial(menu: *const StartMenu) bool {
+    return (menu.mode == .launcher or menu.server.config.compositor.start_projection) and
+        @import("../effects/material_scene.zig").current(menu.server) != null;
+}
+
+/// Apply live Start projection/material settings without closing the menu.
+/// Release the old mesh immediately so it stops driving the frame timer.
+pub fn presentationConfigChanged(menu: *StartMenu, projection_changed: bool) void {
+    if (projection_changed) {
+        if (!menu.server.config.compositor.start_projection or menu.mode != .start) {
+            menu.projector.release();
+        } else {
+            menu.syncProjector(anim.nowMs());
+        }
+    }
+    menu.material.release();
+    menu.buildTree();
+    menu.relayout();
+    menu.requestRepaint();
 }
 
 pub fn requestWidgetRepaint(menu: *StartMenu) void {

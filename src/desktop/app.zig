@@ -8,6 +8,7 @@ pub const Damage = damage_mod.Damage;
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
 const trash_properties = @import("../files/trash_properties.zig");
+const volume_properties = @import("volume_properties.zig");
 const Host = @import("host.zig").Host;
 const host_mod = @import("host.zig");
 const Menu = @import("menu.zig").Menu;
@@ -18,6 +19,8 @@ const app_keyboard = @import("app_keyboard.zig");
 const app_actions = @import("app_actions.zig");
 const app_transfer = @import("app_transfer.zig");
 const app_paint = @import("app_paint.zig");
+const system_icons = @import("app_system_icons.zig");
+const mounted_icons = @import("app_mounted_volumes.zig");
 const app_draw = @import("app_draw.zig");
 const sameImage = app_draw.sameImage;
 const copyItem = app_draw.copyItem;
@@ -61,6 +64,10 @@ pub const App = struct {
     /// `bottom_exclusion` from the desktop config, which beats the host's.
     bottom_config: ?i32 = null,
     icons: std.ArrayList(Icon) = .empty,
+    show_home: bool = true,
+    show_trash: bool = true,
+    show_mounted_volumes: bool = false,
+    hidden_builtins: system_icons.Hidden = .initFill(null),
     /// Borrowed from the icon cache and refreshed with the worker snapshot.
     new_folder_icon: ?@import("../icon_cache.zig").Entry = null,
     new_file_icon: ?@import("../icon_cache.zig").Entry = null,
@@ -75,6 +82,7 @@ pub const App = struct {
     pressed: ?usize = null,
     down_ctrl: bool = false,
     dragging: bool = false,
+    drag_hand: @import("../ui/drag_preview.zig").Hand = .right,
     rubber: bool = false,
     ctrl: bool = false,
     shift: bool = false,
@@ -89,10 +97,13 @@ pub const App = struct {
     menu_cell: grid.Cell = .{},
     menu_x: i32 = 0,
     menu_y: i32 = 0,
-    edit: enum { none, rename, folder, file, trash, trash_properties, properties, add_app, open_with } = .none,
+    edit: enum { none, rename, folder, file, trash, trash_properties, volume_properties, properties, add_app, open_with } = .none,
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
+    volume_card: ?volume_properties.State = null,
+    volume_card_target: ?@import("mounted_volumes.zig").Target = null,
+    volume_card_token: u64 = 0,
     properties_dialog: @import("app_properties.zig").Dialog = .{},
     catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
@@ -120,9 +131,6 @@ pub const App = struct {
     presented_selection: ?grid.Rect = null,
     /// The selection band's raster during one `paint`.
     band: ?*c.cairo_pattern_t = null,
-    notice: [256]u8 = undefined,
-    notice_len: usize = 0,
-    notice_until: i64 = 0,
     clipboard: std.ArrayList([]const u8) = .empty,
     cut: bool = false,
     /// Drop points waiting for what a file operation created
@@ -175,8 +183,8 @@ pub const App = struct {
         if (source >= self.icons.items.len or index >= self.icons.items.len) return false;
         const grabbed = self.icons.items[source];
         const candidate = self.icons.items[index];
-        if (grabbed.removed != null or grabbed.item.builtin != .none or
-            candidate.removed != null or candidate.item.builtin != .none) return false;
+        if (grabbed.removed != null or !grabbed.item.isFile() or
+            candidate.removed != null or !candidate.item.isFile()) return false;
         return index == source or (grabbed.selected and candidate.selected);
     }
 
@@ -190,6 +198,7 @@ pub const App = struct {
         app_transfer.deinitPlacements(self);
         self.closePicker();
         self.closeTrashCard();
+        self.closeVolumeCard();
         self.deletion.deinit();
         self.rename_editor.deinit();
         if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
@@ -199,6 +208,7 @@ pub const App = struct {
             freeItem(icon.item);
         }
         self.icons.deinit(a);
+        system_icons.deinit(self);
         self.edit_text.deinit(a);
         for (self.clipboard.items) |item| a.free(item);
         self.clipboard.deinit(a);
@@ -221,7 +231,20 @@ pub const App = struct {
         return self.launch_token;
     }
 
+    pub fn acceptsVolumeCapacity(self: *const App, result: watcher.VolumeCapacityResult) bool {
+        return self.edit == .volume_properties and result.token == self.volume_card_token and
+            self.volume_card_target != null and std.meta.eql(self.volume_card_target.?, result.target);
+    }
+
     pub fn sync(self: *App) void {
+        if (self.worker.takeVolumeCapacityResult()) |result| {
+            if (self.acceptsVolumeCapacity(result)) {
+                if (self.volume_card) |*card| {
+                    card.accept(result.filesystemType(), result.capacity, result.failure);
+                    self.invalidate();
+                }
+            }
+        }
         if (self.worker.takeOpenWithResult()) |result_value| {
             var result = result_value;
             defer result.deinit();
@@ -232,7 +255,8 @@ pub const App = struct {
                     result.apps = null;
                     self.open_with_error_len = 0;
                 } else {
-                    self.notify("Could not load applications: {s}", .{result.errorText()});
+                    var message: [1024]u8 = undefined;
+                    self.notify("{s}", .{@import("i18n").fmt(&message, @import("i18n").tr("Could not load applications: {error}"), .{ .@"error" = result.errorText() }) catch @import("i18n").tr("Could not load applications")});
                     self.edit = .none;
                 }
                 self.invalidate();
@@ -242,7 +266,7 @@ pub const App = struct {
             if (self.acceptsOpenWithLaunch(result.token)) {
                 self.open_with_launch_pending = false;
                 if (result.opened()) {
-                    if (result.default_failed) self.notify("Opened, but could not save the default app", .{});
+                    if (result.default_failed) self.notify("{s}", .{@import("i18n").tr("Opened, but could not save the default app")});
                     self.closePicker();
                     self.edit = .none;
                 } else {
@@ -279,9 +303,14 @@ pub const App = struct {
         if (self.edit == .add_app) {
             if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
         }
+        if (self.syncIcons(snap.items, now)) self.persist();
+    }
+
+    pub fn syncIcons(self: *App, items: []const watcher.Item, now: i64) bool {
         for (self.icons.items) |*icon| {
+            if (!icon.item.isFile()) continue;
             var found = false;
-            for (snap.items) |item| if (std.mem.eql(u8, item.path, icon.item.path)) {
+            for (items) |item| if (item.isFile() and std.mem.eql(u8, item.path, icon.item.path)) {
                 found = true;
                 break;
             };
@@ -291,19 +320,27 @@ pub const App = struct {
             }
         }
         var layout_changed = false;
-        for (snap.items) |item| {
+        for (items) |item| {
+            if (item.volume != null) continue;
+            if (item.builtin != .none) {
+                system_icons.update(self, item);
+                continue;
+            }
             var found = false;
-            for (self.icons.items) |*icon| if (std.mem.eql(u8, item.path, icon.item.path) or (icon.removed != null and item.inode != 0 and item.inode == icon.item.inode and item.device == icon.item.device)) {
+            for (self.icons.items) |*icon| {
+                if (!icon.item.isFile()) continue;
+                const same_path = std.mem.eql(u8, item.path, icon.item.path);
+                const renamed = icon.removed != null and item.inode != 0 and item.inode == icon.item.inode and item.device == icon.item.device;
+                if (!same_path and !renamed) continue;
                 const owned = copyItem(item) catch continue;
-                if (!std.mem.eql(u8, item.path, icon.item.path)) layout_changed = true;
+                if (!same_path) layout_changed = true;
                 icon.replaceItem(owned);
                 icon.removed = null;
                 found = true;
                 break;
-            };
+            }
             if (found) continue;
-            const fallback = if (item.builtin != .none and self.valid(self.defaultCell(item.builtin))) self.defaultCell(item.builtin) else self.firstEmpty();
-            const cell = if (item.cell) |pos| if (self.valid(pos) and !self.occupied(pos, null)) pos else fallback else fallback;
+            const cell = if (item.cell) |pos| if (self.valid(pos) and !self.occupied(pos, null)) pos else self.firstEmpty() else self.firstEmpty();
             const owned = copyItem(item) catch continue;
             self.icons.append(a, .{ .item = owned, .cell = cell, .born = now }) catch {
                 freeItem(owned);
@@ -311,8 +348,24 @@ pub const App = struct {
             };
             layout_changed = true;
         }
+        system_icons.reconcile(self, now);
+        mounted_icons.sync(self, items, now);
+        self.syncCursor();
         self.invalidate();
-        if (layout_changed) self.persist();
+        return layout_changed;
+    }
+
+    pub const setIconVisibility = system_icons.setVisibility;
+    pub const rememberSystemPosition = system_icons.rememberPosition;
+
+    pub fn setMountedVolumes(self: *App, enabled: bool) bool {
+        if (self.show_mounted_volumes == enabled) return false;
+        self.show_mounted_volumes = enabled;
+        if (!enabled) mounted_icons.sync(self, &.{}, nowMs());
+        self.worker.setMountedVolumes(enabled);
+        self.syncCursor();
+        self.invalidate();
+        return true;
     }
     // app_layout.zig
     pub const refreshBottom = app_layout.refreshBottom;
@@ -347,18 +400,31 @@ pub const App = struct {
     pub const keyboardLeft = app_keyboard.keyboardLeft;
 
     pub fn persist(self: *App) void {
-        var positions: std.ArrayList(config.Position) = .empty;
-        defer positions.deinit(a);
-        for (self.icons.items) |icon| if (icon.removed == null) {
-            if (icon.item.builtin != .none) {
-                const home = self.defaultCell(icon.item.builtin);
-                if (icon.cell.col == home.col and icon.cell.row == home.row) continue;
-            }
-            positions.append(a, .{ .path = icon.item.path, .cell = icon.cell }) catch return;
-        };
-        const data = config.encode(a, positions.items) catch return;
+        const data = self.encodePositions() catch return;
         defer a.free(data);
         self.worker.enqueue(.{ .kind = .save, .path = "", .value = data });
+    }
+
+    pub fn encodePositions(self: *const App) ![]const u8 {
+        var positions: std.ArrayList(config.Position) = .empty;
+        defer positions.deinit(a);
+        for (self.icons.items) |icon| {
+            if (icon.removed != null) continue;
+            if (icon.item.volume) |volume| {
+                if (volume.layout_key.len != 0) if (icon.item.cell) |saved| {
+                    try positions.append(a, .{ .key = .{ .volume = volume.layout_key }, .cell = saved });
+                };
+            } else if (icon.item.builtin == .none) {
+                try positions.append(a, .{ .key = .{ .file = icon.item.path }, .cell = icon.cell });
+            } else if (icon.item.cell) |saved| {
+                try positions.append(a, .{ .key = .{ .builtin = icon.item.builtin }, .cell = saved });
+            }
+        }
+        for (watcher.Builtin.fixed) |kind| {
+            const item = self.hidden_builtins.get(kind) orelse continue;
+            if (item.cell) |saved| try positions.append(a, .{ .key = .{ .builtin = kind }, .cell = saved });
+        }
+        return config.encode(a, positions.items);
     }
     // app_keyboard.zig
     pub const keyRepeats = app_keyboard.keyRepeats;
@@ -387,17 +453,19 @@ pub const App = struct {
     pub const propertiesAction = app_actions.propertiesAction;
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
+    pub const beginVolumeProperties = app_actions.beginVolumeProperties;
+    pub const closeVolumeCard = app_actions.closeVolumeCard;
+    pub const volumePropertiesAction = app_actions.volumePropertiesAction;
     pub const finishEdit = app_actions.finishEdit;
 
     // app_paint.zig
     pub const rasterBand = app_paint.rasterBand;
     pub const drawBand = app_paint.drawBand;
 
-    /// When the app next needs a tick without input: a notice expiring, or a
+    /// When the app next needs a tick without input: a
     /// press becoming a drag. Past the drag threshold, motion drives the rest.
     pub fn nextDeadline(self: *const App, now: i64) ?i64 {
         var deadline: ?i64 = null;
-        if (self.notice_until != 0) deadline = self.notice_until;
         if (self.pressed != null and !self.dragging and now < self.down_at + 150) {
             const drag_at = self.down_at + 150;
             deadline = if (deadline) |at| @min(at, drag_at) else drag_at;
@@ -405,26 +473,24 @@ pub const App = struct {
         return deadline;
     }
     pub fn notify(self: *App, comptime format: []const u8, args: anytype) void {
-        const message: []const u8 = std.fmt.bufPrint(&self.notice, format, args) catch "";
-        self.notice_len = message.len;
-        self.notice_until = nowMs() + 5000;
-        self.invalidate();
+        const message = std.fmt.allocPrint(a, format, args) catch |err| {
+            std.log.err("desktop notification format: {}", .{err});
+            return;
+        };
+        defer a.free(message);
+        self.host.notify(message);
     }
     pub fn tick(self: *App) bool {
         const now = nowMs();
-        if (self.trash_card) |*card| if (card.poll()) self.invalidate();
-        const error_len = self.worker.takeError(&self.notice);
-        if (error_len > 0) {
-            self.notice_len = error_len;
-            self.notice_until = now + 5000;
-            self.invalidate();
+        if (self.trash_card) |*card| {
+            if (card.poll()) self.invalidate();
+            if (self.edit != .trash_properties and card.task == null) self.closeTrashCard();
         }
+        var notifications = self.worker.takeNotifications();
+        defer notifications.deinit(std.heap.c_allocator);
+        for (notifications.messages.items) |message| self.host.notify(message);
         self.updateLaunch(now);
         self.stepTransfers(now);
-        if (self.notice_until != 0 and now >= self.notice_until) {
-            self.notice_until = 0;
-            self.invalidate();
-        }
         var active = app_pointer.stepPromptButtons(self, now) or now < self.launching_until;
         if (self.pressed != null and !self.dragging and now - self.down_at >= 150 and (@abs(self.x - self.down_x) > 4 or @abs(self.y - self.down_y) > 4)) {
             self.damageIcon(self.pressed.?);
@@ -491,4 +557,6 @@ pub const App = struct {
 
 test {
     _ = @import("app_tests.zig");
+    _ = @import("volume_capacity.zig");
+    _ = @import("volume_properties.zig");
 }

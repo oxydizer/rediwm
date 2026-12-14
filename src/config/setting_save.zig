@@ -34,10 +34,30 @@ pub fn saveCursorThemes(allocator: std.mem.Allocator, io: Io, path: []const u8, 
     try writeChecked(allocator, io, path, result, original);
 }
 
+/// Save a material selection as one transaction. None retains the preset.
+pub fn saveMaterial(a: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, preset: ?@FieldType(loader.CompositorConfig, key)) !void {
+    if (path.len == 0) return error.NoConfigPath;
+    const original = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    defer a.free(original);
+    const enabled = try patch(a, original, "compositor", key ++ "_enabled", preset != null);
+    defer a.free(enabled);
+    const selected = if (preset) |value| try patch(a, enabled, "compositor", key, value) else null;
+    defer if (selected) |value| a.free(value);
+    try writeChecked(a, io, path, selected orelse enabled, original);
+}
+
 pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: @FieldType(loader.CompositorConfig, key)) !void {
     if (@typeInfo(@TypeOf(value)) == .optional) {
         try save(allocator, io, path, "compositor", key, value orelse return error.InvalidValue);
     } else try save(allocator, io, path, "compositor", key, value);
+}
+
+pub fn saveAutomount(allocator: std.mem.Allocator, io: Io, path: []const u8, value: bool) !void {
+    try save(allocator, io, path, "storage", "automount_removable", value);
+}
+
+pub fn saveDesktop(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: bool) !void {
+    try save(allocator, io, path, "desktop", key, value);
 }
 
 /// Files can run before RediWM creates its config. Publish a minimal file
@@ -201,6 +221,23 @@ pub fn saveInputSources(allocator: std.mem.Allocator, io: Io, path: []const u8, 
     const result = try patch(allocator, with_variant, "input", "xkb_labels", labels);
     defer allocator.free(result);
     try writeValidated(allocator, io, path, result);
+}
+
+/// Persist missing material keys and any already-prepared legacy cleanup
+/// together, using the original on-disk bytes as the concurrency check.
+pub fn migrateTaskbarMaterial(a: std.mem.Allocator, io: Io, path: []const u8, original: []const u8, cleaned: ?[]const u8, cfg: *const loader.Config) !bool {
+    if (cleaned == null and cfg.taskbar_material_present and cfg.taskbar_material_intensity_present) return false;
+    const base = cleaned orelse original;
+    const preset = if (!cfg.taskbar_material_present)
+        try patch(a, base, "compositor", "taskbar_material", cfg.compositor.taskbar_material)
+    else null;
+    defer if (preset) |value| a.free(value);
+    const intensity = if (!cfg.taskbar_material_intensity_present)
+        try patch(a, preset orelse base, "compositor", "taskbar_material_intensity", cfg.compositor.taskbar_material_intensity)
+    else null;
+    defer if (intensity) |value| a.free(value);
+    try writeChecked(a, io, path, intensity orelse preset orelse base, original);
+    return true;
 }
 
 pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8) !void {
@@ -561,6 +598,29 @@ test "Files auto folder sizes saves to a new and an existing configuration" {
     try std.testing.expect(!cfg.compositor.files_auto_folder_sizes);
     try std.testing.expect(!cfg.compositor.files_folders_first);
     try std.testing.expect(cfg.compositor.files_single_click_open);
+}
+
+test "desktop visibility saves independently and survives reloading the config" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[desktop]\nenabled = true\n\n[compositor]\nfiles_folders_first = false\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    inline for (.{ "show_home", "show_trash", "show_home" }, .{ false, false, true }, .{ true, false, false }) |key, on, other_on| {
+        try saveDesktop(a, io, path, key, on);
+        const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(contents);
+        var reloaded = try loader.parse(a, contents, path);
+        defer reloaded.deinit();
+        try std.testing.expect(loader.desktopEnabled(&reloaded));
+        try std.testing.expect(!reloaded.compositor.files_folders_first);
+        try std.testing.expectEqual(on, @field(reloaded.desktop, key));
+        const other_key = comptime if (std.mem.eql(u8, key, "show_home")) "show_trash" else "show_home";
+        try std.testing.expectEqual(other_on, @field(reloaded.desktop, other_key));
+    }
 }
 
 test "setting saves leave a concurrently updated configuration intact" {

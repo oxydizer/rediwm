@@ -94,6 +94,7 @@ pub fn handOver(self: *Desktop) bool {
     if (input.seat.drag != null or !self.app.dragging) return false;
     // Drawn while the desktop still knows the drag.
     const picture = dragPicture(self);
+    const hand = self.app.drag_hand;
     var keep_picture = false;
     defer if (!keep_picture) if (picture) |shown| shown.base.drop();
 
@@ -126,7 +127,7 @@ pub fn handOver(self: *Desktop) bool {
     // `startDrag` (input/drag.zig) runs from here: Ctrl preference, dodge.
     input.seat.startPointerDrag(drag, self.server.wl_server.nextSerial());
     drag.events.destroy.add(&self.own_drag_destroy);
-    if (picture) |shown| keep_picture = showPicture(self, shown);
+    if (picture) |shown| keep_picture = showPicture(self, shown, hand);
     self.schedule();
     return true;
 }
@@ -164,7 +165,7 @@ fn ignoreInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
 
 /// Shows `picture` as the drag icon: Input positions `drag_icon_tree` at
 /// the pointer, and the picture sits where the grabbed icon was under it.
-fn showPicture(self: *Desktop, picture: *PanelBuffer) bool {
+fn showPicture(self: *Desktop, picture: *PanelBuffer, hand: @import("../ui/drag_preview.zig").Hand) bool {
     const input = &self.server.input;
     const tree = self.server.overlay_tree.createSceneTree() catch return false;
     const node = tree.createSceneBuffer(null) catch {
@@ -184,6 +185,9 @@ fn showPicture(self: *Desktop, picture: *PanelBuffer) bool {
     tree.node.events.destroy.add(&input.drag_icon_destroy);
     tree.node.raiseToTop();
     self.own_icon = tree;
+    self.own_copy_badge = makeCopyBadge(self, tree, area, hand);
+    const ctrl = if (input.seat.getKeyboard()) |keyboard| keyboard.getModifiers().ctrl else false;
+    self.dragModifiers(ctrl);
     input.positionDragIcon();
     return true;
 }
@@ -195,6 +199,7 @@ pub fn ownDragDestroyed(listener: *wl.Listener(*wlr.Drag), _: *wlr.Drag) void {
     const input = &self.server.input;
     if (self.own_icon) |tree| if (input.drag_icon_tree == tree) tree.node.destroy();
     self.own_icon = null;
+    self.own_copy_badge = null;
 }
 
 /// A drag this desktop handed over, released over the desktop: it ends here
@@ -224,4 +229,23 @@ pub fn cancelOwn(self: *Desktop) void {
     const source = Outbound.from(drag.source orelse return) orelse return;
     wlr.DataSource.destroy(&source.base);
     if (seat.drag != null) seat.pointerEndGrab();
+}
+
+fn makeCopyBadge(self: *Desktop, tree: *sn.Tree, area: @import("grid.zig").Rect, hand: @import("../ui/drag_preview.zig").Hand) ?*sn.Buffer {
+    const scale = if (self.scale > 0) self.scale else 1;
+    const buffer = PanelBuffer.create(area.w, area.h, scale) catch return null;
+    defer buffer.base.drop();
+    const surface = c.cairo_image_surface_create_for_data(@ptrCast(buffer.pixels.ptr), c.CAIRO_FORMAT_ARGB32, buffer.width, buffer.height, buffer.width * 4) orelse return null;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface) orelse return null;
+    defer c.cairo_destroy(cr);
+    c.cairo_scale(cr, scale, scale);
+    @import("app_paint.zig").drawCopyBadge(cr, .{ .x = 0, .y = 0, .w = area.w, .h = area.h }, hand);
+    c.cairo_surface_flush(surface);
+    const node = tree.createSceneBuffer(null) catch return null;
+    node.point_accepts_input = ignoreInput;
+    node.setBuffer(&buffer.base);
+    node.setDestSize(area.w, area.h);
+    node.node.setPosition(-@divTrunc(area.w, 2), -40);
+    return node;
 }

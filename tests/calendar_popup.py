@@ -126,6 +126,10 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ipc.click_at(origin[0] + 330, origin[1] + 132)
                 assert ImageChops.difference(original, capture()).getbbox()
                 ipc.click_at(origin[0] + 100, origin[1] + 50)
+                # The header band lights while the pointer is over it, so
+                # park the cursor back where `original` was taken (on the
+                # taskbar clock) before comparing pixels.
+                ipc.move_cursor(*clock)
                 assert not ImageChops.difference(original, capture()).getbbox()
                 # Save an isolated output preview for visual inspection.
                 preview = Path(f"/tmp/rediwm-calendar-{'gold-' if gold else ''}{'top-' if top else ''}{scale}.png")

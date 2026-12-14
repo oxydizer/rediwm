@@ -3,6 +3,7 @@ const i18n = @import("i18n");
 const std = @import("std");
 const popup_style = @import("popup_style.zig");
 const glass = @import("glass.zig");
+const popup_foreground = @import("popup_foreground.zig");
 const wlr = @import("wlroots");
 const sn = @import("node.zig");
 const Output = @import("Output.zig");
@@ -12,6 +13,8 @@ const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 const paint = @import("ui").paint;
 const theme = @import("ui").theme;
 const checkbox = @import("ui").widgets.checkbox;
+const interaction_surface = @import("ui").interaction_surface;
+const button_widget = @import("ui").widgets.button;
 const Profile = @import("power_profiles.zig").Profile;
 const anim = @import("ui").anim;
 const panel_present = @import("panel_present.zig");
@@ -25,6 +28,7 @@ pub const Popup = struct {
     buffer_node: *sn.Buffer,
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
+    foreground: popup_foreground.Surface = .{},
     factor: f32 = 1,
     slide: Anim = .{},
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
@@ -33,6 +37,12 @@ pub const Popup = struct {
     /// The background material behind the controls (`effects/popup_material.zig`).
     material: material_scene.Material = .{},
     settings_button: @import("ui").layout.Widget = .{ .kind = .container },
+    /// Pointer position in logical popup coordinates; null once the pointer
+    /// has left. Drives the shared proximity glow.
+    pointer: ?[2]f32 = null,
+    /// Glow state for the three profile rows and the settings button,
+    /// re-derived at each paint against current geometry.
+    glow: [4]interaction_surface.GlowEntry = @splat(.{}),
 
     pub fn create(output: *Output) !*Popup {
         const self = try gpa.create(Popup);
@@ -54,6 +64,7 @@ pub const Popup = struct {
     }
 
     pub fn tick(self: *Popup, now_ms: i64) bool {
+        if (self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
@@ -65,6 +76,7 @@ pub const Popup = struct {
     fn place(self: *Popup, now_ms: i64) bool {
         const moving = self.placeBuffer(now_ms);
         popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        self.foreground.place(self.output.server, self.buffer_node, self.projector.reveal, self.glass_effect);
         return moving;
     }
 
@@ -76,6 +88,7 @@ pub const Popup = struct {
 
     pub fn destroy(self: *Popup) void {
         if (self.output.server.input.open_battery == self) self.output.server.input.open_battery = null;
+        self.foreground.retire(self.buffer_node, self.projector.on());
         if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
             self.material.release();
@@ -95,6 +108,20 @@ pub const Popup = struct {
         self.focused = @intFromFloat(@floor((y - 366) / 32));
         self.activate();
         self.refresh();
+    }
+
+    pub fn pointerMotion(self: *Popup, sx: f64, sy: f64) void {
+        self.pointer = .{ @floatCast(sx / self.factor), @floatCast(sy / self.factor) };
+        if (self.glowMoved()) self.refresh();
+    }
+
+    pub fn pointerLeave(self: *Popup) void {
+        self.pointer = null;
+        if (self.glowMoved()) self.refresh();
+    }
+
+    fn glowMoved(self: *Popup) bool {
+        return interaction_surface.resampleGlow(&self.glow, self.pointer);
     }
 
     pub fn navigate(self: *Popup, backwards: bool) void {
@@ -137,6 +164,13 @@ pub const Popup = struct {
         renderer.palette = palette;
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         popup_style.background(&renderer, buf, 368, 536, if (side) 0 else 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
+        const adaptive = popup_foreground.Surface.wanted(self.output.server);
+        var frame: ?popup_foreground.Frame = if (adaptive)
+            popup_foreground.Frame.init(width, height, scale, self.factor) catch null
+        else
+            null;
+        defer if (frame) |*ink| ink.atlas.base.drop();
+        if (frame) |*ink| ink.bind(&renderer);
         const card_t = popup_style.cardPalette(palette);
         const state = bar.battery_state;
         var pct: [16]u8 = undefined;
@@ -178,18 +212,40 @@ pub const Popup = struct {
             const enabled = if (manager) |service| service.supports(profile) else false;
             const selected = if (manager) |service| service.active == profile else false;
             const y: f32 = 366 + @as(f32, @floatFromInt(i)) * 32;
+            const inset: f32 = if (palette.popup_card_bg != null) 4 else 0;
             if (self.focused == i) {
-                const inset: f32 = if (palette.popup_card_bg != null) 4 else 0;
                 renderer.fillRect(20 + inset, y + inset, 328 - 2 * inset, 32 - 2 * inset, .{ .color = card_t.surface_hover, .radius = if (palette.popup_card_bg != null) palette.popup_card_radius else 5 });
             }
+            const entry = &self.glow[i];
+            entry.rect = .{ .x = 20 + inset, .y = y + inset, .w = 328 - 2 * inset, .h = 32 - 2 * inset };
+            entry.radius = if (palette.popup_card_bg != null) palette.popup_card_radius else 5;
+            entry.enabled = enabled;
+            const sample = interaction_surface.glowEntrySample(entry, self.pointer);
+            button_widget.paintProximityGlowAt(&renderer, entry.rect, entry.radius, sample.distance, sample.x, sample.y);
             if (selected) {
                 checkbox.paint(&renderer, .{ .x = 28, .y = y, .w = 310, .h = 32 }, profile.label(), .{ .checked = true, .disabled = !enabled });
             } else {
                 label(&renderer, 28 + checkbox.box_size + checkbox.gap, y, 282, 32, profile.label(), palette.font_size, if (enabled) card_t.fg else card_t.faint, false);
             }
         }
-        self.settings_button = .{ .name = "power_settings", .kind = .{ .button = .{ .label = i18n.tr("Power & Battery settings"), .state = if (self.focused == 3) .hover else .idle } }, .computed_x = 20, .computed_y = 474, .computed_width = 328, .computed_height = 36 };
+        // Rows without the profile service stay dark: no glow for controls
+        // the popup is not painting.
+        if (!service_up) {
+            for (self.glow[0..3]) |*entry| entry.enabled = false;
+        }
+        const settings_entry = &self.glow[3];
+        settings_entry.rect = .{ .x = 20, .y = 474, .w = 328, .h = 36 };
+        settings_entry.enabled = true;
+        const settings_sample = interaction_surface.glowEntrySample(settings_entry, self.pointer);
+        self.settings_button = .{ .name = "power_settings", .kind = .{ .button = .{
+            .label = i18n.tr("Power & Battery settings"),
+            .state = if (self.focused == 3) .hover else .idle,
+            .proximity_distance = settings_sample.distance,
+            .proximity_x = settings_sample.x,
+            .proximity_y = settings_sample.y,
+        } }, .computed_x = 20, .computed_y = 474, .computed_width = 328, .computed_height = 36 };
         paint.paint(&self.settings_button, &renderer);
+        self.foreground.publish(self.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(width, height);
         self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), width, height, 12) orelse
@@ -228,4 +284,44 @@ fn ring(renderer: *paint.Renderer, percent: u8) void {
             paint.blendPixel(pixel, .{ .r = color[0], .g = color[1], .b = color[2], .a = 1 }, coverage);
         }
     }
+}
+
+test "battery glow follows the settings button and clears on leave" {
+    var popup: Popup = .{ .output = undefined, .buffer_node = undefined };
+    // Geometry as the paint derives it: the settings button only.
+    popup.glow[3].rect = .{ .x = 20, .y = 474, .w = 328, .h = 36 };
+    popup.glow[3].enabled = true;
+
+    // Keyboard focus never touches the pointer: nothing lights.
+    try std.testing.expect(!popup.glowMoved());
+
+    popup.pointer = .{ 184, 492 };
+    try std.testing.expect(popup.glowMoved());
+    try std.testing.expectEqual(@as(f32, 0), popup.glow[3].sample.distance);
+    try std.testing.expect(!popup.glowMoved());
+
+    // Movement inside the same control still repaints.
+    popup.pointer = .{ 40, 492 };
+    try std.testing.expect(popup.glowMoved());
+
+    // Beyond reach is one inactive sample: no repaint from further motion.
+    popup.pointer = .{ 184, 600 };
+    try std.testing.expect(popup.glowMoved());
+    try std.testing.expect(std.math.isInf(popup.glow[3].sample.distance));
+    try std.testing.expect(!popup.glowMoved());
+    popup.pointer = .{ 300, 620 };
+    try std.testing.expect(!popup.glowMoved());
+
+    // Leave clears nothing that is already dark.
+    popup.pointer = null;
+    try std.testing.expect(!popup.glowMoved());
+}
+
+test "battery glow skips disabled profile rows" {
+    var popup: Popup = .{ .output = undefined, .buffer_node = undefined };
+    popup.glow[0].rect = .{ .x = 24, .y = 370, .w = 320, .h = 24 };
+    popup.glow[0].enabled = false;
+    popup.pointer = .{ 184, 382 };
+    try std.testing.expect(!popup.glowMoved());
+    try std.testing.expect(std.math.isInf(popup.glow[0].sample.distance));
 }

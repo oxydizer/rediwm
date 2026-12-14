@@ -70,6 +70,44 @@ static void frame_capacity(struct rediwm_scene_renderer *renderer, struct wlr_bu
 
 #ifdef REDIWM_HAS_VULKAN
 #include "vk/owned.h"
+#include "vk/timing.h"
+
+static void frame_timer_slots(struct rediwm_scene_renderer *renderer, struct wlr_buffer *output) {
+    struct vk_timer *timer = scene_vk_timer_create(renderer->renderer);
+    assert(timer);
+    const uint64_t generation = 42;
+    for (unsigned frame = 0; frame < GPU_TIMER_SLOTS; ++frame) {
+        assert(scene_vk_timer_begin(timer, generation));
+        if (frame == 0) {
+            struct vk_frame *discarded = scene_vk.begin(renderer->vk, output);
+            assert(discarded);
+            assert(!scene_vk.submit(&(struct pass){.vk = discarded, .failed = true}));
+        }
+        struct wlr_render_pass *pass = rediwm_scene_pass_begin(renderer, output, NULL);
+        assert(pass);
+        wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+            .box = {0, 0, output->width, output->height}, .color = {1, 0, 0, 1}});
+        assert(wlr_render_pass_submit(pass));
+        scene_vk_timer_end(timer);
+    }
+    assert(!scene_vk_timer_begin(timer, generation));
+    assert(vkDeviceWaitIdle(renderer->vk->dev) == VK_SUCCESS);
+    struct gpu_sample samples[GPU_TIMER_SLOTS];
+    uint64_t dropped = 0;
+    assert(scene_vk_timer_collect(timer, generation, samples, &dropped) == GPU_TIMER_SLOTS);
+    assert(dropped == 0);
+    for (unsigned i = 0; i < GPU_TIMER_SLOTS; ++i)
+        assert(samples[i].generation == generation && samples[i].ns > 0);
+
+    assert(scene_vk_timer_begin(timer, generation));
+    struct wlr_render_pass *pass = rediwm_scene_pass_begin(renderer, output, NULL);
+    assert(pass && wlr_render_pass_submit(pass));
+    scene_vk_timer_destroy(timer);
+    timer = scene_vk_timer_create(renderer->renderer);
+    assert(timer);
+    scene_vk_timer_destroy(timer);
+    puts("PASS: Vulkan timer survives discarded recording, slot exhaustion and teardown with work in flight");
+}
 
 static void attachment_backing(struct wlr_buffer *output, struct wlr_buffer *other) {
     struct wlr_dmabuf_attributes dma, separate;

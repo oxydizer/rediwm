@@ -36,6 +36,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     if (bar.parked) {
         // Away: the tree stays off, so nothing paints or takes hits; its
         // pending dirt is kept and renders once the bar is revealed again.
+        @import("paint.zig").hideMaterial(bar);
         return revealing;
     }
     // A fullscreen window on this output keeps the bar hidden.
@@ -114,6 +115,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
             if (bar.position.vertical()) continue;
             const left = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - Taskbar.chipRasterPad();
             node.node.setPosition(left, 0);
+            if (chip.title_glyph_node) |glyph| glyph.node.setPosition(left, 0);
             // Slide the existing buffer. Once at rest, snap its raster to the
             // destination if the move could have changed its device width.
             const scale = bar.wlr_output.scale;
@@ -148,16 +150,46 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
         bar.capture_dirty = true;
     }
     if (!bar.capture_hover.settled(now_ms) or !bar.capture_press.settled(now_ms)) animating = true;
+    // Items painted as glyph layers follow the material policy, which changes
+    // with no other reason to repaint the bar (a reload back to Clear Air
+    // leaves the rasters as the last material painted them). Reconcile before
+    // the dirty gate so `render` repaints what the policy moved, without
+    // waiting for an unrelated event to mark the tray.
+    {
+        const paint = @import("paint.zig");
+        const layout = @import("../taskbar/layout.zig");
+        const layers = paint.glyphLayersWanted(bar);
+        for (bar.chips.items) |*chip| {
+            if (paint.titleSplitWanted(bar, chip, now_ms, layers) != chip.title_split or chip.dirty) {
+                chip.dirty = true;
+                causes |= paint_chips;
+            }
+        }
+        if (bar.itemLocalBox(.start) != null and paint.startSplitWanted(bar, layers) != bar.start_split) {
+            bar.start_dirty = true;
+            causes |= paint_start;
+        }
+        for (&bar.tray_dirty, 0..) |*dirty, i| {
+            // Hidden items have no layout slot and never update `tray_split`
+            // (`renderTray` declines them), so leave them alone.
+            if (bar.itemLocalBox(layout.trayItem(i)) == null) continue;
+            if (paint.traySplitWanted(bar, i, layers) != bar.tray_split[i]) {
+                dirty.* = true;
+                causes |= paint_tray;
+            }
+        }
+    }
     // A final changed sample still needs painting after the spring settles;
     // an unsettled sub-pixel tail alone does not need a raster pass.
     if (bar.dirty or causes != 0) {
         bar.render(now_ms, causes);
-        bar.dirty = false;
+        bar.dirty = bar.background_dirty or (bar.start_dirty and bar.itemLocalBox(.start) != null);
         // An audio/capture event or `markDirty` repaints with no curve behind
         // it; say the picture moved or the frame reads as a wasted wakeup.
         anim.observeNoteChanged();
     }
     reveal.applyReveal(bar, now_ms);
+    @import("paint.zig").syncMaterial(bar);
     return animating or revealing;
 }
 

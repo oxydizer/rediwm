@@ -206,10 +206,20 @@ test "copying archive members puts staged paths on the clipboard" {
     defer s.stop();
 
     try showArchive(&s.app, archive, "nested", true);
-    // The toolbar offers Copy like Ctrl+C and the menu; not Cut or Paste.
-    try std.testing.expect(s.app.toolbarButtonEnabled(.copy));
-    try std.testing.expect(!s.app.toolbarButtonEnabled(.cut));
-    try std.testing.expect(!s.app.toolbarButtonEnabled(.paste));
+    // Copy stays available like Ctrl+C and the menu; Cut and Paste do not:
+    // the file menu offers exactly Copy, never Cut or Paste.
+    var has_copy = false;
+    var has_cut = false;
+    var has_paste = false;
+    for (s.app.fileActions()) |action| switch (action) {
+        .copy => has_copy = true,
+        .cut => has_cut = true,
+        .paste, .paste_into_folder => has_paste = true,
+        else => {},
+    };
+    try std.testing.expect(has_copy);
+    try std.testing.expect(!has_cut);
+    try std.testing.expect(!has_paste);
     s.app.copySelected();
     try s.until(idle);
     try std.testing.expectEqualStrings("Archive members copied to clipboard", s.app.status_notice.?);

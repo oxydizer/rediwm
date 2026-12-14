@@ -19,6 +19,15 @@ const IdleConfig = @import("loader.zig").IdleConfig;
 const default = @import("loader.zig").default;
 const parse = @import("loader.zig").parse;
 
+test "titlebar wheel window actions are opt-in" {
+    var input = InputConfig{};
+    try std.testing.expect(!input.titlebar_scroll_window_actions);
+    try applyInputKey(&input, std.testing.allocator, "titlebar_scroll_window_actions", "true");
+    try std.testing.expect(input.titlebar_scroll_window_actions);
+    try applyInputKey(&input, std.testing.allocator, "titlebar_scroll_window_actions", "false");
+    try std.testing.expect(!input.titlebar_scroll_window_actions);
+}
+
 test "config field parsing preserves ranges and derived zoom state" {
     var input = InputConfig{};
     const a = std.testing.allocator;
@@ -395,11 +404,11 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectEqual(@as(u32, 225), c.projection_duration_ms);
     try std.testing.expectEqual(@as(f32, 18), c.projection_blur);
     try std.testing.expectEqual(types.ProjectionOpening.scan_in, c.projection_opening);
-    try std.testing.expectEqual(types.ProjectionMotion.periodic, c.projection_motion);
+    try std.testing.expectEqual(types.ProjectionMotion.off, c.projection_motion);
     try std.testing.expectEqual(types.ProjectionMotionStyle.scan, c.projection_motion_style);
     try std.testing.expectEqual(@as(f32, 5), c.projection_motion_period);
     try std.testing.expect(!c.popup_material_enabled and c.popup_material_animated);
-    try std.testing.expect(c.projection_widget_focus);
+    try std.testing.expect(c.projection_widget_focus and c.projection_outline_trace and c.text_field_focus_trace);
     try std.testing.expectEqual(types.PopupMaterial.smoke, c.popup_material);
     try std.testing.expectEqual(@as(f32, 0.65), c.popup_material_intensity);
     var cfg = try parse(std.testing.allocator,
@@ -424,6 +433,10 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_duration_ms", "100"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_blur", "40"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "preview_size", "\"huge\""));
+    try applyCompositorKey(&bad, a, "projection_outline_trace", "false");
+    try std.testing.expect(!bad.projection_outline_trace and bad.text_field_focus_trace);
+    try applyCompositorKey(&bad, a, "text_field_focus_trace", "false");
+    try std.testing.expect(!bad.text_field_focus_trace);
     try applyCompositorKey(&bad, a, "projection_motion", "\"always\"");
     try std.testing.expectEqual(types.ProjectionMotion.always, bad.projection_motion);
     try applyCompositorKey(&bad, a, "projection_motion_style", "\"both\"");
@@ -450,4 +463,20 @@ test "projection beams default on and can be disabled independently" {
     try std.testing.expect(config.popup_projection and config.start_projection);
     try applyCompositorKey(&config, std.testing.allocator, "projection_beams", "true");
     try std.testing.expect(config.projection_beams);
+}
+
+
+test "taskbar material fields accept only static presets and independent intensity" {
+    const a = std.testing.allocator;
+    var c: @import("loader.zig").CompositorConfig = .{};
+    try std.testing.expectEqual(types.TaskbarMaterial.clear, c.taskbar_material);
+    try std.testing.expectEqual(@as(f32, 0.65), c.taskbar_material_intensity);
+    try applyCompositorKey(&c, a, "taskbar_material", "\"frosted\"");
+    try applyCompositorKey(&c, a, "taskbar_material_intensity", "0.25");
+    try std.testing.expectEqual(types.TaskbarMaterial.frosted, c.taskbar_material);
+    try std.testing.expectEqual(@as(f32, 0.25), c.taskbar_material_intensity);
+    try std.testing.expectEqual(types.PopupMaterial.smoke, c.popup_material);
+    try std.testing.expectEqual(@as(f32, 0.65), c.popup_material_intensity);
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&c, a, "taskbar_material", "\"smoke\""));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&c, a, "taskbar_material_intensity", "1.5"));
 }

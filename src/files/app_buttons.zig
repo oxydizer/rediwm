@@ -17,7 +17,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             self.chooserRect(0).contains(self.mouse_x, self.mouse_y);
         if (!same_filename) self.filename.interruptClicks();
         const same_header = button == 0x110 and self.dialog == null and self.menu == null and
-            self.chooser == null and header.field(self.w).contains(self.mouse_x, self.mouse_y);
+            self.chooser == null and header.field(self.w, self.trashContext()).contains(self.mouse_x, self.mouse_y);
         if (!same_header or self.focus != .search) self.search.interruptClicks();
         if (!same_header or self.focus != .location_bar) self.location.interruptClicks();
         if (self.dialog) |*dlg| {
@@ -40,7 +40,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (button == 0x112 and pressed and self.tabs_visible and self.chooser == null and
         self.dialog == null and self.menu == null and !self.search_visible and self.focus != .location_bar)
     {
-        const field = header.field(self.w);
+        const field = header.field(self.w, self.trashContext());
         const x = self.mouse_x;
         const y = self.mouse_y;
         if (field.contains(x, y) and y >= field.y + header.field_pad_y and y < field.y + field.h - header.field_pad_y) {
@@ -151,6 +151,14 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     }
     if (button == 0x110 and self.inlineTorrentClick(x, y)) return;
     if (button == 0x110 and @import("app_torrent_browse.zig").checkClick(self, x, y)) return;
+    if (button == 0x110) {
+        if (@import("app_layout.zig").statusMediaRect(self)) |area| {
+            if (area.contains(x, y)) {
+                @import("app_audio_playlist.zig").openFromStatus(self);
+                return;
+            }
+        }
+    }
     if (button == 0x110 and @import("app_audio_bar.zig").click(self, x, y)) return;
     if (button == 0x110 and self.audioButtonClick(x, y)) return;
     if (button == 0x111) return secondaryClick(self, x, y);
@@ -280,6 +288,8 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
 }
 
 /// The secondary button: the menu of a place, a file or the background.
+/// In playlist mode `placeAt` answers nothing, so the file view keeps its
+/// own menu and the hidden rows take none.
 fn secondaryClick(self: *App, x: f64, y: f64) void {
     if (self.placeAt(x, y)) |index| {
         self.menu_place = index;
@@ -308,15 +318,15 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
 /// press landed there (or anywhere in the sidebar), so the file view is not
 /// asked.
 fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
-    if (header.hit(self.w, x, y)) |action| {
-        if (action == .search and header.searchChevronHit(self.w, x, y) and self.toolbarButtonEnabled(.search)) {
+    if (header.hit(self.w, self.trashContext(), x, y)) |action| {
+        if (action == .search and header.searchChevronHit(self.w, self.trashContext(), x, y) and self.toolbarButtonEnabled(.search)) {
             self.openSearchScopeMenu();
-        } else if (action == .list and header.chevronHit(self.w, x, y) and self.toolbarButtonEnabled(.list)) {
+        } else if (action == .list and header.chevronHit(self.w, self.trashContext(), x, y) and self.toolbarButtonEnabled(.list)) {
             self.openDetailsMenu();
         } else self.runHeader(action);
         return true;
     }
-    if (header.field(self.w).contains(x, y)) {
+    if (header.field(self.w, self.trashContext()).contains(x, y)) {
         if (!self.search_visible and self.focus != .location_bar) {
             if (self.breadcrumbs(null, x)) |hit| {
                 self.navigate(hit.path);
@@ -334,19 +344,25 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
         return true;
     }
 
-    if (self.sidebarScrollbar()) |bar| {
-        if (scrollbar.press(bar, @floatCast(x), @floatCast(y), @floatFromInt(self.sidebar_scroll))) |action| {
-            switch (action) {
-                .grab => self.sidebar_scroll_drag.begin(bar, @floatCast(x), @floatCast(y), @floatFromInt(self.sidebar_scroll)),
-                .page => |offset| {
-                    self.sidebar_scroll = @intFromFloat(@round(offset));
-                    self.invalidate();
-                },
+    // The queue replaced the sidebar's rows, headers and scrollbar: none of
+    // them answer while it shows (the queue takes its region's presses
+    // earlier in the dispatch).
+    const queue_shown = @import("app_audio_playlist.zig").mode(self);
+    if (!queue_shown) {
+        if (self.sidebarScrollbar()) |bar| {
+            if (scrollbar.press(bar, @floatCast(x), @floatCast(y), @floatFromInt(self.sidebar_scroll))) |action| {
+                switch (action) {
+                    .grab => self.sidebar_scroll_drag.begin(bar, @floatCast(x), @floatCast(y), @floatFromInt(self.sidebar_scroll)),
+                    .page => |offset| {
+                        self.sidebar_scroll = @intFromFloat(@round(offset));
+                        self.invalidate();
+                    },
+                }
+                return true;
             }
-            return true;
         }
     }
-    if (button == 0x110) {
+    if (!queue_shown and button == 0x110) {
         if (self.sidebarHeaderAt(x, y)) |section| {
             if (section == .places) {
                 const lock = self.bookmarkLockRect();
@@ -363,18 +379,22 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
             return true;
         }
     }
-    if (self.ejectAt(x, y)) |k| {
-        self.ejectDevice(k);
-        return true;
+    if (!queue_shown) {
+        if (self.ejectAt(x, y)) |k| {
+            self.ejectDevice(k);
+            return true;
+        }
     }
     if (self.placeAt(x, y)) |index| {
         if (button == 0x110 and self.beginBookmarkPress(index, x, y)) return true;
         self.openPlace(index);
         return true;
     }
-    if (self.gitRowAt(x, y)) |row| {
-        self.openGitRow(row);
-        return true;
+    if (!queue_shown) {
+        if (self.gitRowAt(x, y)) |row| {
+            self.openGitRow(row);
+            return true;
+        }
     }
     if (x < @as(f64, @floatFromInt(self.sidebarWidth()))) return true;
 

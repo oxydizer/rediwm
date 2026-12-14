@@ -110,6 +110,7 @@ pub const InputConfig = struct {
     // Multiplies camera-pan distance. At 1.0 the canvas follows the pointer or fingers 1:1.
     pan_speed: f32 = 2.0,
     canvas_three_finger_pan: bool = true,
+    titlebar_scroll_window_actions: bool = false,
     // Modifiers that, held while the pointer moves, pan the canvas
     // (`Input.isPanModifierHeld`). Super+Alt+wheel zooms the whole desktop
     // whichever is chosen.
@@ -311,7 +312,10 @@ pub const CompositorConfig = struct {
     /// Backdrop blur behind a projected surface, logical px; 0 turns it off.
     projection_blur: f32 = 18,
     projection_opening: types.ProjectionOpening = .scan_in,
-    projection_motion: types.ProjectionMotion = .periodic,
+    projection_outline_trace: bool = true,
+    text_field_focus_trace: bool = true,
+    // Legacy keys remain readable for existing configuration files.
+    projection_motion: types.ProjectionMotion = .off,
     projection_motion_style: types.ProjectionMotionStyle = .scan,
     /// Seconds from one pass to the next (always: the length of one pass).
     projection_motion_period: f32 = 5,
@@ -322,6 +326,9 @@ pub const CompositorConfig = struct {
     /// backgrounds behind the Start menu and taskbar popups' controls, with
     /// or without the laser projection. Off keeps the theme's background.
     popup_material_enabled: bool = false,
+    taskbar_material_enabled: bool = false,
+    taskbar_material: types.TaskbarMaterial = .clear,
+    taskbar_material_intensity: f32 = 0.65,
     popup_material: types.PopupMaterial = .smoke,
     popup_material_intensity: f32 = 0.65,
     popup_material_animated: bool = true,
@@ -419,6 +426,9 @@ pub const DesktopConfig = struct {
     /// `desktopEnabled`: configs from before this section enabled the
     /// desktop by autostarting the retired rediwm-desktop client.
     enabled: ?bool = null,
+    show_home: bool = true,
+    show_trash: bool = true,
+    show_mounted_volumes: bool = true,
 };
 
 pub const IpcConfig = struct {
@@ -466,6 +476,9 @@ pub const Config = struct {
     input_method: struct { env: types.InputMethod = .none } = .{},
     keyboard_keymap: ?*xkb.Keymap = null,
     compositor: CompositorConfig = .{},
+    /// Explicit key presence, independent of the parsed value.
+    taskbar_material_present: bool = false,
+    taskbar_material_intensity_present: bool = false,
     region: RegionConfig = .{},
     polkit: PolkitConfig = .{},
     idle: IdleConfig = .{},
@@ -473,6 +486,7 @@ pub const Config = struct {
     night_light: NightLightConfig = .{},
     notifications: NotificationsConfig = .{},
     desktop: DesktopConfig = .{},
+    automount_removable: bool = false,
     ipc: IpcConfig = .{},
     outputs: []OutputConfig = &.{},
     keybinds: []Keybind = &.{},
@@ -568,14 +582,19 @@ pub fn load(path: []const u8, allocator: Allocator, io: Io, environ: std.process
     };
     defer allocator.free(bytes);
 
-    if (try loader_edit.removeLegacyInputKey(allocator, bytes)) |cleaned| {
-        defer allocator.free(cleaned);
-        Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = cleaned }) catch |err| {
-            log.warn("could not remove obsolete [input].invert_scroll from '{s}': {}", .{ path, err });
-        };
-        return loadFromBytes(allocator, cleaned, path, environ, io);
+    const cleaned = try loader_edit.removeLegacyInputKey(allocator, bytes);
+    defer if (cleaned) |value| allocator.free(value);
+    var cfg = try loadFromBytes(allocator, cleaned orelse bytes, path, environ, io);
+    errdefer cfg.deinit();
+    const saved = @import("setting_save.zig").migrateTaskbarMaterial(allocator, io, path, bytes, cleaned, &cfg) catch |err| blk: {
+        log.warn("could not persist config migration in '{s}': {}", .{ path, err });
+        break :blk false;
+    };
+    if (saved) {
+        cfg.taskbar_material_present = true;
+        cfg.taskbar_material_intensity_present = true;
     }
-    return loadFromBytes(allocator, bytes, path, environ, io);
+    return cfg;
 }
 
 pub fn loadFromBytes(

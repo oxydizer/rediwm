@@ -145,11 +145,11 @@ def run(new_file_only=False):
                 wait_for(default_file.is_file, 'checkmark did not create the default file')
                 default_file.unlink()
 
-            # Pixel comparisons isolate icons from transient navigation overlays.
+            # Disable transient navigation overlays for pixel comparisons.
             # The desktop starts and stops with its config section, like any reload.
             fixed_icons = True
             def set_desktop(enabled):
-                config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = %s\n[desktop]\nenabled = %s\n' % (str(fixed_icons).lower(), str(enabled).lower()))
+                config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ncanvas_scroll_grid = false\ndesktop_icons_fixed = %s\n[desktop]\nenabled = %s\n' % (str(fixed_icons).lower(), str(enabled).lower()))
                 action('reload_config')
             set_desktop(True)
             wait_for(desktop.exists,'desktop directory not created')
@@ -191,36 +191,54 @@ def run(new_file_only=False):
             wait_for(marker.exists,'fixed icon click after pan did not launch')
             marker.unlink()
             action('set_camera', {'x': 0, 'y': 0})
+            wait_for(
+                lambda: all(abs(action('get_camera')['Camera'][axis]) <= 1
+                            for axis in ('x', 'y')),
+                'camera did not return to origin')
             fixed_icons = False
             set_desktop(True)
             click(600,400)
             time.sleep(1) # let the launch feedback finish before comparing icon bounds
             icons=capture('icons-unpinned')
             # With the option off, icons share the window camera and input coordinates.
-            # Anchor at the origin so expected projected positions are exact.
+            # Account for camera offsets imposed by zoom-dependent bounds.
             original_box=difference(empty,icons).crop((0,0,1280,660)).getbbox()
-            for percent in (85,70,55):
+            for percent in (85,70,60):
                 move(0,0)
                 action('set_zoom',{'percent':percent})
                 time.sleep(1.4) # let the shared zoom OSD fade out
+                cam = action('get_camera')['Camera']
+                assert cam['zoom_percent'] == percent, cam
                 zoomed=capture('icons-'+str(percent))
                 # Crop the taskbar: its clock may tick between captures.
                 box=difference(empty,zoomed).crop((0,0,1280,660)).getbbox()
                 z=percent/100
-                assert box and all(abs(a-b*z)<=2 for a,b in zip(box,original_box)), ('icon did not scale with camera',percent,box,original_box)
-            click(660,33);time.sleep(.05);click(660,33)
+                expected = tuple(
+                    (b - cam[axis]) * z
+                    for b, axis in zip(original_box, ('x','y','x','y')))
+                assert box and all(abs(a-b)<=2 for a,b in zip(box,expected)), ('icon projection mismatch',percent,box,expected)
+            def project(x,y):
+                return (round((x-cam['x'])*z), round((y-cam['y'])*z))
+            upper = project(1200,60)
+            lower = project(1200,180)
+            click(*upper);time.sleep(.05);click(*upper)
             wait_for(marker.exists,'zoomed double click did not launch')
             marker.unlink()
             time.sleep(.45)
-            move(660,33);button(True);time.sleep(.18);move(660,99);time.sleep(.05);button(False)
+            move(*upper);button(True);time.sleep(.18);move(*lower);time.sleep(.05);button(False)
             layout=tmp/'config/rediwm-desktop/layout.toml'
             wait_for(lambda: layout.exists() and 'cell_row = 1' in layout.read_text(),'zoomed drag did not persist')
             time.sleep(.45)
-            move(660,99);button(True);time.sleep(.18);move(660,33);time.sleep(.05);button(False)
+            move(*lower);button(True);time.sleep(.18);move(*upper);time.sleep(.05);button(False)
             wait_for(lambda: 'cell_row = 0' in layout.read_text(),'zoomed drag back did not persist')
             move(0,0)
             action('set_zoom',{'percent':100})
             time.sleep(1)
+            action('set_camera', {'x':0,'y':0})
+            wait_for(
+                lambda: all(abs(action('get_camera')['Camera'][axis]) <= 1
+                            for axis in ('x','y')),
+                'camera did not return to origin')
             click(1200,60)
             selected=capture('selected')
             assert difference(icons,selected).getbbox(), 'selection did not draw'
@@ -274,17 +292,27 @@ def run(new_file_only=False):
             move(0,0)
             action('set_zoom',{'percent':70})
             time.sleep(1.4)
-            click(840,126,273)
+            cam = action('get_camera')['Camera']
+            assert cam['zoom_percent'] == 70, cam
+            z = .7
+            dialog_region = (*project(400,250), *project(880,440))
+            click(*project(1200,180),273)
             zoom_covered=capture('zoom-covered-before-trash')
-            click(770,258)
+            click(*project(1100,369))
             zoom_prompt=capture('zoom-trash-above-window')
-            assert difference(zoom_covered,zoom_prompt).crop((280,175,616,308)).getbbox(), 'Zoomed Trash dialog is hidden'
-            click(455,290)
+            assert difference(zoom_covered,zoom_prompt).crop(dialog_region).getbbox(), 'Zoomed Trash dialog is hidden'
+            click(*project(650,414))
             zoom_cancelled=capture('zoom-trash-cancelled')
-            assert difference(zoom_prompt,zoom_cancelled).crop((280,175,616,308)).getbbox(), 'Zoomed Cancel missed the dialog'
+            assert difference(zoom_prompt,zoom_cancelled).crop(dialog_region).getbbox(), 'Zoomed Cancel missed the dialog'
+            assert launcher.exists(), 'Zoomed Cancel removed the launcher'
             move(0,0)
             action('set_zoom',{'percent':100})
             time.sleep(1.4)
+            action('set_camera', {'x':0,'y':0})
+            wait_for(
+                lambda: all(abs(action('get_camera')['Camera'][axis]) <= 1
+                            for axis in ('x','y')),
+                'camera did not return to origin')
             cover.terminate();cover.wait(timeout=3);processes.remove(cover)
             wait_for(lambda: not action('windows')['Windows'], 'cover window did not close')
             click(1200,180)
@@ -304,10 +332,16 @@ def run(new_file_only=False):
             key(1)
             assert launcher.exists()
             key(111)
-            key(15); key(57)  # permanent checkbox
+            key(15)  # Reveal keyboard focus on Cancel.
+            action('key',{'keycode':42,'pressed':True})
+            key(15)  # Shift+Tab to permanent checkbox.
+            action('key',{'keycode':42,'pressed':False})
+            key(57)
             time.sleep(.15)
             assert launcher.exists(), 'Checkbox deleted without confirmation'
-            key(15); key(28)  # destructive button
+            key(15)  # Cancel.
+            key(15)  # Destructive button.
+            key(28)
             wait_for(lambda: not launcher.exists(), 'Desktop permanent deletion failed')
             time.sleep(.5)
             removed=capture('removed')
@@ -683,7 +717,9 @@ def run(new_file_only=False):
             click(48,172,273);click(200,224)
             time.sleep(.2)
             assert trashed_file.exists(), 'Clicking Empty Trash bypassed confirmation'
-            key(15);key(28)  # Tab reaches confirmation, without a deletion-mode checkbox.
+            key(15)  # Reveal keyboard focus on Cancel.
+            key(15)  # Focus Empty Trash.
+            key(28)  # Confirm.
             wait_for(lambda: not any(trash_dir.iterdir()), 'Empty Trash did not clear the scratch Trash')
             assert not metadata.exists(), 'Empty Trash left matching metadata'
             assert home.is_dir() and trash_dir.is_dir(), 'built-in action removed its folder'

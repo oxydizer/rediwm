@@ -104,6 +104,8 @@ pub const onAnimationsEnabledChanged = appearance_chrome.onAnimationsEnabledChan
 pub const onAnimSpeedChanged = appearance_chrome.onAnimSpeedChanged;
 pub const onReducedMotionChanged = appearance_chrome.onReducedMotionChanged;
 pub const onCursorThemePicked = appearance_chrome.onCursorThemePicked;
+pub const onCursorAppearanceChanged = appearance_chrome.onCursorAppearanceChanged;
+pub const onCursorHandChanged = appearance_chrome.onCursorHandChanged;
 pub const onDarkModeChanged = appearance_chrome.onDarkModeChanged;
 pub const onSplashStartupChanged = appearance_chrome.onSplashStartupChanged;
 pub const onDodgeFileDragsChanged = appearance_chrome.onDodgeFileDragsChanged;
@@ -212,6 +214,7 @@ pub const px_dock_opacity = 20;
 pub const px_dock_radius = 21;
 /// 22–27 are the projection sliders and 28 is the popup material intensity.
 pub const px_taskbar_width = 29;
+pub const px_taskbar_material_intensity = 30;
 
 pub const Section = struct {
     cc: *panel.ControlCenter = undefined,
@@ -223,7 +226,10 @@ pub const Section = struct {
     font_families: ?[][]const u8 = null,
     /// Installed cursor themes, scanned once per section like the fonts.
     cursor_themes: ?[]cursor_theme.Theme = null,
+    cursor_options: ?[]cursor_theme.PickerOption = null,
     cursor_row_children: [2]Widget = undefined,
+    cursor_appearance_children: [2]Widget = undefined,
+    cursor_hand_children: [2]Widget = undefined,
     /// The live cursor selection could not be saved: it is temporary, and
     /// picking it again retries the save instead of taking the unchanged
     /// fast path.
@@ -320,28 +326,32 @@ pub const Section = struct {
     terminal_opacity_header_children: [2]Widget = undefined,
     terminal_opacity_group_children: [2]Widget = undefined,
     terminal_opacity_value_buf: [16]u8 = undefined,
-    px: [px_taskbar_width + 1]PxControl = @splat(.{}),
-    projection_children: [18]Widget = undefined,
+    px: [px_taskbar_material_intensity + 1]PxControl = @splat(.{}),
+    projection_children: [17]Widget = undefined,
     projection_advanced: Disclosure = .{},
-    projection_details: [11]Widget = undefined,
+    projection_details: [10]Widget = undefined,
     /// Title, the primary switches, then the folded motion and look controls.
-    projection_main: [8]Widget = undefined,
+    projection_main: [6]Widget = undefined,
     projection_widget_focus_children: [2]Widget = undefined,
-    material_children: [5]Widget = undefined,
-    material_enabled_children: [2]Widget = undefined,
+    material_children: [6]Widget = undefined,
     material_preset_children: [2]Widget = undefined,
     material_animated_children: [2]Widget = undefined,
     projection_opening_children: [2]Widget = undefined,
-    projection_motion_children: [2]Widget = undefined,
-    projection_motion_style_children: [2]Widget = undefined,
-    projection_period_children: [2]Widget = undefined,
+    projection_outline_trace_children: [2]Widget = undefined,
+    text_field_focus_trace_children: [2]Widget = undefined,
     taskbar_previews_children: [2]Widget = undefined,
     preview_size_children: [2]Widget = undefined,
     popup_projection_children: [2]Widget = undefined,
     start_projection_children: [2]Widget = undefined,
     projection_beams_children: [2]Widget = undefined,
     projection_sheen_children: [2]Widget = undefined,
-    taskbar_section_children: [16]Widget = undefined,
+    taskbar_section_children: [12]Widget = undefined,
+    taskbar_disclosures: [6]Disclosure = @splat(.{}),
+    taskbar_geometry_rows: [3]Widget = undefined,
+    taskbar_window_rows: [3]Widget = undefined,
+    taskbar_clock_rows: [2]Widget = undefined,
+    taskbar_start_rows: [2]Widget = undefined,
+    taskbar_material_children: [2]Widget = undefined,
     taskbar_position_children: [2]Widget = undefined,
     taskbar_icons_children: [2]Widget = undefined,
     taskbar_auto_hide_children: [2]Widget = undefined,
@@ -363,7 +373,8 @@ pub const Section = struct {
     item_focus: ?taskbar_items.Item = null,
     start_menu_section_children: [9]Widget = undefined,
     start_size_children: [2]Widget = undefined,
-    start_logo_children: [2]Widget = undefined,
+    start_logo_children: [3]Widget = undefined,
+    start_logo_adaptive_row: [2]Widget = undefined,
     start_logo_body: [2]Widget = undefined,
     start_logo_tile: [1]Widget = undefined,
     start_logo_info: [2]Widget = undefined,
@@ -539,6 +550,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
     const window_gap_row = pxGroup(out, px_window_gap, i18n.tr("Snapped window gap"), gap_val, 0, max_window_gap, 1, &onWindowGapChanged);
     out.px[px_window_gap].header_children[0].name = "window_gap";
 
+    const projection_section = @import("appearance_projection.zig").build(out);
     const taskbar_section = buildTaskbarSection(out, tokens, pal);
 
     const start_menu_section = buildStartMenuSection(out, arena, tokens, pal);
@@ -591,7 +603,9 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         panel.settingRow(&out.effect_row_children[0]),
         panel.settingRow(&out.effect_row_children[1]),
         panel.settingRow(&out.effect_row_children[2]),
-        panel.settingRow(&out.cursor_row_children),
+        .{ .kind = .container, .direction = .column, .gap = 8, .width = .{ .percent = 1 }, .children = &out.cursor_row_children },
+        panel.settingRow(&out.cursor_appearance_children),
+        panel.settingRow(&out.cursor_hand_children),
         panel.settingRow(&out.family_row_children),
         panel.settingRow(&out.font_row_children),
         panel.settingRow(&out.font_rendering_children),
@@ -608,7 +622,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.dock_group_children },
         taskbar_section,
         start_menu_section,
-        @import("appearance_projection.zig").build(out),
+        projection_section,
         @import("appearance_materials.zig").build(out),
     };
     var at: usize = 0;
@@ -672,6 +686,8 @@ pub const Row = enum {
     effect_window_resize,
     effect_window_minimize,
     cursor,
+    cursor_appearance,
+    cursor_hand,
     font_family,
     font_size,
     font_rendering,
@@ -697,12 +713,12 @@ pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row, full_wid
     .{ .title = i18n.msg("Themes & colours"), .rows = &.{ .theme, .taskbar_theme, .theme_pack, .icon_theme, .dark_mode, .app_colors } },
     .{ .title = i18n.msg("Wallpaper"), .rows = &.{.wallpaper} },
     .{ .title = i18n.msg("Windows"), .full_width = true, .rows = &.{ .radius, .shadow, .edge_glow, .button_hover_glow, .chrome_height, .inactive_dim, .window_gap, .scrollbar_width, .dialog_button_order, .window_advanced } },
-    .{ .title = i18n.msg("Fonts & cursor"), .rows = &.{ .font_family, .font_size, .font_rendering, .cursor } },
+    .{ .title = i18n.msg("Fonts & cursor"), .rows = &.{ .font_family, .font_size, .font_rendering, .cursor, .cursor_appearance, .cursor_hand } },
     .{ .title = i18n.msg("Motion & feedback"), .rows = &.{ .animations, .reduced_motion, .focus_zoom, .switcher_style, .drag_feedback, .dodge_file_drags, .launch_splash, .animation_speed } },
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },
     .{ .title = null, .rows = &.{.dock} },
-    .{ .title = null, .rows = &.{.taskbar}, .full_width = true },
     .{ .title = null, .rows = &.{.popup_material} },
+    .{ .title = null, .rows = &.{.taskbar}, .full_width = true },
     .{ .title = null, .rows = &.{.projection} },
     .{ .title = null, .rows = &.{.start_menu} },
 };

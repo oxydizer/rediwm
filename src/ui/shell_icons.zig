@@ -78,6 +78,8 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.volume, "speaker-high" },
         .{ IconId.volume_muted, "speaker-xmark" },
         .{ IconId.clock, "clock" },
+        .{ IconId.hourglass, "hourglass" },
+        .{ IconId.stopwatch, "stopwatch" },
         .{ IconId.cpu, "cpu" },
         .{ IconId.ram, "ram" },
         .{ IconId.lock, "lock" },
@@ -188,6 +190,8 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .volume_medium => @embedFile("shell-icon-speaker-medium"),
         .volume_muted => @embedFile("shell-icon-speaker-xmark"),
         .clock => @embedFile("shell-icon-clock"),
+        .hourglass => @embedFile("shell-icon-hourglass"),
+        .stopwatch => @embedFile("shell-icon-stopwatch"),
         .cpu => @embedFile("shell-icon-cpu"),
         .ram => @embedFile("shell-icon-ram"),
         .lock => @embedFile("shell-icon-lock"),
@@ -202,6 +206,7 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .paste => @embedFile("shell-icon-paste"),
         .trash => @embedFile("shell-icon-trash-outline"),
         .trash_can => @embedFile("shell-icon-trash"),
+        .trash_can_full => @embedFile("shell-icon-trash-full"),
         .view_grid => @embedFile("shell-icon-view-grid"),
         .view_list => @embedFile("shell-icon-view-list"),
         .sort => @embedFile("shell-icon-sort"),
@@ -234,11 +239,9 @@ fn builtinSource(id: IconId) ?[]const u8 {
     };
 }
 
-/// The desktop's scan worker owns this mask; it never borrows a UI cache entry.
+/// Bundled fallback mask owned by the desktop's scan worker.
 pub fn getOwned(id: IconId, size: i32) ?Mask {
-    _ = std.posix.system.pthread_mutex_lock(&source_mutex);
-    defer _ = std.posix.system.pthread_mutex_unlock(&source_mutex);
-    return rasterize(source(id) orelse return null, size) orelse rasterize(builtinSource(id) orelse return null, size);
+    return rasterize(builtinSource(id) orelse return null, size);
 }
 
 pub fn get(id: IconId, requested_size: i32) ?Mask {
@@ -289,7 +292,7 @@ fn rasterize(svg: []const u8, size: i32) ?Mask {
 
 test "bundled shell SVGs render nonempty transparent masks at fractional scales" {
     defer deinit();
-    for ([_]IconId{ .print, .usb_stick, .drive, .eject, .home, .settings, .mouse, .touchpad, .trackball, .display, .music, .headphones, .wifi, .bluetooth, .battery, .notification, .volume, .volume_muted, .power, .clock, .cpu, .ram, .lock, .logout, .reboot, .divide }) |id| {
+    for ([_]IconId{ .print, .usb_stick, .drive, .eject, .home, .settings, .mouse, .touchpad, .trackball, .display, .music, .headphones, .wifi, .bluetooth, .battery, .notification, .volume, .volume_muted, .power, .clock, .hourglass, .stopwatch, .cpu, .ram, .lock, .logout, .reboot, .divide }) |id| {
         for ([_]i32{ 24, 36, 48 }) |size| {
             const mask = get(id, size) orelse return error.InvalidShellIcon;
             var visible = false;
@@ -304,6 +307,20 @@ test "bundled shell SVGs render nonempty transparent masks at fractional scales"
     }
 }
 
+
+test "desktop Trash fallback masks are distinct" {
+    for ([_]i32{ 24, 36, 48 }) |size| {
+        const empty = getOwned(.trash_can, size) orelse return error.InvalidShellIcon;
+        defer std.heap.c_allocator.free(empty.alpha);
+        const full = getOwned(.trash_can_full, size) orelse return error.InvalidShellIcon;
+        defer std.heap.c_allocator.free(full.alpha);
+        for ([_]Mask{ empty, full }) |mask| {
+            try std.testing.expect(std.mem.indexOfScalar(u8, mask.alpha, 0) != null);
+            try std.testing.expect(std.mem.indexOfNone(u8, mask.alpha, &.{0}) != null);
+        }
+        try std.testing.expect(!std.mem.eql(u8, empty.alpha, full.alpha));
+    }
+}
 
 test "speaker states have distinct raster masks at tray sizes" {
     defer deinit();

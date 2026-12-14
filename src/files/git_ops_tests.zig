@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const git_ops = @import("git_ops.zig");
+const git_discovery = @import("git.zig");
 const c = @import("c_gfx");
 
 const mem = std.testing.allocator;
@@ -271,6 +272,57 @@ test "branches: create, refuse bad and taken names, ask before carrying changes"
     try repo.expectStatus(" M a.txt\n M b.txt\n");
     // A branch that is gone.
     try std.testing.expect(!git_ops.switchBranch(mem, io, env, repo.root, "gone", true).ok);
+}
+
+test "invalid Git ancestor markers do not capture a folder" {
+    if (!gitAvailable()) return error.SkipZigTest;
+    var template = "/tmp/rediwm-files-git-markers-XXXXXX".*;
+    const made = c.mkdtemp(&template) orelse return error.SkipZigTest;
+    const root = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
+
+    var dir = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer dir.close(io);
+
+    try dir.createDirPath(io, "empty/.git");
+    try dir.createDirPath(io, "empty/child");
+    try dir.createDirPath(io, "malformed/child");
+    try dir.writeFile(io, .{ .sub_path = "malformed/.git", .data = "not a gitdir\n" });
+
+    const env = std.testing.environ;
+    for ([_][]const u8{ "empty/child", "malformed/child" }) |relative| {
+        const child = try std.fmt.allocPrint(mem, "{s}/{s}", .{ root, relative });
+        defer mem.free(child);
+        try std.testing.expect((try git_discovery.markerRoot(mem, child)) == null);
+        try std.testing.expect(git_ops.init(mem, io, env, child).ok);
+        try std.testing.expectEqualStrings(child, (try git_discovery.markerRoot(mem, child)).?);
+    }
+}
+
+test "invalid nested marker falls back to the real ancestor repository" {
+    var repo = try Repo.init();
+    defer repo.deinit();
+
+    try repo.tmp.dir.createDirPath(io, "nested/.git");
+    try repo.tmp.dir.createDirPath(io, "nested/child");
+    const child = try std.fmt.allocPrint(mem, "{s}/nested/child", .{repo.root});
+    defer mem.free(child);
+
+    try std.testing.expectEqualStrings(repo.root, (try git_discovery.markerRoot(mem, child)).?);
+    try std.testing.expect(!git_ops.init(mem, io, std.testing.environ, child).ok);
+}
+
+test "linked worktree gitfile points to valid Git metadata" {
+    var repo = try Repo.init();
+    defer repo.deinit();
+    try repo.write("tracked.txt", "example\n");
+    try repo.git(&.{ "add", "tracked.txt" });
+    try repo.git(&.{ "commit", "--quiet", "-m", "base" });
+
+    const linked = try std.fmt.allocPrint(mem, "{s}/linked", .{repo.root});
+    defer mem.free(linked);
+    try repo.git(&.{ "worktree", "add", "--quiet", "--detach", linked });
+    try std.testing.expectEqualStrings(linked, (try git_discovery.markerRoot(mem, linked)).?);
 }
 
 test "initialize: a plain folder, never inside a repository" {

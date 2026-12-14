@@ -8,7 +8,7 @@ const App = @import("app.zig").App;
 const c = @import("c_gfx");
 const platform = @import("platform");
 const recent = @import("recent.zig");
-const volumes_mod = @import("volumes.zig");
+const volumes_mod = @import("../storage/volumes.zig");
 const header = @import("header.zig");
 const pins_mod = @import("pins.zig");
 const pins_store = @import("pins_store.zig");
@@ -16,7 +16,6 @@ const app_requests = @import("app_requests.zig");
 const places_start = App.places_start;
 const pin_base = App.pin_base;
 const Row = App.Row;
-const formatSize = @import("app_draw.zig").formatSize;
 
 pub fn deviceBase(self: *const App) usize {
     return pin_base + self.pins.items.items.len;
@@ -186,8 +185,12 @@ pub fn setPinKind(self: *App, path: []const u8, kind: pins_mod.Kind) bool {
 }
 
 pub fn placeAt(self: *App, x: f64, y: f64) ?usize {
-    if (x < 0 or x >= @as(f64, @floatFromInt(self.sidebarWidth())) or
-        y < @as(f64, @floatFromInt(self.contentTop())) or y >= @as(f64, @floatFromInt(self.h - self.sidebarFooter()))) return null;
+    // The queue replaced the sidebar rows, and the player section sits below
+    // the viewport: neither region answers place clicks.
+    if (@import("app_audio_playlist.zig").mode(self)) return null;
+    const viewport = self.sidebarViewport();
+    if (x < 0 or x >= viewport.w or
+        y < viewport.y or y >= viewport.y + viewport.h) return null;
     if (self.sidebarScrollbar()) |bar| {
         if (bar.overTrack(@floatCast(x), @floatCast(y))) return null;
     }
@@ -273,8 +276,11 @@ pub fn pinBoundary(self: *App, slot: usize) f64 {
 /// first pin can be dropped without aiming at the strip under Projects.
 pub fn pinSlotAt(self: *App, x: f64, y: f64) ?usize {
     if (self.dialog != null or self.menu != null) return null;
-    if (x < 0 or x >= @as(f64, @floatFromInt(self.sidebarWidth()))) return null;
-    if (y < @as(f64, @floatFromInt(self.contentTop())) or y >= @as(f64, @floatFromInt(self.h - self.sidebarFooter()))) return null;
+    // Hidden pins do not take drops while the queue shows.
+    if (@import("app_audio_playlist.zig").mode(self)) return null;
+    const viewport = self.sidebarViewport();
+    if (x < 0 or x >= viewport.w) return null;
+    if (y < viewport.y or y >= viewport.y + viewport.h) return null;
     if (self.sidebarScrollbar()) |bar| {
         if (x >= @as(f64, bar.track.x)) return null;
     }
@@ -291,7 +297,7 @@ pub fn setPinDrop(self: *App, slot: ?usize) void {
     if (std.meta.eql(self.pin_drop, slot)) return;
     const card = self.sidebarLayout().cards[0];
     const translation: f64 = @floatFromInt(card.y + card.header_height - (self.contentTop() - self.sidebar_scroll));
-    const area: header.Rect = .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()) };
+    const area = self.sidebarViewport();
     for ([_]?usize{ self.pin_drop, slot }) |gap| {
         const at = gap orelse continue;
         self.damageHighlight(area, .{ .x = 0, .y = self.pinBoundary(at) + translation - 6, .w = area.w, .h = 12 }, null);
@@ -310,7 +316,11 @@ pub fn dropMotion(self: *App, x: f64, y: f64) bool {
 /// on empty space. Archives, dialogs, and file choosers are not targets.
 pub fn dropDirectoryAt(self: *App, x: f64, y: f64) ?[]const u8 {
     if (self.chooser != null or self.dialog != null or self.menu != null or self.history.archive_len > 0) return null;
-    if (self.bookmarkDropAt(x, y)) |index| return self.bookmarkDirectory(index);
+    // The queue replaced the bookmarks: their rows are not drop targets,
+    // but the file view keeps its folder drops.
+    if (!@import("app_audio_playlist.zig").mode(self)) {
+        if (self.bookmarkDropAt(x, y)) |index| return self.bookmarkDirectory(index);
+    }
     if (x < @as(f64, @floatFromInt(self.sidebarWidth())) or x >= @as(f64, @floatFromInt(self.w - self.scrollbarGutter())) or
         y < @as(f64, @floatFromInt(self.viewTop())) or y >= @as(f64, @floatFromInt(self.contentBottom()))) return null;
     if (self.itemAt(x, y)) |idx| {
@@ -322,7 +332,7 @@ pub fn dropDirectoryAt(self: *App, x: f64, y: f64) ?[]const u8 {
 }
 
 pub fn highlightDrop(self: *App, x: f64, y: f64, accepted: bool) void {
-    const sidebar = if (accepted) self.bookmarkDropAt(x, y) else null;
+    const sidebar = if (accepted and !@import("app_audio_playlist.zig").mode(self)) self.bookmarkDropAt(x, y) else null;
     if (sidebar != self.sidebar_drop) {
         self.sidebar_drop = sidebar;
         self.invalidate();
@@ -515,10 +525,7 @@ pub fn cancelBookmarkPress(self: *App) void {
 
 /// What the sidebar and status line call a volume.
 pub fn deviceLabel(volume: *const volumes_mod.Volume, buf: []u8) []const u8 {
-    if (volume.label.len > 0) return volume.label;
-    var size: [32]u8 = undefined;
-    const bytes: i64 = @intCast(@min(volume.size, std.math.maxInt(i64)));
-    return i18n.fmt(buf, tr("{size} Volume"), .{ .size = formatSize(bytes, &size) }) catch tr("Volume");
+    return volumes_mod.deviceLabel(volume.label, volume.size, buf);
 }
 
 /// Starts watching for volumes. Once, after the window exists.
@@ -541,6 +548,71 @@ pub fn drainDevices(self: *App) void {
     while (monitor.nextResult()) |result| self.deviceResult(&result);
 }
 
+fn closeStorageIpc(self: *App) void {
+    if (self.storage_ipc) |*connection| connection.deinit(self.allocator);
+    self.storage_ipc = null;
+}
+
+fn storageFailure(self: *App) void {
+    const ambiguous = if (self.storage_ipc) |connection| connection.phase == .operation and connection.offset != 0 else false;
+    closeStorageIpc(self);
+    if (self.device_op) |operation| self.allocator.free(operation.id);
+    self.device_op = null;
+    self.setStatusNotice(if (ambiguous) tr("Device operation outcome unknown") else tr("Could not start device operation"), true);
+}
+
+pub fn drainStorageIpc(self: *App, events: c_short) void {
+    const connection = if (self.storage_ipc) |*value| value else return;
+    if (@import("app.zig").nowMs() - connection.started > 310000) {
+        storageFailure(self);
+        return;
+    }
+    const operation = self.device_op orelse {
+        closeStorageIpc(self);
+        return;
+    };
+    if (events & c.POLLOUT != 0) connection.flush() catch {
+        storageFailure(self);
+        return;
+    };
+    if (events & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0) {
+        const event = connection.receive(self.allocator, operation.id, operation.unmount) catch {
+            storageFailure(self);
+            return;
+        };
+        switch (event) {
+            .waiting => {
+                if (events & (c.POLLHUP | c.POLLERR) != 0) storageFailure(self);
+            },
+            .unsupported => {
+                closeStorageIpc(self);
+                const monitor = self.devices orelse {
+                    storageFailure(self);
+                    return;
+                };
+                const accepted = if (operation.unmount) monitor.tryUnmount(operation.id) else monitor.tryMount(operation.id);
+                if (!accepted) storageFailure(self);
+            },
+            .completed => |completion| {
+                defer self.allocator.free(completion.path);
+                defer self.allocator.free(completion.code);
+                var result = std.mem.zeroes(volumes_mod.Result);
+                if (completion.object.len >= result.object.len or completion.path.len >= result.path.len or completion.code.len >= result.code.len) {
+                    storageFailure(self);
+                    return;
+                }
+                @memcpy(result.object[0..completion.object.len], completion.object);
+                @memcpy(result.path[0..completion.path.len], completion.path);
+                @memcpy(result.code[0..completion.code.len], completion.code);
+                result.unmount = @intFromBool(completion.unmount);
+                result.ok = @intFromBool(completion.ok);
+                closeStorageIpc(self);
+                self.deviceResult(&result);
+            },
+        }
+    } else if (events & c.POLLNVAL != 0) storageFailure(self);
+}
+
 pub fn devicesChanged(self: *App) void {
     // Row indices can move whenever the device list is replaced.
     if (self.menu == .device) self.dismissMenu();
@@ -553,8 +625,28 @@ pub fn startDeviceOp(self: *App, volume: *const volumes_mod.Volume, unmount: boo
     const monitor = self.devices orelse return;
     if (self.device_op != null) return;
     const id = self.allocator.dupe(u8, volume.id) catch return;
+    const accepted = blk: {
+        if (@import("builtin").os.tag != .linux) break :blk if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+        const explicit = self.environ.getPosix("REDIWM_SOCKET");
+        const path = explicit orelse path: {
+            const runtime = self.environ.getPosix("XDG_RUNTIME_DIR") orelse break :blk if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+            const display = self.environ.getPosix("WAYLAND_DISPLAY") orelse break :blk if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+            break :path std.fmt.allocPrint(self.allocator, "{s}/rediwm-{s}.sock", .{ runtime, display }) catch break :blk false;
+        };
+        defer if (explicit == null) self.allocator.free(path);
+        self.storage_ipc = @import("storage_ipc_client.zig").Connection.connect(self.allocator, path, id, unmount) catch |err| {
+            if (err == error.SocketAbsent and explicit == null) break :blk if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+            break :blk false;
+        };
+        self.storage_ipc.?.started = @import("app.zig").nowMs();
+        break :blk true;
+    };
+    if (!accepted) {
+        self.allocator.free(id);
+        self.setStatusNotice(tr("Could not start device operation"), true);
+        return;
+    }
     self.device_op = .{ .id = id, .unmount = unmount, .open = open, .navigation = self.navigation_count };
-    if (unmount) monitor.unmount(volume.id) else monitor.mount(volume.id);
     // Unmounting waits for pending writes, which can take a while.
     self.setStatusNotice(if (unmount) tr("Ejecting…") else tr("Mounting…"), false);
 }
@@ -590,6 +682,7 @@ pub fn ejectDevice(self: *App, k: usize) void {
 
 pub fn deviceResult(self: *App, result: *const volumes_mod.Result) void {
     const device_op = self.device_op orelse return;
+    if (device_op.unmount != (result.unmount != 0) or !std.mem.eql(u8, device_op.id, volumes_mod.resultId(result))) return;
     self.device_op = null;
     defer self.allocator.free(device_op.id);
     var label_buf: [96]u8 = undefined;

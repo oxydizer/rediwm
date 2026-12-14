@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional window trails: pixels, fade, reload, input and idle. Private GLES session."""
+"""Optional window effects: move glow, minimize and resize ribbons. Private GLES session."""
 import os
 import signal
 from pathlib import Path
@@ -31,8 +31,8 @@ def assert_idle(ipc, reason):
 
 
 def check_move_fade(ipc, shot, moving, box):
-    # Pausing with the button held must freeze the folds as well as releasing
-    # it. A fixed fading sheet can only lose contrast against the background.
+    # Pausing with the button held must hold the glow's shape as well as
+    # releasing it. A fading glow can only lose contrast against the background.
     ipc.action("set_anim_time", {"ms": 1600})
     ipc.wait_for_frame()
     held = shot("move-held")
@@ -53,15 +53,18 @@ def check_move_fade(ipc, shot, moving, box):
     ipc.wait_for_frame()
     faded_frame = shot("faded", None)
     faded = faded_frame.crop(box)
-    assert ImageChops.difference(moving, faded).getbbox(), "enabled ribbon drew no pixels"
-    assert ImageChops.difference(held, faded).getbbox(), "paused ribbon vanished instead of fading"
-    assert ImageChops.difference(lingering, faded).getbbox(), "released ribbon vanished instead of fading"
-    assert ImageChops.difference(cleared, faded).getbbox() is None, "stopped ribbon lingered beyond half a second"
+    assert ImageChops.difference(moving, faded).getbbox(), "enabled glow drew no pixels"
+    assert ImageChops.difference(held, faded).getbbox(), "paused glow vanished instead of fading"
+    assert ImageChops.difference(lingering, faded).getbbox(), "released glow vanished instead of fading"
+    # Fractional-scale raster resampling flutters a level while the release's
+    # drag-lift fall finishes; a real lingering glow would be far brighter.
+    cleared_change = max(peak for _, peak in ImageChops.difference(cleared, faded).getextrema())
+    assert cleared_change <= 3, "stopped glow lingered beyond half a second"
     for earlier, later in ((held, held_later), (lingering, lingering_later)):
         before = ImageChops.difference(earlier, faded)
         after = ImageChops.difference(later, faded)
         gained = ImageChops.subtract(after, before)
-        assert max(peak for _, peak in gained.getextrema()) <= 3, "stationary drag flame changed shape instead of just fading"
+        assert max(peak for _, peak in gained.getextrema()) <= 3, "stationary drag glow changed shape instead of just fading"
     return faded_frame, faded
 
 
@@ -376,10 +379,14 @@ def run():
                     move(180 + step * 10, 160)
                     ipc.wait_for_frame()
                 win = ipc.get_windows()[0]
-                assert win["x"] > 300, ("ribbon intercepted the move", win)
-                # Exclude the frame/shadow: only the trail to its left may differ.
-                box = tuple(round(v * scale) for v in (max(0, win["x"] - 420),
-                    max(0, win["y"] - 60), win["x"] - 35, win["y"] + win["height"] + 60))
+                assert win["x"] > 300, ("glow intercepted the move", win)
+                # Compare a band just outside the right edge: it holds the
+                # perimeter glow and stays clear of the frame and the pointer
+                # (over the titlebar). The window never moves between these
+                # shots, so its ordinary shadow sits identically in both and
+                # cancels out of every diff.
+                box = tuple(round(v * scale) for v in (win["x"] + win["width"] + 2,
+                    win["y"] + 80, win["x"] + win["width"] + 20, win["y"] + win["height"] - 30))
 
                 def shot(name, region=box):
                     path = tmp / f"{name}.png"
@@ -399,15 +406,19 @@ def run():
                 moving_frame = shot("moving", None)
                 moving = moving_frame.crop(box)
                 faded_frame, faded = check_move_fade(ipc, shot, moving, box)
-                # The middle of the trailing edge carries a faint wash too,
-                # well away from both corner flames and the window's shadow.
-                middle_box = tuple(round(v * scale) for v in (win["x"] - 100,
-                    win["y"] + win["height"] * .36, win["x"] - 60,
-                    win["y"] + win["height"] * .64))
-                middle = ImageChops.difference(moving_frame.crop(middle_box), faded_frame.crop(middle_box))
-                assert 2 < middle.getextrema()[0][1] < 25, "drag sheet is missing or too bright"
-                # Opposite the trails, away from the titlebar and pointer: the
-                # exterior frame halo must light up here too, then disappear.
+                # Negative: nothing may draw where the corner flame trails and
+                # their connecting sheet used to live. The region stops 35 px
+                # short of the frame so the glow's reach stays out of it.
+                trail_box = tuple(round(v * scale) for v in (max(0, win["x"] - 420),
+                    max(0, win["y"] - 60), win["x"] - 35, win["y"] + win["height"] + 60))
+                assert ImageChops.difference(moving_frame.crop(trail_box), faded_frame.crop(trail_box)).getbbox() is None, \
+                    "corner flame trails remain"
+                sheet_box = tuple(round(v * scale) for v in (win["x"] - 100,
+                    win["y"] + win["height"] * .36, win["x"] - 60, win["y"] + win["height"] * .64))
+                assert ImageChops.difference(moving_frame.crop(sheet_box), faded_frame.crop(sheet_box)).getbbox() is None, \
+                    "connecting sheet remains"
+                # Opposite the pointer, away from the titlebar: the exterior
+                # frame halo must light up here too, then disappear.
                 edge_box = tuple(round(v * scale) for v in (win["x"] + win["width"] + 2,
                     win["y"] + 80, win["x"] + win["width"] + 18, win["y"] + win["height"] - 30))
                 edge = ImageChops.difference(moving_frame.crop(edge_box), faded_frame.crop(edge_box))
@@ -417,11 +428,69 @@ def run():
                 ipc.reload_config()
                 ipc.wait_for_frame()
                 disabled = shot("disabled")
-                assert ImageChops.difference(faded, disabled).getbbox() is None, "trail left stale pixels"
+                assert ImageChops.difference(faded, disabled).getbbox() is None, "glow left stale pixels"
                 ipc.action("pointer_button", {"button": 272, "pressed": False})
                 ipc.action("set_anim_time", {"ms": None})
                 time.sleep(1)
                 assert_idle(ipc, "disabled effect kept rendering")
+
+                # A stationary interval must not end the effect: moving again
+                # relights the glow, a direction change keeps it lit, and
+                # reduced motion suppresses it mid-drag.
+                (tmp / "rediwm-config.toml").write_text(ON + mixed)
+                ipc.reload_config()
+                ipc.action("set_anim_time", {"ms": 2500})
+                move(win["x"] + 80, win["y"] + 20)
+                ipc.action("pointer_button", {"button": 272, "pressed": True})
+                for step in range(1, 5):
+                    ipc.action("set_anim_time", {"ms": 2500 + step * 20})
+                    move(win["x"] + 80 + step * 15, win["y"] + 20)
+                    ipc.wait_for_frame()
+                moved = ipc.get_windows()[0]
+                band = tuple(round(v * scale) for v in (moved["x"] + moved["width"] + 2,
+                    moved["y"] + 80, moved["x"] + moved["width"] + 20, moved["y"] + moved["height"] - 30))
+                ipc.action("set_anim_time", {"ms": 2600})
+                ipc.wait_for_frame()
+                relit = shot("move-relit", None)
+                ipc.action("set_anim_time", {"ms": 4300})
+                ipc.wait_for_frame()
+                unlit = shot("move-relit-faded", None)
+                assert ImageChops.difference(relit.crop(band), unlit.crop(band)).getextrema()[0][1] > 20, \
+                    "glow did not relight after a stationary interval"
+                for step in range(1, 5):
+                    ipc.action("set_anim_time", {"ms": 6100 + step * 20})
+                    move(win["x"] + 140 - step * 15, win["y"] + 20)
+                    ipc.wait_for_frame()
+                ipc.action("set_anim_time", {"ms": 6200})
+                ipc.wait_for_frame()
+                reversed_frame = shot("move-reversed", None)
+                ipc.action("set_anim_time", {"ms": 8000})
+                ipc.wait_for_frame()
+                reversed_faded = shot("move-reversed-faded", None)
+                assert ImageChops.difference(reversed_frame.crop(box), reversed_faded.crop(box)).getextrema()[0][1] > 20, \
+                    "direction change interrupted the glow"
+                (tmp / "rediwm-config.toml").write_text(ON + mixed + '[animations]\nreduced_motion = "on"\n')
+                ipc.reload_config()
+                ipc.wait_for_frame()
+                for step in range(1, 5):
+                    ipc.action("set_anim_time", {"ms": 8100 + step * 20})
+                    move(win["x"] + 80 + step * 15, win["y"] + 20)
+                    ipc.wait_for_frame()
+                suppressed = shot("move-reduced", None)
+                (tmp / "rediwm-config.toml").write_text(BASE + mixed)
+                ipc.reload_config()
+                ipc.wait_for_frame()
+                suppressed_clean = shot("move-reduced-clean", None)
+                final = ipc.get_windows()[0]
+                band = tuple(round(v * scale) for v in (final["x"] + final["width"] + 2,
+                    final["y"] + 80, final["x"] + final["width"] + 20, final["y"] + final["height"] - 30))
+                assert ImageChops.difference(suppressed.crop(band), suppressed_clean.crop(band)).getbbox() is None, \
+                    "reduced motion kept drawing the move glow"
+                ipc.action("pointer_button", {"button": 272, "pressed": False})
+                ipc.action("set_anim_time", {"ms": None})
+                time.sleep(1)
+                assert_idle(ipc, "reduced-motion move glow kept waking")
+                win = ipc.get_windows()[0]
 
                 # Re-enable and destroy during a move: no retained window pointers.
                 (tmp / "rediwm-config.toml").write_text(ON + mixed)
@@ -436,16 +505,21 @@ def run():
                 ipc.action("pointer_button", {"button": 272, "pressed": True})
                 move(win["x"] + 160, win["y"] + 20)
                 ipc.wait_for_frame()
-                ipc.action("set_anim_time", {"ms": 6300})
+                # Let the grab lift settle first: a full-frame comparison is
+                # sensitive to its subpixel window resampling. Then move again
+                # so the disable below really erases live glow pixels.
+                ipc.action("set_anim_time", {"ms": 6700})
+                ipc.wait_for_frame()
+                move(win["x"] + 170, win["y"] + 20)
                 ipc.wait_for_frame()
                 # Disable while pixels are still live, then verify complete erasure.
                 (tmp / "rediwm-config.toml").write_text(BASE + mixed)
                 ipc.reload_config()
                 ipc.wait_for_frame()
-                live_disabled = shot("live-disabled")
+                live_disabled = shot("live-disabled", None)
                 ipc.action("set_anim_time", {"ms": 10000})
                 ipc.wait_for_frame()
-                assert ImageChops.difference(live_disabled, shot("live-disabled-later")).getbbox() is None
+                assert ImageChops.difference(live_disabled, shot("live-disabled-later", None)).getbbox() is None
                 ipc.action("set_anim_time", {"ms": None})
                 (tmp / "rediwm-config.toml").write_text(ON + mixed)
                 ipc.reload_config()
@@ -468,7 +542,7 @@ def run():
                 ipc.wait_for_frame()
                 assert process.poll() is None
                 assert ipc.get_perf()["output_failed_commits"] == 0
-                print(f"PASS: movement, minimize and resize ribbons draw, cancel, reload and return to idle at scale {scale}")
+                print(f"PASS: move glow, minimize and resize ribbons draw, cancel, reload and return to idle at scale {scale}")
         except Exception:
             log.flush()
             print(Path(log.name).read_text()[-6000:])

@@ -1,5 +1,7 @@
 // Compare the actual owned drawing backend with wlroots, independently of
 // scene traversal and output policy. A noninstalled, real-GPU fixture.
+// The D3.6 contrast gate toggles REDIWM_D3_GPU around its diagnostic draws.
+#define _POSIX_C_SOURCE 200809L
 #include "scene_pass.c"
 #include "scene_pass_sync.c"
 #include "scene_pass_draw.c"
@@ -128,6 +130,7 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 #include "scene_pass_test_backdrop.c"
 #include "scene_pass_test_ribbon.c"
 #include "scene_pass_test_linear.c"
+#include "scene_pass_test_gaussian.c"
 
 // A separate process for leak checking. The reference renderer and the
 // YUV fixture open third-party EGL/GBM devices of their own.
@@ -223,6 +226,7 @@ int main(int argc, char **argv) {
     if (vulkan) {
 #ifdef REDIWM_HAS_VULKAN
         attachment_backing(actual, expected);
+        frame_timer_slots(r, actual);
 #endif
         uploaded_texture_lifetime(r, actual);
         frame_capacity(r, actual);
@@ -275,6 +279,7 @@ int main(int argc, char **argv) {
         ribbon_gate(r, actual);
         r->has_vao = true;
     }
+    gate_paired_gaussian(r, actual, allocator);
 done:
     if (owned) {
         // A backend can keep presenting after we discard a swapchain.

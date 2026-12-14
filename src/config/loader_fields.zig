@@ -66,6 +66,7 @@ pub const input_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(InputConfig)
     .accel_max_speed = .{ .float = .{ .min = 0.0, .max = 10_000.0, .exclusive_min = true } },
     .pan_speed = .{ .float = .{ .min = 1.0, .max = 4.0 } },
     .canvas_three_finger_pan = .boolean,
+    .titlebar_scroll_window_actions = .boolean,
     .pan_modifier = .enumeration,
     .middle_button_pan = .boolean,
     .wheel_acceleration = .{ .float = .{ .min = 0.0, .max = 4.0 } },
@@ -191,11 +192,16 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .projection_sheen = .boolean,
     .projection_blur = .{ .float = .{ .min = 0, .max = 32 } },
     .projection_opening = .enumeration,
+    .projection_outline_trace = .boolean,
+    .text_field_focus_trace = .boolean,
     .projection_motion = .enumeration,
     .projection_motion_style = .enumeration,
     .projection_motion_period = .{ .float = .{ .min = 1, .max = 20 } },
     .projection_widget_focus = .boolean,
     .popup_material_enabled = .boolean,
+    .taskbar_material_enabled = .boolean,
+    .taskbar_material = .enumeration,
+    .taskbar_material_intensity = .{ .float = .{ .min = 0, .max = 1 } },
     .popup_material = .enumeration,
     .popup_material_intensity = .{ .float = .{ .min = 0, .max = 1 } },
     .popup_material_animated = .boolean,
@@ -226,6 +232,9 @@ pub const idle_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(IdleConfig), 
 
 pub const desktop_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(DesktopConfig), FieldRule, null) = .{
     .enabled = .boolean,
+    .show_home = .boolean,
+    .show_trash = .boolean,
+    .show_mounted_volumes = .boolean,
 };
 
 pub const ipc_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(IpcConfig), FieldRule, null) = .{
