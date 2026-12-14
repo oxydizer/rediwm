@@ -171,6 +171,7 @@ def test_capture_indicator_stops_sharing(client_binary):
                 ipc.action("open_appearance")
                 ipc.wait_for_panel_settled("control_center")
                 ui = UIDriver(ipc)
+                ui.open_disclosure("taskbar_items")
 
                 def toggle_item(name):
                     widget = ui.scroll_into_view(f"taskbar_{name}_visible")
