@@ -88,6 +88,10 @@ pub fn build(b: *std.Build) void {
             platform_mod.addCSourceFile(.{ .file = b.path(source), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
         }
     }
+    if (target.result.os.tag == .freebsd) {
+        platform_mod.link_libc = true;
+        platform_mod.addCSourceFile(.{ .file = b.path("src/platform/mounted_root_freebsd.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    }
     // Exact copies of Redinit's exported client/wire modules; no compositor protocol implementation.
     const redi_options = b.addOptions();
     redi_options.addOption([]const u8, "name", "redinit");
@@ -273,6 +277,7 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("libudev", .{});
     compositor.root_module.linkSystemLibrary("png16", .{});
     support.addWallpaperCodec(b, compositor.root_module);
+    support.addVolumes(b, compositor.root_module);
     // PipeWire's PulseAudio-compat client library — see src/audio/pipewire.zig.
     compositor.root_module.linkSystemLibrary("libpulse", .{});
     addBass(b, compositor.root_module);
@@ -370,7 +375,8 @@ pub fn build(b: *std.Build) void {
     recorder.root_module.addImport("platform", platform_mod);
     recorder.root_module.addImport("c", c_headers.libc);
     recorder.root_module.addImport("c_av", c_headers.av);
-    for ([_][]const u8{ "wayland-client", "libavformat", "libavcodec", "libavutil", "libswscale" }) |lib| recorder.root_module.linkSystemLibrary(lib, .{});
+    recorder.root_module.addImport("c_gbm", c_headers.gbm);
+    for ([_][]const u8{ "wayland-client", "libavformat", "libavcodec", "libavutil", "libswscale", "gbm", "libva" }) |lib| recorder.root_module.linkSystemLibrary(lib, .{});
     const install_recorder = b.addInstallArtifact(recorder, .{});
     b.getInstallStep().dependOn(&install_recorder.step);
     b.step("recorder", "Build the screen recorder").dependOn(&install_recorder.step);

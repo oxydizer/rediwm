@@ -18,6 +18,7 @@ const field = @import("ui").widgets.field;
 const button = @import("ui").widgets.button;
 const toggle = @import("ui").widgets.toggle;
 const checkbox = @import("ui").widgets.checkbox;
+const interaction_surface = @import("ui").interaction_surface;
 const Secret = @import("ui").widgets.secret_input.Input;
 const Caret = @import("../caret_overlay.zig").CaretOverlay;
 const hover_glide = @import("ui").hover_glide;
@@ -81,6 +82,14 @@ pub const Popup = struct {
     item_hover: hover_glide.Glide = .{},
     hits: [280]Hit = undefined,
     hit_count: usize = 0,
+    /// Pointer position in logical popup coordinates; null once the pointer
+    /// has left. Drives the shared proximity glow, never keyboard focus.
+    pointer: ?[2]f32 = null,
+    /// Glow state for the controls of the last paint, recorded in paint
+    /// order beside the hit array. The popup is destroyed on close, so no
+    /// stale proximity survives a reopen.
+    glow: [280]interaction_surface.GlowEntry = @splat(.{}),
+    glow_count: usize = 0,
     scroll: f32 = 0,
     content_height: f32 = 0,
     status_height: f32 = 0,
@@ -263,15 +272,56 @@ pub const Popup = struct {
         self.refresh();
     }
     pub fn motion(self: *Popup, sx: f64, sy: f64) void {
-        const next = self.hit(@floatCast(sx / self.factor), @floatCast(sy / self.factor));
-        if (next == self.hover) return;
+        const x: f32 = @floatCast(sx / self.factor);
+        const y: f32 = @floatCast(sy / self.factor);
+        const next = self.hit(x, y);
+        self.pointer = .{ x, y };
+        // Proximity follows every motion, not only hovered-hit transitions:
+        // samples compare equal beyond glow reach, so distant or stationary
+        // pointers still request nothing.
+        const glow_moved = interaction_surface.resampleGlow(self.glow[0..self.glow_count], self.pointer);
+        if (next == self.hover and !glow_moved) return;
+        const changed_row = next != self.hover;
         self.hover = next;
-        const target: ?hover_glide.Cell = if (next) |i| if (self.hits[i].focus == .row)
-            .{ .col = 0, .row = @intCast(self.hits[i].index) }
-        else
-            null else null;
-        self.item_hover.setTarget(anim.nowMs(), target);
+        if (changed_row) {
+            const target: ?hover_glide.Cell = if (next) |i| if (self.hits[i].focus == .row)
+                .{ .col = 0, .row = @intCast(self.hits[i].index) }
+            else
+                null else null;
+            self.item_hover.setTarget(anim.nowMs(), target);
+        }
         self.refresh();
+    }
+
+    pub fn pointerLeave(self: *Popup) void {
+        self.pointer = null;
+        const glow_cleared = interaction_surface.resampleGlow(self.glow[0..self.glow_count], null);
+        // The stale hover kept the row glide animating after the pointer
+        // left the popup; leave clears it like the wheel does.
+        const had_hover = self.hover != null;
+        self.hover = null;
+        if (had_hover) self.item_hover.setTarget(anim.nowMs(), null);
+        if (glow_cleared or had_hover) self.refresh();
+    }
+
+    /// The scrolled strip rows and forms are clipped to.
+    fn viewportClip(self: *Popup) Rect {
+        return .{ .x = 12, .y = header, .w = width - 24, .h = self.height - header - footer - self.status_height };
+    }
+
+    /// Records one control's glow surface beside the hit just added and
+    /// samples it against the stored pointer. `clip` limits the visible
+    /// bounds the sample respects (the scrolled viewport for list and form
+    /// controls); the sample's painter clips its own pixels.
+    fn addGlow(self: *Popup, surface: Rect, enabled: bool, radius: f32, clip: ?Rect) interaction_surface.ProximitySample {
+        if (self.glow_count == self.glow.len) return interaction_surface.inactive_sample;
+        const entry = &self.glow[self.glow_count];
+        entry.rect = surface;
+        entry.enabled = enabled;
+        entry.radius = radius;
+        entry.clip = clip;
+        self.glow_count += 1;
+        return interaction_surface.glowEntrySample(entry, self.pointer);
     }
     fn hit(self: *Popup, x: f32, y: f32) ?usize {
         // Forms are clipped between the fixed header and settings footer.
@@ -591,11 +641,15 @@ pub const Popup = struct {
         popup_style.background(&renderer, buf, width, self.height, if (side) 0 else 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
         const card_t = popup_style.cardPalette(palette);
         self.hit_count = 0;
+        self.glow_count = 0;
         label(&renderer, 24, 14, 180, 42, i18n.tr("Wi-Fi"), 23, palette.window_fg, true);
         // Same switch as Settings; the hit target is padded for the pointer.
         const toggle_box: Rect = .{ .x = 396 - toggle.width, .y = 35 - toggle.height / 2, .w = toggle.width, .h = toggle.height };
         _ = self.addHit(.{ .x = toggle_box.x - 8, .y = toggle_box.y - 8, .w = toggle_box.w + 16, .h = toggle_box.h + 16 }, .toggle, 0);
-        toggle.paint(&renderer, toggle_box, .{ .style = .settings, .on = if (backend) |found| found.enabled else false, .focused = self.focus == .toggle, .disabled = if (backend) |found| !found.available or !found.hardware or found.busy else true });
+        const toggle_disabled = if (backend) |found| !found.available or !found.hardware or found.busy else true;
+        toggle.paint(&renderer, toggle_box, .{ .style = .settings, .on = if (backend) |found| found.enabled else false, .focused = self.focus == .toggle, .disabled = toggle_disabled });
+        const toggle_sample = self.addGlow(toggle_box, !toggle_disabled, palette.toggle_radius, null);
+        interaction_surface.paintGlow(&renderer, toggle_box, palette.toggle_radius, toggle_sample);
         renderer.fillRect(20, 65, width - 40, 1, .{ .color = palette.border });
         renderer.clip = .{ .x = 12, .y = header, .w = width - 24, .h = self.height - header - footer - self.status_height };
         self.caret_reported = false;
@@ -632,6 +686,13 @@ pub const Popup = struct {
                 if (net.connected or selected or extra > 0) {
                     if (palette.popup_card_bg != null) renderer.fillRect(19, y + 16, 3, row_height - 32, .{ .color = palette.accent, .radius = 1 }) else renderer.fillRect(12, y + 5, 3, row_height - 10 + extra, .{ .color = palette.accent, .radius = 1 });
                 }
+                // The row's edge light: above its card fill, below the icons
+                // and labels drawn next.
+                const carded = palette.popup_card_bg != null;
+                const row_surface: Rect = if (carded) .{ .x = 16, .y = y + 3, .w = width - 32, .h = row_height - 6 } else box;
+                const row_radius: f32 = if (carded) palette.popup_card_radius else 5;
+                const row_sample = self.addGlow(row_surface, true, row_radius, self.viewportClip());
+                interaction_surface.paintGlow(&renderer, row_surface, row_radius, row_sample);
                 var signal_color = card_t.window_fg;
                 signal_color[3] *= 0.45 + @as(f32, @floatFromInt(net.strength)) / 100 * 0.55;
                 renderer.drawIcon(30, y + 18, 28, 28, .{ .id = .wifi, .color = signal_color });
@@ -648,7 +709,8 @@ pub const Popup = struct {
             y += 10;
             const hidden_box: Rect = .{ .x = 22, .y = y, .w = width - 44, .h = 48 };
             const hover = self.addHit(hidden_box, .hidden, 0);
-            button.paint(&renderer, hidden_box, .{ .variant = .ghost, .label = i18n.tr("Join Hidden Network"), .leading_icon = .plus, .trailing_icon = if (self.hidden) .chevron_up else .chevron_down }, .{ .focused = self.focus == .hidden, .pointer = if (hover) .hover else .idle });
+            const hidden_sample = self.addGlow(hidden_box, true, 0, null);
+            button.paint(&renderer, hidden_box, .{ .variant = .ghost, .label = i18n.tr("Join Hidden Network"), .leading_icon = .plus, .trailing_icon = if (self.hidden) .chevron_up else .chevron_down }, .{ .focused = self.focus == .hidden, .pointer = if (hover) .hover else .idle, .proximity_distance = hidden_sample.distance, .proximity_x = hidden_sample.x, .proximity_y = hidden_sample.y });
             y += 48;
             const hidden_extra = self.shownHeight(null);
             if (self.hidden) self.paintFormClipped(&renderer, y, hidden_extra);
@@ -667,7 +729,8 @@ pub const Popup = struct {
         renderer.fillRect(20, self.height - footer + 2, width - 40, 1, .{ .color = palette.border });
         const settings_box: Rect = .{ .x = 22, .y = self.height - footer + 7, .w = width - 44, .h = 40 };
         const settings_hovered = self.addHit(settings_box, .settings, 0);
-        button.paint(&renderer, settings_box, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, .{ .focused = self.focus == .settings, .pointer = if (settings_hovered) .hover else .idle });
+        const settings_sample = self.addGlow(settings_box, true, 0, null);
+        button.paint(&renderer, settings_box, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, .{ .focused = self.focus == .settings, .pointer = if (settings_hovered) .hover else .idle, .proximity_distance = settings_sample.distance, .proximity_x = settings_sample.x, .proximity_y = settings_sample.y });
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
@@ -715,17 +778,19 @@ pub const Popup = struct {
             y += 22;
             const box: Rect = .{ .x = 28, .y = y, .w = 364, .h = 34 };
             const hover = self.addHit(box, .security, 0);
+            const security_sample = self.addGlow(box, self.canUse(), 0, self.viewportClip());
             button.paint(renderer, box, .{ .label = switch (self.security) {
                 .open => i18n.tr("Open"),
                 .sae => i18n.tr("WPA3 Personal"),
                 else => i18n.tr("WPA2 / WPA3 Personal"),
-            }, .trailing_icon = .chevron_down }, .{ .focused = self.focus == .security, .pointer = if (!self.canUse()) .disabled else if (hover) .hover else .idle });
+            }, .trailing_icon = .chevron_down }, .{ .focused = self.focus == .security, .pointer = if (!self.canUse()) .disabled else if (hover) .hover else .idle, .proximity_distance = security_sample.distance, .proximity_x = security_sample.x, .proximity_y = security_sample.y });
             y += 42;
             if (self.security_open) {
                 for ([_][]const u8{ i18n.tr("WPA2 / WPA3 Personal"), i18n.tr("WPA3 Personal"), i18n.tr("Open") }, 0..) |name, i| {
                     const choice: Rect = .{ .x = 28, .y = y, .w = 364, .h = 34 };
                     const hovered = self.addHit(choice, .security_option, i);
-                    button.paint(renderer, choice, .{ .variant = .ghost, .label = name }, .{ .focused = self.focused(.security_option, i), .selected = @intFromEnum(self.security) == ([_]usize{ 1, 2, 0 })[i], .pointer = if (hovered) .hover else .idle });
+                    const option_sample = self.addGlow(choice, true, 0, self.viewportClip());
+                    button.paint(renderer, choice, .{ .variant = .ghost, .label = name }, .{ .focused = self.focused(.security_option, i), .selected = @intFromEnum(self.security) == ([_]usize{ 1, 2, 0 })[i], .pointer = if (hovered) .hover else .idle, .proximity_distance = option_sample.distance, .proximity_x = option_sample.x, .proximity_y = option_sample.y });
                     y += 34;
                 }
             }
@@ -740,7 +805,11 @@ pub const Popup = struct {
         if (!saved) {
             const check_box: Rect = .{ .x = 28, .y = y, .w = 210, .h = 28 };
             _ = self.addHit(check_box, .autojoin, 0);
+            // The glow surface is the checkbox's square, matching the tree.
+            const square: Rect = .{ .x = check_box.x, .y = check_box.y + (check_box.h - checkbox.box_size) / 2, .w = checkbox.box_size, .h = checkbox.box_size };
+            const autojoin_sample = self.addGlow(square, self.canUse(), palette.checkbox_radius, self.viewportClip());
             checkbox.paint(renderer, check_box, i18n.tr("Auto-join this network"), .{ .checked = self.autojoin, .focused = self.focus == .autojoin, .disabled = !self.canUse() });
+            interaction_surface.paintGlow(renderer, square, palette.checkbox_radius, autojoin_sample);
             y += 32;
         }
         // Join and Cancel in the user's order. Hits are recorded as painted,
@@ -754,11 +823,13 @@ pub const Popup = struct {
         for (placed.displayed()) |slot| switch (slot.action.id) {
             .join => {
                 const hover_join = self.addHit(slot.rect, .join, 0);
-                button.paint(renderer, slot.rect, .{ .variant = .primary, .label = i18n.tr("Join") }, .{ .focused = self.focus == .join, .pointer = if (!self.canUse()) .disabled else if (hover_join) .hover else .idle });
+                const join_sample = self.addGlow(slot.rect, self.canUse(), 0, self.viewportClip());
+                button.paint(renderer, slot.rect, .{ .variant = .primary, .label = i18n.tr("Join") }, .{ .focused = self.focus == .join, .pointer = if (!self.canUse()) .disabled else if (hover_join) .hover else .idle, .proximity_distance = join_sample.distance, .proximity_x = join_sample.x, .proximity_y = join_sample.y });
             },
             .cancel => {
                 const hover_cancel = self.addHit(slot.rect, .cancel, 0);
-                button.paint(renderer, slot.rect, .{ .label = i18n.tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hover_cancel) .hover else .idle });
+                const cancel_sample = self.addGlow(slot.rect, true, 0, self.viewportClip());
+                button.paint(renderer, slot.rect, .{ .label = i18n.tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hover_cancel) .hover else .idle, .proximity_distance = cancel_sample.distance, .proximity_x = cancel_sample.x, .proximity_y = cancel_sample.y });
             },
         };
     }
@@ -767,11 +838,14 @@ pub const Popup = struct {
         const secret = focus == .password;
         const opts: field.Options = .{ .trailing = if (secret) .reveal else .none };
         _ = self.addHit(box, focus, 0);
+        const field_radius = field.metrics(opts.size, renderer.palette.?).radius;
+        const field_sample = self.addGlow(box, self.canUse(), field_radius, self.viewportClip());
         // Reverse hit testing lets the eye sit inside the field.
         if (secret) if (field.arrange(box, opts, renderer.palette.?).trailing) |eye| {
             _ = self.addHit(eye, .reveal, 0);
         };
         const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
+        interaction_surface.paintGlow(renderer, box, field_radius, field_sample);
         const visible = renderer.clip.?;
         if (layout.caret) |place| if (place.y >= visible.y and place.y + place.h <= visible.y + visible.h) {
             self.caret_reported = true;
@@ -784,4 +858,60 @@ fn contains(rect: Rect, x: f32, y: f32) bool {
 }
 fn label(renderer: *paint.Renderer, x: f32, y: f32, w: f32, h: f32, content: []const u8, size: f32, color: [4]f32, bold: bool) void {
     renderer.drawText(x, y, w, h, .{ .content = content, .font_size = size, .color = color, .weight = if (bold) 700 else 400 });
+}
+
+test "wifi popup glow follows rows, the toggle and the form controls" {
+    var storage: [128]u8 = @splat(0);
+    var popup: Popup = .{
+        .output = undefined,
+        .buffer_node = undefined,
+        .sonar_node = undefined,
+        .caret = undefined,
+        .password = .{ .storage = &storage },
+    };
+    popup.height = 400;
+    popup.status_height = 0;
+
+    // The toggle sits in the fixed header, outside the scrolled viewport.
+    popup.pointer = .{ 388, 30 };
+    const toggle_box: Rect = .{ .x = 396 - toggle.width, .y = 35 - toggle.height / 2, .w = toggle.width, .h = toggle.height };
+    const toggle_sample = popup.addGlow(toggle_box, true, theme.global.toggle_radius, null);
+    try std.testing.expectEqual(@as(f32, 0), toggle_sample.distance);
+
+    // A row inside the viewport lights from within the strip.
+    const row_box: Rect = .{ .x = 12, .y = header + 4, .w = width - 24, .h = row_height };
+    popup.pointer = .{ 40, header + 20 };
+    const row_sample = popup.addGlow(row_box, true, 5, popup.viewportClip());
+    try std.testing.expectEqual(@as(f32, 0), row_sample.distance);
+
+    // Motion far from every control clears the lit row once; further
+    // distant motion compares equal.
+    try std.testing.expect(interaction_surface.resampleGlow(popup.glow[0..popup.glow_count], .{ 40, popup.height + 110 }));
+    try std.testing.expect(!interaction_surface.resampleGlow(popup.glow[0..popup.glow_count], .{ 60, popup.height + 130 }));
+
+    // A row scrolled out of the viewport never lights: its visible part is
+    // empty, so no motion near it can change the inactive sample.
+    _ = popup.addGlow(.{ .x = 12, .y = popup.height + 100, .w = width - 24, .h = row_height }, true, 5, popup.viewportClip());
+    try std.testing.expect(std.math.isInf(popup.glow[2].sample.distance));
+    try std.testing.expect(!interaction_surface.resampleGlow(popup.glow[0..popup.glow_count], .{ 40, popup.height + 110 }));
+    try std.testing.expect(std.math.isInf(popup.glow[2].sample.distance));
+
+    // A disabled control (the Wi-Fi radio off) never lights.
+    popup.pointer = .{ 40, header + 20 };
+    _ = popup.addGlow(.{ .x = 28, .y = header + 120, .w = 364, .h = 34 }, false, 0, popup.viewportClip());
+    try std.testing.expect(std.math.isInf(popup.glow[3].sample.distance));
+
+    // Keyboard focus never touches the stored pointer: with none set,
+    // every recorded sample stays inactive.
+    var fresh: Popup = .{
+        .output = undefined,
+        .buffer_node = undefined,
+        .sonar_node = undefined,
+        .caret = undefined,
+        .password = .{ .storage = &storage },
+    };
+    fresh.height = 400;
+    fresh.status_height = 0;
+    try std.testing.expect(std.math.isInf(fresh.addGlow(row_box, true, 5, fresh.viewportClip()).distance));
+    try std.testing.expect(!interaction_surface.resampleGlow(fresh.glow[0..fresh.glow_count], null));
 }

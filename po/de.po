@@ -821,7 +821,7 @@ msgstr "Einrichtung abbrechen"
 msgid "Cancel test"
 msgstr "Test abbrechen"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Cancelled"
 msgstr "Abgebrochen"
 
@@ -1339,7 +1339,7 @@ msgstr "Nicht alle Objekte konnten gelöscht werden"
 msgid "Could not delete. The file was kept."
 msgstr "Löschen fehlgeschlagen. Die Datei wurde behalten."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not eject {name}"
 msgstr "{name} konnte nicht ausgeworfen werden"
 
@@ -1359,7 +1359,7 @@ msgstr "Anwendungen konnten nicht geladen werden"
 msgid "Could not load services. Try Refresh."
 msgstr "Dienste konnten nicht geladen werden. Versuche Aktualisieren."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not mount {name}"
 msgstr "{name} konnte nicht eingebunden werden"
 
@@ -1657,7 +1657,7 @@ msgstr "Anfrage konnte nicht gestartet werden."
 msgid "Could not subscribe to service updates."
 msgstr "Dienstaktualisierungen konnten nicht abonniert werden."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not use the device"
 msgstr "Gerät konnte nicht verwendet werden"
 
@@ -3472,8 +3472,8 @@ msgid "New File"
 msgstr "Neue Datei"
 
 #: src/files/app_dialogs.zig
-msgid "New File.txt"
-msgstr "Neue Datei.txt"
+msgid "New file"
+msgstr "Neue Datei"
 
 #: src/desktop/app_actions.zig
 msgid "New Folder"
@@ -3695,11 +3695,11 @@ msgstr "Kein Ordner"
 msgid "Not accepting new jobs"
 msgstr "Keine Annahme neuer Aufträge"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to eject {name}"
 msgstr "Keine Berechtigung zum Auswerfen von {name}"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to mount {name}"
 msgstr "Keine Berechtigung zum Einbinden von {name}"
 
@@ -7059,15 +7059,15 @@ msgstr "{name} kann sicher entfernt werden"
 msgid "{name} could not be loaded · showing the default R"
 msgstr "{name} konnte nicht geladen werden · das Standard-R wird angezeigt"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is already mounted"
 msgstr "{name} ist bereits eingebunden"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is busy"
 msgstr "{name} ist belegt"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is no longer available"
 msgstr "{name} ist nicht mehr verfügbar"
 
@@ -7853,3 +7853,42 @@ msgstr "Seitenleiste Breite"
 #, fuzzy
 msgid "taskbar compact titles"
 msgstr "Taskleiste kompakt Titel"
+
+msgid "Could not load applications: {error}"
+msgstr "Anwendungen konnten nicht geladen werden: {error}"
+
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr "Diesem Starter wird nicht vertraut. Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Starten erlauben“."
+
+msgid "Could not start file operations"
+msgstr "Dateivorgänge konnten nicht gestartet werden"
+
+msgid "Files cannot be reached: no Wayland display"
+msgstr "Files ist nicht erreichbar: keine Wayland-Anzeige"
+
+msgid "Files cannot be reached: no runtime directory"
+msgstr "Files ist nicht erreichbar: kein Laufzeitverzeichnis"
+
+msgid "Files did not start; nothing was changed"
+msgstr "Files wurde nicht gestartet; nichts wurde geändert"
+
+msgid "Files is not available; nothing was changed"
+msgstr "Files ist nicht verfügbar; nichts wurde geändert"
+
+msgid "Could not start Files; nothing was changed"
+msgstr "Files konnte nicht gestartet werden; nichts wurde geändert"
+
+msgid "Could not start the file operation"
+msgstr "Der Dateivorgang konnte nicht gestartet werden"
+
+msgid "Could not change {item}: {error}"
+msgstr "{item} konnte nicht geändert werden: {error}"
+
+msgid "Some items of {item} could not be changed"
+msgstr "Einige Elemente von {item} konnten nicht geändert werden"
+
+msgid "This volume is read-only."
+msgstr "Dieses Laufwerk ist schreibgeschützt."
+
+msgid "Unknown transfer outcome, check device connection"
+msgstr "Unbekanntes Übertragungsergebnis, prüfen Sie die Geräteverbindung"

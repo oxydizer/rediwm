@@ -127,6 +127,7 @@ fn handleModifiers(listener: *wl.Listener(*wlr.Keyboard), wlr_keyboard: *wlr.Key
     const seat = keyboard.server.input.seat;
     seat.setKeyboard(wlr_keyboard);
     @import("input/drag.zig").updateDragAction(seat, mods.ctrl);
+    if (keyboard.server.desktop) |desktop| desktop.dragModifiers(mods.ctrl);
     // Compositor-owned desktop targets have no client data offer.
     // Refresh their negotiated action even while the pointer is stationary.
     if (seat.drag != null and keyboard.server.locker == null) {

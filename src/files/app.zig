@@ -21,7 +21,7 @@ const search_scope_mod = @import("search_scope.zig");
 const search_engine_mod = @import("search_engine.zig");
 const app_search = @import("app_search.zig");
 const thumb_decode = @import("thumb_decode.zig");
-const volumes_mod = @import("volumes.zig");
+const volumes_mod = @import("../storage/volumes.zig");
 const player_link = @import("player_link.zig");
 const theme = @import("../icon_theme.zig");
 const Allocator = std.mem.Allocator;
@@ -484,11 +484,7 @@ pub const App = struct {
         self.theme_cfg.override_root = @import("app_kit").settings.iconRoot();
         const icon_base = @import("app_kit").settings.iconTheme();
         if (icon_base.len > 0) self.theme_cfg.theme_name = icon_base;
-        const data_home = environ.getPosix("XDG_DATA_HOME");
-        self.trash_dir = if (data_home != null and std.fs.path.isAbsolute(data_home.?))
-            try std.fs.path.join(allocator, &.{ data_home.?, "Trash", "files" })
-        else
-            try std.fs.path.join(allocator, &.{ home_dir, ".local", "share", "Trash", "files" });
+        self.trash_dir = try @import("trash.zig").filesPath(allocator, environ, home_dir);
         errdefer allocator.free(self.trash_dir.?);
         try self.location.text.appendSlice(allocator, initial_dir);
         self.location.cursor = initial_dir.len;

@@ -131,8 +131,18 @@ tree: *sn.Tree,
 // only their own bounds.
 buffer_node: *sn.Buffer,
 start_node: *sn.Buffer,
+start_glyph_node: *sn.Buffer,
+start_split: bool = false,
+start_glyph_key: u64 = 0,
 clock_node: *sn.Buffer,
 tray_nodes: [tray_count]*sn.Buffer,
+/// Each directly above its tray node: the glyph alone while the item is
+/// painted as glyph layers under Clear Air (taskbar/glyph_layers.zig).
+tray_glyph_nodes: [tray_count]*sn.Buffer,
+/// Which tray items are painted as glyph layers now.
+tray_split: [tray_count]bool = @splat(false),
+/// What drew each glyph layer's raster (`glyph_layers.key`); 0 for none.
+tray_glyph_key: [tray_count]u64 = @splat(0),
 app_tray_node: *sn.Buffer,
 app_tray_generation: u64 = 0,
 capture_node: *sn.Buffer,
@@ -158,6 +168,11 @@ item_layout: taskbar_items.Layout = .{},
 dirty: bool = true,
 paint_causes: u8 = 0,
 background_dirty: bool = true,
+/// Retained conventional raster for allocation-free material fallback.
+background_fallback: ?*BarBuffer = null,
+background_outline: ?*BarBuffer = null,
+background_material_active: bool = false,
+material: @import("effects/material_scene.zig").Material = .{},
 start_dirty: bool = true,
 clock_dirty: bool = true,
 tray_dirty: [tray_count]bool = @splat(true),
@@ -168,6 +183,7 @@ recording_saving: bool = false,
 
 start: start_button.State = .{},
 start_logo: ?icon_service.Entry = null,
+start_logo_custom: bool = false,
 chips: std.ArrayList(ChipState) = .empty,
 // Stable window IDs in taskbar presentation order. This is deliberately
 // independent of `world.toplevels`, which remains the focus/raise stack.
@@ -281,9 +297,16 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     errdefer tree.node.destroy();
     const buffer_node = try tree.createSceneBuffer(null);
     const start_node = try tree.createSceneBuffer(null);
+    const start_glyph_node = try tree.createSceneBuffer(null);
+    start_glyph_node.node.setEnabled(false);
     const clock_node = try tree.createSceneBuffer(null);
     var tray_nodes: [tray_count]*sn.Buffer = undefined;
-    for (&tray_nodes) |*node| node.* = try tree.createSceneBuffer(null);
+    var tray_glyph_nodes: [tray_count]*sn.Buffer = undefined;
+    for (&tray_nodes, &tray_glyph_nodes) |*node, *glyph| {
+        node.* = try tree.createSceneBuffer(null);
+        glyph.* = try tree.createSceneBuffer(null);
+        glyph.*.node.setEnabled(false);
+    }
     const app_tray_node = try tree.createSceneBuffer(null);
     const capture_node = try tree.createSceneBuffer(null);
     const battery_node = try tree.createSceneBuffer(null);
@@ -297,8 +320,10 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .tree = tree,
         .buffer_node = buffer_node,
         .start_node = start_node,
+        .start_glyph_node = start_glyph_node,
         .clock_node = clock_node,
         .tray_nodes = tray_nodes,
+        .tray_glyph_nodes = tray_glyph_nodes,
         .app_tray_node = app_tray_node,
         .capture_node = capture_node,
         .battery_node = battery_node,
@@ -317,8 +342,10 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     bar.node_data = .{ .role = .{ .taskbar = bar } };
     scene_data.SceneData.attach(&bar.node_data, &buffer_node.node);
     scene_data.SceneData.attach(&bar.node_data, &start_node.node);
+    scene_data.SceneData.attach(&bar.node_data, &start_glyph_node.node);
     scene_data.SceneData.attach(&bar.node_data, &clock_node.node);
     for (tray_nodes) |node| scene_data.SceneData.attach(&bar.node_data, &node.node);
+    for (tray_glyph_nodes) |node| scene_data.SceneData.attach(&bar.node_data, &node.node);
     scene_data.SceneData.attach(&bar.node_data, &app_tray_node.node);
     app_tray_node.setFilterMode(.bilinear);
     scene_data.SceneData.attach(&bar.node_data, &capture_node.node);
@@ -351,6 +378,11 @@ pub fn destroy(bar: *Taskbar) void {
     }
     bar.chips.deinit(gpa);
     bar.chip_order.deinit(gpa);
+    bar.material.release();
+    if (bar.background_fallback) |buf| buf.base.drop();
+    bar.background_fallback = null;
+    if (bar.background_outline) |buf| buf.base.drop();
+    bar.background_outline = null;
     bar.tree.node.destroy();
     gpa.destroy(bar);
 }

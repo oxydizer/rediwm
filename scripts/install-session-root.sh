@@ -82,15 +82,38 @@ if [ -d "$release_dir/lib/rediwm" ]; then
 fi
 # Bundled Xcursor themes (aliases are symlinks); the compositor finds them
 # through $ORIGIN/../share/icons, which it adds to XCURSOR_PATH.
-for theme in "$release_dir"/share/icons/phinger-cursors-*/; do
-    name=$(basename "$theme")
-    rm -rf "${datadir}/icons/.$name-new"
-    install -d "${datadir}/icons"
-    cp -a "$theme" "${datadir}/icons/.$name-new"
-    chmod -R u=rwX,go=rX "${datadir}/icons/.$name-new"
-    rm -rf "${datadir}/icons/$name"
-    mv -T "${datadir}/icons/.$name-new" "${datadir}/icons/$name"
+# Validate the complete inventory before replacing any cursor theme.
+cursor_themes='phinger-cursors-dark
+phinger-cursors-dark-left
+phinger-cursors-light
+phinger-cursors-light-left
+phinger-cursors-neumorph-dark
+phinger-cursors-neumorph-light
+phinger-cursors-neumorph-light-left
+phinger-neumorph-dark-left-inverted-hybrid'
+for name in $cursor_themes; do
+    if [ ! -d "$release_dir/share/icons/$name/cursors" ]; then
+        echo "Missing bundled cursor theme: $name" >&2
+        exit 1
+    fi
 done
+# Copy all themes in one operation to preserve cross-theme hardlinks.
+install -d "${datadir}/icons"
+cursor_stage=$(mktemp -d "${datadir}/icons/.rediwm-cursors.XXXXXX")
+trap 'rm -rf -- "$stage" "$cursor_stage"' EXIT HUP INT TERM
+set --
+for name in $cursor_themes; do
+    set -- "$@" "$release_dir/share/icons/$name"
+done
+cp -a "$@" "$cursor_stage/"
+for name in $cursor_themes; do
+    chmod -R u=rwX,go=rX "$cursor_stage/$name"
+done
+for name in $cursor_themes; do
+    rm -rf "${datadir}/icons/$name"
+    mv -T "$cursor_stage/$name" "${datadir}/icons/$name"
+done
+rmdir "$cursor_stage"
 # Bundled wallpapers, found through $ORIGIN/../share/rediwm/wallpapers.
 rm -rf "${datadir}/rediwm/.wallpapers-new"
 install -d "${datadir}/rediwm"

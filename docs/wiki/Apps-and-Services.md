@@ -149,9 +149,15 @@ IPC: `notifications`, `set_dnd`, `dismiss_notification`,
 Press **Ctrl+Shift+S** and select **Video**, or press **Ctrl+Shift+R** to open
 the picker in Video mode. Drag a region or select **Record Screen** to record
 that monitor. Select **Stop recording** in the taskbar or press **Ctrl+Shift+R**
-again to save a silent MP4 in `~/Videos`. The taskbar shows elapsed time
+again to save a silent MP4. The taskbar shows elapsed time
 while recording. RediWM uses its bundled `rediwm-recorder` with the system
-FFmpeg libraries.
+FFmpeg libraries. Recordings are saved under the XDG videos directory
+(`XDG_VIDEOS_DIR` from `~/.config/user-dirs.dirs`, `~/Videos` without one) in a
+`Recordings` subdirectory, named `Recording-YYYY-MM-DD_HH-MM-SS.mp4` in local
+time; a name that is already taken gets a numeric suffix. Screenshots follow
+the same policy under `XDG_PICTURES_DIR` (`~/Pictures`) in `Screenshots`, named
+`Screenshot-YYYY-MM-DD_HH-MM-SS.png`. An explicit path given to the IPC
+screenshot command is used exactly as supplied.
 
 `wlr-screencopy` and `ext-image-copy-capture` work (grim, wf-recorder, OBS,
 the portal). Other streams use the taskbar **Stop sharing** indicator. Capture

@@ -166,7 +166,48 @@ chrome, capture, or retained panel painting. General rules remain in
   effect reads even where surfaces above hide them (`reads`). Holds (a dragged
   titlebar at ≥ 0.98 opacity, camera motion) carry the blur and re-take it once
   released. Per output, so mixed scales stay idle (`glass_hold.py`); attribution
-  is checked by `glass_reblur.py`.
+  is checked by `glass_reblur.py`. `REDIWM_D3_EXPERIMENT` (`A` full repaint,
+  `B` forced refresh, `C` both) and `REDIWM_D3_HOLD_OVERRIDE=1` are D3.5d's
+  opt-in taskbar-flicker diagnostics
+  ([plan](../plans/taskbar-adaptive-contrast.md)); both are off unless set,
+  and `tests/taskbar_backdrop.py` gates backdrop integrity on the contrast
+  harness.
+* **Adaptive contrast** (`rediwm_scene_pass_add_texture_contrast`, shaped
+  mode 4): a buffer whose `contrast_effect` names a glass effect by serial
+  (`Buffer.setContrastEffect(glass.Effect.serial(e))`) draws its alpha in
+  black or white, as chosen from five points of that effect's blur. The
+  decision is the spatial **median** of the five taps' relative luminance
+  (black iff at least three exceed 0.179, strictly — D3.6a), so isolated
+  bright or dark features cannot flip a control; the D3.5 arithmetic mean
+  and the D3.6b stratified grids (3×3, 5×3) stay selectable for native
+  A/B comparison while `REDIWM_D3_CONTRAST_MEAN=1` or
+  `REDIWM_D3_CONTRAST_GRID=3x3|5x3` is set (modes 7–12, mean winning over
+  a grid), read once per process like the other `REDIWM_D3_*`
+  diagnostics. Mode 5's grayscale diagnostic shows the active statistic's
+  own value (`tools/contrast_coverage.py` measured the strategies against
+  a dense area median; the five-point median was retained, D3.6b). The effect
+  is resolved per frame from the entries below the item
+  (`scene_output_contrast.c`), so no other effect is ever read, and an effect
+  above the item, on another output or destroyed is not read at all. The item
+  never shows two colours: a re-blur damages every reader of that effect
+  whole, wherever it is, and so does a frame in which the effect is not drawn
+  (its cache unseen); a change of the named serial or of `contrast_under` (the
+  item's own fill under its glyph, composited over each sample) restyles the
+  item. Under Clear Air the clock and the tray glyph layers
+  (`taskbar/glyph_layers.zig`: a tray item's glyph alone, in a raster of the
+  same box as its body, so the two composite to the single raster when nothing
+  is named) name the bar's glass (`contrastEffect`, renewed every
+  `syncMaterial`). The split follows the policy, not the paint: `tick`
+  reconciles `tray_split` against `glyphLayersWanted` for every shown item
+  before the raster dirty gate, and a reload that changes only material
+  settings must schedule frames itself (`config_runtime/apply.zig`) — or the
+  transition back to Clear Air lingers theme-coloured until unrelated
+  activity repaints the bar. `test-glass` covers association and damage;
+  `tests/taskbar_contrast.py` the pixels. A missing or unusable blur, a
+  redirected pass draws the texture as it is. Every shaped mode
+  test is a range: a new mode must not fall into an existing branch (mode 4
+  once drew as a shadow). The gamma decode is a cubic fit, because llvmpipe
+  crashes on `pow()` of the samples.
 * **Owned GL beside wlroots:** wlroots draws with client-side vertex arrays, so
   any GL work of ours must put `GL_ARRAY_BUFFER` (and the rest of the state it
   touched) back before a wlroots pass runs, as `scene_pass_leave()` does; a quad

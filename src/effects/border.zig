@@ -107,3 +107,7 @@ fn pair(result: *ribbon.Geometry, x: f32, y: f32, nx: f32, ny: f32, reach: f32, 
     result.mesh.vertices[i + 1] = .{ x + nx * reach, y + ny * reach, 1, strength };
     result.mesh.count += 2;
 }
+
+test {
+    _ = @import("border_tests.zig");
+}

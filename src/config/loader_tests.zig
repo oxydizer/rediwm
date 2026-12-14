@@ -192,6 +192,8 @@ test "the desktop follows its section, then a legacy rediwm-desktop autostart" {
     var legacy = try parse(std.testing.allocator, "[[autostart]]\ncmd = \"/usr/local/bin/rediwm-desktop --verbose\"\n", "legacy");
     defer legacy.deinit();
     try std.testing.expect(desktopEnabled(&legacy));
+    try std.testing.expect(legacy.desktop.show_home and legacy.desktop.show_trash);
+    try std.testing.expect(!legacy.desktop.show_mounted_volumes);
     var off = try parse(std.testing.allocator, "[[autostart]]\ncmd = \"rediwm-desktop\"\n[desktop]\nenabled = false\n", "off");
     defer off.deinit();
     try std.testing.expect(!desktopEnabled(&off));

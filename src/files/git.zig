@@ -397,15 +397,75 @@ pub fn detectWithin(mem: Allocator, io: std.Io, environ: std.process.Environ, di
     };
 }
 
-/// Where the repository holding `directory` (canonical) starts, found by its
-/// `.git` without running Git: the folder a provisional result names while
-/// the scan runs. Null outside repositories.
+/// Check for the metadata layout of a Git directory without running Git.
+/// Linked worktree Git directories store their objects in the common directory.
+fn validGitDir(mem: Allocator, directory: []const u8) !bool {
+    const head = try std.fmt.allocPrintSentinel(mem, "{s}/HEAD", .{directory}, 0);
+    defer mem.free(head);
+    var info: c.struct_stat = undefined;
+    if (c.stat(head, &info) != 0 or info.st_mode & c.S_IFMT != c.S_IFREG or info.st_size == 0) return false;
+
+    const objects = try std.fmt.allocPrintSentinel(mem, "{s}/objects", .{directory}, 0);
+    defer mem.free(objects);
+    if (c.stat(objects, &info) == 0 and info.st_mode & c.S_IFMT == c.S_IFDIR) return true;
+
+    const common = try std.fmt.allocPrintSentinel(mem, "{s}/commondir", .{directory}, 0);
+    defer mem.free(common);
+    return c.stat(common, &info) == 0 and info.st_mode & c.S_IFMT == c.S_IFREG and info.st_size > 0;
+}
+
+/// A worktree or submodule .git file contains "gitdir: <path>".
+/// Only a small regular file pointing to a plausible Git directory qualifies.
+fn validGitFile(mem: Allocator, marker: [:0]const u8, ancestor: []const u8) !bool {
+    const fd = c.open(marker, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    if (fd < 0) return false;
+    defer _ = c.close(fd);
+
+    var info: c.struct_stat = undefined;
+    if (c.fstat(fd, &info) != 0 or info.st_mode & c.S_IFMT != c.S_IFREG or info.st_size <= 0 or info.st_size > 4096) return false;
+
+    var bytes: [4096]u8 = undefined;
+    const size: usize = @intCast(info.st_size);
+    var count: usize = 0;
+    while (count < size) {
+        const n = c.read(fd, bytes[count..size].ptr, size - count);
+        if (n <= 0) return false;
+        count += @intCast(n);
+    }
+
+    const prefix = "gitdir: ";
+    if (!std.mem.startsWith(u8, bytes[0..size], prefix)) return false;
+    const target = std.mem.trimEnd(u8, bytes[prefix.len..size], "\r\n");
+    if (target.len == 0 or std.mem.indexOfAny(u8, target, "\r\n\x00") != null) return false;
+    const resolved = try std.fs.path.resolve(mem, &.{ ancestor, target });
+    defer mem.free(resolved);
+    return validGitDir(mem, resolved);
+}
+
+/// Find the nearest valid .git marker without executing Git. An empty .git
+/// directory (including one in /tmp) must not mark every child as a repository.
+/// Stop at filesystem boundaries, as Git discovery does by default.
 pub fn markerRoot(mem: Allocator, directory: []const u8) !?[]const u8 {
     var ancestor: []const u8 = directory;
+    var device: ?@TypeOf(@as(c.struct_stat, undefined).st_dev) = null;
     while (true) {
+        const path = try mem.dupeSentinel(u8, ancestor, 0);
+        defer mem.free(path);
+        var info: c.struct_stat = undefined;
+        if (c.stat(path, &info) != 0) return null;
+        if (device) |initial| {
+            if (info.st_dev != initial) return null;
+        } else {
+            device = info.st_dev;
+        }
+
         const marker = try std.fmt.allocPrintSentinel(mem, "{s}/.git", .{ancestor}, 0);
         defer mem.free(marker);
-        if (c.access(marker, c.F_OK) == 0) return ancestor;
+        if (c.lstat(marker, &info) == 0) {
+            const kind = info.st_mode & c.S_IFMT;
+            if (kind == c.S_IFDIR and try validGitDir(mem, marker)) return ancestor;
+            if (kind == c.S_IFREG and try validGitFile(mem, marker, ancestor)) return ancestor;
+        }
         ancestor = std.fs.path.dirname(ancestor) orelse return null;
     }
 }

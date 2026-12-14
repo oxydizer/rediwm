@@ -121,7 +121,7 @@ pub const Popup = struct {
     layout_dirty: bool = true,
     settings_pending: bool = false,
     pointer_down: bool = false,
-    opening_presented: bool = false,
+    content_presented: bool = false,
     theme_rebuild_pending: bool = false,
     projector: laser_scene.Projector = .{},
     /// The background material behind the controls (`effects/popup_material.zig`).
@@ -186,7 +186,7 @@ pub const Popup = struct {
     }
 
     fn inputReady(self: *const Popup) bool {
-        return self.opening_presented;
+        return self.content_presented;
     }
 
     fn inputActive(self: *Popup) bool {
@@ -352,7 +352,6 @@ pub const Popup = struct {
             moving = !self.slide.settled(now_ms);
         }
         popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.placement.box, &self.projector);
-        self.opening_presented = !moving;
         return !anim.clockOverridden() and
             (moving or feedback.pending());
     }
@@ -465,6 +464,8 @@ pub const Popup = struct {
         ui.paint.paint(&self.tree.root, &renderer);
         self.buffer_node.setBuffer(&buffer.base);
         self.buffer_node.setDestSize(placement.box.width, placement.box.height);
+        // Input readiness follows published widget geometry, not animation.
+        self.content_presented = true;
     }
 
     pub fn widgetAt(self: *Popup, sx: f64, sy: f64) ?[]const u8 {
@@ -635,7 +636,7 @@ pub fn routeButton(input: *Input, code: u32, state: wl.Pointer.ButtonState) bool
         input.volume_buttons &= ~mask;
         if (code == Input.btn_left) if (input.open_volume) |popup| {
             if (popup.pointer_down) {
-                const local = scene.toNodeLocal(&popup.buffer_node.node, input.cursor.x, input.cursor.y);
+                const local = popup.projector.localPoint(popup.buffer_node, input.cursor.x, input.cursor.y);
                 popup.mouseButton(local.x, local.y, false);
             }
         };
@@ -653,7 +654,7 @@ pub fn routeButton(input: *Input, code: u32, state: wl.Pointer.ButtonState) bool
         input.volume_buttons |= mask;
         return true;
     }
-    if (hit == .taskbar and code == Input.btn_left) {
+    if (hit == .taskbar and (code == Input.btn_left or code == Input.btn_middle)) {
         const target = hit.taskbar;
         const item = target.bar.hitTest(target.sx, target.sy);
         if (item == .tray and item.tray == @backingInt(Taskbar.TrayKind.volume)) return false;
@@ -676,7 +677,7 @@ pub fn routeMotion(input: *Input) bool {
         if (revision != ui.layout.paint_revision) popup.requestPaint();
         return false;
     }
-    const local = scene.toNodeLocal(&popup.buffer_node.node, input.cursor.x, input.cursor.y);
+    const local = popup.projector.localPoint(popup.buffer_node, input.cursor.x, input.cursor.y);
     popup.dispatcher.pointerMotion(&popup.tree.root, popup.coordinate(local.x), popup.coordinate(local.y));
     if (revision != ui.layout.paint_revision) popup.requestPaint();
     input.hovered_resize_edges = null;
@@ -786,12 +787,13 @@ test "media tree follows player count and token selection" {
     try std.testing.expect(tree.footer[0].parent == tree.part(.footer_rule));
 }
 
-test "popup input waits for presented opening and tracks active gestures" {
+test "popup input accepts presented content during opening and tracks active gestures" {
     const popup = try std.testing.allocator.create(Popup);
     defer std.testing.allocator.destroy(popup);
     popup.* = .{ .output = undefined, .buffer_node = undefined, .placement = undefined };
     try std.testing.expect(!popup.inputReady());
-    popup.opening_presented = true;
+    popup.slide.retargetTo(0, 1, anim.curveFor(.panel_slide));
+    popup.content_presented = true;
     try std.testing.expect(popup.inputReady());
     try std.testing.expect(!popup.inputActive());
     popup.pointer_down = true;

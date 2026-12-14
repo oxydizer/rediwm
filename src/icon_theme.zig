@@ -281,6 +281,19 @@ fn loadThemeIndex(allocator: Allocator, io: Io, cfg: Config, theme_name: []const
 const ParsedIndex = struct {
     inherits: []const []const u8,
     dirs: []const Subdir,
+    /// The file carries an `[Icon Theme]` group. Cursor-only themes carry
+    /// one too, so this says the metadata could be read and decided — not
+    /// that the directory serves icons.
+    has_group: bool = false,
+    /// `Hidden=true`: usable through inheritance, never offered as a choice.
+    hidden: bool = false,
+
+    fn deinit(self: ParsedIndex, allocator: Allocator) void {
+        for (self.inherits) |parent| allocator.free(parent);
+        allocator.free(self.inherits);
+        for (self.dirs) |dir| allocator.free(dir.path);
+        allocator.free(self.dirs);
+    }
 };
 
 fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
@@ -289,6 +302,7 @@ fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
         for (inherits.items) |parent| allocator.free(parent);
         inherits.deinit(allocator);
     }
+    var hidden = false;
 
     // Borrowed slices into `contents`, in declared order; not owned.
     var dir_names: std.ArrayList([]const u8) = .empty;
@@ -305,6 +319,8 @@ fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
                 if (trimmed.len == 0) continue;
                 try inherits.append(allocator, try allocator.dupe(u8, trimmed));
             }
+        } else if (std.mem.eql(u8, key, "Hidden")) {
+            hidden = std.ascii.eqlIgnoreCase(value, "true");
         } else if (std.mem.eql(u8, key, "Directories") or std.mem.eql(u8, key, "ScaledDirectories")) {
             var parts = std.mem.splitScalar(u8, value, ',');
             while (parts.next()) |name| {
@@ -325,11 +341,13 @@ fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
     // the start menu resolves its application icons.
     var sections: std.StringHashMapUnmanaged(usize) = .empty;
     defer sections.deinit(allocator);
+    var has_group = false;
     var offset: usize = 0;
     var section_lines = std.mem.splitScalar(u8, contents, '\n');
     while (section_lines.next()) |raw_line| {
         switch (ini.Line.parse(raw_line)) {
             .header => |name| {
+                if (std.mem.eql(u8, name, "Icon Theme")) has_group = true;
                 const entry = try sections.getOrPut(allocator, name);
                 if (!entry.found_existing) entry.value_ptr.* = offset;
             },
@@ -347,6 +365,8 @@ fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
     return .{
         .inherits = try inherits.toOwnedSlice(allocator),
         .dirs = try dirs.toOwnedSlice(allocator),
+        .has_group = has_group,
+        .hidden = hidden,
     };
 }
 
@@ -596,10 +616,31 @@ test "theme section index preserves declared order and first duplicate" {
     try std.testing.expectEqual(@as(i32, 16), parsed.dirs[1].size);
 }
 
-/// Installed icon-theme names for the explicit Appearance picker.
+/// Installed icon-theme names for the explicit Appearance picker: the
+/// system default first, then each search root's themes in name order.
+/// Icon and cursor themes share the search roots and both can carry an
+/// `[Icon Theme]` index (the bundled cursor generator writes one), so the
+/// index must also declare usable icon subdirectories — `Directories` or
+/// `ScaledDirectories` entries with their own sections — for a directory
+/// to be offered. Cursor-only themes (with or without an `Inherits`
+/// alias) and `Hidden=true` ones stay out; their names are still decided
+/// by the first root that can read their metadata, preserving search
+/// path precedence, while unreadable or malformed metadata leaves a name
+/// to the later roots so one broken root cannot hide a valid theme.
 pub fn listNames(a: Allocator, io: Io, cfg: Config) ![][]const u8 {
     var out: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (out.items[1..]) |name| a.free(name);
+        out.deinit(a);
+    }
     try out.append(a, "");
+    // Names a root already decided (icon or not): the dedup that keeps
+    // first-root precedence for a duplicate name.
+    var decided: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (decided.items) |name| a.free(name);
+        decided.deinit(a);
+    }
     for (cfg.base_dirs) |base| {
         var dir = Io.Dir.cwd().openDir(io, base, .{ .iterate = true }) catch continue;
         defer dir.close(io);
@@ -607,12 +648,22 @@ pub fn listNames(a: Allocator, io: Io, cfg: Config) ![][]const u8 {
         while (try entries.next(io)) |entry| {
             if (entry.kind != .directory or !@import("config").theme_pack.relative(entry.name)) continue;
             var found = false;
-            for (out.items) |name| if (std.mem.eql(u8, name, entry.name)) {
+            for (out.items[1..]) |name| if (std.mem.eql(u8, name, entry.name)) {
+                found = true;
+            };
+            if (!found) for (decided.items) |name| if (std.mem.eql(u8, name, entry.name)) {
                 found = true;
             };
             if (found) continue;
             const index = try std.fs.path.join(a, &.{ base, entry.name, "index.theme" });
-            Io.Dir.cwd().access(io, index, .{}) catch continue;
+            defer a.free(index);
+            const contents = Io.Dir.cwd().readFileAlloc(io, index, a, .limited(1 << 20)) catch continue;
+            defer a.free(contents);
+            var parsed = try parseIndexTheme(a, contents);
+            defer parsed.deinit(a);
+            if (!parsed.has_group) continue;
+            try decided.append(a, try a.dupe(u8, entry.name));
+            if (parsed.hidden or parsed.dirs.len == 0) continue;
             try out.append(a, try a.dupe(u8, entry.name));
         }
     }
@@ -622,6 +673,10 @@ pub fn listNames(a: Allocator, io: Io, cfg: Config) ![][]const u8 {
         }
     }.less);
     return out.toOwnedSlice(a);
+}
+
+test {
+    _ = @import("icon_theme_tests.zig");
 }
 
 /// XDG special-directory identity, shared by Files and the desktop. Call at

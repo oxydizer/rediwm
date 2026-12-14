@@ -322,6 +322,7 @@ pub const CompositorConfig = struct {
     /// backgrounds behind the Start menu and taskbar popups' controls, with
     /// or without the laser projection. Off keeps the theme's background.
     popup_material_enabled: bool = false,
+    taskbar_material_enabled: bool = false,
     popup_material: types.PopupMaterial = .smoke,
     popup_material_intensity: f32 = 0.65,
     popup_material_animated: bool = true,
@@ -419,6 +420,9 @@ pub const DesktopConfig = struct {
     /// `desktopEnabled`: configs from before this section enabled the
     /// desktop by autostarting the retired rediwm-desktop client.
     enabled: ?bool = null,
+    show_home: bool = true,
+    show_trash: bool = true,
+    show_mounted_volumes: bool = false,
 };
 
 pub const IpcConfig = struct {

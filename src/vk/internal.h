@@ -43,6 +43,7 @@ struct vk_device {
     uint32_t family;
     VkPhysicalDeviceMemoryProperties memory;
     VkDeviceSize ubo_alignment;
+    VkExtent2D max_target_extent;
     PFN_vkGetMemoryFdPropertiesKHR fd_properties;
     PFN_vkImportSemaphoreFdKHR import_sync;
     PFN_vkGetSemaphoreFdKHR export_sync;
@@ -122,6 +123,12 @@ struct vk_commands {
     VkFence fence;
     VkSemaphore complete;
 };
+enum { FRAME_TEXTURE_SET_CACHE_SIZE = 8 };
+struct vk_texture_set {
+    struct vk_binding bindings[2];
+    struct vk_layout *layout;
+    VkDescriptorSet set;
+};
 struct vk_frame {
     struct wl_list link;
     struct vk_device *device;
@@ -134,9 +141,9 @@ struct vk_frame {
     bool rendering, flush_uploads;
     struct wl_list images, samples, chunks;
     struct wl_array waits;
-    struct vk_binding bindings[2], last_bindings[2];
-    VkDescriptorSet last_textures;
-    struct vk_layout *last_layout;
+    struct vk_binding bindings[2];
+    struct vk_texture_set texture_sets[FRAME_TEXTURE_SET_CACHE_SIZE], *last_texture_set;
+    unsigned next_texture_set;
     VkPipeline bound_pipeline;
 };
 bool vk_has_automatic_candidate(void);

@@ -11,6 +11,8 @@
 #include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
+#include <va/va.h>
 #include <va/va_drmcommon.h>
+#include <va/va_vpp.h>
 #include <xf86drm.h>
 #include <drm_fourcc.h>

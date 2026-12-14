@@ -4,7 +4,7 @@ const std = @import("std");
 const App = @import("app.zig").App;
 const c = @import("c_gfx");
 const recent = @import("recent.zig");
-const volumes_mod = @import("volumes.zig");
+const volumes_mod = @import("../storage/volumes.zig");
 const deletion = @import("../delete_dialog.zig");
 const pins_mod = @import("pins.zig");
 const MenuKind = @import("app_model.zig").MenuKind;
@@ -379,9 +379,9 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
             app.runMenu(2);
             try std.testing.expect(app.dialog.?.deletion.empty_trash);
             try std.testing.expect(app.dialog.?.deletion.permanent);
-            // Emptying Trash is permanent: Enter alone does nothing; the
+            // Enter confirms Empty Trash by default; the
             // first Tab reveals focus on Cancel, the next reaches the action.
-            try std.testing.expectEqual(deletion.Action.none, app.dialog.?.deletion.key(c.XKB_KEY_Return));
+            try std.testing.expectEqual(deletion.Action.confirm, app.dialog.?.deletion.key(c.XKB_KEY_Return));
             try std.testing.expectEqual(deletion.Action.none, app.dialog.?.deletion.key(c.XKB_KEY_Tab));
             try std.testing.expectEqual(deletion.Action.none, app.dialog.?.deletion.key(c.XKB_KEY_Tab));
             try std.testing.expectEqual(deletion.Action.confirm, app.dialog.?.deletion.key(c.XKB_KEY_Return));
@@ -609,8 +609,17 @@ test "Sidebar separates Disks from Places; only mounted volumes eject" {
     // the volume if the view has not moved on meanwhile.
     var result = std.mem.zeroes(volumes_mod.Result);
     @memcpy(result.object[0..7], "/b/sdb1");
+    result.unmount = 1;
     app.device_op = .{ .id = try std.testing.allocator.dupe(u8, "/b/sdb1"), .unmount = true, .open = false, .navigation = app.navigation_count };
     result.ok = 1;
+    result.unmount = 0;
+    app.deviceResult(&result);
+    try std.testing.expect(app.device_op != null);
+    result.unmount = 1;
+    result.object[3] = 'x';
+    app.deviceResult(&result);
+    try std.testing.expect(app.device_op != null);
+    @memcpy(result.object[0..7], "/b/sdb1");
     app.deviceResult(&result);
     try std.testing.expect(app.device_op == null);
     try std.testing.expectEqualStrings("STICK can be safely removed", app.status_notice.?);

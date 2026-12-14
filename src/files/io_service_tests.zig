@@ -690,3 +690,54 @@ test "external submits: ids at admission, a full queue refused, payloads kept by
         command.deinitPayload();
     }
 }
+
+test "external admission survives disconnect and isolates reused consumer slot and service lifetime" {
+    const sources = [_][]const u8{"/tmp/a"};
+    var first: service_mod.Service = .{};
+    try first.init();
+    defer first.deinit();
+    var original = try first.registerExternal();
+    const stale = original;
+    var accepted: service_mod.Command = .{
+        .kind = .submit_job,
+        .desktop_notification = true,
+        .payload = try service_mod.OwnedPayload.createTransfer(std.testing.allocator, .copy, "/tmp/b", &sources),
+    };
+    defer accepted.deinitPayload();
+    const id = try original.submit(&accepted);
+    try std.testing.expect(accepted.payload == null);
+    original.close();
+
+    var replacement = try first.registerExternal();
+    defer replacement.close();
+    try std.testing.expectEqual(stale.index, replacement.index);
+    try std.testing.expect(stale.id != replacement.id);
+    var refused: service_mod.Command = .{
+        .kind = .submit_job,
+        .payload = try service_mod.OwnedPayload.createTransfer(std.testing.allocator, .copy, "/tmp/b", &sources),
+    };
+    defer refused.deinitPayload();
+    try std.testing.expectError(error.ConsumerClosed, stale.submit(&refused));
+    try std.testing.expect(refused.payload != null);
+
+    var routed = first.tryReceiveCommand().?;
+    defer routed.command.deinitPayload();
+    try std.testing.expectEqual(id, routed.command.job_id);
+    try std.testing.expectEqual(stale.id, routed.window_id);
+    try std.testing.expect(routed.command.desktop_notification);
+    try std.testing.expect(first.tryReceiveCommand() == null);
+
+    var second: service_mod.Service = .{};
+    try second.init();
+    defer second.deinit();
+    var fresh = try second.registerExternal();
+    defer fresh.close();
+    const reused = try fresh.submit(&refused);
+    try std.testing.expectEqual(id, reused);
+    var fresh_routed = second.tryReceiveCommand().?;
+    defer fresh_routed.command.deinitPayload();
+    try std.testing.expectEqual(fresh.id, fresh_routed.window_id);
+    try std.testing.expect(!fresh_routed.command.desktop_notification);
+    try std.testing.expect(second.tryReceiveCommand() == null);
+    try std.testing.expect(first.tryReceiveCommand() == null);
+}

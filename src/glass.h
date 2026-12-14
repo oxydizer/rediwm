@@ -31,6 +31,8 @@ bool rediwm_glass_is_effect_node(struct rediwm_node *node);
 struct glass_engine;
 struct glass_effect;
 struct rediwm_surface;
+// The effect's serial (rediwm_glass_info.serial), never reused; 0 for NULL.
+uint64_t rediwm_glass_serial(const struct glass_effect *effect);
 struct rediwm_node *rediwm_glass_node(struct glass_effect *effect);
 bool rediwm_glass_set_surface_region(struct glass_engine *engine, struct rediwm_surface *surface,
                                      const pixman_region32_t *region);

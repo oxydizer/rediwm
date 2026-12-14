@@ -144,6 +144,21 @@ static inline void device_region(pixman_region32_t *region, const struct output_
 void scene_output_render_ribbon(struct entry *, struct wlr_render_pass *,
     const struct output_view *, struct wlr_box, const pixman_region32_t *);
 extern uint64_t rediwm_scene_output_reblurs;
+// D3.5d diagnostic experiments (REDIWM_D3_EXPERIMENT, docs/plans/
+// taskbar-adaptive-contrast.md): independently selectable, off unless the
+// variable names one, and never set outside a diagnostic run. Bits of the
+// return value, read once per process (scene_output.c).
+enum scene_output_experiment {
+    EXPERIMENT_NONE = 0,
+    EXPERIMENT_FULL_REPAINT = 1,    // A: the whole output is redrawn every frame
+    EXPERIMENT_FORCED_REFRESH = 2,  // B: every non-held blur is re-taken every frame
+};
+unsigned scene_output_experiment(void);
+// D3.5d: REDIWM_D3_HOLD_OVERRIDE=1 combines with EXPERIMENT_FORCED_REFRESH to
+// re-take held blurs too, overriding the hold semantics on purpose (the hold
+// exists to keep a dragged titlebar's blur cheap; the experiment asks what a
+// held blur costs in fidelity). Without the forced refresh it does nothing.
+bool scene_output_experiment_holds(void);
 bool scene_output_collect_frame(struct rediwm_output_renderer *, struct rediwm_scene_output *,
     const struct output_view *, pixman_region32_t *covered);
 void scene_output_clear_entries(struct rediwm_output_renderer *r);
@@ -152,6 +167,14 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
 // The primary swapchain, limited to asynchronous-flip modifiers while a game
 // tears (scene_output_async.c).
 bool scene_output_configure_swapchain(struct rediwm_scene_output *out, const struct wlr_output_state *state);
+// The effect entry below `entries[at]` that its contrast_effect names, or NULL
+// (scene_output_contrast.c).
+const struct entry *scene_output_contrast_effect(const struct entry *entries, size_t len, size_t at);
+// Adds the whole device box of every entry that names effect `serial` to
+// `changed`: its colour is chosen for the whole box, so any change to what it
+// reads must redraw all of it.
+void scene_output_contrast_damage(const struct entry *entries, size_t len, uint64_t serial,
+    const struct output_view *v, pixman_region32_t *changed);
 bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
     struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop);
 

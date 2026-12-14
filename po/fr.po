@@ -821,7 +821,7 @@ msgstr "Annuler la configuration"
 msgid "Cancel test"
 msgstr "Annuler le test"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Cancelled"
 msgstr "Annulé"
 
@@ -1339,7 +1339,7 @@ msgstr "Impossible de supprimer tous les éléments"
 msgid "Could not delete. The file was kept."
 msgstr "Impossible de supprimer. Le fichier a été conservé."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not eject {name}"
 msgstr "Impossible d'éjecter {name}"
 
@@ -1359,7 +1359,7 @@ msgstr "Impossible de charger les applications"
 msgid "Could not load services. Try Refresh."
 msgstr "Impossible de charger les services. Essayez d'actualiser."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not mount {name}"
 msgstr "Impossible de monter {name}"
 
@@ -1657,7 +1657,7 @@ msgstr "Impossible de lancer la requête."
 msgid "Could not subscribe to service updates."
 msgstr "Impossible de s'abonner aux mises à jour des services."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not use the device"
 msgstr "Impossible d'utiliser le périphérique"
 
@@ -3472,8 +3472,8 @@ msgid "New File"
 msgstr "Nouveau fichier"
 
 #: src/files/app_dialogs.zig
-msgid "New File.txt"
-msgstr "Nouveau fichier.txt"
+msgid "New file"
+msgstr "Nouveau fichier"
 
 #: src/desktop/app_actions.zig
 msgid "New Folder"
@@ -3695,11 +3695,11 @@ msgstr "Ce n'est pas un dossier"
 msgid "Not accepting new jobs"
 msgstr "N'accepte pas de nouvelles tâches"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to eject {name}"
 msgstr "Non autorisé à éjecter {name}"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to mount {name}"
 msgstr "Non autorisé à monter {name}"
 
@@ -7059,15 +7059,15 @@ msgstr "{name} peut être retiré en toute sécurité"
 msgid "{name} could not be loaded · showing the default R"
 msgstr "Impossible de charger {name} · affichage du R par défaut"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is already mounted"
 msgstr "{name} est déjà monté"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is busy"
 msgstr "{name} est occupé"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is no longer available"
 msgstr "{name} n'est plus disponible"
 
@@ -7853,3 +7853,42 @@ msgstr "épaisseur panneau latéral"
 #, fuzzy
 msgid "taskbar compact titles"
 msgstr "barre tâches compacte titres"
+
+msgid "Could not load applications: {error}"
+msgstr "Impossible de charger les applications : {error}"
+
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr "Ce lanceur n’est pas approuvé. Faites un clic droit dessus et choisissez Autoriser le lancement."
+
+msgid "Could not start file operations"
+msgstr "Impossible de démarrer les opérations sur les fichiers"
+
+msgid "Files cannot be reached: no Wayland display"
+msgstr "Impossible de joindre Files : aucun affichage Wayland"
+
+msgid "Files cannot be reached: no runtime directory"
+msgstr "Impossible de joindre Files : aucun répertoire d’exécution"
+
+msgid "Files did not start; nothing was changed"
+msgstr "Files n’a pas démarré ; rien n’a été modifié"
+
+msgid "Files is not available; nothing was changed"
+msgstr "Files est indisponible ; rien n’a été modifié"
+
+msgid "Could not start Files; nothing was changed"
+msgstr "Impossible de démarrer Files ; rien n’a été modifié"
+
+msgid "Could not start the file operation"
+msgstr "Impossible de démarrer l’opération sur les fichiers"
+
+msgid "Could not change {item}: {error}"
+msgstr "Impossible de modifier {item} : {error}"
+
+msgid "Some items of {item} could not be changed"
+msgstr "Certains éléments de {item} n’ont pas pu être modifiés"
+
+msgid "This volume is read-only."
+msgstr "Ce volume est en lecture seule."
+
+msgid "Unknown transfer outcome, check device connection"
+msgstr "Résultat du transfert inconnu, vérifiez la connexion du périphérique"

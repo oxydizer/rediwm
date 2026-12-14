@@ -350,17 +350,16 @@ pub fn save(server: *Server, output: *Output, crop: ?wlr.Box) void {
 fn saveInner(server: *Server, output: *Output, crop: ?wlr.Box) !void {
     const gpa = @import("../main.zig").gpa;
     const mgr = server.screenshot_mgr orelse return error.CaptureUnavailable;
-    const home = server.environ.getPosix("HOME") orelse return error.NoHomeDirectory;
-    const directory = try std.fmt.allocPrint(gpa, "{s}/Screenshots", .{home});
-    defer gpa.free(directory);
-    try std.Io.Dir.cwd().createDirPath(server.io, directory);
-    var timespec: std.posix.timespec = undefined;
-    if (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.REALTIME, &timespec)) != .SUCCESS) return error.ClockFailed;
-    const path = try std.fmt.allocPrint(gpa, "{s}/Screenshot-{d}-{d}-{d}.png", .{ directory, timespec.sec, timespec.nsec, mgr.next_job_id });
-    defer gpa.free(path);
+    // The shared default destination: XDG_PICTURES_DIR (~/Pictures without
+    // configuration) plus Screenshots, named with the local timestamp. The
+    // worker publishes past collisions and reports the actual path.
+    const destination = @import("../capture/destination.zig");
+    const now_ns = std.Io.Clock.real.now(server.io).nanoseconds;
+    const base = try destination.defaultDestination(gpa, server.io, server.environ, destination.screenshot, @intCast(@divTrunc(now_ns, std.time.ns_per_s)));
+    defer gpa.free(base);
     var reply = std.heap.ArenaAllocator.init(gpa);
     defer reply.deinit();
-    const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = path, .crop = if (crop) |bounds| .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height } else null }, reply.allocator(), null, null);
+    const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = base, .crop = if (crop) |bounds| .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height } else null }, reply.allocator(), null, null, true);
     if (result == .err) report(server, i18n.tr("Screenshot failed"), result.err);
 }
 

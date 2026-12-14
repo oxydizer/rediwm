@@ -22,6 +22,7 @@ const paint = @import("ui").paint;
 const theme = @import("ui").theme;
 const scrollbar = @import("ui").widgets.scrollbar;
 const button = @import("ui").widgets.button;
+const interaction_surface = @import("ui").interaction_surface;
 const Rect = @import("ui").widgets.field.Rect;
 const anim = @import("ui").anim;
 const present = @import("../panel_present.zig");
@@ -65,6 +66,14 @@ pub const Popup = struct {
     hits: [288]Hit = undefined,
     hit_count: usize = 0,
     hover: ?usize = null,
+    /// Pointer position in logical popup coordinates; null once the pointer
+    /// has left. Drives the shared proximity glow, never keyboard focus.
+    pointer: ?[2]f32 = null,
+    /// Glow state for the controls of the last paint, recorded in paint
+    /// order beside the hit array. The popup is destroyed on close, so no
+    /// stale proximity survives a reopen.
+    glow: [288]interaction_surface.GlowEntry = @splat(.{}),
+    glow_count: usize = 0,
     /// Keyboard focus, by kind and job.
     focus: ?Focus = null,
     focus_id: u64 = 0,
@@ -156,10 +165,60 @@ pub const Popup = struct {
     }
 
     pub fn motion(self: *Popup, sx: f64, sy: f64) void {
-        const next = self.hit(@floatCast(sx / self.factor), @floatCast(sy / self.factor));
-        if (next == self.hover) return;
+        const x: f32 = @floatCast(sx / self.factor);
+        const y: f32 = @floatCast(sy / self.factor);
+        const next = self.hit(x, y);
+        self.pointer = .{ x, y };
+        // Proximity follows every motion, not only hovered-hit transitions:
+        // samples compare equal beyond glow reach, so distant or stationary
+        // pointers still request nothing.
+        const glow_moved = interaction_surface.resampleGlow(self.glow[0..self.glow_count], self.pointer);
+        if (next == self.hover and !glow_moved) return;
         self.hover = next;
         self.refresh();
+    }
+
+    pub fn pointerLeave(self: *Popup) void {
+        self.pointer = null;
+        const glow_cleared = interaction_surface.resampleGlow(self.glow[0..self.glow_count], null);
+        // The stale hover kept a row painted as hovered after the pointer
+        // left the popup; leave clears it like the wheel does.
+        const had_hover = self.hover != null;
+        self.hover = null;
+        if (glow_cleared or had_hover) self.refresh();
+    }
+
+    /// The scrolled list's rows are clipped to this strip.
+    pub fn listClip(self: *Popup) Rect {
+        return .{ .x = 8, .y = self.list_top, .w = width - 16, .h = self.height - self.list_top - self.footer_height };
+    }
+
+    /// Records one control's glow surface beside the hit just added and
+    /// samples it against the stored pointer. `clip` limits the visible
+    /// bounds the sample respects (the scrolled strip for list controls);
+    /// the sample's painter clips its own pixels.
+    pub fn addGlow(self: *Popup, surface: Rect, enabled: bool, radius: f32, clip: ?Rect) interaction_surface.ProximitySample {
+        if (self.glow_count == self.glow.len) return interaction_surface.inactive_sample;
+        const entry = &self.glow[self.glow_count];
+        entry.rect = surface;
+        entry.enabled = enabled;
+        entry.radius = radius;
+        entry.clip = clip;
+        self.glow_count += 1;
+        return interaction_surface.glowEntrySample(entry, self.pointer);
+    }
+
+    /// One hit plus its glow sample, as the row buttons take both together.
+    pub fn hitGlow(self: *Popup, box: Rect, focus: Focus, id: u64, clip: ?Rect) button.State {
+        const state = self.addHit(box, focus, id);
+        const sample = self.addGlow(box, true, 0, clip);
+        return .{
+            .focused = state.focused,
+            .pointer = state.pointer,
+            .proximity_distance = sample.distance,
+            .proximity_x = sample.x,
+            .proximity_y = sample.y,
+        };
     }
 
     fn hit(self: *Popup, x: f32, y: f32) ?usize {
@@ -340,6 +399,7 @@ pub const Popup = struct {
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         popup_style.background(&renderer, buf, width, self.height, if (side) 0 else popup_tail, tip, top, surface);
         self.hit_count = 0;
+        self.glow_count = 0;
         const summary = model.summary();
         self.paintHeader(&renderer, summary);
         if (live.len > 0) rows.paintTotal(&renderer, model);
@@ -375,7 +435,7 @@ pub const Popup = struct {
         if (summary.pausable > 0) {
             const resume_all = summary.all_paused;
             const box: Rect = .{ .x = width - 24 - 120, .y = 16, .w = 120, .h = 32 };
-            button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.addHit(box, .pause_all, 0));
+            button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.hitGlow(box, .pause_all, 0, null));
         }
         renderer.fillRect(20, header - 1, width - 40, 1, .{ .color = palette.border });
     }
@@ -385,13 +445,13 @@ pub const Popup = struct {
         const top = self.height - self.footer_height;
         renderer.fillRect(20, top + 2, width - 40, 1, .{ .color = palette.border });
         const files_box: Rect = .{ .x = 22, .y = top + 10, .w = 150, .h = 40 };
-        button.paint(renderer, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.addHit(files_box, .open_files, 0));
+        button.paint(renderer, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.hitGlow(files_box, .open_files, 0, null));
         const done = model.doneJobs().len;
         if (done == 0) return;
         var label_buf: [64]u8 = undefined;
         const label = i18n.fmt(&label_buf, i18n.tr("Clear finished ({count})"), .{ .count = done }) catch "";
         const clear_box: Rect = .{ .x = width - 22 - 176, .y = top + 10, .w = 176, .h = 40 };
-        button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = label }, self.addHit(clear_box, .clear_done, 0));
+        button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = label }, self.hitGlow(clear_box, .clear_done, 0, null));
     }
 };
 

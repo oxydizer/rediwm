@@ -65,7 +65,11 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     // A frozen test clock must not spin the output; the fixture advances
     // time and schedules the next frame itself. A failed paint stays dirty
     // so a later frame can retry.
-    return menu.dirty or (animating and !anim.clockOverridden());
+    // Reduced motion must not keep an output awake for spatial animation
+    // state retained from before a live settings change. The caret still
+    // needs its separate blink timeout.
+    return menu.dirty or (animating and !anim.clockOverridden() and
+        (!anim.reducedMotion() or caret.animating));
 }
 
 /// Samples the highlight glides; true when what would be painted (the

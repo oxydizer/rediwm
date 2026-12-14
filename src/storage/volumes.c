@@ -31,12 +31,16 @@ struct vol_monitor {
     size_t count;
     int dirty; /* `records` has not been taken yet */
     GQueue results;
+    size_t outstanding; /* protected by lock */
+    gboolean retiring; /* monitor thread only */
 };
 
 typedef struct {
     vol_monitor *m;
     int unmount;
     char object[sizeof(((vol_record *)0)->object)];
+    vol_result result;
+    GList link;
 } command;
 
 static void wake(vol_monitor *m)
@@ -120,6 +124,9 @@ static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
     GDBusProxy *proxy = interface_of(drive, UD_DRIVE);
     text_property(proxy, "ConnectionBus", r->bus, sizeof r->bus, 0);
     text_property(proxy, "Media", r->media, sizeof r->media, 0);
+    text_property(proxy, "WWN", r->hardware, sizeof r->hardware, 1);
+    if (!r->hardware[0])
+        text_property(proxy, "Serial", r->hardware, sizeof r->hardware, 1);
     r->removable = flag_property(proxy, "Removable");
     r->optical = flag_property(proxy, "Optical");
     if (proxy)
@@ -138,6 +145,8 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
     if (usable) {
         copy_path(r->object, sizeof r->object, path);
         text_property(block, "Device", r->device, sizeof r->device, 1);
+        text_property(block, "PreferredDevice", r->preferred_device, sizeof r->preferred_device, 1);
+        text_property(block, "IdUUID", r->uuid, sizeof r->uuid, 1);
         text_property(block, "IdLabel", r->label, sizeof r->label, 0);
         text_property(block, "HintName", r->hint_name, sizeof r->hint_name, 0);
         text_property(block, "IdType", r->fstype, sizeof r->fstype, 0);
@@ -249,16 +258,18 @@ static void on_properties(GDBusObjectManagerClient *manager, GDBusObjectProxy *o
     schedule(data);
 }
 
-static void push_result(vol_monitor *m, const vol_result *result)
+static void push_result(command *cmd, const vol_result *result)
 {
-    vol_result *copy = malloc(sizeof *copy);
-    if (!copy)
-        return;
-    *copy = *result;
+    vol_monitor *m = cmd->m;
+    cmd->result = *result;
+    cmd->link.data = cmd;
     g_mutex_lock(&m->lock);
-    g_queue_push_tail(&m->results, copy);
+    g_queue_push_tail_link(&m->results, &cmd->link);
+    gboolean done = --m->outstanding == 0 && m->retiring;
     wake(m);
     g_mutex_unlock(&m->lock);
+    if (done)
+        g_main_loop_quit(m->loop);
 }
 
 static void finish_command(GObject *source, GAsyncResult *res, gpointer data)
@@ -284,8 +295,7 @@ static void finish_command(GObject *source, GAsyncResult *res, gpointer data)
         g_free(name);
         g_error_free(error);
     }
-    push_result(cmd->m, &result);
-    free(cmd);
+    push_result(cmd, &result);
 }
 
 static gboolean run_command(gpointer data)
@@ -304,8 +314,7 @@ static gboolean run_command(gpointer data)
         result.unmount = cmd->unmount;
         copy_path(result.object, sizeof result.object, cmd->object);
         copy_text(result.code, sizeof result.code, "rediwm.Error.Gone");
-        push_result(m, &result);
-        free(cmd);
+        push_result(cmd, &result);
         return G_SOURCE_REMOVE;
     }
     GVariantBuilder options;
@@ -318,7 +327,23 @@ static gboolean run_command(gpointer data)
 
 static gboolean quit_loop(gpointer data)
 {
-    g_main_loop_quit(data);
+    vol_monitor *m = data;
+    g_mutex_lock(&m->lock);
+    m->retiring = TRUE;
+    gboolean done = m->outstanding == 0;
+    g_mutex_unlock(&m->lock);
+    if (done)
+        g_main_loop_quit(m->loop);
+    return G_SOURCE_REMOVE;
+}
+
+/* GDBusProxy signal subscriptions release their weak references on their
+ * subscription's thread-default context. An idle barrier below the default
+ * priority runs after those queued destroy notifications. */
+static gboolean subscriptions_drained(gpointer data)
+{
+    gboolean *done = data;
+    *done = TRUE;
     return G_SOURCE_REMOVE;
 }
 
@@ -328,8 +353,20 @@ static gpointer monitor_thread(gpointer data)
     g_main_context_push_thread_default(m->context);
 
     GError *error = NULL;
-    m->manager = g_dbus_object_manager_client_new_for_bus_sync(G_BUS_TYPE_SYSTEM, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE, UD_NAME,
+    char *address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SYSTEM, NULL, &error);
+    if (address) {
+        GDBusConnection *connection = g_dbus_connection_new_for_address_sync(address,
+            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+            NULL, NULL, &error);
+        g_free(address);
+        if (connection) {
+            /* Losing optional storage discovery must never terminate its host. */
+            g_dbus_connection_set_exit_on_close(connection, FALSE);
+            m->manager = g_dbus_object_manager_client_new_sync(connection, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE, UD_NAME,
                                                                UD_ROOT, NULL, NULL, NULL, NULL, &error);
+            g_object_unref(connection);
+        }
+    }
     if (error)
         g_error_free(error);
     if (m->manager) {
@@ -345,12 +382,24 @@ static gpointer monitor_thread(gpointer data)
     g_main_loop_run(m->loop);
 
     g_clear_object(&m->manager);
+    /* Disposing the object manager unsubscribes its GDBusProxy signals.
+     * The GDestroyNotify callbacks can still be queued on this context.
+     * Do not destroy the context until a lower-priority idle has run.
+     * This is GLib's documented signal-unsubscription cleanup barrier. */
+    gboolean subscriptions_done = FALSE;
+    GSource *barrier = g_idle_source_new();
+    g_source_set_priority(barrier, G_PRIORITY_LOW);
+    g_source_set_callback(barrier, subscriptions_drained, &subscriptions_done, NULL);
+    g_source_attach(barrier, m->context);
+    g_source_unref(barrier);
+    while (!subscriptions_done)
+        g_main_context_iteration(m->context, TRUE);
     g_main_context_pop_thread_default(m->context);
     g_main_loop_unref(m->loop);
     g_main_context_unref(m->context);
     free(m->records);
-    for (gpointer item; (item = g_queue_pop_head(&m->results));)
-        free(item);
+    for (GList *link; (link = g_queue_pop_head_link(&m->results));)
+        free(link->data);
     g_mutex_clear(&m->lock);
     close(m->wake_fd);
     free(m);
@@ -418,40 +467,56 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count)
     return changed;
 }
 
-static void submit(vol_monitor *m, const char *object, int unmount)
+static int submit(vol_monitor *m, const char *object, int unmount)
 {
+    if (!object || strlen(object) >= sizeof(((command *)0)->object) || !g_variant_is_object_path(object))
+        return 0;
     command *cmd = calloc(1, sizeof *cmd);
     if (!cmd)
-        return;
+        return 0;
     cmd->m = m;
     cmd->unmount = unmount;
     copy_path(cmd->object, sizeof cmd->object, object);
-    g_main_context_invoke(m->context, run_command, cmd);
+    g_mutex_lock(&m->lock);
+    m->outstanding++;
+    g_mutex_unlock(&m->lock);
+    GSource *source = g_idle_source_new();
+    g_source_set_priority(source, G_PRIORITY_DEFAULT);
+    g_source_set_callback(source, run_command, cmd, NULL);
+    g_source_attach(source, m->context);
+    g_source_unref(source);
+    return 1;
 }
 
-void vol_mount(vol_monitor *m, const char *object)
+int vol_try_mount(vol_monitor *m, const char *object)
 {
-    submit(m, object, 0);
+    return submit(m, object, 0);
 }
 
-void vol_unmount(vol_monitor *m, const char *object)
+int vol_try_unmount(vol_monitor *m, const char *object)
 {
-    submit(m, object, 1);
+    return submit(m, object, 1);
 }
 
 int vol_next_result(vol_monitor *m, vol_result *out)
 {
     g_mutex_lock(&m->lock);
-    vol_result *next = g_queue_pop_head(&m->results);
+    GList *link = g_queue_pop_head_link(&m->results);
     g_mutex_unlock(&m->lock);
-    if (!next)
+    if (!link)
         return 0;
-    *out = *next;
+    command *next = link->data;
+    *out = next->result;
     free(next);
     return 1;
 }
 
 void vol_stop(vol_monitor *m)
 {
-    g_main_context_invoke(m->context, quit_loop, m->loop);
+    /* Invoke could run inline before the new monitor enters its loop. */
+    GSource *source = g_idle_source_new();
+    g_source_set_priority(source, G_PRIORITY_HIGH);
+    g_source_set_callback(source, quit_loop, m, NULL);
+    g_source_attach(source, m->context);
+    g_source_unref(source);
 }

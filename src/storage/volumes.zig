@@ -1,4 +1,4 @@
-//! Files' device list: which of UDisks2's volumes the sidebar shows and how it
+//! Shared storage discovery, classification and operations for Files and Desktop.
 //! names them, over the GLib thread in volumes.c (which only transports).
 //!
 //! A volume stays listed while its device is attached, mounted or not, so
@@ -7,6 +7,7 @@ const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const c = @import("c_volumes");
+pub const Record = c.vol_record;
 
 pub const Kind = enum {
     /// Flash media: USB sticks and memory cards.
@@ -30,11 +31,11 @@ pub const Volume = struct {
 /// anywhere else (/, /home, /boot) are not the user's to browse as devices.
 const user_roots = [_][]const u8{ "/run/media/", "/media/", "/mnt/" };
 
-fn text(field: []const u8) []const u8 {
+pub fn text(field: []const u8) []const u8 {
     return std.mem.sliceTo(field, 0);
 }
 
-fn inUserRoot(path: []const u8) bool {
+pub fn inUserRoot(path: []const u8) bool {
     for (user_roots) |root| if (std.mem.startsWith(u8, path, root)) return true;
     return false;
 }
@@ -52,10 +53,22 @@ pub fn kindOf(record: *const c.vol_record) Kind {
     return if (record.removable != 0 or std.mem.startsWith(u8, text(&record.media), "flash")) .stick else .drive;
 }
 
+pub fn nameOf(record: *const Record) []const u8 {
+    const label = text(&record.label);
+    return if (label.len > 0) label else text(&record.hint_name);
+}
+
+pub fn deviceLabel(label: []const u8, bytes: u64, buf: []u8) []const u8 {
+    if (label.len > 0) return label;
+    var size: [32]u8 = undefined;
+    const formatted = @import("ui").value_format.formatSize(@intCast(@min(bytes, std.math.maxInt(i64))), &size);
+    return i18n.fmt(buf, tr("{size} Volume"), .{ .size = formatted }) catch tr("Volume");
+}
+
 /// Null for volumes that are not listed. Strings are copied into `arena`.
 pub fn classify(arena: std.mem.Allocator, record: *const c.vol_record) !?Volume {
     if (!shown(record)) return null;
-    const label = if (text(&record.label).len > 0) text(&record.label) else text(&record.hint_name);
+    const label = nameOf(record);
     const mount = text(&record.mount);
     return .{
         .id = try arena.dupe(u8, text(&record.object)),
@@ -170,28 +183,32 @@ pub const Monitor = struct {
 
     /// Updates `list` if the volumes changed since the last call; true if so.
     pub fn take(self: Monitor, allocator: std.mem.Allocator, list: *List) !bool {
-        var records: [*c]c.vol_record = null;
-        var count: usize = 0;
-        if (c.vol_take(self.handle, &records, &count) == 0) return false;
-        defer std.c.free(records);
-        try list.replace(allocator, if (count == 0) &.{} else records[0..count]);
+        const records = self.takeRecords() orelse return false;
+        defer freeRecords(records);
+        try list.replace(allocator, records);
         return true;
     }
 
-    pub fn mount(self: Monitor, id: []const u8) void {
-        var buf: [160]u8 = undefined;
-        if (id.len >= buf.len) return;
-        @memcpy(buf[0..id.len], id);
-        buf[id.len] = 0;
-        c.vol_mount(self.handle, &buf);
+    pub fn takeRecords(self: Monitor) ?[]const Record {
+        var records: [*c]c.vol_record = null;
+        var count: usize = 0;
+        if (c.vol_take(self.handle, &records, &count) == 0) return null;
+        return if (count == 0) &.{} else records[0..count];
     }
 
-    pub fn unmount(self: Monitor, id: []const u8) void {
-        var buf: [160]u8 = undefined;
-        if (id.len >= buf.len) return;
+    /// True means the request was accepted, not that it succeeded.
+    pub fn tryMount(self: Monitor, id: []const u8) bool {
+        if (id.len == 0 or id.len >= 160 or std.mem.indexOfScalar(u8, id, 0) != null) return false;
+        var buf: [160]u8 = @splat(0);
         @memcpy(buf[0..id.len], id);
-        buf[id.len] = 0;
-        c.vol_unmount(self.handle, &buf);
+        return c.vol_try_mount(self.handle, &buf) != 0;
+    }
+
+    pub fn tryUnmount(self: Monitor, id: []const u8) bool {
+        if (id.len == 0 or id.len >= 160 or std.mem.indexOfScalar(u8, id, 0) != null) return false;
+        var buf: [160]u8 = @splat(0);
+        @memcpy(buf[0..id.len], id);
+        return c.vol_try_unmount(self.handle, &buf) != 0;
     }
 
     pub fn nextResult(self: Monitor) ?Result {
@@ -199,6 +216,10 @@ pub const Monitor = struct {
         return if (c.vol_next_result(self.handle, &result) != 0) result else null;
     }
 };
+
+pub fn freeRecords(records: []const Record) void {
+    if (records.len != 0) std.c.free(@constCast(records.ptr));
+}
 
 fn testRecord(object: []const u8) c.vol_record {
     var record = std.mem.zeroes(c.vol_record);
@@ -286,4 +307,13 @@ test "volumes: failures read as sentences" {
     result.code = std.mem.zeroes(@TypeOf(result.code));
     result.unmount = 0;
     try std.testing.expectEqualStrings("Could not mount BACKUP", failureMessage(&buf, &result, "BACKUP"));
+}
+
+test "volumes: invalid request IDs never reach the transport" {
+    const monitor: Monitor = .{ .handle = undefined };
+    const oversized = @as([160]u8, @splat('a'));
+    for ([_][]const u8{ "", &oversized, "/bad\x00id" }) |id| {
+        try std.testing.expect(!monitor.tryMount(id));
+        try std.testing.expect(!monitor.tryUnmount(id));
+    }
 }

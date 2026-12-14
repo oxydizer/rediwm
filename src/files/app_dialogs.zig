@@ -282,7 +282,7 @@ pub fn openNewFileDialog(self: *App) void {
         .kind = .new_file,
         .title = tr("New File"),
     };
-    dlg.edit.text.appendSlice(self.allocator, tr("New File.txt")) catch return;
+    dlg.edit.text.appendSlice(self.allocator, tr("New file")) catch return;
     dlg.edit.cursor = dlg.edit.text.items.len;
     dlg.edit.select_all = true;
     self.dialog = dlg;

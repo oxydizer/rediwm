@@ -124,6 +124,7 @@ pub const IconId = enum {
     trash,
     /// Filled bin used by the desktop's built-in Trash icon.
     trash_can,
+    trash_can_full,
     play,
     pause,
     /// Media transport: a bar before a leftward triangle, its mirror, and a square.

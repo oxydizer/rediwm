@@ -9,7 +9,7 @@ import tempfile
 import time
 from PIL import Image
 from ipc_client import IPCClient, IPCError, ROOT, spawn_compositor, stop_process
-from screenshot_tool import wait_for
+from screenshot_tool import SHOT_NAME, wait_for
 
 
 def cpu_seconds(process):
@@ -86,21 +86,34 @@ def saving(tmp, hook, mode):
             ipc.wait_for("wallpaper_presented", timeout_ms=10000)
             ipc.key_press("Print")
             wait_for(marker.exists, "save hook did not see a staging file")
-            folder = tmp / "Screenshots"
+            folder = tmp / "Pictures" / "Screenshots"
             assert not list(folder.glob("*.png")), "final PNG name exposed before write completed"
-            expected = "Screenshot saved and copied" if mode == "interrupt" else "Screenshot failed"
+            if mode == "publish_race":
+                # The hook wins the base name once, mid-publish; the capture
+                # must suffix past it without touching the winner.
+                expected = "Screenshot saved and copied"
+            else:
+                expected = "Screenshot saved and copied" if mode == "interrupt" else "Screenshot failed"
             wait_for(lambda: expected in json.dumps(ipc.get_notifications()), "save did not report its actual outcome")
             assert not list(folder.glob(".rediwm-screenshot-*")), "staging file leaked"
             files = list(folder.glob("*.png"))
             if mode == "interrupt":
                 assert len(files) == 1 and files[0].stat().st_size > 0
+                assert SHOT_NAME.match(files[0].name), files[0].name
                 with Image.open(files[0]) as image:
                     image.verify()
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 result = subprocess.run(["wl-paste", "--no-newline", "--type", "image/png"], env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display), capture_output=True, timeout=5, check=True)
                 assert result.stdout == files[0].read_bytes()
             elif mode == "publish_race":
-                assert len(files) == 1 and files[0].read_bytes() == b"existing destination"
+                assert len(files) == 2, files
+                winner = [p for p in files if p.read_bytes() == b"existing destination"]
+                saved = [p for p in files if p not in winner]
+                assert len(winner) == 1 and len(saved) == 1, files
+                assert SHOT_NAME.match(saved[0].name) and "-001" in saved[0].name, saved[0].name
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                result = subprocess.run(["wl-paste", "--no-newline", "--type", "image/png"], env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display), capture_output=True, timeout=5, check=True)
+                assert result.stdout == saved[0].read_bytes(), "clipboard did not hold the suffixed capture"
             else:
                 assert files == [], files
             assert process.poll() is None

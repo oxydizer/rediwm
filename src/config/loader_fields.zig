@@ -196,6 +196,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .projection_motion_period = .{ .float = .{ .min = 1, .max = 20 } },
     .projection_widget_focus = .boolean,
     .popup_material_enabled = .boolean,
+    .taskbar_material_enabled = .boolean,
     .popup_material = .enumeration,
     .popup_material_intensity = .{ .float = .{ .min = 0, .max = 1 } },
     .popup_material_animated = .boolean,
@@ -226,6 +227,9 @@ pub const idle_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(IdleConfig), 
 
 pub const desktop_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(DesktopConfig), FieldRule, null) = .{
     .enabled = .boolean,
+    .show_home = .boolean,
+    .show_trash = .boolean,
+    .show_mounted_volumes = .boolean,
 };
 
 pub const ipc_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(IpcConfig), FieldRule, null) = .{

@@ -102,6 +102,31 @@ test "a repository's listing comes first, with a provisional Git result, and the
     } else return error.NewFileNotSeen;
 }
 
+test "an empty parent .git never starts a Git scan" {
+    if (!@import("install_paths").git_integration) return error.SkipZigTest;
+
+    var template = "/tmp/rediwm-files-empty-parent-XXXXXX".*;
+    const made = c.mkdtemp(&template) orelse return error.SkipZigTest;
+    const root = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
+
+    var dir = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer dir.close(io);
+    try dir.createDirPath(io, ".git");
+    try dir.createDirPath(io, "plain");
+
+    const child = try std.fmt.allocPrint(mem, "{s}/plain", .{root});
+    defer mem.free(child);
+    const w = try worker_mod.Worker.init(std.heap.c_allocator, io, std.testing.environ, child);
+    defer w.deinit();
+
+    const listing = try waitSnapshot(w);
+    defer listing.destroy();
+    try std.testing.expectEqual(worker_mod.GitState.none, listing.git.?.state);
+    _ = c.usleep(200_000);
+    try std.testing.expect(w.takeGit() == null);
+}
+
 test "an ordinary folder gets its Git answer with the listing, and no scan" {
     if (!@import("install_paths").git_integration) return error.SkipZigTest;
     var buf: [64]u8 = undefined;

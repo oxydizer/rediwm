@@ -31,6 +31,26 @@ RediWM's own RGB attachment importer separately checks that all modifier
 planes refer to the same backing object. A system wlroots build needs the
 equivalent client-side fix independently.
 
+`0005-vulkan-submit-prefix-hook.patch` adds an optional callback to prefix
+Vulkan submissions with a caller-owned command buffer. It covers the render
+pass and staging/readback submit sites in wlroots 0.20.2. With no callback or
+no buffer returned, a submit uses its original commands. If the first batch
+has a wait, the prefix goes in an earlier batch of the same queue call so it
+can execute before that wait. The caller retains the buffer through GPU
+completion. The hook has no dependency on RediWM scheduling.
+
+On a wlroots upgrade, recheck every path that submits to the renderer's
+graphics queue, including staging, readback and error paths. Check that the
+hook preserves the order and scopes of existing waits and signals. RediWM
+resolves the optional symbol at runtime and uses both standalone markers
+with an unpatched library.
+
+`0006-release-vulkan-textures-on-teardown.patch` releases uploaded textures
+that still remember a command buffer when the renderer is destroyed. At that
+point the device has been drained and its deferred-destruction lists have
+already been processed. Leaving the stale command-buffer pointer in place
+would enqueue the image and its memory on a list that will never run again.
+
 `scripts/build-wlroots.sh` applies these patches to the checksummed wlroots
 release. Its build cache includes the patch contents. To enable the policy,
 including on systems that already package wlroots:

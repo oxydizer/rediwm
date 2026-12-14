@@ -17,7 +17,7 @@ const header = @import("header.zig");
 const draw = @import("app_draw.zig");
 const formats = @import("../player/formats.zig");
 const player_link = @import("player_link.zig");
-const volumes_mod = @import("volumes.zig");
+const volumes_mod = @import("../storage/volumes.zig");
 
 /// The progress ring repaints this often while it moves.
 const tick_ms = 250;

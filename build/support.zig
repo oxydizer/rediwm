@@ -18,6 +18,8 @@ pub const CHeaders = struct {
     archive: *std.Build.Module,
     /// FFmpeg, libva and libdrm (`c_av`), for rediwm-video.
     av: *std.Build.Module,
+    /// GBM and DRM fourcc (`c_gbm`), for the recorder's capture pool.
+    gbm: *std.Build.Module,
 };
 
 pub const gfx_libs = [_][]const u8{ "cairo", "fontconfig", "freetype2", "harfbuzz", "xkbcommon" };
@@ -31,6 +33,7 @@ pub fn cHeaders(build: *std.Build, target: std.Build.ResolvedTarget, optimize: s
         .png = cHeader(build, target, optimize, build.path("src/c/png.h"), &.{"libpng16"}),
         .archive = cHeader(build, target, optimize, build.path("src/c/archive.h"), &.{"libarchive"}),
         .av = cHeader(build, target, optimize, build.path("src/c/av.h"), &av_libs),
+        .gbm = cHeader(build, target, optimize, build.path("src/c/gbm.h"), &.{ "gbm", "libdrm" }),
     };
 }
 
@@ -85,7 +88,7 @@ pub fn addBassDsp(build: *std.Build, target: std.Build.ResolvedTarget) void {
 pub const projection_sources = [_][]const u8{ "src/projection.c", "src/projection_props.c", "src/projection_resolve.c", "src/projection_present.c", "src/projection_pass.c", "src/projection_pick.c" };
 
 /// scene_output.c and its parts (scene_output_internal.h).
-pub const scene_output_sources = [_][]const u8{ "src/scene_output.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_draw.c", "src/scene_output_panorama.c", "src/scene_output_cover_flow.c", "src/scene_output_ribbon.c", "src/scene_output_snapshot.c", "src/scene_output_async.c" };
+pub const scene_output_sources = [_][]const u8{ "src/scene_output.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c", "src/scene_output_draw.c", "src/scene_output_panorama.c", "src/scene_output_cover_flow.c", "src/scene_output_ribbon.c", "src/scene_output_snapshot.c", "src/scene_output_async.c" };
 
 pub fn addVulkan(module: *std.Build.Module, enabled: bool) void {
     if (!enabled) return;
@@ -174,9 +177,9 @@ fn patchVterm(build: *std.Build, dependency: *std.Build.Dependency, comptime ste
 }
 
 pub fn addVolumes(build: *std.Build, module: *std.Build.Module) void {
-    module.addIncludePath(build.path("src/files"));
-    module.addCSourceFile(.{ .file = build.path("src/files/volumes.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addImport("c_volumes", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/files/volumes.h"), &.{}));
+    module.addIncludePath(build.path("src/storage"));
+    module.addCSourceFile(.{ .file = build.path("src/storage/volumes.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addImport("c_volumes", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/storage/volumes.h"), &.{}));
     inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 
@@ -200,7 +203,7 @@ pub fn addShellUi(build: *std.Build, module: *std.Build.Module) void {
 pub fn addShellIcons(build: *std.Build, module: *std.Build.Module) void {
     module.addAnonymousImport("redi-logo", .{ .root_source_file = build.path("assets/redi-logo.svg") });
     module.addAnonymousImport("rediwm-settings-icon", .{ .root_source_file = build.path("assets/icons/rediwm-settings.png") });
-    inline for (.{ "git-branch", "home", "folder", "terminal", "settings", "keyboard", "edit", "mouse", "touchpad", "trackball", "display", "music", "headphones", "wifi", "ethernet", "globe", "bluetooth", "battery", "notification-bell", "speaker", "speaker-zero", "speaker-low", "speaker-medium", "speaker-high", "speaker-xmark", "power-button", "clock", "hourglass", "stopwatch", "cpu", "ram", "lock", "logout", "restart", "eye", "eye-off", "refresh", "cut", "copy", "paste", "trash-outline", "trash", "view-grid", "view-list", "sort", "filter", "zoom-in", "zoom-out", "rotate", "crop", "undo", "save", "fit", "print", "open", "usb-stick", "drive", "eject", "users", "squares", "divide", "shield", "desktop-canvas", "desktop-tiles", "desktop-scroll", "pin", "pin-off", "layers", "repeat", "repeat-one" }) |name| {
+    inline for (.{ "git-branch", "home", "folder", "terminal", "settings", "keyboard", "edit", "mouse", "touchpad", "trackball", "display", "music", "headphones", "wifi", "ethernet", "globe", "bluetooth", "battery", "notification-bell", "speaker", "speaker-zero", "speaker-low", "speaker-medium", "speaker-high", "speaker-xmark", "power-button", "clock", "hourglass", "stopwatch", "cpu", "ram", "lock", "logout", "restart", "eye", "eye-off", "refresh", "cut", "copy", "paste", "trash-outline", "trash", "trash-full", "view-grid", "view-list", "sort", "filter", "zoom-in", "zoom-out", "rotate", "crop", "undo", "save", "fit", "print", "open", "usb-stick", "drive", "eject", "users", "squares", "divide", "shield", "desktop-canvas", "desktop-tiles", "desktop-scroll", "pin", "pin-off", "layers", "repeat", "repeat-one" }) |name| {
         module.addAnonymousImport("shell-icon-" ++ name, .{ .root_source_file = build.path("assets/icons/" ++ name ++ ".svg") });
     }
 }

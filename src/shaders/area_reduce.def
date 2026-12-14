@@ -1,0 +1,4 @@
+UNIFORM(sampler2D, tex, 1, frag, highp)
+UNIFORM(vec2, step_uv, 1, frag, highp)
+UNIFORM(vec2, src_scale, 1, frag, highp)
+UNIFORM(vec4, limits, 1, frag, highp)

@@ -8,7 +8,7 @@ const App = @import("app.zig").App;
 const c = @import("c_gfx");
 const platform = @import("platform");
 const recent = @import("recent.zig");
-const volumes_mod = @import("volumes.zig");
+const volumes_mod = @import("../storage/volumes.zig");
 const header = @import("header.zig");
 const pins_mod = @import("pins.zig");
 const pins_store = @import("pins_store.zig");
@@ -16,7 +16,6 @@ const app_requests = @import("app_requests.zig");
 const places_start = App.places_start;
 const pin_base = App.pin_base;
 const Row = App.Row;
-const formatSize = @import("app_draw.zig").formatSize;
 
 pub fn deviceBase(self: *const App) usize {
     return pin_base + self.pins.items.items.len;
@@ -515,10 +514,7 @@ pub fn cancelBookmarkPress(self: *App) void {
 
 /// What the sidebar and status line call a volume.
 pub fn deviceLabel(volume: *const volumes_mod.Volume, buf: []u8) []const u8 {
-    if (volume.label.len > 0) return volume.label;
-    var size: [32]u8 = undefined;
-    const bytes: i64 = @intCast(@min(volume.size, std.math.maxInt(i64)));
-    return i18n.fmt(buf, tr("{size} Volume"), .{ .size = formatSize(bytes, &size) }) catch tr("Volume");
+    return volumes_mod.deviceLabel(volume.label, volume.size, buf);
 }
 
 /// Starts watching for volumes. Once, after the window exists.
@@ -553,8 +549,13 @@ pub fn startDeviceOp(self: *App, volume: *const volumes_mod.Volume, unmount: boo
     const monitor = self.devices orelse return;
     if (self.device_op != null) return;
     const id = self.allocator.dupe(u8, volume.id) catch return;
+    const accepted = if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+    if (!accepted) {
+        self.allocator.free(id);
+        self.setStatusNotice(tr("Could not start device operation"), true);
+        return;
+    }
     self.device_op = .{ .id = id, .unmount = unmount, .open = open, .navigation = self.navigation_count };
-    if (unmount) monitor.unmount(volume.id) else monitor.mount(volume.id);
     // Unmounting waits for pending writes, which can take a while.
     self.setStatusNotice(if (unmount) tr("Ejecting…") else tr("Mounting…"), false);
 }
@@ -590,6 +591,7 @@ pub fn ejectDevice(self: *App, k: usize) void {
 
 pub fn deviceResult(self: *App, result: *const volumes_mod.Result) void {
     const device_op = self.device_op orelse return;
+    if (device_op.unmount != (result.unmount != 0) or !std.mem.eql(u8, device_op.id, volumes_mod.resultId(result))) return;
     self.device_op = null;
     defer self.allocator.free(device_op.id);
     var label_buf: [96]u8 = undefined;

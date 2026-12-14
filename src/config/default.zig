@@ -240,6 +240,7 @@ pub const source =
     \\projection_motion_period = 5   # 1-20 seconds from one pass to the next; always: the length of one pass
     \\projection_widget_focus = true # the beam also projects the control under the pointer on a projected surface
     \\popup_material_enabled = false # shader backgrounds behind the Start menu and taskbar popups' controls
+    \\taskbar_material_enabled = false # apply the selected surface material to the taskbar
     \\popup_material        = "smoke" # smoke, frosted (translucent glass over the blurred backdrop) or clear (no background)
     \\popup_material_intensity = 0.65 # 0.0-1.0
     \\popup_material_animated = true # let the material drift; reduced motion keeps it still
@@ -273,7 +274,8 @@ pub const source =
     \\# ───────────────────────────────────────────────
     \\# Animations — springs by default; hot-reload keeps in-flight velocity
     \\# ───────────────────────────────────────────────
-    \\# Optional soft flame trails while dragging windows. No effect resources or
+    \\# Optional soft flame and glow effects while moving, resizing and
+    \\# minimizing windows. No effect resources or
     \\# animation wakeups while disabled. Respects animations/reduced motion.
     \\# Settings → Appearance → Effects switches each one on and off.
     \\# [effects.window_move]
@@ -402,6 +404,9 @@ pub const source =
     \\
     \\[desktop]
     \\enabled = true                # desktop icons and wallpaper from ~/Desktop
+    \\show_home = true
+    \\show_trash = true
+    \\show_mounted_volumes = false
     \\
     \\# [notifications]
     \\# daemon = "dunst"            # optional external daemon; restart required

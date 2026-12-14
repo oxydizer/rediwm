@@ -818,7 +818,7 @@ msgstr "Cancelar configuración"
 msgid "Cancel test"
 msgstr "Cancelar prueba"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Cancelled"
 msgstr "Cancelado"
 
@@ -1336,7 +1336,7 @@ msgstr "No se pudieron eliminar todos los elementos"
 msgid "Could not delete. The file was kept."
 msgstr "No se pudo eliminar. Se conservó el archivo."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not eject {name}"
 msgstr "No se pudo expulsar {name}"
 
@@ -1356,7 +1356,7 @@ msgstr "No se pudieron cargar las aplicaciones"
 msgid "Could not load services. Try Refresh."
 msgstr "No se pudieron cargar los servicios. Prueba Actualizar."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not mount {name}"
 msgstr "No se pudo montar {name}"
 
@@ -1654,7 +1654,7 @@ msgstr "No se pudo iniciar la solicitud."
 msgid "Could not subscribe to service updates."
 msgstr "No se pudo suscribir a las actualizaciones de servicios."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not use the device"
 msgstr "No se pudo usar el dispositivo"
 
@@ -3469,8 +3469,8 @@ msgid "New File"
 msgstr "Archivo nuevo"
 
 #: src/files/app_dialogs.zig
-msgid "New File.txt"
-msgstr "Archivo nuevo.txt"
+msgid "New file"
+msgstr "Archivo nuevo"
 
 #: src/desktop/app_actions.zig
 msgid "New Folder"
@@ -3692,11 +3692,11 @@ msgstr "No es una carpeta"
 msgid "Not accepting new jobs"
 msgstr "No acepta trabajos nuevos"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to eject {name}"
 msgstr "Sin autorización para expulsar {name}"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to mount {name}"
 msgstr "Sin autorización para montar {name}"
 
@@ -7056,15 +7056,15 @@ msgstr "{name} se puede retirar con seguridad"
 msgid "{name} could not be loaded · showing the default R"
 msgstr "No se pudo cargar {name} · se muestra la R predeterminada"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is already mounted"
 msgstr "{name} ya está montado"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is busy"
 msgstr "{name} está ocupado"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is no longer available"
 msgstr "{name} ya no está disponible"
 
@@ -7850,3 +7850,42 @@ msgstr "grosor panel lateral"
 #, fuzzy
 msgid "taskbar compact titles"
 msgstr "barra tareas compacta títulos"
+
+msgid "Could not load applications: {error}"
+msgstr "No se pudieron cargar las aplicaciones: {error}"
+
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr "Este lanzador no es de confianza. Haga clic con el botón derecho y elija Permitir el inicio."
+
+msgid "Could not start file operations"
+msgstr "No se pudieron iniciar las operaciones de archivos"
+
+msgid "Files cannot be reached: no Wayland display"
+msgstr "No se puede acceder a Files: no hay pantalla Wayland"
+
+msgid "Files cannot be reached: no runtime directory"
+msgstr "No se puede acceder a Files: no hay directorio de ejecución"
+
+msgid "Files did not start; nothing was changed"
+msgstr "Files no se inició; no se cambió nada"
+
+msgid "Files is not available; nothing was changed"
+msgstr "Files no está disponible; no se cambió nada"
+
+msgid "Could not start Files; nothing was changed"
+msgstr "No se pudo iniciar Files; no se cambió nada"
+
+msgid "Could not start the file operation"
+msgstr "No se pudo iniciar la operación de archivos"
+
+msgid "Could not change {item}: {error}"
+msgstr "No se pudo cambiar {item}: {error}"
+
+msgid "Some items of {item} could not be changed"
+msgstr "No se pudieron cambiar algunos elementos de {item}"
+
+msgid "This volume is read-only."
+msgstr "Este volumen es de solo lectura."
+
+msgid "Unknown transfer outcome, check device connection"
+msgstr "Resultado de transferencia desconocido, compruebe la conexión del dispositivo"

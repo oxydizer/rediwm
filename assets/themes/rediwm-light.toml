@@ -133,7 +133,6 @@ start_button_logo_color = "#1F2430"
 # Deeper green for attention, error and critical-state accents.
 file_broken = "#168579"
 battery_critical = "#168579"
-desktop_notice_bg = "rgba(8,42,36,0.95)"
 
 [layout]
 taskbar_position = "bottom"

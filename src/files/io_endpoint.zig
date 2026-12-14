@@ -543,7 +543,7 @@ pub const Endpoint = struct {
         const consumer = self.ensureConsumer(conn, id) orelse return;
         const payload = buildPayload(self.allocator, submit) catch
             return self.reply(conn, id, .INTERNAL_ERROR, "Out of memory");
-        var command: io_service.Command = .{ .kind = .submit_job, .payload = payload };
+        var command: io_service.Command = .{ .kind = .submit_job, .payload = payload, .desktop_notification = submit.desktop_notification };
         defer command.deinitPayload();
         const job_id = consumer.submit(&command) catch |err| return switch (err) {
             error.TooManyJobs => self.reply(conn, id, .RESOURCE_LIMIT, "Too many jobs at once"),
@@ -555,7 +555,10 @@ pub const Endpoint = struct {
             conn.submitted = true;
             _ = self.submitters.fetchAdd(1, .acq_rel);
         }
-        const line = wire.formatSubmitted(self.allocator, id, job_id) catch return self.closeConnection(conn);
+        const line = (if (submit.desktop_notification)
+            wire.formatDesktopSubmitted(self.allocator, id, job_id)
+        else
+            wire.formatSubmitted(self.allocator, id, job_id)) catch return self.closeConnection(conn);
         defer self.allocator.free(line);
         self.queue(conn, line);
     }

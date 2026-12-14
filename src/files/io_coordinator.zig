@@ -4,6 +4,7 @@
 //! It owns all access to Runtime after startup; windows retain only Service
 //! handles and immutable updates.
 const std = @import("std");
+const builtin = @import("builtin");
 const io_thread_guard = @import("io_thread_guard.zig");
 const stalls_mod = @import("io_coordinator_stalls.zig");
 const io_service_tasks = @import("io_service_tasks.zig");
@@ -57,6 +58,11 @@ pub const Published = struct {
     last_progress_ms: i64 = 0,
     last_sample_ms: i64 = 0,
     retirement_requested: bool = false,
+    terminal_decided: bool = false,
+    terminal_publication_failures: u8 = 0,
+    terminal_publication_abandoned: bool = false,
+    terminal_finished_at_ms: i64 = 0,
+
     /// The job's first source and its destination, owned: where a stuck
     /// task may be waiting (`io_coordinator_stalls.zig`). Null when unknown.
     source_path: ?[]u8 = null,
@@ -70,6 +76,27 @@ pub const Published = struct {
     /// Submitted by an endpoint client: its per-source results are built
     /// when it ends (`io_coordinator_results.zig`).
     report_results: bool = false,
+
+    /// Permit one retry before explicitly abandoning a missing terminal record.
+    fn noteTerminalPublicationFailure(self: *Published) bool {
+        self.terminal_publication_failures += 1;
+        self.terminal_publication_abandoned = self.terminal_publication_failures >= 2;
+        return self.terminal_publication_abandoned;
+    }
+
+    /// Claim terminal side effects independently of record publication.
+    fn claimTerminal(self: *Published, next: *io_service.JobRecord, now: i64) bool {
+        if (!next.state.isTerminal()) return false;
+        if (self.terminal_decided) {
+            next.finished_at_ms = self.terminal_finished_at_ms;
+            return false;
+        }
+        self.terminal_decided = true;
+        self.terminal_finished_at_ms = if (next.finished_at_ms != 0) next.finished_at_ms else now;
+        const first = next.finished_at_ms == 0;
+        next.finished_at_ms = self.terminal_finished_at_ms;
+        return first;
+    }
 
     pub fn setPaths(self: *Published, allocator: std.mem.Allocator, source: ?[]const u8, destination: ?[]const u8) void {
         if (source) |path| self.source_path = allocator.dupe(u8, path) catch null;
@@ -123,10 +150,19 @@ const codes = @import("io_coordinator_codes.zig");
 pub const RejectionCode = codes.RejectionCode;
 pub const rejectionCode = codes.rejectionCode;
 
+/// Test-only callbacks observe each attempted boundary and may inject an error.
+/// Returning null delegates to the real service/runtime. Fixture owns context.
+pub const PublicationTestHooks = struct {
+    context: *anyopaque,
+    before_update: *const fn (*anyopaque, io_service.JobRecord) ?anyerror,
+    before_retirement: *const fn (*anyopaque, JobId) ?anyerror,
+};
+
 pub const Coordinator = struct {
     allocator: Allocator,
     service: *io_service.Service,
     runtime: *io_runtime.Runtime,
+    publication_test_hooks: if (builtin.is_test) ?PublicationTestHooks else void = if (builtin.is_test) null else {},
     /// Delete, trash and empty-trash jobs (`io_coordinator_deletions.zig`).
     deletion_pool: *io_deletion.Pool = undefined,
     deletion_context: io_deletion.Context = undefined,
@@ -455,6 +491,7 @@ pub const Coordinator = struct {
             // commands built without the Service, in tests.
             .id = routed.command.job_id,
             .origin_window_id = routed.window_id,
+            .desktop_notification = routed.command.desktop_notification,
             .submit_tag = routed.command.submit_tag,
             .started_at_ms = wallClockMs(),
         };
@@ -490,6 +527,10 @@ pub const Coordinator = struct {
         self.service.createJobRecord(record, true) catch |err| {
             std.log.err("Files job record for job {d} failed: {s}", .{ job_id, @errorName(err) });
             std.debug.assert(manager.discardPlanningJob(job_id));
+            record.state = .failed;
+            record.error_code = @backingInt(rejectionCode(err));
+            record.finished_at_ms = wallClockMs();
+            if (record.desktop_notification) notify.jobEnded(self, record);
             return;
         };
         self.published.putAssumeCapacity(job_id, .{
@@ -525,9 +566,11 @@ pub const Coordinator = struct {
         record.finished_at_ms = record.started_at_ms;
         self.service.createJobRecord(record.*, true) catch |create_err| {
             std.log.err("Files failed-submit record failed: {s}", .{@errorName(create_err)});
+            if (record.desktop_notification) notify.jobEnded(self, record.*);
             return;
         };
         self.service.retireJobRecord(record.id) catch {};
+        if (record.desktop_notification) notify.jobEnded(self, record.*);
     }
 
     /// Ends a job that never left `planning`: discards it and retires its
@@ -542,6 +585,7 @@ pub const Coordinator = struct {
         record.finished_at_ms = wallClockMs();
         self.service.updateJobRecord(record) catch {};
         self.service.retireJobRecord(job_id) catch {};
+        if (record.desktop_notification) notify.jobEnded(self, record);
     }
 
     const coordinator_policy = @import("io_coordinator_policy.zig");
@@ -682,6 +726,33 @@ pub const Coordinator = struct {
     /// cancellation and conflict changes are written at once; progress at
     /// most every `progress_interval_ms`; a speed sample every second.
     /// Returns the next time throttled work is due, if any.
+    fn updatePublishedRecord(self: *Coordinator, record: io_service.JobRecord) anyerror!void {
+        if (builtin.is_test) {
+            if (self.publication_test_hooks) |hooks| {
+                if (hooks.before_update(hooks.context, record)) |err| return err;
+            }
+        }
+        return self.service.updateJobRecord(record);
+    }
+
+    fn requestPublishedRetirement(self: *Coordinator, job_id: JobId) anyerror!void {
+        if (builtin.is_test) {
+            if (self.publication_test_hooks) |hooks| {
+                if (hooks.before_retirement(hooks.context, job_id)) |err| return err;
+            }
+        }
+        return self.runtime.requestJobRetirement(job_id);
+    }
+
+    /// Drive the actual publication and retirement passes without a thread.
+    /// The fixture owns the coordinator, runtime, service and notifier.
+    pub fn testPublicationPass(self: *Coordinator, now: i64) ?i64 {
+        if (!builtin.is_test) @compileError("test fixture only");
+        const deadline = self.publishRecords(now);
+        self.retireReadyJobs();
+        return deadline;
+    }
+
     fn publishRecords(self: *Coordinator, now: i64) ?i64 {
         const manager = &self.runtime.manager;
         const head = manager.nextConflict();
@@ -708,25 +779,15 @@ pub const Coordinator = struct {
                 !self.service.isWindowOpen(next.origin_window_id);
             if (next.pending_conflict != entry.record.pending_conflict and next.pending_conflict != 0)
                 std.log.info("Files job {d} waits on conflict {d}{s}", .{ summary.id, next.pending_conflict, if (next.conflict_orphaned) " (its window is gone)" else "" });
-            if (next.state.isTerminal() and next.finished_at_ms == 0) {
-                next.finished_at_ms = wallClockMs();
+            if (entry.claimTerminal(&next, wallClockMs())) {
                 // Before the final record is written, so the submitter
                 // finds them when it reads that record.
                 if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
                 notify.jobEnded(self, next);
             }
-            // Retirement is automatic (architecture §6). It happens once the
-            // executors are quiescent for the job and the ledger holds
-            // nothing it owns; no consumer is waited for.
-            if (next.state.isTerminal() and !entry.retirement_requested) {
-                self.runtime.requestJobRetirement(summary.id) catch |err| {
-                    std.log.err("Files job {d} retirement request failed: {s}", .{ summary.id, @errorName(err) });
-                };
-                entry.retirement_requested = true;
-            }
-
             const previous = entry.record;
-            const structural = next.state != previous.state or
+            const structural = next.finished_at_ms != previous.finished_at_ms or
+                next.state != previous.state or
                 next.error_code != previous.error_code or
                 next.cancel_requested != previous.cancel_requested or
                 next.borrow_count != previous.borrow_count or
@@ -738,15 +799,34 @@ pub const Coordinator = struct {
                 next.total_items != previous.total_items or
                 next.rate_bytes_per_second != previous.rate_bytes_per_second;
 
-            if (structural or (progressed and now - entry.last_progress_ms >= progress_interval_ms)) {
-                self.service.updateJobRecord(next) catch |err| {
+            if (!entry.terminal_publication_abandoned and (structural or (progressed and now - entry.last_progress_ms >= progress_interval_ms))) {
+                if (self.updatePublishedRecord(next)) |_| {
+                    entry.record = next;
+                    entry.last_progress_ms = now;
+                    entry.terminal_publication_failures = 0;
+                } else |err| {
                     std.log.err("Files job record update for job {d} failed: {s}", .{ summary.id, @errorName(err) });
-                    continue;
-                };
-                entry.record = next;
-                entry.last_progress_ms = now;
-            } else if (progressed) {
+                    if (!next.state.isTerminal() or !entry.noteTerminalPublicationFailure()) {
+                        deadline = earliest(deadline, now + progress_interval_ms);
+                        continue;
+                    }
+                    // A missing record cannot be repaired by replaying effects.
+                    // Bound retries and explicitly abandon presentation only.
+                    std.log.err("Files terminal record publication abandoned for job {d}", .{summary.id});
+                }
+            } else if (progressed and !entry.terminal_publication_abandoned) {
                 deadline = earliest(deadline, entry.last_progress_ms + progress_interval_ms);
+            }
+
+            // Request retirement only after terminal publication or explicit
+            // abandonment. A failed request retains ownership for retry.
+            if (next.state.isTerminal() and !entry.retirement_requested) {
+                if (self.requestPublishedRetirement(summary.id)) |_| {
+                    entry.retirement_requested = true;
+                } else |err| {
+                    std.log.err("Files job {d} retirement request failed: {s}", .{ summary.id, @errorName(err) });
+                    deadline = earliest(deadline, now + progress_interval_ms);
+                }
             }
 
             // Only moving jobs are sampled: a paused job or one waiting on a
@@ -778,4 +858,33 @@ fn applySummary(record: *io_service.JobRecord, summary: io_manager.JobSummary) v
     record.rate_bytes_per_second = summary.rate_bytes_per_second;
     record.completed_items = summary.completed_items;
     record.total_items = summary.total_items;
+}
+
+test "terminal claim survives failed record publication without consuming retry" {
+    var entry: Published = .{ .record = .{ .id = 1, .state = .running } };
+    var next = entry.record;
+    next.state = .completed;
+    try std.testing.expect(entry.claimTerminal(&next, 100));
+    try std.testing.expectEqual(@as(i64, 100), next.finished_at_ms);
+    // Simulate an unsuccessful update: the published record is unchanged.
+    next = entry.record;
+    next.state = .completed;
+    try std.testing.expect(!entry.claimTerminal(&next, 200));
+    try std.testing.expectEqual(@as(i64, 100), next.finished_at_ms);
+    try std.testing.expectEqual(@as(i64, 0), entry.record.finished_at_ms);
+    try std.testing.expect(next.state != entry.record.state);
+    var other: Published = .{ .record = .{ .id = 2, .state = .running } };
+    var other_next = other.record;
+    other_next.state = .cancelled;
+    try std.testing.expect(other.claimTerminal(&other_next, 300));
+}
+
+test "terminal publication failure permits retry then bounded abandonment" {
+    var entry: Published = .{ .record = .{ .id = 1, .state = .running } };
+    try std.testing.expect(!entry.noteTerminalPublicationFailure());
+    try std.testing.expect(!entry.retirement_requested);
+    try std.testing.expect(!entry.terminal_publication_abandoned);
+    try std.testing.expect(entry.noteTerminalPublicationFailure());
+    try std.testing.expect(entry.terminal_publication_abandoned);
+    try std.testing.expect(!entry.retirement_requested);
 }
