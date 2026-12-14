@@ -31,6 +31,10 @@ fn floorInt(x: f32) i32 {
     return @intFromFloat(@floor(x));
 }
 
+fn snapEdge(x: f32) i32 {
+    return @intFromFloat(@round(x));
+}
+
 fn ceilInt(x: f32) i32 {
     return @intFromFloat(@ceil(x));
 }
@@ -89,12 +93,17 @@ pub const Frame = struct {
     }
 
     fn routeText(context: *anyopaque, body: *paint.Renderer, box: paint.ClipRect, style: layout.TextStyle) bool {
-        if (!neutral(body, style.color)) return false;
+        const pal = body.palette orelse @import("ui").theme.global;
+        const secondary = style.contrast_faint and std.meta.eql(style.color, pal.faint);
+        if (!neutral(body, style.color) and !secondary) return false;
         const self: *Frame = @ptrCast(@alignCast(context));
         // Tight horizontal extent also keeps adjacent text runs independent.
         const ink: paint.ClipRect = .{ .x = box.x - 1, .y = box.y, .w = @min(box.w, body.textWidth(style) + 2) + 1, .h = box.h };
         if (!self.reserve(body, ink)) return false;
-        self.renderer.drawText(box.x, box.y, box.w, box.h, style);
+        var adapted = style;
+        // Keep a hierarchy between the primary app name and its caption.
+        if (secondary) adapted.color[3] *= 0.88;
+        self.renderer.drawText(box.x, box.y, box.w, box.h, adapted);
         return true;
     }
 
@@ -110,9 +119,11 @@ pub const Frame = struct {
         if (self.count == capacity) return false;
         const clip = if (body.effectiveClip()) |bounds| clipIntersection(ink, bounds) orelse return false else ink;
         const x = @max(0, floorInt(clip.x * self.factor));
-        const y = @max(0, floorInt(clip.y * self.factor));
+        // Neighbouring text lines share the same snapped edge even when
+        // layout puts their boundary between two logical pixels.
+        const y = @max(0, snapEdge(clip.y * self.factor));
         const right = @min(self.width, ceilInt((clip.x + clip.w) * self.factor));
-        const bottom = @min(self.height, ceilInt((clip.y + clip.h) * self.factor));
+        const bottom = @min(self.height, snapEdge((clip.y + clip.h) * self.factor));
         if (right <= x or bottom <= y) return false;
         const box: wlr.Box = .{ .x = x, .y = y, .width = right - x, .height = bottom - y };
         for (self.boxes[0..self.count]) |existing| {

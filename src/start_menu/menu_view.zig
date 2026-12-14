@@ -322,6 +322,7 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, callbacks: Callbac
                 .font_size = 10,
                 .family = .mono,
                 .color = if (running) theme.accent else theme.faint,
+                .contrast_faint = !running,
             } },
             .height = .{ .fixed = 13 },
         },

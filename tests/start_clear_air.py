@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that open Start adapts app names without recoloring its search field."""
+"""Check that Start adapts app names and Launch captions without recoloring the search field."""
 import argparse
 from pathlib import Path
 import tempfile
@@ -20,7 +20,11 @@ def run(binary, scale):
         label = "Zebra Contrast"
         (applications / "fixture.desktop").write_text(
             f"[Desktop Entry]\nType=Application\nName={label}\nExec=/usr/bin/true\n")
+        launcher = tmp / "state" / "rediwm" / "launcher"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("P\tfixture.desktop\n")
         env = {
+            "LC_ALL": "C",
             "XDG_DATA_HOME": str(data),
             "XDG_DATA_DIRS": str(tmp / "empty"),
             "XDG_STATE_HOME": str(tmp / "state"),
@@ -57,10 +61,25 @@ def run(binary, scale):
                     return tuple(round(v * float(scale)) for v in (
                         b["x"] + dx, b["y"] + dy, b["x"] + b["width"] - dx, b["y"] + b["height"] - dy))
 
+                def switched(dark, light, box):
+                    return sum(min(a) > 170 and max(b) < 85 for a, b in zip(
+                        rgb_pixels(dark.crop(box)), rgb_pixels(light.crop(box))))
+
                 backdrop(24)
                 ipc.move_cursor(0, 0)
                 ipc.open_start_menu()
                 ipc.wait_for("menu_opened", timeout_ms=5000)
+                ipc.wait_for_panel_settled("start_menu", timeout_ms=5000)
+                widgets = ipc.get_widget_tree("start_menu")["widgets"]
+                caption = next((w for w in widgets if w["role"] == "text" and w.get("label") == "Launch" and w["visible"]), None)
+                assert caption is not None, widgets
+                caption_box = crop(caption)
+                tile_dark = snapshot("tile-dark")
+                backdrop(235)
+                tile_light = snapshot("tile-light")
+                caption_matches = switched(tile_dark, tile_light, caption_box)
+                assert caption_matches >= 8, f"only {caption_matches} Launch caption pixels switched from light to dark"
+                backdrop(24)
                 # A controlled single match gives the same row on every host.
                 ipc.key_down_up(44)
                 ipc.wait_for_panel_settled("start_menu", timeout_ms=5000)
@@ -77,8 +96,7 @@ def run(binary, scale):
 
                 backdrop(235)
                 light = snapshot("light")
-                matched = sum(min(a) > 170 and max(b) < 85 for a, b in zip(
-                    rgb_pixels(dark.crop(app_box)), rgb_pixels(light.crop(app_box))))
+                matched = switched(dark, light, app_box)
                 assert matched >= 12, f"only {matched} Start name pixels switched from light to dark"
                 assert ImageChops.difference(dark.crop(field_box), light.crop(field_box)).getbbox() is None, (
                     "the opaque search field changed with the wallpaper")
