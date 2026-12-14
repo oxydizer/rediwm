@@ -95,7 +95,7 @@ static bool add_pair(struct owned_vk *owner, const struct vk_pixels *pixels,
 
     const VkFormatFeatureFlags render = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
         VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
-    if (pixels->bytes != 4 || (features & render) != render) return true;
+    if ((pixels->bytes != 4 && pixels->fourcc != DRM_FORMAT_ABGR16161616F) || (features & render) != render) return true;
     VkExternalMemoryFeatureFlags external = vk_external_features(&owner->gpu, pixels->format, modifier,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, 1, 1);
     if (!(external & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT)) return true;

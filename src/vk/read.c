@@ -95,11 +95,11 @@ static void copy_rows(const uint8_t *data, const struct vk_pixels *source, const
     const bool opaque = !source->alpha && dest->alpha;
     const bool swap = blue_first(source->format) != blue_first(dest->format);
     const unsigned bits = depth(dest->format);
-    uint8_t *start = (uint8_t *)options->data + (size_t)options->dst_y * options->stride + (size_t)options->dst_x * 4;
+    uint8_t *start = (uint8_t *)options->data + (size_t)options->dst_y * options->stride + (size_t)options->dst_x * dest->bytes;
     for (int y = 0; y < box->height; y++) {
         uint8_t *row = start + (size_t)y * options->stride;
         if (source->format == dest->format && !opaque) {
-            memcpy(row, data, (size_t)box->width * 4);
+            memcpy(row, data, (size_t)box->width * dest->bytes);
         } else if (source->bytes == 4 && bits == depth(source->format)) {
             const uint32_t mask = (1u << bits) - 1;
             const unsigned shift = 2 * bits;
@@ -127,12 +127,16 @@ bool vk_texture_read(struct wlr_texture *base, const struct wlr_texture_read_pix
     struct owned_vk *owner = vk_owner(base->renderer);
     struct owned_vk_texture *texture = vk_owned_texture(base);
     const struct vk_pixels *dest = vk_pixels(options->format);
-    if (!options->data || !texture->pixels->bytes || !dest || dest->bytes != 4) return false;
+    if (!options->data || !texture->pixels->bytes || !dest) return false;
+    // Linear backdrop readback must preserve half floats, including values
+    // outside SDR. Only identical FP16 layouts can use the raw row copy.
+    if (dest->bytes != 4 && !(dest->fourcc == DRM_FORMAT_ABGR16161616F && dest == texture->pixels))
+        return false;
     struct wlr_box box;
     wlr_texture_read_pixels_options_get_src_box(options, base, &box);
     if (box.x < 0 || box.y < 0 || box.width <= 0 || box.height <= 0 ||
             (uint64_t)box.x + box.width > base->width || (uint64_t)box.y + box.height > base->height ||
-            ((uint64_t)options->dst_x + box.width) * sizeof(uint32_t) > options->stride ||
+            ((uint64_t)options->dst_x + box.width) * dest->bytes > options->stride ||
             (uint64_t)options->dst_y + box.height > SIZE_MAX / options->stride) return false;
     if ((uint64_t)box.width * box.height > SIZE_MAX / texture->pixels->bytes) return false;
     size_t size = (size_t)box.width * box.height * texture->pixels->bytes;
