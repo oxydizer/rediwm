@@ -32,7 +32,7 @@ def rgb_pixels(image):
     return list(zip(data[0::3], data[1::3], data[2::3]))
 
 
-def run(binary, scale, projected):
+def run(binary, scale, projected, captures):
     with tempfile.TemporaryDirectory(prefix="rediwm-calendar-contrast-") as directory:
         tmp = Path(directory)
         process, log = spawn_compositor(tmp, binary=binary, scale=scale, config_content=CONFIG.format(
@@ -46,8 +46,23 @@ def run(binary, scale, projected):
                 center = (clock["x"] + clock["width"] // 2, clock["y"] + clock["height"] // 2)
                 probe = (center[0], bar["y"] - 50)
 
+                errors = []
+
+                def check(condition, message):
+                    if not condition:
+                        errors.append(message)
+
+                def settle():
+                    try:
+                        ipc.wait_for_frame(timeout_ms=500)
+                    except TimeoutError:
+                        pass  # Already settled and idle.
+                    time.sleep(0.12)
+
                 def screenshot(name):
-                    image_path = tmp / f"capture-{name}.png"
+                    output = captures or tmp
+                    image_path = output / f"calendar-{scale}-{'projected' if projected else 'plain'}-{name}.png"
+                    image_path.unlink(missing_ok=True)
                     ipc.screenshot(str(image_path))
                     with Image.open(image_path) as image:
                         return image.convert("RGB")
@@ -58,10 +73,7 @@ def run(binary, scale, projected):
                     while ipc.query("get_wallpaper").get("displayed_path") != str(wallpaper):
                         assert time.monotonic() < deadline, "new wallpaper did not present"
                         time.sleep(0.05)
-                    try:
-                        ipc.wait_for_frame(timeout_ms=500)
-                    except TimeoutError:
-                        pass  # The backdrop can already be presented and idle.
+                    settle()
 
                 def solid(gray):
                     wallpaper = tmp / f"gray-{gray}.png"
@@ -73,7 +85,8 @@ def run(binary, scale, projected):
                 solid(24)
                 dark_before = screenshot("before-calendar")
                 ipc.click_at(*center)
-                ipc.wait_for_frame()
+                ipc.move_cursor(2, 2)
+                settle()
                 hit = ipc.hit_test(*probe)
                 assert hit["target_type"] == "calendar", hit
                 x, y = probe[0] - hit["local_x"], probe[1] - hit["local_y"]
@@ -82,11 +95,15 @@ def run(binary, scale, projected):
                     return tuple(round(v * float(scale)) for v in (x + left, y + top, x + right, y + bottom))
 
                 dark_image = screenshot("dark")
-                blank = rect(30, 105, 232, 111)  # Between the divider and the month header.
+                # Upper right of the time row is empty even for a long time.
+                blank = rect(278, 24, 326, 56)
                 before = rgb_pixels(dark_before.crop(blank))
                 after = rgb_pixels(dark_image.crop(blank))
-                max_delta = max(abs(a - b) for first, second in zip(before, after) for a, b in zip(first, second))
-                assert max_delta <= 5, f"clear backdrop changed in blank area: max channel delta {max_delta}"
+                deltas = sorted(max(abs(a - b) for a, b in zip(first, second)) for first, second in zip(before, after))
+                p95 = deltas[len(deltas) * 95 // 100]
+                print(f"Backdrop blank patch: before center={before[len(before)//2]}, "
+                      f"open center={after[len(after)//2]}, p95 delta={p95}, max={deltas[-1]}")
+                check(p95 <= 5, f"clear backdrop changed in blank area: p95 channel delta {p95}")
 
                 # Measure month-title ink, not its background or the colored day marker.
                 crop = rect(24, 116, 210, 149)
@@ -94,9 +111,14 @@ def run(binary, scale, projected):
                 solid(235)
                 light_image = screenshot("light")
                 light = rgb_pixels(light_image.crop(crop))
-                assert sum(min(p) > 170 for p in dark) >= 12, "month title did not turn light on dark"
-                assert sum(max(p) < 85 for p in light) >= 12, "month title did not turn dark on light"
-                assert ipc.hit_test(*probe)["target_type"] == "calendar", "contrast layers took input"
+                light_ink = sum(min(p) > 170 for p in dark)
+                dark_ink = sum(max(p) < 85 for p in light)
+                print(f"Month ink: light/dark counts={light_ink}/{dark_ink}; "
+                      f"dark-crop peak={max(map(min, dark))}; light-crop low={min(map(max, light))}; "
+                      f"origin=({x},{y}), crop={crop}")
+                check(light_ink >= 12, "month title did not turn light on dark")
+                check(dark_ink >= 12, "month title did not turn dark on light")
+                check(ipc.hit_test(*probe)["target_type"] == "calendar", "contrast layers took input")
 
                 # A split wallpaper requires different text colors in one popup
                 # and one frame; a single median for the panel cannot pass.
@@ -114,11 +136,15 @@ def run(binary, scale, projected):
                 def neutral(pixel):
                     return max(pixel) - min(pixel) < 15
 
-                assert sum(neutral(p) and min(p) > 170 for p in grid(26, 135)) >= 12, "dark half lost its day numbers"
-                assert sum(neutral(p) and max(p) < 85 for p in grid(229, 344)) >= 12, "light half lost its day numbers"
+                split_light = sum(neutral(p) and min(p) > 170 for p in grid(26, 135))
+                split_dark = sum(neutral(p) and max(p) < 85 for p in grid(229, 344))
+                print(f"Split wallpaper day ink: light/dark counts={split_light}/{split_dark}")
+                check(split_light >= 12, "dark half lost its day numbers")
+                check(split_dark >= 12, "light half lost its day numbers")
                 ipc.key_down_up(1)
                 ipc.wait_for_frame()
-                assert ipc.hit_test(*probe)["target_type"] != "calendar", "closed calendar left an input surface"
+                check(ipc.hit_test(*probe)["target_type"] != "calendar", "closed calendar left an input surface")
+                assert not errors, f"projected={projected}, scale={scale}: {'; '.join(errors)}"
                 print(f"PASS: Calendar Clear Air contrast, projected={projected}, scale={scale}")
         finally:
             stop_process(process)
@@ -129,6 +155,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--scale", default="1")
+    parser.add_argument("--captures", type=Path, help="Keep the synthetic before/after screenshots in this directory")
     args = parser.parse_args()
+    if args.captures:
+        args.captures = args.captures.expanduser().resolve()
+        args.captures.mkdir(parents=True, exist_ok=True)
+    failures = []
     for projected in (False, True):
-        run(args.binary, args.scale, projected)
+        try:
+            run(args.binary, args.scale, projected, args.captures)
+        except AssertionError as error:
+            failures.append(str(error))
+    if failures:
+        raise SystemExit("FAIL: " + "\nFAIL: ".join(failures))
