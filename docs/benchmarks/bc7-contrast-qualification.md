@@ -84,3 +84,19 @@ BC7.3a passed on both renderers. Native visual confirmation of the
 border-crossing foreground and surface flicker scenario and physical
 mixed-refresh output remain open. No production algorithm change in
 this checkpoint.
+
+## BC7.4 and BC7.5 — final qualification (2026-12-14)
+
+Owner reports PASS for final Debug build, regression suite and shader
+verification. Installed-package visual qualification on GLES2 and Vulkan
+passed six of seven checks per renderer: border-crossing stability,
+foreground adaptation, foreground flicker, overlapping glass, popup
+animation and continuous window movement.
+
+Auto-hide/reveal failed on both renderers. Popup anchoring appears to use
+the output edge or hidden taskbar geometry rather than the revealed
+rectangle. Track separately in [issue #288](https://github.com/oxydizer/rediwm/issues/288).
+The owner explicitly excludes this defect from the material workstream
+and accepts proceeding without its fix. Master reproduction and root
+cause remain unverified; this is a qualification exception, not a PASS
+for auto-hide. Physical mixed-refresh output qualification remains open.
