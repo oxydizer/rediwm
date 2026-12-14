@@ -38,19 +38,22 @@ def check_desktop_mode_menu(ipc, cfg):
         ipc.key_press('Escape')
         check_mode('Canvas')
         open_menu()
-        # Canvas, Tiling and Scrolling, in that order from the top.
-        def row_y(index):
-            return b['y'] + b['height'] + 26 + 34 * index if edge == 'top' else b['y'] - 26 - 34 * (2 - index)
-        ipc.click_at(x, row_y(1))
+        # Classic, Canvas, Tiling and Scrolling, in that order from the top.
+        modes = ('Classic', 'Canvas', 'Tiling', 'Scrolling')
+        def row_y(mode):
+            index = modes.index(mode)
+            return b['y'] + b['height'] + 26 + 34 * index if edge == 'top' else b['y'] - 26 - 34 * (len(modes) - 1 - index)
+        ipc.click_at(x, row_y('Tiling'))
         check_mode('Tiling')
         open_menu()
-        ipc.click_at(x, row_y(1))
+        ipc.click_at(x, row_y('Tiling'))
         check_mode('Tiling')  # choosing the checked row is idempotent
         open_menu()
-        ipc.click_at(x, row_y(2))
+        ipc.click_at(x, row_y('Scrolling'))
         check_mode('Scrolling')
         assert ipc.get_workspaces()[0]['layout'] == 'scrolling', ipc.get_workspaces()
         open_menu()
+        ipc.key_press('Down')
         ipc.key_press('Down')
         ipc.key_press('Return')
         check_mode('Canvas')
