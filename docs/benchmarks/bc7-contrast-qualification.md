@@ -22,7 +22,7 @@ Scale 1, scale 1.5, rotation, dual-output contrast and mixed-output
 reconfiguration/reconstruction were covered. Physical mixed-refresh output
 remains open.
 
-## D3.6d — native mean/median performance comparison (pending)
+## D3.6d — native mean/median performance comparison (PASS)
 
 `tests/taskbar_contrast_perf.py` runs the accepted BC5 fixture on one
 regular Debug GLES2 binary with full capture and paired Gaussian in
@@ -48,9 +48,35 @@ unset REDIWM_BACKDROP_CAPTURE REDIWM_BACKDROP_GAUSSIAN REDIWM_D3_CONTRAST_MEAN R
 python3 tests/taskbar_contrast_perf.py --out "$HOME/bc7-d36d-native"
 ```
 
-Record the results before deciding whether D3.6d can close. The earlier
-headless D3.6d comparison (idle/drag/swap/reveal) remains valid historical
-evidence but does not substitute for native timing.
+### Native results (2026-12-14)
+
+Eight sessions, 24 workload records, two AB/BA repeats, 20 seconds per
+workload. All 52,784 requested movement inputs were delivered, with zero
+late or skipped inputs and zero dropped GPU samples.
+
+Matched median-minus-mean differences (median of four pairs, ms):
+
+| Workload | CPU p95 | GPU p95 | CPU p99 |
+|---|---:|---:|---:|
+| Overlap | -0.000886 | -0.000080 | -0.009202 |
+| Popup | -0.005225 | +0.000680 | -0.019904 |
+| Menu | +0.002718 | +0.000060 | +0.077267 |
+
+The GPU p95 differences are below one microsecond. Continuous-motion
+reblur counts match. Menu CPU p99 increases by about 77 microseconds
+in the matched median; retain this caveat. No material GPU regression
+was measured. Retain the five-point median. This regular-build run
+does not measure physical presentation intervals or texture allocations.
+Earlier traced BC5 results provide separate evidence, not measurements
+of the mean/median difference. Earlier headless idle/drag/swap/reveal
+results remain historical evidence.
+
+Archive: bc7-d36d-native.tar.gz
+SHA-256: 42852f8f59cd22e745bcd38070d46b0432298d91012ee65051557d3e2b3322b5
+Binary SHA-256: f6564caa8e7c2841645d487eef508fd53f131e30c687e45fd141186ff90e8900
+
+The remaining native visual gate will be combined with installed-package
+ReleaseSafe qualification after the final Debug regression.
 
 ## D3.6e — final integration status
 
