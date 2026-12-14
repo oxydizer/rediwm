@@ -70,6 +70,10 @@ pub fn palette() ui_theme.Theme {
         // than the wallpaper. Keep a small amount of translucency.
         global.surface = tint(base, surface, surface[3], 0.90);
         global.surface_hover = tint(base, hover, hover[3], 0.96);
+        // A retro preset can use a nearly white divider elsewhere on the
+        // bar. Keep its chip outline from looking like another bevel.
+        global.border_soft[3] = @min(global.border_soft[3], 0.20);
+        global.border[3] = @min(global.border[3], 0.34);
         global.button_edge_shading = false;
         global.button_relief = .flat;
         global.button_pressed_relief = .flat;
@@ -318,10 +322,12 @@ test "soft taskbar chips use the chosen bar theme and keep a flat, backed raster
         .taskbar_chip_soft = true,
         .taskbar_bg = .{ 0.88, 0.87, 0.85, 0.97 },
         .taskbar_surface = .{ 1, 1, 1, 0.4 },
+        .taskbar_border = .{ 1, 1, 1, 0.9 },
         .window_fg = .{ 0.15, 0.14, 0.13, 1 },
     });
     const soft = palette();
     try std.testing.expect(soft.taskbar_chip_soft and !soft.button_edge_shading);
+    try std.testing.expectEqual(@as(f32, 0.20), soft.border_soft[3]);
     try std.testing.expectEqual(ui_theme.Relief.flat, soft.button_relief);
     try std.testing.expectEqual(ui_theme.Relief.flat, soft.button_pressed_relief);
 

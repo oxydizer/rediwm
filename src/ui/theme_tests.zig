@@ -241,12 +241,12 @@ test "only the RediWM Dark and Light presets disable button edge shading" {
     }
 }
 
-test "only modern light presets opt into soft taskbar chips" {
+test "only the selected light presets opt into soft taskbar chips" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     for (@import("theme_presets.zig").bundled) |preset| {
         const tokens = try parse(arena.allocator(), preset.bytes);
-        const soft = for ([_][]const u8{ "amber-dawn", "arctic-blue", "paper-slate", "rediwm-light" }) |id| {
+        const soft = for ([_][]const u8{ "amber-dawn", "arctic-blue", "classic-95", "paper-slate", "rediwm-light" }) |id| {
             if (std.mem.eql(u8, preset.id, id)) break true;
         } else false;
         try std.testing.expectEqual(soft, tokens.taskbar_chip_soft);
