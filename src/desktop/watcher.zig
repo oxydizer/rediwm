@@ -842,7 +842,6 @@ pub const Worker = struct {
                 const request = self.volume_storage.validateEject(target, cmd.path, cmd.value) catch |err| {
                     self.publishVolumeNotice(switch (err) {
                         error.VolumeGone => i18n.tr("This volume is no longer available."),
-                        error.DeviceOperationPending => i18n.tr("Ejecting…"),
                         else => i18n.tr("Could not start device operation"),
                     });
                     return;
