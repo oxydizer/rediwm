@@ -37,89 +37,76 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
     c.cairo_fill(cr);
     setSource(cr, ui_theme.global.app_divider);
     c.cairo_set_line_width(cr, 1);
-    c.cairo_move_to(cr, 0, header.nav_height - 0.5);
-    c.cairo_line_to(cr, width, header.nav_height - 0.5);
     c.cairo_move_to(cr, 0, @as(f64, @floatFromInt(self.contentTop())) - 0.5);
     c.cairo_line_to(cr, width, @as(f64, @floatFromInt(self.contentTop())) - 0.5);
     c.cairo_stroke(cr);
-    const field = header.field(self.w);
+    const field = header.field(self.w, self.trashContext());
     self.renderLocationBar(cr, field.x, field.y, field.w, field.h);
-    const relief_enabled = app_hover.toolbarReliefEnabled();
-    const Pass = enum { base, relief, content };
-    for ([_]Pass{ .base, .relief, .content }) |pass| {
-        var relief_layer: ?shell_ui.Layer = null;
-        if (pass == .relief) {
-            // Keep the moving chip below the button bevels and exterior shadows.
-            renderToolbarChip(self, cr);
-            if (!relief_enabled) continue;
-            relief_layer = shell_ui.Layer.beginVisible(cr, app_hover.toolbarReliefBounds(self).ui()) orelse continue;
-        }
-        defer if (relief_layer) |*layer| layer.finish();
-        if (pass == .content) self.renderToolbarHover(cr);
-        for (std.meta.tags(header.Action)) |action| {
-            if (!self.toolbarButtonVisible(action)) continue;
-            const relieved = relief_enabled and app_hover.toolbarReliefAction(action);
-            if (pass != .content and relieved != (pass == .relief)) continue;
-            const bounds = header.rect(self.w, action).ui();
-            var button_layer: ?shell_ui.Layer = null;
-            const layer = if (relief_layer) |*shared| shared else blk: {
-                button_layer = shell_ui.Layer.beginVisible(cr, bounds) orelse continue;
-                break :blk &button_layer.?;
-            };
-            defer if (button_layer) |*individual| individual.finish();
+    // The sliding hover chip sits below the button ink.
+    renderToolbarChip(self, cr);
+    self.renderToolbarHover(cr);
+    for (std.meta.tags(header.Action)) |action| {
+        if (!self.toolbarButtonVisible(action)) continue;
+        const bounds = header.rect(self.w, self.trashContext(), action);
+        if (bounds.w == 0) continue;
+        var button_layer = shell_ui.Layer.beginVisible(cr, bounds.ui()) orelse continue;
+        defer button_layer.finish();
+        const layer = &button_layer;
 
-            const enabled = self.toolbarButtonEnabled(action);
-            const active = (action == .grid and !self.list_view) or (action == .list and self.list_view) or
-                (action == .filter and (self.folders_only or self.show_hidden or self.changedOnly())) or (action == .search and self.search_visible);
-            var opts: ui_button.Options = switch (action) {
-                .new => .{ .leading_icon = .plus, .label = tr("New") },
-                .sort => .{ .leading_icon = .sort, .label = switch (self.effectiveSort()) {
-                    .name, .name_desc => tr("Name"),
-                    .size, .size_asc => tr("Size"),
-                    .modified, .modified_asc => tr("Date"),
-                    .type, .type_desc => tr("Type"),
-                } },
-                .filter => .{ .leading_icon = .filter, .label = tr("Filter") },
-                .list => if (header.split_details)
-                    // Split button: the chevron end opens the View menu.
-                    .{ .leading_icon = .view_list, .trailing_icon = .chevron_down, .label = "" }
-                else
-                    .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
-                .search => .{ .leading_icon = .search, .trailing_icon = .chevron_down, .label = "" },
-                .grid => .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
-                else => .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
-            };
-            if (opts.leading_icon != null) {
-                opts.size = .sm;
-                opts.font_size = 12;
-                opts.icon_gap = 6;
-                opts.alignment = .left;
-                opts.horizontal_padding = if (action == .list) 8 else if (action == .search) 4 else 10;
-            }
-            const proximity = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
-            const reach = ui_theme.global.border_glow_reach;
-            const elevation = if (enabled and reach > 0 and proximity.distance < std.math.inf(f32))
-                std.math.clamp(1 - proximity.distance / reach, 0, 1)
+        const enabled = self.toolbarButtonEnabled(action);
+        const active = (action == .grid and !self.list_view) or (action == .list and self.list_view) or
+            (action == .search and self.search_visible);
+        // Compact controls: one glyph each; the split buttons add their
+        // chevron; the names stay the buttons' accessible labels. Grid and
+        // Details keep the quiet secondary pill of the old toolbar, the
+        // pair restored as one connected toggle group; the embedded Search
+        // draws inside the location field's border.
+        var opts: ui_button.Options = switch (action) {
+            .grid => .{ .icon = .view_grid, .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
+            .list => if (header.split_details)
+                .{ .leading_icon = .view_list, .trailing_icon = .chevron_down, .label = "" }
             else
-                0;
-            const hovered = relieved and if (self.toolbar_surface.hovered) |target| target.id == @backingInt(action) else false;
-            const state: ui_button.State = .{
-                .pointer = if (!enabled) .disabled else if (hovered) .hover else .idle,
-                .selected = active,
-                // Glow is painted separately above the sliding chip.
-                .proximity_distance = std.math.inf(f32),
-                .proximity_x = proximity.x,
-                .proximity_y = proximity.y,
-                .hover_elevation = elevation,
-            };
-            const box: ui_button.Rect = .{ .x = bounds.x - layer.box.x, .y = bounds.y - layer.box.y, .w = bounds.w, .h = bounds.h };
-            if (pass == .content) {
-                const inset: f32 = if (opts.leading_icon != null) 4 else 0;
-                ui_button.paintContent(&layer.renderer, .{ .x = box.x, .y = box.y + inset, .w = box.w, .h = box.h - 2 * inset }, opts, state);
-            } else ui_button.paintBackground(&layer.renderer, box, opts, state);
+                .{ .icon = .view_list, .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
+            .search => .{ .leading_icon = .search, .trailing_icon = .chevron_down, .label = "" },
+            else => .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = switch (action) {
+                .trash => tr("Empty Trash"),
+                .overflow => tr("More actions"),
+                else => @tagName(action),
+            } },
+        };
+        if (opts.leading_icon != null) {
+            opts.size = .sm;
+            opts.font_size = 12;
+            opts.icon_gap = 6;
+            opts.alignment = .left;
+            opts.horizontal_padding = if (action == .list) 8 else 4;
+        }
+        const proximity = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
+        const reach = ui_theme.global.border_glow_reach;
+        const elevation = if (enabled and reach > 0 and proximity.distance < std.math.inf(f32))
+            std.math.clamp(1 - proximity.distance / reach, 0, 1)
+        else
+            0;
+        const hovered = if (self.toolbar_surface.hovered) |target| target.id == @backingInt(action) else false;
+        const state: ui_button.State = .{
+            .pointer = if (!enabled) .disabled else if (hovered) .hover else .idle,
+            .selected = active,
+            // Glow is painted separately above the sliding chip.
+            .proximity_distance = std.math.inf(f32),
+            .proximity_x = proximity.x,
+            .proximity_y = proximity.y,
+            .hover_elevation = elevation,
+        };
+        const box: ui_button.Rect = .{ .x = @floatCast(bounds.x - layer.box.x), .y = @floatCast(bounds.y - layer.box.y), .w = @floatCast(bounds.w), .h = @floatCast(bounds.h) };
+        // The view group keeps its connected pill backgrounds (the active
+        // half tinted); the rest of the row paints ink only, with the
+        // sliding chip and the proximity glow behind them.
+        if (action == .grid or action == .list) {
+            ui_button.paint(&layer.renderer, box, opts, state);
+        } else {
+            ui_button.paintContent(&layer.renderer, box, opts, state);
         }
     }
-    @import("app_audio_bar.zig").paint(self, cr);
 }
 
 fn renderToolbarChip(self: *App, cr: *c.cairo_t) void {
@@ -142,7 +129,8 @@ pub fn renderToolbarHover(self: *App, cr: *c.cairo_t) void {
     if (!ui_theme.global.button_hover_glow_enabled) return;
     for (std.meta.tags(header.Action)) |action| {
         if (!self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action)) continue;
-        const action_rect = header.rect(self.w, action);
+        const action_rect = header.rect(self.w, self.trashContext(), action);
+        if (action_rect.w == 0) continue;
         const sample = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
         if (sample.distance >= std.math.inf(f32)) continue;
 
@@ -174,6 +162,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     self.renderHeader(cr);
 
     self.renderSidebar(cr);
+    @import("app_audio_bar.zig").paint(self, cr);
     self.renderSidebarScrollbar(cr);
 
     // 3. Content Area (Files View)
@@ -233,10 +222,9 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     self.filename_tip_rect = null;
     if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null and self.selection_band == null) self.renderFilenameTip(cr);
     self.renderPermissionTip(cr);
+    self.renderPlaylistTip(cr);
     if (self.menu != null) self.renderMenu(cr);
     if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null) self.renderTorrentTip(cr);
-
-    @import("app_audio_playlist.zig").paint(self, cr);
 
     // 6. Modal Dialog
     if (self.dialog != null) {
@@ -267,6 +255,26 @@ pub fn renderPermissionTip(self: *App, cr: *c.cairo_t) void {
     // Drawn into the window with nothing blurred behind it, so it is opaque.
     const style = tooltip.look(ui_theme.global.app_toolbar, ui_theme.global.window_fg, ui_theme.shellPalette().accent, false);
     shell_ui.drawTooltip(cr, .{ .x = @floatCast(x), .y = @floatCast(y), .w = @floatCast(width), .h = @floatCast(height) }, &.{label}, style);
+}
+
+pub fn renderPlaylistTip(self: *App, cr: *c.cairo_t) void {
+    // The status bar's playlist segment: hovering it shows the queue's
+    // source folder in full, in the same window-drawn card as the
+    // permission tip.
+    const area = self.playlist_status_rect orelse return;
+    if (self.dialog != null or self.menu != null) return;
+    if (!area.contains(self.mouse_x, self.mouse_y)) return;
+    const list = self.audio_bar.playlist orelse return;
+    if (list.count() == 0) return;
+    const source = std.fs.path.dirname(list.path(0)) orelse return;
+    if (source.len == 0) return;
+    const width: f64 = tooltip.width(@floatCast(measureText(cr, source, shell_ui.textSize(), false)));
+    const height: f64 = tooltip.height(1);
+    const x = std.math.clamp(self.mouse_x + 12, 8, @max(8, @as(f64, @floatFromInt(self.w)) - width - 8));
+    const y = std.math.clamp(self.mouse_y - 34, 8, @max(8, @as(f64, @floatFromInt(self.h - self.footerHeight())) - height));
+    // Drawn into the window with nothing blurred behind it, so it is opaque.
+    const style = tooltip.look(ui_theme.global.app_toolbar, ui_theme.global.window_fg, ui_theme.shellPalette().accent, false);
+    shell_ui.drawTooltip(cr, .{ .x = @floatCast(x), .y = @floatCast(y), .w = @floatCast(width), .h = @floatCast(height) }, &.{source}, style);
 }
 
 pub fn renderButton(self: *App, cr: *c.cairo_t, rect: header.Rect, label_text: []const u8, target_id: usize) void {
@@ -359,6 +367,9 @@ pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
     if (@import("app_audio_playlist.zig").cursor(self)) |cursor| return cursor;
     if (self.terminal.resize != null or self.overTerminalDivider(x, y)) return "row-resize";
     if (self.dialog == null and self.menu == null) {
+        if (@import("app_layout.zig").statusMediaRect(self)) |area| {
+            if (area.contains(x, y)) return "pointer";
+        }
         if (self.terminalHit(x, y) != null) return "pointer";
         if (self.terminalHeight() > 0 and self.terminalBody().contains(x, y)) {
             const links = @import("terminal/links.zig");
@@ -375,14 +386,14 @@ pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
     if (self.column_resize != null or self.columnBoundary(x, y) != null) return "col-resize";
     if (self.overSidebarDivider(x, y)) return "col-resize";
     if (self.chooser != null and self.chooserRect(0).contains(x, y)) return "text";
-    if (header.hit(self.w, x, y)) |action| {
+    if (header.hit(self.w, self.trashContext(), x, y)) |action| {
         if (action == .search) return "pointer";
     }
-    if (self.focus != .location_bar and !self.search_visible and header.field(self.w).contains(x, y)) return "pointer";
+    if (self.focus != .location_bar and !self.search_visible and header.field(self.w, self.trashContext()).contains(x, y)) return "pointer";
     if (self.permissionHit(x, y) != null) return "pointer";
     if (@import("app_audio_bar.zig").hit(self, x, y) != null or self.inlineTorrentHit(x, y) != null or self.audioButtonHit(x, y) != null or @import("app_torrent_browse.zig").checkHit(self, x, y) != null) return "pointer";
     if (self.singleClickItemAt(x, y) != null) return "pointer";
-    return if (header.field(self.w).contains(x, y)) "text" else "default";
+    return if (header.field(self.w, self.trashContext()).contains(x, y)) "text" else "default";
 }
 
 pub fn singleClickItemAt(self: *App, x: f64, y: f64) ?usize {
@@ -458,7 +469,7 @@ pub fn editorRect(self: *App) header.Rect {
         return .{ .x = (@as(f64, @floatFromInt(self.w)) - dialog_width) / 2 + 16, .y = (@as(f64, @floatFromInt(self.h)) - 130) / 2 + 42, .w = dialog_width - 32, .h = 30 };
     }
     if (self.focus == .filename and self.chooser != null) return self.chooserRect(0);
-    return header.field(self.w);
+    return header.field(self.w, self.trashContext());
 }
 
 pub fn dialogSelectionMode(self: *App) ?@import("ui").text_selection.Mode {
@@ -537,13 +548,14 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
 
 pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
     const w_f = @as(f64, @floatFromInt(self.w));
-    const y = h_f - 26;
+    const bar_h: f64 = @floatFromInt(self.footerHeight());
+    const y = h_f - bar_h;
     // The sidebar runs to the bottom edge; the bar sits beside it.
     const x0: f64 = @floatFromInt(self.sidebarWidth());
 
     const accent = ui_theme.shellPalette().accent;
     setSource(cr, ui_theme.global.app_bar);
-    c.cairo_rectangle(cr, x0, y, w_f - x0, 26);
+    c.cairo_rectangle(cr, x0, y, w_f - x0, bar_h);
     c.cairo_fill(cr);
 
     setSource(cr, ui_theme.global.app_divider);
@@ -591,7 +603,62 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
         }
     }
 
-    drawEllipsis(cr, status_text, x0 + 14, y + 17, @max(0, w_f - x0 - 52), shell_ui.statusSize(), false);
+    // Playback access while the sidebar is hidden: the playlist icon and
+    // the track's file name (no artist metadata exists), before the status.
+    var status_x = x0 + 14;
+    if (@import("app_layout.zig").statusMediaRect(self)) |_| {
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        setSource(cr, ui_theme.global.window_fg);
+        if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x0 + 4), .y = @floatCast(y + 5), .w = 16, .h = 16 })) |icon_layer| {
+            var layer = icon_layer;
+            layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .view_list, .color = ui_theme.global.window_fg });
+            layer.finish();
+        }
+        status_x = x0 + 26;
+        const separator = " · ";
+        const sep_w = measureText(cr, separator, shell_ui.statusSize(), false);
+        const status_w = measureText(cr, status_text, shell_ui.statusSize(), false);
+        const baseline = y + 17;
+        const end = w_f - 52;
+        drawText(cr, separator, status_x, baseline, shell_ui.statusSize(), false);
+        status_x += sep_w;
+        // The filesystem status keeps priority: the label yields first.
+        const song_max = end - status_x - status_w - sep_w;
+        if (song_max >= 24) {
+            const song = std.fs.path.basename(self.audio_state.file());
+            const song_w = @min(measureText(cr, song, shell_ui.statusSize(), false), song_max);
+            drawEllipsis(cr, song, status_x, baseline, song_max, shell_ui.statusSize(), false);
+            status_x += song_w + sep_w;
+            drawText(cr, separator, status_x - sep_w, baseline, shell_ui.statusSize(), false);
+        }
+    }
+
+    // The queue's source folder while playlist mode shows: a note icon and
+    // the basename after the filesystem status, which keeps priority — the
+    // basename ellipsizes first, and the segment hides when nothing fits.
+    // The full path rides a tooltip.
+    self.playlist_status_rect = null;
+    const status_separator = " · ";
+    var playlist_source: []const u8 = "";
+    if (@import("app_audio_playlist.zig").mode(self)) {
+        if (self.audio_bar.playlist) |list| {
+            if (list.count() > 0) playlist_source = std.fs.path.dirname(list.path(0)) orelse "";
+        }
+    }
+    if (@import("app_layout.zig").playlistStatusGeometry(self, playlist_source, status_x, measureText(cr, status_text, shell_ui.statusSize(), false), measureText(cr, status_separator, shell_ui.statusSize(), false))) |segment| {
+        setSource(cr, ui_theme.global.window_fg);
+        drawText(cr, status_separator, segment.x, y + 17, shell_ui.statusSize(), false);
+        if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(segment.icon_x), .y = @floatCast(y + 5), .w = 16, .h = 16 })) |icon_layer| {
+            var layer = icon_layer;
+            layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .music, .color = ui_theme.global.window_fg });
+            layer.finish();
+        }
+        drawEllipsis(cr, std.fs.path.basename(playlist_source), segment.text_x, y + 17, segment.text_w, shell_ui.statusSize(), false);
+        self.playlist_status_rect = .{ .x = segment.x, .y = y, .w = (w_f - 52) - segment.x, .h = bar_h };
+    }
+
+    drawEllipsis(cr, status_text, status_x, y + 17, @max(0, w_f - 52 - status_x), shell_ui.statusSize(), false);
 }
 
 pub fn renderDialog(self: *App, cr: *c.cairo_t) void {

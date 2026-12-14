@@ -25,8 +25,9 @@ const drawText = @import("app_draw.zig").drawText;
 const fontMetrics = @import("app_draw.zig").fontMetrics;
 const deviceLabel = App.deviceLabel;
 
-/// A quiet surface separating the sidebar's four functional sections.
-fn drawSidebarCard(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64) void {
+/// A quiet surface separating the sidebar's functional sections — the same
+/// card the Drives and Git sections and the audio player wear.
+pub fn drawSidebarCard(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64) void {
     if (w <= 0 or h <= 0) return;
     roundedRect(cr, x, y, w, h, 9);
     setSource(cr, withAlpha(ui_theme.global.app_item_hover, 0.18));
@@ -36,7 +37,7 @@ fn drawSidebarCard(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64) void {
     c.cairo_stroke(cr);
 }
 
-fn drawSidebarHeader(
+pub fn drawSidebarHeader(
     cr: *c.cairo_t,
     label: []const u8,
     y: i32,
@@ -329,9 +330,9 @@ pub fn pinRowY(self: *App, j: usize) i32 {
 pub fn sidebarScrollbar(self: *App) ?scrollbar.Geometry {
     const width = self.sidebarWidth();
     if (width == 0) return null;
-    const viewport: f32 = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter());
+    const viewport: f32 = @floatCast(self.sidebarViewport().h);
     const gutter: f32 = @floatFromInt(self.scrollbarGutter());
-    const track: scrollbar.Rect = .{ .x = @as(f32, @floatFromInt(width)) - gutter, .y = @floatFromInt(self.contentTop()), .w = gutter, .h = viewport };
+    const track: scrollbar.Rect = .{ .x = @as(f32, @floatFromInt(width)) - gutter, .y = @floatCast(self.sidebarViewport().y), .w = gutter, .h = viewport };
     return scrollbar.Geometry.compute(.vertical, track, viewport, @floatFromInt(self.sidebarExtent() - self.contentTop()), @floatFromInt(self.sidebar_scroll));
 }
 
@@ -385,9 +386,20 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
     const content_width = sidebarContentWidth(self);
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
-    c.cairo_rectangle(cr, 0, @floatFromInt(self.contentTop()), width, @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()));
+    const viewport = self.sidebarViewport();
+    c.cairo_rectangle(cr, viewport.x, viewport.y, width, viewport.h);
     c.cairo_clip(cr);
     setSource(cr, ui_theme.global.app_sidebar);
+    // Playlist mode replaces the cards with the queue; the normal sidebar
+    // keeps its scroll and expansion state untouched underneath.
+    if (@import("app_audio_playlist.zig").mode(self)) {
+        // The sidebar's alpha describes the window, not a tint over app_bg.
+        c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
+        c.cairo_paint(cr);
+        c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
+        @import("app_audio_playlist.zig").paint(self, cr);
+        return;
+    }
     // The sidebar's alpha describes the window, not a tint over app_bg.
     c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
     c.cairo_paint(cr);
@@ -535,6 +547,8 @@ pub fn sidebarExtent(self: *App) i32 {
 }
 
 pub fn renderSidebarScrollbar(self: *App, cr: *c.cairo_t) void {
+    // The queue draws its own scrollbar inside the region it replaced.
+    if (@import("app_audio_playlist.zig").mode(self)) return;
     const bar = self.sidebarScrollbar() orelse return;
     shell_ui.drawScrollbar(cr, scrollbar.look(bar, self.sidebar_scroll_appearance, self.scrollbar_width, ui_theme.shellPalette()));
 }

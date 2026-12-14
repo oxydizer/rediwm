@@ -440,3 +440,44 @@ test "New Branch creates and switches from the grid, outside Git View" {
     defer std.testing.allocator.free(current);
     try std.testing.expectEqualStrings("topic\n", current);
 }
+
+test "the Sort menu carries the retired Filter rows" {
+    var app = try testApp();
+    defer app.deinit();
+    app.w = 960;
+    app.worker = try worker_mod.Worker.init(std.testing.allocator, std.testing.io, std.process.Environ.empty, "/");
+    defer app.worker.deinit();
+    app.openMenu(.sort, 400, 40);
+    // Eight sort options, Reset Folder View, then Folders only and Show
+    // hidden files; the repository-only filter rows stay out of an
+    // ordinary folder, and separators bracket Reset and the filter block.
+    try std.testing.expectEqual(@as(usize, 11), app.menuLabels().len);
+    try std.testing.expect(app.menuSeparatorBefore(8) and app.menuSeparatorBefore(9));
+    try std.testing.expect(!app.menuDisabled(9) and !app.menuDisabled(10));
+    // Folders only filters the view; the menu closes behind the dispatch.
+    try std.testing.expect(!app.folders_only);
+    app.runMenu(9);
+    try std.testing.expect(app.folders_only and app.menu == null);
+    // Show hidden files reaches the listing through its worker request.
+    app.openMenu(.sort, 400, 40);
+    app.runMenu(10);
+    try std.testing.expect(app.show_hidden);
+    // In a repository the menu adds the changed-files and full-path rows,
+    // which dispatch like the retired Filter menu did.
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{} };
+    app.snapshot = &snap;
+    defer app.snapshot = null;
+    var git_result: worker_mod.GitResult = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .state = .repository, .repository = .{ .root = "/repo", .directory = "/repo", .branch = "main" } };
+    app.git_result = &git_result;
+    defer app.git_result = null;
+    app.list_view = true;
+    app.git_view = true;
+    app.openMenu(.sort, 400, 40);
+    try std.testing.expectEqual(@as(usize, 13), app.menuLabels().len);
+    try std.testing.expect(app.full_paths and app.changed_only);
+    app.runMenu(12);
+    try std.testing.expect(!app.full_paths);
+    app.openMenu(.sort, 400, 40);
+    app.runMenu(11);
+    try std.testing.expect(!app.changed_only);
+}

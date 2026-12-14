@@ -371,8 +371,9 @@ def run():
                     screenshot.unlink(missing_ok=True)
                     ipc.screenshot(path=str(screenshot))
                     with Image.open(screenshot) as image:
+                        # One navigation row: the icon band sits 40 px higher.
                         return all(image.convert("RGB").getpixel((int(box["x"] + 278 + i % 3 * 239),
-                            int(box["y"] + 146 + i // 3 * grid_row_height))) == colour for i, colour in enumerate(expected))
+                            int(box["y"] + 106 + i // 3 * grid_row_height))) == colour for i, colour in enumerate(expected))
                 if "--properties-only" not in sys.argv:
                     wait_for(correct_icons, "MIME/app/fallback icon pixels differ")
                     # Real GIO opening must honor the same association, including %f
