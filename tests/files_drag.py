@@ -473,7 +473,7 @@ def run_trash():
             log.close()
 
 
-def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ctrl_changes=()):
+def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ctrl_changes=(), spring=False):
     expected_copy = ctrl_changes[-1] if ctrl_changes else copy
     with tempfile.TemporaryDirectory(prefix="rediwm-files-transfer-") as directory:
         tmp = Path(directory)
@@ -486,6 +486,10 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
         if folder and not same_window:
             target = target / "destination"
             target.mkdir()
+        if spring:
+            # After entering, the stationary pointer lands on this child's
+            # row. Releasing without another motion must not retarget it.
+            (target / "child").mkdir()
         name = "a space # 雪.txt"
         (source / name).write_text("transfer payload")
         if not same_window:
@@ -553,6 +557,20 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     move(sx + (tx-sx)*step/16, sy + (ty-sy)*step/16)
                     time.sleep(.04)
                 time.sleep(.2)
+                if spring:
+                    def entered():
+                        return any(w["id"] == dst["id"] and "destination" in w["title"]
+                                   for w in ipc.get_windows())
+                    assert not entered(), "folder opened before the dwell"
+                    move(dest["x"] + 300, dest["y"] + 335)
+                    time.sleep(.8)
+                    assert not entered(), "moving away did not cancel the dwell"
+                    move(tx, ty)
+                    wait_for(entered, "hovered folder did not open during the drag")
+                    assert (source / name).exists() and not (target / name).exists()
+                    time.sleep(.8)
+                    assert entered(), "the same hover opened a second folder"
+                    assert not (target / "child" / name).exists()
                 # Change Ctrl while stationary over the target: action updates
                 # must not depend on another pointer motion or drag enter.
                 for pressed in ctrl_changes:
@@ -585,6 +603,10 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
 
 
 if __name__ == "__main__":
+    if "--spring" in sys.argv:
+        run_transfer(same_window=True, spring=True)
+        run_transfer(copy=True, list_view=True, spring=True)
+        sys.exit(0)
     if "--transfer" in sys.argv:
         run_transfer(same_window=True)
         run_transfer(same_window=True, copy=True, list_view=True)

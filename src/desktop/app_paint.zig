@@ -183,6 +183,12 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         c.cairo_set_source(cr, group);
         c.cairo_paint_with_alpha(cr, opacity);
         c.cairo_pattern_destroy(group);
+        if (self.folder_dwell.matches(icon.item.path)) if (self.folder_dwell.progress) |progress| {
+            @import("ui").widgets.progress_ring.paintCairo(cr,
+                @floatFromInt(bounds.x + @divTrunc(bounds.w, 2) + 23),
+                @floatFromInt(bounds.y + 56), 8, 1.5,
+                .{ .state = .normal, .percent = progress }, 0);
+        };
     }
     if (self.edit == .file or self.edit == .folder) {
         const bounds = self.geometry.rect(self.newFileCell());

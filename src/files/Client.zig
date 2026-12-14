@@ -145,6 +145,8 @@ focused: bool = false,
 /// A drag is over this window. The data device of every window of the
 /// connection hears every drag that enters any of them.
 drag_here: bool = false,
+spring_navigation: u32 = 0,
+spring_landed: ?u32 = null,
 registry: ?*wl.Registry = null,
 /// The window's own listing worker (`client_lifecycle.zig`).
 worker: *@import("worker.zig").Worker = undefined,
@@ -205,6 +207,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
 /// the poll, including file-operation state changes. Only animation and
 /// known deadlines need a timeout; an idle window sleeps.
 pub fn pollTimeout(self: *Client) c_int {
+    if (self.app.folder_dwell.progress != null) return @import("ui").folder_dwell.frame_ms;
     if (self.app.wheel_glide.active() or self.app.selectionNeedsScroll() or self.app.hover_active or self.app.layout_active or self.app.scroll_appearance.active or self.app.sidebar_scroll_appearance.active or self.app.horizontal_appearance.active or self.app.terminal.active or self.app.terminal.bar.active) return 16;
     if (self.app.hasRunningFolderSize()) return 33;
     var deadline: ?i64 = self.app.torrents.retry_at;

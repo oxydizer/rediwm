@@ -1,0 +1,62 @@
+//! One spring-loaded folder per drag. Own the path across listing refreshes.
+const std = @import("std");
+
+const Dwell = @This();
+pub const delay_ms = 650;
+pub const frame_ms = 32;
+
+path: ?[]u8 = null,
+started: i64 = 0,
+progress: ?i8 = null,
+
+pub fn matches(self: *const Dwell, path: []const u8) bool {
+    return std.mem.eql(u8, self.path orelse return false, path);
+}
+
+pub fn target(self: *Dwell, allocator: std.mem.Allocator, path: ?[]const u8, now: i64) bool {
+    if (path) |next| {
+        if (self.matches(next)) return false;
+        self.clear(allocator);
+        self.path = allocator.dupe(u8, next) catch return true;
+        self.started = now;
+        self.progress = 0;
+        return true;
+    }
+    if (self.path == null) return false;
+    self.clear(allocator);
+    return true;
+}
+
+pub fn clear(self: *Dwell, allocator: std.mem.Allocator) void {
+    if (self.path) |path| allocator.free(path);
+    self.* = .{};
+}
+
+/// Consume the deadline once. Further motion on the same folder does not rearm.
+pub fn advance(self: *Dwell, now: i64) bool {
+    if (self.progress == null) return false;
+    const elapsed = @max(0, now - self.started);
+    if (elapsed >= delay_ms) {
+        self.progress = null;
+        return true;
+    }
+    self.progress = @intCast(@divTrunc(elapsed * 100, delay_ms));
+    return false;
+}
+
+test "folder dwell is stable across motion and fires only once" {
+    const a = std.testing.allocator;
+    var d: Dwell = .{};
+    defer d.clear(a);
+    try std.testing.expect(d.target(a, "/folder", 100));
+    try std.testing.expect(!d.target(a, "/folder", 200));
+    try std.testing.expect(!d.advance(425));
+    try std.testing.expectEqual(@as(?i8, 50), d.progress);
+    try std.testing.expect(d.advance(750));
+    try std.testing.expect(!d.advance(800));
+    try std.testing.expect(!d.target(a, "/folder", 810));
+    try std.testing.expect(d.target(a, "/different", 820));
+    try std.testing.expect(!d.advance(900));
+    try std.testing.expect(d.target(a, null, 910));
+    try std.testing.expect(!d.advance(1600));
+}

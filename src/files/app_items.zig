@@ -165,6 +165,12 @@ pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
         const fade_icon = item.transfer_ghost and !cut;
         if (fade_icon) c.cairo_push_group(cr);
         self.drawItemIcon(cr, item, icon.x, icon.y, icon.w);
+        if (self.folder_drop == idx and self.folder_dwell.matches(item.path)) {
+            if (self.folder_dwell.progress) |progress| @import("ui").widgets.progress_ring.paintCairo(
+                cr, icon.x + icon.w - 3, icon.y + icon.h - 3, 7, 1.3,
+                .{ .state = .normal, .percent = progress }, 0,
+            );
+        }
         if (fade_icon) {
             c.cairo_pop_group_to_source(cr);
             c.cairo_paint_with_alpha(cr, ghost_alpha);
