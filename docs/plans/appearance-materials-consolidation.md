@@ -122,44 +122,55 @@ state across normal live updates where supported.
   taskbar painting in the implementation audit before proposing API
   changes. Do not assume UI validation alone can constrain rendering.
 
-## Configuration contract
+## Configuration contract and mandatory persistent migration
 
-- Preserve popup settings as they are, with no visible or semantic
-  change for existing users.
-- Retain `taskbar_material_enabled` for compatibility.
-- Add taskbar-owned preset and intensity configuration, with distinct
-  keys and validation. Prefer a taskbar-specific enum/allowlist instead
-  of reusing all popup presets.
-- **Legacy migration:** if taskbar material is enabled but no taskbar
-  preset key exists, select a safe compatible static preset. Proposed:
-  retain Frosted or Clear if already selected for popup; translate
-  legacy Smoke to Clear. For missing taskbar intensity, preserve the
-  legacy effective intensity as the initial value. Do not rewrite
-  configuration files on load.
-- After the user edits taskbar settings, write only taskbar-owned
-  configuration. Popup editing must not modify taskbar-owned keys or
-  mutate an already selected taskbar material.
-- Unknown or invalid taskbar material values fail closed to a supported
-  static preset. Never silently enable Smoke.
-- Theme changes and live configuration reload must not resurrect an
-  unsupported taskbar material or unexpectedly re-couple selectors.
-- Preserve previously saved values when UI selects None, where consistent
-  with existing enable flags, so re-enabling restores the last valid
-  choice.
+Preserve existing popup keys and taskbar_material_enabled. Add independent
+taskbar_material and taskbar_material_intensity keys. Fresh configurations
+default to clear and 0.65 respectively, with the existing enable default.
 
-The exact key names, migration precedence and initial default need a
-short schema review before implementation. Record those final choices
-in the implementation commit or update this plan first.
+Existing user configuration files MUST be migrated persistently before
+this feature ships. A runtime fallback alone is not sufficient.
+
+For each missing taskbar-owned key, derive its initial value from the
+legacy effective popup configuration, including defaults. Preserve Frosted
+and Clear; map Smoke to Clear. Preserve the effective legacy intensity.
+Do this even if the taskbar material is currently disabled, so its saved
+choice survives re-enabling. Never overwrite an explicitly present
+taskbar-owned key. Preserve popup keys, unrelated settings, comments and
+user formatting to the extent supported by the existing migration writer.
+
+Audit and reuse the existing configuration migration and save machinery.
+Do not introduce a parallel migration framework. Determine migration
+ordering, config source ownership, versioning, atomic persistence and
+failure reporting from the actual implementation before coding. Handle
+partial migration, repeated startup, live reload, read-only files and
+write failures. A failed write must not be reported as successful; retain
+the original file and a safe runtime material, and make the failure
+visible through the existing diagnostics. Do not silently overwrite
+concurrent user edits. Never write to packaged defaults.
+
+Once migrated, popup changes must not affect taskbar settings, including
+after restart, reload or theme changes. Invalid taskbar presets must
+resolve to a supported static preset, never Smoke. Preserve saved valid
+preset and intensity when selecting None via the enable flag.
+
+Qualification must exercise real temporary user configuration files:
+legacy Smoke/Frosted/Clear, enabled and disabled, omitted legacy values,
+partial migration, existing independent keys, unrelated settings and
+comments, repeated migration with no further writes, restart/reload
+independence, and persistence failure without original-file loss.
+Verify both effective runtime values and actual persisted file contents.
+Migration qualification is a release gate.
 
 ## Work batches
 
 A. **Audit and tests first.** Map current config-to-render pipeline,
    material geometry, enabled flags, taskbar previews, and Appearance
    group construction. Add failing tests for shared-preset leakage,
-   legacy Smoke configuration and the UI compatibility allowlist.
+   legacy Smoke configuration, persistent migration and the UI compatibility allowlist.
 
 B. **Independent runtime material policy.** Add taskbar-specific
-   configuration and static-only selection in parsing and renderer.
+   configuration, persistent migration and static-only selection in parsing and renderer.
    Ensure both GLES2 and Vulkan cannot draw taskbar Smoke even with
    stale configuration. Preserve popup output and per-surface damage,
    backdrop sampling and contrast decisions from #289.
@@ -191,8 +202,9 @@ E. **Qualification.** Deterministic config and appearance tests,
 
 ## Review questions before code
 
-1. Confirm the exact independent taskbar config keys/defaults and the
-   legacy enabled + Smoke migration policy.
+1. Audit the existing migration machinery and settle exact migration
+   ordering and persistence mechanics. Persistent migration is mandatory;
+   the legacy Smoke-to-Clear policy and independent keys are established.
 2. Confirm popup material animation controls should be hidden when a
    preset has no meaningful animation, rather than merely disabled.
 3. Confirm whether Start button size belongs in the Taskbar disclosure
