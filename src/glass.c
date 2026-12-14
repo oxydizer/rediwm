@@ -11,7 +11,7 @@
 #include "node_surface.h"
 #include "scene_graph.h"
 
-enum glass_kind { GLASS_TITLEBAR, GLASS_TASKBAR, GLASS_PANEL, GLASS_SIDEBAR, GLASS_CLIENT };
+enum glass_kind { GLASS_TITLEBAR, GLASS_TASKBAR, GLASS_PANEL, GLASS_SIDEBAR, GLASS_CLIENT, GLASS_CONTRAST_SAMPLE };
 // Gaussian sigma in logical pixels and saturation for each backdrop.
 static const struct { float sigma, saturation; } appearance[] = {
 	[GLASS_TITLEBAR] = {22, 1.5f},
@@ -19,6 +19,8 @@ static const struct { float sigma, saturation; } appearance[] = {
 	[GLASS_PANEL] = {26, 1.6f},
 	[GLASS_SIDEBAR] = {8, 1.6f},
 	[GLASS_CLIENT] = {26, 1.f},
+	// Use the existing capture path; a near-identity kernel does not smear samples.
+	[GLASS_CONTRAST_SAMPLE] = {0.05f, 1.f},
 };
 struct glass_effect;
 struct glass_engine {
@@ -94,6 +96,7 @@ bool rediwm_glass_effect_info(struct rediwm_node *node, struct rediwm_glass_info
 	    .radius = effect->radius,
 	    .serial = effect->serial,
 	    .held = effect->engine->held == effect,
+	    .sample_only = effect->kind == GLASS_CONTRAST_SAMPLE,
 	};
 	return true;
 }

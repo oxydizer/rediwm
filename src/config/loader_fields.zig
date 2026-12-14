@@ -191,6 +191,8 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .projection_sheen = .boolean,
     .projection_blur = .{ .float = .{ .min = 0, .max = 32 } },
     .projection_opening = .enumeration,
+    .projection_outline_trace = .boolean,
+    .text_field_focus_trace = .boolean,
     .projection_motion = .enumeration,
     .projection_motion_style = .enumeration,
     .projection_motion_period = .{ .float = .{ .min = 1, .max = 20 } },

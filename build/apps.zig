@@ -14,6 +14,7 @@ pub const Apps = struct {
     images: *std.Build.Step.Compile,
     monitor: *std.Build.Step.Compile,
     calculator: *std.Build.Step.Compile,
+    clock: *std.Build.Step.Compile,
     rediterm: *std.Build.Step.Compile,
     editor: *std.Build.Step.Compile,
     pdf: *std.Build.Step.Compile,
@@ -21,7 +22,7 @@ pub const Apps = struct {
 };
 
 /// Files (with its terminal and transfers helpers), Images, System Monitor,
-/// Calculator, RediTerm, the text editor, the PDF viewer and the share picker, with
+/// Calculator, Clock, RediTerm, the text editor, the PDF viewer and the share picker, with
 /// their desktop entries and build steps.
 pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     const b = ctx.b;
@@ -147,39 +148,9 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&install_images.step);
     files_step.dependOn(&images_entry.step);
 
-    const monitor = b.addExecutable(.{
-        .name = "rediwm-monitor",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/system_monitor_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
-    monitor.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "xkbcommon" }) |lib| monitor.root_module.linkSystemLibrary(lib, .{});
-    const install_monitor = b.addInstallArtifact(monitor, .{});
-    const monitor_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-monitor.desktop"), .prefix, "share/applications/rediwm-monitor.desktop");
-    const monitor_icon = b.addInstallFileWithDir(b.path("data/rediwm-monitor.svg"), .prefix, "share/icons/hicolor/scalable/apps/rediwm-monitor.svg");
-    const monitor_step = b.step("monitor", "Build the standalone System Monitor");
-    inline for (.{ &install_monitor.step, &monitor_entry.step, &monitor_icon.step }) |step| {
-        b.getInstallStep().dependOn(step);
-        monitor_step.dependOn(step);
-    }
-
-    const calculator = b.addExecutable(.{
-        .name = "rediwm-calculator",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/calculator_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
-    calculator.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "xkbcommon" }) |lib| calculator.root_module.linkSystemLibrary(lib, .{});
-    const install_calculator = b.addInstallArtifact(calculator, .{});
-    const calculator_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-calculator.desktop"), .prefix, "share/applications/rediwm-calculator.desktop");
-    const calculator_icon = b.addInstallFileWithDir(b.path("data/rediwm-calculator.svg"), .prefix, "share/icons/hicolor/scalable/apps/rediwm-calculator.svg");
-    const calculator_step = b.step("calculator", "Build the standalone Calculator");
-    inline for (.{ &install_calculator.step, &calculator_entry.step, &calculator_icon.step }) |step| {
-        b.getInstallStep().dependOn(step);
-        calculator_step.dependOn(step);
-    }
+    const monitor = utility(ctx, "monitor", "system_monitor", "System Monitor");
+    const calculator = utility(ctx, "calculator", "calculator", "Calculator");
+    const clock = utility(ctx, "clock", "clock", "Clock");
 
     // RediTerm runs the Files terminal engine and its PTY helper.
     const rediterm = b.addExecutable(.{
@@ -256,5 +227,28 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     share_picker.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+}
+
+/// App-kit utilities have matching desktop IDs, executable and icon names.
+fn utility(ctx: Context, comptime name: []const u8, comptime source: []const u8, comptime title: []const u8) *std.Build.Step.Compile {
+    const b = ctx.b;
+    const id = "rediwm-" ++ name;
+    const app = b.addExecutable(.{
+        .name = id,
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/" ++ source ++ "_main.zig"), .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
+        .use_llvm = ctx.use_llvm,
+        .use_lld = ctx.use_llvm,
+    });
+    app.root_module.addImport("wayland", ctx.wayland);
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| app.root_module.linkSystemLibrary(lib, .{});
+    const binary = b.addInstallArtifact(app, .{});
+    const entry = b.addInstallFileWithDir(localizedData(b, ctx.i18n_tool, ctx.layout.prefix, "data/" ++ id ++ ".desktop"), .prefix, "share/applications/" ++ id ++ ".desktop");
+    const icon = b.addInstallFileWithDir(b.path("data/" ++ id ++ ".svg"), .prefix, "share/icons/hicolor/scalable/apps/" ++ id ++ ".svg");
+    const build_step = b.step(name, "Build the standalone " ++ title);
+    inline for (.{ &binary.step, &entry.step, &icon.step }) |step| {
+        b.getInstallStep().dependOn(step);
+        build_step.dependOn(step);
+    }
+    return app;
 }

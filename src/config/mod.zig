@@ -26,6 +26,7 @@ pub const theme_pack = @import("theme_pack.zig");
 pub const terminal_theme = @import("terminal_theme.zig");
 pub const types = @import("types.zig");
 pub const workspace_layout = @import("workspace_layout.zig");
+pub const zones = @import("zones.zig");
 pub const window_rules = @import("window_rules.zig");
 
 test {

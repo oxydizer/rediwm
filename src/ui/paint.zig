@@ -139,7 +139,16 @@ pub inline fn clampToInt(value: f32, low: i32, high: i32) i32 {
     return @intFromFloat(std.math.clamp(value, @as(f32, @floatFromInt(low)), @as(f32, @floatFromInt(high))));
 }
 
+/// Optional host route for monochrome ink. A route returning true has painted
+/// the ink itself. The normal UI renderer does not require a scene or a host.
+pub const InkRoute = struct {
+    context: *anyopaque,
+    text: *const fn (*anyopaque, *Renderer, ClipRect, TextStyle) bool,
+    icon: *const fn (*anyopaque, *Renderer, ClipRect, IconStyle) bool,
+};
+
 pub const Renderer = struct {
+    ink_route: ?InkRoute = null,
     // Optional palette for a panel without changing the process-wide theme.
     palette: ?theme.Theme = null,
     pixels: []u32,
@@ -423,6 +432,13 @@ pub const Renderer = struct {
                 }
             }
         }
+        if (renderer.ink_route) |route| {
+            // The match highlight belongs to the body, not the glyph mask.
+            var ink = style;
+            ink.highlight_query = "";
+            if (!ink.sensitive and !(renderer.alt_pressed and ink.mnemonic_offset != null) and
+                route.text(route.context, renderer, .{ .x = x, .y = y, .w = w, .h = h }, ink)) return;
+        }
         var text_options: text_mod.DrawOptions = .{
             .rect = rect,
             .device_pen_x = x * renderer.scale,
@@ -604,6 +620,9 @@ pub const Renderer = struct {
     pub fn drawIcon(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, style: IconStyle) void {
         renderer.clean = false;
         if (w <= 0 or h <= 0) return;
+        if (renderer.ink_route) |route| {
+            if (route.icon(route.context, renderer, .{ .x = x, .y = y, .w = w, .h = h }, style)) return;
+        }
         const scale = renderer.scale;
         var dx0 = x * scale;
         var dy0 = y * scale;
@@ -727,7 +746,7 @@ pub fn paintTree(widget: *const Widget, renderer: *Renderer) void {
                 .y = widget.computed_y,
                 .w = widget.computed_width,
                 .h = widget.computed_height,
-            }, data.field, .{ .focused = focused, .revealed = data.revealed }, data.input, data.placeholder);
+            }, data.field, .{ .focused = focused, .trace_phase = ui_input.activeDispatcher().field_trace_phase, .revealed = data.revealed }, data.input, data.placeholder);
         },
         .scroll_container => |state| {
             paintScrollContainer(widget, state, renderer);

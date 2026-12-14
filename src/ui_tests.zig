@@ -71,6 +71,7 @@ test {
     _ = @import("taskbar/battery_highlight.zig");
     _ = @import("panel_present.zig");
     _ = @import("panel_buffer.zig");
+    _ = @import("popup_foreground.zig");
     _ = @import("caret_overlay.zig");
     _ = @import("panel_paint.zig");
     _ = @import("resize.zig");

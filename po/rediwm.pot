@@ -55,10 +55,6 @@ msgstr ""
 msgid "1.5 seconds"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "10 s"
-msgstr ""
-
 #: src/control_center/welcome.zig
 msgid "100%"
 msgstr ""
@@ -89,10 +85,6 @@ msgstr ""
 
 #: src/control_center/sections/network_editor.zig
 msgid "192.168.1.20"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "2 s"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -133,10 +125,6 @@ msgstr ""
 
 #: src/control_center/welcome.zig
 msgid "300%"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "5 s"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -291,7 +279,7 @@ msgstr ""
 msgid "Adaptive contrast for custom logo"
 msgstr ""
 
-#: src/control_center/sections/firewall_rules.zig
+#: src/clock/layout.zig
 msgid "Add"
 msgstr ""
 
@@ -311,8 +299,20 @@ msgstr ""
 msgid "Add Shortcut"
 msgstr ""
 
+#: src/clock/paint.zig
+msgid "Add a city to see its local time"
+msgstr ""
+
+#: src/clock/controls.zig
+msgid "Add a city, country, or time zone…"
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Add a printer"
+msgstr ""
+
+#: src/clock/dialog.zig
+msgid "Add alarm"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -411,6 +411,22 @@ msgstr ""
 msgid "Airplane mode"
 msgstr ""
 
+#: src/clock/alert_notices.zig
+msgid "Alarm"
+msgstr ""
+
+#: src/clock/app.zig
+msgid "Alarms"
+msgstr ""
+
+#: src/clock/layout.zig
+msgid "Alarms follow your local time"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Alert service unavailable or changes could not be saved"
+msgstr ""
+
 #: src/control_center/sections/services.zig
 msgid "All"
 msgstr ""
@@ -492,7 +508,7 @@ msgstr ""
 msgid "Alt+Shift"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
+#: src/control_center/sections/desktop.zig
 msgid "Always"
 msgstr ""
 
@@ -1024,10 +1040,6 @@ msgstr ""
 msgid "Beam intensity"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Beam motion"
-msgstr ""
-
 #: src/files/app_archive_create.zig
 msgid "Best"
 msgstr ""
@@ -1126,10 +1138,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Border glow"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "Both"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -1332,7 +1340,7 @@ msgstr ""
 msgid "Camera Zoom Reset"
 msgstr ""
 
-#: src/control_center/sections/appearance_rows.zig
+#: src/clock/dialog.zig
 msgid "Cancel"
 msgstr ""
 
@@ -1704,6 +1712,10 @@ msgstr ""
 msgid "Circular"
 msgstr ""
 
+#: src/clock/menus.zig
+msgid "City removed · Ctrl+Z to undo"
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "Classic"
 msgstr ""
@@ -1752,7 +1764,7 @@ msgstr ""
 msgid "Clipboard transfer timed out"
 msgstr ""
 
-#: src/control_center/sections/appearance_sections.zig
+#: src/clock/alert_notices.zig
 msgid "Clock"
 msgstr ""
 
@@ -1798,6 +1810,10 @@ msgstr ""
 
 #: src/rediterm/close_prompt.zig
 msgid "Close window"
+msgstr ""
+
+#: src/clock/dialog.zig
+msgid "Closing Clock will discard the elapsed time and laps."
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -2028,6 +2044,10 @@ msgstr ""
 msgid "Continue"
 msgstr ""
 
+#: src/clock/world.zig
+msgid "Coordinated Universal Time"
+msgstr ""
+
 #: src/files/app_fileops.zig
 msgid "Copied"
 msgstr ""
@@ -2232,6 +2252,10 @@ msgstr ""
 
 #: src/desktop/app.zig
 msgid "Could not load applications: {error}"
+msgstr ""
+
+#: src/clock/app.zig
+msgid "Could not load saved clocks"
 msgstr ""
 
 #: src/systemd/live.zig
@@ -2542,6 +2566,10 @@ msgstr ""
 msgid "Could not save application color preference: {reason}."
 msgstr ""
 
+#: src/clock/menus.zig
+msgid "Could not save clocks"
+msgstr ""
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Could not save command"
 msgstr ""
@@ -2608,6 +2636,10 @@ msgstr ""
 
 #: src/control_center/sections/input.zig
 msgid "Could not save. The previous settings were restored."
+msgstr ""
+
+#: src/clock/app.zig
+msgid "Could not schedule alert"
 msgstr ""
 
 #: src/printing/admin.zig
@@ -2760,6 +2792,10 @@ msgstr ""
 
 #: src/desktop/watcher.zig
 msgid "Could not {operation}: {error}"
+msgstr ""
+
+#: src/clock/layout.zig
+msgid "Count down to an alert"
 msgstr ""
 
 #: src/transfers/popup_rows.zig
@@ -2992,6 +3028,10 @@ msgstr ""
 msgid "Deferred"
 msgstr ""
 
+#: src/clock/menus.zig
+msgid "Delete"
+msgstr ""
+
 #: src/files/app_model.zig
 msgid "Delete Permanently"
 msgstr ""
@@ -3190,6 +3230,10 @@ msgstr ""
 
 #: src/system_monitor/app_table.zig
 msgid "Disk wait"
+msgstr ""
+
+#: src/clock/alert_notices.zig
+msgid "Dismiss"
 msgstr ""
 
 #: src/control_center/tree.zig
@@ -3414,6 +3458,14 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Edge scroll speed"
+msgstr ""
+
+#: src/clock/menus.zig
+msgid "Edit"
+msgstr ""
+
+#: src/clock/dialog.zig
+msgid "Edit alarm"
 msgstr ""
 
 #: src/control_center/sections/keys_details.zig
@@ -3678,6 +3730,10 @@ msgstr ""
 
 #: src/network/manager_actions.zig
 msgid "Ethernet request failed. Check permissions and try again."
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Every day"
 msgstr ""
 
 #: src/control_center/sections/network.zig
@@ -4224,6 +4280,10 @@ msgstr ""
 msgid "Free"
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Fri"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Friday"
 msgstr ""
@@ -4454,6 +4514,14 @@ msgstr ""
 
 #: src/control_center/sections/display.zig
 msgid "Horizontal"
+msgstr ""
+
+#: src/clock/dialog.zig
+msgid "Hour (0–23)"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Hours"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -4916,6 +4984,10 @@ msgstr ""
 msgid "Label"
 msgstr ""
 
+#: src/clock/controls.zig
+msgid "Label (optional)"
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "Label printer and advanced test tools"
 msgstr ""
@@ -4932,16 +5004,20 @@ msgstr ""
 msgid "Language: {language}. This sample bypasses the filters and uses the queue's backend."
 msgstr ""
 
+#: src/clock/layout.zig
+msgid "Lap"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Lap {number}"
+msgstr ""
+
 #: src/control_center/sections/appearance.zig
 msgid "Large"
 msgstr ""
 
 #: src/files/app_menu.zig
 msgid "Largest first"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "Laser beams"
 msgstr ""
 
 #: src/control_center/sections/printers_details.zig
@@ -5136,6 +5212,10 @@ msgstr ""
 msgid "Local network discovery (mDNS)"
 msgstr ""
 
+#: src/clock/world.zig
+msgid "Local time"
+msgstr ""
+
 #: src/control_center/sections/keys_details.zig
 msgid "Location"
 msgstr ""
@@ -5300,6 +5380,10 @@ msgstr ""
 msgid "Maximize or restore the focused window."
 msgstr ""
 
+#: src/clock/layout.zig
+msgid "Measure elapsed time and lap splits"
+msgstr ""
+
 #: src/control_center/sections/printers_tools.zig
 msgid "Measure the rectangle edge to edge in the selected unit. Print scaling is disabled for this test."
 msgstr ""
@@ -5412,6 +5496,14 @@ msgstr ""
 msgid "Minimum canvas zoom"
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Minute"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Minutes"
+msgstr ""
+
 #: src/control_center/sections/keys_ssh.zig
 msgid "Missing .pub file"
 msgstr ""
@@ -5422,6 +5514,10 @@ msgstr ""
 
 #: src/files/app_layout.zig
 msgid "Modified"
+msgstr ""
+
+#: src/clock/dialog.zig
+msgid "Mon"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -5452,10 +5548,6 @@ msgstr ""
 msgid "Motion & feedback"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Motion style"
-msgstr ""
-
 #: src/files/app_model.zig
 msgid "Mount"
 msgstr ""
@@ -5484,7 +5576,7 @@ msgstr ""
 msgid "Move cancelled"
 msgstr ""
 
-#: src/control_center/sections/input_sources.zig
+#: src/clock/menus.zig
 msgid "Move down"
 msgstr ""
 
@@ -5552,7 +5644,7 @@ msgstr ""
 msgid "Move to workspace."
 msgstr ""
 
-#: src/control_center/sections/input_sources.zig
+#: src/clock/menus.zig
 msgid "Move up"
 msgstr ""
 
@@ -5800,6 +5892,10 @@ msgstr ""
 msgid "Next match"
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Next · {date} at {time}"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Night light"
 msgstr ""
@@ -5838,6 +5934,10 @@ msgstr ""
 
 #: src/control_center/sections/network.zig
 msgid "No adapter"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "No alarms yet"
 msgstr ""
 
 #: src/files/open_with.zig
@@ -5930,6 +6030,10 @@ msgstr ""
 
 #: src/files/open_with.zig
 msgid "No matching applications"
+msgstr ""
+
+#: src/clock/menus.zig
+msgid "No matching cities"
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
@@ -6220,10 +6324,6 @@ msgstr ""
 msgid "Now Playing"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "Now and then"
-msgstr ""
-
 #: src/control_center/sections/region.zig
 msgid "Number"
 msgstr ""
@@ -6232,7 +6332,7 @@ msgstr ""
 msgid "OK"
 msgstr ""
 
-#: src/control_center/sections/appearance.zig
+#: src/clock/dialog.zig
 msgid "Off"
 msgstr ""
 
@@ -6272,8 +6372,12 @@ msgstr ""
 msgid "On disk  +{added} −{removed}"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "On open"
+#: src/clock/paint.zig
+msgid "Once"
+msgstr ""
+
+#: src/clock/dialog.zig
+msgid "Once · Select days to repeat"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -6477,7 +6581,7 @@ msgstr ""
 msgid "Outline"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
+#: src/control_center/search_index.zig
 msgid "Outline trace"
 msgstr ""
 
@@ -6609,10 +6713,6 @@ msgstr ""
 msgid "Pass"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Pass every"
-msgstr ""
-
 #: src/control_center/sections/keys_ssh.zig
 msgid "Passphrase protected"
 msgstr ""
@@ -6661,7 +6761,7 @@ msgstr ""
 msgid "Paste with Ctrl+V"
 msgstr ""
 
-#: src/files/app_audio.zig
+#: src/clock/layout.zig
 msgid "Pause"
 msgstr ""
 
@@ -6673,7 +6773,7 @@ msgstr ""
 msgid "Pause updates"
 msgstr ""
 
-#: src/files/app_torrent_rows.zig
+#: src/clock/paint.zig
 msgid "Paused"
 msgstr ""
 
@@ -6766,7 +6866,7 @@ msgstr ""
 msgid "Placement"
 msgstr ""
 
-#: src/files/app_places.zig
+#: src/clock/menus.zig
 msgid "Places changed in another window"
 msgstr ""
 
@@ -6776,6 +6876,10 @@ msgstr ""
 
 #: src/files/app_audio.zig
 msgid "Play"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Play a chime for timers and alarms"
 msgstr ""
 
 #: src/volume_popup.zig
@@ -6948,6 +7052,10 @@ msgstr ""
 
 #: src/session/lock.zig
 msgid "Press Enter to unlock"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Press Lap to record a split"
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
@@ -7430,6 +7538,10 @@ msgstr ""
 msgid "Reject"
 msgstr ""
 
+#: src/clock/paint.zig
+msgid "Remaining"
+msgstr ""
+
 #: src/control_center/sections/printers_tools.zig
 msgid "Remember loaded paper size"
 msgstr ""
@@ -7438,8 +7550,12 @@ msgstr ""
 msgid "Remote desktop (RDP)"
 msgstr ""
 
-#: src/control_center/sections/appearance_sections.zig
+#: src/clock/menus.zig
 msgid "Remove"
+msgstr ""
+
+#: src/clock/menus.zig
+msgid "Remove a city before adding another"
 msgstr ""
 
 #: src/files/app_model.zig
@@ -7526,6 +7642,10 @@ msgstr ""
 msgid "Repeat off"
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Repeat on"
+msgstr ""
+
 #: src/files/app_audio_bar.zig
 msgid "Repeat one"
 msgstr ""
@@ -7576,6 +7696,10 @@ msgstr ""
 
 #: src/files/app_requests.zig
 msgid "Reserved folder name"
+msgstr ""
+
+#: src/clock/layout.zig
+msgid "Reset"
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
@@ -7650,7 +7774,7 @@ msgstr ""
 msgid "Response"
 msgstr ""
 
-#: src/control_center/sections/services.zig
+#: src/clock/alert_notices.zig
 msgid "Restart"
 msgstr ""
 
@@ -7732,7 +7856,7 @@ msgstr[1] ""
 msgid "Result is too large"
 msgstr ""
 
-#: src/files/app_torrent_rows.zig
+#: src/clock/layout.zig
 msgid "Resume"
 msgstr ""
 
@@ -7766,6 +7890,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Right"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Ringing"
 msgstr ""
 
 #: src/images/app.zig
@@ -7840,11 +7968,15 @@ msgstr ""
 msgid "Same folder, or enter an absolute path."
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Sat"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Saturday"
 msgstr ""
 
-#: src/control_center/sections/appearance_themes.zig
+#: src/clock/dialog.zig
 msgid "Save"
 msgstr ""
 
@@ -7974,10 +8106,6 @@ msgstr ""
 
 #: src/control_center/sections/appearance_projection.zig
 msgid "Scan in"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "Scan line"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -8142,6 +8270,10 @@ msgstr ""
 
 #: src/files/app_paint.zig
 msgid "Searching subfolders…"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Seconds"
 msgstr ""
 
 #: src/network/manager.zig
@@ -8500,6 +8632,10 @@ msgstr ""
 msgid "Snapped window gap"
 msgstr ""
 
+#: src/clock/alert_notices.zig
+msgid "Snooze"
+msgstr ""
+
 #: src/files/properties.zig
 msgid "Socket"
 msgstr ""
@@ -8572,7 +8708,7 @@ msgstr ""
 msgid "Standard"
 msgstr ""
 
-#: src/control_center/sections/services.zig
+#: src/clock/layout.zig
 msgid "Start"
 msgstr ""
 
@@ -8680,6 +8816,10 @@ msgstr ""
 msgid "Stop accepting jobs"
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Stop and close"
+msgstr ""
+
 #: src/control_center/sections/firewall.zig
 msgid "Stop blocking"
 msgstr ""
@@ -8696,12 +8836,20 @@ msgstr ""
 msgid "Stop seeding"
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Stop the stopwatch?"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "Stop them"
 msgstr ""
 
 #: src/printing/cups.zig
 msgid "Stopped"
+msgstr ""
+
+#: src/clock/app.zig
+msgid "Stopwatch"
 msgstr ""
 
 #: src/files/app_archive_create.zig
@@ -8726,6 +8874,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "Suggested supported resolution: {x} × {y} dpi"
+msgstr ""
+
+#: src/clock/dialog.zig
+msgid "Sun"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -9032,6 +9184,10 @@ msgstr ""
 msgid "Test without the driver…"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Text field focus trace"
+msgstr ""
+
 #: src/editor/app.zig
 msgid "Text file"
 msgstr ""
@@ -9168,7 +9324,7 @@ msgstr ""
 msgid "The dropped paths are invalid or too long"
 msgstr ""
 
-#: src/images/app_dialogs.zig
+#: src/clock/dialog.zig
 msgid "The file changed. Please try again."
 msgstr ""
 
@@ -9540,6 +9696,10 @@ msgstr ""
 msgid "Three-finger Canvas pan"
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Thu"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Thursday"
 msgstr ""
@@ -9590,6 +9750,22 @@ msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Time zone"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Time zone unavailable"
+msgstr ""
+
+#: src/clock/app.zig
+msgid "Timer"
+msgstr ""
+
+#: src/clock/alert_notices.zig
+msgid "Timer finished"
+msgstr ""
+
+#: src/clock/paint.zig
+msgid "Time’s up"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -9688,6 +9864,10 @@ msgstr ""
 msgid "Torrent file or magnet link"
 msgstr ""
 
+#: src/clock/layout.zig
+msgid "Track time across your locations"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Traffic passing through this computer, for virtual machines or sharing a connection."
 msgstr ""
@@ -9750,6 +9930,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "Try one language sample…"
+msgstr ""
+
+#: src/clock/dialog.zig
+msgid "Tue"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -9844,7 +10028,7 @@ msgstr ""
 msgid "Unavailable: {name}"
 msgstr ""
 
-#: src/control_center/sections/shortcut_catalogue.zig
+#: src/clock/layout.zig
 msgid "Undo"
 msgstr ""
 
@@ -10173,6 +10357,10 @@ msgstr ""
 msgid "Web server (HTTPS)"
 msgstr ""
 
+#: src/clock/dialog.zig
+msgid "Wed"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Wednesday"
 msgstr ""
@@ -10363,6 +10551,10 @@ msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Workspaces"
+msgstr ""
+
+#: src/clock/app.zig
+msgid "World Clock"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -10830,10 +11022,6 @@ msgid "laser beam light calendar volume"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "laser scan trace animation"
-msgstr ""
-
-#: src/control_center/search_index.zig
 msgid "launcher icon image"
 msgstr ""
 
@@ -11023,14 +11211,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "projection background"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "projection beam animation interval"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "projection beam scan trace"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -11687,6 +11867,11 @@ msgctxt "desktop:Comment"
 msgid "Browse, open and manage local files and folders"
 msgstr ""
 
+#: data/rediwm-clock.desktop
+msgctxt "desktop:Comment"
+msgid "Compare world times, set alarms and timers, and record laps"
+msgstr ""
+
 #: data/rediwm-transfers.desktop
 msgctxt "desktop:Comment"
 msgid "Download torrents and magnet links in Files"
@@ -11772,6 +11957,11 @@ msgctxt "desktop:Keywords"
 msgid "shell;prompt;command;commandline;console;"
 msgstr ""
 
+#: data/rediwm-clock.desktop
+msgctxt "desktop:Keywords"
+msgid "world;time;zone;alarm;timer;stopwatch;"
+msgstr ""
+
 #: data/rediwm-player.desktop
 msgctxt "desktop:Name"
 msgid "Audio Player"
@@ -11780,6 +11970,11 @@ msgstr ""
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Name"
 msgid "Calculator"
+msgstr ""
+
+#: data/rediwm-clock.desktop
+msgctxt "desktop:Name"
+msgid "Clock"
 msgstr ""
 
 #: data/rediwm-transfers.desktop

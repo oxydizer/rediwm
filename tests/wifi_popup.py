@@ -481,10 +481,71 @@ def settings(scale):
         finally:
             stop_process(process); log.close(); fake.terminate(); fake.wait(timeout=5)
 
+def clear_air_retirement(scale):
+    """Let the renderer upload a split popup before exercising its close path."""
+    fake = start_fake()
+    try:
+        with tempfile.TemporaryDirectory(prefix="rediwm-wifi-clear-air-") as directory:
+            tmp = Path(directory)
+            config = """[compositor]
+xwayland = false
+taskbar_position = "bottom"
+popup_material_enabled = true
+popup_material = "clear"
+popup_projection = true
+projection_blur = 0
+projection_outline_trace = false
+"""
+            process, log = spawn_compositor(tmp, scale=scale, config_content=config, env_extra={
+                "DBUS_SYSTEM_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
+                "DBUS_SESSION_BUS_ADDRESS": "",
+                "XDG_CACHE_HOME": str(tmp / "cache"),
+            })
+            try:
+                with IPCClient(tmp, timeout=15) as ipc:
+                    ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                    status = ipc.query("get_config_status")
+                    assert status.get("config_path") == str(tmp / "rediwm-config.toml"), status
+
+                    def wifi_box():
+                        bar = ipc.get_shell_state()["taskbars"][0]
+                        return next((item["box"] for item in bar["right_items"] if item["name"] == "wifi"), None)
+
+                    wait_for(wifi_box, "Wi-Fi tray item")
+                    box = wifi_box()
+                    anchor = (box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+                    bar = ipc.get_shell_state()["taskbars"][0]["box"]
+                    point = (anchor[0], bar["y"] - 45)
+                    for i in range(3):
+                        ipc.click_at(*anchor)
+                        wait_for(lambda: ipc.hit_test(*point)["target_type"] == "wifi_popup", "Wi-Fi popup opened")
+                        # A screenshot ensures the body and neutral glyph atlas
+                        # were submitted before the next click retires the popup.
+                        time.sleep(.3)
+                        ipc.screenshot(str(tmp / f"wifi-{i}.png"))
+                        ipc.click_at(*anchor)
+                        wait_for(lambda: ipc.hit_test(*point)["target_type"] != "wifi_popup", "Wi-Fi popup retired")
+                        time.sleep(.3)
+                        assert process.poll() is None, "closing Wi-Fi stopped the compositor"
+                    print(f"PASS Wi-Fi Clear Air retirement, scale={scale}")
+            except Exception:
+                print((tmp / "compositor.log").read_text()[-7000:])
+                raise
+            finally:
+                stop_process(process)
+                log.close()
+    finally:
+        fake.terminate()
+        fake.wait(timeout=5)
+
+
 if __name__=='__main__':
     if not os.environ.get('REDIWM_WIFI_PRIVATE_BUS'):
         os.execvpe('dbus-run-session',['dbus-run-session','--',sys.executable,__file__,*sys.argv[1:]],{**os.environ,'REDIWM_WIFI_PRIVATE_BUS':'1'})
     os.umask(0o077)
     scale = next((arg for arg in sys.argv[1:] if not arg.startswith('--')), '1')
-    if '--settings-only' not in sys.argv: run(scale, '--gold' in sys.argv, '--top' in sys.argv)
-    if '--popup-only' not in sys.argv: settings(scale)
+    if '--clear-air-retirement' in sys.argv:
+        clear_air_retirement(scale)
+    else:
+        if '--settings-only' not in sys.argv: run(scale, '--gold' in sys.argv, '--top' in sys.argv)
+        if '--popup-only' not in sys.argv: settings(scale)

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="case" x2=".4" y2="1">
+      <stop stop-color="#ff8279"/>
+      <stop offset=".38" stop-color="#ed4549"/>
+      <stop offset="1" stop-color="#9b182d"/>
+    </linearGradient>
+    <linearGradient id="bezel" x2=".3" y2="1">
+      <stop stop-color="#fff" stop-opacity=".9"/>
+      <stop offset=".52" stop-color="#6e6f7b"/>
+      <stop offset="1" stop-color="#d6ced3"/>
+    </linearGradient>
+    <radialGradient id="dial" cx=".38" cy=".25" r=".74">
+      <stop stop-color="#424450"/>
+      <stop offset=".75" stop-color="#242733"/>
+      <stop offset="1" stop-color="#141623"/>
+    </radialGradient>
+  </defs>
+  <circle cx="64" cy="66" r="59" fill="#5d1425"/>
+  <circle cx="64" cy="63" r="59" fill="url(#case)"/>
+  <circle cx="64" cy="63" r="51" fill="url(#dial)" stroke="url(#bezel)" stroke-width="3"/>
+  <g stroke-linecap="round">
+    <path stroke="#fff" stroke-width="3.5" d="M64 19v6m0 76v6M20 63h6m76 0h6"/>
+    <path stroke="#dbdfe7" stroke-width="2.5" d="M42 25l2 3.5m40 69l2 3.5M26 41l3.5 2m69 40l3.5 2M26 85l3.5-2m69-40l3.5-2M42 101l2-3.5m40-69l2-3.5"/>
+    <path d="M43 51l21 12 28-19" fill="none" stroke="#080a11" stroke-opacity=".5" stroke-width="9" stroke-linejoin="round" transform="translate(0 2)"/>
+    <path d="M43 51l21 12" stroke="#fff" stroke-width="8"/>
+    <path d="M64 63l28-19" stroke="#fff" stroke-width="6"/>
+    <path d="M61 55l16 45" stroke="#ff565d" stroke-width="2.7"/>
+    <circle cx="64" cy="63" r="5.5" fill="#ff565d"/>
+  </g>
+</svg>

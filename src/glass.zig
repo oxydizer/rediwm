@@ -6,7 +6,7 @@ const sn = @import("node.zig");
 extern fn rediwm_background_effect_create(display: *@import("wayland").server.wl.Server, engine: ?*Engine) bool;
 pub const createBackgroundEffect = rediwm_background_effect_create;
 
-pub const Kind = enum(c_int) { titlebar, taskbar, panel, sidebar };
+pub const Kind = enum(c_int) { titlebar, taskbar, panel, sidebar, contrast_sample = 5 };
 pub const Effect = opaque {
     extern fn rediwm_glass_detach(effect: ?*Effect) void;
     pub const detach = rediwm_glass_detach;

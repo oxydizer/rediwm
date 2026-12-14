@@ -353,6 +353,9 @@ pub const Theme = struct {
     /// shadows. Main theme only; `[taskbar_theme]` does not carry them.
     taskbar_chip_relief: Relief = .flat,
     taskbar_chip_active_relief: Relief = .flat,
+    /// Quiet, backed window chips for modern light taskbars. Opt-in:
+    /// overrides chip relief and legacy edge shading, not other controls.
+    taskbar_chip_soft: bool = false,
     select_relief: Relief = .flat,
     select_popup_relief: Relief = .flat,
     checkbox_relief: Relief = .flat,
@@ -659,6 +662,7 @@ pub const TaskbarToken = enum {
     taskbar_surface,
     taskbar_hover,
     taskbar_border,
+    taskbar_chip_soft,
     taskbar_outline,
     border_soft,
     surface_hover,

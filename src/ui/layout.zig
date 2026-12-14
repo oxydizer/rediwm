@@ -173,6 +173,8 @@ pub const IconId = enum {
     pin,
     pin_off,
     layers,
+    hourglass,
+    stopwatch,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };
@@ -211,6 +213,8 @@ pub const TextStyle = struct {
     wrap: bool = false,
     right_aligned: bool = false,
     sensitive: bool = false,
+    /// Passive secondary text can request backdrop contrast even in the faint palette color.
+    contrast_faint: bool = false,
     content: []const u8,
     /// Case-insensitive query words highlighted behind this label.
     highlight_query: []const u8 = "",

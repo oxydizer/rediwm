@@ -19,6 +19,9 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     // Before the caret check: this is what promotes `.opening` to `.open`
     // once the slide settles, and the caret only blinks while open.
     menu.applyPresentation(now_ms);
+    const field_trace = menu.dispatcher.stepFieldTrace(now_ms, menu.state == .open and
+        @import("../effects/laser_scene.zig").fieldTraceEnabled(menu.server));
+    if (field_trace.changed) menu.dirty = true;
     const caret = menu.caretState(now_ms);
     // Both terms are edge-triggered on what would actually be drawn: a
     // blink repaints on a phase flip, a glide on a changed offset.
@@ -51,7 +54,7 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
         menu.paintContent();
         // Painting publishes the buffer at its natural size.
         // Restore the projected geometry before rendering this frame.
-        if (menu.projector.on()) menu.applyPresentation(now_ms);
+        if (menu.projector.on() or menu.foreground.active) menu.applyPresentation(now_ms);
         // A blink phase flip or caret glide repaints without touching any
         // curve, so `sampleChanged` never sees it.
         anim.observeNoteChanged();
@@ -60,7 +63,7 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     // The blink is a phase timer, not an Anim: it holds the output awake
     // for the whole timeout window and would otherwise report nothing.
     if (caret.animating) anim.observeNoteActive(menu.dispatcher.caret.last_edit_ms, now_ms);
-    const animating = !menu.slide.settled(now_ms) or !menu.projector.settled(now_ms) or caret.animating or menu.scroll_gliding or menu.bars.pending() or
+    const animating = !menu.slide.settled(now_ms) or !menu.projector.settled(now_ms) or caret.animating or field_trace.active or menu.scroll_gliding or menu.bars.pending() or
         !menu.sel_pos.settled(now_ms) or !menu.hover_pos.settled(now_ms) or !menu.hover_alpha.settled(now_ms);
     // A frozen test clock must not spin the output; the fixture advances
     // time and schedules the next frame itself. A failed paint stays dirty

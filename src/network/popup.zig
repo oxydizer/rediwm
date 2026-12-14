@@ -4,6 +4,7 @@ const popup_style = @import("../popup_style.zig");
 const laser_scene = @import("../effects/laser_scene.zig");
 const material_scene = @import("../effects/material_scene.zig");
 const glass = @import("../glass.zig");
+const popup_foreground = @import("../popup_foreground.zig");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
 const xkb = @import("xkbcommon");
@@ -59,6 +60,7 @@ pub const Popup = struct {
     sonar_fade_start: i64 = -1,
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
+    foreground: popup_foreground.Surface = .{},
     projector: laser_scene.Projector = .{},
     /// The background material behind the controls (`effects/popup_material.zig`).
     material: material_scene.Material = .{},
@@ -77,6 +79,7 @@ pub const Popup = struct {
     revealed: bool = false,
     autojoin: bool = true,
     focus: Focus = .toggle,
+    field_trace_phase: ?f32 = null,
     focus_index: usize = 0,
     hover: ?usize = null,
     item_hover: hover_glide.Glide = .{},
@@ -135,6 +138,7 @@ pub const Popup = struct {
     fn placePanel(self: *Popup, now: i64) bool {
         const moving = self.placeBuffer(now);
         popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        self.foreground.place(self.output.server, self.buffer_node, self.projector.reveal, self.glass_effect);
         return moving;
     }
 
@@ -150,6 +154,7 @@ pub const Popup = struct {
         secure.free(self.password.storage);
         self.caret.destroy();
         self.sonar_node.node.destroy();
+        self.foreground.retire(self.buffer_node, self.projector.on());
         if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
             self.material.release();
@@ -166,6 +171,7 @@ pub const Popup = struct {
         return self.output.server.network;
     }
     pub fn tick(self: *Popup, now: i64) bool {
+        if (self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
@@ -173,6 +179,15 @@ pub const Popup = struct {
         const moving = self.placePanel(now);
         if (self.caret.placed) |*placed| placed.origin_y = @floatFromInt(self.buffer_node.node.y);
         const active = self.caret.frame(now);
+        const phase: ?f32 = if (self.projector.progress(now) >= 1 and self.slide.settled(now) and self.canUse() and (self.focus == .ssid or self.focus == .password) and laser_scene.fieldTraceEnabled(self.output.server))
+            anim.outlinePhase(now)
+        else
+            null;
+        if (self.field_trace_phase != phase) {
+            self.field_trace_phase = phase;
+            self.refresh();
+            anim.observeNoteChanged();
+        }
         self.paintSonar(now);
         // The sonar sits at a fixed spot on the settled panel: not while it grows.
         if (moving and self.projector.on()) self.sonar_node.node.setEnabled(false);
@@ -187,7 +202,7 @@ pub const Popup = struct {
             self.refresh();
             if (!self.opening.height.settled(now)) self.ensureFormVisible();
         }
-        return active or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
+        return active or phase != null or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
     }
     fn searching(self: *Popup) bool {
         return if (self.manager()) |backend| backend.searching() else false;
@@ -639,6 +654,13 @@ pub const Popup = struct {
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         popup_style.background(&renderer, buf, width, self.height, if (side) 0 else 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
+        const adaptive = popup_foreground.Surface.wanted(self.output.server);
+        var frame: ?popup_foreground.Frame = if (adaptive)
+            popup_foreground.Frame.init(w, h, scale, self.factor) catch null
+        else
+            null;
+        defer if (frame) |*ink| ink.atlas.base.drop();
+        if (frame) |*ink| ink.bind(&renderer);
         const card_t = popup_style.cardPalette(palette);
         self.hit_count = 0;
         self.glow_count = 0;
@@ -731,6 +753,7 @@ pub const Popup = struct {
         const settings_hovered = self.addHit(settings_box, .settings, 0);
         const settings_sample = self.addGlow(settings_box, true, 0, null);
         button.paint(&renderer, settings_box, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, .{ .focused = self.focus == .settings, .pointer = if (settings_hovered) .hover else .idle, .proximity_distance = settings_sample.distance, .proximity_x = settings_sample.x, .proximity_y = settings_sample.y });
+        self.foreground.publish(self.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
@@ -844,7 +867,10 @@ pub const Popup = struct {
         if (secret) if (field.arrange(box, opts, renderer.palette.?).trailing) |eye| {
             _ = self.addHit(eye, .reveal, 0);
         };
-        const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
+        const route = renderer.ink_route;
+        renderer.ink_route = null;
+        defer renderer.ink_route = route;
+        const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .trace_phase = self.field_trace_phase, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
         interaction_surface.paintGlow(renderer, box, field_radius, field_sample);
         const visible = renderer.clip.?;
         if (layout.caret) |place| if (place.y >= visible.y and place.y + place.h <= visible.y + visible.h) {
