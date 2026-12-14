@@ -171,8 +171,12 @@ pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
         }
         const hover_progress = if (self.folder_drop == idx) self.folder_dwell.fraction(item.path) else null;
         const folder_progress = if (item.is_dir and !item.is_symlink) item.transfer_progress else null;
-        if (hover_progress orelse file_fraction orelse folder_progress) |fraction|
-            shell_ui.drawIconProgressRing(cr, .{ .x = icon.x, .y = icon.y, .w = icon.w, .h = icon.h }, fraction, accent);
+        const icon_box: shell_ui.ItemBox = .{ .x = icon.x, .y = icon.y, .w = icon.w, .h = icon.h };
+        if (hover_progress) |fraction| {
+            shell_ui.drawFolderDwellRing(cr, icon_box, fraction);
+        } else if (file_fraction orelse folder_progress) |fraction| {
+            shell_ui.drawIconProgressRing(cr, icon_box, fraction, accent);
+        }
         const check_inset = torrent_browse.listInset(self);
         const label_x = x - self.horizontalOffset() + (if (self.list_view) @as(f64, 42) + check_inset else GridCard.label_x);
         setSource(cr, filenameForeground(item));

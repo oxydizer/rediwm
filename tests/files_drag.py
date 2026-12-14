@@ -604,9 +604,11 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     def entered():
                         return any(w["id"] == dst["id"] and "destination" in w["title"]
                                    for w in ipc.get_windows())
+                    # Keep hovering beyond the old 650 ms delay.
+                    time.sleep(.55)
                     assert not entered(), "folder opened before the dwell"
                     move(dest["x"] + 300, dest["y"] + 335)
-                    time.sleep(.8)
+                    time.sleep(1.3)
                     assert not entered(), "moving away did not cancel the dwell"
                     move(tx, ty)
                     try:

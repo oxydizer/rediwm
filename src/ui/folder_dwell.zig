@@ -2,7 +2,7 @@
 const std = @import("std");
 
 const Dwell = @This();
-pub const delay_ms = 650;
+pub const delay_ms = 1_200;
 pub const frame_ms = 32;
 
 path: ?[]u8 = null,
@@ -55,15 +55,17 @@ test "folder dwell is stable across motion and fires only once" {
     var d: Dwell = .{};
     defer d.clear(a);
     try std.testing.expect(d.target(a, "/folder", 100));
+    try std.testing.expectEqual(@as(?f64, 0), d.fraction("/folder"));
     try std.testing.expect(!d.target(a, "/folder", 200));
-    try std.testing.expect(!d.advance(425));
+    try std.testing.expect(!d.advance(100 + delay_ms / 2));
     try std.testing.expectEqual(@as(?f64, 0.5), d.fraction("/folder"));
     try std.testing.expectEqual(@as(?f64, null), d.fraction("/other"));
-    try std.testing.expect(d.advance(750));
-    try std.testing.expect(!d.advance(800));
-    try std.testing.expect(!d.target(a, "/folder", 810));
-    try std.testing.expect(d.target(a, "/different", 820));
-    try std.testing.expect(!d.advance(900));
-    try std.testing.expect(d.target(a, null, 910));
-    try std.testing.expect(!d.advance(1600));
+    try std.testing.expect(!d.advance(100 + delay_ms - 1));
+    try std.testing.expect(d.advance(100 + delay_ms));
+    try std.testing.expect(!d.advance(100 + delay_ms + 1));
+    try std.testing.expect(!d.target(a, "/folder", 1_400));
+    try std.testing.expect(d.target(a, "/different", 1_410));
+    try std.testing.expect(!d.advance(1_490));
+    try std.testing.expect(d.target(a, null, 1_500));
+    try std.testing.expect(!d.advance(3_000));
 }
