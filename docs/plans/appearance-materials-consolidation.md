@@ -174,6 +174,18 @@ independence, and persistence failure without original-file loss.
 Verify both effective runtime values and actual persisted file contents.
 Migration qualification is a release gate.
 
+### Approved persistence mechanism
+
+Owner approved reuse of setting_save.zig's validated read-modify-write
+mechanism. Patch both missing taskbar keys in memory and publish them in
+one transaction, preserving permissions and checking the original bytes
+before replacement. Do not use the direct truncating write employed by
+the older invert_scroll migration. The existing exclusive temporary
+path coordinates participating writers; the byte comparison is not an
+atomic compare-and-swap against arbitrary external editors. Document this
+limitation and test detectable concurrent changes. Do not claim stronger
+filesystem guarantees than the writer provides.
+
 ## Work batches
 
 A. **Audit and tests first.** Map current config-to-render pipeline,
