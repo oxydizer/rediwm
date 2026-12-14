@@ -102,6 +102,8 @@ int main(void)
     cleanup(&m);
 
     init(&m);
+    assert(!vol_try_auto_mount(&m, "/a", 1, 1, 1));
+    vol_set_automatic(&m, 1);
     assert(!vol_try_auto_mount(&m, "/a", 0, 1, 1));
     assert(!vol_try_auto_mount(&m, "/a", 1, 0, 1));
     assert(!vol_try_auto_mount(&m, "/a", 1, 1, 0));
@@ -109,6 +111,17 @@ int main(void)
     assert(g_main_context_iteration(m.context, FALSE));
     assert(vol_next_result(&m, &result));
     assert(!result.ok && !strcmp(result.code, "rediwm.Error.StaleAutomaticMount"));
+    cleanup(&m);
+
+    /* Revocation after admission must complete without dispatch. */
+    init(&m);
+    vol_set_automatic(&m, 1);
+    assert(vol_try_auto_mount(&m, "/a", 1, 1, 1));
+    vol_set_automatic(&m, 0);
+    assert(g_main_context_iteration(m.context, FALSE));
+    assert(vol_next_result(&m, &result));
+    assert(!result.ok && !strcmp(result.code, "rediwm.Error.StaleAutomaticMount"));
+    assert(!vol_next_result(&m, &result));
     cleanup(&m);
 
     /* Model an in-flight callback and an unread completion at retirement. */

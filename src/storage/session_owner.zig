@@ -296,7 +296,7 @@ pub fn configure(server: *Server, enabled: bool) void {
         server.storage_owner = created;
         break :blk created;
     };
-    if (!sessionAllowed(server)) {
+    if (owner.deferred != null and !sessionAllowed(server)) {
         if (owner.deferred) |request| {
             owner.deferred = null;
             owner.refuseDeferred(request);
