@@ -116,10 +116,8 @@ test "nothing to draw: clear air, a hidden popup, an empty surface" {
     try expect(pill.mesh.count <= pill.mesh.vertices.len);
 }
 
-test "foreground and background stay apart: the scan line never uses material rows" {
+test "projector smoke and rim stay out of popup material rows" {
     const ap = laser.aperture(.{ .x = 100, .y = 1040, .w = 40, .h = 34 }, .bottom);
-    const line = laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = .{ .scan = 0.3, .strength = 1 } }, 1).?;
-    for (line.mesh.vertices[0..line.mesh.count]) |v| try expect(v[3] < 12);
-    const beam = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = .{ .scan = 0.3, .trace = 0.4, .strength = 1 } }, 1).?;
+    const beam = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12, .outline_phase = 0.4 }, 1).?;
     for (beam.mesh.vertices[0..beam.mesh.count]) |v| try expect(v[3] < 12);
 }

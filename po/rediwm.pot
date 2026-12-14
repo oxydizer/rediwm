@@ -55,10 +55,6 @@ msgstr ""
 msgid "1.5 seconds"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "10 s"
-msgstr ""
-
 #: src/control_center/welcome.zig
 msgid "100%"
 msgstr ""
@@ -89,10 +85,6 @@ msgstr ""
 
 #: src/control_center/sections/network_editor.zig
 msgid "192.168.1.20"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "2 s"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -133,10 +125,6 @@ msgstr ""
 
 #: src/control_center/welcome.zig
 msgid "300%"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "5 s"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -488,7 +476,7 @@ msgstr ""
 msgid "Alt+Shift"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
+#: src/control_center/sections/desktop.zig
 msgid "Always"
 msgstr ""
 
@@ -1020,10 +1008,6 @@ msgstr ""
 msgid "Beam intensity"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Beam motion"
-msgstr ""
-
 #: src/files/app_archive_create.zig
 msgid "Best"
 msgstr ""
@@ -1122,10 +1106,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Border glow"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "Both"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -2134,6 +2114,10 @@ msgstr ""
 msgid "Could not change the radios. Check access to /dev/rfkill."
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Could not change {item}: {error}"
+msgstr ""
+
 #: src/files/app_listing.zig
 msgid "Could not clear recent history"
 msgstr ""
@@ -2214,8 +2198,12 @@ msgstr ""
 msgid "Could not load SSH keys. Refresh to try again."
 msgstr ""
 
-#: src/files/app_dialogs.zig
+#: src/desktop/app.zig
 msgid "Could not load applications"
+msgstr ""
+
+#: src/desktop/app.zig
+msgid "Could not load applications: {error}"
 msgstr ""
 
 #: src/systemd/live.zig
@@ -2626,6 +2614,10 @@ msgstr ""
 msgid "Could not start CUPS administration."
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Could not start Files; nothing was changed"
+msgstr ""
+
 #: src/files/app_torrents.zig
 msgid "Could not start Transfers"
 msgstr ""
@@ -2650,6 +2642,10 @@ msgstr ""
 msgid "Could not start file drag"
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Could not start file operations"
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Could not start printer diagnostics."
 msgstr ""
@@ -2668,6 +2664,10 @@ msgstr ""
 
 #: src/network/manager_edit.zig
 msgid "Could not start the connection."
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Could not start the file operation"
 msgstr ""
 
 #: src/control_center/sections/keys_forms.zig
@@ -3836,6 +3836,22 @@ msgstr ""
 msgid "Files are committed as they are on disk. Hooks are not run."
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Files cannot be reached: no Wayland display"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files cannot be reached: no runtime directory"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files did not start; nothing was changed"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files is not available; nothing was changed"
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Files transfers (BitTorrent)"
 msgstr ""
@@ -4892,10 +4908,6 @@ msgstr ""
 msgid "Largest first"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "Laser beams"
-msgstr ""
-
 #: src/control_center/sections/printers_details.zig
 msgid "Last job"
 msgstr ""
@@ -5406,10 +5418,6 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "Motion & feedback"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Motion style"
 msgstr ""
 
 #: src/files/app_model.zig
@@ -6176,10 +6184,6 @@ msgstr ""
 msgid "Now Playing"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "Now and then"
-msgstr ""
-
 #: src/control_center/sections/region.zig
 msgid "Number"
 msgstr ""
@@ -6226,10 +6230,6 @@ msgstr ""
 
 #: src/editor/compare_view.zig
 msgid "On disk  +{added} −{removed}"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "On open"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -6361,7 +6361,7 @@ msgstr ""
 msgid "Opened"
 msgstr ""
 
-#: src/files/open_with.zig
+#: src/desktop/app.zig
 msgid "Opened, but could not save the default app"
 msgstr ""
 
@@ -6433,7 +6433,7 @@ msgstr ""
 msgid "Outline"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
+#: src/control_center/search_index.zig
 msgid "Outline trace"
 msgstr ""
 
@@ -6563,10 +6563,6 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Pass"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Pass every"
 msgstr ""
 
 #: src/control_center/sections/keys_ssh.zig
@@ -7928,10 +7924,6 @@ msgstr ""
 msgid "Scan in"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "Scan line"
-msgstr ""
-
 #: src/files/app_paint.zig
 msgid "Scanning folder..."
 msgstr ""
@@ -8488,6 +8480,10 @@ msgstr ""
 msgid "Some items cannot be transferred"
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Some items of {item} could not be changed"
+msgstr ""
+
 #: src/files/app_trash.zig
 msgid "Some kept under a new name"
 msgstr ""
@@ -8972,6 +8968,10 @@ msgstr ""
 msgid "Test without the driver…"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Text field focus trace"
+msgstr ""
+
 #: src/editor/app.zig
 msgid "Text file"
 msgstr ""
@@ -9420,6 +9420,10 @@ msgstr ""
 msgid "This is a label printer"
 msgstr ""
 
+#: src/desktop/app_pointer.zig
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr ""
+
 #: src/control_center/sections/keys_forms.zig
 msgid "This location and its matching .pub file will move to Trash. Other copies stay where they are. References in SSH configuration and servers may still need this key."
 msgstr ""
@@ -9466,6 +9470,10 @@ msgstr ""
 
 #: src/desktop/watcher.zig
 msgid "This volume is no longer available."
+msgstr ""
+
+#: src/desktop/watcher.zig
+msgid "This volume is read-only."
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -9798,6 +9806,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Unknown program"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Unknown transfer outcome, check device connection"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -10750,10 +10762,6 @@ msgid "laser beam light calendar volume"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "laser scan trace animation"
-msgstr ""
-
-#: src/control_center/search_index.zig
 msgid "launcher icon image"
 msgstr ""
 
@@ -10947,14 +10955,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "projection background"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "projection beam animation interval"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "projection beam scan trace"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -11623,7 +11623,7 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
@@ -11723,7 +11723,7 @@ msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""
@@ -11751,56 +11751,4 @@ msgstr ""
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
-msgstr ""
-
-#: src/desktop/app.zig
-msgid "Could not load applications: {error}"
-msgstr ""
-
-#: src/desktop/app_pointer.zig
-msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Could not start file operations"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Files cannot be reached: no Wayland display"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Files cannot be reached: no runtime directory"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Files did not start; nothing was changed"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Files is not available; nothing was changed"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Could not start Files; nothing was changed"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Could not start the file operation"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Could not change {item}: {error}"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Some items of {item} could not be changed"
-msgstr ""
-
-#: src/desktop/watcher.zig
-msgid "This volume is read-only."
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Unknown transfer outcome, check device connection"
 msgstr ""

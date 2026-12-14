@@ -713,6 +713,41 @@ pub fn setNowMs(ms: ?i64) void {
     override_ms = ms;
 }
 
+/// A quiet lap, sampled at ~30 Hz so retained surfaces do not repaint
+/// on every refresh. Integer steps divide the lap exactly at the seam.
+pub const outline_tick_ms: i64 = 32;
+const outline_steps: i64 = 156; // 4,992 ms for a focused field.
+const surface_outline_steps: i64 = 188; // 6,016 ms for a projected surface.
+
+pub fn surfaceOutlinePhase(now_ms: i64) f32 {
+    return outlinePhaseAt(now_ms, surface_outline_steps);
+}
+
+pub fn outlinePhase(now_ms: i64) f32 {
+    return outlinePhaseAt(now_ms, outline_steps);
+}
+
+fn outlinePhaseAt(now_ms: i64, steps: i64) f32 {
+    const step = @mod(@divFloor(now_ms, outline_tick_ms), steps);
+    return @as(f32, @floatFromInt(step)) / @as(f32, @floatFromInt(steps));
+}
+
+test "outline phase repeats without a hidden seam" {
+    try std.testing.expectEqual(@as(f32, 0), outlinePhase(0));
+    try std.testing.expectEqual(@as(f32, 0.5), outlinePhase(outline_tick_ms * outline_steps / 2));
+    try std.testing.expect(outlinePhase(outline_tick_ms * outline_steps - 1) > 0.98);
+    try std.testing.expectEqual(outlinePhase(outline_tick_ms), outlinePhase(outline_tick_ms * (outline_steps + 1)));
+}
+
+test "the surface outline loops more slowly than a field outline" {
+    const field_lap = outline_steps * outline_tick_ms;
+    const surface_lap = surface_outline_steps * outline_tick_ms;
+    try std.testing.expectEqual(@as(f32, 0), outlinePhase(field_lap));
+    try std.testing.expect(surfaceOutlinePhase(field_lap) > 0.8);
+    try std.testing.expectEqual(@as(f32, 0), surfaceOutlinePhase(surface_lap));
+    try std.testing.expect(surfaceOutlinePhase(surface_lap - 1) > 0.99);
+}
+
 pub fn clockOverridden() bool {
     return override_ms != null;
 }

@@ -21,14 +21,8 @@ float trailOpacity(float t) {
     return mix(fade.x, 1., t) * smoothstep(front - .10, front + .10, t) * smoothstep(0., .14, t) *
            (1. - smoothstep(1., 2., ribbon.y));
 }
-// Laser projection (effects/laser.zig). Curtains carry (u across, v along:
-// 0 at the aperture, 1 at the surface); the rim (s around, 2 + t outward).
-// Pass fans carry (u, 4 + v) to the scan line and (u, 6 + v) to the trace
-// dot. motion: x, y the scan line's rim crossings (trail towards smaller,
-// then larger s), z the trace dot's s, w the pass strength; negative: none.
-// color.a is beam intensity, bcolor.a haze density, fade.x the opening
-// progress (+2 with the sheen on), fade.y the drift angle (radians, wrapped at
-// 2 pi): everything that drifts is periodic in it, so the wrap is seamless.
+// Projection smoke: u across, v from source to surface. The separate
+// rim carries distance around the edge and outward. Material rows use 12+.
 float beam_hash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));
     p += dot(p, p.yx + 33.33);
@@ -81,100 +75,50 @@ void projection_beam() {
         popup_material();
         return;
     }
-    float sheen_on = step(2., fade.x);
-    float p = clamp(fade.x - 2. * sheen_on, 0., 1.);
-    float drift = fade.y;
-    // Outline-tracing rays: independent of surface smoke.
-    if (ribbon.y >= 9.5) {
-        float d = abs(ribbon.x);
-        float core = exp(-24. * d * d);
-        float glow = .25 * exp(-5. * d * d);
-        float opacity = clamp(color.a * (core + glow), 0., .85);
-        opacity *= clamp(ribbon.y - 10., 0., 1.);
-        opacity *= smoothstep(0., .2, p);
-        opacity *= 1. - smoothstep(.8, 1., d);
-        vec3 rgb = mix(color.rgb, bcolor.rgb, core * .65);
-        pass_color = vec4(rgb * opacity, opacity);
-        return;
-    }
-    float a;
-    float hot;
-    float strength = max(motion.w, 0.);
-    if (ribbon.y <= 1.001 || ribbon.y > 3.5) {
-        // 0: a curtain, 1: the scan line's fan, 2: the trace dot's fan.
-        float fan = ribbon.y > 5.5 ? 2. : (ribbon.y > 3.5 ? 1. : 0.);
-        float u = clamp(ribbon.x, 0., 1.), v = clamp(ribbon.y - 2. * fan - step(.5, fan) * 2., 0., 1.);
-        // Signed distance to the nearer edge: rows reach a little past both
-        // edges, where it goes negative and fades by pixel coverage, and the
-        // edge rays keep a pixel footprint.
-        float edge = min(ribbon.x, 1. - ribbon.x);
-#if defined(GL_OES_standard_derivatives) || defined(VULKAN)
-        float coverage = clamp(.5 + edge / max(fwidth(ribbon.x), 1e-5), 0., 1.);
-#else
-        float coverage = step(0., edge);
-#endif
-        float near = 1. - v;
-        // Strongest at the emitter, still there at the surface.
-        float falloff = .18 + .82 * near * near;
-        // Fine rays along each curtain's two corner edges, and a few inside it.
-        float rays = filament(edge, .010) * (.45 + .55 * near);
-        float fine = 0.;
-        for (int k = 1; k < 5; k++) {
-            float at = float(k) / 5. + .025 * sin(float(k) * 2.1 + drift);
-            fine += filament(u - at, .0045 + .004 * v);
+    float shimmer = step(2., fade.x);
+    float progress = clamp(fade.x - 2. * shimmer, 0., 1.);
+    float alpha;
+    vec3 rgb;
+    if (ribbon.y <= 1.001) {
+        if (bcolor.a <= 0.) {
+            pass_color = vec4(0.);
+            return;
         }
-        fine *= .22 * falloff;
-        // Softly drifting smoke, denser near the emitter: the sample point
-        // circles through the noise, so the drift loops without a seam.
-        vec2 swirl = 2.5 * vec2(cos(drift), sin(drift));
-        float smoke = beam_fbm(vec2(u * 3.2, v * 2.4) + swirl);
-        float haze = bcolor.a * clamp(smoke * 1.35 - .32, 0., 1.) * (.30 + .70 * near);
-        // A thin hot line on the aperture and glints where the rays meet the corners.
-        float aperture = ridge(v, .035);
-        float glint = ridge(1. - v, .03) * ridge(max(edge, 0.), .035);
-        float sheen = sheen_on * .16 * ridge(fract(u * .6 + v * .9 - drift * .3183099) - .5, .05) * falloff;
-        if (fan > .5) {
-            // A pass fan: a bright wedge with hot edges, ending on the scan
-            // line (or converging on the trace dot) in a bright seam.
-            float seam = ridge(1. - v, .06);
-            hot = clamp(rays + seam + .8 * aperture, 0., 1.);
-            a = strength * (color.a * (.10 * falloff + .9 * rays + .7 * seam + .5 * aperture + 2. * fine) + .30 * haze) * coverage;
-        } else {
-            hot = clamp(rays + .8 * aperture + glint, 0., 1.);
-            // Under a pass the cone dims, so the pass reads as the light.
-            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * (1. - collapse) * coverage;
-        }
+        float u = clamp(ribbon.x, 0., 1.);
+        float v = clamp(ribbon.y, 0., 1.);
+        float feather = smoothstep(0., .25, min(u, 1. - u));
+        // No edge rays or hot aperture. Keep the narrow tip soft as well.
+        float taper = smoothstep(0., .17, v) * (1. - smoothstep(.65, 1., v));
+        vec2 swirl = .8 * vec2(cos(fade.y), sin(fade.y));
+        float density = smoothstep(.23, .75, beam_fbm(vec2(u * 3.2, v * 2.4) + swirl));
+        float illumination = 1. - .10 * shimmer * (.5 + .5 * cos(fade.y + v * 2.));
+        alpha = .14 * bcolor.a * density * feather * taper * illumination;
+        rgb = mix(color.rgb, bcolor.rgb, .32);
     } else {
-        float s = ribbon.x, t = clamp(ribbon.y - 2., 0., 1.);
-        // A bright thin perimeter with a soft outward glow.
-        float line = filament(t, .07);
-        float glow = .22 * exp(-5. * t);
-        float corner = s * 4.;
-        float glint = ridge(corner - floor(corner + .5), .045) * ridge(t, .25);
-        float sheen = sheen_on * .35 * ridge(fract(s - drift * .1591549) - .5, .035) * line;
-        // Passes on the rim: where the scan line meets it, with an afterglow
-        // where the line has been, and the trace dot with a comet tail.
-        float pass_light = 0.;
-        if (motion.x >= 0.) {
-            float behind = fract(motion.x - s);
-            pass_light += ridge(min(behind, 1. - behind), .006) + .55 * exp(-45. * behind);
+        float s = ribbon.x;
+        bool outer = ribbon.y >= 7.5;
+        float t = clamp(ribbon.y - (outer ? 8. : 2.), 0., 1.);
+        if (outer) {
+            float line = filament(t, .07);
+            float halo = .22 * exp(-5. * t);
+            float dot_light = 0.;
+            if (motion.z >= 0.) {
+                float behind = fract(motion.z - s);
+                float around = min(behind, 1. - behind);
+                dot_light = motion.w * (.80 * ridge(around, .005) * ridge(t, .17)
+                    + .12 * exp(-90. * behind) * line);
+            }
+            vec3 gold = vec3(1., .72, .24);
+            rgb = mix(gold, vec3(1., .96, .83), clamp(dot_light, 0., 1.));
+            alpha = min(.85, color.a * (.70 * line + halo + dot_light));
+        } else {
+            float line = filament(t, .11);
+            alpha = color.a * (.34 * line + .10 * exp(-6. * t));
+            rgb = color.rgb;
         }
-        if (motion.y >= 0.) {
-            float behind = fract(s - motion.y);
-            pass_light += ridge(min(behind, 1. - behind), .006) + .55 * exp(-45. * behind);
-        }
-        if (motion.z >= 0.) {
-            float behind = fract(motion.z - s);
-            pass_light += 1.2 * ridge(min(behind, 1. - behind), .005) + .6 * exp(-14. * behind);
-        }
-        pass_light *= strength * (line + .5 * glow);
-        hot = clamp(line + glint + pass_light, 0., 1.);
-        a = color.a * (.75 * line + glow + .6 * glint + sheen + pass_light);
     }
-    // Light grows in with the surface; nothing at rest is ever fully opaque.
-    a = clamp(a, 0., .85) * smoothstep(0., .2, p);
-    vec4 c = mix(color, bcolor, hot * .55);
-    pass_color = vec4(c.rgb * a, a);
+    alpha *= smoothstep(0., .2, progress);
+    pass_color = vec4(rgb * alpha, alpha);
 }
 void ribbon_main() {
     float x = ribbon.x, d = abs(x), t = clamp(ribbon.y, 0., 1.);

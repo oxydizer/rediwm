@@ -19,7 +19,8 @@ popup_projection = false
 projection_beams = false
 projection_haze = 0
 projection_sheen = false
-projection_motion = "off"
+projection_outline_trace = false
+text_field_focus_trace = false
 projection_widget_focus = false
 [input]
 caret_blink_ms = 0
@@ -60,7 +61,7 @@ def run(binary, scale):
                 def box():
                     return ipc.get_shell_state()["start_menu"]["box"]
 
-                def reopen(config, *, wait_outline=False):
+                def reopen(config):
                     if ipc.get_shell_state()["start_menu"] is not None:
                         ipc.close_panel("start_menu")
                         ipc.wait_for("menu_closed", timeout_ms=5000)
@@ -70,11 +71,6 @@ def run(binary, scale):
                     ipc.open_start_menu()
                     ipc.wait_for("menu_opened", timeout_ms=5000)
                     ipc.wait_for_panel_settled("start_menu", timeout_ms=5000)
-                    if wait_outline:
-                        # panel_settled waits for the projector opening, not
-                        # its independent 400 ms delay and 1 s outline trace.
-                        time.sleep(1.4)
-                        ipc.wait_for_frame()
                     return box()
 
                 def live_reload(config):
@@ -149,16 +145,16 @@ def run(binary, scale):
                     check_still(rect, normal_pixels, "unprojected Start")
 
                 # Projection ON with material OFF: conventional projected fill.
-                rect = reopen(material(False, projected=True), wait_outline=True)
+                rect = reopen(material(False, projected=True))
                 projected_hits, projected_pixels = hits(rect), material_pixels(rect)
                 # The configured material works independently of emitter beams.
-                rect = reopen(material(True, projected=True), wait_outline=True)
+                rect = reopen(material(True, projected=True))
                 assert hits(rect) == projected_hits, "projected material changed input"
                 static_smoke = material_pixels(rect)
                 assert static_smoke != projected_pixels, "projected material did not replace fill"
                 check_still(rect, static_smoke, "static smoke")
 
-                rect = reopen(material(True, projected=True, animated=True), wait_outline=True)
+                rect = reopen(material(True, projected=True, animated=True))
                 assert hits(rect) == projected_hits
                 check_drift(rect, "projected smoke")
 
@@ -169,9 +165,6 @@ def run(binary, scale):
 
                 rect = live_reload(material(True, projected=True, animated=True))
                 assert hits(rect) == projected_hits
-                # A live enable can start a fresh one-second outline trace.
-                time.sleep(1.4)
-                ipc.wait_for_frame()
                 check_drift(rect, "projection switched on live")
 
                 # Compare within reduced motion. Reopening under a different

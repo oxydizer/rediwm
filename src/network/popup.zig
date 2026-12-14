@@ -77,6 +77,7 @@ pub const Popup = struct {
     revealed: bool = false,
     autojoin: bool = true,
     focus: Focus = .toggle,
+    field_trace_phase: ?f32 = null,
     focus_index: usize = 0,
     hover: ?usize = null,
     item_hover: hover_glide.Glide = .{},
@@ -173,6 +174,15 @@ pub const Popup = struct {
         const moving = self.placePanel(now);
         if (self.caret.placed) |*placed| placed.origin_y = @floatFromInt(self.buffer_node.node.y);
         const active = self.caret.frame(now);
+        const phase: ?f32 = if (self.projector.progress(now) >= 1 and self.slide.settled(now) and self.canUse() and (self.focus == .ssid or self.focus == .password) and laser_scene.fieldTraceEnabled(self.output.server))
+            anim.outlinePhase(now)
+        else
+            null;
+        if (self.field_trace_phase != phase) {
+            self.field_trace_phase = phase;
+            self.refresh();
+            anim.observeNoteChanged();
+        }
         self.paintSonar(now);
         // The sonar sits at a fixed spot on the settled panel: not while it grows.
         if (moving and self.projector.on()) self.sonar_node.node.setEnabled(false);
@@ -187,7 +197,7 @@ pub const Popup = struct {
             self.refresh();
             if (!self.opening.height.settled(now)) self.ensureFormVisible();
         }
-        return active or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
+        return active or phase != null or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
     }
     fn searching(self: *Popup) bool {
         return if (self.manager()) |backend| backend.searching() else false;
@@ -844,7 +854,7 @@ pub const Popup = struct {
         if (secret) if (field.arrange(box, opts, renderer.palette.?).trailing) |eye| {
             _ = self.addHit(eye, .reveal, 0);
         };
-        const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
+        const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .trace_phase = self.field_trace_phase, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
         interaction_surface.paintGlow(renderer, box, field_radius, field_sample);
         const visible = renderer.clip.?;
         if (layout.caret) |place| if (place.y >= visible.y and place.y + place.h <= visible.y + visible.h) {

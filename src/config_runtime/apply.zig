@@ -207,6 +207,13 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     }
 
+    if (old.compositor.projection_outline_trace != new.compositor.projection_outline_trace or
+        old.compositor.text_field_focus_trace != new.compositor.text_field_focus_trace)
+    {
+        if (server.input.open_control_center) |cc| cc.refresh();
+        server.scheduleFrames();
+    }
+
     if (!old.animations.eql(new.animations)) {
         const portal = @import("../session/settings_portal.zig");
         const old_served = anim.servedEnableAnimations(old.animations);

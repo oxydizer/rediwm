@@ -395,11 +395,11 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectEqual(@as(u32, 225), c.projection_duration_ms);
     try std.testing.expectEqual(@as(f32, 18), c.projection_blur);
     try std.testing.expectEqual(types.ProjectionOpening.scan_in, c.projection_opening);
-    try std.testing.expectEqual(types.ProjectionMotion.periodic, c.projection_motion);
+    try std.testing.expectEqual(types.ProjectionMotion.off, c.projection_motion);
     try std.testing.expectEqual(types.ProjectionMotionStyle.scan, c.projection_motion_style);
     try std.testing.expectEqual(@as(f32, 5), c.projection_motion_period);
     try std.testing.expect(!c.popup_material_enabled and c.popup_material_animated);
-    try std.testing.expect(c.projection_widget_focus);
+    try std.testing.expect(c.projection_widget_focus and c.projection_outline_trace and c.text_field_focus_trace);
     try std.testing.expectEqual(types.PopupMaterial.smoke, c.popup_material);
     try std.testing.expectEqual(@as(f32, 0.65), c.popup_material_intensity);
     var cfg = try parse(std.testing.allocator,
@@ -424,6 +424,10 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_duration_ms", "100"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_blur", "40"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "preview_size", "\"huge\""));
+    try applyCompositorKey(&bad, a, "projection_outline_trace", "false");
+    try std.testing.expect(!bad.projection_outline_trace and bad.text_field_focus_trace);
+    try applyCompositorKey(&bad, a, "text_field_focus_trace", "false");
+    try std.testing.expect(!bad.text_field_focus_trace);
     try applyCompositorKey(&bad, a, "projection_motion", "\"always\"");
     try std.testing.expectEqual(types.ProjectionMotion.always, bad.projection_motion);
     try applyCompositorKey(&bad, a, "projection_motion_style", "\"both\"");
