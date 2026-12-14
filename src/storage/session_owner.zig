@@ -6,9 +6,11 @@ const Server = @import("../Server.zig");
 const ipc = @import("../ipc/server.zig");
 const protocol = @import("../ipc/protocol.zig");
 const volumes = @import("volumes.zig");
+const coordinator = @import("automount_coordinator.zig");
 const gpa = @import("../main.zig").gpa;
 
 const Pending = struct {
+    automatic: ?coordinator.Key = null,
     client_id: u64 = 0,
     id: ?protocol.RequestId = null,
     desktop: ?@import("../desktop/mounted_volumes.zig").Storage.Pending = null,
@@ -19,6 +21,10 @@ pub const Owner = struct {
     monitor: volumes.Monitor,
     source: ?*wl.EventSource = null,
     pending: ?Pending = null,
+    attachments: ?volumes.AttachmentSource = null,
+    attachment_source: ?*wl.EventSource = null,
+    records: []const volumes.Record = &.{},
+    admission: coordinator.Coordinator = .{},
 
     fn create(server: *Server) !*Owner {
         const self = try gpa.create(Owner);
@@ -30,11 +36,88 @@ pub const Owner = struct {
         return self;
     }
 
+    // B.3 owns enabling and baselining this source at session transitions.
+    pub fn startAttachments(self: *Owner) void {
+        if (self.attachments != null) return;
+        const source = volumes.AttachmentSource.open() orelse return;
+        self.attachment_source = self.server.wl_server.getEventLoop().addFd(*Owner, source.fd, .{ .readable = true }, attachmentReady, self) catch {
+            source.close();
+            return;
+        };
+        self.attachments = source;
+        self.admission.baseline(.{}, self.admission.provider, source.baseline);
+    }
+
+    pub fn stopAttachments(self: *Owner) void {
+        if (self.attachment_source) |source| source.remove();
+        self.attachment_source = null;
+        if (self.attachments) |source| source.close();
+        self.attachments = null;
+        self.admission.invalidate();
+    }
+
+    fn attachmentReady(_: c_int, _: wl.EventMask, self: *Owner) c_int {
+        const source = self.attachments orelse return 0;
+        for (0..256) |_| switch (source.next()) {
+            .added => |event| { _ = self.admission.tracker.attached(event); },
+            .removed => |event| self.admission.removed(event.disk_sequence),
+            .ignored => {},
+            .drained => break,
+            .lost => { self.stopAttachments(); return 0; },
+        };
+        self.refreshRecords();
+        self.dispatchAutomatic();
+        return 0;
+    }
+
+    fn key(record: *const volumes.Record) coordinator.Key {
+        return .{ .provider = record.provider_generation, .disk = record.disk_sequence, .object = record.object_incarnation };
+    }
+
+    fn refreshRecords(self: *Owner) void {
+        if (self.monitor.takeRecords()) |records| {
+            volumes.freeRecords(self.records);
+            self.records = records;
+            const generation = if (records.len == 0) 0 else records[0].provider_generation;
+            if (generation != self.admission.provider) {
+                self.admission.invalidate();
+                self.admission.provider = generation;
+            }
+        }
+    }
+
+    fn suppressManual(self: *Owner, object: []const u8) void {
+        self.refreshRecords();
+        for (self.records) |*record| {
+            if (std.mem.eql(u8, volumes.text(&record.object), object)) {
+                self.admission.suppress(key(record));
+                return;
+            }
+        }
+        // Unknown manual target: do not retain uncertain insertion evidence.
+        self.admission.invalidate();
+    }
+
+    fn dispatchAutomatic(self: *Owner) void {
+        if (self.pending != null or !self.admission.gate.open()) return;
+        for (self.records) |*record| {
+            const evidence = key(record);
+            if (!self.admission.admit(evidence, volumes.eligibleUnmounted(record))) continue;
+            if (self.monitor.tryAutoMount(record)) {
+                self.pending = .{ .automatic = evidence };
+                return;
+            }
+            self.admission.completed(evidence);
+        }
+    }
+
     pub fn detachDesktop(self: *Owner) void {
         if (self.pending) |*pending| pending.desktop = null;
     }
 
     pub fn destroy(self: *Owner) void {
+        self.stopAttachments();
+        volumes.freeRecords(self.records);
         if (self.source) |source| source.remove();
         if (self.pending) |pending| if (pending.id) |id| id.free(gpa);
         self.monitor.stop();
@@ -43,11 +126,15 @@ pub const Owner = struct {
 
     fn ready(_: c_int, _: wl.EventMask, self: *Owner) c_int {
         self.monitor.clearWake();
-        if (self.monitor.takeRecords()) |records| volumes.freeRecords(records);
+        self.refreshRecords();
         while (self.monitor.nextResult()) |result| {
             const pending = self.pending orelse continue;
             self.pending = null;
             defer if (pending.id) |id| id.free(gpa);
+            if (pending.automatic) |evidence| {
+                self.admission.completed(evidence);
+                continue;
+            }
             if (pending.desktop) |request| {
                 if (self.server.desktop) |desktop| {
                     var buf: [256]u8 = undefined;
@@ -72,6 +159,7 @@ pub const Owner = struct {
             protocol.stringifyResponseWithId(pending.id, response, writer) catch {};
             client.updateFdInterest() catch {};
         }
+        self.dispatchAutomatic();
         return 0;
     }
 };
@@ -85,6 +173,7 @@ pub fn submit(server: *Server, maybe_client: ?*ipc.Client, id: ?protocol.Request
         server.storage_owner = created;
         break :blk created;
     };
+    owner.suppressManual(object);
     if (owner.pending != null) return .{ .err = "StorageBusy" };
     const owned_id = if (id) |rid| try rid.clone(gpa) else null;
     const accepted = if (unmount) owner.monitor.tryUnmount(object) else owner.monitor.tryMount(object);
@@ -112,6 +201,7 @@ pub fn submitDesktop(server: *Server, request: @import("../desktop/mounted_volum
         server.storage_owner = created;
         break :blk created;
     };
+    owner.suppressManual(volumes.text(&request.object));
     if (owner.pending != null or !owner.monitor.tryUnmount(volumes.text(&request.object))) {
         desktop.worker.publishVolumeNotice(refused);
         return;
