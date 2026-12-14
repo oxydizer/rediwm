@@ -1,6 +1,6 @@
 # Appearance: independent surface materials and unified taskbar settings
 
-Status: **plan only**. No implementation authorized by this commit.
+Status: **owner-approved implementation plan**. Implement in the batches below; no merge authorization.
 Baseline: merged PR #289, master at `2efb4be1`.
 Follow-up: [taskbar auto-hide popup anchoring #288](https://github.com/oxydizer/rediwm/issues/288) remains separate.
 
@@ -87,7 +87,7 @@ Taskbar background:
 - Clear and Frosted may still reflect changing backdrop content; static
   means the **material effect** does not animate or drift.
 
-The None UI option may map to the existing `*_material_enabled` keys;
+The None UI option maps to the existing `*_material_enabled` keys;
 do not needlessly break configuration syntax merely to remove a toggle
 from the UI. Do not let popup preset changes alter the taskbar.
 
@@ -186,33 +186,97 @@ atomic compare-and-swap against arbitrary external editors. Document this
 limitation and test detectable concurrent changes. Do not claim stronger
 filesystem guarantees than the writer provides.
 
-## Work batches
+## Implementation sequence and acceptance gates
 
-A. **Audit and tests first.** Map current config-to-render pipeline,
-   material geometry, enabled flags, taskbar previews, and Appearance
-   group construction. Add failing tests for shared-preset leakage,
-   legacy Smoke configuration, persistent migration and the UI compatibility allowlist.
+### A — Audit and regression fixtures
 
-B. **Independent runtime material policy.** Add taskbar-specific
-   configuration, persistent migration and static-only selection in parsing and renderer.
-   Ensure both GLES2 and Vulkan cannot draw taskbar Smoke even with
-   stale configuration. Preserve popup output and per-surface damage,
-   backdrop sampling and contrast decisions from #289.
+- Trace loader.parse, loader.load, loader.loadFromBytes, reload callers,
+  theme pack layout overrides and configuration path ownership.
+- Inspect setting_save.patch/writeChecked, parser key recognition and
+  existing file-backed tests. Identify the exact missing-key detection
+  semantics, including quoted keys and comments.
+- Trace all material consumers, including scene construction, taskbar
+  paint, backdrop and damage decisions, animation scheduling and reload
+  comparisons. Map Appearance row ownership, preview controls, search,
+  disclosure layout, input and item editor behaviour.
+- Record source references and baseline results. Add regression fixtures
+  for migration and independence alongside the corresponding changes if
+  an intentionally failing intermediate commit cannot compile.
 
-C. **Materials UI.** Consolidate popup and taskbar controls in one card;
-   keep independent live saves/updates. No new surface types.
+Gate: complete consumer map and baseline Debug qualification.
 
-D. **Unified Taskbar UI.** Merge preview toggles and sizing into
-   Taskbar; remove duplicate section. Introduce disclosures without
-   changing geometry callbacks or drag-and-drop item semantics.
+### B — Independent configuration, migration and runtime
 
-E. **Qualification.** Deterministic config and appearance tests,
-   both renderers' visuals, theme hot reload, and a Debug build/test
-   pass. ReleaseSafe build/native qualification at PR preparation.
-   Test popup Smoke and animation remain intact, taskbar Smoke is
-   impossible, legacy config loads safely, separate intensities work,
-   all taskbar layouts remain editable, and capture warning remains
-   prominent if the capture indicator is disabled.
+B1. Introduce a taskbar-only preset enum (frosted, clear), independent
+intensity constrained to 0..1, parser rules and generated defaults.
+Retain the enable flag. Audit comparisons and reload propagation.
+
+B2. Implement missing-key migration using the existing validated writer.
+Use parsed legacy values and explicit key presence, not substring
+matching or equality with defaults. Prepare both missing keys together.
+Keep loadFromBytes free of persistent side effects; locate migration at
+the audited user-file load boundary. Verify actual callers before
+choosing the exact hook. Do not rewrite a complete file. On detectable
+conflict or write failure preserve the original and report failure;
+runtime fallback must remain static and safe. Account for interaction
+with the existing invert_scroll migration; do not expand unrelated
+migration scope without need.
+
+B3. Route taskbar rendering, intensity, damage and scheduling through
+taskbar-owned settings. Map the static enum to existing shader presets
+at the narrowest shared rendering boundary. Do not change shaders or
+adaptive contrast. Popup settings remain independent.
+
+Gate: file-backed migration matrix, parser and reload tests, renderer
+allowlist and independent material/intensity tests. Run Debug config
+and compositor tests and existing backdrop/contrast regressions.
+
+### C — Materials card
+
+Use existing row widgets with descriptions left and controls right.
+Replace enable toggles with None in the two selectors; preserve last
+valid preset/intensity while disabled. Use existing save and live-update
+paths; if selecting a preset also enables a surface, persist both fields
+together to avoid an intermediate reload. Hide inactive intensity and
+ineligible animation controls using existing layout conventions. Audit
+actual popup animation eligibility before applying visibility rules.
+Preserve projection dependencies, translations, keyboard navigation and
+search discovery.
+
+Gate: independent controls, saves and restart; popup animation and
+projection regression; no taskbar Smoke option or animation control.
+
+### D — Unified Taskbar card
+
+Merge Taskbar & previews into Taskbar. Keep the approved mockup's
+frequent controls visible and advanced controls in six disclosures.
+Move existing widgets and callbacks rather than duplicate them.
+Preserve orientation-dependent geometry, item editor drag/drop,
+capture warning, preview sizing and Start button geometry. Keep Start
+menu logo/layout in Start menu. Verify focus, hit testing, scroll
+extent, disclosure state and search navigation.
+
+Gate: all existing taskbar settings reachable and editable; no duplicate
+section or lost setting; visual consistency at normal/narrow widths and
+fractional scale.
+
+### E — Final qualification and PR
+
+- Run Debug build and full test suite, plus targeted appearance and
+  material tests on GLES2 and Vulkan.
+- Verify real file migration, permissions, unchanged unrelated content,
+  idempotence, partial migration, failure handling and restart/reload.
+- Native visual checks: popup Smoke animation, independent static
+  taskbar materials, None/re-enable, both intensities, horizontal and
+  vertical taskbars, disclosures, item ordering and capture warning.
+- Verify theme switching, reduced motion, backdrop and adaptive
+  contrast regressions. Run ReleaseSafe at PR preparation.
+- Record exact tested commit, results and any limitations. Open PR only
+  after mandatory gates pass; merge requires separate owner approval.
+
+Use focused commits and restartable checkpoints. Batch native testing
+where practical; report material blockers rather than pause for routine
+implementation decisions.
 
 ## Non-goals
 
@@ -224,15 +288,11 @@ E. **Qualification.** Deterministic config and appearance tests,
 - New shader effects, animated taskbar materials, or extra animation
   infrastructure.
 
-## Review questions before code
+## Remaining audit decisions
 
-1. Audit the existing migration machinery and settle exact migration
-   ordering and persistence mechanics. Persistent migration is mandatory;
-   the legacy Smoke-to-Clear policy and independent keys are established.
-2. Confirm popup material animation controls should be hidden when a
-   preset has no meaningful animation, rather than merely disabled.
-3. Confirm whether Start button size belongs in the Taskbar disclosure
-   while the Start menu logo remains under Start menu.
-
-Implement the smallest coherent version after those contracts are
-resolved. Keep this first commit documentation-only.
+The owner approved the visual layout, independent material policy and
+persistent migration writer. Exact loader hook, key presence mechanism,
+popup animation eligibility and widget lifecycle details remain
+source-audit decisions. Resolve them in Batch A and record the evidence.
+Do not treat the illustrative mockup as authority to change unrelated
+Control Center navigation or styling.
