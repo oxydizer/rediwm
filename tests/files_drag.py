@@ -496,7 +496,7 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
             (source / "bundle").mkdir()
             (source / "bundle" / "child.txt").write_text("nested payload")
         comp, log = spawn_compositor(tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
-                                     config_content="[compositor]\nxwayland = false\ndodge_file_drags = false\n",
+                                     config_content="[compositor]\nxwayland = false\ndodge_file_drags = false\nfiles_single_click_open = false\n",
                                      env_extra={"HOME": str(home)})
         peers = []
         try:
@@ -508,6 +508,8 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                            REDIWM_CONFIG=str(tmp / "rediwm-config.toml"), WAYLAND_DISPLAY=display,
                            DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", REDIWM_FILES_DEVICES="0")
                 env.pop("DISPLAY", None)
+                if spring:
+                    env["WAYLAND_DEBUG"] = "client"
                 def launch(path, x):
                     known = {w["id"] for w in ipc.get_windows()}
                     out = (tmp / f"files-{x}.log").open("w")
@@ -538,14 +540,17 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                         button(False)
                     time.sleep(.3)
                 # Folders sort first: the source file is second in a shared window.
-                sx = box["x"] + 250
+                sx = box["x"] + (220 if spring else 250)
                 sy = box["y"] + ((146 if same_window else 108) if list_view else (182 if same_window else 88))
                 tx = dest["x"] + 250
                 ty = dest["y"] + ((108 if list_view else 88) if folder else 350)
                 move(sx, sy)
-                button(True)
-                button(False)
-                time.sleep(.7)
+                # A real press selects the source before motion starts the
+                # spring drag. Do not send a separate click that could open it.
+                if not spring:
+                    button(True)
+                    button(False)
+                    time.sleep(.7)
                 if not same_window:
                     for key, pressed in ((29, True), (30, True), (30, False), (29, False)):
                         ipc.action('key', {"keycode": key, "pressed": pressed})
@@ -566,7 +571,18 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     time.sleep(.8)
                     assert not entered(), "moving away did not cancel the dwell"
                     move(tx, ty)
-                    wait_for(entered, "hovered folder did not open during the drag")
+                    try:
+                        wait_for(entered, "hovered folder did not open during the drag")
+                    except TimeoutError:
+                        print("Window titles:", [(w["id"], w["title"]) for w in ipc.get_windows()])
+                        for path in sorted(tmp.glob("files-*.log")):
+                            lines = path.read_text(errors="replace").splitlines()
+                            events = [line for line in lines if any(name in line for name in (
+                                ".start_drag(", ".data_offer(", ".accept(", ".set_actions(",
+                                'set_title(', 'wl_data_device#',
+                            ))]
+                            print(path.name, *events[-25:], sep="\n")
+                        raise
                     assert (source / name).exists() and not (target / name).exists()
                     time.sleep(.8)
                     assert entered(), "the same hover opened a second folder"
