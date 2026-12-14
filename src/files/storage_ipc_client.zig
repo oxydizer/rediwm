@@ -10,7 +10,7 @@ pub const Connection = struct {
     incoming: std.ArrayList(u8) = .empty,
     phase: enum { capability, operation } = .capability,
     operation: []u8,
-    started: u64 = 0,
+    started: i64 = 0,
 
     pub fn connect(a: std.mem.Allocator, path: []const u8, object: []const u8, unmount: bool) !Connection {
         var addr: c.struct_sockaddr_un = std.mem.zeroes(c.struct_sockaddr_un);
