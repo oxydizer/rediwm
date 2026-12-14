@@ -280,6 +280,8 @@ pub const Action = union(enum) {
 };
 
 pub const Request = union(enum) {
+    storage_mount: []const u8,
+    storage_unmount: []const u8,
     theme_list,
     get_services,
     get_sounds,
@@ -334,6 +336,7 @@ pub const TextInputResult = struct {
 };
 
 pub const ResponsePayload = union(enum) {
+    storage_result: struct { object: []const u8, unmount: bool, ok: bool, path: []const u8, code: []const u8 },
     services: ServicesResult,
     theme_packs: struct { active: []const u8, packs: []const struct { id: []const u8, name: []const u8, version: []const u8, user_installed: bool } },
     theme_job: struct { id: []const u8, message: []const u8 },

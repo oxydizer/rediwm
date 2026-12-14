@@ -113,6 +113,19 @@ fn layoutTarget(value: std.json.Value) error{InvalidRequest}!LayoutTarget {
 
 pub fn parseQueryParams(allocator: std.mem.Allocator, command_tag: commands.RouteTag(.query), params: ?std.json.ObjectMap) ParseError!Request {
     switch (command_tag) {
+        .storage_mount, .storage_unmount => {
+            const fields = params orelse return error.InvalidRequest;
+            if (fields.count() != 1) return error.InvalidRequest;
+            const value = fields.get("object") orelse return error.InvalidRequest;
+            if (value != .string) return error.InvalidRequest;
+            const prefix = "/org/freedesktop/UDisks2/block_devices/";
+            if (!std.mem.startsWith(u8, value.string, prefix) or value.string.len <= prefix.len or value.string.len >= 160) return error.InvalidRequest;
+            for (value.string[prefix.len..]) |ch| {
+                if (!std.ascii.isAlphanumeric(ch) and ch != '_') return error.InvalidRequest;
+            }
+            const object = allocator.dupe(u8, value.string) catch return error.OutOfMemory;
+            return if (command_tag == .storage_mount) .{ .storage_mount = object } else .{ .storage_unmount = object };
+        },
         .get_window_debug => {
             const fields = params orelse return error.InvalidRequest;
             const id_v = fields.get("window_id") orelse fields.get("id") orelse return error.InvalidRequest;

@@ -98,6 +98,7 @@ pub fn handleRequest(
         else => return .{ .err = "AuthenticationActive" },
     };
     switch (request) {
+        .storage_mount, .storage_unmount => return .{ .err = "StorageServiceUnavailable" },
         .get_services => return @import("settings.zig").services(server, allocator),
         .get_sounds => return .{ .ok = .{ .sounds = try @import("../audio/sounds.zig").inspect(server, allocator) } },
         .get_wallpaper => return @import("settings.zig").wallpaper(server, allocator),

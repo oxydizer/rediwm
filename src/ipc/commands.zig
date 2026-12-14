@@ -47,6 +47,8 @@ pub const CommandSpec = struct {
 
 // Canonical v1 names and internal parameter-parser routes.
 pub const specs = [_]CommandSpec{
+    .{ .id = .storage_mount, .wire_name = "storage.mount", .kind = .action, .description = "Request manual storage mount", .params_schema = "{\"object\":string}", .description_order = 114 },
+    .{ .id = .storage_unmount, .wire_name = "storage.unmount", .kind = .action, .description = "Request manual storage unmount", .params_schema = "{\"object\":string}", .description_order = 115 },
     .{ .id = .theme_list, .wire_name = "theme.list", .kind = .query, .description = "List installed and embedded theme packs", .params_schema = "{}", .description_order = 107 },
     .{ .id = .theme_apply, .wire_name = "theme.apply", .kind = .action, .description = "Apply a pack while preserving personal overrides", .params_schema = "{\"id\":string}", .description_order = 108 },
     .{ .id = .theme_install, .wire_name = "theme.install", .kind = .action, .description = "Install a theme ZIP or directory using the isolated helper", .params_schema = "{\"path\":string,\"replace\"?:boolean}", .description_order = 109 },
