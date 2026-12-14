@@ -594,7 +594,7 @@ def terminal_drop_test(tmp, home, env, list_view=False):
                 ipc.pointer_button(272, False)
             if list_view:
                 width = ipc.get_window_debug(ident)['client_box']['width']
-                click(width - 226, 62)
+                click(width - 144, 20)
             key(62)
             ready = home / (source.name + '-ready')
             ipc.type_text('printf ready > ' + shlex.quote(str(ready)))

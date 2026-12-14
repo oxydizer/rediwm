@@ -273,6 +273,9 @@ pub const App = struct {
     place_menu_labels: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len][]const u8 = undefined,
     /// Labels of the New and View (Details) menus, whose rows depend on the folder.
     new_menu_labels: [4][]const u8 = undefined,
+    /// The overflow chevron's rows (Batch D): actions and labels.
+    overflow_menu_actions: [9]@import("app_menu.zig").OverflowAction = undefined,
+    overflow_menu_labels: [9][]const u8 = undefined,
     place_menu_actions: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len]app_model.PlaceAction = undefined,
     menu_place: usize = 0,
     unpinned_places: u8 = 0,
@@ -859,6 +862,7 @@ pub const App = struct {
     pub const sidebarViewport = app_layout.sidebarViewport;
     pub const sidebarScrollMax = app_layout.sidebarScrollMax;
     pub const statusMediaRect = app_layout.statusMediaRect;
+    pub const trashContext = app_layout.trashContext;
     pub const contentTop = app_layout.contentTop;
     pub const viewTop = app_layout.viewTop;
     pub const compactList = app_layout.compactList;

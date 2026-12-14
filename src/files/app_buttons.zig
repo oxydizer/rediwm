@@ -17,7 +17,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             self.chooserRect(0).contains(self.mouse_x, self.mouse_y);
         if (!same_filename) self.filename.interruptClicks();
         const same_header = button == 0x110 and self.dialog == null and self.menu == null and
-            self.chooser == null and header.field(self.w).contains(self.mouse_x, self.mouse_y);
+            self.chooser == null and header.field(self.w, self.trashContext()).contains(self.mouse_x, self.mouse_y);
         if (!same_header or self.focus != .search) self.search.interruptClicks();
         if (!same_header or self.focus != .location_bar) self.location.interruptClicks();
         if (self.dialog) |*dlg| {
@@ -40,7 +40,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (button == 0x112 and pressed and self.tabs_visible and self.chooser == null and
         self.dialog == null and self.menu == null and !self.search_visible and self.focus != .location_bar)
     {
-        const field = header.field(self.w);
+        const field = header.field(self.w, self.trashContext());
         const x = self.mouse_x;
         const y = self.mouse_y;
         if (field.contains(x, y) and y >= field.y + header.field_pad_y and y < field.y + field.h - header.field_pad_y) {
@@ -318,15 +318,15 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
 /// press landed there (or anywhere in the sidebar), so the file view is not
 /// asked.
 fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
-    if (header.hit(self.w, x, y)) |action| {
-        if (action == .search and header.searchChevronHit(self.w, x, y) and self.toolbarButtonEnabled(.search)) {
+    if (header.hit(self.w, self.trashContext(), x, y)) |action| {
+        if (action == .search and header.searchChevronHit(self.w, self.trashContext(), x, y) and self.toolbarButtonEnabled(.search)) {
             self.openSearchScopeMenu();
-        } else if (action == .list and header.chevronHit(self.w, x, y) and self.toolbarButtonEnabled(.list)) {
+        } else if (action == .list and header.chevronHit(self.w, self.trashContext(), x, y) and self.toolbarButtonEnabled(.list)) {
             self.openDetailsMenu();
         } else self.runHeader(action);
         return true;
     }
-    if (header.field(self.w).contains(x, y)) {
+    if (header.field(self.w, self.trashContext()).contains(x, y)) {
         if (!self.search_visible and self.focus != .location_bar) {
             if (self.breadcrumbs(null, x)) |hit| {
                 self.navigate(hit.path);

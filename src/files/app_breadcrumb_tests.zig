@@ -5,7 +5,7 @@ const test_support = @import("app_tests.zig");
 const allocator = std.testing.allocator;
 
 fn breadcrumbX(app: *App, path: []const u8) !f64 {
-    const field = header.field(app.w);
+    const field = header.field(app.w, false);
     var x = field.x;
     while (x < field.x + field.w) : (x += 1) {
         const hit = app.breadcrumbs(null, x) orelse continue;
@@ -15,7 +15,7 @@ fn breadcrumbX(app: *App, path: []const u8) !f64 {
 }
 
 fn pointAt(app: *App, x: f64) void {
-    const field = header.field(app.w);
+    const field = header.field(app.w, false);
     app.mouse_x = x;
     app.mouse_y = field.y + field.h / 2;
 }
@@ -87,7 +87,7 @@ test "middle-click skips breadcrumb gaps, text fields, menus, dialogs and choose
     pointAt(&app, gap_x);
     middleClick(&app);
 
-    const field = header.field(app.w);
+    const field = header.field(app.w, false);
     pointAt(&app, field.x + field.w / 2);
     try std.testing.expect(app.breadcrumbs(null, app.mouse_x) == null);
     middleClick(&app);

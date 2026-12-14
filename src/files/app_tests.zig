@@ -64,7 +64,7 @@ test "grid hit testing respects gutters, scrolling and responsive columns" {
     var items: [20]ViewItem = undefined;
     app.items = .fromOwnedSlice(&items);
     try std.testing.expectEqual(@as(i32, 3), app.columns());
-    try std.testing.expectEqual(@as(i32, 82), app.contentTop());
+    try std.testing.expectEqual(@as(i32, 42), app.contentTop());
     const top = @as(f64, @floatFromInt(app.viewTop() + app.itemInset()));
     try std.testing.expectEqual(@as(?usize, 0), app.itemAt(250, top + 26));
     try std.testing.expectEqual(@as(?usize, 1), app.itemAt(490, top + 26));
@@ -76,14 +76,17 @@ test "grid hit testing respects gutters, scrolling and responsive columns" {
     app.scroll_y = 80;
     try std.testing.expectEqual(@as(?usize, 3), app.itemAt(250, top + 26));
     app.scroll_y = 0;
+    // A shorter window leaves the last row out of view, so revealing it
+    // scrolls (the single navigation row freed 40 px of viewport).
+    app.resize(960, 400);
     app.revealIndex(19);
     try std.testing.expect(app.scroll_y > 0);
     app.resize(360, 240);
     try std.testing.expectEqual(@as(i32, 0), app.sidebarWidth());
     try std.testing.expectEqual(@as(i32, 1), app.columns());
     app.scroll_y = 0;
-    try std.testing.expectEqual(@as(?usize, 0), app.itemAt(30, 180));
-    try std.testing.expectEqual(@as(i32, 122), app.contentTop());
+    try std.testing.expectEqual(@as(?usize, 1), app.itemAt(30, 180));
+    try std.testing.expectEqual(@as(i32, 42), app.contentTop());
     app.list_view = true;
     try std.testing.expectEqual(app.contentTop() + 30, app.viewTop());
     try std.testing.expectEqual(@as(i32, 32), app.rowHeight());
@@ -490,7 +493,7 @@ test "address search and dialog share selection editing without file shortcuts" 
     defer app.deinit();
     try app.location.set(app.allocator, "/tmp/été");
     app.focus = .location_bar;
-    const field = header.field(app.w);
+    const field = header.field(app.w, false);
     try std.testing.expectEqual(field, app.editorRect());
     try std.testing.expectEqual(field.x + 10, app.editorTextArea().x);
     app.ctrl = true;
@@ -542,7 +545,7 @@ test "pointer caret selection and long-path scrolling at both raster scales" {
         const cr = c.cairo_create(surf).?;
         defer c.cairo_destroy(cr);
         c.cairo_scale(cr, @floatFromInt(scale), @floatFromInt(scale));
-        app.renderEditor(cr, &app.location, header.field(app.w), true, false);
+        app.renderEditor(cr, &app.location, header.field(app.w, false), true, false);
         try std.testing.expect(app.location.scroll > 0);
         app.location.scroll = 0;
         app.placeCaret(app.editorTextArea().x, false);

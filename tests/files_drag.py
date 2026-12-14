@@ -258,7 +258,7 @@ def run_pin():
                 names = [home / "pinned folder", home / "second folder", home / "note.txt"]
                 drag(2, 80, 481)
                 assert not state.exists(), "locked Places added a bookmark"
-                click(165, 105)  # Unlock the Places header padlock.
+                click(165, 65)  # Unlock the Places header padlock.
                 drag(2, 80, 481, line_at=481)
                 wait_for(lambda: pins() == [str(names[2])], "the dropped file was not pinned")
                 drag(0, 80, 481, line_at=481)
@@ -303,7 +303,7 @@ def run_pin():
                 assert names[2].is_file() and not (names[1] / names[2].name).exists()
                 menu(497, 2)  # Remove the file bookmark inserted before the folder.
                 wait_for(lambda: pins() == expected[:2], "inserted file bookmark was not removed")
-                click(165, 105)  # Lock Places for file transfers.
+                click(165, 65)  # Lock Places for file transfers.
                 key(107)  # End selects the last grid file.
                 key(46, ctrl=True)
                 menu(497, 2)  # Paste into Folder

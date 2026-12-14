@@ -33,8 +33,8 @@ def write_tone(path, seconds):
         w.writeframes(b"".join(struct.pack("<hh", 800, 800) for _ in range(22050 * seconds)))
 
 
-SONG_X, SONG_Y = 503, 138
-LIST_NAME_X, LIST_SONG_Y = 287, 180  # song.wav's name in list view
+SONG_X, SONG_Y = 503, 98
+LIST_NAME_X, LIST_SONG_Y = 287, 140  # song.wav's name in list view
 
 
 def run():
@@ -215,8 +215,8 @@ def run():
                     # Only supported audio appears: song.wav then z-second.wav.
                     # The queue replaced the sidebar's upper region and keeps
                     # Music even though Files now shows Home (rows start at
-                    # y 126, 32 px apart, no cap but the space).
-                    click(100, 174)
+                    # y 86, 32 px apart, no cap but the space).
+                    click(100, 134)
                     wait_for(lambda: "z-second.wav" in mpris("Metadata"),
                              "playlist did not play the second audio file from Music")
                     # Keyboard navigation reaches tracks below the visible rows.
@@ -259,7 +259,7 @@ def run():
                     move(100, 200)
                     action("scroll", {"dx": 0, "dy": -600})
                     time.sleep(.4)
-                    click(100, 142)
+                    click(100, 102)
                     wait_for(lambda: "song.wav" in mpris("Metadata"),
                              "wheel scrolling did not reach the queue")
                     click(73, 524)
@@ -306,10 +306,10 @@ def run():
                     time.sleep(.6)
                     shot("player-statusbar-open")
                     # The queue fills the sidebar's region above the section:
-                    # five rows fit at this size. The playing track (song.wav,
+                    # seven rows fit at this size. The playing track (song.wav,
                     # after the wheel step) is the first row, so the fourth
                     # visible row is zz-01.
-                    click(76, 278)
+                    click(76, 198)
                     wait_for(lambda: "zz-01.wav" in mpris("Metadata"),
                              "the status bar's playlist did not open the queue")
                     assert status() == 's "Playing"', "opening the queue interrupted playback"
@@ -328,7 +328,7 @@ def run():
                     wait_for(lambda: status() == 's "Paused"', "player section did not pause restarted track")
                     click(73, 524)
                     wait_for(lambda: status() == 's "Playing"', "player section did not resume")
-                    click(734, 62)  # list view: the button sits right of the name
+                    click(816, 20)  # list view: the Details toggle
                     time.sleep(.6)
                     shot("list-playing")
                     # Double click plays in the built-in player: z-second.wav is

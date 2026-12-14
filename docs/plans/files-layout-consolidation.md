@@ -207,6 +207,49 @@ commits focused with restartable checkpoints; do not merge master.
 
 ### Implementation sequence
 
+**Batch D progress (2026-12-14, complete):** the dedicated action row is
+gone; one navigation row (42 px) carries Back, Forward, Up, the
+location/search field with its split Search button, then the compact
+controls right-aligned: Grid, the Details split toggle, Sort, Filter, New
+and — in the Trash root — Empty Trash. The header's geometry is a pure
+function of width and the Trash context; controls fold right-to-left into
+an overflow chevron (`MenuKind.overflow`) whose rows re-host the folded
+actions, and every band is derived from the approved 170 px field minimum:
+full controls at 540 px, the toggle band at 432, the split Search at 376,
+and below that the Search button shrinks to a plain toggle with the scope
+menu in the overflow (174 px field at the 360 px minimum). A folded Trash
+control costs the row its overflow chevron, which the band accounts for.
+Refresh keeps its F5 command and its background-menu row; Cut, Copy,
+Paste and selection Trash keep their shortcuts and menus (their
+enablement rules moved to the menu level and the tests now assert the
+menu content — trash/archives/sidebar tests reworked, not deleted). The
+labelled relief buttons and their machinery are gone with the row they
+lived in; the toolbar's hover and proximity visuals keep their pixel
+repair coverage. `contentTop` is 42 at every width; `placeTargetStep`
+dropped its narrow-header adjustment. The git card's body clip now takes
+the scrollbar gutter only while the scrollbar exists (rows painted
+without it had unhit-testable edges — a latent mismatch the taller
+viewport exposed). Evidence: `zig build test-files` 1040/6/0 with the
+rewritten header overlap test (both split variants, both Trash states,
+field minimum at every band); `zig build test-files-audio` green with
+the new coordinates (view toggles at y=20, queue rows at the taller
+region, the 460 px reveal); `files_chrome`, `files_drag` and the
+`files_fixes` path-bar step pass at the new geometry.
+
+**More pre-existing baseline failures (found during Batch D
+qualification, all reproducing identically at `fe204ce0`, none caused by
+this work; tracked as
+https://github.com/oxydizer/rediwm/issues/290):**
+`tests/files_browser.py` stops at its permanent-deletion step
+("Permanent folder deletion failed"); `tests/files_controls.py` at
+"Empty Trash did not invoke gio trash --empty"; `tests/files_fixes.py`
+at "cancelled move lost cut remainder". All three are keyboard-driven
+I/O-service flows (deletion jobs, the Empty Trash dialog, a cancelled
+conflicting move) — the same area as the audio suite's stale coordinates
+and #287, and none involves header geometry. Like #287 they are not
+fixed on this branch; the qualification notes distinguish them from
+anything the layout work could regress.
+
 **Batch C progress (2026-12-14, complete):** the queue is now the sidebar's
 persistent upper region. `playlist_open` means the mode, not a popup: the
 queue paints inside the sidebar viewport (through `renderSidebar`'s clip,

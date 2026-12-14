@@ -142,18 +142,18 @@ def run():
                     time.sleep(.15)
 
                 # Where Files puts things at the default 960 px width and scale 1.
-                # Places rows are 32 px from y=121 with an 8 px gap after Home,
+                # Places rows are 32 px from y=81 with an 8 px gap after Home,
                 # Trash and Recent; "sidebar rows sit where files_controls.py
                 # clicks them" in src/files/app_sidebar_tests.zig pins these.
                 def place_y(row):
-                    return 121 + 32 * row + (8 if row >= 3 else 0) + 16
+                    return 81 + 32 * row + (8 if row >= 3 else 0) + 16
                 HOME, TRASH, RECENT, DOCUMENTS = place_y(0), place_y(1), place_y(2), place_y(4)
                 # Built with Git (the default), the Details button is 20 px
                 # wider (a split button with a chevron), which moves Grid left
                 # with it. Pass --no-git for a -Dgit-integration=false build.
                 git_enabled = "--no-git" not in sys.argv
                 split_details = git_enabled
-                GRID_X, LIST_X = (686, 714) if split_details else (704, 734)
+                GRID_X, LIST_X = (770, 816) if split_details else (790, 826)
 
                 def text(value):
                     action('type_text', {"text": value})
@@ -205,7 +205,7 @@ def run():
                     nested = home / "Documents"
                     # Down advances by a grid row in grid view. Use list
                     # view so keyboard enumeration visits every result.
-                    click(LIST_X, 62)
+                    click(LIST_X, 20)
                     click(910, 20)
                     key(108)
                     key(28)
@@ -442,7 +442,7 @@ def run():
 
                         for list_view in (False, True):
                             box = ipc.get_window_debug(win["id"])["client_box"]
-                            click(box["width"] - ((250 if split_details else 226) if list_view else (274 if split_details else 256)), 62)
+                            click(box["width"] - ((144 if split_details else 134) if list_view else (190 if split_details else 170)), 20)
                             ix, iy = (252, 150) if list_view else (278, 146)
                             nx, ny = (330, 150) if list_view else (278, 190)
                             search("Archive")
@@ -667,7 +667,7 @@ def run():
                 title("Home")
 
                 # Toolbar New popup is actionable with the keyboard.
-                click(50, 62)
+                click(934, 20)
                 key(28)
                 text("Toolbar Folder")
                 key(28)
@@ -675,7 +675,7 @@ def run():
 
                 # The client repeats held keys itself, at the compositor's
                 # repeat_info (default 25/s after 400 ms): 1.2 s is ~21 "a"s.
-                click(50, 62)
+                click(934, 20)
                 key(28)
                 action('key', {"keycode": 30, "pressed": True})
                 time.sleep(1.2)
@@ -720,7 +720,7 @@ def run():
                 # Sort by size, retaining the current query.
                 search("-file.txt")
                 key(28)
-                click(790, 62)  # Sort
+                click(862, 20)  # Sort
                 key(108)
                 key(108)
                 key(28)  # Largest first
@@ -729,18 +729,18 @@ def run():
                 opened("zeta-file.txt")
 
                 # Switching to list changes hit testing as well as painting.
-                click(LIST_X, 62)
+                click(LIST_X, 20)
                 click(300, 180)  # Second 32px row below the pinned header
                 key(28)
                 opened("alpha-file.txt")
 
                 # Folders-only filter yields no matches for this file query.
-                click(900, 62)
+                click(898, 20)
                 key(28)
                 key(102)
                 key(28)
                 assert not marker.exists(), "filtered file was still activatable"
-                click(900, 62)
+                click(898, 20)
                 key(28)
                 key(102)
                 key(28)
@@ -749,8 +749,8 @@ def run():
                 # Restore a useful preview and show the file context menu.
                 key(38, ctrl=True)  # Ctrl+L clears query and restores location mode.
                 key(1)
-                click(GRID_X, 62)  # Grid
-                click(790, 62)
+                click(GRID_X, 20)  # Grid
+                click(862, 20)
                 key(28)  # Name ascending
                 key(102)
                 time.sleep(.2)
@@ -814,7 +814,7 @@ def run():
                 drag_divider(208, 340)
                 wait_for(lambda: pane_width_is(340), "sidebar did not grow with its divider")
                 title("Home")
-                click(LIST_X, 62)  # The same divider works in list view.
+                click(LIST_X, 20)  # The same divider works in list view.
                 drag_divider(340, 850)
                 wait_for(lambda: pane_width_is(480), "sidebar exceeded half the window width")
                 action('set_window_size', {"id": win["id"], "width": 600, "height": 540})
@@ -827,7 +827,7 @@ def run():
                 wait_for(lambda: pane_width_is(160), "sidebar shrank below its minimum")
                 drag_divider(160, 208)
                 wait_for(lambda: pane_width_is(208), "sidebar divider did not release")
-                click(GRID_X, 62)  # Restore the grid for the remaining checks.
+                click(GRID_X, 20)  # Restore the grid for the remaining checks.
                 click(70, DOCUMENTS)
                 title("Downloads")
                 click(70, HOME)
@@ -882,9 +882,9 @@ def run():
                     # The Details split button: its body switches to Details,
                     # its chevron opens the View menu (File View, Git View).
                     def details_body():
-                        click(git_shot().width - 250, 62)
+                        click(git_shot().width - 144, 20)
                     def view_menu(row):
-                        click(git_shot().width - 222, 62)
+                        click(git_shot().width - 144, 20)
                         for _ in range(row):
                             key(108)
                         key(28)
@@ -900,11 +900,11 @@ def run():
 
                     # The Git card (collapsed by default) sits below Places;
                     # Documents was removed from Places above. Scrolled to the
-                    # bottom, its last row is centred at y=512 and rows are
+                    # bottom, its last row is centred at y=496 and rows are
                     # 32 px apart (pinned in src/files/app_sidebar_tests.zig).
-                    GIT_HEADER = 450
+                    GIT_HEADER = 410
                     def git_row_y(rows, row):
-                        return 512 - 32 * (rows - 1 - row)
+                        return 496 - 32 * (rows - 1 - row)
 
                     def reveal_git_card():
                         # The Git card is the last sidebar section: scroll the
@@ -968,7 +968,7 @@ def run():
                     assert nested_row()[0], "nested changed file was not listed flat"
                     with_path = nested_row()[1]
                     def toggle_full_paths():
-                        click(900, 62)  # Filter: folders only, hidden, changed files, full paths
+                        click(898, 20)  # Filter: folders only, hidden, changed files, full paths
                         for _ in range(3):
                             key(108)
                         key(28)
@@ -1040,7 +1040,7 @@ def run():
                             ["git", "-C", str(worktree), "branch", "--show-current"],
                             env=dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")).decode().strip()
                     assert worktree_branch() == "linked"
-                    click(40, 62)  # New
+                    click(934, 20)  # New
                     key(103)  # Up wraps to the last row: New Branch…
                     key(28)
                     text("topic")

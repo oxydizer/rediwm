@@ -142,7 +142,9 @@ def run(scale="1"):
                 wait_for(lambda: title_is("Home"), "path bar folder click did not navigate")
                 navigate(source)
                 wait_for(lambda: title_is("source"), "typed path did not navigate")
-                click(first, box(first)["width"] - 120, 27)
+                # The single row's controls sit right of the field: the empty
+                # space after the short crumbs is mid-field now.
+                click(first, 560, 27)
                 key(30, ctrl=True)
                 key(46, ctrl=True)
                 assert clipboard() == str(source), "empty path bar space did not start editing"
@@ -209,26 +211,26 @@ def run(scale="1"):
                 ipc.focus_window(first["id"])
                 time.sleep(.2)
                 # Header sorting stays folders-first, preserves focus and is reversible.
-                click(first, 734, 62)
-                click(first, 640, 95)  # Size ascending
+                click(first, 816, 20)
+                click(first, 640, 55)  # Size ascending
                 key(102)
                 key(46, ctrl=True)
                 assert paths() == [source / "a.txt"]
-                click(first, 640, 95)  # Size descending
+                click(first, 640, 55)  # Size descending
                 key(102)
                 key(46, ctrl=True)
                 assert paths() == [source / "b.log"]
-                click(first, 750, 95)  # Type ascending
+                click(first, 750, 55)  # Type ascending
                 key(102)
                 key(46, ctrl=True)
                 assert paths() == [source / "b.log"]
-                click(first, 860, 95)  # Modified ascending
+                click(first, 860, 55)  # Modified ascending
                 key(102)
                 key(46, ctrl=True)
                 assert paths() == [source / "a.txt"]
 
                 # History restores selection after leaving and returning.
-                click(first, 640, 95)
+                click(first, 640, 55)
                 key(102)
                 key(106, shift=True)
                 key(46, ctrl=True)

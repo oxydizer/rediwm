@@ -35,19 +35,19 @@ pub fn geometryApp(playing: bool) App {
 }
 
 test "playback never moves the file viewport" {
-    // At 700 px the old toolbar bar took its own 44 px row below the header
-    // while playing; the sidebar section must not change contentTop.
+    // The old toolbar bar once took its own 44 px row below the header while
+    // playing; the sidebar section must not change contentTop either.
     var app = geometryApp(false);
     app.w = 700;
-    try std.testing.expectEqual(@as(i32, 82), app.contentTop());
+    try std.testing.expectEqual(@as(i32, 42), app.contentTop());
     var playing = geometryApp(true);
     playing.w = 700;
-    try std.testing.expectEqual(@as(i32, 82), playing.contentTop());
+    try std.testing.expectEqual(@as(i32, 42), playing.contentTop());
     try std.testing.expectEqual(playing.contentTop(), app.contentTop());
-    // Narrow windows keep their doubled action row; playback adds nothing.
+    // Every width keeps the single row; playback adds nothing.
     for ([_]i32{ 360, 417, 599 }) |width| {
         playing.w = width;
-        try std.testing.expectEqual(@as(i32, 122), playing.contentTop());
+        try std.testing.expectEqual(@as(i32, 42), playing.contentTop());
     }
     // The sidebar row pitch no longer flips with playback either.
     playing.w = 960;

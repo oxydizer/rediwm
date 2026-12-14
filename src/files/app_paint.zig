@@ -37,87 +37,67 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
     c.cairo_fill(cr);
     setSource(cr, ui_theme.global.app_divider);
     c.cairo_set_line_width(cr, 1);
-    c.cairo_move_to(cr, 0, header.nav_height - 0.5);
-    c.cairo_line_to(cr, width, header.nav_height - 0.5);
     c.cairo_move_to(cr, 0, @as(f64, @floatFromInt(self.contentTop())) - 0.5);
     c.cairo_line_to(cr, width, @as(f64, @floatFromInt(self.contentTop())) - 0.5);
     c.cairo_stroke(cr);
-    const field = header.field(self.w);
+    const field = header.field(self.w, self.trashContext());
     self.renderLocationBar(cr, field.x, field.y, field.w, field.h);
-    const relief_enabled = app_hover.toolbarReliefEnabled();
-    const Pass = enum { base, relief, content };
-    for ([_]Pass{ .base, .relief, .content }) |pass| {
-        var relief_layer: ?shell_ui.Layer = null;
-        if (pass == .relief) {
-            // Keep the moving chip below the button bevels and exterior shadows.
-            renderToolbarChip(self, cr);
-            if (!relief_enabled) continue;
-            relief_layer = shell_ui.Layer.beginVisible(cr, app_hover.toolbarReliefBounds(self).ui()) orelse continue;
-        }
-        defer if (relief_layer) |*layer| layer.finish();
-        if (pass == .content) self.renderToolbarHover(cr);
-        for (std.meta.tags(header.Action)) |action| {
-            if (!self.toolbarButtonVisible(action)) continue;
-            const relieved = relief_enabled and app_hover.toolbarReliefAction(action);
-            if (pass != .content and relieved != (pass == .relief)) continue;
-            const bounds = header.rect(self.w, action).ui();
-            var button_layer: ?shell_ui.Layer = null;
-            const layer = if (relief_layer) |*shared| shared else blk: {
-                button_layer = shell_ui.Layer.beginVisible(cr, bounds) orelse continue;
-                break :blk &button_layer.?;
-            };
-            defer if (button_layer) |*individual| individual.finish();
+    // The sliding hover chip sits below the button ink.
+    renderToolbarChip(self, cr);
+    self.renderToolbarHover(cr);
+    for (std.meta.tags(header.Action)) |action| {
+        if (!self.toolbarButtonVisible(action)) continue;
+        const bounds = header.rect(self.w, self.trashContext(), action);
+        if (bounds.w == 0) continue;
+        var button_layer = shell_ui.Layer.beginVisible(cr, bounds.ui()) orelse continue;
+        defer button_layer.finish();
+        const layer = &button_layer;
 
-            const enabled = self.toolbarButtonEnabled(action);
-            const active = (action == .grid and !self.list_view) or (action == .list and self.list_view) or
-                (action == .filter and (self.folders_only or self.show_hidden or self.changedOnly())) or (action == .search and self.search_visible);
-            var opts: ui_button.Options = switch (action) {
-                .new => .{ .leading_icon = .plus, .label = tr("New") },
-                .sort => .{ .leading_icon = .sort, .label = switch (self.effectiveSort()) {
-                    .name, .name_desc => tr("Name"),
-                    .size, .size_asc => tr("Size"),
-                    .modified, .modified_asc => tr("Date"),
-                    .type, .type_desc => tr("Type"),
-                } },
-                .filter => .{ .leading_icon = .filter, .label = tr("Filter") },
-                .list => if (header.split_details)
-                    // Split button: the chevron end opens the View menu.
-                    .{ .leading_icon = .view_list, .trailing_icon = .chevron_down, .label = "" }
-                else
-                    .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
-                .search => .{ .leading_icon = .search, .trailing_icon = .chevron_down, .label = "" },
-                .grid => .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
-                else => .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
-            };
-            if (opts.leading_icon != null) {
-                opts.size = .sm;
-                opts.font_size = 12;
-                opts.icon_gap = 6;
-                opts.alignment = .left;
-                opts.horizontal_padding = if (action == .list) 8 else if (action == .search) 4 else 10;
-            }
-            const proximity = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
-            const reach = ui_theme.global.border_glow_reach;
-            const elevation = if (enabled and reach > 0 and proximity.distance < std.math.inf(f32))
-                std.math.clamp(1 - proximity.distance / reach, 0, 1)
+        const enabled = self.toolbarButtonEnabled(action);
+        const active = (action == .grid and !self.list_view) or (action == .list and self.list_view) or
+            (action == .filter and (self.folders_only or self.show_hidden or self.changedOnly())) or (action == .search and self.search_visible);
+        // Compact controls: one glyph each; the split buttons add their
+        // chevron; the names stay the buttons' accessible labels.
+        var opts: ui_button.Options = switch (action) {
+            .list => if (header.split_details)
+                .{ .leading_icon = .view_list, .trailing_icon = .chevron_down, .label = "" }
             else
-                0;
-            const hovered = relieved and if (self.toolbar_surface.hovered) |target| target.id == @backingInt(action) else false;
-            const state: ui_button.State = .{
-                .pointer = if (!enabled) .disabled else if (hovered) .hover else .idle,
-                .selected = active,
-                // Glow is painted separately above the sliding chip.
-                .proximity_distance = std.math.inf(f32),
-                .proximity_x = proximity.x,
-                .proximity_y = proximity.y,
-                .hover_elevation = elevation,
-            };
-            const box: ui_button.Rect = .{ .x = bounds.x - layer.box.x, .y = bounds.y - layer.box.y, .w = bounds.w, .h = bounds.h };
-            if (pass == .content) {
-                const inset: f32 = if (opts.leading_icon != null) 4 else 0;
-                ui_button.paintContent(&layer.renderer, .{ .x = box.x, .y = box.y + inset, .w = box.w, .h = box.h - 2 * inset }, opts, state);
-            } else ui_button.paintBackground(&layer.renderer, box, opts, state);
+                .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
+            .search => if (header.band(self.w, self.trashContext()) == .plain)
+                .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) }
+            else
+                .{ .leading_icon = .search, .trailing_icon = .chevron_down, .label = "" },
+            else => .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = switch (action) {
+                .trash => tr("Empty Trash"),
+                .overflow => tr("More actions"),
+                else => @tagName(action),
+            } },
+        };
+        if (opts.leading_icon != null) {
+            opts.size = .sm;
+            opts.font_size = 12;
+            opts.icon_gap = 6;
+            opts.alignment = .left;
+            opts.horizontal_padding = if (action == .list) 8 else 4;
         }
+        const proximity = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
+        const reach = ui_theme.global.border_glow_reach;
+        const elevation = if (enabled and reach > 0 and proximity.distance < std.math.inf(f32))
+            std.math.clamp(1 - proximity.distance / reach, 0, 1)
+        else
+            0;
+        const hovered = if (self.toolbar_surface.hovered) |target| target.id == @backingInt(action) else false;
+        const state: ui_button.State = .{
+            .pointer = if (!enabled) .disabled else if (hovered) .hover else .idle,
+            .selected = active,
+            // Glow is painted separately above the sliding chip.
+            .proximity_distance = std.math.inf(f32),
+            .proximity_x = proximity.x,
+            .proximity_y = proximity.y,
+            .hover_elevation = elevation,
+        };
+        const box: ui_button.Rect = .{ .x = @floatCast(bounds.x - layer.box.x), .y = @floatCast(bounds.y - layer.box.y), .w = @floatCast(bounds.w), .h = @floatCast(bounds.h) };
+        ui_button.paintContent(&layer.renderer, box, opts, state);
     }
 }
 
@@ -141,7 +121,8 @@ pub fn renderToolbarHover(self: *App, cr: *c.cairo_t) void {
     if (!ui_theme.global.button_hover_glow_enabled) return;
     for (std.meta.tags(header.Action)) |action| {
         if (!self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action)) continue;
-        const action_rect = header.rect(self.w, action);
+        const action_rect = header.rect(self.w, self.trashContext(), action);
+        if (action_rect.w == 0) continue;
         const sample = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
         if (sample.distance >= std.math.inf(f32)) continue;
 
@@ -376,14 +357,14 @@ pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
     if (self.column_resize != null or self.columnBoundary(x, y) != null) return "col-resize";
     if (self.overSidebarDivider(x, y)) return "col-resize";
     if (self.chooser != null and self.chooserRect(0).contains(x, y)) return "text";
-    if (header.hit(self.w, x, y)) |action| {
+    if (header.hit(self.w, self.trashContext(), x, y)) |action| {
         if (action == .search) return "pointer";
     }
-    if (self.focus != .location_bar and !self.search_visible and header.field(self.w).contains(x, y)) return "pointer";
+    if (self.focus != .location_bar and !self.search_visible and header.field(self.w, self.trashContext()).contains(x, y)) return "pointer";
     if (self.permissionHit(x, y) != null) return "pointer";
     if (@import("app_audio_bar.zig").hit(self, x, y) != null or self.inlineTorrentHit(x, y) != null or self.audioButtonHit(x, y) != null or @import("app_torrent_browse.zig").checkHit(self, x, y) != null) return "pointer";
     if (self.singleClickItemAt(x, y) != null) return "pointer";
-    return if (header.field(self.w).contains(x, y)) "text" else "default";
+    return if (header.field(self.w, self.trashContext()).contains(x, y)) "text" else "default";
 }
 
 pub fn singleClickItemAt(self: *App, x: f64, y: f64) ?usize {
@@ -459,7 +440,7 @@ pub fn editorRect(self: *App) header.Rect {
         return .{ .x = (@as(f64, @floatFromInt(self.w)) - dialog_width) / 2 + 16, .y = (@as(f64, @floatFromInt(self.h)) - 130) / 2 + 42, .w = dialog_width - 32, .h = 30 };
     }
     if (self.focus == .filename and self.chooser != null) return self.chooserRect(0);
-    return header.field(self.w);
+    return header.field(self.w, self.trashContext());
 }
 
 pub fn dialogSelectionMode(self: *App) ?@import("ui").text_selection.Mode {

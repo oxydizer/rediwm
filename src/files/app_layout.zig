@@ -30,7 +30,7 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
     const cr = target orelse (c.cairo_create(surface) orelse return null);
     defer if (target == null) c.cairo_destroy(cr);
     if (target == null) c.cairo_scale(cr, @floatFromInt(self.scale), @floatFromInt(self.scale));
-    const field = header.field(self.w);
+    const field = header.field(self.w, self.trashContext());
     const area = App.textArea(field, false, true);
     const pad_y = header.field_pad_y;
     const font_size = header.field_font;
@@ -220,10 +220,16 @@ pub fn damageSidebarDivider(self: *App) void {
     self.addDamage(.{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h });
 }
 
+/// The header's Trash context: the inline Empty Trash control and the
+/// overflow's row exist only in the Trash root, never in choosers.
+pub fn trashContext(self: *App) bool {
+    return self.chooser == null and self.trashRelation() == .root;
+}
+
 pub fn placeTargetStep(self: *App) i32 {
-    // Keep the sidebar's window-height breakpoints when the toolbar gets shorter.
-    const threshold: i32 = if (header.isNarrow(self.w)) 632 else 592;
-    return if (self.h < threshold) 32 else 40;
+    // One navigation row at every width: the sidebar's window-height
+    // breakpoint no longer needs the narrow-header adjustment.
+    return if (self.h < 592) 32 else 40;
 }
 
 /// Moves `px` toward `target` along the panel slide curve; true when the
