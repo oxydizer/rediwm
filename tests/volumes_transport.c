@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 /* Standalone white-box transport test; no system bus or real disks.
  * Build with cc and pkg-config gio-2.0. Never link into production.
  */

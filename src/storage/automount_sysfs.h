@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/types.h>
 #include <sys/sysmacros.h>
 #include <sys/stat.h>
 #include <string.h>

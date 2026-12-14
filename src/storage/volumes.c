@@ -1,5 +1,7 @@
 /* UDisks2 volume monitor; see volumes.h. */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include "volumes.h"
 #include "automount_sysfs.h"
 
