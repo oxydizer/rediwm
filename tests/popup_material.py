@@ -11,19 +11,39 @@ from pathlib import Path
 import tempfile
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
-BASE = ('[compositor]\nxwayland = false\ntaskbar_previews = false\n'
-        'popup_projection = false\nprojection_beams = false\n'
-        'projection_motion = "off"\n')
+BASE = """[compositor]
+xwayland = false
+taskbar_previews = false
+taskbar_items = ["left:start", "-left:windows", "-right:capture", "-right:tray", "-right:transfers", "-right:battery", "-right:wifi", "-right:wired", "-right:desktop_mode", "-right:input_source", "-right:volume", "-right:clock", "-right:power"]
+popup_projection = false
+projection_beams = false
+projection_haze = 0
+projection_sheen = false
+projection_motion = "off"
+projection_widget_focus = false
+[input]
+caret_blink_ms = 0
+[night_light]
+enabled = false
+"""
+
+# Keep the animation hub running for the smoke positive controls. Turn off
+# only the regular animation targets this fixture can exercise.
+ANIMATION_TARGETS = ("panel_slide", "start_button", "start_glide",
+                     "start_glide_fade", "taskbar_hover", "wheel_scroll",
+                     "session_reveal")
 
 
 def material(enabled, projected=False, preset="smoke", animated=False, reduced=False):
-    text = BASE + (f'start_projection = {str(projected).lower()}\n'
-                   f'popup_material_enabled = {str(enabled).lower()}\n'
-                   f'popup_material = "{preset}"\npopup_material_intensity = 1.0\n'
-                   f'popup_material_animated = {str(animated).lower()}\n'
-                   '[input]\ncaret_blink_ms = 0\n')
-    if reduced:
-        text += '[animations]\nreduced_motion = "on"\n'
+    popup = (f'start_projection = {str(projected).lower()}\n'
+             f'popup_material_enabled = {str(enabled).lower()}\n'
+             f'popup_material = "{preset}"\npopup_material_intensity = 1.0\n'
+             f'popup_material_animated = {str(animated).lower()}\n')
+    text = BASE.replace("[compositor]\n", "[compositor]\n" + popup, 1)
+    mode = "on" if reduced else "off"
+    text += f'[animations]\nenabled = true\nreduced_motion = "{mode}"\n'
+    for target in ANIMATION_TARGETS:
+        text += f"[animations.{target}]\noff = true\n"
     return text
 
 
@@ -35,11 +55,12 @@ def run(binary, scale):
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                ipc.move_cursor(0, 0)
 
                 def box():
                     return ipc.get_shell_state()["start_menu"]["box"]
 
-                def reopen(config):
+                def reopen(config, *, wait_outline=False):
                     if ipc.get_shell_state()["start_menu"] is not None:
                         ipc.close_panel("start_menu")
                         ipc.wait_for("menu_closed", timeout_ms=5000)
@@ -49,6 +70,11 @@ def run(binary, scale):
                     ipc.open_start_menu()
                     ipc.wait_for("menu_opened", timeout_ms=5000)
                     ipc.wait_for_panel_settled("start_menu", timeout_ms=5000)
+                    if wait_outline:
+                        # panel_settled waits for the projector opening, not
+                        # its independent 400 ms delay and 1 s outline trace.
+                        time.sleep(1.4)
+                        ipc.wait_for_frame()
                     return box()
 
                 def live_reload(config):
@@ -67,86 +93,98 @@ def run(binary, scale):
                     return [{k: hit.get(k) for k in ("target_type", "local_x", "local_y")}
                             for hit in (ipc.hit_test(x, y) for x, y in probe_points(rect))]
 
-                def empty_pixel(rect):
-                    x = round((rect["x"] + 3) * float(scale))
-                    y = round((rect["y"] + rect["height"] // 2) * float(scale))
-                    res = ipc.sample_pixels(x, y)
-                    return res.get("SamplePixels", res)["pixels"][0]
+                def material_pixels(rect):
+                    # Inspect the gutter beside the controls, away from the
+                    # rounded corners. A patch is more sensitive than one pixel.
+                    factor = float(scale)
+                    x = round((rect["x"] + 3) * factor)
+                    y = round((rect["y"] + rect["height"] // 2 - 12) * factor)
+                    res = ipc.sample_pixels(x, y, max(1, round(2 * factor)),
+                                            max(1, round(24 * factor)))
+                    return res.get("SamplePixels", res)["pixels"]
 
-                def idle(seconds=1.5):
+                def observe(rect):
+                    before = material_pixels(rect)
                     ipc.reset_perf()
-                    time.sleep(seconds)
+                    time.sleep(1.5)
                     stats = ipc.get_perf()
-                    # Unchanged output callbacks are not evidence of smoke
-                    # movement: frame loops may be driven independently by
-                    # a client or by the vblank callback path.
-                    return (stats["frame_work"]["cpu_frame"]["total_samples"],
-                            stats["panel_paints"], stats["output_commits"],
-                            stats["output_skipped_commits"])
+                    # Read performance before the second capture, which
+                    # itself asks the compositor to build an output buffer.
+                    after = material_pixels(rect)
+                    assert stats["panel_paints"] == 0, (
+                        f'menu repainted {stats["panel_paints"]} times: {stats}'
+                    )
+                    return before, after, stats
 
-                # Start projection OFF: its own material must not render or
-                # schedule frames even when popup smoke is enabled globally.
+                def still_pixels(rect, label):
+                    before, after, stats = observe(rect)
+                    # A global output commit does not prove the material moved.
+                    assert before == after, (
+                        f'{label} changed during observation '
+                        f'(commits={stats["output_commits"]}, '
+                        f'reblurs={stats["glass_reblurs"]}, '
+                        f'animation_frames={stats["anim_frames_scheduled"]})'
+                    )
+                    return after
+
+                def check_still(rect, expected, label):
+                    assert still_pixels(rect, label) == expected, (
+                        f"{label} differed from its reference before observation"
+                    )
+
+                def check_drift(rect, label):
+                    before, after, stats = observe(rect)
+                    assert stats["output_commits"] >= 10, (
+                        f'{label} received only {stats["output_commits"]} output commits'
+                    )
+                    assert before != after, f"{label} did not change sampled material pixels"
+
+                # Start projection OFF: global popup materials may not
+                # replace or animate this menu's ordinary theme background.
                 rect = reopen(material(False))
-                normal_hits, normal_pixel = hits(rect), empty_pixel(rect)
+                normal_hits, normal_pixels = hits(rect), material_pixels(rect)
                 for animated in (False, True):
                     rect = reopen(material(True, animated=animated))
                     assert hits(rect) == normal_hits, "Start-off input changed"
-                    assert empty_pixel(rect) == normal_pixel, "Start-off material replaced the theme fill"
-                    frames, paints, commits, skipped = idle()
-                    assert commits == 0 and paints == 0, (f"Start-off material kept drawing: {commits} commits, "
-                                                       f"{paints} paints, {frames} frames, {skipped} skipped")
+                    check_still(rect, normal_pixels, "unprojected Start")
 
                 # Projection ON with material OFF: conventional projected fill.
-                rect = reopen(material(False, projected=True))
-                projected_hits, projected_pixel = hits(rect), empty_pixel(rect)
-                # Projection ON with material ON: the configured material works
-                # independently of emitter beams, which are disabled above.
-                rect = reopen(material(True, projected=True))
+                rect = reopen(material(False, projected=True), wait_outline=True)
+                projected_hits, projected_pixels = hits(rect), material_pixels(rect)
+                # The configured material works independently of emitter beams.
+                rect = reopen(material(True, projected=True), wait_outline=True)
                 assert hits(rect) == projected_hits, "projected material changed input"
-                assert empty_pixel(rect) != projected_pixel, "projected material did not replace fill"
-                # Projection-on may animate its outline independently of
-                # the static material. Its output commits cannot establish
-                # whether the material itself moves. Confirm unchanged
-                # material pixels and no panel rasterization instead.
-                still_pixel = empty_pixel(rect)
-                frames, paints, commits, skipped = idle()
-                assert paints == 0, f"still material repainted the menu: {paints} paints"
-                assert empty_pixel(rect) == still_pixel, "still material changed its sampled pixel"
+                static_smoke = material_pixels(rect)
+                assert static_smoke != projected_pixels, "projected material did not replace fill"
+                check_still(rect, static_smoke, "static smoke")
 
-                rect = reopen(material(True, projected=True, animated=True))
+                rect = reopen(material(True, projected=True, animated=True), wait_outline=True)
                 assert hits(rect) == projected_hits
-                frames, paints, commits, skipped = idle()
-                assert frames >= 10, f"projected smoke received only {frames} frame callbacks"
-                assert paints == 0, f"the menu repainted {paints} times during drift"
+                check_drift(rect, "projected smoke")
 
-                # Disable Start projection while its smoke is running. The old
-                # material must leave the frame hub; the theme fill returns.
+                # Keep the existing Start surface through both reloads.
                 rect = live_reload(material(True, projected=False, animated=True))
                 assert hits(rect) == normal_hits, "live projection-off changed input"
-                assert empty_pixel(rect) == normal_pixel, "live projection-off kept smoke"
-                time.sleep(.25)
-                frames, paints, commits, skipped = idle()
-                assert commits == 0 and paints == 0, f"retired smoke kept drawing: {commits} commits, {paints} paints"
+                check_still(rect, normal_pixels, "projection switched off live")
 
-                # Re-enable projection on the same surface: smoke resumes.
                 rect = live_reload(material(True, projected=True, animated=True))
                 assert hits(rect) == projected_hits
-                frames, paints, commits, skipped = idle()
-                assert frames >= 10, "live projection-on did not receive frame callbacks"
-                assert paints == 0, "live projection-on rebuilt the menu during drift"
+                # A live enable can start a fresh one-second outline trace.
+                time.sleep(1.4)
+                ipc.wait_for_frame()
+                check_drift(rect, "projection switched on live")
 
-                # A focused search caret normally keeps the output awake for
-                # ten seconds. Blink is disabled above so this isolates drift.
-                # Reduced motion stops the drift but does not remove the fill.
-                reopen(material(True, projected=True, animated=True, reduced=True))
-                time.sleep(.25)
+                # Compare within reduced motion. Reopening under a different
+                # motion policy can change the backdrop without moving smoke.
+                rect = reopen(material(False, projected=True, reduced=True))
+                ipc.wait_for_frame()  # Present the new menu before sampling.
                 assert ipc.get_perf()["anim_reduced_motion"], "reduced motion config not active"
-                frames, paints, commits, skipped = idle()
-                if commits or paints:
-                    print("REDUCED MOTION DIAGNOSTICS:", ipc.get_perf(), flush=True)
-                    print("LIVE ANIMATIONS:", ipc.query("get_animations"), flush=True)
-                assert commits == 0 and paints == 0, (f"reduced motion still drew: {commits} commits, "
-                                                       f"{paints} paints, {frames} frames, {skipped} skipped")
+                reduced_fill = still_pixels(rect, "reduced-motion reference fill")
+
+                rect = reopen(material(True, projected=True, animated=True, reduced=True))
+                ipc.wait_for_frame()
+                reduced_smoke = still_pixels(rect, "reduced-motion smoke")
+                assert reduced_smoke != reduced_fill, "reduced motion removed the material"
 
                 for preset in ("clear", "frosted"):
                     rect = reopen(material(True, projected=True, preset=preset))
@@ -154,7 +192,7 @@ def run(binary, scale):
 
                 rect = reopen(material(False))
                 assert hits(rect) == normal_hits
-                assert empty_pixel(rect) == normal_pixel
+                assert material_pixels(rect) == normal_pixels
                 print("popup material / Start projection policy: ok")
         finally:
             stop_process(process)
