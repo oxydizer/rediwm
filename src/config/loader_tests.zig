@@ -97,7 +97,6 @@ test "loading a config migrates the legacy [input].invert_scroll key on disk" {
         \\[input]
         \\natural_scroll = true
         \\pointer_speed = 0.2
-        \\
         \\[compositor]
         \\taskbar_material_intensity = 0.65
         \\taskbar_material = "clear"
