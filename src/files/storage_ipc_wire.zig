@@ -31,7 +31,8 @@ pub fn supported(value: std.json.Value) !bool {
         mount = mount or std.mem.eql(u8, cap.string, "storage.mount");
         unmount = unmount or std.mem.eql(u8, cap.string, "storage.unmount");
     }
-    return mount and unmount;
+    if (mount != unmount) return error.InvalidReply;
+    return mount;
 }
 
 pub const Completion = struct {
@@ -66,7 +67,7 @@ test "capability negotiation requires both commands" {
     const a = std.testing.allocator;
     const p = try std.json.parseFromSlice(std.json.Value, a, "{\"id\":1,\"Ok\":{\"Capabilities\":[\"storage.mount\"]}}", .{});
     defer p.deinit();
-    try std.testing.expect(!try supported(p.value));
+    try std.testing.expectError(error.InvalidReply, supported(p.value));
 }
 
 test "request preserves object and operation" {

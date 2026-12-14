@@ -10,6 +10,7 @@ pub const Connection = struct {
     incoming: std.ArrayList(u8) = .empty,
     phase: enum { capability, operation } = .capability,
     operation: []u8,
+    started: u64 = 0,
 
     pub fn connect(a: std.mem.Allocator, path: []const u8, object: []const u8, unmount: bool) !Connection {
         var addr: c.struct_sockaddr_un = std.mem.zeroes(c.struct_sockaddr_un);
@@ -19,7 +20,11 @@ pub const Connection = struct {
         const fd = c.socket(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_NONBLOCK | c.SOCK_CLOEXEC, 0);
         if (fd < 0) return error.SocketFailed;
         errdefer _ = c.close(fd);
-        if (std.c.connect(fd, @ptrCast(&addr), @sizeOf(@TypeOf(addr))) < 0) return error.ConnectFailed;
+        const rc = std.c.connect(fd, @ptrCast(&addr), @sizeOf(@TypeOf(addr)));
+        if (rc < 0) return switch (std.posix.errno(rc)) {
+            .NOENT => error.SocketAbsent,
+            else => error.ConnectFailed,
+        };
         return .{ .fd = fd, .outgoing = wire.capability_request, .operation = try wire.request(a, object, unmount) };
     }
 

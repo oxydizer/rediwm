@@ -543,14 +543,19 @@ fn closeStorageIpc(self: *App) void {
 }
 
 fn storageFailure(self: *App) void {
+    const ambiguous = if (self.storage_ipc) |connection| connection.phase == .operation and connection.offset != 0 else false;
     closeStorageIpc(self);
     if (self.device_op) |operation| self.allocator.free(operation.id);
     self.device_op = null;
-    self.setStatusNotice(tr("Could not start device operation"), true);
+    self.setStatusNotice(if (ambiguous) tr("Device operation outcome unknown") else tr("Could not start device operation"), true);
 }
 
 pub fn drainStorageIpc(self: *App, events: c_short) void {
     const connection = if (self.storage_ipc) |*value| value else return;
+    if (@import("app.zig").nowMs() - connection.started > 310000) {
+        storageFailure(self);
+        return;
+    }
     const operation = self.device_op orelse {
         closeStorageIpc(self);
         return;
@@ -618,7 +623,11 @@ pub fn startDeviceOp(self: *App, volume: *const volumes_mod.Volume, unmount: boo
             break :path std.fmt.allocPrint(self.allocator, "{s}/rediwm-{s}.sock", .{ runtime, display }) catch break :blk false;
         };
         defer if (explicit == null) self.allocator.free(path);
-        self.storage_ipc = @import("storage_ipc_client.zig").Connection.connect(self.allocator, path, id, unmount) catch break :blk false;
+        self.storage_ipc = @import("storage_ipc_client.zig").Connection.connect(self.allocator, path, id, unmount) catch |err| {
+            if (err == error.SocketAbsent and explicit == null) break :blk if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+            break :blk false;
+        };
+        self.storage_ipc.?.started = @import("app.zig").nowMs();
         break :blk true;
     };
     if (!accepted) {

@@ -61,13 +61,15 @@ pub const Owner = struct {
 
     fn attachmentReady(_: c_int, _: wl.EventMask, self: *Owner) c_int {
         const source = self.attachments orelse return 0;
+        var drained = false;
         for (0..256) |_| switch (source.next()) {
             .added => |event| { _ = self.admission.tracker.attached(event); },
             .removed => |event| self.admission.removed(event.disk_sequence),
             .ignored => {},
-            .drained => break,
-            .lost => { self.stopAttachments(); return 0; },
+            .drained => { drained = true; break; },
+            .lost => { self.stopAttachments(); if (self.enabled and self.admission.provider != 0) self.startAttachments(); return 0; },
         };
+        if (!drained) return 0;
         self.refreshRecords();
         self.dispatchAutomatic();
         return 0;

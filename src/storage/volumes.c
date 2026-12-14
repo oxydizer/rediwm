@@ -440,9 +440,13 @@ static gboolean run_command(gpointer data)
     if (cmd->automatic && (!m->automatic_enabled || cmd->epoch != m->automatic_epoch)) {
         g_mutex_unlock(&m->lock);
         g_object_unref(filesystem);
-        /* Re-enter the existing refusal path without a remote call. */
-        cmd->generation = 0;
-        return run_command(cmd);
+        g_variant_builder_clear(&options);
+        vol_result result = {0};
+        result.unmount = cmd->unmount;
+        copy_path(result.object, sizeof result.object, cmd->object);
+        copy_text(result.code, sizeof result.code, "rediwm.Error.StaleAutomaticMount");
+        push_result(cmd, &result);
+        return G_SOURCE_REMOVE;
     }
     g_dbus_proxy_call(filesystem, cmd->unmount ? "Unmount" : "Mount", g_variant_new("(a{sv})", &options),
                       flags, CALL_TIMEOUT_MS, NULL, finish_command, cmd);

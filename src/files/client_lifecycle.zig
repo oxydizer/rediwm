@@ -284,7 +284,7 @@ pub fn pollDrain(self: *Client, fds: *const [poll_slots]c.struct_pollfd) void {
         if (self.app.dirsize_pool) |pool| pool.drainDone();
     }
     if (fds[slot.devices].revents & c.POLLIN != 0) self.app.drainDevices();
-    if (fds[slot.storage_ipc].revents != 0) @import("app_places.zig").drainStorageIpc(&self.app, fds[slot.storage_ipc].revents);
+    if (self.app.storage_ipc != null) @import("app_places.zig").drainStorageIpc(&self.app, fds[slot.storage_ipc].revents);
     if (fds[slot.audio].revents & c.POLLIN != 0) self.app.drainAudio();
     if (fds[slot.children].revents != 0) while (self.app.children.next() != null) {};
     if (fds[slot.extract_picker].revents != 0) self.app.extractionFolderReady();
