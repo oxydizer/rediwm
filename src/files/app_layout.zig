@@ -250,6 +250,7 @@ pub fn stepLayout(self: *App, now: i64) void {
     if (width_changed or pitch_changed) {
         self.clampScroll();
         self.clampSidebarScroll();
+        @import("app_audio_playlist.zig").clampScroll(self);
         self.invalidate();
     }
     self.layout_active = !self.sidebar_glide.settled(now) or !self.place_glide.settled(now);

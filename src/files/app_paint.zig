@@ -236,8 +236,6 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     if (self.menu != null) self.renderMenu(cr);
     if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null) self.renderTorrentTip(cr);
 
-    @import("app_audio_playlist.zig").paint(self, cr);
-
     // 6. Modal Dialog
     if (self.dialog != null) {
         self.renderDialog(cr);

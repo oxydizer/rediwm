@@ -9,7 +9,7 @@ const preferences = @import("preferences.zig");
 
 /// Geometry only: the link handle is never touched, so a dangling one makes
 /// the section visible without a bus. Do not call deinit on this app.
-fn geometryApp(playing: bool) App {
+pub fn geometryApp(playing: bool) App {
     var app = App{
         .allocator = std.testing.allocator,
         .io = undefined,
@@ -169,21 +169,22 @@ test "the status bar carries playlist access while the sidebar is hidden" {
     try std.testing.expectEqual(@as(i32, 208), app.sidebarTargetWidth());
 }
 
-test "the playlist popover opens upward inside the sidebar" {
+test "the queue region is the sidebar's viewport above the section" {
     var app = geometryApp(true);
     app.audio_bar.playlist_open = true;
     try std.testing.expect(playlist.isOpen(&app));
     const area = playlist.damageArea(&app);
     const section = bar.rect(&app).?;
-    // The damage area is the popover padded by 8 px: its rows end above the
-    // section (the padding itself may cross the section's divider stroke)
-    // and never reach past the sidebar's right edge.
+    // The queue replaces the sidebar's upper content region: it spans the
+    // viewport and ends above the player section.
     try std.testing.expectEqual(@as(f64, 0), area.x);
-    try std.testing.expect(area.y + area.h <= section.y + 8);
-    try std.testing.expect(area.x + area.w <= section.x + section.w + 8);
-    // The section hidden means no popover, whatever the flag says.
+    try std.testing.expectEqual(@as(f64, @floatFromInt(app.contentTop())), area.y);
+    try std.testing.expect(area.y + area.h <= section.y);
+    try std.testing.expectEqual(@as(f64, @floatFromInt(app.sidebarWidth())), area.w);
+    // The section hidden means no queue, whatever the flag says.
     app.sidebar_px = 0;
     try std.testing.expect(!playlist.isOpen(&app));
+    try std.testing.expectEqual(@as(f64, 0), playlist.damageArea(&app).w);
 }
 
 test "preferences v7 keeps the player expansion and older files still load" {

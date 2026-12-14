@@ -134,7 +134,10 @@ pub fn hoverKey(self: *App) usize {
     }
     if (self.terminalHit(x, y)) |index| return 900 + index;
     if (self.sidebar_resize != null or self.overSidebarDivider(x, y)) return 0;
-    if (self.sidebarHeaderAt(x, y)) |section| return 940 + @as(usize, @backingInt(section));
+    // The queue replaced the section headers: they take no hover.
+    if (!@import("app_audio_playlist.zig").mode(self)) {
+        if (self.sidebarHeaderAt(x, y)) |section| return 940 + @as(usize, @backingInt(section));
+    }
     if (self.chooser) |opts| {
         if (y >= @as(f64, @floatFromInt(self.h - self.footerHeight()))) {
             for (0..4 + opts.choices.len) |i| {
@@ -387,6 +390,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 pub fn cancelDrag(self: *App) void {
     self.cancelBookmarkPress();
     self.audio_bar.drag.end();
+    self.audio_bar.playlist_drag.end();
     self.terminalCancelPointer();
     self.terminal.resize = null;
     self.terminal.scroll_drag.end();

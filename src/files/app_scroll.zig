@@ -78,7 +78,6 @@ pub fn wheelMax(self: *App) i32 {
 }
 
 pub fn handleWheel(self: *App, delta_px: f64, now: i64) void {
-    if (@import("app_audio_playlist.zig").wheel(self, delta_px)) return;
     if (delta_px != 0 and self.terminalWheel(delta_px)) return;
     if (self.shift and self.dialog == null and self.mouse_x >= @as(f64, @floatFromInt(self.sidebarWidth()))) {
         self.handleHorizontalScroll(delta_px);
@@ -98,6 +97,12 @@ pub fn handleWheel(self: *App, delta_px: f64, now: i64) void {
     if (delta_px == 0) return;
     self.menu = null;
     const sidebar = self.mouse_x < @as(f64, @floatFromInt(self.sidebarWidth())) and self.mouse_y >= @as(f64, @floatFromInt(self.contentTop()));
+    // The queue replaced the sidebar rows: over that region the wheel is
+    // the queue's own, not the places' glide.
+    if (sidebar and @import("app_audio_playlist.zig").mode(self)) {
+        _ = @import("app_audio_playlist.zig").wheel(self, delta_px);
+        return;
+    }
     if (sidebar != self.wheel_sidebar) self.cancelWheel();
     self.wheel_sidebar = sidebar;
     if (!self.wheel_glide.active()) self.cancelWheel();
@@ -145,6 +150,11 @@ pub fn handleScroll(self: *App, delta_px: f64) void {
     self.menu = null;
     const step: i32 = @intFromFloat(delta_px);
     if (self.mouse_x < @as(f64, @floatFromInt(self.sidebarWidth())) and self.mouse_y >= @as(f64, @floatFromInt(self.contentTop()))) {
+        // Finger scrolls follow the same region routing as the wheel.
+        if (@import("app_audio_playlist.zig").mode(self)) {
+            _ = @import("app_audio_playlist.zig").wheel(self, delta_px);
+            return;
+        }
         const max_sidebar = self.sidebarScrollMax();
         const next = std.math.clamp(self.sidebar_scroll + step, 0, max_sidebar);
         if (next != self.sidebar_scroll) self.invalidate();

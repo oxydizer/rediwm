@@ -286,6 +286,8 @@ pub const Focus = enum {
     chooser_cancel,
     chooser_filter,
     chooser_choice,
+    /// The sidebar's queue region (layout consolidation, Batch C).
+    playlist,
 };
 
 pub const DialogKind = enum {

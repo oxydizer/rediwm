@@ -389,6 +389,16 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
     c.cairo_rectangle(cr, viewport.x, viewport.y, width, viewport.h);
     c.cairo_clip(cr);
     setSource(cr, ui_theme.global.app_sidebar);
+    // Playlist mode replaces the cards with the queue; the normal sidebar
+    // keeps its scroll and expansion state untouched underneath.
+    if (@import("app_audio_playlist.zig").mode(self)) {
+        // The sidebar's alpha describes the window, not a tint over app_bg.
+        c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
+        c.cairo_paint(cr);
+        c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
+        @import("app_audio_playlist.zig").paint(self, cr);
+        return;
+    }
     // The sidebar's alpha describes the window, not a tint over app_bg.
     c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
     c.cairo_paint(cr);
@@ -536,6 +546,8 @@ pub fn sidebarExtent(self: *App) i32 {
 }
 
 pub fn renderSidebarScrollbar(self: *App, cr: *c.cairo_t) void {
+    // The queue draws its own scrollbar inside the region it replaced.
+    if (@import("app_audio_playlist.zig").mode(self)) return;
     const bar = self.sidebarScrollbar() orelse return;
     shell_ui.drawScrollbar(cr, scrollbar.look(bar, self.sidebar_scroll_appearance, self.scrollbar_width, ui_theme.shellPalette()));
 }

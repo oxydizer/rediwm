@@ -727,6 +727,7 @@ test {
 test {
     _ = @import("app_sidebar_tests.zig");
     _ = @import("app_audio_bar_tests.zig");
+    _ = @import("app_audio_playlist_tests.zig");
 }
 
 test {

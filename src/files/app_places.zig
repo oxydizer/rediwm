@@ -186,8 +186,12 @@ pub fn setPinKind(self: *App, path: []const u8, kind: pins_mod.Kind) bool {
 }
 
 pub fn placeAt(self: *App, x: f64, y: f64) ?usize {
-    if (x < 0 or x >= @as(f64, @floatFromInt(self.sidebarWidth())) or
-        y < @as(f64, @floatFromInt(self.contentTop())) or y >= @as(f64, @floatFromInt(self.h - self.sidebarFooter()))) return null;
+    // The queue replaced the sidebar rows, and the player section sits below
+    // the viewport: neither region answers place clicks.
+    if (@import("app_audio_playlist.zig").mode(self)) return null;
+    const viewport = self.sidebarViewport();
+    if (x < 0 or x >= viewport.w or
+        y < viewport.y or y >= viewport.y + viewport.h) return null;
     if (self.sidebarScrollbar()) |bar| {
         if (bar.overTrack(@floatCast(x), @floatCast(y))) return null;
     }
@@ -273,8 +277,11 @@ pub fn pinBoundary(self: *App, slot: usize) f64 {
 /// first pin can be dropped without aiming at the strip under Projects.
 pub fn pinSlotAt(self: *App, x: f64, y: f64) ?usize {
     if (self.dialog != null or self.menu != null) return null;
-    if (x < 0 or x >= @as(f64, @floatFromInt(self.sidebarWidth()))) return null;
-    if (y < @as(f64, @floatFromInt(self.contentTop())) or y >= @as(f64, @floatFromInt(self.h - self.sidebarFooter()))) return null;
+    // Hidden pins do not take drops while the queue shows.
+    if (@import("app_audio_playlist.zig").mode(self)) return null;
+    const viewport = self.sidebarViewport();
+    if (x < 0 or x >= viewport.w) return null;
+    if (y < viewport.y or y >= viewport.y + viewport.h) return null;
     if (self.sidebarScrollbar()) |bar| {
         if (x >= @as(f64, bar.track.x)) return null;
     }
@@ -310,7 +317,11 @@ pub fn dropMotion(self: *App, x: f64, y: f64) bool {
 /// on empty space. Archives, dialogs, and file choosers are not targets.
 pub fn dropDirectoryAt(self: *App, x: f64, y: f64) ?[]const u8 {
     if (self.chooser != null or self.dialog != null or self.menu != null or self.history.archive_len > 0) return null;
-    if (self.bookmarkDropAt(x, y)) |index| return self.bookmarkDirectory(index);
+    // The queue replaced the bookmarks: their rows are not drop targets,
+    // but the file view keeps its folder drops.
+    if (!@import("app_audio_playlist.zig").mode(self)) {
+        if (self.bookmarkDropAt(x, y)) |index| return self.bookmarkDirectory(index);
+    }
     if (x < @as(f64, @floatFromInt(self.sidebarWidth())) or x >= @as(f64, @floatFromInt(self.w - self.scrollbarGutter())) or
         y < @as(f64, @floatFromInt(self.viewTop())) or y >= @as(f64, @floatFromInt(self.contentBottom()))) return null;
     if (self.itemAt(x, y)) |idx| {
@@ -322,7 +333,7 @@ pub fn dropDirectoryAt(self: *App, x: f64, y: f64) ?[]const u8 {
 }
 
 pub fn highlightDrop(self: *App, x: f64, y: f64, accepted: bool) void {
-    const sidebar = if (accepted) self.bookmarkDropAt(x, y) else null;
+    const sidebar = if (accepted and !@import("app_audio_playlist.zig").mode(self)) self.bookmarkDropAt(x, y) else null;
     if (sidebar != self.sidebar_drop) {
         self.sidebar_drop = sidebar;
         self.invalidate();

@@ -288,6 +288,8 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
 }
 
 /// The secondary button: the menu of a place, a file or the background.
+/// In playlist mode `placeAt` answers nothing, so the file view keeps its
+/// own menu and the hidden rows take none.
 fn secondaryClick(self: *App, x: f64, y: f64) void {
     if (self.placeAt(x, y)) |index| {
         self.menu_place = index;
@@ -342,19 +344,25 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
         return true;
     }
 
-    if (self.sidebarScrollbar()) |bar| {
-        if (scrollbar.press(bar, @floatCast(x), @floatCast(y), @floatFromInt(self.sidebar_scroll))) |action| {
-            switch (action) {
-                .grab => self.sidebar_scroll_drag.begin(bar, @floatCast(x), @floatCast(y), @floatFromInt(self.sidebar_scroll)),
-                .page => |offset| {
-                    self.sidebar_scroll = @intFromFloat(@round(offset));
-                    self.invalidate();
-                },
+    // The queue replaced the sidebar's rows, headers and scrollbar: none of
+    // them answer while it shows (the queue takes its region's presses
+    // earlier in the dispatch).
+    const queue_shown = @import("app_audio_playlist.zig").mode(self);
+    if (!queue_shown) {
+        if (self.sidebarScrollbar()) |bar| {
+            if (scrollbar.press(bar, @floatCast(x), @floatCast(y), @floatFromInt(self.sidebar_scroll))) |action| {
+                switch (action) {
+                    .grab => self.sidebar_scroll_drag.begin(bar, @floatCast(x), @floatCast(y), @floatFromInt(self.sidebar_scroll)),
+                    .page => |offset| {
+                        self.sidebar_scroll = @intFromFloat(@round(offset));
+                        self.invalidate();
+                    },
+                }
+                return true;
             }
-            return true;
         }
     }
-    if (button == 0x110) {
+    if (!queue_shown and button == 0x110) {
         if (self.sidebarHeaderAt(x, y)) |section| {
             if (section == .places) {
                 const lock = self.bookmarkLockRect();
@@ -371,18 +379,22 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
             return true;
         }
     }
-    if (self.ejectAt(x, y)) |k| {
-        self.ejectDevice(k);
-        return true;
+    if (!queue_shown) {
+        if (self.ejectAt(x, y)) |k| {
+            self.ejectDevice(k);
+            return true;
+        }
     }
     if (self.placeAt(x, y)) |index| {
         if (button == 0x110 and self.beginBookmarkPress(index, x, y)) return true;
         self.openPlace(index);
         return true;
     }
-    if (self.gitRowAt(x, y)) |row| {
-        self.openGitRow(row);
-        return true;
+    if (!queue_shown) {
+        if (self.gitRowAt(x, y)) |row| {
+            self.openGitRow(row);
+            return true;
+        }
     }
     if (x < @as(f64, @floatFromInt(self.sidebarWidth()))) return true;
 

@@ -211,12 +211,12 @@ def run():
                     shot("player-other-folder")
                     assert status() == 's "Paused"'
                     click(188, 398)
-                    shot("playlist-other-folder")
+                    shot("playlist-region")
                     # Only supported audio appears: song.wav then z-second.wav.
-                    # The popup opens upward from the section, inside the
-                    # sidebar, and retains Music even though Files now shows
-                    # Home (rows start at y 148, 32 px apart).
-                    click(100, 196)
+                    # The queue replaced the sidebar's upper region and keeps
+                    # Music even though Files now shows Home (rows start at
+                    # y 126, 32 px apart, no cap but the space).
+                    click(100, 174)
                     wait_for(lambda: "z-second.wav" in mpris("Metadata"),
                              "playlist did not play the second audio file from Music")
                     # Keyboard navigation reaches tracks below the visible rows.
@@ -227,7 +227,11 @@ def run():
                         action("key", {"keycode": 28, "pressed": pressed})
                     wait_for(lambda: "zz-09.wav" in mpris("Metadata"),
                              "playlist keyboard navigation did not reach last track")
-                    click(188, 398)  # dismiss playlist
+                    # Escape closes the queue under its own focus and
+                    # restores the keyboard focus it took.
+                    for pressed in (True, False):
+                        action("key", {"keycode": 1, "pressed": pressed})
+                    time.sleep(.3)
                     # The last track has no Next; Previous goes back one, and
                     # Next returns.
                     move(104, 524)
@@ -247,6 +251,17 @@ def run():
                     shot("player-repeat-one")
                     click(135, 524)
                     wait_for(lambda: mpris("LoopStatus") == 's "None"', "Repeat did not turn off")
+                    # The wheel routes by region: over the queue it scrolls
+                    # the queue and leaves the file view alone. The queue
+                    # still shows, scrolled to the last track.
+                    click(188, 398)
+                    time.sleep(.4)
+                    move(100, 200)
+                    action("scroll", {"dx": 0, "dy": -600})
+                    time.sleep(.4)
+                    click(100, 142)
+                    wait_for(lambda: "song.wav" in mpris("Metadata"),
+                             "wheel scrolling did not reach the queue")
                     click(73, 524)
                     wait_for(lambda: status() == 's "Paused"', "playlist track did not pause")
                     # A wide window keeps the section in place at the sidebar's
@@ -290,11 +305,12 @@ def run():
                     click(13, 487)
                     time.sleep(.6)
                     shot("player-statusbar-open")
-                    # The queue popover sits above the section: four rows fit
-                    # at this size, the playing track (zz-09) is the last, so
-                    # the third visible row is zz-08.
-                    click(76, 284)
-                    wait_for(lambda: "zz-08.wav" in mpris("Metadata"),
+                    # The queue fills the sidebar's region above the section:
+                    # five rows fit at this size. The playing track (song.wav,
+                    # after the wheel step) is the first row, so the fourth
+                    # visible row is zz-01.
+                    click(76, 278)
+                    wait_for(lambda: "zz-01.wav" in mpris("Metadata"),
                              "the status bar's playlist did not open the queue")
                     assert status() == 's "Playing"', "opening the queue interrupted playback"
                     click(140, 358)  # the section's playlist toggle dismisses the queue

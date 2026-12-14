@@ -22,6 +22,9 @@ pub const State = struct {
     /// Owner-approved: the section shows its controls or only its header
     /// row; playback continues either way. Persisted (`preferences.zig`).
     expanded: bool = true,
+    /// Keyboard focus before the queue took it; restored when the queue
+    /// closes (Batch C's explicit playlist focus).
+    focus_restore: @import("app_model.zig").Focus = .file_view,
 };
 
 const tr = @import("i18n").tr;

@@ -691,6 +691,7 @@ pub const App = struct {
             if (self.sidebar_requested != null and self.w >= 500) self.syncSidebarWidth();
             self.clampScroll();
             self.clampSidebarScroll();
+            @import("app_audio_playlist.zig").clampScroll(self);
             if (self.validatedMenuCount() != 0) self.openMenu(self.menu.?, self.menu_x, self.menu_y);
             self.invalidate();
         }

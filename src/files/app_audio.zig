@@ -52,6 +52,7 @@ pub fn drainAudio(self: *App) void {
         self.audio_bar.playlist = list;
         if (state.status == .none) {
             self.audio_bar.playlist_open = false;
+            if (self.focus == .playlist) self.focus = self.audio_bar.focus_restore;
             // The status bar's icon opened the sidebar for playback that is
             // now over: give the pane back its auto width.
             if (self.sidebar_media_reveal) {

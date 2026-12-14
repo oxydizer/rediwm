@@ -207,6 +207,33 @@ commits focused with restartable checkpoints; do not merge master.
 
 ### Implementation sequence
 
+**Batch C progress (2026-12-14, complete):** the queue is now the sidebar's
+persistent upper region. `playlist_open` means the mode, not a popup: the
+queue paints inside the sidebar viewport (through `renderSidebar`'s clip,
+above the player section), sized by the region with no cap but the space,
+with its own scrollbar and the shared menu-glide highlight. Input routes
+by region: presses and motion inside the region consume (taking the new
+`Focus.playlist`, restored on close — by toggle, Escape or playback end),
+outside they fall through to the window; the wheel and the finger path
+route through the existing sidebar branch, so the file view keeps its
+own scroll; only an active queue-scrollbar drag captures outside the
+region, and `cancelDrag`, the resize clamp and the mode toggle all end
+it. Hidden targets are excluded at the source: `placeAt` answers nothing
+(and its guard now ends at the viewport, so the player section no longer
+matches scrolled-out rows), and pin slots, the Trash row, bookmark rows
+and the bookmark drop highlight are gated in playlist mode while the
+file view keeps its drops. Outside clicks do not close the queue;
+dialogs and menus keep priority. Normal sidebar state (scroll,
+expansion, pins) is preserved underneath and restored on close; queue
+selection never touches file selection. Evidence: `zig build test-files`
+1040 passed/6 skipped/0 failed (eight new Batch C tests: region rows,
+focus take/restore, key fall-through, region presses, hidden-target
+inertness including DnD, clamp on resize, state round trip, selection
+independence); `zig build test-files-audio` green, covering queue
+activation, keyboard navigation with the window on another folder,
+Escape dismissal, wheel-region scrolling, the hidden-sidebar reveal and
+Stop.
+
 **Batch B progress (2026-12-14, complete):** the player section moved to the
 sidebar bottom (expanded 158 px: header with expand chevron and playlist
 toggle, title, seek slider, time, Previous/Play/Next/Repeat/Stop on one
