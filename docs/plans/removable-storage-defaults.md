@@ -80,3 +80,27 @@ No merge authorization is implied by this plan.
 ### Owner decision — retain existing direct volume drops
 
 The owner explicitly accepts the existing path-only destination authorization risk for this increment. Restore the existing internal and inbound volume drop behavior and worker mount revalidation without weakening either. The architectural correction is the next work item after removable-storage work; do not introduce a temporary drop restriction or require a later re-enable change. This decision supersedes the A.2 refusal checkpoint above. Automated qualification of the restored behavior is pending.
+
+## 8. Batch B implementation sequence
+
+Owner reported PASS for restoration commit 5e3eed54. Retain direct drops; transfer architecture correction follows removable storage work.
+
+### B.1 — Transport
+
+Audit actual provider properties and lifecycle events. Distinguish known empty MountPoints from missing, malformed or oversized paths. Add non-interactive automatic mount mode (auth.no_user_interaction=true), separate from manual operations. Carry provider generation and device incarnation evidence through dispatch and results. Test with private bus; no session integration yet.
+
+### B.2 — Session coordinator
+
+One session owner independent of Desktop and Files. Baseline all attached devices at startup, enable, unlock and provider recovery; never treat a baseline as insertion. Admit only fresh positively verified USB/SD filesystem insertion while active, ready and unlocked. Consume the insertion opportunity before submission, including rejection/failure. Do not retry on property changes or unmount. Serialize manual intent and automatic dispatch at a shared ordering boundary, including Eject failure. Audit whether the existing session lifecycle and provider events can establish physical reconnect and cross-process manual intent; fail closed if not. Do not introduce persistent UUID-only suppression or a new daemon by default. Provider loss invalidates queued evidence; recovery establishes a new baseline. A compositor restart likewise establishes a baseline. Physical removal/reconnect must be verified, not inferred from object disappearance alone.
+
+### B.3 — Configuration and integration
+
+[storage] automount_removable = false, independent of Desktop visibility. Add translated control and search entry. Revoke queued work on lock, inactive session, shutdown or disable. Cancel dispatched work where supported; remote completion may still occur. Never open Files automatically. FreeBSD remains manual. No automatic mounting on startup, enable, unlock or provider recovery.
+
+### B.4 — Qualification
+
+Deterministic tests for all admission and lifecycle cases in section 5, including unknown MountPoints, manual intent races, object reuse, provider loss, queue revocation, failed requests, multi-partition insertion, and no automatic navigation. Private-bus transport tests verify non-interactive options and manual compatibility. Debug full suite and Files tests, then native Linux hardware qualification. Keep preference off by default.
+
+### Design review and stop conditions
+
+A snapshot diff alone cannot prove physical insertion; coalesced disappearance and provider restart are not removal evidence. Independent monitors cannot serialize manual intent merely by observing eventual mount state. Do not ship B.2/B.3 if these boundaries cannot be established. Prefer conservative missed automounts to unintended mounts. Do not add a daemon or broaden the scope without owner review. B.1 is independently implementable; B.2 requires evidence review before wiring real requests. No merge authorization.
