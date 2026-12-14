@@ -111,13 +111,15 @@ fn EnumChoice(comptime key: []const u8, comptime children: []const u8) type {
     };
 }
 
-/// Smoke is a popup background effect: haze and drift apply only while it
-/// is on (`popup_material.beamHaze`), and are disabled otherwise.
+/// Haze and drift also control the independent hovered-control cone.
 pub fn syncSmokeControls(out: *Section, materials_on: bool) void {
+    const config = out.cc.server.config.compositor;
+    const enabled = materials_on or (config.projection_widget_focus and
+        (config.start_projection or config.popup_projection));
     for ([_]usize{ px_projection_haze, px_projection_drift }) |idx| {
         const slider = &out.px[idx].header_children[0];
-        if (slider.kind.slider.disabled == !materials_on) continue;
-        slider.kind.slider.disabled = !materials_on;
+        if (slider.kind.slider.disabled == !enabled) continue;
+        slider.kind.slider.disabled = !enabled;
         slider.markDirty();
     }
 }
@@ -154,6 +156,7 @@ fn Toggle(comptime key: []const u8, comptime children: []const u8) type {
             @field(server.config.compositor, key) = on;
             if (comptime @import("../../taskbar/preview.zig").settingAffectsPreview(key)) @import("../../taskbar/preview.zig").closeAll(server);
             syncWidgetFocus(self);
+            syncSmokeControls(self, server.config.compositor.popup_material_enabled);
             applied(server, was);
         }
     };
