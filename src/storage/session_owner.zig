@@ -9,8 +9,9 @@ const volumes = @import("volumes.zig");
 const gpa = @import("../main.zig").gpa;
 
 const Pending = struct {
-    client_id: u64,
-    id: ?protocol.RequestId,
+    client_id: u64 = 0,
+    id: ?protocol.RequestId = null,
+    desktop: ?@import("../desktop/mounted_volumes.zig").Storage.Pending = null,
 };
 
 pub const Owner = struct {
@@ -29,6 +30,10 @@ pub const Owner = struct {
         return self;
     }
 
+    pub fn detachDesktop(self: *Owner) void {
+        if (self.pending) |*pending| pending.desktop = null;
+    }
+
     pub fn destroy(self: *Owner) void {
         if (self.source) |source| source.remove();
         if (self.pending) |pending| if (pending.id) |id| id.free(gpa);
@@ -43,6 +48,17 @@ pub const Owner = struct {
             const pending = self.pending orelse continue;
             self.pending = null;
             defer if (pending.id) |id| id.free(gpa);
+            if (pending.desktop) |request| {
+                if (self.server.desktop) |desktop| {
+                    var buf: [256]u8 = undefined;
+                    const i18n = @import("i18n");
+                    const name = volumes.text(&request.name);
+                    const message = if (result.ok == 0) volumes.failureMessage(&buf, &result, name) else i18n.fmt(&buf, i18n.tr("{name} can be safely removed"), .{ .name = name }) catch i18n.tr("Ejected");
+                    desktop.worker.publishVolumeNotice(message);
+                    desktop.worker.requestRefresh();
+                }
+                continue;
+            }
             const endpoint = self.server.ipc orelse continue;
             const client = endpoint.findClientById(pending.client_id) orelse continue;
             const response: protocol.Response = .{ .ok = .{ .storage_result = .{
@@ -78,4 +94,27 @@ pub fn submit(server: *Server, maybe_client: ?*ipc.Client, id: ?protocol.Request
     }
     owner.pending = .{ .client_id = client.id, .id = owned_id };
     return .{ .ok = .async_pending };
+}
+
+pub fn submitDesktop(server: *Server, request: @import("../desktop/mounted_volumes.zig").Storage.Pending) void {
+    const desktop = server.desktop orelse return;
+    const i18n = @import("i18n");
+    const refused = i18n.tr("Could not start device operation");
+    if (@import("builtin").os.tag != .linux or server.greeter_mode or server.locker != null) {
+        desktop.worker.publishVolumeNotice(refused);
+        return;
+    }
+    const owner = server.storage_owner orelse blk: {
+        const created = Owner.create(server) catch {
+            desktop.worker.publishVolumeNotice(refused);
+            return;
+        };
+        server.storage_owner = created;
+        break :blk created;
+    };
+    if (owner.pending != null or !owner.monitor.tryUnmount(volumes.text(&request.object))) {
+        desktop.worker.publishVolumeNotice(refused);
+        return;
+    }
+    owner.pending = .{ .desktop = request };
 }

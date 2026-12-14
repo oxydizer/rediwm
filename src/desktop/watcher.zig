@@ -232,6 +232,7 @@ pub const Worker = struct {
     trash_monitor: ?*trash_watch.Monitor = null,
     volume_revision: std.atomic.Value(u64) = .init(0),
     volume_storage: mounted_volumes.Storage = .{},
+    eject_request: ?mounted_volumes.Storage.Pending = null,
     launched: ?Launched = null,
     open_with_result: ?OpenWithResult = null,
     open_with_launch_result: ?OpenWithLaunchResult = null,
@@ -426,7 +427,15 @@ pub const Worker = struct {
         return self.enqueueOwned(.{ .kind = .volume_eject, .path = path, .value = name, .volume = target });
     }
 
-    fn publishVolumeNotice(self: *Worker, message: []const u8) void {
+    pub fn takeEjectRequest(self: *Worker) ?mounted_volumes.Storage.Pending {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const request = self.eject_request;
+        self.eject_request = null;
+        return request;
+    }
+
+    pub fn publishVolumeNotice(self: *Worker, message: []const u8) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         self.notifications.append(a, message) catch |err| {
@@ -830,7 +839,7 @@ pub const Worker = struct {
             .volume_eject => {
                 const target = cmd.volume orelse return error.MissingVolumeTarget;
                 if (target.revision != self.volume_revision.load(.acquire)) return error.VolumeGone;
-                self.volume_storage.eject(target, cmd.path, cmd.value) catch |err| {
+                const request = self.volume_storage.validateEject(target, cmd.path, cmd.value) catch |err| {
                     self.publishVolumeNotice(switch (err) {
                         error.VolumeGone => i18n.tr("This volume is no longer available."),
                         error.DeviceOperationPending => i18n.tr("Ejecting…"),
@@ -838,7 +847,11 @@ pub const Worker = struct {
                     });
                     return;
                 };
-                self.publishVolumeNotice(i18n.tr("Ejecting…"));
+                _ = c.pthread_mutex_lock(&self.mutex);
+                const queued = self.eject_request == null;
+                if (queued) self.eject_request = request;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                self.publishVolumeNotice(if (queued) i18n.tr("Ejecting…") else i18n.tr("Could not start device operation"));
             },
             .volume_capacity => {
                 const target = cmd.volume orelse return error.MissingVolumeTarget;

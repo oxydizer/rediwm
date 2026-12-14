@@ -23,7 +23,7 @@ pub const Storage = struct {
     mount_fd: c_int = -1,
     pending: ?Pending = null,
 
-    const Pending = struct {
+    pub const Pending = struct {
         object: [160]u8 = @splat(0),
         name: [160]u8 = @splat(0),
     };
@@ -89,6 +89,13 @@ pub const Storage = struct {
     pub fn eject(self: *Storage, target: Target, path: []const u8, name: []const u8) !void {
         if (self.pending != null) return error.DeviceOperationPending;
         const monitor = self.monitor orelse return error.VolumeGone;
+        const pending = try self.validateEject(target, path, name);
+        if (!monitor.tryUnmount(volumes.text(&pending.object))) return error.DeviceSubmissionFailed;
+        self.pending = pending;
+    }
+
+    pub fn validateEject(self: *Storage, target: Target, path: []const u8, name: []const u8) !Pending {
+        if (self.monitor == null) return error.VolumeGone;
         if (target.revision != self.revision or self.revision & 1 == 0) return error.VolumeGone;
         _ = self.drain();
         var table = mounts.Table.load(a);
@@ -102,9 +109,7 @@ pub const Storage = struct {
             @memcpy(pending.object[0..id.len], id);
             const len = @min(name.len, pending.name.len - 1);
             @memcpy(pending.name[0..len], name[0..len]);
-            if (!monitor.tryUnmount(id)) return error.DeviceSubmissionFailed;
-            self.pending = pending;
-            return;
+            return pending;
         }
         return error.VolumeGone;
     }
