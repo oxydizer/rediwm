@@ -69,3 +69,10 @@ Use deterministic unit tests and private-bus fixtures for lifecycle and transpor
 Batch A may be reviewed and released independently. Batch B must pass lifecycle and eject qualification before inclusion in 0.4.0, with its default still off. If its ownership or lock boundary cannot be qualified, defer Batch B rather than weaken the contract. No dependency on the private file-transfer protocol or unrelated filesystem safety milestones is introduced; existing safety restrictions remain binding.
 
 No merge authorization is implied by this plan.
+
+## 7. Batch A implementation checkpoint
+
+- A.1 (1bfc775b): owner Debug qualification passed all six commands; Files 1041 passed, 6 skipped; private D-Bus integration passed.
+- A.2: internal and inbound drop classification refuse volume destinations; worker validation independently rejects volume transfers. Path-only Files submission cannot preserve selected mount authority.
+- A.3: configuration defaults on, explicit false retained, Control Center wording updated. App initial false remains a sentinel so Server applies configuration and starts the monitor after the greeter guard.
+- A.2/A.3 qualification pending, including physical USB/SD. Automatic mounting remains unimplemented.

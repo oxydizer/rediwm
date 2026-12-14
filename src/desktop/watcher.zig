@@ -817,12 +817,8 @@ pub const Worker = struct {
     fn validateVolumeDrop(self: *Worker, target: mounted_volumes.Target, path: []const u8) !void {
         if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, path))
             return error.VolumeGone;
-        // Advisory rejection only. Files still validates and performs the transfer.
-        if (@import("volume_capacity.zig").probe(path, target.mount_id)) |capacity| {
-            if (capacity.read_only) return error.ReadOnlyVolume;
-        } else |err| {
-            if (err == error.MountChanged) return error.VolumeGone;
-        }
+        // A path-only Files submission cannot retain the selected mount authority.
+        return error.VolumeDropUnsupported;
     }
 
     fn execute(self: *Worker, cmd: Command) !void {

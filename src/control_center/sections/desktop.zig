@@ -162,7 +162,7 @@ fn systemIconsCard(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             .owner = cc,
             .on_change = showTrashChanged,
         } } }),
-        try panel.allocatedRow(a, i18n.tr("Show mounted volumes"), .{ .name = "show_mounted_volumes", .kind = .{ .toggle = .{
+        try panel.allocatedRow(a, i18n.tr("Show mounted removable storage"), .{ .name = "show_mounted_volumes", .kind = .{ .toggle = .{
             .on = settings.show_mounted_volumes,
             .owner = cc,
             .on_change = showMountedVolumesChanged,

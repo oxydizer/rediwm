@@ -405,7 +405,7 @@ pub const source =
     \\enabled = true                # desktop icons and wallpaper from ~/Desktop
     \\show_home = true
     \\show_trash = true
-    \\show_mounted_volumes = false
+    \\show_mounted_volumes = true
     \\
     \\# [notifications]
     \\# daemon = "dunst"            # optional external daemon; restart required
