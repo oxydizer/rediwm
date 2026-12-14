@@ -197,6 +197,8 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .projection_widget_focus = .boolean,
     .popup_material_enabled = .boolean,
     .taskbar_material_enabled = .boolean,
+    .taskbar_material = .enumeration,
+    .taskbar_material_intensity = .{ .float = .{ .min = 0, .max = 1 } },
     .popup_material = .enumeration,
     .popup_material_intensity = .{ .float = .{ .min = 0, .max = 1 } },
     .popup_material_animated = .boolean,

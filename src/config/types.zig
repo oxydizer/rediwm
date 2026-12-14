@@ -128,6 +128,8 @@ pub const ProjectionMotionStyle = enum { scan, trace, both };
 /// A popup's background material (`effects/popup_material.zig`): drifting
 /// smoke, frosted glass over the blurred backdrop, or clear air.
 pub const PopupMaterial = enum { smoke, frosted, clear };
+/// Static material presets supported by the taskbar.
+pub const TaskbarMaterial = enum { frosted, clear };
 
 pub const MiniMapPosition = enum { bottom_right, bottom_center, bottom_left };
 

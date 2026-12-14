@@ -323,6 +323,8 @@ pub const CompositorConfig = struct {
     /// or without the laser projection. Off keeps the theme's background.
     popup_material_enabled: bool = false,
     taskbar_material_enabled: bool = false,
+    taskbar_material: types.TaskbarMaterial = .clear,
+    taskbar_material_intensity: f32 = 0.65,
     popup_material: types.PopupMaterial = .smoke,
     popup_material_intensity: f32 = 0.65,
     popup_material_animated: bool = true,
