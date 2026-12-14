@@ -48,6 +48,18 @@ pub fn shown(record: *const c.vol_record) bool {
     return !(record.hint_system != 0 and mount.len > 0 and !inUserRoot(mount));
 }
 
+/// Desktop and automatic-mount policy, independent of the Files sidebar.
+pub fn eligibleRemovable(record: *const Record) bool {
+    if (record.policy_flags_known == 0 or record.hint_ignore != 0 or record.hint_system != 0 or record.optical != 0) return false;
+    const bus = text(&record.bus);
+    const media = text(&record.media);
+    return std.mem.eql(u8, bus, "usb") or
+        std.mem.eql(u8, bus, "sdio") or
+        std.mem.eql(u8, media, "flash_sd") or
+        std.mem.eql(u8, media, "flash_sdhc") or
+        std.mem.eql(u8, media, "flash_sdxc");
+}
+
 pub fn kindOf(record: *const c.vol_record) Kind {
     if (record.optical != 0) return .drive;
     return if (record.removable != 0 or std.mem.startsWith(u8, text(&record.media), "flash")) .stick else .drive;
@@ -316,4 +328,33 @@ test "volumes: invalid request IDs never reach the transport" {
         try std.testing.expect(!monitor.tryMount(id));
         try std.testing.expect(!monitor.tryUnmount(id));
     }
+}
+
+test "removable policy requires positive transport and known exclusion flags" {
+    var record = testRecord("/block/sdb1");
+    set(&record.bus, "usb");
+    try std.testing.expect(!eligibleRemovable(&record));
+    record.policy_flags_known = 1;
+    try std.testing.expect(eligibleRemovable(&record)); // USB HDD or SSD, Removable=false.
+    record.hint_system = 1;
+    try std.testing.expect(!eligibleRemovable(&record));
+    record.hint_system = 0;
+    record.hint_ignore = 1;
+    try std.testing.expect(!eligibleRemovable(&record));
+    record.hint_ignore = 0;
+    record.optical = 1;
+    try std.testing.expect(!eligibleRemovable(&record));
+    record.optical = 0;
+    @memset(&record.bus, 0);
+    set(&record.bus, "ata");
+    record.removable = 1;
+    set(&record.mount, "/mnt/internal");
+    try std.testing.expect(!eligibleRemovable(&record));
+    try std.testing.expect(shown(&record));
+    @memset(&record.bus, 0);
+    set(&record.bus, "sdio");
+    try std.testing.expect(eligibleRemovable(&record));
+    @memset(&record.bus, 0);
+    set(&record.media, "flash_sd");
+    try std.testing.expect(eligibleRemovable(&record));
 }

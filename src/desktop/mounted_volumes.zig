@@ -166,7 +166,7 @@ fn containsMount(items: []const watcher.Item, id: u64, path: []const u8) bool {
 
 fn eligiblePath(record: *const volumes.Record) ?[]const u8 {
     const path = volumes.text(&record.mount);
-    if (!volumes.shown(record) or !volumes.inUserRoot(path)) return null;
+    if (!volumes.eligibleRemovable(record) or !volumes.inUserRoot(path)) return null;
     var parts = std.mem.splitScalar(u8, path[1..], '/');
     while (parts.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return null;
@@ -207,6 +207,8 @@ fn fixture(field: []u8, value: []const u8) void {
 
 test "desktop volume policy requires a usable mount in a shared user root" {
     var record = std.mem.zeroes(volumes.Record);
+    record.policy_flags_known = 1;
+    fixture(&record.bus, "usb");
     try std.testing.expectEqual(null, eligiblePath(&record));
     for ([_][]const u8{ "/home/user", "/run/media", "/mnt/../boot", "/media//volume" }) |path| {
         fixture(&record.mount, path);
@@ -246,6 +248,8 @@ test "desktop volume Open rejects removed records and mounts replaced at the sam
     const mem = std.testing.allocator;
     const path = "/mnt/backup";
     var record = std.mem.zeroes(volumes.Record);
+    record.policy_flags_known = 1;
+    fixture(&record.bus, "usb");
     fixture(&record.mount, path);
     fixture(&record.device, "/dev/sdb1");
     fixture(&record.fstype, "ext4");

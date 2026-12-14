@@ -114,13 +114,26 @@ static uint8_t flag_property(GDBusProxy *proxy, const char *name)
     return flag;
 }
 
+static gboolean known_flag(GDBusProxy *proxy, const char *name)
+{
+    GVariant *value = property(proxy, name);
+    gboolean known = value && g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN);
+    if (value)
+        g_variant_unref(value);
+    return known;
+}
+
 static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
 {
-    if (!drive_path[0] || strcmp(drive_path, "/") == 0)
+    if (!drive_path[0] || strcmp(drive_path, "/") == 0) {
+        r->policy_flags_known = 0;
         return;
+    }
     GDBusObject *drive = g_dbus_object_manager_get_object(m->manager, drive_path);
-    if (!drive)
+    if (!drive) {
+        r->policy_flags_known = 0;
         return;
+    }
     GDBusProxy *proxy = interface_of(drive, UD_DRIVE);
     text_property(proxy, "ConnectionBus", r->bus, sizeof r->bus, 0);
     text_property(proxy, "Media", r->media, sizeof r->media, 0);
@@ -129,6 +142,7 @@ static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
         text_property(proxy, "Serial", r->hardware, sizeof r->hardware, 1);
     r->removable = flag_property(proxy, "Removable");
     r->optical = flag_property(proxy, "Optical");
+    r->policy_flags_known = r->policy_flags_known && known_flag(proxy, "Optical");
     if (proxy)
         g_object_unref(proxy);
     g_object_unref(drive);
@@ -152,6 +166,7 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
         text_property(block, "IdType", r->fstype, sizeof r->fstype, 0);
         r->hint_ignore = flag_property(block, "HintIgnore");
         r->hint_system = flag_property(block, "HintSystem");
+        r->policy_flags_known = known_flag(block, "HintIgnore") && known_flag(block, "HintSystem");
         GVariant *size = property(block, "Size");
         if (size) {
             if (g_variant_is_of_type(size, G_VARIANT_TYPE_UINT64))
