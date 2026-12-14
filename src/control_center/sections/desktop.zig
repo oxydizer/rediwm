@@ -150,7 +150,7 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
 
 fn systemIconsCard(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     const settings = cc.server.config.desktop;
-    return card(a, &.{
+    const common = [_]W{
         panel.sectionTitle(i18n.tr("Desktop icons")),
         try panel.allocatedRow(a, i18n.tr("Show Home"), .{ .name = "show_home", .kind = .{ .toggle = .{
             .on = settings.show_home,
@@ -167,12 +167,15 @@ fn systemIconsCard(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             .owner = cc,
             .on_change = showMountedVolumesChanged,
         } } }),
+    };
+    if (@import("builtin").os.tag != .linux) return card(a, &common);
+    return card(a, &(common ++ [_]W{
         try panel.allocatedRow(a, i18n.tr("Automatically mount removable storage"), .{ .name = "automount_removable", .kind = .{ .toggle = .{
             .on = cc.server.config.automount_removable,
             .owner = cc,
             .on_change = automountChanged,
         } } }),
-    });
+    }));
 }
 
 fn showHomeChanged(owner: ?*anyopaque, _: usize, on: bool) void {

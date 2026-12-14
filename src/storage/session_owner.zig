@@ -16,11 +16,19 @@ const Pending = struct {
     desktop: ?@import("../desktop/mounted_volumes.zig").Storage.Pending = null,
 };
 
+const Deferred = struct {
+    pending: Pending,
+    object: [160]u8,
+    evidence: coordinator.Key,
+    unmount: bool,
+};
+
 pub const Owner = struct {
     server: *Server,
     monitor: volumes.Monitor,
     source: ?*wl.EventSource = null,
     pending: ?Pending = null,
+    deferred: ?Deferred = null,
     attachments: ?volumes.AttachmentSource = null,
     attachment_source: ?*wl.EventSource = null,
     records: []const volumes.Record = &.{},
@@ -105,7 +113,54 @@ pub const Owner = struct {
         self.admission.invalidate();
     }
 
+    fn deferManual(self: *Owner, pending: Pending, object: []const u8, unmount: bool) bool {
+        if (self.deferred != null or object.len >= 160) return false;
+        if (self.pending == null or self.pending.?.automatic == null) return false;
+        for (self.records) |*record| {
+            if (!std.mem.eql(u8, volumes.text(&record.object), object)) continue;
+            const evidence = key(record);
+            if (evidence.provider == 0 or evidence.disk == 0 or evidence.object == 0) return false;
+            self.deferred = .{ .pending = pending, .object = record.object, .evidence = evidence, .unmount = unmount };
+            return true;
+        }
+        return false;
+    }
+
+    fn refuseDeferred(self: *Owner, request: Deferred) void {
+        defer if (request.pending.id) |id| id.free(gpa);
+        if (request.pending.desktop != null) {
+            if (self.server.desktop) |desktop| desktop.worker.publishVolumeNotice(@import("i18n").tr("Could not start device operation"));
+            return;
+        }
+        const endpoint = self.server.ipc orelse return;
+        const client = endpoint.findClientById(request.pending.client_id) orelse return;
+        const writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = endpoint.allocator };
+        protocol.stringifyResponseWithId(request.pending.id, .{ .err = "StorageRequestRefused" }, writer) catch {};
+        client.updateFdInterest() catch {};
+    }
+
+    fn dispatchDeferred(self: *Owner) void {
+        if (self.pending != null) return;
+        const request = self.deferred orelse return;
+        self.deferred = null;
+        if (!sessionAllowed(self.server)) return self.refuseDeferred(request);
+        if (request.pending.desktop == null) {
+            const endpoint = self.server.ipc orelse return self.refuseDeferred(request);
+            if (endpoint.findClientById(request.pending.client_id) == null) return self.refuseDeferred(request);
+        }
+        const object = volumes.text(&request.object);
+        for (self.records) |*record| {
+            if (!std.mem.eql(u8, volumes.text(&record.object), object) or !std.meta.eql(key(record), request.evidence)) continue;
+            const accepted = if (request.unmount) self.monitor.tryUnmount(object) else self.monitor.tryMount(object);
+            if (!accepted) break;
+            self.pending = request.pending;
+            return;
+        }
+        self.refuseDeferred(request);
+    }
+
     fn dispatchAutomatic(self: *Owner) void {
+        self.dispatchDeferred();
         if (self.pending != null or !self.enabled or !self.admission.gate.open() or !sessionAllowed(self.server)) return;
         for (self.records) |*record| {
             const evidence = key(record);
@@ -120,6 +175,9 @@ pub const Owner = struct {
 
     pub fn detachDesktop(self: *Owner) void {
         if (self.pending) |*pending| pending.desktop = null;
+        if (self.deferred) |request| {
+            if (request.pending.desktop != null) self.deferred = null;
+        }
     }
 
     pub fn destroy(self: *Owner) void {
@@ -127,6 +185,7 @@ pub const Owner = struct {
         volumes.freeRecords(self.records);
         if (self.source) |source| source.remove();
         if (self.pending) |pending| if (pending.id) |id| id.free(gpa);
+        if (self.deferred) |request| if (request.pending.id) |id| id.free(gpa);
         self.monitor.stop();
         gpa.destroy(self);
     }
@@ -181,8 +240,12 @@ pub fn submit(server: *Server, maybe_client: ?*ipc.Client, id: ?protocol.Request
         break :blk created;
     };
     owner.suppressManual(object);
-    if (owner.pending != null) return .{ .err = "StorageBusy" };
     const owned_id = if (id) |rid| try rid.clone(gpa) else null;
+    if (owner.pending != null) {
+        if (owner.deferManual(.{ .client_id = client.id, .id = owned_id }, object, unmount)) return .{ .ok = .async_pending };
+        if (owned_id) |rid| rid.free(gpa);
+        return .{ .err = "StorageBusy" };
+    }
     const accepted = if (unmount) owner.monitor.tryUnmount(object) else owner.monitor.tryMount(object);
     if (!accepted) {
         if (owned_id) |rid| rid.free(gpa);
@@ -209,7 +272,11 @@ pub fn submitDesktop(server: *Server, request: @import("../desktop/mounted_volum
         break :blk created;
     };
     owner.suppressManual(volumes.text(&request.object));
-    if (owner.pending != null or !owner.monitor.tryUnmount(volumes.text(&request.object))) {
+    if (owner.pending != null) {
+        if (!owner.deferManual(.{ .desktop = request }, volumes.text(&request.object), true)) desktop.worker.publishVolumeNotice(refused);
+        return;
+    }
+    if (!owner.monitor.tryUnmount(volumes.text(&request.object))) {
         desktop.worker.publishVolumeNotice(refused);
         return;
     }
@@ -229,6 +296,12 @@ pub fn configure(server: *Server, enabled: bool) void {
         server.storage_owner = created;
         break :blk created;
     };
+    if (!sessionAllowed(server)) {
+        if (owner.deferred) |request| {
+            owner.deferred = null;
+            owner.refuseDeferred(request);
+        }
+    }
     if (owner.enabled == allowed) return;
     owner.enabled = allowed;
     owner.stopAttachments();
