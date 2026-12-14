@@ -185,6 +185,11 @@ test "lock authentication failure stays locked and success releases lock state" 
         .suspended = true,
     };
     server.polkit = &agent;
+    server.storage_owner = null;
+    server.config.automount_removable = false;
+    server.session = null;
+    server.greeter_mode = false;
+    server.shutting_down = false;
     server.undo = .{};
     server.wl_server = display;
     server.outputs.init();
