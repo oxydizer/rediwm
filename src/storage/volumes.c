@@ -23,6 +23,8 @@ struct vol_monitor {
     GMainContext *context;
     GMainLoop *loop;
     GDBusObjectManager *manager; /* monitor thread only; NULL when UDisks2 is unreachable */
+    uint64_t provider_generation;
+    uint64_t next_incarnation;
     gboolean rebuild_pending;    /* monitor thread only */
     int wake_fd;
 
@@ -149,6 +151,21 @@ static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
     g_object_unref(drive);
 }
 
+/* Proxy lifetime evidence is local to this monitor. Never infer physical
+ * reconnect from this token alone. Zero is reserved for unavailable evidence. */
+static uint64_t incarnation(vol_monitor *m, GDBusObject *object)
+{
+    uint64_t *token = g_object_get_data(G_OBJECT(object), "rediwm-volume-incarnation");
+    if (token)
+        return *token;
+    if (m->next_incarnation == UINT64_MAX)
+        return 0;
+    token = g_new(uint64_t, 1);
+    *token = ++m->next_incarnation;
+    g_object_set_data_full(G_OBJECT(object), "rediwm-volume-incarnation", token, g_free);
+    return *token;
+}
+
 static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
 {
     GDBusProxy *filesystem = interface_of(object, UD_FILESYSTEM);
@@ -158,6 +175,8 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
     if (usable && strlen(path) >= sizeof r->object)
         usable = FALSE; /* Cannot be addressed later. */
     if (usable) {
+        r->provider_generation = m->provider_generation;
+        r->object_incarnation = incarnation(m, object);
         copy_path(r->object, sizeof r->object, path);
         text_property(block, "Device", r->device, sizeof r->device, 1);
         text_property(block, "PreferredDevice", r->preferred_device, sizeof r->preferred_device, 1);
@@ -205,6 +224,10 @@ static void rebuild(vol_monitor *m)
 {
     if (!m->manager)
         return;
+    char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(m->manager));
+    if (!owner)
+        return;
+    g_free(owner);
     GList *objects = g_dbus_object_manager_get_objects(m->manager);
     size_t capacity = g_list_length(objects), n = 0;
     vol_record *records = capacity ? calloc(capacity, sizeof *records) : NULL;
@@ -247,6 +270,28 @@ static void schedule(vol_monitor *m)
     g_source_set_callback(source, rebuild_later, m, NULL);
     g_source_attach(source, m->context);
     g_source_unref(source);
+}
+
+static void on_owner(GObject *manager, GParamSpec *property_spec, gpointer data)
+{
+    (void)property_spec;
+    vol_monitor *m = data;
+    char *owner = g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(manager));
+    if (m->provider_generation != UINT64_MAX)
+        m->provider_generation++;
+    /* An absent owner cannot authorize any request. Rebuild even when the
+     * next provider exposes identical paths and properties. */
+    if (!owner) {
+        g_mutex_lock(&m->lock);
+        free(m->records);
+        m->records = NULL;
+        m->count = 0;
+        m->dirty = 1;
+        wake(m);
+        g_mutex_unlock(&m->lock);
+    }
+    g_free(owner);
+    schedule(m);
 }
 
 static void on_object(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
@@ -398,6 +443,8 @@ static gpointer monitor_thread(gpointer data)
     if (error)
         g_error_free(error);
     if (m->manager) {
+        m->provider_generation = 1;
+        g_signal_connect(m->manager, "notify::name-owner", G_CALLBACK(on_owner), m);
         g_signal_connect(m->manager, "object-added", G_CALLBACK(on_object), m);
         g_signal_connect(m->manager, "object-removed", G_CALLBACK(on_object), m);
         g_signal_connect(m->manager, "interface-added", G_CALLBACK(on_interface), m);

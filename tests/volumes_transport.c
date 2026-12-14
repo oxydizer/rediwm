@@ -64,6 +64,13 @@ int main(void)
     vol_monitor m;
     vol_result result;
     init(&m);
+    GDBusObject *first = G_DBUS_OBJECT(g_dbus_object_skeleton_new("/a"));
+    GDBusObject *replacement = G_DBUS_OBJECT(g_dbus_object_skeleton_new("/a"));
+    uint64_t token = incarnation(&m, first);
+    assert(token != 0 && incarnation(&m, first) == token);
+    assert(incarnation(&m, replacement) != token);
+    g_object_unref(first);
+    g_object_unref(replacement);
     assert(!vol_try_mount(&m, "invalid"));
     assert(!vol_try_unmount(&m, NULL));
     fail_allocation = 1;
