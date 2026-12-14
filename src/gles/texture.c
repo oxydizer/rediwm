@@ -45,7 +45,7 @@ static bool upload(struct owned_texture *texture, const struct upload_format *fo
         const void *data, size_t stride, const pixman_region32_t *damage) {
     struct owned_gles *renderer = owned_gles_from_renderer(texture->base.renderer);
     if (format->type == GL_UNSIGNED_INT_2_10_10_10_REV_EXT && !renderer->es3) return false;
-    if (stride % format->bytes || stride / format->bytes < texture->base.width ||
+    if (!data || stride % format->bytes || stride / format->bytes < texture->base.width ||
             stride / format->bytes > INT32_MAX || stride > SIZE_MAX / texture->base.height) return false;
     struct saved_context saved;
     if (!gles_enter(&renderer->egl, &saved)) return false;
@@ -94,7 +94,14 @@ static bool upload(struct owned_texture *texture, const struct upload_format *fo
 static bool texture_update(struct wlr_texture *base, struct wlr_buffer *buffer,
         const pixman_region32_t *damage) {
     struct owned_texture *texture = wl_container_of(base, texture, base);
-    if (texture->buffer) return false;
+    if (texture->buffer || buffer->width != (int)base->width || buffer->height != (int)base->height)
+        return false;
+    // Reject the whole update before computing any client memory offsets.
+    if (damage && pixman_region32_not_empty(damage)) {
+        const pixman_box32_t *bounds = pixman_region32_extents(damage);
+        if (bounds->x1 < 0 || bounds->y1 < 0 || bounds->x2 > buffer->width || bounds->y2 > buffer->height)
+            return false;
+    }
     void *data;
     size_t stride;
     uint32_t format;

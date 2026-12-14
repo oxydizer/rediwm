@@ -160,6 +160,15 @@ static void check_shm_damage(struct wlr_renderer *renderer, struct wlr_buffer *o
     assert(texture && !shm.mapped && shm.base.n_locks == 0);
     for (int y = 0; y < 4; y++) for (int x = 0; x < 5; x++) shm.pixels[y][x] = updated;
     pixman_region32_t damage;
+    if (rediwm_renderer_is_owned_gles(renderer)) {
+        // Exercise the callback directly, before any clipping by wlroots.
+        pixman_region32_init_rect(&damage, -1, 0, 2, 1);
+        assert(!texture->impl->update_from_buffer(texture, &shm.base, &damage));
+        pixman_region32_translate(&damage, shm.base.width, 0);
+        assert(!texture->impl->update_from_buffer(texture, &shm.base, &damage));
+        assert(!shm.mapped);
+        pixman_region32_fini(&damage);
+    }
     pixman_region32_init_rect(&damage, 1, 1, 1, 1);
     pixman_region32_union_rect(&damage, &damage, 3, 2, 2, 1);
     if (rediwm_renderer_is_owned_vulkan(renderer)) {
