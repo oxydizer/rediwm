@@ -626,7 +626,12 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                         assert (source / "bundle" / "child.txt").read_text() == "nested payload"
                     else:
                         wait_for(lambda: not (source / "bundle").exists(), "folder move left the source behind")
-                assert all(peer.poll() is None for peer in peers), "Files exited during transfer"
+                assert peers[0].poll() is None, "Files display owner exited during transfer"
+                if not same_window:
+                    # Files forwards the second launch to the display owner.
+                    assert peers[1].wait(timeout=3) == 0, "Forwarded Files launch failed"
+                open_windows = {w["id"] for w in ipc.get_windows()}
+                assert {src["id"], dst["id"]} <= open_windows, "A Files window closed during transfer"
                 changes = f" Ctrl changes={ctrl_changes}" if ctrl_changes else ""
                 print(f"PASS Files {'copy' if expected_copy else 'move'} {'within window' if same_window else 'between windows'} {'folder' if folder else 'background'} {'list' if list_view else 'grid'}{changes}")
         finally:
