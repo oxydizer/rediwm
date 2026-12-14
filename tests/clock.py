@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 from PIL import Image, ImageChops
 
@@ -206,7 +207,7 @@ def start_timer(ipc, tmp, window):
     return path
 
 
-def check_background(ipc, path):
+def check_background(ipc, path, service, tmp, env, log):
     def notification():
         return next((item for item in ipc.get_notifications()["toasts"]
                      if item["app_name"] == "Clock" and item["summary"] == "Timer finished"), None)
@@ -219,10 +220,28 @@ def check_background(ipc, path):
     ipc.invoke_notification_action(first["id"], "restart")
     wait_for(lambda: mode() == "running", "notification did not restart timer")
     second = wait_for(lambda: mode() == "done" and notification(), "restarted timer did not fire")
-    ipc.invoke_notification_action(second["id"], "dismiss")
+    # Lose the owner with no window to supervise it. Leave the stale socket
+    # in place and wait past the persisted deadline before reopening Clock.
+    ipc.invoke_notification_action(second["id"], "restart")
+    wait_for(lambda: mode() == "running", "second restart failed")
+    service.kill()
+    service.wait(timeout=5)
+    deadline = json.loads(path.read_text())["deadline_ms"] / 1000
+    boot_clock = time.CLOCK_BOOTTIME if hasattr(time, "CLOCK_BOOTTIME") else time.CLOCK_UPTIME
+    remaining = deadline - time.clock_gettime(boot_clock)
+    assert remaining > 0, "helper did not die before the deadline"
+    time.sleep(remaining + 0.3)
+    assert mode() == "running"
+    assert len([item for item in ipc.get_notifications()["history"]
+                if item["app_name"] == "Clock"]) == 2
+    with launch(ipc, tmp, env, log):
+        recovered = wait_for(lambda: mode() == "done" and notification(),
+                             "reopening Clock did not deliver the overdue timer")
+    assert recovered["id"] != second["id"]
+    ipc.invoke_notification_action(recovered["id"], "dismiss")
     wait_for(lambda: mode() == "idle", "notification did not dismiss timer")
     history = [item for item in ipc.get_notifications()["history"] if item["app_name"] == "Clock"]
-    assert len(history) == 2, history
+    assert len(history) == 3, history
 
 
 def run(tmp, scale, log):
@@ -270,7 +289,7 @@ def run(tmp, scale, log):
             assert service.poll() is None
             stop_process(service)
             service = start_service("--restore-alarms")
-            check_background(ipc, timer)
+            check_background(ipc, timer, service, tmp, app_env, log)
             with launch(ipc, tmp, app_env, log) as window:
                 capture(ipc, window, tmp, "world")
                 ipc.action("theme.apply", {"id": "rediwm-light"})
@@ -290,8 +309,7 @@ def run(tmp, scale, log):
                 wait_for(lambda: [entry["id"] for entry in json.loads(places.read_text())["places"]]
                          == [identifier for _, identifier in CITIES[1:]], "restored row menu")
         stop_process(compositor)
-        assert service.wait(timeout=5) == 0
-        assert not timer.exists(), "timer outlived the session"
+        wait_for(lambda: not timer.exists(), "timer outlived the session")
         print(f"Clock at {scale}× passed world clocks, scaling, stopwatch, alarms and background timer")
     finally:
         if compositor is not None and compositor.poll() is None:

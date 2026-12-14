@@ -73,6 +73,25 @@ pub fn run(init: std.process.Init, restore: bool) !void {
     try server.runLoop(loop);
 }
 
+const TimerEvent = struct {
+    due: model.State.Due,
+    rescheduled: bool,
+};
+
+/// Manual and automatic steps both cancel the realtime timer. Skip crossed
+/// occurrences and choose the next strictly future local time, respecting
+/// last_day on rollback. Snoozes keep their absolute deadlines and countdowns
+/// keep boot time. Ordinary late wakes (including resume) still deliver.
+pub fn timerEvent(state: *model.State, zone: *Zone, now: model.Moment, status: std.posix.E) !TimerEvent {
+    const rescheduled = switch (status) {
+        .CANCELED => state.nextWallDeadline() != null,
+        .SUCCESS, .AGAIN => false,
+        else => return error.TimerRead,
+    };
+    if (rescheduled) state.refreshZone(now, zone);
+    return .{ .due = state.advance(now, zone), .rescheduled = rescheduled };
+}
+
 const Server = struct {
     zone: *Zone,
     store: wire.Store,
@@ -171,17 +190,31 @@ const Server = struct {
         } else replacement.deinit();
     }
 
-    fn fire(self: *Server) void {
-        const now = model.Moment.now();
-        const due = self.state.advance(now, self.zone);
-        if (!due.any()) return;
+    // Another descriptor or EINTR can wake the loop before poll reports
+    // the timer. Sample before checking for cancellation so a later step
+    // cannot make us advance stale deadlines against a newer wall time.
+    fn checkTimer(self: *Server) !void {
+        while (true) {
+            const now = model.Moment.now();
+            var count: u64 = undefined;
+            const status = std.posix.errno(c.read(self.timer_fd, &count, @sizeOf(u64)));
+            if (status == .INTR) continue;
+            return self.fire(if (status == .CANCELED) model.Moment.now() else now, status);
+        }
+    }
+
+    fn fire(self: *Server, now: model.Moment, status: std.posix.E) !void {
+        const event = try timerEvent(&self.state, self.zone, now, status);
+        const due = event.due;
+        if (!event.rescheduled and !due.any()) return;
         if (due.timer) self.store.saveTimer(self.state.timer) catch {
             self.save_failed = true;
         };
-        if (due.alarms.count() > 0) self.store.saveAlarms(&self.state, self.zone) catch {
+        if (event.rescheduled or due.alarms.count() > 0) self.store.saveAlarms(&self.state, self.zone) catch {
             self.save_failed = true;
         };
         self.broadcast();
+        if (!due.any()) return;
         self.notices.queue(&self.state, due);
         if (self.state.chime and !kit.settings.dnd()) {
             self.rings_left = chime_count;
@@ -210,7 +243,7 @@ const Server = struct {
 
     /// A realtime timerfd becomes readable across suspend. Clock steps
     /// cancel it, letting us translate the same boot deadline afresh.
-    fn arm(self: *Server, boot_ms: i64) !void {
+    fn arm(self: *Server, boot_ms: i64) !bool {
         const timer = self.state.timer;
         var after_ms: ?i64 = if (timer.mode == .running) @max(1, timer.deadline_ms - boot_ms) else null;
         if (self.rings_left > 0) after_ms = @min(after_ms orelse chime_ms, @max(1, self.ring_at - boot_ms));
@@ -227,7 +260,11 @@ const Server = struct {
         const cancel = if (@hasDecl(c, "TFD_TIMER_CANCEL_ON_SET")) c.TFD_TIMER_CANCEL_ON_SET else 0;
         if (c.timerfd_settime(self.timer_fd, c.TFD_TIMER_ABSTIME | cancel, &spec, null) != 0) {
             if (std.posix.errno(@as(c_int, -1)) != .CANCELED) return error.TimerArm;
+            // A step raced rearming. Replace the stale deadline before polling.
+            try self.fire(model.Moment.now(), .CANCELED);
+            return false;
         }
+        return true;
     }
 
     fn active(self: *const Server) bool {
@@ -259,11 +296,11 @@ const Server = struct {
         bus.* = descriptor(loop.getFd());
 
         while (true) {
-            self.fire();
+            try self.checkTimer();
             self.notices.sync(&self.state);
             const boot_ms = platform.clock.bootMs();
             self.chime(boot_ms);
-            try self.arm(boot_ms);
+            if (!try self.arm(boot_ms)) continue;
             display.events = c.POLLIN;
             switch (self.display.flush()) {
                 .SUCCESS => {},
@@ -286,19 +323,7 @@ const Server = struct {
             }
             if (display.revents & (c.POLLERR | c.POLLHUP) != 0) break;
             if (display.revents & c.POLLIN != 0 and self.display.dispatch() != .SUCCESS) break;
-            if (timer.revents != 0) {
-                var count: u64 = undefined;
-                const got = c.read(self.timer_fd, &count, @sizeOf(u64));
-                const adjusted = got < 0 and std.posix.errno(got) == .CANCELED;
-                self.fire();
-                if (adjusted and self.state.nextWallDeadline() != null) {
-                    self.state.refreshZone(model.Moment.now(), self.zone);
-                    self.store.saveAlarms(&self.state, self.zone) catch {
-                        self.save_failed = true;
-                    };
-                    self.broadcast();
-                }
-            }
+            if (timer.revents != 0) try self.checkTimer();
             if (settings.revents != 0) self.reload();
             if (bus.revents != 0) {
                 try loop.dispatch(0);
@@ -316,3 +341,7 @@ const Server = struct {
         self.store.clearTimer();
     }
 };
+
+test {
+    _ = @import("alert_service_tests.zig");
+}

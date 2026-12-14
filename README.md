@@ -94,7 +94,14 @@ stopwatch laps. Open it from the application menu or run `rediwm-clock`.
 Press Ctrl+1 through Ctrl+4 to switch pages, Ctrl+F to find a city or Ctrl+N
 to create an alarm on the Alarms page. Timers keep running after the window
 closes until logout. Enabled alarms return at the next RediWM login. Clock
-does not wake a sleeping machine.
+does not wake a sleeping machine. If the helper crashes while Clock is
+closed, alerts pause until you reopen Clock. An overdue countdown then
+fires once.
+
+After a manual or automatic clock step, alarms move to the next future
+local occurrence. A forward step skips crossed alarms. A backward step
+cannot repeat an alarm already delivered that day. Snoozes keep their
+absolute deadlines and countdowns continue measuring elapsed time.
 
 <table align="center" width="100%">
   <tr>
