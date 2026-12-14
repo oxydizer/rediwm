@@ -207,6 +207,29 @@ pub fn destroy(menu: *StartMenu) void {
     gpa.destroy(menu);
 }
 
+/// Start's popup background effect is subordinate to its projection switch.
+/// The centred launcher is a separate mode and keeps its existing material.
+pub fn wantsMaterial(menu: *const StartMenu) bool {
+    return (menu.mode == .launcher or menu.server.config.compositor.start_projection) and
+        @import("../effects/material_scene.zig").current(menu.server) != null;
+}
+
+/// Apply live Start projection/material settings without closing the menu.
+/// Release the old mesh immediately so it stops driving the frame timer.
+pub fn presentationConfigChanged(menu: *StartMenu, projection_changed: bool) void {
+    if (projection_changed) {
+        if (!menu.server.config.compositor.start_projection or menu.mode != .start) {
+            menu.projector.release();
+        } else {
+            menu.syncProjector(anim.nowMs());
+        }
+    }
+    menu.material.release();
+    menu.buildTree();
+    menu.relayout();
+    menu.requestRepaint();
+}
+
 pub fn requestWidgetRepaint(menu: *StartMenu) void {
     menu.dirty = true;
     menu.wlr_output.scheduleFrame();
