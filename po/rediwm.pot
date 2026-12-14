@@ -1792,6 +1792,10 @@ msgstr ""
 msgid "Close compare"
 msgstr ""
 
+#: src/files/app_audio_playlist.zig
+msgid "Close playlist"
+msgstr ""
+
 #: src/rediterm/close_prompt.zig
 msgid "Close tab"
 msgstr ""
@@ -1822,6 +1826,10 @@ msgstr ""
 
 #: src/system_monitor/app.zig
 msgid "Collapse"
+msgstr ""
+
+#: src/files/app_audio_bar.zig
+msgid "Collapse player"
 msgstr ""
 
 #: src/system_monitor/app_footer.zig
@@ -3756,6 +3764,10 @@ msgstr ""
 msgid "Exited"
 msgstr ""
 
+#: src/files/app_audio_bar.zig
+msgid "Expand player"
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Experimental"
 msgstr ""
@@ -3942,10 +3954,6 @@ msgstr ""
 
 #: src/desktop/volume_properties.zig
 msgid "Filesystem"
-msgstr ""
-
-#: src/files/app_paint.zig
-msgid "Filter"
 msgstr ""
 
 #: src/editor/app.zig
@@ -4410,6 +4418,10 @@ msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
 msgid "Graphics & Rendering"
+msgstr ""
+
+#: src/files/app_menu.zig
+msgid "Grid View"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -5528,6 +5540,10 @@ msgstr ""
 msgid "Monitor"
 msgstr ""
 
+#: src/files/app_paint.zig
+msgid "More actions"
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "More printing options"
 msgstr ""
@@ -5874,6 +5890,10 @@ msgstr ""
 
 #: src/files/app_menu.zig
 msgid "Newest first"
+msgstr ""
+
+#: src/files/app_menu.zig
+msgid "New…"
 msgstr ""
 
 #: src/editor/app_search.zig
@@ -6631,6 +6651,10 @@ msgstr ""
 
 #: src/files/app_sidebar_paint.zig
 msgid "PLACES"
+msgstr ""
+
+#: src/files/app_audio_playlist.zig
+msgid "PLAYLIST"
 msgstr ""
 
 #: src/control_center/sections/appearance_themes.zig
@@ -8678,6 +8702,10 @@ msgstr ""
 
 #: src/systemd/requests.zig
 msgid "Some startup times are unavailable."
+msgstr ""
+
+#: src/files/app_menu.zig
+msgid "Sort…"
 msgstr ""
 
 #: src/images/app_render.zig
@@ -11872,7 +11900,7 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
@@ -11982,7 +12010,7 @@ msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""

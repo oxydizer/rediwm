@@ -2404,10 +2404,6 @@ msgstr "La operación de archivos falló"
 msgid "Files and folders in this selection"
 msgstr "Archivos y carpetas de esta selección"
 
-#: src/files/app_paint.zig
-msgid "Filter"
-msgstr "Filtrar"
-
 #: src/editor/app.zig
 msgid "Find"
 msgstr "Buscar"
