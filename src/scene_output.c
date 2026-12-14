@@ -256,7 +256,7 @@ static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
     if (b->wait_timeline && !out->out_timeline) return false;
     // Scanout shows the client's buffer as it is: a dimmed window needs the pass.
     if (!b->buffer || c->transform != v->transform || c->opacity != 1 ||
-        c->dim_brightness > 0 || c->dim_saturation > 0) return false;
+        c->dim_brightness > 0 || c->dim_saturation > 0 || c->contrast_effect) return false;
     const struct wlr_output_image_description *desc = state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION ?
         state->image_description : out->output->image_description;
     if (desc) {
@@ -446,8 +446,10 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     struct output_state *os = r->has_backdrops ? output_state_get(r, output) : NULL;
     struct output_state *veiled = output_state_find(r, output);
     const float veil = veiled ? veiled->veil : 0;
-    if (os && !scene_output_decide_effects(r, os, out, &v, &changed)) {
-        finish_effect_caches(os, false);
+    if (r->has_backdrops && (!os || !scene_output_decide_effects(r, os, out, &v, &changed))) {
+        if (os) finish_effect_caches(os, false);
+        if (veiled) veiled->linear_valid = false;
+        rediwm_scene_output_damage_whole(out);
         pixman_region32_fini(&changed);
         pixman_region32_fini(&covered);
         scene_output_clear_entries(r);
@@ -528,6 +530,14 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     else if (veiled->linear_valid) {
         pixman_region32_intersect_rect(&draw, &out->pending_commit_damage, 0, 0, v.width, v.height);
     } else pixman_region32_init_rect(&draw, 0, 0, v.width, v.height);
+    // D3.5d experiment A (also half of C): draw the whole output every frame
+    // from the current scene, with the blur decisions left as they were. The
+    // swapchain's own damage history is untouched, so a buffer acquired later
+    // still repaints everything it missed; only this frame draws more.
+    if (scene_output_experiment() & EXPERIMENT_FULL_REPAINT) {
+        pixman_region32_fini(&draw);
+        pixman_region32_init_rect(&draw, 0, 0, buffer->width, buffer->height);
+    }
     device_region(&covered, &v, false);
     pixman_region32_subtract(&background, &draw, &covered);
     if (floor(v.scale) != v.scale) {

@@ -1,5 +1,7 @@
 // Compare the actual owned drawing backend with wlroots, independently of
 // scene traversal and output policy. A noninstalled, real-GPU fixture.
+// The D3.6 contrast gate toggles REDIWM_D3_GPU around its diagnostic draws.
+#define _POSIX_C_SOURCE 200809L
 #include "scene_pass.c"
 #include "scene_pass_draw.c"
 #include "scene_pass_target.c"
@@ -125,6 +127,7 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 #include "scene_pass_test_backdrop.c"
 #include "scene_pass_test_ribbon.c"
 #include "scene_pass_test_linear.c"
+#include "scene_pass_test_gaussian.c"
 
 int main(int argc, char **argv) {
     const bool hdr_only = argc == 2 && strcmp(argv[1], "--hdr") == 0;
@@ -151,6 +154,7 @@ int main(int argc, char **argv) {
     if (vulkan) {
 #ifdef REDIWM_HAS_VULKAN
         attachment_backing(actual, expected);
+        frame_timer_slots(r, actual);
 #endif
         uploaded_texture_lifetime(r, actual);
         frame_capacity(r, actual);
@@ -199,6 +203,7 @@ int main(int argc, char **argv) {
         ribbon_gate(r, actual);
         r->has_vao = true;
     }
+    gate_paired_gaussian(r, actual, allocator);
 done:
     rediwm_scene_renderer_destroy(r);
     wlr_buffer_drop(actual);

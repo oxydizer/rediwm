@@ -172,6 +172,8 @@ void rediwm_scene_renderer_destroy_backdrop(struct rediwm_scene_renderer *, stru
 // which starts black. The caller draws the items below the effect, bottom up,
 // clipped as it likes; nothing reaches the buffer meanwhile.
 void rediwm_scene_pass_begin_backdrop(struct wlr_render_pass *, struct wlr_box region, float factor);
+// Material replay with the process's experimental capture mode and output scale.
+void rediwm_scene_pass_begin_effect_backdrop(struct wlr_render_pass *, struct wlr_box region, float scale);
 // Blurs that image with a Gaussian of `sigma` device pixels into `*backdrop`
 // (created if NULL) and returns drawing to the buffer. Beyond the buffer's edge
 // the blur replicates it.
@@ -193,6 +195,24 @@ struct rediwm_pass_backdrop {
 // Composites `backdrop` through `shape` over `box` (device pixels).
 void rediwm_scene_pass_add_backdrop(struct wlr_render_pass *, const struct rediwm_pass_shape *,
     struct wlr_box box, const struct rediwm_pass_backdrop *);
+// Adaptive contrast: draws a texture whose alpha is coverage (text over
+// transparent pixels) in black or white, one for the whole draw, chosen from a
+// few points of `backdrop` (a kept blur of what lies below it) under the
+// destination box, each with `under` composited over it: the control's own
+// flat fill beneath the glyph (a hover pill, a button surface), premultiplied
+// sRGB as displayed, zero for none. Alpha, opacity, clip and `shape` (NULL:
+// none) apply as for any texture. No pixel is read back and nothing is kept: a
+// change below is seen when the blur is re-taken, which damages the effect's box.
+// The ordinary texture draw is used instead when the backdrop cannot serve
+// it: NULL, never taken, in the other encoding, not covering the box, while
+// drawing into a backdrop, or on Vulkan (not yet qualified there).
+struct rediwm_pass_contrast {
+  const struct rediwm_backdrop *backdrop;
+  float under[4];
+};
+void rediwm_scene_pass_add_texture_contrast(struct wlr_render_pass *,
+    const struct wlr_render_texture_options *, const struct rediwm_pass_shape *,
+    const struct rediwm_pass_contrast *);
 
 // A linear pass draws
 // into an FP16 image of the buffer (`rediwm_linear_target`, kept by the caller

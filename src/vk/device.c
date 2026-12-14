@@ -86,6 +86,11 @@ static struct vk_device *device_create(struct wlr_renderer *renderer, struct wlr
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(device->physical, &props);
     device->ubo_alignment = props.limits.minUniformBufferOffsetAlignment;
+    const VkPhysicalDeviceLimits *limits = &props.limits;
+    device->max_target_extent = (VkExtent2D){
+        limits->maxFramebufferWidth < limits->maxViewportDimensions[0] ? limits->maxFramebufferWidth : limits->maxViewportDimensions[0],
+        limits->maxFramebufferHeight < limits->maxViewportDimensions[1] ? limits->maxFramebufferHeight : limits->maxViewportDimensions[1],
+    };
     device->cache_dir = -1;
     wl_list_init(&device->spare_commands);
     wl_list_init(&device->spare_chunks);

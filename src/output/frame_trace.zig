@@ -6,7 +6,8 @@
 //!
 //!   F  ev     the output's frame event arrived (0: run without one)
 //!      start  `runFrame` began        built  scene state built (render submitted)
-//!      done   commit returned         d1/d2  first/last content damage since the previous frame
+//!      done   commit returned         end   frame reached trace emission
+//!      d1/d2  first/last content damage since the previous frame
 //!      late   1 when late rendering deferred it, then vexp (the vblank it aimed
 //!             for), est (worst recent cost) and mrg (safety margin) in ns
 //!   P  when   the display's presentation time   now  when we heard of it
@@ -67,6 +68,7 @@ pub const Frame = struct {
 
     pub fn finish(self: *const Frame, output: *wlr.Output) void {
         if (!enabled) return;
+        const end = stats.nowNs();
         var last: u64 = 0;
         const first = rediwm_trace_take_damage(output, &last);
         var event_ns: u64 = 0;
@@ -75,10 +77,10 @@ pub const Frame = struct {
             slot.event_ns = 0;
         }
         const plan = self.plan orelse late_render.Plan{ .start_ns = 0, .vblank_ns = 0, .estimate_ns = 0, .margin_ns = 0 };
-        log.info("F out={s} ev={d} start={d} built={d} done={d} d1={d} d2={d} cseq={d} commit={d} late={d} vexp={d} est={d} mrg={d}", .{
+        log.info("F out={s} ev={d} start={d} built={d} done={d} d1={d} d2={d} cseq={d} commit={d} late={d} vexp={d} est={d} mrg={d} end={d}", .{
             output.name,                  event_ns,        self.start,   self.built, self.done, first, last,
             self.commit_seq orelse 0,     @intFromBool(self.commit_seq != null),
-            @intFromBool(self.plan != null), plan.vblank_ns, plan.estimate_ns, plan.margin_ns,
+            @intFromBool(self.plan != null), plan.vblank_ns, plan.estimate_ns, plan.margin_ns, end,
         });
     }
 };

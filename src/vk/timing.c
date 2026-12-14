@@ -2,7 +2,11 @@
 // pairs without stalling the compositor, including across stats generations.
 #include "internal.h"
 #include "timing.h"
+#include <dlfcn.h>
 #include <math.h>
+
+typedef void (*set_prefix_hook_fn)(struct wlr_renderer *, VkCommandBuffer (*)(void *),
+                                   void (*)(void *, VkResult), void *);
 
 struct timestamp_pair {
     VkCommandBuffer start, end;
@@ -11,6 +15,8 @@ struct timestamp_pair {
     bool pending;
 };
 struct vk_timer {
+    struct wlr_renderer *renderer;
+    set_prefix_hook_fn set_prefix_hook;
     VkDevice device;
     VkQueue queue;
     VkQueryPool queries;
@@ -18,9 +24,47 @@ struct vk_timer {
     uint64_t mask;
     double period;
     int active;
-    bool failed;
+    bool started, failed;
     struct timestamp_pair slots[GPU_TIMER_SLOTS];
 };
+
+// The compositor thread owns the renderer, its queue and the timing scope.
+static struct vk_timer *armed_timer;
+
+static VkCommandBuffer prepare_prefix(void *data) {
+    struct vk_timer *timer = data;
+    if (timer != armed_timer || timer->started || timer->failed) return VK_NULL_HANDLE;
+    return timer->slots[timer->active].start;
+}
+
+static void prefix_submitted(void *data, VkResult result) {
+    struct vk_timer *timer = data;
+    timer->started = result == VK_SUCCESS;
+    if (result == VK_ERROR_DEVICE_LOST) timer->failed = true;
+}
+
+VkResult scene_vk_timer_submit(struct wlr_renderer *renderer, VkQueue queue, const VkSubmitInfo *scene, VkFence fence) {
+    struct vk_timer *timer = armed_timer;
+    if (!timer || timer->renderer != renderer || timer->queue != queue)
+        return vkQueueSubmit(queue, 1, scene, fence);
+    VkCommandBuffer prefix = prepare_prefix(timer);
+    if (!prefix) return vkQueueSubmit(queue, 1, scene, fence);
+
+    VkSubmitInfo submits[] = {{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                                .commandBufferCount = 1,
+                                .pCommandBuffers = &prefix}, *scene};
+    VkCommandBuffer commands[3] = {prefix};
+    const bool join = scene->waitSemaphoreCount == 0 && scene->commandBufferCount == 2;
+    if (join) {
+        memcpy(commands + 1, scene->pCommandBuffers, scene->commandBufferCount * sizeof(*commands));
+        submits[1].commandBufferCount++;
+        submits[1].pCommandBuffers = commands;
+    }
+    VkResult result = vkQueueSubmit(queue, join ? 1 : 2, join ? submits + 1 : submits, fence);
+    prefix_submitted(timer, result);
+    return result;
+}
+
 struct vk_timer *scene_vk_timer_create(struct wlr_renderer *renderer) {
     VkPhysicalDevice physical = wlr_vk_renderer_get_physical_device(renderer);
     const uint32_t family = wlr_vk_renderer_get_queue_family(renderer);
@@ -35,6 +79,7 @@ struct vk_timer *scene_vk_timer_create(struct wlr_renderer *renderer) {
     if (!bits) return NULL;
     struct vk_timer *timer = calloc(1, sizeof(*timer));
     if (!timer) return NULL;
+    timer->renderer = renderer;
     timer->active = -1;
     timer->mask = UINT64_MAX >> (64 - bits);
     VkPhysicalDeviceProperties properties;
@@ -79,12 +124,16 @@ struct vk_timer *scene_vk_timer_create(struct wlr_renderer *renderer) {
                           &timer->slots[i].complete) != VK_SUCCESS)
             goto fail;
     }
+    timer->set_prefix_hook = (set_prefix_hook_fn)dlsym(RTLD_DEFAULT, "wlr_vk_renderer_set_submit_prefix_hook");
+    if (timer->set_prefix_hook) timer->set_prefix_hook(renderer, prepare_prefix, prefix_submitted, timer);
     return timer;
 fail:
     scene_vk_timer_destroy(timer);
     return NULL;
 }
 void scene_vk_timer_destroy(struct vk_timer *timer) {
+    if (armed_timer == timer) armed_timer = NULL;
+    if (timer->set_prefix_hook) timer->set_prefix_hook(timer->renderer, NULL, NULL, NULL);
     if (timer->active >= 0 || timer->failed) vkQueueWaitIdle(timer->queue);
     for (unsigned i = 0; i < GPU_TIMER_SLOTS; i++) {
         if (timer->slots[i].pending)
@@ -96,10 +145,17 @@ void scene_vk_timer_destroy(struct vk_timer *timer) {
     free(timer);
 }
 bool scene_vk_timer_begin(struct vk_timer *timer, uint64_t generation) {
-    if (timer->failed || timer->active >= 0) return false;
+    if (timer->failed || timer->active >= 0 || armed_timer) return false;
     for (int i = 0; i < GPU_TIMER_SLOTS; i++) {
         struct timestamp_pair *pair = &timer->slots[i];
         if (pair->pending) continue;
+        if (timer->set_prefix_hook) {
+            pair->generation = generation;
+            timer->active = i;
+            timer->started = false;
+            armed_timer = timer;
+            return true;
+        }
         if (vkQueueSubmit(timer->queue, 1,
                           &(VkSubmitInfo){.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                                           .commandBufferCount = 1,
@@ -108,6 +164,7 @@ bool scene_vk_timer_begin(struct vk_timer *timer, uint64_t generation) {
             return false;
         pair->generation = generation;
         timer->active = i;
+        timer->started = true;
         return true;
     }
     return false;
@@ -115,13 +172,17 @@ bool scene_vk_timer_begin(struct vk_timer *timer, uint64_t generation) {
 void scene_vk_timer_end(struct vk_timer *timer) {
     if (timer->active < 0) return;
     struct timestamp_pair *pair = &timer->slots[timer->active];
+    timer->active = -1;
+    if (armed_timer == timer) armed_timer = NULL;
+    if (!timer->started) return;
+    // Output commit and capture can still submit on this queue after drawing.
+    // Close the interval here, with a fence that covers both markers.
     pair->pending = vkQueueSubmit(timer->queue, 1,
                                   &(VkSubmitInfo){.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                                                   .commandBufferCount = 1,
                                                   .pCommandBuffers = &pair->end},
                                   pair->complete) == VK_SUCCESS;
     timer->failed = !pair->pending;
-    timer->active = -1;
 }
 size_t scene_vk_timer_collect(struct vk_timer *timer, uint64_t generation, struct gpu_sample *samples,
                               uint64_t *dropped) {

@@ -3,6 +3,7 @@
 // use wlroots' public VkImage accessor and have independent frame ownership.
 #include "internal.h"
 #include <fcntl.h>
+#include <inttypes.h>
 #include <sys/stat.h>
 
 static VkFormat drm_format(uint32_t fourcc) {
@@ -105,10 +106,14 @@ struct wlr_buffer *vk_allocate_buffer(struct vk_device *device, uint32_t fourcc,
     return buffer;
 }
 
-static bool bind_memory(struct vk_image *image, const struct wlr_dmabuf_attributes *dma) {
+static bool bind_memory(struct vk_image *image, const struct wlr_dmabuf_attributes *dma, VkDeviceSize max_bytes) {
     struct vk_device *device = image->device;
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(device->dev, image->image, &req);
+    if (req.size > max_bytes) {
+        wlr_log(WLR_ERROR, "scene pass: Vulkan attachment requires %" PRIu64 " bytes, above the format limit", req.size);
+        return false;
+    }
     uint32_t bits = req.memoryTypeBits;
     VkMemoryDedicatedAllocateInfo dedicated = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
                                                .image = image->image};
@@ -142,6 +147,23 @@ static bool bind_memory(struct vk_image *image, const struct wlr_dmabuf_attribut
 struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int width, int height,
                                const struct wlr_dmabuf_attributes *dma) {
     if (format == VK_FORMAT_UNDEFINED || width <= 0 || height <= 0) return NULL;
+    if ((uint32_t)width > device->max_target_extent.width || (uint32_t)height > device->max_target_extent.height) {
+        wlr_log(WLR_ERROR, "scene pass: Vulkan attachment %dx%d exceeds framebuffer or viewport limits", width, height);
+        return NULL;
+    }
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (dma ? 0 : VK_IMAGE_USAGE_SAMPLED_BIT);
+    VkDeviceSize max_bytes = UINT64_MAX;
+    if (!dma) {
+        VkImageFormatProperties properties;
+        if (!vk_ok(device, vkGetPhysicalDeviceImageFormatProperties(device->physical, format,
+                       VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, usage, 0, &properties), "query attachment limits"))
+            return NULL;
+        if ((uint32_t)width > properties.maxExtent.width || (uint32_t)height > properties.maxExtent.height) {
+            wlr_log(WLR_ERROR, "scene pass: Vulkan attachment %dx%d exceeds format limits", width, height);
+            return NULL;
+        }
+        max_bytes = properties.maxResourceSize;
+    }
     VkSubresourceLayout planes[WLR_DMABUF_MAX_PLANES] = {0};
     VkImageDrmFormatModifierExplicitCreateInfoEXT modifier = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT, .pPlaneLayouts = planes};
@@ -182,12 +204,12 @@ struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int wi
                               .arrayLayers = 1,
                               .samples = VK_SAMPLE_COUNT_1_BIT,
                               .tiling = dma ? VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT : VK_IMAGE_TILING_OPTIMAL,
-                              .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (dma ? 0 : VK_IMAGE_USAGE_SAMPLED_BIT),
+                              .usage = usage,
                               .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                               .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED},
                           NULL, &image->image),
             "create attachment") ||
-        !bind_memory(image, dma))
+        !bind_memory(image, dma, max_bytes))
         goto fail;
     if (!vk_ok(
             device,
@@ -211,6 +233,11 @@ struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int wi
                                    NULL, &image->framebuffer),
                "create framebuffer"))
         goto fail;
+#ifdef REDIWM_FRAME_TRACE
+    if (!image->external)
+        wlr_log(WLR_INFO, "scene storage tex=%" PRIuPTR " bytes=%" PRIu64 " ok=1", (uintptr_t)image,
+                (uint64_t)width * height * (format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4));
+#endif
     return image;
 fail:
     vk_image_unref(image);
@@ -219,6 +246,10 @@ fail:
 
 void vk_image_unref(struct vk_image *image) {
     if (!image || --image->refs) return;
+#ifdef REDIWM_FRAME_TRACE
+    if (!image->external && image->framebuffer)
+        wlr_log(WLR_INFO, "scene storage tex=%" PRIuPTR " bytes=0 release", (uintptr_t)image);
+#endif
     VkDevice dev = image->device->dev;
     vkDestroyFramebuffer(dev, image->framebuffer, NULL);
     vkDestroyImageView(dev, image->view, NULL);
@@ -264,7 +295,12 @@ bool vk_target_size(struct vk_device *device, struct rediwm_linear_target *targe
                     int height) {
     struct vk_image *image = vk_make_image(
         device, linear ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM, width, height, NULL);
-    if (!image) return false;
+    if (!image) {
+#ifdef REDIWM_FRAME_TRACE
+        wlr_log(WLR_INFO, "scene storage tex=0 bytes=0 ok=0");
+#endif
+        return false;
+    }
     vk_image_unref(target->vk);
     target->vk = image;
     target->linear = linear;

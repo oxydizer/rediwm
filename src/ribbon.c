@@ -32,10 +32,10 @@ const struct rediwm_ribbon *rediwm_ribbon_get(struct rediwm_node *node) {
     struct ribbon_node *r;
     return addon ? (r = wl_container_of(addon, r, addon), &r->mesh) : NULL;
 }
-void rediwm_ribbon_update(struct rediwm_buffer *b, const struct rediwm_ribbon *mesh,
+bool rediwm_ribbon_update_checked(struct rediwm_buffer *b, const struct rediwm_ribbon *mesh,
         int x, int y, int width, int height) {
     struct rediwm_ribbon *dst = (struct rediwm_ribbon *)rediwm_ribbon_get(&b->node);
-    if (!dst || mesh->count > REDIWM_RIBBON_VERTICES) return;
+    if (!dst || mesh->count > REDIWM_RIBBON_VERTICES) return false;
     *dst = *mesh;
     rediwm_node_set_position(&b->node, x, y);
     rediwm_buffer_set_dest_size(b, width, height);
@@ -45,4 +45,9 @@ void rediwm_ribbon_update(struct rediwm_buffer *b, const struct rediwm_ribbon *m
     if (b->node.scene->buffer_damaged)
         b->node.scene->buffer_damaged(b->node.scene->changed_data, b, NULL);
     rediwm_node_touch(&b->node);
+    return true;
+}
+void rediwm_ribbon_update(struct rediwm_buffer *b, const struct rediwm_ribbon *mesh,
+        int x, int y, int width, int height) {
+    (void)rediwm_ribbon_update_checked(b, mesh, x, y, width, height);
 }
