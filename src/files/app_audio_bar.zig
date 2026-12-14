@@ -1,4 +1,5 @@
-//! Compact now-playing controls, independent of the folder being browsed.
+//! The player section at the bottom of the sidebar: the same playback state,
+//! link and commands as the old toolbar bar, arranged to fit the sidebar.
 const std = @import("std");
 const App = @import("app.zig").App;
 const header = @import("header.zig");
@@ -18,97 +19,115 @@ pub const State = struct {
     playlist_first: usize = 0,
     playlist_drag: scrollbar.Drag = .{},
     playlist_wheel: f64 = 0,
+    /// Owner-approved: the section shows its controls or only its header
+    /// row; playback continues either way. Persisted (`preferences.zig`).
+    expanded: bool = true,
+    /// Keyboard focus before the queue took it; restored when the queue
+    /// closes (Batch C's explicit playlist focus).
+    focus_restore: @import("app_model.zig").Focus = .file_view,
 };
 
 const tr = @import("i18n").tr;
 
+/// Playing or paused: the section exists independently of the folder. A
+/// chooser never starts the link, so it never shows one.
 pub fn visible(self: *App) bool {
     return self.chooser == null and self.audio_link != null and self.audio_state.status != .none;
 }
 
-pub fn extraHeight(self: *App) i32 {
-    if (!visible(self)) return 0;
-    return if (inlineWidth(self) >= inline_min) 0 else 44;
+/// The section is on screen only while the sidebar column is.
+pub fn sectionVisible(self: *App) bool {
+    return visible(self) and self.sidebarWidth() > 0;
 }
 
-/// Narrower than this, the bar takes its own row below the toolbar.
-const inline_min = 374;
+const header_row = 32;
+const title_row = 22;
+const slider_row = 30;
+const time_row = 20;
+const controls_row = 32;
+const row_gap = 6;
+const after_slider_gap = 4;
+/// The collapsed header matches the status bar's height (footerHeight for a
+/// non-chooser window, which is every window that can play): the two bands
+/// sit side by side along the bottom edge.
+pub const collapsed_height = 26;
+/// The collapsed header's controls, one size smaller than the expanded
+/// row's so they fit the slimmer band.
+const collapsed_side = 24;
 
-/// Below this width the title and time stack above the slider instead of
-/// sharing its row.
-const single_row_min = 520;
-
-fn inlineWidth(self: *App) f64 {
-    const right = header.rect(self.w, .grid);
-    return right.x - 292;
+/// What the sidebar gives up at its bottom edge for the player section.
+pub fn sectionHeight(self: *App) i32 {
+    if (!sectionVisible(self)) return 0;
+    return if (self.audio_bar.expanded) expanded_height else collapsed_height;
 }
 
-/// A stacked bar is 4 px taller, about the toolbar's midline, so the Settings
-/// thumb clears the title.
+pub const expanded_height = header_row + row_gap + title_row + row_gap + slider_row + after_slider_gap + time_row + row_gap + controls_row;
+
+/// The section's rect: anchored at the sidebar's bottom edge, beside the
+/// status bar. Null while hidden, so hit tests and damage follow it.
 pub fn rect(self: *App) ?header.Rect {
-    if (!visible(self)) return null;
-    if (extraHeight(self) == 0) {
-        const w = inlineWidth(self);
-        const h: f64 = if (w < single_row_min) 40 else 36;
-        return .{ .x = 284, .y = header.nav_height + (header.action_height - h) / 2, .w = w, .h = h };
-    }
-    const w: f64 = @floatFromInt(self.w - 32);
-    return .{ .x = 16, .y = @floatFromInt(header.height(self.w)), .w = w, .h = if (w < single_row_min) 40 else 36 };
-}
-
-/// Controls, in hit-test order; the value is the hover-key offset from 920.
-const Id = enum(usize) { play = 0, stop = 1, slider = 2, playlist = 3, previous = 4, next = 5, repeat = 6 };
-const count = std.enums.values(Id).len;
-
-/// Left to right: Previous, Play, Next, the title, the slider, the time
-/// readout, Repeat, Stop and Playlist. A narrow bar stacks the title and time
-/// above the slider.
-const Layout = struct {
-    stacked: bool,
-    title_x: f64,
-    title_w: f64,
-    slider_x: f64,
-    slider_w: f64,
-    time_x: f64,
-    time_w: f64,
-};
-
-const time_size = 13;
-const time_sample = "00:00 / 00:00";
-
-fn arrange(bar: header.Rect) Layout {
-    const title_x = bar.x + 112;
-    const end = bar.x + bar.w - 116;
-    if (bar.w < single_row_min) {
-        const time_w: f64 = ui.paint.labelWidth(time_sample, @floatCast(ui.cairo.statusSize()));
-        const content_w = @max(0, end - title_x);
-        return .{ .stacked = true, .title_x = title_x, .title_w = @max(0, content_w - time_w - 8), .slider_x = title_x + 6, .slider_w = @max(0, content_w - 12), .time_x = end - time_w, .time_w = time_w };
-    }
-    const pill_w: f64 = @as(f64, ui.paint.labelWidth(time_sample, time_size)) + 22;
-    const pill_x = end - pill_w;
-    const room = @max(0, pill_x - 14 - title_x);
-    const title_w = std.math.clamp(room * 0.36, @min(room, 72), 240);
-    const slider_x = title_x + title_w + 14;
-    return .{ .stacked = false, .title_x = title_x, .title_w = title_w, .slider_x = slider_x, .slider_w = @max(0, pill_x - 14 - slider_x), .time_x = pill_x, .time_w = pill_w };
-}
-
-fn box(bar: header.Rect, id: Id) header.Rect {
-    const parts = arrange(bar);
-    const small = bar.y + (bar.h - 28) / 2;
-    const large = bar.y + (bar.h - 32) / 2;
-    return switch (id) {
-        .previous => .{ .x = bar.x + 6, .y = small, .w = 28, .h = 28 },
-        .play => .{ .x = bar.x + 38, .y = large, .w = 32, .h = 32 },
-        .next => .{ .x = bar.x + 74, .y = small, .w = 28, .h = 28 },
-        .slider => if (parts.stacked) .{ .x = parts.slider_x, .y = bar.y + bar.h - 21, .w = parts.slider_w, .h = 20 } else .{ .x = parts.slider_x, .y = large, .w = parts.slider_w, .h = 32 },
-        .repeat => .{ .x = bar.x + bar.w - 106, .y = large, .w = 32, .h = 32 },
-        .stop => .{ .x = bar.x + bar.w - 72, .y = large, .w = 32, .h = 32 },
-        .playlist => .{ .x = bar.x + bar.w - 38, .y = large, .w = 32, .h = 32 },
+    const height = sectionHeight(self);
+    if (height == 0) return null;
+    return .{
+        .x = 0,
+        .y = @floatFromInt(self.h - self.sidebarFooter() - height),
+        .w = @floatFromInt(self.sidebarWidth()),
+        .h = @floatFromInt(height),
     };
 }
 
+/// Controls, in hit-test order; the value is the hover-key offset from 920.
+pub const Id = enum(usize) { play = 0, stop = 1, slider = 2, playlist = 3, previous = 4, next = 5, repeat = 6, expand = 7 };
+pub const count = std.enums.values(Id).len;
+
+const control_side = 28;
+
+/// The controls' boxes in the section. Both states keep the same ends:
+/// the playlist toggle at the left edge, the expand chevron at the right.
+/// Expanded adds the title row, the seek slider, the time readout, then
+/// Previous, Play, Next, Repeat and Stop on one row; collapsed keeps
+/// play/pause beside the title between the toggles.
+fn box(area: header.Rect, expanded: bool, id: Id) ?header.Rect {
+    if (!expanded) {
+        const y = area.y + (collapsed_height - collapsed_side) / 2;
+        return switch (id) {
+            .playlist => .{ .x = area.x + 10, .y = y, .w = collapsed_side, .h = collapsed_side },
+            .play => .{ .x = area.x + 40, .y = y, .w = collapsed_side, .h = collapsed_side },
+            .expand => .{ .x = area.x + area.w - collapsed_side - 10, .y = y, .w = collapsed_side, .h = collapsed_side },
+            else => null,
+        };
+    }
+    const header_y = area.y + (header_row - control_side) / 2;
+    switch (id) {
+        .playlist => return .{ .x = area.x + 10, .y = header_y, .w = control_side, .h = control_side },
+        .expand => return .{ .x = area.x + area.w - control_side - 10, .y = header_y, .w = control_side, .h = control_side },
+        .slider => return .{
+            .x = area.x + 10,
+            .y = area.y + header_row + row_gap + title_row + row_gap,
+            .w = area.w - 20,
+            .h = slider_row,
+        },
+        .previous, .next, .repeat, .stop, .play => {},
+    }
+    // The expanded controls row: Previous, Play, Next, Repeat, Stop, with a
+    // 3 px pitch gap, centered; the sidebar's 160 px minimum holds them.
+    const span = 5 * control_side + 4 * 3;
+    if (area.w < span + 8) return null;
+    const start = area.x + (area.w - span) / 2;
+    const y = area.y + expanded_height - controls_row + (controls_row - control_side) / 2;
+    const index: usize = switch (id) {
+        .previous => 0,
+        .play => 1,
+        .next => 2,
+        .repeat => 3,
+        .stop => 4,
+        else => return null,
+    };
+    return .{ .x = start + @as(f64, @floatFromInt(index * (control_side + 3))), .y = y, .w = control_side, .h = control_side };
+}
+
 fn control(self: *App, id: Id) ?ui.layout.Widget {
-    const area = box(rect(self) orelse return null, id);
+    const area = box(rect(self) orelse return null, self.audio_bar.expanded, id) orelse return null;
     return .{
         .kind = .{ .slider = .{ .owner = self, .value = fraction(self), .min = 0, .max = 1, .style = .settings, .feel = self.audio_bar.appearance, .on_change = previewChanged } },
         .computed_x = @floatCast(area.x),
@@ -116,6 +135,11 @@ fn control(self: *App, id: Id) ?ui.layout.Widget {
         .computed_width = @floatCast(area.w),
         .computed_height = @floatCast(area.h),
     };
+}
+
+/// The control's hit rectangle, shared by hit tests, painting and tests.
+pub fn controlRect(self: *App, id: Id) ?header.Rect {
+    return box(rect(self) orelse return null, self.audio_bar.expanded, id);
 }
 
 fn enabled(self: *App, id: Id) bool {
@@ -144,6 +168,23 @@ fn seek(self: *App, value: f32) void {
     link.seek(@intFromFloat(delta));
 }
 
+/// The title's box on the row under the header, or between the collapsed
+/// header's play control and the expand chevron.
+fn titleBox(self: *App) header.Rect {
+    const area = rect(self).?;
+    if (!self.audio_bar.expanded) {
+        // Between the collapsed header's play control and expand chevron.
+        const left = 10 + collapsed_side + 6 + collapsed_side + 6;
+        return .{
+            .x = area.x + left,
+            .y = area.y + (collapsed_height - title_row) / 2,
+            .w = @max(0, area.w - left - collapsed_side - 16),
+            .h = title_row,
+        };
+    }
+    return .{ .x = area.x + 10, .y = area.y + header_row + row_gap, .w = @max(0, area.w - 20), .h = title_row };
+}
+
 pub fn motion(self: *App, x: f64, y: f64) bool {
     if (!self.audio_bar.drag.active) return false;
     var widget = control(self, .slider) orelse {
@@ -153,7 +194,7 @@ pub fn motion(self: *App, x: f64, y: f64) bool {
     self.mouse_x = x;
     self.mouse_y = y;
     ui.widgets.slider.setFromPointer(&widget, @floatCast(x));
-    if (rect(self)) |bar| self.addDamage(bar);
+    if (rect(self)) |area| self.addDamage(area);
     return true;
 }
 
@@ -162,29 +203,29 @@ pub fn release(self: *App) bool {
     const value = self.audio_bar.preview;
     self.audio_bar.drag.end();
     seek(self, value);
-    if (rect(self)) |bar| self.addDamage(bar);
+    if (rect(self)) |area| self.addDamage(area);
     return true;
 }
 
 pub fn step(self: *App, now: i64) void {
-    const seekable = visible(self) and self.audio_state.length_us > 0;
-    const hovered = hit(self, self.mouse_x, self.mouse_y) == @intFromEnum(Id.slider);
+    const seekable = sectionVisible(self) and self.audio_state.length_us > 0;
+    const hovered = hit(self, self.mouse_x, self.mouse_y) == @backingInt(Id.slider);
     if (self.audio_bar.appearance.step(now, false, hovered, self.audio_bar.drag.active, seekable)) {
-        if (rect(self)) |bar| self.addDamage(bar);
+        if (rect(self)) |area| self.addDamage(area);
     }
 }
 
 pub fn deadline(self: *App) ?i64 {
-    if (!visible(self)) return null;
+    if (!sectionVisible(self)) return null;
     return if (self.audio_bar.appearance.active) draw.nowMs() + 16 else self.audio_bar.appearance.deadline;
 }
 
 pub fn hit(self: *App, x: f64, y: f64) ?usize {
     if (self.dialog != null or self.menu != null or self.drag_origin != null or self.selection_band != null) return null;
     for (0..count) |index| {
-        const id: Id = @enumFromInt(index);
+        const id: Id = @fromBackingInt(@intCast(index));
         if (!enabled(self, id)) continue;
-        const widget = control(self, id) orelse return null;
+        const widget = control(self, id) orelse continue;
         if (widget.contains(@floatCast(x), @floatCast(y))) return index;
     }
     return null;
@@ -193,54 +234,73 @@ pub fn hit(self: *App, x: f64, y: f64) ?usize {
 pub fn click(self: *App, x: f64, y: f64) bool {
     const index = hit(self, x, y) orelse return false;
     const link = self.audio_link orelse return false;
-    switch (@as(Id, @enumFromInt(index))) {
+    switch (@as(Id, @fromBackingInt(@intCast(index)))) {
         .play => link.playPause(),
         .stop => link.stopPlayback(),
         .playlist => playlist.toggle(self),
         .next => link.next(),
         .previous => link.previous(),
         .repeat => link.setLoop(self.audio_state.loop.following()),
+        .expand => {
+            self.audio_bar.expanded = !self.audio_bar.expanded;
+            self.clampSidebarScroll();
+            self.savePreferences();
+            // Growing or shrinking moves the whole sidebar column.
+            self.invalidate();
+        },
         .slider => {
             self.audio_bar.preview = fraction(self);
             self.audio_bar.drag.active = true;
             _ = motion(self, x, y);
-            if (rect(self)) |bar| self.addDamage(bar);
+            if (rect(self)) |area| self.addDamage(area);
         },
     }
     return true;
 }
 
 pub fn paint(self: *App, cr: *c.cairo_t) void {
-    const bar = rect(self) orelse return;
+    const area = rect(self) orelse return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
-    c.cairo_rectangle(cr, bar.x, bar.y, bar.w, bar.h);
+    c.cairo_rectangle(cr, area.x, area.y, area.w, area.h);
     c.cairo_clip(cr);
     const tokens = ui.theme.global;
-    draw.setSource(cr, tokens.app_divider);
-    draw.roundedRect(cr, bar.x + 0.5, bar.y + 0.5, bar.w - 1, bar.h - 1, (bar.h - 1) / 2);
-    c.cairo_set_line_width(cr, 1);
-    c.cairo_stroke(cr);
-    const parts = arrange(bar);
-    const size = if (parts.stacked) ui.cairo.statusSize() else ui.cairo.textSize();
+
+    // The section is part of the sidebar column: its base follows the
+    // sidebar's, and the player itself wears the same quiet card as the
+    // Drives and Git sections, flush with the bottom edge.
+    setSource(cr, tokens.app_sidebar);
+    c.cairo_rectangle(cr, area.x, area.y, area.w, area.h);
+    c.cairo_fill(cr);
+    @import("app_sidebar_paint.zig").drawSidebarCard(cr, 8, area.y, @max(0, self.sidebarContentWidth() - 16), area.h);
+
+    const foreground = tokens.sidebarForeground();
+    const size = ui.cairo.statusSize();
     const metrics = draw.fontMetrics(cr, size);
-    const baseline = if (parts.stacked) bar.y + 4 + metrics.ascent else bar.y + (bar.h + metrics.ascent - metrics.descent) / 2;
-    draw.setSource(cr, tokens.window_fg);
-    draw.drawEllipsis(cr, std.fs.path.basename(self.audio_state.file()), parts.title_x, baseline, parts.title_w, size, true);
-    var time_buf: [64]u8 = undefined;
-    const duration: u64 = @intCast(@max(0, @divTrunc(self.audio_state.length_us, 1_000_000)));
-    const elapsed: u64 = @intFromFloat(@as(f64, fraction(self)) * @as(f64, @floatFromInt(duration)));
-    const time = std.fmt.bufPrint(&time_buf, "{d}:{d:0>2} / {d}:{d:0>2}", .{ @divTrunc(elapsed, 60), @mod(elapsed, 60), @divTrunc(duration, 60), @mod(duration, 60) }) catch "";
-    if (parts.stacked) {
+
+    // The title: the track's file name (no title metadata exists; see the
+    // layout consolidation plan).
+    const title = titleBox(self);
+    const baseline = title.y + (title.h + metrics.ascent - metrics.descent) / 2;
+    setSource(cr, foreground);
+    draw.drawEllipsis(cr, std.fs.path.basename(self.audio_state.file()), title.x, baseline, title.w, size, true);
+
+    // Elapsed / total, centered under the slider.
+    if (self.audio_bar.expanded) {
+        var time_buf: [64]u8 = undefined;
+        const duration: u64 = @intCast(@max(0, @divTrunc(self.audio_state.length_us, 1_000_000)));
+        const elapsed: u64 = @intFromFloat(@as(f64, fraction(self)) * @as(f64, @floatFromInt(duration)));
+        const time = std.fmt.bufPrint(&time_buf, "{d}:{d:0>2} / {d}:{d:0>2}", .{ @divTrunc(elapsed, 60), @mod(elapsed, 60), @divTrunc(duration, 60), @mod(duration, 60) }) catch "";
         const width = draw.measureText(cr, time, size, false);
-        draw.drawEllipsis(cr, time, parts.time_x + @max(0, parts.time_w - width), baseline, parts.time_w, size, false);
+        const time_y = area.y + header_row + row_gap + title_row + row_gap + slider_row + after_slider_gap;
+        draw.drawEllipsis(cr, time, area.x + (area.w - width) / 2, time_y + (time_row + metrics.ascent - metrics.descent) / 2, area.w - 8, size, false);
     }
 
     const hovered = hit(self, self.mouse_x, self.mouse_y);
     const playing = self.audio_state.status == .playing;
     for (0..count) |index| {
-        const id: Id = @enumFromInt(index);
-        var widget = control(self, id).?;
+        const id: Id = @fromBackingInt(@intCast(index));
+        var widget = control(self, id) orelse continue;
         if (id == .slider) {
             if (!enabled(self, id) or widget.computed_width < 24) continue;
             // The thumb overhangs the track's ends by half its width.
@@ -252,26 +312,27 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
             ui.paint.paintSlider(&widget, widget.kind.slider, &layer.renderer);
             continue;
         }
-        const area = box(bar, id);
-        var layer = ui.cairo.Layer.begin(cr, .{ .x = @floatCast(area.x), .y = @floatCast(area.y), .w = @floatCast(area.w), .h = @floatCast(area.h) }) orelse continue;
+        const bounds = box(area, self.audio_bar.expanded, id).?;
+        var layer = ui.cairo.Layer.begin(cr, .{ .x = @floatCast(bounds.x), .y = @floatCast(bounds.y), .w = @floatCast(bounds.w), .h = @floatCast(bounds.h) }) orelse continue;
         defer layer.finish();
         ui.widgets.button.paint(&layer.renderer, layer.local(), .{
             .variant = if (id == .play) .primary else .ghost,
-            .radius = @floatCast(area.h / 2),
+            .size = .sm,
             .icon = switch (id) {
                 .previous => .skip_previous,
                 .next => .skip_next,
                 .stop => .stop,
                 .playlist => .view_list,
                 .repeat => if (self.audio_state.loop == .track) .repeat_one else .repeat,
+                .expand => if (self.audio_bar.expanded) .chevron_down else .chevron_up,
                 else => if (playing) .pause else .play,
             },
-            .icon_scale = if (id == .play) 0.42 else 0.5,
             .label = switch (id) {
                 .previous => tr("Previous"),
                 .next => tr("Next"),
                 .stop => tr("Stop"),
                 .playlist => tr("Playlist"),
+                .expand => if (self.audio_bar.expanded) tr("Collapse player") else tr("Expand player"),
                 .repeat => switch (self.audio_state.loop) {
                     .none => tr("Repeat off"),
                     .playlist => tr("Repeat all"),
@@ -284,15 +345,6 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
             .pointer = if (!enabled(self, id)) .disabled else if (hovered == index) .hover else .idle,
         });
     }
-
-    // On one row the time sits in the Settings value pill.
-    if (parts.stacked) return;
-    var pill = ui.widgets.slider.valuePill(time, time_size, tokens.window_fg);
-    pill.kind.text.glow = if (self.audio_bar.drag.active) self.audio_bar.appearance.accent else 0;
-    const pill_h: f64 = 26;
-    var layer = ui.cairo.Layer.begin(cr, .{ .x = @floatCast(parts.time_x), .y = @floatCast(bar.y + (bar.h - pill_h) / 2), .w = @floatCast(parts.time_w), .h = pill_h }) orelse return;
-    defer layer.finish();
-    pill.computed_width = @floatCast(parts.time_w);
-    pill.computed_height = @floatCast(pill_h);
-    ui.paint.paintPill(&pill, pill.kind.text, &layer.renderer);
 }
+
+const setSource = @import("app_draw.zig").setSource;

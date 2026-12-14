@@ -71,18 +71,41 @@ test "the empty-space menu manages the Trash and only refreshes inside it" {
     try std.testing.expectEqual(@as(usize, 1), backgroundLabels(&app).len);
 }
 
-test "toolbar buttons that create or move are off in the Trash" {
+test "the row's create control and the Trash menus agree on the Trash view" {
     var app = try trashApp();
     defer app.deinit();
-    const header = @import("header.zig");
 
-    for ([_]header.Action{ .new, .cut, .paste }) |action| try std.testing.expect(app.toolbarButtonEnabled(action));
+    // Outside the Trash everything the old buttons did is available.
+    try std.testing.expect(app.toolbarButtonEnabled(.new));
+    try std.testing.expect(app.backgroundMenu() == .normal);
     try app.history.navigate(trash_files);
-    for ([_]header.Action{ .new, .cut, .paste }) |action| try std.testing.expect(!app.toolbarButtonEnabled(action));
-    try std.testing.expect(app.toolbarButtonEnabled(.copy));
-    try std.testing.expect(app.toolbarButtonEnabled(.trash));
+    // The row's New control is off in the Trash, and the menus that took
+    // over Cut, Copy and Paste offer exactly what the Trash allows: the
+    // file menu keeps Copy, never Cut or Paste; the background manages the
+    // Trash instead of creating or pasting.
+    try std.testing.expect(!app.toolbarButtonEnabled(.new));
+    var has_copy = false;
+    var has_cut = false;
+    var has_paste = false;
+    for (app.fileActions()) |action| switch (action) {
+        .copy => has_copy = true,
+        .cut => has_cut = true,
+        .paste, .paste_into_folder => has_paste = true,
+        else => {},
+    };
+    try std.testing.expect(has_copy);
+    try std.testing.expect(!has_cut);
+    try std.testing.expect(!has_paste);
+    try std.testing.expectEqual(@as(usize, 3), backgroundLabels(&app).len);
     try app.history.navigate(trash_files ++ "/Old Folder");
-    try std.testing.expect(!app.toolbarButtonEnabled(.trash));
+    // Inside a trashed folder there is nothing to restore or delete either.
+    var has_delete = false;
+    for (app.fileActions()) |action| switch (action) {
+        .delete_permanently, .restore, .trash => has_delete = true,
+        else => {},
+    };
+    try std.testing.expect(!has_delete);
+    try std.testing.expectEqual(@as(usize, 1), backgroundLabels(&app).len);
 }
 
 test "Delete in the Trash asks for permanent deletion with no choice to make" {

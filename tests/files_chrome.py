@@ -13,7 +13,7 @@ from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from desktop_zoom import wait_for
 
 
-def run(binaries, screenshots, baseline, toolbar_relief):
+def run(binaries, screenshots):
     with tempfile.TemporaryDirectory(prefix="rediwm-files-chrome-") as directory:
         tmp = Path(directory)
         home = tmp / "Home"
@@ -42,11 +42,6 @@ def run(binaries, screenshots, baseline, toolbar_relief):
         config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
                   '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
                   '[theme]\nchrome_height = 46\n')
-        if toolbar_relief:
-            pressed = "flat" if toolbar_relief == "flat" else "inset"
-            config += (f'button_relief = "{toolbar_relief}"\nbutton_pressed_relief = "{pressed}"\n'
-                       'app_toolbar = "#808080"\nrelief_depth = 3\nrelief_softness = 3\n'
-                       'relief_light_angle = 90\nrelief_light = "#ffffff"\nrelief_dark = "#000000"\n')
         comp, log = spawn_compositor(tmp, config_content=config, binary=binaries / "rediwm",
                                      env_extra=isolated)
         env["REDIWM_CONFIG"] = str(tmp / "rediwm-config.toml")
@@ -115,54 +110,10 @@ def run(binaries, screenshots, baseline, toolbar_relief):
                     win = find_window()
                     capture(*(win[k] for k in ("x", "y", "width", "height"))).save(screenshots / (name + ".png"))
 
-                def check_toolbar_relief():
-                    width = ipc.get_window_debug(wid)["client_box"]["width"]
-                    grid, listing, sort, filter_button = (width - offset for offset in (254, 224, 150, 51))
-                    new = 58
-                    # Coordinates in the crop start just after the navigation divider.
-                    def pixel(image, x, y):
-                        return image.getpixel((x, y - 42))
-
-                    def capture_when(predicate, message):
-                        def matching():
-                            image = capture(*local(0, 42), width, 39)
-                            return image if predicate(image) else None
-                        return wait_for(matching, message)
-
-                    def raised(image, raised_buttons, inset_buttons):
-                        blank = pixel(image, 400, 47)
-                        return (all(pixel(image, x, 47)[0] > blank[0] + 12 for x in raised_buttons)
-                                and all(pixel(image, x, 47) == blank for x in inset_buttons))
-
-                    def move_away():
-                        ipc.move_cursor(*local(500, 250))
-
-                    move_away()
-                    controls = (new, grid, listing, sort, filter_button)
-                    rest = capture_when(
-                        lambda image: raised(image, (new, listing, sort, filter_button), (grid,))
-                        if toolbar_relief == "raised" else raised(image, (), controls),
-                        "resting toolbar relief did not match the theme and selected view",
-                    )
-                    if screenshots:
-                        rest.save(screenshots / "toolbar-rest.png")
-                    if toolbar_relief == "raised":
-                        ipc.click_at(*local(listing, 62))
-                        move_away()
-                        capture_when(lambda image: raised(image, (grid,), (listing,)), "List did not take selected relief")
-                        ipc.click_at(*local(grid, 62))
-                        move_away()
-                        capture_when(lambda image: image.tobytes() == rest.tobytes(), "Grid did not restore selected relief")
-                    if toolbar_relief != "flat":
-                        # Outside the hit target, so the moving chip cannot account for the changed pixel.
-                        ipc.move_cursor(*local(new, 78))
-                        near = capture_when(lambda image: pixel(image, new, 80) != pixel(rest, new, 80),
-                                            "proximity elevation did not reach outside New")
-                        if screenshots:
-                            near.save(screenshots / "toolbar-proximity.png")
-                        move_away()
-                        capture_when(lambda image: image.tobytes() == rest.tobytes(), "toolbar kept stale hover pixels")
-
+                # The single navigation row retired the relieved labelled
+                # buttons this check inspected; the toolbar's hover and
+                # proximity visuals stay covered by the retained-hover pixel
+                # repair tests.
                 resize(962, 590)
                 wait_for(lambda: len(tabs()) == 1, "single tab did not publish")
                 title("Documents")
@@ -170,8 +121,6 @@ def run(binaries, screenshots, baseline, toolbar_relief):
                 # Files uses the same titlebar as the editor and terminal.
                 assert bar["height"] == 46, bar
                 shot("wide-single-grid")
-                if toolbar_relief and not baseline:
-                    check_toolbar_relief()
 
                 ipc.click_at(*local(141, 21))
                 title("Home")
@@ -187,15 +136,19 @@ def run(binaries, screenshots, baseline, toolbar_relief):
                 ipc.action("type_text", {"text": str(repo)})
                 key(28)
                 title("Project")
-                ipc.click_at(*local(727 if baseline else 734, 82 if baseline else 74))
+                # The Details toggle: switch the repository to list view.
+                def nav_center(offset):
+                    width = ipc.get_window_debug(wid)["client_box"]["width"]
+                    return local(width - offset, 21)
+                ipc.click_at(*nav_center(36))
                 shot("wide-repository-list")
 
-                # Hover Filter and verify the existing menu opens from its new anchor.
-                filter_y = 82 if baseline else 74
-                ipc.move_cursor(*local(910, filter_y))
-                shot("wide-filter-hover")
-                ipc.click_at(*local(910, filter_y))
-                shot("wide-filter-menu")
+                # Hover Sort — which now also hosts the retired Filter menu's
+                # rows — and verify the menu opens from its new anchor.
+                ipc.move_cursor(*nav_center(112))
+                shot("wide-sort-hover")
+                ipc.click_at(*nav_center(112))
+                shot("wide-sort-menu")
                 key(1)
 
                 resize(362, 500)
@@ -246,11 +199,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binaries", type=Path, default=ROOT / "zig-out/bin")
     parser.add_argument("--screenshots", type=Path)
-    parser.add_argument("--baseline", action="store_true", help="drive the upstream geometry")
-    parser.add_argument("--toolbar-relief", choices=("flat", "raised", "inset"),
-                        help="check toolbar pixels with the chosen relief style")
     args = parser.parse_args()
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
-    run(args.binaries, args.screenshots, args.baseline, args.toolbar_relief)
+    run(args.binaries, args.screenshots)
     print("Files chrome checks passed")

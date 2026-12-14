@@ -268,11 +268,14 @@ pub const App = struct {
     opened_place_actions: [8]app_model.PlaceAction = undefined,
     opened_place_action_count: ?usize = null,
     file_menu_labels: [@typeInfo(app_model.FileAction).@"enum".field_names.len][]const u8 = undefined,
-    menu_label_text: [9][]const u8 = undefined,
+    menu_label_text: [13][]const u8 = undefined,
     column_label_text: [5][]const u8 = undefined,
     place_menu_labels: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len][]const u8 = undefined,
     /// Labels of the New and View (Details) menus, whose rows depend on the folder.
     new_menu_labels: [4][]const u8 = undefined,
+    /// The overflow chevron's rows (Batch D): actions and labels.
+    overflow_menu_actions: [9]@import("app_menu.zig").OverflowAction = undefined,
+    overflow_menu_labels: [9][]const u8 = undefined,
     place_menu_actions: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len]app_model.PlaceAction = undefined,
     menu_place: usize = 0,
     unpinned_places: u8 = 0,
@@ -352,6 +355,9 @@ pub const App = struct {
     filename_tip_visible: bool = false,
     /// Window-local bounds, refreshed by renderFilenameTip for the glass subsurface.
     filename_tip_rect: ?header.Rect = null,
+    /// The status bar's playlist-source segment, refreshed by
+    /// renderStatusBar: hovering it shows the queue's source path.
+    playlist_status_rect: ?header.Rect = null,
     sort_feedback: SelectionFade = .{},
     drag_origin: ?struct { x: f64, y: f64 } = null,
     drag_ready: bool = false,
@@ -377,6 +383,10 @@ pub const App = struct {
     sidebar_scroll: i32 = 0,
     /// User width for this window; responsive layouts still hide the pane.
     sidebar_requested: ?i32 = null,
+    /// The status bar's playlist icon opened the hidden sidebar: the pane
+    /// shows (160 px) even below the auto-hide width until playback ends,
+    /// the window widens past 500 px, or the divider is dragged.
+    sidebar_media_reveal: bool = false,
     sidebar_resize: ?splitter.Drag = null,
     /// Eased sidebar width and place pitch (-1 until the first `stepLayout`,
     /// which adopts the current targets without animating).
@@ -499,6 +509,7 @@ pub const App = struct {
             self.terminal.requested_height = @intCast(prefs.terminal_height);
             self.sort_mode = @fromBackingInt(@intCast(prefs.sort));
             self.default_sort = self.sort_mode;
+            self.audio_bar.expanded = prefs.player_expanded;
         }
         self.default_folders_first = @import("app_kit").settings.foldersFirst();
         self.folders_first = self.default_folders_first;
@@ -677,9 +688,12 @@ pub const App = struct {
             self.sidebar_scroll_drag.end();
             self.w = @max(360, new_w);
             self.h = @max(240, new_h);
+            // Wider than the auto-hide width, the pane shows by itself.
+            if (self.sidebar_media_reveal and self.w >= 500) self.sidebar_media_reveal = false;
             if (self.sidebar_requested != null and self.w >= 500) self.syncSidebarWidth();
             self.clampScroll();
             self.clampSidebarScroll();
+            @import("app_audio_playlist.zig").clampScroll(self);
             if (self.validatedMenuCount() != 0) self.openMenu(self.menu.?, self.menu_x, self.menu_y);
             self.invalidate();
         }
@@ -687,7 +701,7 @@ pub const App = struct {
 
     pub fn savePreferences(self: *App) void {
         const path = self.preferences_path orelse return;
-        (Preferences{ .list = self.default_list_view, .sort = @backingInt(self.default_sort), .unpinned_places = self.unpinned_places, .git_view = self.git_view, .terminal_height = @intCast(self.terminal.requested_height), .search_recursive = if (self.search_scope) |store| store.get() == .recursive else false }).save(self.allocator, self.io, path) catch {
+        (Preferences{ .list = self.default_list_view, .sort = @backingInt(self.default_sort), .unpinned_places = self.unpinned_places, .git_view = self.git_view, .terminal_height = @intCast(self.terminal.requested_height), .search_recursive = if (self.search_scope) |store| store.get() == .recursive else false, .player_expanded = self.audio_bar.expanded }).save(self.allocator, self.io, path) catch {
             self.setStatusNotice(tr("Could not save view preferences"), true);
         };
     }
@@ -844,6 +858,10 @@ pub const App = struct {
     pub const breadcrumbs = app_layout.breadcrumbs;
     pub const footerHeight = app_layout.footerHeight;
     pub const sidebarFooter = app_layout.sidebarFooter;
+    pub const sidebarViewport = app_layout.sidebarViewport;
+    pub const sidebarScrollMax = app_layout.sidebarScrollMax;
+    pub const statusMediaRect = app_layout.statusMediaRect;
+    pub const trashContext = app_layout.trashContext;
     pub const contentTop = app_layout.contentTop;
     pub const viewTop = app_layout.viewTop;
     pub const compactList = app_layout.compactList;
@@ -1230,6 +1248,7 @@ pub const App = struct {
     pub const renderGitViewToggle = app_paint.renderGitViewToggle;
     pub const render = app_paint.render;
     pub const renderPermissionTip = app_paint.renderPermissionTip;
+    pub const renderPlaylistTip = app_paint.renderPlaylistTip;
     pub const renderButton = app_paint.renderButton;
     pub const renderConflictButton = app_paint.renderConflictButton;
     pub const fieldFontSize = app_paint.fieldFontSize;

@@ -54,7 +54,7 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
 
         // Exercise toolbar controls using their current geometry.
         for (std.meta.tags(header.Action)) |action| {
-            const rect = header.rect(app.w, action);
+            const rect = header.rect(app.w, false, action);
             if (rect.w <= 0 or rect.h <= 0) continue;
             try points.append(std.testing.allocator, .{
                 rect.x + rect.w / 2,
@@ -63,7 +63,7 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
         }
 
         // The breadcrumb/location field is a distinct interaction surface.
-        const field = header.field(app.w);
+        const field = header.field(app.w, false);
         try points.append(std.testing.allocator, .{ field.x + 12, field.y + 18 });
 
         // Exercise accordion headers at their painted bounds, including the
@@ -546,16 +546,18 @@ test "column surface owns list header hover and clears modal and departed target
 test "toolbar surface owns enabled hover targets and clears disabled and departed targets" {
     var app = try testApp();
     defer app.deinit();
+    try app.history.navigate("/");
 
-    const cut = header.rect(app.w, .cut);
-    try std.testing.expect(!app.toolbarButtonEnabled(.cut));
-    app.handleMotion(cut.x + cut.w / 2, cut.y + cut.h / 2);
+    // Up is disabled at the filesystem root: no hover target for it.
+    const up = header.rect(app.w, false, .up);
+    try std.testing.expect(!app.toolbarButtonEnabled(.up));
+    app.handleMotion(up.x + up.w / 2, up.y + up.h / 2);
     try std.testing.expect(app.toolbar_surface.hovered == null);
 
-    const refresh = header.rect(app.w, .refresh);
-    app.handleMotion(refresh.x + refresh.w / 2, refresh.y + refresh.h / 2);
-    try std.testing.expectEqual(@as(u64, @backingInt(header.Action.refresh)), app.toolbar_surface.hovered.?.id);
-    try std.testing.expectEqual(refresh.x, app.hoveredToolbarButton().?.x);
+    const grid = header.rect(app.w, false, .grid);
+    app.handleMotion(grid.x + grid.w / 2, grid.y + grid.h / 2);
+    try std.testing.expectEqual(@as(u64, @backingInt(header.Action.grid)), app.toolbar_surface.hovered.?.id);
+    try std.testing.expectEqual(grid.x, app.hoveredToolbarButton().?.x);
 
     app.handleMotion(-1, -1);
     try std.testing.expect(app.toolbar_surface.hovered == null);
@@ -606,12 +608,12 @@ test "toolbar proximity uses shared button geometry and damages in-button motion
     var app = try testApp();
     defer app.deinit();
 
-    const rect = header.rect(app.w, .refresh);
+    const rect = header.rect(app.w, false, .grid);
     const x = rect.x + rect.w / 2;
     const y = rect.y + rect.h / 2;
 
     app.handleMotion(x, y);
-    const sample = app.toolbarButtonProximity(.refresh, x, y);
+    const sample = app.toolbarButtonProximity(.grid, x, y);
     try std.testing.expectEqual(@as(f32, 0), sample.distance);
     try std.testing.expectEqual(@as(f32, @floatCast(rect.w / 2)), sample.x);
     try std.testing.expectEqual(@as(f32, @floatCast(rect.h / 2)), sample.y);
