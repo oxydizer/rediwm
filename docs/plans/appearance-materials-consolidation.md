@@ -56,6 +56,18 @@ This is a longer-term organization map, **not** authority to move all
 these sections in this branch. First implementation only consolidates
 Materials, Taskbar and previews. Keep other existing sections intact.
 
+### Visual design contract
+
+This is an information architecture change, not a visual redesign.
+Retain the existing Control Center design language. Place setting labels
+and descriptions on the left and controls on the right. Reuse existing
+setting rows, slider groups, card styling, typography, spacing, alignment
+and disclosure widgets. Do not introduce stacked label/control layouts
+or a new visual vocabulary. Preserve existing responsive behaviour.
+The taskbar item editor remains a full-width exception, using its existing
+layout and interactions. Qualify the result visually against neighbouring
+Control Center sections, including narrow layouts and fractional scaling.
+
 ### Materials card
 
 Popup backgrounds:
