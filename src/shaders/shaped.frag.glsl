@@ -100,10 +100,142 @@ vec3 grade(vec3 c) {
 }
 #include "wallpaper_fog.glsl"
 
+// Mode 4, adaptive contrast (rediwm_scene_pass_add_texture_contrast): `front`
+// holds a kept blur of what lies below the control, and `color` the control's
+// own fill under its glyph (premultiplied, zero for none), composited over each
+// sample as the pass would draw it. Five fixed points of the control's box
+// (bmap.xy: its corner in the blur's device pixels, fmap.xy: its size, bmap.zw:
+// one over the blur's extent) each give a relative luminance, the same in every
+// fragment of the draw, so the whole control turns black or white together.
+// The decision follows the dominant luminance: black only when at least three
+// of the five samples (the median) exceed 0.179, where black and white text
+// have equal contrast, so an isolated bright or dark feature cannot flip it.
+// The D3.5 arithmetic mean stays available for comparison: scene_pass_draw.c
+// swaps it in (modes 7 and 8) while REDIWM_D3_CONTRAST_MEAN names it, and the
+// D3.6b stratified grids (3x3 as modes 9 and 10, 5x3 as 11 and 12) while
+// REDIWM_D3_CONTRAST_GRID does; each pair is its decision and its diagnostic.
+// Outside linear passes the sample is decoded from gamma 2.2 by a cubic fit
+// (within 0.01 of x^2.2 on 0..1 and 0.002 near the threshold, so the choice
+// moves by at most one 8-bit gray), not by pow(): llvmpipe's JIT crashes on
+// pow() of these samples, and the fit is cheaper.
+float relative_y(vec3 c) {
+#ifdef LINEAR
+    return dot(c, LUMA);
+#else
+    vec3 s = clamp(c, 0., 1.);
+    return dot(s * (s * (s * .305306011 + .682171111) + .012522878), LUMA);
+#endif
+}
+float contrast_tap(vec4 fill, vec2 at) {
+    vec3 below = texture2D(front, clamp((bmap.xy + at * fmap.xy) * bmap.zw, 0., 1.)).rgb;
+    return relative_y(fill.rgb + (1. - fill.a) * below);
+}
+// The median of five taps: the third of them sorted ascending, by the classic
+// nine-exchange network. Only the diagnostic grayscale needs the value; the
+// production decision counts votes, which no sort can get wrong.
+void contrast_exchange(inout float x, inout float y) {
+    float lo = min(x, y), hi = max(x, y);
+    x = lo;
+    y = hi;
+}
+float contrast_median(float a, float b, float c, float d, float e) {
+    contrast_exchange(a, b);
+    contrast_exchange(d, e);
+    contrast_exchange(c, e);
+    contrast_exchange(c, d);
+    contrast_exchange(a, d);
+    contrast_exchange(a, c);
+    contrast_exchange(b, e);
+    contrast_exchange(b, d);
+    contrast_exchange(b, c);
+    return c;
+}
+#ifndef VULKAN
+// The stratified grids D3.6b compares (GLES only: they are selection
+// candidates, never drawn on Vulkan). Each tap sits at a cell centre:
+// 9/10 a 3x3, 11/12 a 5x3 grid of columns x rows. Votes decide exactly as
+// the five-point median does — the majority is (count + 1) / 2 — and the
+// diagnostic picks the median by counting, which no tie can confuse: the
+// tap with (count - 1) / 2 others at or below it and as many at or above.
+float contrast_grid_median9(float ys[9]) {
+    float m = ys[0];
+    for (int i = 0; i < 9; i++) {
+        float below = 0., above = 0.;
+        for (int j = 0; j < 9; j++) {
+            below += ys[j] <= ys[i] ? 1. : 0.;
+            above += ys[j] >= ys[i] ? 1. : 0.;
+        }
+        if (below >= 5. && above >= 5.) m = ys[i];
+    }
+    return m;
+}
+float contrast_grid_median15(float ys[15]) {
+    float m = ys[0];
+    for (int i = 0; i < 15; i++) {
+        float below = 0., above = 0.;
+        for (int j = 0; j < 15; j++) {
+            below += ys[j] <= ys[i] ? 1. : 0.;
+            above += ys[j] >= ys[i] ? 1. : 0.;
+        }
+        if (below >= 8. && above >= 8.) m = ys[i];
+    }
+    return m;
+}
+float contrast_grid_level(vec4 fill, float mode) {
+    // 11/12: the 5x3 grid; 9/10: the 3x3. Taps at ((i + .5) / columns,
+    // (j + .5) / rows), one loop index per flat cell.
+    if (mode > 10.5) {
+        float ys[15];
+        for (int k = 0; k < 15; k++) {
+            int i = k / 3, j = k - i * 3;
+            ys[k] = contrast_tap(fill, vec2((float(i) + .5) / 5., (float(j) + .5) / 3.));
+        }
+        if (mode > 11.5) return clamp(.5 + (contrast_grid_median15(ys) - .179) * 10., 0., 1.);
+        float votes = 0.;
+        for (int k = 0; k < 15; k++) votes += ys[k] > .179 ? 1. : 0.;
+        return votes >= 8. ? 0. : 1.;
+    }
+    float ys[9];
+    for (int k = 0; k < 9; k++) {
+        int i = k / 3, j = k - i * 3;
+        ys[k] = contrast_tap(fill, vec2((float(i) + .5) / 3., (float(j) + .5) / 3.));
+    }
+    if (mode > 9.5) return clamp(.5 + (contrast_grid_median9(ys) - .179) * 10., 0., 1.);
+    float votes = 0.;
+    for (int k = 0; k < 9; k++) votes += ys[k] > .179 ? 1. : 0.;
+    return votes >= 5. ? 0. : 1.;
+}
+#endif
+float contrast_level() {
+    vec4 fill = LIN(color);
+#ifndef VULKAN
+    // The grids carry their own taps and never read the five-point ones.
+    if (mode > 8.5) return contrast_grid_level(fill, mode);
+#endif
+    float y0 = contrast_tap(fill, vec2(.5, .5)), y1 = contrast_tap(fill, vec2(.2, .3)),
+        y2 = contrast_tap(fill, vec2(.8, .3)), y3 = contrast_tap(fill, vec2(.2, .7)),
+        y4 = contrast_tap(fill, vec2(.8, .7));
+    // A majority against the threshold is the median decision for five taps:
+    // black only when at least three exceed 0.179, strictly, so a tap at
+    // exactly the threshold does not vote and the median stays white there.
+    float votes = (y0 > .179 ? 1. : 0.) + (y1 > .179 ? 1. : 0.) + (y2 > .179 ? 1. : 0.) +
+        (y3 > .179 ? 1. : 0.) + (y4 > .179 ? 1. : 0.);
+#ifndef VULKAN
+    float mean = (y0 + y1 + y2 + y3 + y4) * .2;
+    // 8/7: the mean baseline; 5: the median's diagnostic. 0.179 maps to
+    // mid-gray and +/- 0.05 spans the full grayscale range, so the threshold
+    // neighbourhood is visible continuously.
+    if (mode > 7.5) return clamp(.5 + (mean - .179) * 10., 0., 1.);
+    if (mode > 6.5) return mean > .179 ? 0. : 1.;
+    if (mode > 4.5) return clamp(.5 + (contrast_median(y0, y1, y2, y3, y4) - .179) * 10., 0., 1.);
+#endif
+    return votes >= 3. ? 0. : 1.;
+}
+
 void main() {
     // 3: a backdrop composite (stage 5b). `tex` is the kept blur; the alpha is
     // chosen against the surface drawn over it, so the pair has the coverage.
-    if (mode > 2.5) {
+    if (mode > 2.5 && mode < 3.5) {
         vec3 rgb = texture2D(tex, (local + bmap.xy) * bmap.zw).rgb;
         float l = dot(rgb, LUMA);
         rgb = SAT(vec3(l) + (rgb - vec3(l)) * saturation);
@@ -114,7 +246,8 @@ void main() {
         pass_color = vec4(rgb * a, a);
         return;
     }
-    if (mode > 1.5) {
+    // 2: a shadow. Mode 4 is a texture draw and must not reach this branch.
+    if (mode > 1.5 && mode < 2.5) {
         float s = clamp(1. - sdf(local - offset, radii) / softness, 0., 1.);
         s = s * s * (3. - 2. * s);
         if (hide > .5)
@@ -129,7 +262,7 @@ void main() {
     // (sector_rect) takes part in: the body and the ring over it alike.
     float part = 1.;
 #endif
-    if (mode < .5) {
+    if (mode < .5 || mode > 3.5) {
         vec2 at = uv;
         float content = 1.;
 #ifdef POLY
@@ -150,6 +283,15 @@ void main() {
             c.a = 1.;
         if (mode < -.5) c.rgb = arctic_fog(c.rgb, at);
         c = SAMPLE(c);
+        // The texture's alpha is the glyph coverage; its colour is replaced.
+        // Black and white are the same in every encoding, so no LIN().
+        // Mode 6 is the fallback diagnostic; 7 and 8 (the mean baseline)
+        // take the contrast path below like 4 and 5.
+#ifndef VULKAN
+        if (mode > 5.5 && mode < 6.5) c = vec4(c.a, 0., c.a, c.a);
+        else
+#endif
+        if (mode > 3.5) c = c.a > 0. ? vec4(vec3(contrast_level() * c.a), c.a) : vec4(0.);
         c *= alpha * content;
     }
     // A colour standing for such a part (a single-pixel buffer) ends with the

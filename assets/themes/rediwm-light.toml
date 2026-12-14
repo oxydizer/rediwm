@@ -92,6 +92,7 @@ taskbar_bg = "rgba(241,244,247,0.94)"
 taskbar_surface = "rgba(0,0,0,0.025)"
 taskbar_hover = "rgba(0,0,0,0.05)"
 taskbar_border = "rgba(0,0,0,0.08)"
+taskbar_chip_soft = true
 
 # Start menu and fields
 start_menu_bg = "rgba(247,248,250,0.98)"

@@ -62,7 +62,7 @@ pub fn terminalDropPaths(self: *App, paths: []const []const u8) void {
 pub fn terminalControl(self: *App, index: usize) Rect {
     const rect = self.terminalRect();
     return switch (index) {
-        0 => .{ .x = @floatFromInt(self.w - 32), .y = @floatFromInt(self.h - 25), .w = 28, .h = 24 },
+        0 => .{ .x = @floatFromInt(self.w - 32), .y = @floatFromInt(self.h - self.footerHeight() + 1), .w = 28, .h = @floatFromInt(self.footerHeight() - 2) },
         1 => .{ .x = rect.x + rect.w - 30, .y = rect.y + 3, .w = 26, .h = 26 },
         2 => .{ .x = rect.x + rect.w - 62, .y = rect.y + 3, .w = 26, .h = 26 },
         else => .{ .x = rect.x + rect.w - 150, .y = rect.y + 3, .w = 84, .h = 26 },

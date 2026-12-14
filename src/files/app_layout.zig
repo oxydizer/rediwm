@@ -30,7 +30,7 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
     const cr = target orelse (c.cairo_create(surface) orelse return null);
     defer if (target == null) c.cairo_destroy(cr);
     if (target == null) c.cairo_scale(cr, @floatFromInt(self.scale), @floatFromInt(self.scale));
-    const field = header.field(self.w);
+    const field = header.field(self.w, self.trashContext());
     const area = App.textArea(field, false, true);
     const pad_y = header.field_pad_y;
     const font_size = header.field_font;
@@ -124,8 +124,56 @@ pub fn sidebarFooter(self: *const App) i32 {
     return if (self.chooser != null) self.footerHeight() else 0;
 }
 
+/// The sidebar's visible column below the toolbar, beside the footer and
+/// above the player section. One rect for painting, clipping, hover,
+/// damage and scroll sizing.
+pub fn sidebarViewport(self: *App) header.Rect {
+    const player = @import("app_audio_bar.zig").sectionHeight(self);
+    return .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter() - player) };
+}
+
+/// How far the sidebar's content may scroll: the shared clamp maximum.
+pub fn sidebarScrollMax(self: *App) i32 {
+    const player = @import("app_audio_bar.zig").sectionHeight(self);
+    return @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter() - player));
+}
+
+/// The status bar's playlist icon, shown only while the sidebar is hidden
+/// and a playback session exists (playing or paused). It opens the sidebar
+/// in playlist mode with the player expanded. Choosers never play, so they
+/// never show it.
+pub fn statusMediaRect(self: *App) ?header.Rect {
+    if (self.sidebarWidth() != 0 or !@import("app_audio_bar.zig").visible(self)) return null;
+    const bar_h: f64 = @floatFromInt(self.footerHeight());
+    const top: f64 = @floatFromInt(self.h);
+    return .{ .x = 2, .y = top - bar_h + 3, .w = 22, .h = bar_h - 6 };
+}
+
+/// The status bar's playlist-source segment, shown while the queue is the
+/// sidebar's content: a note icon and the source folder's basename after
+/// the filesystem status, which keeps priority — the basename ellipsizes
+/// first and the segment hides when less than a stub fits. The tooltip
+/// carries the full path. `source` is the queue's folder ("" hides).
+pub fn playlistStatusGeometry(self: *App, source: []const u8, status_x: f64, status_w: f64, sep_w: f64) ?struct {
+    x: f64,
+    icon_x: f64,
+    text_x: f64,
+    text_w: f64,
+} {
+    if (!@import("app_audio_playlist.zig").mode(self) or source.len == 0) return null;
+    const end: f64 = @floatFromInt(self.w - 52);
+    const x = status_x + status_w + sep_w;
+    const icon: f64 = 16;
+    const gap: f64 = 6;
+    const text_x = x + sep_w + icon + gap;
+    if (text_x + 24 > end) return null;
+    return .{ .x = x, .icon_x = x + sep_w, .text_x = text_x, .text_w = end - text_x };
+}
+
+/// The header's height and nothing else: playback never moves the file
+/// viewport (the player lives in the sidebar, the plan's Batch B).
 pub fn contentTop(self: *App) i32 {
-    return header.height(self.w) + @import("app_audio_bar.zig").extraHeight(self);
+    return header.height(self.w);
 }
 
 pub fn viewTop(self: *App) i32 {
@@ -159,6 +207,7 @@ pub fn listBaseline(self: *App) f64 {
 }
 
 pub fn sidebarTargetWidth(self: *App) i32 {
+    if (self.sidebar_media_reveal) return 160;
     if (self.w < 500) return 0;
     if (self.sidebar_requested) |width| return std.math.clamp(width, 160, @divTrunc(self.w, 2));
     return if (self.w >= 700) 208 else 160;
@@ -192,10 +241,16 @@ pub fn damageSidebarDivider(self: *App) void {
     self.addDamage(.{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h });
 }
 
+/// The header's Trash context: the inline Empty Trash control and the
+/// overflow's row exist only in the Trash root, never in choosers.
+pub fn trashContext(self: *App) bool {
+    return self.chooser == null and self.trashRelation() == .root;
+}
+
 pub fn placeTargetStep(self: *App) i32 {
-    // Keep the sidebar's window-height breakpoints when the toolbar gets shorter.
-    const threshold: i32 = if (header.isNarrow(self.w)) 632 else 592;
-    return if (self.h < threshold + @import("app_audio_bar.zig").extraHeight(self)) 32 else 40;
+    // One navigation row at every width: the sidebar's window-height
+    // breakpoint no longer needs the narrow-header adjustment.
+    return if (self.h < 592) 32 else 40;
 }
 
 /// Moves `px` toward `target` along the panel slide curve; true when the
@@ -222,13 +277,14 @@ pub fn stepLayout(self: *App, now: i64) void {
     if (width_changed or pitch_changed) {
         self.clampScroll();
         self.clampSidebarScroll();
+        @import("app_audio_playlist.zig").clampScroll(self);
         self.invalidate();
     }
     self.layout_active = !self.sidebar_glide.settled(now) or !self.place_glide.settled(now);
 }
 
 pub fn clampSidebarScroll(self: *App) void {
-    self.sidebar_scroll = std.math.clamp(self.sidebar_scroll, 0, @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter())));
+    self.sidebar_scroll = std.math.clamp(self.sidebar_scroll, 0, self.sidebarScrollMax());
 }
 
 pub fn scrollbarGutter(self: *const App) i32 {

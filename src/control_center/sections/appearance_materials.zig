@@ -129,3 +129,17 @@ fn onIntensityChanged(owner: ?*anyopaque, _: usize, raw: f32) void {
         std.log.warn("could not save popup_material_intensity: {}", .{err});
     };
 }
+
+pub fn onTaskbarEnabledChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const self = section(owner);
+    const server = self.cc.server;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_material_enabled", on) catch |err| {
+        std.log.warn("could not save taskbar_material_enabled: {}", .{err});
+        self.taskbar_material_children[1].kind.toggle.on = server.config.compositor.taskbar_material_enabled;
+        self.taskbar_material_children[1].markDirty();
+        return;
+    };
+    server.config.compositor.taskbar_material_enabled = on;
+    server.refreshTaskbarsGeometry();
+    server.scheduleFrames();
+}

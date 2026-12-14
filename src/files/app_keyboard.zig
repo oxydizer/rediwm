@@ -31,6 +31,7 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
     else
         dlg.kind != .properties and dlg.kind != .trash_properties and dlg.kind != .trash_confirm and dlg.kind != .conflict and dlg.kind != .terminal_close and dlg.kind != .quit_jobs and dlg.kind != .git_switch and typing;
     if (self.menu != null) return vertical;
+    if (self.focus == .playlist) return vertical;
     if (self.focus == .search or self.focus == .location_bar or self.focus == .filename) return typing;
     return vertical or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right or
         sym == c.XKB_KEY_Page_Up or sym == c.XKB_KEY_Page_Down;
@@ -102,7 +103,6 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     self.filename.interruptClicks();
     if (self.dialog) |*dlg| dlg.edit.interruptClicks();
     self.text_dragging = false;
-    if (@import("app_audio_playlist.zig").key(self, sym)) return;
     self.cancelWheel();
     if (sym == c.XKB_KEY_Escape and self.selection_band != null) {
         for (self.items.items) |*item| item.selected = item.selected_before_band;
@@ -133,6 +133,9 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         self.invalidate();
         return;
     }
+    // The queue's explicit focus: handled keys stop here; everything else
+    // falls through to the window without touching the file view.
+    if (self.focus == .playlist and @import("app_audio_playlist.zig").key(self, sym)) return;
     if (self.chooser != null and self.chooserKey(sym, utf8)) return;
     if (self.focus == .terminal) {
         self.terminalKey(sym, utf8);
@@ -284,6 +287,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
 
     // Arrow keys and scrolling in file view
     if (self.items.items.len == 0) return;
+    if (self.focus == .playlist) return;
     if (typeSelectAt(self, utf8, nowMs())) return;
 
     if (sym == c.XKB_KEY_Down or sym == c.XKB_KEY_Right) {

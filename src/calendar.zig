@@ -18,6 +18,7 @@ const panel_present = @import("panel_present.zig");
 const Anim = anim.Anim;
 const glass = @import("glass.zig");
 const popup_style = @import("popup_style.zig");
+const popup_foreground = @import("popup_foreground.zig");
 const laser_scene = @import("effects/laser_scene.zig");
 const material_scene = @import("effects/material_scene.zig");
 const Taskbar = @import("Taskbar.zig");
@@ -27,6 +28,10 @@ pub const Calendar = struct {
     output: *Output,
     buffer_node: *sn.Buffer,
     glass_effect: ?*glass.Effect = null,
+    sample_effect: ?*glass.Effect = null,
+    foreground: popup_foreground.LayerSet = .{},
+    close_raster: ?*PanelBuffer = null,
+    clear_air: bool = false,
     node_data: scene.SceneData = undefined,
     year: i32,
     month: i32,
@@ -65,6 +70,7 @@ pub const Calendar = struct {
     }
 
     pub fn tick(self: *Calendar, now_ms: i64) bool {
+        if (self.clear_air != self.clearAir()) self.refresh();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
@@ -76,7 +82,27 @@ pub const Calendar = struct {
     fn place(self: *Calendar, now_ms: i64) bool {
         const moving = self.placeBuffer(now_ms);
         popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        const contrast = self.contrastSerial();
+        self.foreground.place(self.buffer_node, self.projector.reveal, contrast);
         return moving;
+    }
+
+    fn clearAir(self: *const Calendar) bool {
+        const look = material_scene.current(self.output.server) orelse return false;
+        return look.preset == .clear;
+    }
+
+    fn contrastSerial(self: *Calendar) u64 {
+        // Keep visual glass where it already exists. Clear Air with no
+        // visible blur still needs a sample; that effect never composites.
+        if (self.foreground.count == 0 or !self.clear_air or self.glass_effect != null) {
+            glass.Effect.detach(self.sample_effect);
+            self.sample_effect = null;
+            return if (self.clear_air) glass.Effect.serial(self.glass_effect) else 0;
+        }
+        if (self.sample_effect == null)
+            self.sample_effect = glass.Engine.attach(self.output.server.glass_engine, self.buffer_node, &self.buffer_node.node, .contrast_sample);
+        return glass.Effect.serial(self.sample_effect);
     }
 
     fn placeBuffer(self: *Calendar, now_ms: i64) bool {
@@ -88,6 +114,15 @@ pub const Calendar = struct {
     pub fn destroy(self: *Calendar) void {
         if (self.output.server.input.open_calendar == self) self.output.server.input.open_calendar = null;
         // A projected calendar runs back into the clock after it is gone.
+        // Retirement keeps the ordinary raster and no live glyph leaves.
+        if (self.close_raster) |raster| {
+            self.buffer_node.setBuffer(&raster.base);
+            raster.base.drop();
+            self.close_raster = null;
+        }
+        self.foreground.deinit();
+        glass.Effect.detach(self.sample_effect);
+        self.sample_effect = null;
         if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
             self.material.release();
@@ -168,7 +203,15 @@ pub const Calendar = struct {
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
         var tokens = theme.shellPalette();
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
-        const popup_surface = surface.projected or tokens.popup_bg != null or tokens.popup_blur;
+        const clear_air = self.clearAir();
+        self.clear_air = clear_air;
+        var foreground: ?popup_foreground.Frame = if (clear_air and self.output.server.glass_engine != null)
+            (popup_foreground.Frame.init(@max(1, width), @max(1, height), scale, self.factor) catch null)
+        else
+            null;
+        defer if (foreground) |*frame| frame.atlas.base.drop();
+        const glyphs = if (foreground) |*frame| frame else null;
+        const popup_surface = clear_air or surface.projected or tokens.popup_bg != null or tokens.popup_blur;
         renderer.palette = tokens;
         if (popup_surface or side) {
             popup_style.background(&renderer, buf, 368, full_height, if (side) 0 else 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
@@ -209,14 +252,14 @@ pub const Calendar = struct {
         const local = localNow();
         var time: [64]u8 = undefined;
         var date: [192]u8 = undefined;
-        label(&renderer, 24, 17, 320, 44, std.mem.trimStart(u8, formatDate(&time, prefs.timeFormat(), &local, locale), " "), 36, tokens.window_fg, true);
-        label(&renderer, 24, 65, 320, 25, formatDate(&date, i18n.trc("date", "%A, %B %-d, %Y"), &local, locale), 16, tokens.window_dim, false);
+        label(&renderer, glyphs, 24, 17, 320, 44, std.mem.trimStart(u8, formatDate(&time, prefs.timeFormat(), &local, locale), " "), 36, tokens.window_fg, true);
+        label(&renderer, glyphs, 24, 65, 320, 25, formatDate(&date, i18n.trc("date", "%A, %B %-d, %Y"), &local, locale), 16, tokens.window_dim, false);
         renderer.fillRect(20, 102, 328, 1, .{ .color = tokens.app_divider });
         var title: [128]u8 = undefined;
         var viewed = local;
         viewed.tm_year = self.year - 1900;
         viewed.tm_mon = self.month - 1;
-        label(&renderer, 24, 116, 238, 32, formatDate(&title, i18n.trc("date", "%B %Y"), &viewed, locale), 16, tokens.text_secondary, true);
+        label(&renderer, glyphs, 24, 116, 238, 32, formatDate(&title, i18n.trc("date", "%B %Y"), &viewed, locale), 16, tokens.text_secondary, true);
         for ([_]struct { entry: usize, x: f32 }{ .{ .entry = 0, .x = 268 }, .{ .entry = 1, .x = 310 } }) |control| {
             const entry = &self.glow[control.entry];
             entry.rect = .{ .x = control.x, .y = 112, .w = 40, .h = 40 };
@@ -225,9 +268,9 @@ pub const Calendar = struct {
             const sample = interaction_surface.glowEntrySample(entry, self.pointer);
             button_widget.paintProximityGlowAt(&renderer, entry.rect, entry.radius, sample.distance, sample.x, sample.y);
         }
-        label(&renderer, 282, 116, 24, 32, "‹", 26, tokens.text_secondary, false);
-        label(&renderer, 324, 116, 24, 32, "›", 26, tokens.text_secondary, false);
-        for (0..7) |i| centered(&renderer, @floatFromInt(i), 158, weekdayName(locale, (i + start) % 7), 10, tokens.window_dim);
+        label(&renderer, glyphs, 282, 116, 24, 32, "‹", 26, tokens.text_secondary, false);
+        label(&renderer, glyphs, 324, 116, 24, 32, "›", 26, tokens.text_secondary, false);
+        for (0..7) |i| centered(&renderer, glyphs, @floatFromInt(i), 158, weekdayName(locale, (i + start) % 7), 10, tokens.window_dim);
         const previous = daysInMonth(if (self.month == 1) self.year - 1 else self.year, if (self.month == 1) 12 else self.month - 1);
         for (0..@intCast(rows * 7)) |i| {
             const day_of_month = @as(i32, @intCast(i)) - first + 1;
@@ -238,8 +281,11 @@ pub const Calendar = struct {
             const today = current and self.year == local.tm_year + 1900 and self.month == local.tm_mon + 1 and day == local.tm_mday;
             if (today) renderer.fillRect(20 + x * 47 + 5, y, 37, 37, .{ .color = tokens.accent, .radius = 6 });
             var number: [4]u8 = undefined;
-            centered(&renderer, x, y, std.fmt.bufPrint(&number, "{d}", .{day}) catch "", 14, if (today) tokens.on_accent else if (current) tokens.text_secondary else tokens.faint);
+            var tone = if (today) tokens.on_accent else if (current) tokens.text_secondary else tokens.faint;
+            if (!today and !current and glyphs != null) tone[3] *= 0.65;
+            centered(&renderer, if (today) null else glyphs, x, y, std.fmt.bufPrint(&number, "{d}", .{day}) catch "", 14, tone);
         }
+        self.publishForeground(buf, glyphs, @max(1, width), @max(1, height), scale);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(@max(1, width), @max(1, height));
         const trigger_y = if (clock) |anchor| anchor.y + @divTrunc(anchor.height, 2) else box.y + box.height;
@@ -250,14 +296,42 @@ pub const Calendar = struct {
         _ = self.place(anim.nowMs());
         self.output.wlr_output.scheduleFrame();
     }
+
+    fn publishForeground(self: *Calendar, body: *PanelBuffer, frame: ?*const popup_foreground.Frame, width: i32, height: i32, scale: f32) void {
+        if (self.close_raster) |previous| previous.base.drop();
+        self.close_raster = null;
+        const split = frame orelse {
+            self.foreground.deinit();
+            return;
+        };
+        const published = self.publishSplit(body, split, width, height, scale);
+        if (!published) {
+            self.foreground.deinit();
+            split.composite(body, body);
+        }
+    }
+
+    fn publishSplit(self: *Calendar, body: *PanelBuffer, frame: *const popup_foreground.Frame, width: i32, height: i32, scale: f32) bool {
+        const parent = self.buffer_node.node.parent orelse return false;
+        const close = if (self.projector.on()) PanelBuffer.createUnpooled(width, height, scale) catch return false else null;
+        self.foreground.publish(parent, frame) catch {
+            if (close) |raster| raster.base.drop();
+            return false;
+        };
+        if (close) |raster| frame.composite(body, raster);
+        self.close_raster = close;
+        return true;
+    }
 };
 
-fn label(renderer: *paint.Renderer, x: f32, y: f32, w: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
-    renderer.drawText(x, y, w, h, .{ .content = value, .font_size = size, .color = color, .weight = if (bold) 700 else 400 });
+fn label(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, x: f32, y: f32, w: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
+    const style: @import("ui").layout.TextStyle = .{ .content = value, .font_size = size, .color = color, .weight = if (bold) 700 else 400 };
+    if (frame) |split| split.draw(renderer, .{ .x = x, .y = y, .w = w, .h = h }, style)
+    else renderer.drawText(x, y, w, h, style);
 }
-fn centered(renderer: *paint.Renderer, column: f32, y: f32, value: []const u8, size: f32, color: [4]f32) void {
+fn centered(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, column: f32, y: f32, value: []const u8, size: f32, color: [4]f32) void {
     const width = @import("ui").text.measureWidthF(value, .manrope, size, renderer.scale) catch 0;
-    renderer.drawText(20 + column * 47 + (47 - width) / 2, y, width + 1, 37, .{ .content = value, .font_size = size, .color = color });
+    label(renderer, frame, 20 + column * 47 + (47 - width) / 2, y, width + 1, 37, value, size, color, false);
 }
 fn localNow() c.struct_tm {
     var raw = c.time(null);

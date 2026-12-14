@@ -76,7 +76,7 @@ pub fn trashDropAt(self: *App, x: f64, y: f64) bool {
 pub fn setTrashDrop(self: *App, on: bool) void {
     if (self.trash_drop == on) return;
     self.trash_drop = on;
-    const area: header.Rect = .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()) };
+    const area = self.sidebarViewport();
     var row = self.placeRect(App.trash_place);
     row.x -= 2;
     row.y -= 2;

@@ -91,53 +91,6 @@ const look_at: focus.Look = .{
     .color = .{ 1, 0.5, 0.2 },
 };
 
-test "four fine rays from the aperture midpoint to the control rounded corners" {
-    inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
-        const ap = laser.aperture(trigger, edge);
-        const g = focus.beam(ap, look_at).?;
-        try expect(g.mesh.count <= g.mesh.vertices.len);
-        var rays: usize = 0;
-        var filaments: usize = 0;
-        for (g.mesh.vertices[0..g.mesh.count]) |v| {
-            try expect(ap.depth(worldPoint(g, v)) >= -0.01);
-            if (@abs(v[3] - (10 + focus.ray_opacity)) < 0.0001) rays += 1;
-            if (@abs(v[3] - (10 + focus.filament_opacity)) < 0.0001) filaments += 1;
-            // Curtains (0-1) and rays (10-11) only: no rim, smoke or material rows.
-            try expect(v[3] < 1.5 or (v[3] > 9.5 and v[3] < 11.5));
-        }
-        // Four vertices a ray (and their joins).
-        try expect(rays >= 4 * 4 and rays <= 4 * 6);
-        try expect(filaments >= focus.filament_count * 4);
-        // Curtains collapse to a trace of themselves.
-        try expectApprox(1 - focus.curtain_light, g.mesh.collapse, 0.0001);
-        try expectEqual(@as(f32, 0), g.mesh.core_color[3]);
-    }
-}
-
-test "the corner rays end on the arcs, the filaments on the perimeter" {
-    const ap = laser.aperture(trigger, .bottom);
-    const g = focus.beam(ap, look_at).?;
-    const corners = laser.cornersOf(button.rect);
-    var tips: [4]laser.Point = undefined;
-    for (corners, laser.inward_dirs, 0..) |corner, inward, i| tips[i] = laser.cornerTip(corner, inward, button.radius);
-    // A ray's last two vertices straddle its tip by its width.
-    var ends: usize = 0;
-    var i: usize = 0;
-    while (i + 1 < g.mesh.count) : (i += 1) {
-        const v = g.mesh.vertices[i];
-        if (@abs(v[3] - (10 + focus.ray_opacity)) > 0.0001 or v[2] != -1) continue;
-        const next = g.mesh.vertices[i + 1];
-        if (next[2] != 1) continue;
-        const a = worldPoint(g, v);
-        const b = worldPoint(g, next);
-        const mid: laser.Point = .{ (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 };
-        for (tips) |tip| if (std.math.hypot(mid[0] - tip[0], mid[1] - tip[1]) < 0.6) {
-            ends += 1;
-        };
-    }
-    try expect(ends >= 4);
-}
-
 test "the outline circles the control only once the beams have reached it" {
     const ap = laser.aperture(trigger, .bottom);
     const ring = focus.outline(ap, look_at).?;
@@ -160,48 +113,31 @@ test "the outline circles the control only once the beams have reached it" {
     try expect(focus.beam(ap, gone) == null);
 }
 
-test "faint at low strength, in budget with the largest controls" {
-    const ap = laser.aperture(trigger, .bottom);
-    var half = look_at;
-    half.shown.strength = 0.5;
-    const g = focus.beam(ap, half).?;
-    var brightest: f32 = 0;
-    for (g.mesh.vertices[0..g.mesh.count]) |v| if (v[3] > 9.5) {
-        brightest = @max(brightest, v[3] - 10);
-    };
-    try expectApprox(focus.ray_opacity * 0.5, brightest, 0.0001);
-    var wide = look_at;
-    wide.shown.rect = .{ .x = -400, .y = 0, .w = 1200, .h = 900 };
-    wide.shown.radius = 400;
-    try expect(focus.beam(ap, wide).?.mesh.count < 256);
-}
-
-test "hover rays and filaments share the aperture midpoint across positions" {
+test "hover smoke contains no rays and uses the opening cone midpoint" {
     for ([_]laser.Edge{ .bottom, .top, .left, .right }) |edge| {
         const ap = laser.aperture(trigger, edge);
+        const origin = laser.midpoint(ap);
         const axis: usize = if (edge == .bottom or edge == .top) 0 else 1;
-        const midpoint = (ap.a[axis] + ap.b[axis]) / 2;
-        for ([_]f32{ -160, -60, 80 }) |offset| {
-            var look = look_at;
-            look.shown.rect = switch (edge) {
-                .bottom => .{ .x = midpoint + offset, .y = trigger.y - 180, .w = 120, .h = 32 },
-                .top => .{ .x = midpoint + offset, .y = trigger.y + trigger.h + 180, .w = 120, .h = 32 },
-                .left => .{ .x = trigger.x + trigger.w + 180, .y = midpoint + offset, .w = 32, .h = 120 },
-                .right => .{ .x = trigger.x - 180, .y = midpoint + offset, .w = 32, .h = 120 },
-            };
-            const g = focus.beam(ap, look).?;
-            var origins: usize = 0;
-            const vertices = g.mesh.vertices[0..g.mesh.count];
-            for (0..vertices.len - 3) |i| {
-                const v = vertices[i];
-                if (v[3] < 10 or v[2] != -1 or vertices[i + 1][2] != 1 or vertices[i + 2][2] != -1 or vertices[i + 3][2] != 1) continue;
-                const first = worldPoint(g, v);
-                const second = worldPoint(g, vertices[i + 1]);
-                if (ap.depth(first) > focus.ray_width + 0.01 or ap.depth(second) > focus.ray_width + 0.01) continue;
-                try expectApprox(midpoint, (first[axis] + second[axis]) / 2, 0.01);
-                origins += 1;
-            }
-            try expectEqual(@as(usize, 4 + focus.filament_count), origins);
+        var look = look_at;
+        look.shown.rect = switch (edge) {
+            .bottom => .{ .x = origin[0] - 90, .y = origin[1] - 160, .w = 120, .h = 32 },
+            .top => .{ .x = origin[0] - 90, .y = origin[1] + 160, .w = 120, .h = 32 },
+            .left => .{ .x = origin[0] + 160, .y = origin[1] - 90, .w = 32, .h = 120 },
+            .right => .{ .x = origin[0] - 160, .y = origin[1] - 90, .w = 32, .h = 120 },
+        };
+        const g = focus.beam(ap, look).?;
+        try expect(g.mesh.count <= laser.max_beam_vertices);
+        for (g.mesh.vertices[0..g.mesh.count]) |v| {
+            try expect(v[3] >= 0 and v[3] <= 1);
+            try expect(ap.depth(worldPoint(g, v)) >= -0.01);
         }
+        const a = worldPoint(g, g.mesh.vertices[0]);
+        const b = worldPoint(g, g.mesh.vertices[1]);
+        try expectApprox(origin[axis], (a[axis] + b[axis]) / 2, 0.01);
+        look.shown.strength = 0.5;
+        try expectApprox(g.mesh.core_color[3] / 2, focus.beam(ap, look).?.mesh.core_color[3], 0.0001);
+        look.haze = 0;
+        try expect(focus.beam(ap, look) == null);
+        try expect(focus.outline(ap, look) != null);
     }
 }

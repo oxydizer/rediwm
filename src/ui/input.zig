@@ -532,6 +532,7 @@ pub const Dispatcher = struct {
     /// rebuilds its tree (and so resets its dispatcher) on every keystroke,
     /// which is precisely when a caret must *not* forget where it was.
     caret: Caret = .{},
+    field_trace_phase: ?f32 = null,
     /// Dropdown type-ahead survives page rebuilds without retaining tree data.
     type_select: TypeSelect = .{},
     /// Text input the pointer is currently sweeping a selection across.
@@ -606,8 +607,26 @@ pub const Dispatcher = struct {
             old.markPaintDirty();
         }
         self.focused = next;
+        self.field_trace_phase = null;
         if (next) |w| w.markPaintDirty();
         self.caret.noteJump(anim.nowMs());
+    }
+
+    /// Advance only the keyboard-focused field. The host verifies that this
+    /// dispatcher still owns keyboard focus before permitting a loop.
+    pub const FieldTraceStep = struct { changed: bool = false, active: bool = false };
+
+    pub fn stepFieldTrace(self: *Dispatcher, now_ms: i64, allowed: bool) FieldTraceStep {
+        const field = self.focused orelse return .{};
+        if (field.kind != .text_input and field.kind != .secret_input) return .{};
+        const next: ?f32 = if (allowed) anim.outlinePhase(now_ms) else null;
+        const changed = self.field_trace_phase != next;
+        if (changed) {
+            self.field_trace_phase = next;
+            field.markPaintDirty();
+            anim.observeNoteChanged();
+        }
+        return .{ .changed = changed, .active = next != null };
     }
 
     pub const pointerMotion = input_pointer.pointerMotion;

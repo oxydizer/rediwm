@@ -310,6 +310,30 @@ static void test_damage_events(struct rediwm_scene_outputs *scene) {
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
   seen = events_since(p, &cursor, NULL);
   assert(seen.count == 2 && event_is(&seen.last[1], la->item.id, 40, 30, 100, 60));
+  // Naming a contrast effect recolours the whole box, and reaches the pass in the content.
+  rediwm_buffer_set_contrast_effect(a, 7);
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  seen = events_since(p, &cursor, NULL);
+  assert(la->item.content.contrast_effect == 7);
+  assert(seen.count == 2 && event_is(&seen.last[1], la->item.id, 40, 30, 100, 60));
+  rediwm_buffer_set_contrast_effect(a, 0);
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  seen = events_since(p, &cursor, NULL);
+  assert(la->item.content.contrast_effect == 0);
+  assert(seen.count == 2 && event_is(&seen.last[1], la->item.id, 40, 30, 100, 60));
+  // So does the fill under its glyph (a hover pill animating).
+  rediwm_buffer_set_contrast_under(a, (float[4]){.1f, .1f, .1f, .1f});
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  seen = events_since(p, &cursor, NULL);
+  assert(la->item.content.contrast_under[3] == .1f);
+  assert(seen.count == 2 && event_is(&seen.last[1], la->item.id, 40, 30, 100, 60));
+  rediwm_buffer_set_contrast_under(a, (float[4]){.1f, .1f, .1f, .1f});
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  assert(events_since(p, &cursor, NULL).count == 0); // unchanged: nothing
+  rediwm_buffer_set_contrast_under(a, (float[4]){0, 0, 0, 0});
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  seen = events_since(p, &cursor, NULL);
+  assert(seen.count == 2 && la->item.content.contrast_under[3] == 0);
   // A destroyed leaf reports its last box at once.
   const uint64_t gone = lb->item.id;
   rediwm_node_destroy(&b->node);
@@ -329,7 +353,7 @@ static void test_damage_events(struct rediwm_scene_outputs *scene) {
   // A second consumer read nothing yet and sees everything since its cursor.
   bool complete = false;
   seen = events_since(p, &other, &complete);
-  assert(complete && seen.count == 11);
+  assert(complete && seen.count == 19);
   // One that falls behind the ring is told so.
   uint64_t stale = rediwm_projection_damage_cursor(p);
   for (int i = 0; i < 2100; i++) {

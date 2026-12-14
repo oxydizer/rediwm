@@ -110,6 +110,7 @@ pub const InputConfig = struct {
     // Multiplies camera-pan distance. At 1.0 the canvas follows the pointer or fingers 1:1.
     pan_speed: f32 = 2.0,
     canvas_three_finger_pan: bool = true,
+    titlebar_scroll_window_actions: bool = false,
     // Modifiers that, held while the pointer moves, pan the canvas
     // (`Input.isPanModifierHeld`). Super+Alt+wheel zooms the whole desktop
     // whichever is chosen.
@@ -311,7 +312,10 @@ pub const CompositorConfig = struct {
     /// Backdrop blur behind a projected surface, logical px; 0 turns it off.
     projection_blur: f32 = 18,
     projection_opening: types.ProjectionOpening = .scan_in,
-    projection_motion: types.ProjectionMotion = .periodic,
+    projection_outline_trace: bool = true,
+    text_field_focus_trace: bool = true,
+    // Legacy keys remain readable for existing configuration files.
+    projection_motion: types.ProjectionMotion = .off,
     projection_motion_style: types.ProjectionMotionStyle = .scan,
     /// Seconds from one pass to the next (always: the length of one pass).
     projection_motion_period: f32 = 5,
@@ -322,6 +326,7 @@ pub const CompositorConfig = struct {
     /// backgrounds behind the Start menu and taskbar popups' controls, with
     /// or without the laser projection. Off keeps the theme's background.
     popup_material_enabled: bool = false,
+    taskbar_material_enabled: bool = false,
     popup_material: types.PopupMaterial = .smoke,
     popup_material_intensity: f32 = 0.65,
     popup_material_animated: bool = true,

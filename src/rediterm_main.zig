@@ -113,15 +113,15 @@ pub fn main(init: std.process.Init) !void {
     else
         init.minimal.environ.getPosix("HOME") orelse "/";
 
-    const font_path = preferences.path(gpa, init.minimal.environ, "terminal-font") catch null;
+    const font_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-font") catch null;
     defer if (font_path) |file| gpa.free(file);
-    const auto_copy_path = preferences.path(gpa, init.minimal.environ, "terminal-auto-copy-selection") catch null;
+    const auto_copy_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-auto-copy-selection") catch null;
     defer if (auto_copy_path) |file| gpa.free(file);
     var auto_copy_preference = preferences.Toggle.load(init.io, auto_copy_path, true);
-    const paste_path = preferences.path(gpa, init.minimal.environ, "terminal-ctrl-v-paste") catch null;
+    const paste_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-ctrl-v-paste") catch null;
     defer if (paste_path) |file| gpa.free(file);
     var paste_preference = preferences.Toggle.load(init.io, paste_path, false);
-    const busy_path = preferences.path(gpa, init.minimal.environ, "terminal-busy-caret") catch null;
+    const busy_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-busy-caret") catch null;
     defer if (busy_path) |file| gpa.free(file);
     var busy_preference = preferences.Toggle.load(init.io, busy_path, true);
     var app: App = .{

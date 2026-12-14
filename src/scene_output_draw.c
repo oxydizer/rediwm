@@ -133,13 +133,10 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         return;
     }
     if (e->reblur && !backdrop) {
-        // Draw what lies below the effect, bottom up, into a quarter-size image of
-        // the region the blur reads, and blur that (stage 5f): no full-size copy.
+        // Replay what lies below the effect, bottom up, over its padded region.
         c->region = device_box(e->padded, v);
         c->sigma = e->sigma * v->scale;
-        // A quarter of the logical size, as glass.c blurred: the same pixels at any
-        // scale (a quarter of the device size cost 2.25 times more at 1.5).
-        rediwm_scene_pass_begin_backdrop(pass, c->region, 4 * (float)v->scale);
+        rediwm_scene_pass_begin_effect_backdrop(pass, c->region, (float)v->scale);
         struct entry *entries = r->entries.data;
         const size_t len = r->entries.size / sizeof(*entries);
         const size_t here = (size_t)(e - entries);
@@ -175,7 +172,7 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         c->carried = false;
         rediwm_scene_output_reblurs++;
     }
-    if (!c->valid || !c->backdrop || !pixman_region32_not_empty((pixman_region32_t *)clip)) return;
+    if (e->glass.sample_only || !c->valid || !c->backdrop || !pixman_region32_not_empty((pixman_region32_t *)clip)) return;
     const struct wlr_box dst = device_box(e->box, v);
     struct rediwm_pass_shape shape = {.box = dst};
     if (e->item.clip) {
@@ -207,6 +204,18 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
     if (graded) rediwm_scene_pass_set_dim(pass, content->dim_brightness, content->dim_saturation);
     rediwm_scene_pass_add_backdrop(pass, &shape, dst, &o);
     if (graded) rediwm_scene_pass_set_dim(pass, 0, 0);
+}
+// The kept blur an adaptive-contrast item reads: that of the glass effect it
+// names by serial, among this frame's entries below it
+// (scene_output_contrast_effect). Those have already drawn, so the blur is this
+// frame's and this output's, and no pointer to it outlives the frame. NULL
+// when the named effect is not below the item on this output now, or holds no
+// blur: the item is then drawn as it is.
+static const struct rediwm_backdrop *contrast_backdrop(struct rediwm_output_renderer *r, const struct entry *e) {
+    const struct entry *entries = r->entries.data;
+    const struct entry *source = scene_output_contrast_effect(entries, r->entries.size / sizeof(*entries),
+        (size_t)(e - entries));
+    return source && source->cache && source->cache->valid ? source->cache->backdrop : NULL;
 }
 // Scissor the backdrop to the resolved mask, including holes, on this output.
 static void clip_effect_region(const struct rediwm_glass_region *region, const struct output_view *v,
@@ -382,6 +391,20 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
                 .alpha = &c->opacity, .filter_mode = c->filter_mode,
                 .wait_timeline = b->wait_timeline, .wait_point = b->wait_point,
             };
+            // Never while taking a blur: what an effect reads is never recoloured
+            // by another effect's blur, so adaptive drawing cannot recurse.
+            const struct rediwm_backdrop *blur = c->contrast_effect && !backdrop ? contrast_backdrop(r, e) : NULL;
+            if (blur) {
+                struct rediwm_pass_contrast contrast = {.backdrop = blur};
+                memcpy(contrast.under, c->contrast_under, sizeof(contrast.under));
+                // Recoloured text has no opaque interior: draw all of it blended.
+                pixman_region32_union(&clip, &clip, &core);
+                t.clip = &clip;
+                t.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+                if (pixman_region32_not_empty(&clip))
+                    rediwm_scene_pass_add_texture_contrast(pass, &t, shaped ? &shape : NULL, &contrast);
+                goto drawn;
+            }
             if (pixman_region32_not_empty(&core)) {
                 t.clip = &core;
                 t.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
@@ -402,6 +425,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
                     wlr_render_pass_add_texture(pass, &t);
             }
         }
+drawn:
         e->sampled = true;
     }
 wallpaper_blur:

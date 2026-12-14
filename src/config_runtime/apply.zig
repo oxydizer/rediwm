@@ -208,6 +208,13 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     }
 
+    if (old.compositor.projection_outline_trace != new.compositor.projection_outline_trace or
+        old.compositor.text_field_focus_trace != new.compositor.text_field_focus_trace)
+    {
+        if (server.input.open_control_center) |cc| cc.refresh();
+        server.scheduleFrames();
+    }
+
     if (!old.animations.eql(new.animations)) {
         const portal = @import("../session/settings_portal.zig");
         const old_served = anim.servedEnableAnimations(old.animations);
@@ -225,7 +232,24 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         !std.meta.eql(old.effects.find(old.effects.resize().preset), new.effects.find(new.effects.resize().preset)) or
         @import("../effects/laser_scene.zig").wanted(old.compositor) != @import("../effects/laser_scene.zig").wanted(new.compositor))
         @import("../effects/window_move.zig").configure(server);
+    // Surface materials are applied per frame (the bars' `syncMaterial`
+    // reconciliation), so a settings change that nothing else repaints must
+    // still get a frame, or the transition lingers until unrelated activity.
+    // This includes the taskbar's glyph-layer policy, which follows the
+    // preset and the two enable keys.
+    if (old.compositor.taskbar_material_enabled != new.compositor.taskbar_material_enabled or
+        old.compositor.popup_material_enabled != new.compositor.popup_material_enabled or
+        old.compositor.popup_material != new.compositor.popup_material or
+        old.compositor.popup_material_intensity != new.compositor.popup_material_intensity or
+        old.compositor.popup_material_animated != new.compositor.popup_material_animated)
+        server.scheduleFrames();
 
+    const start_projection_changed = old.compositor.start_projection != new.compositor.start_projection;
+    const start_presentation_changed = start_projection_changed or
+        old.compositor.popup_material_enabled != new.compositor.popup_material_enabled or
+        old.compositor.popup_material != new.compositor.popup_material or
+        old.compositor.popup_material_animated != new.compositor.popup_material_animated or
+        old.compositor.popup_material_intensity != new.compositor.popup_material_intensity;
     const theme_changed = pack_changed or !themeEql(old.theme, new.theme) or old.compositor.border_radius != new.compositor.border_radius;
     const taskbar_theme_changed = !theme_mod.taskbarOverrideEql(old.taskbar_theme, new.taskbar_theme);
     if (theme_changed or old.compositor.follow_app_colors != new.compositor.follow_app_colors or old.compositor.dark_mode != new.compositor.dark_mode) {
@@ -250,8 +274,12 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         // Widgets capture colors and metrics at construction time.
         if (server.input.open_control_center) |cc| cc.refresh();
         if (server.input.open_start_menu) |menu| {
-            menu.buildTree();
-            menu.relayout();
+            if (start_presentation_changed) {
+                menu.presentationConfigChanged(start_projection_changed);
+            } else {
+                menu.buildTree();
+                menu.relayout();
+            }
         }
     } else if (taskbar_theme_changed) {
         // Only the bar's colours moved; its picker in Appearance follows.
@@ -259,6 +287,10 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     } else if (any_taskbar_changed) {
         server.refreshTaskbars();
+    }
+
+    if (!theme_changed and start_presentation_changed) {
+        if (server.input.open_start_menu) |menu| menu.presentationConfigChanged(start_projection_changed);
     }
 
     if (!std.meta.eql(old.compositor.taskbar_items, new.compositor.taskbar_items) or

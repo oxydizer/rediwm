@@ -291,7 +291,8 @@ pub fn isConditionMet(mgr: *WaitManager, cond: protocol.WaitCondition, now: i64)
                 return cc.settled() and cc.toplevel.map_motion.settled(now) and cc.toplevel.map_opacity.settled(now);
             } else if (std.mem.eql(u8, args.panel, "start_menu") or std.mem.eql(u8, args.panel, "menu")) {
                 const start_menu = out.start_menu orelse return false;
-                return start_menu.state == .open and start_menu.slide.settled(now) and !start_menu.dirty;
+                return start_menu.state == .open and start_menu.slide.settled(now) and
+                    start_menu.projector.settled(now) and !start_menu.dirty;
             } else if (std.mem.eql(u8, args.panel, "power_menu")) {
                 const power_menu = out.power_menu orelse return false;
                 return power_menu.state == .open and power_menu.slide.settled(now) and !power_menu.dirty and (power_menu.state != .selecting or power_menu.selection_presented);

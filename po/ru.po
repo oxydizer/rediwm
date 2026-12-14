@@ -2409,10 +2409,6 @@ msgstr "Не удалось выполнить файловую операцию
 msgid "Files and folders in this selection"
 msgstr "Файлы и папки в этом выделении"
 
-#: src/files/app_paint.zig
-msgid "Filter"
-msgstr "Фильтр"
-
 #: src/editor/app.zig
 msgid "Find"
 msgstr "Найти"

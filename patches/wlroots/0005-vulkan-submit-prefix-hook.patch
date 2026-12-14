@@ -1,0 +1,103 @@
+--- a/include/wlr/render/vulkan.h
++++ b/include/wlr/render/vulkan.h
+@@ -25,6 +25,21 @@
+ VkDevice wlr_vk_renderer_get_device(struct wlr_renderer *renderer);
+ uint32_t wlr_vk_renderer_get_queue_family(struct wlr_renderer *renderer);
+
++/**
++ * Optionally prefix a submission on the renderer's graphics queue with a
++ * command buffer. The prefix executes before the original semaphore waits.
++ * Return VK_NULL_HANDLE from prepare to submit as usual. When a prefix is
++ * supplied, submitted receives the result of the queue call. The caller owns
++ * the buffer and must retain it through GPU completion after success.
++ *
++ * Set or clear the hook on the thread owning the renderer and queue. Supply
++ * both callbacks or two NULLs. Clear the hook before freeing data. Callbacks
++ * must not submit work recursively or modify the hook.
++ */
++void wlr_vk_renderer_set_submit_prefix_hook(struct wlr_renderer *renderer,
++	VkCommandBuffer (*prepare)(void *data),
++	void (*submitted)(void *data, VkResult result), void *data);
++
+ bool wlr_renderer_is_vk(struct wlr_renderer *wlr_renderer);
+ bool wlr_texture_is_vk(struct wlr_texture *texture);
+
+--- a/include/render/vulkan.h
++++ b/include/render/vulkan.h
+@@ -295,6 +295,9 @@
+ 	struct wlr_renderer wlr_renderer;
+ 	struct wlr_backend *backend;
+ 	struct wlr_vk_device *dev;
++	VkCommandBuffer (*prepare_submit_prefix)(void *data);
++	void (*submit_prefix_submitted)(void *data, VkResult result);
++	void *submit_prefix_data;
+
+ 	VkCommandPool command_pool;
+
+--- a/render/vulkan/renderer.c
++++ b/render/vulkan/renderer.c
+@@ -405,7 +405,17 @@
+ 		.signalSemaphoreCount = 1,
+ 		.pSignalSemaphores = &renderer->timeline_semaphore,
+ 	};
++	VkCommandBuffer prefix = renderer->prepare_submit_prefix != NULL ?
++		renderer->prepare_submit_prefix(renderer->submit_prefix_data) : VK_NULL_HANDLE;
++	VkCommandBuffer commands[] = { prefix, cb->vk };
++	if (prefix != VK_NULL_HANDLE) {
++		submit_info.commandBufferCount = 2;
++		submit_info.pCommandBuffers = commands;
++	}
+ 	VkResult res = vkQueueSubmit(renderer->dev->queue, 1, &submit_info, VK_NULL_HANDLE);
++	if (prefix != VK_NULL_HANDLE) {
++		renderer->submit_prefix_submitted(renderer->submit_prefix_data, res);
++	}
+ 	if (res != VK_SUCCESS) {
+ 		wlr_vk_error("vkQueueSubmit", res);
+ 		return false;
+@@ -2645,3 +2655,13 @@
+ 	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
+ 	return vk_renderer->dev->queue_family;
+ }
++
++void wlr_vk_renderer_set_submit_prefix_hook(struct wlr_renderer *renderer,
++		VkCommandBuffer (*prepare)(void *data),
++		void (*submitted)(void *data, VkResult result), void *data) {
++	assert((prepare == NULL) == (submitted == NULL));
++	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
++	vk_renderer->prepare_submit_prefix = prepare;
++	vk_renderer->submit_prefix_submitted = submitted;
++	vk_renderer->submit_prefix_data = data;
++}
+--- a/render/vulkan/pass.c
++++ b/render/vulkan/pass.c
+@@ -624,8 +624,28 @@
+ 		.pSignalSemaphoreInfos = render_signal,
+ 	};
+
+-	VkSubmitInfo2KHR submit_info[] = { stage_submit, render_submit };
+-	VkResult res = renderer->dev->api.vkQueueSubmit2KHR(renderer->dev->queue, 2, submit_info, VK_NULL_HANDLE);
++	VkCommandBuffer prefix = renderer->prepare_submit_prefix != NULL ?
++		renderer->prepare_submit_prefix(renderer->submit_prefix_data) : VK_NULL_HANDLE;
++	VkCommandBufferSubmitInfoKHR stage_commands[] = {{
++		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR,
++		.commandBuffer = prefix,
++	}, stage_cb_info};
++	VkSubmitInfo2KHR prefix_submit = {
++		.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR,
++		.commandBufferInfoCount = 1,
++		.pCommandBufferInfos = stage_commands,
++	};
++	bool separate_prefix = prefix != VK_NULL_HANDLE && stage_submit.waitSemaphoreInfoCount > 0;
++	if (prefix != VK_NULL_HANDLE && !separate_prefix) {
++		stage_submit.commandBufferInfoCount = 2;
++		stage_submit.pCommandBufferInfos = stage_commands;
++	}
++	VkSubmitInfo2KHR submit_info[] = { prefix_submit, stage_submit, render_submit };
++	VkResult res = renderer->dev->api.vkQueueSubmit2KHR(renderer->dev->queue,
++		separate_prefix ? 3 : 2, separate_prefix ? submit_info : submit_info + 1, VK_NULL_HANDLE);
++	if (prefix != VK_NULL_HANDLE) {
++		renderer->submit_prefix_submitted(renderer->submit_prefix_data, res);
++	}
+
+ 	if (res != VK_SUCCESS) {
+ 		device_lost = res == VK_ERROR_DEVICE_LOST;

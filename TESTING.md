@@ -127,6 +127,30 @@ and read pixels back. The Vulkan target is available when the selected
 wlroots and development libraries support it. Run `scripts/shaders.sh check`
 after editing shader code or layouts. [Renderer qualification](docs/plans/rendering-backend.md)
 
+`python3 tests/taskbar_contrast.py` qualifies adaptive taskbar contrast
+(Clear Air): pixel checks on deterministic light, dark and mixed backgrounds,
+moving windows, partial against full redraws, auto-hide and reveal, scale 1.5,
+a rotated output, two outputs, material switching, no glass, and idle frames
+against an equivalent baseline. Verdicts are PASS, FAIL or SKIP, with
+screenshots and crops under `zig-out/test-artifacts/` on failure. `--list`
+shows scenarios and profiles. It runs headless: it checks behaviour only, not
+performance ([plan](docs/plans/taskbar-adaptive-contrast.md)). The `tray_alert`
+scenario starts a private PipeWire (`pipewire`, `pipewire-pulse`, `pactl`,
+`pw-metadata`) like `tests/hardware_keys.py`, and skips where those are
+absent. The harness fails hard if its private configuration is rejected
+(`get_config_status`), so an invalid setting can never masquerade as
+defaults.
+
+`python3 tests/taskbar_backdrop.py` checks taskbar backdrop integrity
+(D3.5d): a uniform window sweeps through the bar's padded capture region in
+controlled increments, plain and server-framed, at scales 1 and 1.5, and
+every step must equal a full reconstruction of the same scene; it also
+asserts stationary stability, capture-region re-blur attribution and
+adaptive reader damage. It reuses the contrast harness's sessions. The
+`REDIWM_D3_EXPERIMENT` and `REDIWM_D3_HOLD_OVERRIDE` diagnostic variables
+(docs/plans/taskbar-adaptive-contrast.md, D3.5d) select full-repaint and
+forced-backdrop-refresh experiments on any build; both are off by default.
+
 `python3 tests/arctic_wallpaper.py` checks Arctic Blue's taskbar logo tint,
 default wallpaper, ambient fog, the wake from a window drag, reduced motion
 and wallpaper overrides. Repeat with `REDIWM_TEST_RENDERER=vulkan REDIWM_TEST_SCALE=1.5`.
@@ -278,6 +302,12 @@ background blur. Repeat with `REDIWM_NO_GLASS=1` to check the capability event
 and rendering with blur disabled. `python3 tests/night_light.py` uses wlsunset
 or gammastep when installed to test gamma ownership, rejection and restoration
 against simulated per-output gamma tables.
+
+Run `zig build test-clock` for time zone conversion, alarm recurrence, saved
+places, countdowns and lap timing. Run `python3 tests/clock.py` and repeat
+with `REDIWM_TEST_SCALE=1.5` for keyboard and pointer interaction, resizing,
+theme reload, helper recovery and notification actions with the window closed.
+Set `REDIWM_CLOCK_SHOTS` to a directory to keep the IPC screenshots.
 
 App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.py)
 (its Bash and zsh integration alone, no compositor:

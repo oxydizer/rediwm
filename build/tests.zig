@@ -18,6 +18,7 @@ pub const ZigTests = struct {
     files_tests: *std.Build.Step.Compile,
     images_tests: *std.Build.Step.Compile,
     editor_tests: *std.Build.Step.Compile,
+    clock_tests: *std.Build.Step.Compile,
     pdf_tests: *std.Build.Step.Compile,
     session_tests: *std.Build.Step.Compile,
     share_picker_tests: *std.Build.Step.Compile,
@@ -400,6 +401,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_lifecycle_tests = b.addRunArtifact(lifecycle_tests);
     b.step("test-lifecycle", "Check callback ownership under allocation failure").dependOn(&run_lifecycle_tests.step);
     test_step.dependOn(&run_ui_tests.step);
+    const chip_look_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{"soft taskbar chips"} });
+    b.step("test-taskbar-chip-look", "Check the soft taskbar chip raster").dependOn(&b.addRunArtifact(chip_look_tests).step);
     const panel_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{"transfers panel"} });
     b.step("test-transfers-panel", "Paint the Transfers panel and icon off screen").dependOn(&b.addRunArtifact(panel_tests).step);
     const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centred launcher" } });
@@ -413,6 +416,12 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_auth_tests = b.addRunArtifact(auth_tests);
     lock_step.dependOn(&run_auth_tests.step);
     test_step.dependOn(&run_auth_tests.step);
+    const clock_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/clock_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
+    clock_tests.root_module.addImport("wayland", wayland);
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| clock_tests.root_module.linkSystemLibrary(lib, .{});
+    const run_clock_tests = b.addRunArtifact(clock_tests);
+    test_step.dependOn(&run_clock_tests.step);
+    b.step("test-clock", "Test world clocks, alarms, timer and stopwatch").dependOn(&run_clock_tests.step);
     const editor_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/editor_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
     inline for (.{ "pangocairo", "xkbcommon" }) |lib| editor_tests.root_module.linkSystemLibrary(lib, .{});
     const run_editor_tests = b.addSystemCommand(&.{"env"});
@@ -516,7 +525,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     }) });
     test_step.dependOn(&b.addRunArtifact(share_picker_tests).step);
     test_step.dependOn(&run_ipc_tests.step);
-    return .{ .test_step = test_step, .ui_tests_module = ui_tests_module, .ipc_tests_module = ipc_tests_module, .files_tests = files_tests, .images_tests = images_tests, .editor_tests = editor_tests, .pdf_tests = pdf_tests, .session_tests = session_tests, .share_picker_tests = share_picker_tests, .dbus_tests = dbus_tests, .dbus_service = dbus_service, .polkit_service = polkit_service };
+    return .{ .test_step = test_step, .ui_tests_module = ui_tests_module, .ipc_tests_module = ipc_tests_module, .files_tests = files_tests, .images_tests = images_tests, .editor_tests = editor_tests, .clock_tests = clock_tests, .pdf_tests = pdf_tests, .session_tests = session_tests, .share_picker_tests = share_picker_tests, .dbus_tests = dbus_tests, .dbus_service = dbus_service, .polkit_service = polkit_service };
 }
 
 /// The C fixtures for the scene graph, projection, glass and the owned GLES2 pass.
@@ -623,6 +632,8 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    // Adaptive contrast's association and damage, through collect and the effect decisions.
+    glass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const run_glass_tests = b.addRunArtifact(glass_tests);
     run_glass_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
     b.step("test-glass", "Test the glass registry and its geometry in the graph (no GPU)").dependOn(&run_glass_tests.step);
@@ -654,7 +665,7 @@ fn addScenePassTests(ctx: Context) void {
     // The pass fixture includes the drawing backend directly. Link only the
     // additional production scene layers, not another copy of the pass.
     scene_pass_tests.root_module.addCSourceFiles(.{ .files = &support.projection_sources, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
-    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
+    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
     scene_pass_tests.root_module.addIncludePath(ctx.shader_headers);
     scene_pass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_pass_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2", "gbm" }) |lib| {

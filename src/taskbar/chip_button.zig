@@ -9,7 +9,8 @@
 //! for the button's `surface`, `surface_hover` and `border_soft`.
 //! `taskbar_chip_relief` and `taskbar_chip_active_relief` stand in for
 //! `button_relief` and `button_pressed_relief`, so themes that tuned the bar's
-//! relief keep it.
+//! relief keep it. Light presets can instead opt into flat, softly tinted
+//! chips with enough backing to keep the title readable over a clear bar.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -60,7 +61,33 @@ pub fn palette() ui_theme.Theme {
     global.window_dim = ui_theme.taskbar(.window_dim);
     global.button_relief = global.taskbar_chip_relief;
     global.button_pressed_relief = global.taskbar_chip_active_relief;
+    global.taskbar_chip_soft = ui_theme.taskbar(.taskbar_chip_soft);
+    if (global.taskbar_chip_soft) {
+        const base = ui_theme.taskbar(.taskbar_bg);
+        const surface = global.surface;
+        const hover = global.surface_hover;
+        // Resolve the preset's translucent tokens against its base rather
+        // than the wallpaper. Keep a small amount of translucency.
+        global.surface = tint(base, surface, surface[3], 0.90);
+        global.surface_hover = tint(base, hover, hover[3], 0.96);
+        // A retro preset can use a nearly white divider elsewhere on the
+        // bar. Keep its chip outline from looking like another bevel.
+        global.border_soft[3] = @min(global.border_soft[3], 0.20);
+        global.border[3] = @min(global.border[3], 0.34);
+        global.button_edge_shading = false;
+        global.button_relief = .flat;
+        global.button_pressed_relief = .flat;
+    }
     return global;
+}
+
+fn tint(base: [4]f32, color: [4]f32, amount: f32, alpha: f32) [4]f32 {
+    return .{
+        std.math.lerp(base[0], color[0], amount),
+        std.math.lerp(base[1], color[1], amount),
+        std.math.lerp(base[2], color[2], amount),
+        alpha,
+    };
 }
 
 /// Everything of a palette a chip raster depends on, for `ChipMemo`: a theme
@@ -77,6 +104,7 @@ pub const Look = struct {
     selected_alpha: [2]f32,
     radius: f32,
     edge_shading: bool,
+    soft: bool,
     relief: [2]ui_theme.Relief,
     relief_look: [3]f32,
     relief_colors: [2][4]f32,
@@ -97,6 +125,7 @@ pub const Look = struct {
             .selected_alpha = .{ theme.button_selected_alpha, theme.button_selected_hover_alpha },
             .radius = theme.radius,
             .edge_shading = theme.button_edge_shading,
+            .soft = theme.taskbar_chip_soft,
             .relief = .{ theme.button_relief, theme.button_pressed_relief },
             .relief_look = .{ theme.relief_depth, theme.relief_softness, theme.relief_light_angle },
             .relief_colors = .{ theme.relief_dark, theme.relief_light },
@@ -152,7 +181,18 @@ pub const Sample = struct {
 pub fn paintBody(pixels: []u32, width: i32, height: i32, scale: f32, box: button.Rect, theme: ui_theme.Theme, sample: Sample) void {
     @memset(pixels, 0);
     var renderer = Renderer.init(pixels, width, height, scale);
-    renderer.palette = theme;
+    var body_theme = theme;
+    if (theme.taskbar_chip_soft and sample.active) {
+        // A light selection, not a transparent full-accent wash. The accent
+        // outline keeps the active window identifiable without a shadow.
+        const hover = std.math.clamp(sample.hover, 0, 1);
+        body_theme.accent = tint(theme.surface, theme.accent, std.math.lerp(0.20, 0.27, hover), 1);
+        body_theme.button_selected_alpha = 0.96;
+        body_theme.button_selected_hover_alpha = 0.98;
+        body_theme.border_soft = tint(theme.accent, theme.window_fg, 0.42, 0.95);
+        body_theme.border = tint(theme.accent, theme.window_fg, 0.50, 1);
+    }
+    renderer.palette = body_theme;
     renderer.clean = true;
     button.paintBackground(&renderer, box, .{ .variant = .secondary, .radius = theme.radius }, sample.state());
     if (sample.attention) {
@@ -265,4 +305,53 @@ test "eased hover lands on the discrete idle and hover looks" {
         paintBody(&eased, 120, 40, 1, box, t, .{ .active = false, .attention = false, .hover = amount, .press = 0 });
         try std.testing.expectEqualSlices(u32, &discrete, &eased);
     }
+}
+
+test "soft taskbar chips use the chosen bar theme and keep a flat, backed raster" {
+    const saved_theme = ui_theme.global;
+    const saved_override = ui_theme.taskbar_override;
+    defer ui_theme.global = saved_theme;
+    defer ui_theme.taskbar_override = saved_override;
+    ui_theme.global = .{
+        .taskbar_chip_relief = .raised,
+        .taskbar_chip_active_relief = .inset,
+        .relief_depth = 2,
+        .accent = .{ 0.93, 0.58, 0.19, 1 },
+    };
+    ui_theme.taskbar_override = ui_theme.taskbarTokens(.{
+        .taskbar_chip_soft = true,
+        .taskbar_bg = .{ 0.88, 0.87, 0.85, 0.97 },
+        .taskbar_surface = .{ 1, 1, 1, 0.4 },
+        .taskbar_border = .{ 1, 1, 1, 0.9 },
+        .window_fg = .{ 0.15, 0.14, 0.13, 1 },
+    });
+    const soft = palette();
+    try std.testing.expect(soft.taskbar_chip_soft and !soft.button_edge_shading);
+    try std.testing.expectEqual(@as(f32, 0.20), soft.border_soft[3]);
+    try std.testing.expectEqual(ui_theme.Relief.flat, soft.button_relief);
+    try std.testing.expectEqual(ui_theme.Relief.flat, soft.button_pressed_relief);
+
+    const w = 120;
+    const h = 48;
+    const box: button.Rect = .{ .x = 5, .y = 5, .w = 110, .h = 38 };
+    var idle: [w * h]u32 = undefined;
+    var active: [w * h]u32 = undefined;
+    const rest: Sample = .{ .active = false, .attention = false, .hover = 0, .press = 0 };
+    paintBody(&idle, w, h, 1, box, soft, rest);
+    var selected = rest;
+    selected.active = true;
+    paintBody(&active, w, h, 1, box, soft, selected);
+
+    const center = 24 * w + 60;
+    try std.testing.expect(idle[center] != active[center]);
+    try std.testing.expect(idle[center] >> 24 >= 225 and active[center] >> 24 >= 240);
+    try std.testing.expectEqual(idle[center], idle[7 * w + 60]);
+    try std.testing.expectEqual(active[center], active[7 * w + 60]);
+    try std.testing.expectEqual(@as(u32, 0), active[4 * w + 60]);
+
+    ui_theme.taskbar_override = null;
+    const classic = palette();
+    try std.testing.expect(!classic.taskbar_chip_soft and classic.button_edge_shading);
+    try std.testing.expectEqual(ui_theme.Relief.raised, classic.button_relief);
+    try std.testing.expectEqual(ui_theme.Relief.inset, classic.button_pressed_relief);
 }

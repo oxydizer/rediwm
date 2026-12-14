@@ -1,6 +1,8 @@
 // ---- Backdrops (stage 5b) -------------------------------------------------------
 // Part of scene_pass.c.
 #include "scene_pass_internal.h"
+#include <float.h>
+#include <limits.h>
 
 void rediwm_scene_renderer_destroy_backdrop(struct rediwm_scene_renderer *r, struct rediwm_backdrop *b) {
     if (!b) return;
@@ -12,37 +14,151 @@ void rediwm_scene_renderer_destroy_backdrop(struct rediwm_scene_renderer *r, str
     }
     free(b);
 }
-void rediwm_scene_pass_begin_backdrop(struct wlr_render_pass *base, struct wlr_box region, float factor) {
+
+static bool size_blur_scratch(struct rediwm_scene_renderer *r, struct blur_scratch *scratch,
+        bool linear, int width, int height) {
+    return scene_target_size(r, &scratch->prefix, linear, false, width, height) &&
+        scene_target_size(r, &scratch->temp, linear, false, width, height);
+}
+
+static void begin_backdrop(struct wlr_render_pass *base, struct wlr_box region, float factor, bool filtered) {
     struct pass *p = owned_pass(base);
     struct rediwm_scene_renderer *r = p->renderer;
     if (p->failed) return;
     if (!r->has_backdrops || p->redirected || region.width <= 0 || region.height <= 0 ||
-            region.width > 16384 || region.height > 16384 || !isfinite(factor) || factor < 1 || factor > 64) {
+            region.width > 16384 || region.height > 16384 ||
+            region.x > INT_MAX - region.width || region.y > INT_MAX - region.height ||
+            !isfinite(factor) || factor < 1 || factor > 64) {
         p->failed = true;
         return;
     }
-    // Whole pixels of the image: it covers a little more than the region.
+    struct wlr_box buffer = {0, 0, p->buffer->width, p->buffer->height};
+    if (!wlr_box_intersection(&p->valid, &region, &buffer)) { p->failed = true; return; }
+    // Whole pixels of the blur: it covers a little more than the region.
     const int small_w = (int)ceilf(region.width / factor), small_h = (int)ceilf(region.height / factor);
     const bool linear = p->linear != NULL;
     struct blur_scratch *scratch = &r->scratch[linear];
     const int width = scratch->prefix.width > small_w ? scratch->prefix.width : small_w;
     const int height = scratch->prefix.height > small_h ? scratch->prefix.height : small_h;
-    if (!scene_target_size(r, &scratch->prefix, linear, false, width, height) ||
-            !scene_target_size(r, &scratch->temp, linear, false, width, height)) {
+    // Reusing one pair across different output shapes can make the grown
+    // extent much larger than this capture. Retry at the same pixel density.
+    if (!size_blur_scratch(r, scratch, linear, width, height) &&
+            ((width == small_w && height == small_h) || !size_blur_scratch(r, scratch, linear, small_w, small_h))) {
+        scene_target_finish(r, &scratch->prefix);
+        scene_target_finish(r, &scratch->temp);
         p->failed = true;
+        scene_pass_target(p, p->linear, p->buffer->width, p->buffer->height);
         return;
     }
-    p->factor = factor;
-    p->small_w = small_w;
-    p->small_h = small_h;
-    struct wlr_box buffer = {0, 0, p->buffer->width, p->buffer->height};
-    if (!wlr_box_intersection(&p->valid, &region, &buffer)) { p->failed = true; return; }
+    struct rediwm_linear_target *capture = &scratch->capture;
+    if (filtered && !scratch->capture_failed && !scene_target_size(r, capture, linear, false,
+            capture->width > region.width ? capture->width : region.width,
+            capture->height > region.height ? capture->height : region.height)) {
+        scene_target_finish(r, capture);
+        scratch->capture_failed = true;
+        wlr_log(WLR_INFO, "backdrop capture: filtered fell back to reduced (could not allocate %s scratch)",
+            linear ? "linear" : "SDR");
+    }
+    filtered = filtered && !scratch->capture_failed;
+    p->blur_factor = factor;
+    p->blur_w = small_w;
+    p->blur_h = small_h;
+    p->factor = filtered ? 1 : factor;
+    p->small_w = filtered ? region.width : small_w;
+    p->small_h = filtered ? region.height : small_h;
     p->region = region;
     p->redirected = true;
     p->targets_set = 0;
-    scene_pass_target(p, &scratch->prefix, small_w, small_h);
+    scene_pass_target(p, filtered ? capture : &scratch->prefix, p->small_w, p->small_h);
     scene_pass_clear(p, 1);
 }
+
+void rediwm_scene_pass_begin_backdrop(struct wlr_render_pass *base, struct wlr_box region, float factor) {
+    begin_backdrop(base, region, factor, false);
+}
+
+static bool can_filter_backdrop(struct pass *p, struct wlr_box region, float scale) {
+    struct rediwm_scene_renderer *r = p->renderer;
+    if (p->vk || scale != 1) {
+        static bool warned;
+        if (!warned) wlr_log(WLR_INFO, "backdrop capture: filtered fell back to reduced (requires GLES2 at scale 1)");
+        warned = true;
+        return false;
+    }
+    if (!r->area_reduce_tried) {
+        r->area_reduce_tried = true;
+        if (!scene_pass_program_init(r, &r->area_reduce, PROGRAM_BIT_NONE, SHADER_AREA_REDUCE, 0))
+            wlr_log(WLR_INFO, "backdrop capture: filtered fell back to reduced (area shader unavailable)");
+    }
+    if (region.width > r->target_limit[0] || region.height > r->target_limit[1]) {
+        static bool warned;
+        if (!warned) wlr_log(WLR_INFO, "backdrop capture: filtered fell back to reduced (viewport too large)");
+        warned = true;
+        return false;
+    }
+    return r->area_reduce.id != 0;
+}
+
+void rediwm_scene_pass_begin_effect_backdrop(struct wlr_render_pass *base, struct wlr_box region, float scale) {
+    static enum { UNREAD, REDUCED, HALF, FULL, FILTERED } mode = UNREAD;
+    if (mode == UNREAD) {
+        const char *name = getenv("REDIWM_BACKDROP_CAPTURE");
+        if (name && strcmp(name, "half") == 0) mode = HALF;
+        else if (!name || strcmp(name, "full") == 0) mode = FULL;
+        else if (name && strcmp(name, "filtered") == 0) mode = FILTERED;
+        else mode = REDUCED;
+        if (name && mode == REDUCED && strcmp(name, "reduced") != 0)
+            wlr_log(WLR_INFO, "backdrop capture: unknown mode '%s', using reduced", name);
+        else wlr_log(WLR_INFO, "backdrop capture: %s", mode == REDUCED ? "reduced" : mode == FULL ? "full" : name);
+    }
+    struct pass *p = owned_pass(base);
+    if (p->failed) return;
+    const float factor = mode == HALF ? 2 : mode == FULL ? 1 : 4 * scale;
+    begin_backdrop(base, region, factor, mode == FILTERED && can_filter_backdrop(p, region, scale));
+}
+
+static void reduce_backdrop(struct pass *p, struct blur_scratch *scratch) {
+    struct program *g = &p->renderer->area_reduce;
+    const int left = p->valid.x - p->region.x, top = p->valid.y - p->region.y;
+    scene_pass_bind(p, g, WLR_RENDER_BLEND_MODE_NONE);
+    uniform_2f(g, g->loc.src_scale, p->blur_w, p->blur_h);
+    uniform_2f(g, g->loc.step_uv, 1.f / scratch->capture.width, 1.f / scratch->capture.height);
+    uniform_4f(g, g->loc.limits, left + .5f, top + .5f,
+        left + p->valid.width - .5f, top + p->valid.height - .5f);
+    scene_pass_target(p, &scratch->prefix, p->blur_w, p->blur_h);
+    scene_pass_sample_target(p, &scratch->capture, false);
+    scene_pass_draw(p, NULL);
+}
+static void upload_paired_blur(struct rediwm_scene_renderer *r, float sigma) {
+    if (r->uploaded_blur_sigma == sigma) return;
+    const size_t capacity = sizeof(r->blur_kernels) / sizeof(r->blur_kernels[0]);
+    size_t index = 0;
+    while (index < capacity && r->blur_kernels[index].sigma != sigma) index++;
+    if (index == capacity) {
+        index = r->next_blur_kernel;
+        r->next_blur_kernel = (index + 1) % capacity;
+        struct blur_kernel *kernel = &r->blur_kernels[index];
+        const double exponent = -.5 / ((double)sigma * sigma);
+        double weights[12], norm = 1;
+        for (int i = 0; i < 12; i++) {
+            const double near_at = 2 * i + 1, far_at = near_at + 1;
+            const double near_weight = exp(exponent * near_at * near_at);
+            const double far_weight = exp(exponent * far_at * far_at);
+            weights[i] = near_weight + far_weight;
+            kernel->pairs[i][1] = weights[i] > 0 ? far_weight / weights[i] : 0;
+            norm += 2 * weights[i];
+        }
+        kernel->sigma = sigma;
+        kernel->center_weight = 1 / norm;
+        for (int i = 0; i < 12; i++) kernel->pairs[i][0] = weights[i] / norm;
+    }
+    const struct blur_kernel *kernel = &r->blur_kernels[index];
+    struct program *g = &r->blur_paired;
+    uniform_1f(g, g->loc.center_weight, kernel->center_weight);
+    uniform_2fv(g, g->loc.tap_pairs, 12, &kernel->pairs[0][0]);
+    r->uploaded_blur_sigma = sigma;
+}
+
 void rediwm_scene_pass_end_backdrop(struct wlr_render_pass *base, struct rediwm_backdrop **out, float sigma) {
     struct pass *p = owned_pass(base);
     struct rediwm_scene_renderer *r = p->renderer;
@@ -55,31 +171,44 @@ void rediwm_scene_pass_end_backdrop(struct wlr_render_pass *base, struct rediwm_
     struct blur_scratch *scratch = &r->scratch[linear];
     if (p->failed || !isfinite(sigma) || sigma <= 0 || sigma > 1024) {
         p->failed = true;
-        scene_pass_target(p, p->linear, p->buffer->width, p->buffer->height);
-        return;
+        goto restore;
     }
     struct rediwm_backdrop *b = *out;
     if (!b) {
         b = calloc(1, sizeof(*b));
-        if (!b) { p->failed = true; return; }
+        if (!b) { p->failed = true; goto restore; }
         *out = b;
     }
-    const int small_w = p->small_w, small_h = p->small_h;
-    if (!scene_target_size(r, &b->image, linear, false, small_w, small_h)) { p->failed = true; return; }
+    const int small_w = p->blur_w, small_h = p->blur_h;
+    if (!scene_target_size(r, &b->image, linear, false, small_w, small_h)) {
+        scene_target_finish(r, &b->image);
+        p->failed = true;
+        goto restore;
+    }
     b->x = p->region.x;
     b->y = p->region.y;
-    b->extent_w = small_w * p->factor;
-    b->extent_h = small_h * p->factor;
+    b->extent_w = small_w * p->blur_factor;
+    b->extent_h = small_h * p->blur_factor;
+    const bool filtered = p->factor != p->blur_factor;
+    if (filtered) reduce_backdrop(p, scratch);
     // Separable blur: horizontal into scratch, vertical into the backdrop. Only
     // what lies in the buffer is read: beyond it the edge is replicated.
-    struct program *g = &r->blur;
-    scene_pass_bind(p, g, WLR_RENDER_BLEND_MODE_NONE);
     const float aw = scratch->prefix.width, ah = scratch->prefix.height;
-    const float vx1 = (p->valid.x - p->region.x) / p->factor, vy1 = (p->valid.y - p->region.y) / p->factor;
-    const float vx2 = fminf(small_w, (p->valid.x + p->valid.width - p->region.x) / p->factor);
-    const float vy2 = fminf(small_h, (p->valid.y + p->valid.height - p->region.y) / p->factor);
+    const float factor = p->blur_factor;
+    const float vx1 = filtered ? 0 : (p->valid.x - p->region.x) / factor;
+    const float vy1 = filtered ? 0 : (p->valid.y - p->region.y) / factor;
+    const float vx2 = filtered ? small_w : fminf(small_w, (p->valid.x + p->valid.width - p->region.x) / factor);
+    const float vy2 = filtered ? small_h : fminf(small_h, (p->valid.y + p->valid.height - p->region.y) / factor);
+    const float effective_sigma = sigma / factor;
+    // Below one valid texel the original limits can be inverted. Keep those
+    // cases and degenerate shader sigma values on their existing path.
+    const bool paired = r->blur_paired.id && vx2 - vx1 >= 1 && vy2 - vy1 >= 1 &&
+        effective_sigma * effective_sigma >= FLT_MIN;
+    struct program *g = paired ? &r->blur_paired : &r->blur;
+    scene_pass_bind(p, g, WLR_RENDER_BLEND_MODE_NONE);
     uniform_2f(g, g->loc.src_scale, small_w / aw, small_h / ah);
-    uniform_1f(g, g->loc.sigma, sigma / p->factor);
+    if (paired) upload_paired_blur(r, effective_sigma);
+    else uniform_1f(g, g->loc.sigma, effective_sigma);
     scene_pass_target(p, &scratch->temp, small_w, small_h);
     scene_pass_sample_target(p, &scratch->prefix, false);
     uniform_2f(g, g->loc.step_uv, 1.f / aw, 0);
@@ -90,6 +219,7 @@ void rediwm_scene_pass_end_backdrop(struct wlr_render_pass *base, struct rediwm_
     uniform_2f(g, g->loc.step_uv, 0, 1.f / ah);
     uniform_4f(g, g->loc.limits, .5f / aw, (vy1 + .5f) / ah, (small_w - .5f) / aw, (vy2 - .5f) / ah);
     scene_pass_draw(p, NULL);
+restore:
     scene_pass_target(p, p->linear, p->buffer->width, p->buffer->height);
 }
 void rediwm_scene_pass_add_backdrop(struct wlr_render_pass *base, const struct rediwm_pass_shape *shape,

@@ -107,7 +107,14 @@ struct rediwm_scene_renderer {
     bool polys_tried, has_polys;
     // Backdrops (stage 5b), built by enable_backdrops: the blur, and scratch the
     // size of the largest region so far: the copy, and the horizontal pass.
-    struct program blur, ribbon;
+    struct program blur, blur_paired, area_reduce, ribbon;
+    struct blur_kernel {
+        float sigma, center_weight, pairs[12][2];
+    } blur_kernels[16];
+    unsigned next_blur_kernel;
+    float uploaded_blur_sigma;
+    bool area_reduce_tried;
+    GLint target_limit[2];
     struct program pane;
     // The center pane and the narrower side panes each keep a texture of
     // their own size, so drawing all three reallocates neither.
@@ -120,7 +127,10 @@ struct rediwm_scene_renderer {
     struct rediwm_linear_target *pane_source;
     int pane_used_w, pane_used_h;
     GLuint ribbon_vertices;
-    struct blur_scratch { struct rediwm_linear_target prefix, temp; } scratch[2];
+    struct blur_scratch {
+        struct rediwm_linear_target capture, prefix, temp;
+        bool capture_failed;
+    } scratch[2];
     bool has_backdrops, backdrops_tried;
     // Linear-light programs, built by enable_linear the first time an
     // output blends in linear light and never otherwise: the shaped programs
@@ -156,12 +166,14 @@ struct pass {
     unsigned targets_set;
     int blend_mode;
     float dim_brightness, dim_saturation; // rediwm_scene_pass_set_dim
-    // Between begin_backdrop and end_backdrop draws land in a quarter-size image
-    // of `region` (stage 5f): boxes move by its origin, scissors shrink by four.
+    // Backdrops, panes and cards redirect draws into the active capture viewport.
+    // Boxes move by the region origin and scissors shrink by the capture factor.
     bool redirected;
     struct wlr_box region, valid; // device pixels; `valid` is the part in the buffer
-    float factor;                 // device pixels per pixel of the image
-    int small_w, small_h;
+    float factor;                 // device pixels per capture pixel
+    int small_w, small_h;         // active capture viewport
+    float blur_factor;            // device pixels per Gaussian input pixel
+    int blur_w, blur_h;            // active Gaussian viewport
     // A linear pass (rediwm_scene_pass_begin_linear) draws into this FP16 image
     // of the buffer and reaches the buffer only through rediwm_scene_pass_encode,
     // after which nothing more may be drawn.

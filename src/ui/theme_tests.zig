@@ -102,7 +102,9 @@ test "writeInto then parse round-trips every field" {
     t.window_inner_border_width = 3;
     t.glass = .{ 0.2, 0.4, 0.6, 0.56 };
     t.taskbar_bg = .{ 0.1, 0.2, 0.3, 0.62 };
+    t.taskbar_chip_soft = true;
     t.start_button_icon = "/tmp/custom logo.svg";
+    t.start_button_icon_adaptive = true;
     t.shadow_size = 32;
     t.shadow = .{ 0, 0, 0, 0.45 };
 
@@ -114,6 +116,7 @@ test "writeInto then parse round-trips every field" {
     // writeInto omits unchanged fonts; parse keeps their borrowed defaults.
     defer std.testing.allocator.free(parsed.start_button_icon);
     try std.testing.expectEqualStrings(t.start_button_icon, parsed.start_button_icon);
+    try std.testing.expect(parsed.start_button_icon_adaptive);
     try std.testing.expect(parsed.clock_bold and parsed.clock_italic);
 
     var taskbar_buf: std.ArrayList(u8) = .empty;
@@ -125,6 +128,7 @@ test "writeInto then parse round-trips every field" {
         const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
         try std.testing.expect(try applyTaskbarKey(std.testing.allocator, &taskbar_theme, std.mem.trim(u8, line[0..eq], " "), std.mem.trim(u8, line[eq + 1 ..], " ")));
     }
+    try std.testing.expect(taskbar_theme.taskbar_chip_soft);
     try std.testing.expect(taskbarTokensEql(t, taskbar_theme));
 
     inline for (number_keys) |name| try std.testing.expectEqual(@field(t, name), @field(parsed, name));
@@ -234,6 +238,18 @@ test "only the RediWM Dark and Light presets disable button edge shading" {
         const tokens = try parse(arena.allocator(), preset.bytes);
         const flat = std.mem.eql(u8, preset.id, "rediwm-dark") or std.mem.eql(u8, preset.id, "rediwm-light");
         try std.testing.expectEqual(!flat, tokens.button_edge_shading);
+    }
+}
+
+test "only the selected light presets opt into soft taskbar chips" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for (@import("theme_presets.zig").bundled) |preset| {
+        const tokens = try parse(arena.allocator(), preset.bytes);
+        const soft = for ([_][]const u8{ "amber-dawn", "arctic-blue", "classic-95", "paper-slate", "rediwm-light" }) |id| {
+            if (std.mem.eql(u8, preset.id, id)) break true;
+        } else false;
+        try std.testing.expectEqual(soft, tokens.taskbar_chip_soft);
     }
 }
 

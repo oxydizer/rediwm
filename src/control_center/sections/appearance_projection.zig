@@ -42,9 +42,6 @@ pub fn build(out: *Section) Widget {
     out.projection_children[3] = toggleRow(&out.popup_projection_children, i18n.tr("Project taskbar popups"), "popup_projection", config.popup_projection, out, &Toggle("popup_projection", "popup_projection_children").changed);
     out.projection_children[4] = toggleRow(&out.start_projection_children, i18n.tr("Project the start menu"), "start_projection", config.start_projection, out, &Toggle("start_projection", "start_projection_children").changed);
     out.projection_children[12] = segmentedRow(&out.projection_opening_children, i18n.tr("Opening"), "projection_opening", &.{ i18n.msg("Grow"), i18n.msg("Scan in") }, @backingInt(config.projection_opening), out, &EnumChoice("projection_opening", "projection_opening_children").changed);
-    out.projection_children[13] = segmentedRow(&out.projection_motion_children, i18n.tr("Beam motion"), "projection_motion", &.{ i18n.msg("Off"), i18n.msg("On open"), i18n.msg("Now and then"), i18n.msg("Always") }, @backingInt(config.projection_motion), out, &EnumChoice("projection_motion", "projection_motion_children").changed);
-    out.projection_children[14] = segmentedRow(&out.projection_motion_style_children, i18n.tr("Motion style"), "projection_motion_style", &.{ i18n.msg("Scan line"), i18n.msg("Outline trace"), i18n.msg("Both") }, @backingInt(config.projection_motion_style), out, &EnumChoice("projection_motion_style", "projection_motion_style_children").changed);
-    out.projection_children[15] = segmentedRow(&out.projection_period_children, i18n.tr("Pass every"), "projection_motion_period", &.{ i18n.msg("2 s"), i18n.msg("5 s"), i18n.msg("10 s") }, periodIndex(config.projection_motion_period), out, &onPeriodChanged);
     out.projection_children[5] = unitGroup(out, px_projection_opacity, i18n.tr("Projected surface opacity"), config.projection_surface_opacity * 100, 55, 92, 1, &Slider(px_projection_opacity, "projection_surface_opacity", 100, "%").changed, "%");
     out.projection_children[6] = unitGroup(out, px_projection_intensity, i18n.tr("Beam intensity"), config.projection_beam_intensity * 100, 8, 100, 1, &Slider(px_projection_intensity, "projection_beam_intensity", 100, "%").changed, "%");
     out.projection_children[7] = unitGroup(out, px_projection_haze, i18n.tr("Haze density"), config.projection_haze * 100, 0, 100, 1, &Slider(px_projection_haze, "projection_haze", 100, "%").changed, "%");
@@ -52,8 +49,10 @@ pub fn build(out: *Section) Widget {
     out.projection_children[9] = unitGroup(out, px_projection_duration, i18n.tr("Projection time"), @floatFromInt(config.projection_duration_ms), 140, 360, 5, &Slider(px_projection_duration, "projection_duration_ms", 1, "ms").changed, "ms");
     out.projection_children[10] = unitGroup(out, px_projection_blur, i18n.tr("Backdrop blur"), config.projection_blur, 0, 32, 1, &Slider(px_projection_blur, "projection_blur", 1, "px").changed, "px");
     out.projection_children[11] = toggleRow(&out.projection_sheen_children, i18n.tr("Optical sheen"), "projection_sheen", config.projection_sheen, out, &Toggle("projection_sheen", "projection_sheen_children").changed);
-    out.projection_children[16] = toggleRow(&out.projection_beams_children, i18n.tr("Laser beams"), "projection_beams", config.projection_beams, out, &Toggle("projection_beams", "projection_beams_children").changed);
-    out.projection_children[17] = toggleRow(&out.projection_widget_focus_children, i18n.tr("Project the hovered control"), "projection_widget_focus", config.projection_widget_focus, out, &Toggle("projection_widget_focus", "projection_widget_focus_children").changed);
+    out.projection_children[13] = toggleRow(&out.projection_outline_trace_children, i18n.tr("Outline trace"), "projection_outline_trace", config.projection_outline_trace, out, &Toggle("projection_outline_trace", "projection_outline_trace_children").changed);
+    out.projection_children[14] = toggleRow(&out.projection_beams_children, i18n.tr("Smoke"), "projection_beams", config.projection_beams, out, &Toggle("projection_beams", "projection_beams_children").changed);
+    out.projection_children[15] = toggleRow(&out.projection_widget_focus_children, i18n.tr("Project the hovered control"), "projection_widget_focus", config.projection_widget_focus, out, &Toggle("projection_widget_focus", "projection_widget_focus_children").changed);
+    out.projection_children[16] = toggleRow(&out.text_field_focus_trace_children, i18n.tr("Text field focus trace"), "text_field_focus_trace", config.text_field_focus_trace, out, &Toggle("text_field_focus_trace", "text_field_focus_trace_children").changed);
     syncWidgetFocus(out);
     const slider_names = .{
         .{ px_projection_opacity, "projection_surface_opacity" },
@@ -66,11 +65,11 @@ pub fn build(out: *Section) Widget {
     inline for (slider_names) |entry| out.px[entry[0]].header_children[0].name = entry[1];
     syncSmokeControls(out, config.popup_material_enabled);
     // Keep motion together before the surface and beam appearance controls.
-    for ([_]usize{ 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 }, &out.projection_details) |index, *detail|
+    for ([_]usize{ 12, 13, 16, 5, 6, 7, 8, 9, 10, 11 }, &out.projection_details) |index, *detail|
         detail.* = out.projection_children[index];
     @memcpy(out.projection_main[0..5], out.projection_children[0..5]);
-    out.projection_main[5] = out.projection_children[16];
-    out.projection_main[6] = out.projection_children[17];
+    out.projection_main[5] = out.projection_children[14];
+    out.projection_main[6] = out.projection_children[15];
     out.projection_main[7] = out.projection_advanced.advanced(out.cc, .projection_advanced, .{
         .kind = .container,
         .direction = .column,
@@ -79,18 +78,6 @@ pub fn build(out: *Section) Widget {
         .children = &out.projection_details,
     });
     return .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = &out.projection_main };
-}
-
-const period_presets = [_]f32{ 2, 5, 10 };
-
-/// The preset nearest the configured period (any value from 1 to 20 s is
-/// accepted in the config file).
-fn periodIndex(seconds: f32) usize {
-    var best: usize = 0;
-    for (period_presets, 0..) |preset, i| {
-        if (@abs(preset - seconds) < @abs(period_presets[best] - seconds)) best = i;
-    }
-    return best;
 }
 
 fn segmentedRow(children: *[2]Widget, label: []const u8, name: []const u8, comptime labels: []const i18n.Message, selected: usize, out: *Section, on_change: *const fn (?*anyopaque, usize, usize) void) Widget {
@@ -124,30 +111,15 @@ fn EnumChoice(comptime key: []const u8, comptime children: []const u8) type {
     };
 }
 
-fn onPeriodChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    if (index >= period_presets.len) return;
-    const self = section(owner);
-    const server = self.cc.server;
-    const seconds = period_presets[index];
-    if (server.config.compositor.projection_motion_period == seconds) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "projection_motion_period", seconds) catch |err| {
-        std.log.warn("could not save projection_motion_period: {}", .{err});
-        self.projection_period_children[1].kind.segmented.selected = periodIndex(server.config.compositor.projection_motion_period);
-        self.projection_period_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.projection_motion_period = seconds;
-    @import("../../taskbar/preview.zig").closeAll(server);
-    server.scheduleFrames();
-}
-
-/// Smoke is a popup background effect: haze and drift apply only while it
-/// is on (`popup_material.beamHaze`), and are disabled otherwise.
+/// Haze and drift also control the independent hovered-control cone.
 pub fn syncSmokeControls(out: *Section, materials_on: bool) void {
+    const config = out.cc.server.config.compositor;
+    const enabled = materials_on or (config.projection_widget_focus and
+        (config.start_projection or config.popup_projection));
     for ([_]usize{ px_projection_haze, px_projection_drift }) |idx| {
         const slider = &out.px[idx].header_children[0];
-        if (slider.kind.slider.disabled == !materials_on) continue;
-        slider.kind.slider.disabled = !materials_on;
+        if (slider.kind.slider.disabled == !enabled) continue;
+        slider.kind.slider.disabled = !enabled;
         slider.markDirty();
     }
 }
@@ -184,6 +156,7 @@ fn Toggle(comptime key: []const u8, comptime children: []const u8) type {
             @field(server.config.compositor, key) = on;
             if (comptime @import("../../taskbar/preview.zig").settingAffectsPreview(key)) @import("../../taskbar/preview.zig").closeAll(server);
             syncWidgetFocus(self);
+            syncSmokeControls(self, server.config.compositor.popup_material_enabled);
             applied(server, was);
         }
     };

@@ -138,12 +138,29 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
             }
         }
         if (out->hold_glass && c->carried && !reblur) out->glass_deferred = true;
+        // D3.5d experiment B (also half of C): re-take this blur every frame,
+        // so a kept one can be ruled out (or in) as the flicker's source. A
+        // held effect keeps its carry unless REDIWM_D3_HOLD_OVERRIDE=1 asks
+        // for the held case too — the plain window drag under investigation
+        // holds no bar, but camera motion and edge pans hold every glass,
+        // and their end-of-hold refresh is a candidate for the abrupt
+        // transition the recordings show.
+        if (!reblur && (scene_output_experiment() & EXPERIMENT_FORCED_REFRESH) &&
+                (!held || scene_output_experiment_holds()))
+            reblur = true;
         e->reblur = reblur;
         if (reblur) {
             const struct wlr_box own = device_box(e->box, v);
             pixman_region32_union_rect(changed, changed, own.x, own.y, own.width, own.height);
+            // Text coloured by this blur may turn: all of it, wherever it is.
+            scene_output_contrast_damage(entries, len, e->glass.serial, v, changed);
         }
     }
+    // An effect not drawn here this frame (destroyed, hidden, on another output)
+    // leaves the text that read it to its own colour: all of it, once, before
+    // its cache goes (scene_output_render_frame drops unseen caches).
+    wl_list_for_each(c, &os->caches, link)
+        if (!c->seen) scene_output_contrast_damage(entries, len, c->serial, v, changed);
     pixman_region32_fini(&unexplained);
     pixman_region32_fini(&a.explained);
     wl_array_release(&a.events);

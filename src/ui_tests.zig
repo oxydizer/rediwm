@@ -32,6 +32,7 @@ test {
     _ = @import("input/repeat_keys.zig");
     _ = @import("keyboard/process.zig");
     _ = @import("input/wheel_debounce.zig");
+    _ = @import("input/titlebar_wheel.zig");
     _ = @import("input_sources.zig");
     _ = @import("pointer_identity.zig");
     _ = @import("pointer_presentation.zig");
@@ -71,6 +72,7 @@ test {
     _ = @import("taskbar/battery_highlight.zig");
     _ = @import("panel_present.zig");
     _ = @import("panel_buffer.zig");
+    _ = @import("popup_foreground.zig");
     _ = @import("caret_overlay.zig");
     _ = @import("panel_paint.zig");
     _ = @import("resize.zig");
