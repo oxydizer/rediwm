@@ -273,8 +273,7 @@ msgstr "Permitir conexões deste dispositivo sem perguntar."
 msgid "Allow pairing with this device?"
 msgstr "Permitir o pareamento com este dispositivo?"
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 msgid "Allow tearing in games"
 msgstr "Permitir tearing em jogos"
 
@@ -2403,10 +2402,6 @@ msgstr "A operação de arquivos falhou"
 #: src/delete_dialog.zig
 msgid "Files and folders in this selection"
 msgstr "Arquivos e pastas desta seleção"
-
-#: src/files/app_paint.zig
-msgid "Filter"
-msgstr "Filtrar"
 
 #: src/editor/app.zig
 msgid "Find"
@@ -6222,8 +6217,7 @@ msgstr "Usuários"
 msgid "Uses the main theme. Apply again after changing it; restart apps to see the colors."
 msgstr "Usa o tema principal. Aplique novamente após alterá-lo; reinicie os aplicativos para ver as cores."
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 msgid "Variable refresh rate"
 msgstr "Taxa de atualização variável"
 
@@ -7424,7 +7418,6 @@ msgstr ""
 msgid "mouse touchpad trackball default custom inherit"
 msgstr ""
 
-
 #. SSH settings draft; native review pending.
 #, fuzzy
 msgid "A file already exists at that location. Choose another name."
@@ -7794,8 +7787,7 @@ msgstr "Horizontal"
 msgid "Vertical"
 msgstr "Vertical"
 
-#: src/control_center/search_index.zig
-#: src/control_center/sections/display.zig
+#: src/control_center/search_index.zig src/control_center/sections/display.zig
 #, fuzzy
 msgid "Scrolling direction"
 msgstr "Direção da rolagem"
