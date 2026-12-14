@@ -535,7 +535,8 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     ipc.action('pointer_button', {"button": 272, "pressed": pressed})
                 if list_view:
                     for rect in ([box] if same_window else [box, dest]):
-                        move(rect["x"] + 367, rect["y"] + 80)
+                        # Details lives at the right end of the single navigation row.
+                        move(rect["x"] + rect["width"] - 38, rect["y"] + 21)
                         button(True)
                         button(False)
                     time.sleep(.3)
@@ -552,6 +553,11 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     button(False)
                     time.sleep(.7)
                 if not same_window:
+                    # The destination was focused by the Details click. Select
+                    # the payload in the source, not in the receiving window.
+                    ipc.action('focus_window', {"id": src["id"]})
+                    wait_for(lambda: any(w["id"] == src["id"] and w["is_focused"] for w in ipc.get_windows()),
+                             "source did not regain focus before Ctrl+A")
                     for key, pressed in ((29, True), (30, True), (30, False), (29, False)):
                         ipc.action('key', {"keycode": key, "pressed": pressed})
                 if copy:
@@ -595,7 +601,19 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                 button(False)
                 if expected_copy:
                     ipc.action('key', {"keycode": 29, "pressed": False})
-                wait_for(lambda: (target / name).exists(), "file did not arrive at drop destination")
+                try:
+                    wait_for(lambda: (target / name).exists(), "file did not arrive at drop destination")
+                except TimeoutError:
+                    if spring:
+                        print("Fixture entries:", sorted(str(p.relative_to(home)) for p in home.rglob("*")))
+                        for path in sorted(tmp.glob("files-*.log")):
+                            lines = path.read_text(errors="replace").splitlines()
+                            events = [line for line in lines if any(name in line for name in (
+                                ".start_drag(", ".receive(", ".send(", ".drop(", ".set_actions(",
+                                ".action(", ".dnd_finished(", ".dnd_drop_performed(", ".cancelled(",
+                            ))]
+                            print(path.name, *events[-25:], sep="\n")
+                    raise
                 assert (target / name).read_text() == "transfer payload"
                 if expected_copy:
                     assert (source / name).read_text() == "transfer payload"
