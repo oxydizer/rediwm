@@ -111,3 +111,7 @@ Owner accepts ordinary desktop device behavior rather than adversarial hardware 
 ## B.4e — Installed Linux package qualification (2026-12-14)
 
 Owner reports 17 PASS, zero FAIL, one unverified on installed branch package (build fix 84fc01d7). Default behavior 5/5: visibility enabled, automount disabled, internal/network excluded, insertion does not mount, manual Files mount appears on Desktop. Automount 6/6: enable does not mount existing attachment, reconnect mounts, no Files auto-open, Desktop eject suppresses remount, reconnect mounts again, Files eject removes icon. Lifecycle 4/4: locked insertion and unlock do not mount, unlocked reconnect mounts, restart does not mount existing attachment. Desktop regression 2/2: volume drop and open pass. SD card unverified. FreeBSD and final automated regression qualification remain outstanding. No merge authorization implied.
+
+### Final Debug qualification
+
+Owner reports `zig build test` PASS at `a1f923a307ac7517fb6d378bff1a0e7c4e5efbf5`: UI 895 passed, 2 skipped, 0 failed; Files 1046 passed, 6 skipped, 0 failed; configuration 169 passed. Storage transport and private D-Bus tests passed. Authentication and greeter fixture initialization corrections are qualified. Native Linux USB qualification remains 17 passed, 0 failed. Native SD and FreeBSD remain unqualified. The accepted interim Desktop volume-drop authorization weakness remains a separate follow-up. No merge authorization is implied.
