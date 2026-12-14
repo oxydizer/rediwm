@@ -214,6 +214,7 @@ pub const px_dock_opacity = 20;
 pub const px_dock_radius = 21;
 /// 22–27 are the projection sliders and 28 is the popup material intensity.
 pub const px_taskbar_width = 29;
+pub const px_taskbar_material_intensity = 30;
 
 pub const Section = struct {
     cc: *panel.ControlCenter = undefined,
@@ -325,15 +326,14 @@ pub const Section = struct {
     terminal_opacity_header_children: [2]Widget = undefined,
     terminal_opacity_group_children: [2]Widget = undefined,
     terminal_opacity_value_buf: [16]u8 = undefined,
-    px: [px_taskbar_width + 1]PxControl = @splat(.{}),
+    px: [px_taskbar_material_intensity + 1]PxControl = @splat(.{}),
     projection_children: [18]Widget = undefined,
     projection_advanced: Disclosure = .{},
     projection_details: [11]Widget = undefined,
     /// Title, the primary switches, then the folded motion and look controls.
     projection_main: [8]Widget = undefined,
     projection_widget_focus_children: [2]Widget = undefined,
-    material_children: [5]Widget = undefined,
-    material_enabled_children: [2]Widget = undefined,
+    material_children: [6]Widget = undefined,
     material_preset_children: [2]Widget = undefined,
     material_animated_children: [2]Widget = undefined,
     projection_opening_children: [2]Widget = undefined,
@@ -346,7 +346,7 @@ pub const Section = struct {
     start_projection_children: [2]Widget = undefined,
     projection_beams_children: [2]Widget = undefined,
     projection_sheen_children: [2]Widget = undefined,
-    taskbar_section_children: [17]Widget = undefined,
+    taskbar_section_children: [16]Widget = undefined,
     taskbar_material_children: [2]Widget = undefined,
     taskbar_position_children: [2]Widget = undefined,
     taskbar_icons_children: [2]Widget = undefined,

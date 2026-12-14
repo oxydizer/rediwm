@@ -34,6 +34,18 @@ pub fn saveCursorThemes(allocator: std.mem.Allocator, io: Io, path: []const u8, 
     try writeChecked(allocator, io, path, result, original);
 }
 
+/// Save a material selection as one transaction. None retains the preset.
+pub fn saveMaterial(a: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, preset: ?@FieldType(loader.CompositorConfig, key)) !void {
+    if (path.len == 0) return error.NoConfigPath;
+    const original = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    defer a.free(original);
+    const enabled = try patch(a, original, "compositor", key ++ "_enabled", preset != null);
+    defer a.free(enabled);
+    const selected = if (preset) |value| try patch(a, enabled, "compositor", key, value) else null;
+    defer if (selected) |value| a.free(value);
+    try writeChecked(a, io, path, selected orelse enabled, original);
+}
+
 pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: @FieldType(loader.CompositorConfig, key)) !void {
     if (@typeInfo(@TypeOf(value)) == .optional) {
         try save(allocator, io, path, "compositor", key, value orelse return error.InvalidValue);
