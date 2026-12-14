@@ -407,6 +407,9 @@ pub const source =
     \\show_trash = true
     \\show_mounted_volumes = true
     \\
+    \\[storage]
+    \\automount_removable = false
+    \\
     \\# [notifications]
     \\# daemon = "dunst"            # optional external daemon; restart required
     \\# game_dnd = true             # no toasts over a fullscreen or borderless game (critical still show)

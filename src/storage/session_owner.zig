@@ -25,6 +25,7 @@ pub const Owner = struct {
     attachment_source: ?*wl.EventSource = null,
     records: []const volumes.Record = &.{},
     admission: coordinator.Coordinator = .{},
+    enabled: bool = false,
 
     fn create(server: *Server) !*Owner {
         const self = try gpa.create(Owner);
@@ -45,7 +46,7 @@ pub const Owner = struct {
             return;
         };
         self.attachments = source;
-        self.admission.baseline(.{}, self.admission.provider, source.baseline);
+        self.admission.baseline(.{ .enabled = true, .ready = true, .active = true, .unlocked = true, .linux = true }, self.admission.provider, source.baseline);
     }
 
     pub fn stopAttachments(self: *Owner) void {
@@ -82,6 +83,8 @@ pub const Owner = struct {
             if (generation != self.admission.provider) {
                 self.admission.invalidate();
                 self.admission.provider = generation;
+                self.stopAttachments();
+                if (self.enabled and generation != 0) self.startAttachments();
             }
         }
     }
@@ -99,7 +102,7 @@ pub const Owner = struct {
     }
 
     fn dispatchAutomatic(self: *Owner) void {
-        if (self.pending != null or !self.admission.gate.open()) return;
+        if (self.pending != null or !self.enabled or !self.admission.gate.open() or !sessionAllowed(self.server)) return;
         for (self.records) |*record| {
             const evidence = key(record);
             if (!self.admission.admit(evidence, volumes.eligibleUnmounted(record))) continue;
@@ -207,4 +210,26 @@ pub fn submitDesktop(server: *Server, request: @import("../desktop/mounted_volum
         return;
     }
     owner.pending = .{ .desktop = request };
+}
+
+fn sessionAllowed(server: *Server) bool {
+    if (@import("builtin").os.tag != .linux or server.greeter_mode or server.shutting_down or server.locker != null) return false;
+    return if (server.session) |session| session.active else false;
+}
+
+pub fn configure(server: *Server, enabled: bool) void {
+    const allowed = enabled and sessionAllowed(server);
+    const owner = server.storage_owner orelse blk: {
+        if (!allowed) return;
+        const created = Owner.create(server) catch return;
+        server.storage_owner = created;
+        break :blk created;
+    };
+    if (owner.enabled == allowed) return;
+    owner.enabled = allowed;
+    owner.stopAttachments();
+    if (allowed) {
+        owner.refreshRecords();
+        if (owner.admission.provider != 0) owner.startAttachments();
+    }
 }

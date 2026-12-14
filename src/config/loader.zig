@@ -476,6 +476,7 @@ pub const Config = struct {
     night_light: NightLightConfig = .{},
     notifications: NotificationsConfig = .{},
     desktop: DesktopConfig = .{},
+    automount_removable: bool = false,
     ipc: IpcConfig = .{},
     outputs: []OutputConfig = &.{},
     keybinds: []Keybind = &.{},
