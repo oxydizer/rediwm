@@ -6,6 +6,7 @@ pub const Order = struct {
     consumed: bool = false,
     automatic_in_flight: bool = false,
     manual_pending: usize = 0,
+    manual_in_flight: bool = false,
 
     // Consume even when dispatch fails. Never retry this insertion.
     pub fn automatic(self: *Order) bool {
@@ -24,7 +25,7 @@ pub const Order = struct {
     }
 
     pub fn manualReady(self: *const Order) bool {
-        return self.manual_pending != 0 and !self.automatic_in_flight;
+        return self.manual_pending != 0 and !self.automatic_in_flight and !self.manual_in_flight;
     }
 
     pub fn automaticDone(self: *Order) void {
@@ -32,8 +33,15 @@ pub const Order = struct {
         self.automatic_in_flight = false;
     }
 
+    pub fn beginManual(self: *Order) bool {
+        if (!self.manualReady()) return false;
+        self.manual_in_flight = true;
+        return true;
+    }
+
     pub fn manualDone(self: *Order) void {
-        std.debug.assert(self.manualReady());
+        std.debug.assert(self.manual_in_flight);
+        self.manual_in_flight = false;
         self.manual_pending -= 1;
     }
 };
@@ -43,6 +51,8 @@ test "manual intent suppresses automatic attempt even after failure" {
     try std.testing.expect(order.manual());
     try std.testing.expect(order.manualReady());
     try std.testing.expect(!order.automatic());
+    try std.testing.expect(order.beginManual());
+    try std.testing.expect(!order.beginManual());
     order.manualDone();
     try std.testing.expect(!order.automatic());
 }
@@ -54,6 +64,21 @@ test "manual eject waits for dispatched automatic mount to settle" {
     try std.testing.expect(!order.manualReady());
     order.automaticDone();
     try std.testing.expect(order.manualReady());
+    try std.testing.expect(order.beginManual());
+    try std.testing.expect(!order.beginManual());
     order.manualDone();
+    try std.testing.expect(!order.automatic());
+}
+
+test "manual requests serialize through completion" {
+    var order: Order = .{};
+    try std.testing.expect(order.manual());
+    try std.testing.expect(order.manual());
+    try std.testing.expect(order.beginManual());
+    try std.testing.expect(!order.beginManual());
+    order.manualDone();
+    try std.testing.expect(order.beginManual());
+    order.manualDone();
+    try std.testing.expect(!order.manualReady());
     try std.testing.expect(!order.automatic());
 }
