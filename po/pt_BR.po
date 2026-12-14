@@ -7889,3 +7889,60 @@ msgstr "Este volume é somente leitura."
 
 msgid "Unknown transfer outcome, check device connection"
 msgstr "Resultado da transferência desconhecido, verifique a conexão do dispositivo"
+
+msgid "Materials"
+msgstr "Materiais"
+
+msgid "Popup material"
+msgstr "Material dos pop-ups"
+
+msgid "Taskbar material"
+msgstr "Material da barra de tarefas"
+
+msgid "Popup material intensity"
+msgstr "Intensidade do material dos pop-ups"
+
+msgid "Taskbar material intensity"
+msgstr "Intensidade do material da barra de tarefas"
+
+msgid "Geometry"
+msgstr "Geometria"
+
+msgid "Window buttons"
+msgstr "Botões de janelas"
+
+msgid "Clock"
+msgstr "Relógio"
+
+msgid "Window previews"
+msgstr "Pré-visualizações de janelas"
+
+msgid "Start button"
+msgstr "Botão Iniciar"
+
+msgid "Popup projection"
+msgstr "Projeção de pop-ups"
+
+msgid "Animate material"
+msgstr "Animar material"
+
+msgid "Smoke"
+msgstr "Fumaça"
+
+msgid "Frosted glass"
+msgstr "Vidro fosco"
+
+msgid "Clear air"
+msgstr "Ar transparente"
+
+msgid "popup background smoke frosted glass clear air"
+msgstr "fundo pop-up fumaça vidro fosco ar transparente"
+
+msgid "popup background strength"
+msgstr "intensidade do fundo pop-up"
+
+msgid "taskbar glass clear air"
+msgstr "barra de tarefas vidro ar transparente"
+
+msgid "taskbar background strength"
+msgstr "intensidade do fundo da barra de tarefas"

@@ -7892,3 +7892,60 @@ msgstr "Dieses Laufwerk ist schreibgeschützt."
 
 msgid "Unknown transfer outcome, check device connection"
 msgstr "Unbekanntes Übertragungsergebnis, prüfen Sie die Geräteverbindung"
+
+msgid "Materials"
+msgstr "Materialien"
+
+msgid "Popup material"
+msgstr "Popup-Material"
+
+msgid "Taskbar material"
+msgstr "Taskleistenmaterial"
+
+msgid "Popup material intensity"
+msgstr "Popup-Materialintensität"
+
+msgid "Taskbar material intensity"
+msgstr "Taskleistenmaterialintensität"
+
+msgid "Geometry"
+msgstr "Geometrie"
+
+msgid "Window buttons"
+msgstr "Fensterschaltflächen"
+
+msgid "Clock"
+msgstr "Uhr"
+
+msgid "Window previews"
+msgstr "Fenstervorschauen"
+
+msgid "Start button"
+msgstr "Startschaltfläche"
+
+msgid "Popup projection"
+msgstr "Popup-Projektion"
+
+msgid "Animate material"
+msgstr "Material animieren"
+
+msgid "Smoke"
+msgstr "Rauch"
+
+msgid "Frosted glass"
+msgstr "Milchglas"
+
+msgid "Clear air"
+msgstr "Klare Luft"
+
+msgid "popup background smoke frosted glass clear air"
+msgstr "Popup Hintergrund Rauch Milchglas klare Luft"
+
+msgid "popup background strength"
+msgstr "Popup Hintergrund Stärke"
+
+msgid "taskbar glass clear air"
+msgstr "Taskleiste Glas klare Luft"
+
+msgid "taskbar background strength"
+msgstr "Taskleiste Hintergrund Stärke"
