@@ -42,7 +42,7 @@ typedef struct {
     vol_monitor *m;
     int unmount;
     gboolean automatic;
-    uint64_t generation, incarnation;
+    uint64_t generation, incarnation, disk_sequence;
     char object[sizeof(((vol_record *)0)->object)];
     vol_result result;
     GList link;
@@ -394,6 +394,7 @@ static gboolean automatic_current(vol_monitor *m, command *cmd, GDBusObject *obj
     g_free(owner);
     vol_record record = {0};
     if (!fill_record(m, object, &record) || record.object_incarnation != cmd->incarnation ||
+        !cmd->disk_sequence || record.disk_sequence != cmd->disk_sequence ||
         record.mount_state != 1 || record.mount[0] || !record.fstype[0] ||
         !record.policy_flags_known || record.hint_ignore || record.hint_system || record.optical)
         return FALSE;
@@ -574,7 +575,7 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count)
     return changed;
 }
 
-static int submit(vol_monitor *m, const char *object, int unmount, uint64_t generation, uint64_t token)
+static int submit(vol_monitor *m, const char *object, int unmount, uint64_t generation, uint64_t token, uint64_t disk_sequence)
 {
     if (!object || strlen(object) >= sizeof(((command *)0)->object) || !g_variant_is_object_path(object))
         return 0;
@@ -586,6 +587,7 @@ static int submit(vol_monitor *m, const char *object, int unmount, uint64_t gene
     cmd->automatic = generation != 0;
     cmd->generation = generation;
     cmd->incarnation = token;
+    cmd->disk_sequence = disk_sequence;
     copy_path(cmd->object, sizeof cmd->object, object);
     g_mutex_lock(&m->lock);
     m->outstanding++;
@@ -600,18 +602,18 @@ static int submit(vol_monitor *m, const char *object, int unmount, uint64_t gene
 
 int vol_try_mount(vol_monitor *m, const char *object)
 {
-    return submit(m, object, 0, 0, 0);
+    return submit(m, object, 0, 0, 0, 0);
 }
 
 int vol_try_unmount(vol_monitor *m, const char *object)
 {
-    return submit(m, object, 1, 0, 0);
+    return submit(m, object, 1, 0, 0, 0);
 }
 
-int vol_try_auto_mount(vol_monitor *m, const char *object, uint64_t generation, uint64_t token)
+int vol_try_auto_mount(vol_monitor *m, const char *object, uint64_t generation, uint64_t token, uint64_t disk_sequence)
 {
-    if (!generation || !token) return 0;
-    return submit(m, object, 0, generation, token);
+    if (!generation || !token || !disk_sequence) return 0;
+    return submit(m, object, 0, generation, token, disk_sequence);
 }
 
 int vol_next_result(vol_monitor *m, vol_result *out)

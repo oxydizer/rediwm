@@ -72,3 +72,14 @@ test "physical evidence requires fresh disk sequence and survives no baseline" {
     tracker.invalidate();
     try std.testing.expect(!tracker.attached(.{ .disk_sequence = 9, .event_sequence = 14 }));
 }
+
+test "capacity exhaustion invalidates all attachment evidence" {
+    var tracker: Tracker = .{};
+    tracker.baseline(1);
+    for (0..Tracker.capacity) |i| {
+        const n: u64 = @intCast(i + 2);
+        try std.testing.expect(tracker.attached(.{ .disk_sequence = n, .event_sequence = n }));
+    }
+    try std.testing.expect(!tracker.attached(.{ .disk_sequence = 100, .event_sequence = 100 }));
+    try std.testing.expect(tracker.evidence(2) == null);
+}

@@ -104,3 +104,6 @@ Deterministic tests for all admission and lifecycle cases in section 5, includin
 ### Design review and stop conditions
 
 A snapshot diff alone cannot prove physical insertion; coalesced disappearance and provider restart are not removal evidence. Independent monitors cannot serialize manual intent merely by observing eventual mount state. Do not ship B.2/B.3 if these boundaries cannot be established. Prefer conservative missed automounts to unintended mounts. Do not add a daemon or broaden the scope without owner review. B.1 is independently implementable; B.2 requires evidence review before wiring real requests. No merge authorization.
+
+### B.2.2 practical identity scope
+Owner accepts ordinary desktop device behavior rather than adversarial hardware substitution. Use kernel disk sequence and read-only sysfs correlation; recheck at dispatch. No raw block access or atomic device-substitution guarantee. Kernel event source and tracker are not wired to session admission yet. Native event delivery and loss/reconnect qualification remain required before activation.

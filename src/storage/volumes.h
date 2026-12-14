@@ -69,7 +69,7 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count);
 int vol_try_mount(vol_monitor *m, const char *object);
 int vol_try_unmount(vol_monitor *m, const char *object);
 /* Evidence must originate from this monitor. Session admission is separate. */
-int vol_try_auto_mount(vol_monitor *m, const char *object, uint64_t generation, uint64_t token);
+int vol_try_auto_mount(vol_monitor *m, const char *object, uint64_t generation, uint64_t token, uint64_t disk_sequence);
 
 /* Pops the oldest finished operation; 0 when there is none. */
 int vol_next_result(vol_monitor *m, vol_result *out);

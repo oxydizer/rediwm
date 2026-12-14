@@ -99,9 +99,10 @@ int main(void)
     cleanup(&m);
 
     init(&m);
-    assert(!vol_try_auto_mount(&m, "/a", 0, 1));
-    assert(!vol_try_auto_mount(&m, "/a", 1, 0));
-    assert(vol_try_auto_mount(&m, "/a", 1, 1));
+    assert(!vol_try_auto_mount(&m, "/a", 0, 1, 1));
+    assert(!vol_try_auto_mount(&m, "/a", 1, 0, 1));
+    assert(!vol_try_auto_mount(&m, "/a", 1, 1, 0));
+    assert(vol_try_auto_mount(&m, "/a", 1, 1, 1));
     assert(g_main_context_iteration(m.context, FALSE));
     assert(vol_next_result(&m, &result));
     assert(!result.ok && !strcmp(result.code, "rediwm.Error.StaleAutomaticMount"));
