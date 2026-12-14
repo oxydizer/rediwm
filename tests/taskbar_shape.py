@@ -27,8 +27,12 @@ def run():
         tmp = Path(directory)
         build_client(tmp)
         config_path = tmp / "rediwm-config.toml"
-        config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n[desktop]\nenabled = false\n'
-                  '[animations]\nenabled = false\n[theme]\nshadow = "#00000000"\n')
+        # Geometry is independent of the selected material and theme palette.
+        config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
+                  'taskbar_material_enabled = false\npopup_material_enabled = false\n'
+                  '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
+                  '[taskbar_theme]\ntaskbar_bg = "#181c22"\n'
+                  '[theme]\nshadow = "#00000000"\n')
         env_extra = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "REDIWM_NO_GLASS": "1"}
         process, log = spawn_compositor(tmp, config_content=config, env_extra=env_extra)
         client = None
