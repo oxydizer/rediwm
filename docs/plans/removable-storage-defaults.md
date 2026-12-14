@@ -107,3 +107,7 @@ A snapshot diff alone cannot prove physical insertion; coalesced disappearance a
 
 ### B.2.2 practical identity scope
 Owner accepts ordinary desktop device behavior rather than adversarial hardware substitution. Use kernel disk sequence and read-only sysfs correlation; recheck at dispatch. No raw block access or atomic device-substitution guarantee. Kernel event source and tracker are not wired to session admission yet. Native event delivery and loss/reconnect qualification remain required before activation.
+
+## B.4e — Installed Linux package qualification (2026-12-14)
+
+Owner reports 17 PASS, zero FAIL, one unverified on installed branch package (build fix 84fc01d7). Default behavior 5/5: visibility enabled, automount disabled, internal/network excluded, insertion does not mount, manual Files mount appears on Desktop. Automount 6/6: enable does not mount existing attachment, reconnect mounts, no Files auto-open, Desktop eject suppresses remount, reconnect mounts again, Files eject removes icon. Lifecycle 4/4: locked insertion and unlock do not mount, unlocked reconnect mounts, restart does not mount existing attachment. Desktop regression 2/2: volume drop and open pass. SD card unverified. FreeBSD and final automated regression qualification remain outstanding. No merge authorization implied.
