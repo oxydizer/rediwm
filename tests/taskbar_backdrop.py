@@ -187,6 +187,12 @@ def run_sweep(session: Session, output: dict, window_id: int, what: str) -> None
         print(f"  {what} phase mean Y: {', '.join(f'{value:.6f}' for value in phase_values)} "
               f"(range {spread:.6f})", flush=True)
     check_filtered_mode(session, output)
+    if "REDIWM_BACKDROP_CAPTURE" not in os.environ and "REDIWM_BACKDROP_GAUSSIAN" not in os.environ:
+        log = Path(session.log.name).read_text(errors="replace")
+        check(log.count("backdrop capture: full\n") == 1,
+              "unset capture selector did not select full exactly once")
+        check(log.count("backdrop gaussian: paired\n") == 1,
+              "unset Gaussian selector did not select paired exactly once")
 
 
 def stationary(session: Session, output: dict, window_id: int, what: str) -> None:
