@@ -391,6 +391,7 @@ def check_side_taskbar():
                 ipc.close_panel('start_menu')
                 ipc.action('open_appearance')
                 ipc.wait_for_panel_settled('control_center')
+                ui.open_disclosure('taskbar_items')
                 assert {'TOP', 'CENTER', 'BOTTOM'}.issubset({w['label'] for w in ui.widgets() if 'label' in w})
                 assert ui.scroll_into_view('taskbar_width')['value'] == 196
                 ui.click(ui.scroll_into_view('taskbar_position'), fraction=0.875)
