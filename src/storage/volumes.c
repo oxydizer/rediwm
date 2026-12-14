@@ -1,6 +1,7 @@
 /* UDisks2 volume monitor; see volumes.h. */
 #define _GNU_SOURCE
 #include "volumes.h"
+#include "automount_sysfs.h"
 
 #include <gio/gio.h>
 #include <stdlib.h>
@@ -188,6 +189,16 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
         r->hint_ignore = flag_property(block, "HintIgnore");
         r->hint_system = flag_property(block, "HintSystem");
         r->policy_flags_known = known_flag(block, "HintIgnore") && known_flag(block, "HintSystem");
+        GVariant *number = property(block, "DeviceNumber");
+        if (number) {
+            if (g_variant_is_of_type(number, G_VARIANT_TYPE_UINT64)) {
+                uint64_t raw = g_variant_get_uint64(number);
+                dev_t dev = (dev_t)raw;
+                if (raw && (uint64_t)dev == raw)
+                    r->disk_sequence = automount_disk_sequence(dev);
+            }
+            g_variant_unref(number);
+        }
         GVariant *size = property(block, "Size");
         if (size) {
             if (g_variant_is_of_type(size, G_VARIANT_TYPE_UINT64))

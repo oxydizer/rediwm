@@ -37,6 +37,7 @@ typedef struct {
     char mount[512];    /* first mount point; empty when not mounted */
     uint64_t provider_generation; /* monitor-local; zero means unknown */
     uint64_t object_incarnation; /* monitor-local proxy lifetime, not physical insertion */
+    uint64_t disk_sequence; /* zero when sysfs correlation unavailable */
     uint64_t size;      /* bytes */
     uint8_t mount_state; /* 0 unknown, 1 unmounted, 2 mounted (even if path unavailable) */
     uint8_t hint_ignore, hint_system;
