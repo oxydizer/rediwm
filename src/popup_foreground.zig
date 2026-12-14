@@ -232,8 +232,9 @@ pub const LayerSet = struct {
     }
 };
 
-/// Shared host lifetime. The body and its atlas are locked by the scene
-/// until replacement. The host clears these references before retirement.
+/// Shared host lifetime. Once uploaded, a scene buffer may release its CPU
+/// storage even while the texture remains visible. Hold separate locks on
+/// the current body and atlas for hosts that flatten them on close.
 pub const Surface = struct {
     layers: LayerSet = .{},
     sample: ?*glass.Effect = null,
@@ -248,14 +249,11 @@ pub const Surface = struct {
 
     pub fn publish(self: *Surface, node: *sn.Buffer, body: *PanelBuffer, frame: ?*const Frame, scale: f32, active: bool) void {
         self.active = active;
-        self.body = null;
-        self.atlas = null;
+        self.releasePixels();
         if (frame) |ink| if (ink.count != 0) {
             if (node.node.parent) |parent| {
                 if (self.layers.publish(parent, ink)) |_| {
-                    self.body = body;
-                    self.atlas = ink.atlas;
-                    self.scale = scale;
+                    self.retainPixels(body, ink.atlas, scale);
                     return;
                 } else |_| {}
             }
@@ -278,9 +276,26 @@ pub const Surface = struct {
         self.layers.place(node, reveal, serial);
     }
 
+    fn retainPixels(self: *Surface, body: *PanelBuffer, atlas: *PanelBuffer, scale: f32) void {
+        std.debug.assert(self.body == null and self.atlas == null);
+        _ = body.base.lock();
+        _ = atlas.base.lock();
+        self.body = body;
+        self.atlas = atlas;
+        self.scale = scale;
+    }
+
+    fn releasePixels(self: *Surface) void {
+        if (self.body) |body| body.base.unlock();
+        if (self.atlas) |atlas| atlas.base.unlock();
+        self.body = null;
+        self.atlas = null;
+    }
+
     pub fn deinit(self: *Surface) void {
         self.layers.deinit();
         glass.Effect.detach(self.sample);
+        self.releasePixels();
         self.* = .{};
     }
 
@@ -350,4 +365,37 @@ test "popup foreground follows grow geometry and uses its own reveal clip" {
 
 test "popup contrast retains the premultiplied local fill" {
     try std.testing.expectEqual([4]f32{ 32.0 / 255.0, 16.0 / 255.0, 8.0 / 255.0, 64.0 / 255.0 }, pixelColor(0x40201008));
+}
+
+test "popup lifecycle keeps retirement pixels after scene texture upload releases them" {
+    defer PanelBuffer.drainPool();
+    const dest = try PanelBuffer.create(8, 8, 1);
+    defer dest.base.drop();
+    const body = try PanelBuffer.create(8, 8, 1);
+    const atlas = PanelBuffer.create(8, 8, 1) catch |err| {
+        body.base.drop();
+        return err;
+    };
+    body.pixels[0] = 0xff101010;
+    atlas.pixels[0] = 0xffdddddd;
+
+    var surface: Surface = .{};
+    {
+        // The producer drops, then upload releases the scene's own lock.
+        _ = body.base.lock();
+        _ = atlas.base.lock();
+        surface.retainPixels(body, atlas, 1);
+        body.base.drop();
+        atlas.base.drop();
+        body.base.unlock();
+        atlas.base.unlock();
+    }
+    defer surface.releasePixels();
+    try std.testing.expectEqual(@as(usize, 1), surface.body.?.base.n_locks);
+    try std.testing.expectEqual(@as(usize, 1), surface.atlas.?.base.n_locks);
+    const unrelated = try PanelBuffer.create(8, 8, 1);
+    defer unrelated.base.drop();
+    try std.testing.expect(unrelated != body and unrelated != atlas);
+    compositePixels(dest.pixels, surface.body.?.pixels, surface.atlas.?.pixels);
+    try std.testing.expectEqual(@as(u32, 0xffdddddd), dest.pixels[0]);
 }
