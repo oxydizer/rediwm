@@ -32,6 +32,7 @@ test {
     _ = @import("input/repeat_keys.zig");
     _ = @import("keyboard/process.zig");
     _ = @import("input/wheel_debounce.zig");
+    _ = @import("input/titlebar_wheel.zig");
     _ = @import("input_sources.zig");
     _ = @import("pointer_identity.zig");
     _ = @import("pointer_presentation.zig");

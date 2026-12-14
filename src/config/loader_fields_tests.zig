@@ -19,6 +19,15 @@ const IdleConfig = @import("loader.zig").IdleConfig;
 const default = @import("loader.zig").default;
 const parse = @import("loader.zig").parse;
 
+test "titlebar wheel window actions are opt-in" {
+    var input = InputConfig{};
+    try std.testing.expect(!input.titlebar_scroll_window_actions);
+    try applyInputKey(&input, std.testing.allocator, "titlebar_scroll_window_actions", "true");
+    try std.testing.expect(input.titlebar_scroll_window_actions);
+    try applyInputKey(&input, std.testing.allocator, "titlebar_scroll_window_actions", "false");
+    try std.testing.expect(!input.titlebar_scroll_window_actions);
+}
+
 test "config field parsing preserves ranges and derived zoom state" {
     var input = InputConfig{};
     const a = std.testing.allocator;

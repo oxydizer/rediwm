@@ -8188,6 +8188,10 @@ msgstr ""
 msgid "Scroll for {count} more"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Scroll on titlebar to manage windows"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Scroll to the desktop above."
 msgstr ""
@@ -11111,6 +11115,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "mouse touchpad trackpad select"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "mouse wheel maximize restore minimize window title bar"
 msgstr ""
 
 #: src/control_center/search_index.zig

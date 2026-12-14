@@ -27,7 +27,7 @@ const pan_speed_segmented_width: f32 = 180;
 
 pub const Section = struct {
     cards: [3]Widget = undefined,
-    row_storage: [7]Widget = undefined,
+    row_storage: [8]Widget = undefined,
     selector_children: [4]Widget = undefined,
     selector_header_children: [2]Widget = undefined,
     speed_group_children: [2]Widget = undefined,
@@ -39,6 +39,7 @@ pub const Section = struct {
     speed_value_buf: [16]u8 = undefined,
     pan_speed_row_children: [2]Widget = undefined,
     canvas_three_finger_pan_row_children: [2]Widget = undefined,
+    titlebar_scroll_row_children: [2]Widget = undefined,
     delay_row_children: [2]Widget = undefined,
     rate_row_children: [2]Widget = undefined,
 
@@ -462,6 +463,15 @@ pub fn build(out: *Section, input: *Input) void {
         buildToggle(out, pointer, 4, "disable_while_typing", i18n.tr("Disable while typing"), libinput.getDisableWhileTyping, libinput.setDisableWhileTyping),
     };
     layout.appendRow(&out.row_storage, &row_count, .{ .kind = .container, .direction = .column, .gap = 10, .children = &out.bool_rows });
+    out.titlebar_scroll_row_children = .{
+        fgLabel(i18n.tr("Scroll on titlebar to manage windows")),
+        .{
+            .name = "titlebar_scroll_window_actions",
+            .kind = .{ .toggle = .{ .on = input.server.config.input.titlebar_scroll_window_actions, .owner = out, .on_change = &onTitlebarScrollChanged } },
+        },
+    };
+    layout.appendRow(&out.row_storage, &row_count, row(&out.titlebar_scroll_row_children));
+
     const repeat = firstKeyboardRepeat(input);
 
     out.pan_speed_row_children = .{
@@ -499,11 +509,17 @@ pub fn build(out: *Section, input: *Input) void {
     layout.appendRow(&out.row_storage, &row_count, rate_row);
 
     out.cards = .{
-        panel.card(out.row_storage[0..3]),
-        panel.card(out.row_storage[3..5]),
-        panel.card(out.row_storage[5..row_count]),
+        panel.card(out.row_storage[0..4]),
+        panel.card(out.row_storage[4..6]),
+        panel.card(out.row_storage[6..row_count]),
     };
     for (&out.cards) |*card| card.name = "input";
+}
+
+fn onTitlebarScrollChanged(owner: ?*anyopaque, _: usize, enabled: bool) void {
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    section.input.titlebar_wheel = .{};
+    persist(section, "titlebar_scroll_window_actions", enabled);
 }
 
 fn onPanSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {
