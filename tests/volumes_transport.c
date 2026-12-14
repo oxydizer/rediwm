@@ -48,6 +48,19 @@ static void expect_result(vol_monitor *m, const char *id, int unmount)
 
 int main(void)
 {
+    command mode = {0};
+    GVariantBuilder options;
+    assert(command_options(&mode, &options) == G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION);
+    GVariant *dict = g_variant_ref_sink(g_variant_builder_end(&options));
+    assert(g_variant_n_children(dict) == 0);
+    g_variant_unref(dict);
+    mode.automatic = TRUE;
+    assert(command_options(&mode, &options) == G_DBUS_CALL_FLAGS_NONE);
+    dict = g_variant_ref_sink(g_variant_builder_end(&options));
+    gboolean no_prompt = FALSE;
+    assert(g_variant_lookup(dict, "auth.no_user_interaction", "b", &no_prompt) && no_prompt);
+    assert(g_variant_n_children(dict) == 1);
+    g_variant_unref(dict);
     vol_monitor m;
     vol_result result;
     init(&m);

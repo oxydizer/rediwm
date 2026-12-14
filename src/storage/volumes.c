@@ -38,6 +38,7 @@ struct vol_monitor {
 typedef struct {
     vol_monitor *m;
     int unmount;
+    gboolean automatic;
     char object[sizeof(((vol_record *)0)->object)];
     vol_result result;
     GList link;
@@ -314,6 +315,17 @@ static void finish_command(GObject *source, GAsyncResult *res, gpointer data)
     push_result(cmd, &result);
 }
 
+/* Kept separate from admission: automatic calls never permit a prompt. */
+static GDBusCallFlags command_options(const command *cmd, GVariantBuilder *options)
+{
+    g_variant_builder_init(options, G_VARIANT_TYPE("a{sv}"));
+    if (cmd->automatic) {
+        g_variant_builder_add(options, "{sv}", "auth.no_user_interaction", g_variant_new_boolean(TRUE));
+        return G_DBUS_CALL_FLAGS_NONE;
+    }
+    return G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION;
+}
+
 static gboolean run_command(gpointer data)
 {
     command *cmd = data;
@@ -334,9 +346,9 @@ static gboolean run_command(gpointer data)
         return G_SOURCE_REMOVE;
     }
     GVariantBuilder options;
-    g_variant_builder_init(&options, G_VARIANT_TYPE("a{sv}"));
+    GDBusCallFlags flags = command_options(cmd, &options);
     g_dbus_proxy_call(filesystem, cmd->unmount ? "Unmount" : "Mount", g_variant_new("(a{sv})", &options),
-                      G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, CALL_TIMEOUT_MS, NULL, finish_command, cmd);
+                      flags, CALL_TIMEOUT_MS, NULL, finish_command, cmd);
     g_object_unref(filesystem); /* The call holds its own reference. */
     return G_SOURCE_REMOVE;
 }
