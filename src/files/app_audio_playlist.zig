@@ -77,6 +77,21 @@ pub fn toggle(self: *App) void {
     self.invalidate();
 }
 
+/// The status bar's playlist icon: the sidebar was hidden, so show it (the
+/// reveal flag holds it open below the auto-hide width), open the playlist
+/// and expand the player section. The section's own toggle handles the rest.
+pub fn openFromStatus(self: *App) void {
+    if (!bar.visible(self)) return;
+    if (self.sidebarWidth() == 0) self.sidebar_media_reveal = true;
+    if (!self.audio_bar.expanded) {
+        self.audio_bar.expanded = true;
+        self.clampSidebarScroll();
+        self.savePreferences();
+    }
+    if (!self.audio_bar.playlist_open) toggle(self);
+    self.invalidate();
+}
+
 pub fn isOpen(self: *App) bool {
     return active(self);
 }

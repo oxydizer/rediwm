@@ -151,6 +151,14 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     }
     if (button == 0x110 and self.inlineTorrentClick(x, y)) return;
     if (button == 0x110 and @import("app_torrent_browse.zig").checkClick(self, x, y)) return;
+    if (button == 0x110) {
+        if (@import("app_layout.zig").statusMediaRect(self)) |area| {
+            if (area.contains(x, y)) {
+                @import("app_audio_playlist.zig").openFromStatus(self);
+                return;
+            }
+        }
+    }
     if (button == 0x110 and @import("app_audio_bar.zig").click(self, x, y)) return;
     if (button == 0x110 and self.audioButtonClick(x, y)) return;
     if (button == 0x111) return secondaryClick(self, x, y);

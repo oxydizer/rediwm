@@ -50,7 +50,15 @@ pub fn drainAudio(self: *App) void {
         const replaced = if (self.audio_bar.playlist) |old| list == null or old.handle != list.?.handle else list != null;
         if (self.audio_bar.playlist) |old| old.deinit();
         self.audio_bar.playlist = list;
-        if (state.status == .none) self.audio_bar.playlist_open = false;
+        if (state.status == .none) {
+            self.audio_bar.playlist_open = false;
+            // The status bar's icon opened the sidebar for playback that is
+            // now over: give the pane back its auto width.
+            if (self.sidebar_media_reveal) {
+                self.sidebar_media_reveal = false;
+                self.syncSidebarWidth();
+            }
+        }
         const moved = !std.mem.eql(u8, state.trackId(), self.audio_state.trackId());
         self.audio_state = state;
         // The player's queue follows its folder, so it is replaced whenever a

@@ -16,6 +16,7 @@ const pin_base = App.pin_base;
 
 pub fn hoverBounds(self: *App, key: usize) ?header.Rect {
     if (key >= 920 and key < 928) return @import("app_audio_bar.zig").rect(self);
+    if (key == 950) return self.statusMediaRect();
     if (key >= 940 and key < 944) {
         const card = self.sidebarLayout().cards[key - 940];
         return self.sidebarHeaderBounds(card);

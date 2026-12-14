@@ -138,6 +138,17 @@ pub fn sidebarScrollMax(self: *App) i32 {
     return @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter() - player));
 }
 
+/// The status bar's playlist icon, shown only while the sidebar is hidden
+/// and a playback session exists (playing or paused). It opens the sidebar
+/// in playlist mode with the player expanded. Choosers never play, so they
+/// never show it.
+pub fn statusMediaRect(self: *App) ?header.Rect {
+    if (self.sidebarWidth() != 0 or !@import("app_audio_bar.zig").visible(self)) return null;
+    const bar_h: f64 = @floatFromInt(self.footerHeight());
+    const top: f64 = @floatFromInt(self.h);
+    return .{ .x = 2, .y = top - bar_h + 3, .w = 22, .h = bar_h - 6 };
+}
+
 /// The header's height and nothing else: playback never moves the file
 /// viewport (the player lives in the sidebar, the plan's Batch B).
 pub fn contentTop(self: *App) i32 {
@@ -175,6 +186,7 @@ pub fn listBaseline(self: *App) f64 {
 }
 
 pub fn sidebarTargetWidth(self: *App) i32 {
+    if (self.sidebar_media_reveal) return 160;
     if (self.w < 500) return 0;
     if (self.sidebar_requested) |width| return std.math.clamp(width, 160, @divTrunc(self.w, 2));
     return if (self.w >= 700) 208 else 160;

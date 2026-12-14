@@ -135,6 +135,40 @@ test "expanded controls fit the sidebar without overlap and hit-test back" {
     }
 }
 
+test "the status bar carries playlist access while the sidebar is hidden" {
+    var app = geometryApp(true);
+    // The sidebar shows: no media segment.
+    try std.testing.expect(app.statusMediaRect() == null);
+    // Hidden (the auto width under 500 px): the icon sits in the footer.
+    app.sidebar_px = 0;
+    try std.testing.expectEqual(@as(i32, 0), app.sidebarWidth());
+    const area = app.statusMediaRect().?;
+    try std.testing.expectEqual(@as(f64, 2), area.x);
+    try std.testing.expectEqual(@as(f64, @floatFromInt(app.h - app.footerHeight() + 3)), area.y);
+    // No playback, no segment either.
+    app.audio_state.status = .none;
+    try std.testing.expect(app.statusMediaRect() == null);
+    app.audio_state.status = .playing;
+    // The icon hover keys and opens the sidebar in playlist mode.
+    app.mouse_x = area.x + 10;
+    app.mouse_y = area.y + 10;
+    try std.testing.expectEqual(@as(usize, 950), app.hoverKey());
+    @import("app_audio_playlist.zig").openFromStatus(&app);
+    try std.testing.expect(app.sidebar_media_reveal);
+    try std.testing.expectEqual(@as(i32, 160), app.sidebarTargetWidth());
+    try std.testing.expect(app.audio_bar.playlist_open);
+    try std.testing.expect(app.audio_bar.expanded);
+    // The glide brings the pane and the section back.
+    app.stepLayout(0);
+    app.stepLayout(1_000_000);
+    try std.testing.expect(app.sidebarWidth() > 0);
+    try std.testing.expect(@import("app_audio_bar.zig").sectionVisible(&app));
+    // Widening past the auto-hide width releases the reveal.
+    app.resize(700, 600);
+    try std.testing.expect(!app.sidebar_media_reveal);
+    try std.testing.expectEqual(@as(i32, 208), app.sidebarTargetWidth());
+}
+
 test "the playlist popover opens upward inside the sidebar" {
     var app = geometryApp(true);
     app.audio_bar.playlist_open = true;

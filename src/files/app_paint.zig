@@ -359,6 +359,9 @@ pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
     if (@import("app_audio_playlist.zig").cursor(self)) |cursor| return cursor;
     if (self.terminal.resize != null or self.overTerminalDivider(x, y)) return "row-resize";
     if (self.dialog == null and self.menu == null) {
+        if (@import("app_layout.zig").statusMediaRect(self)) |area| {
+            if (area.contains(x, y)) return "pointer";
+        }
         if (self.terminalHit(x, y) != null) return "pointer";
         if (self.terminalHeight() > 0 and self.terminalBody().contains(x, y)) {
             const links = @import("terminal/links.zig");
@@ -592,7 +595,38 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
         }
     }
 
-    drawEllipsis(cr, status_text, x0 + 14, y + 17, @max(0, w_f - x0 - 52), shell_ui.statusSize(), false);
+    // Playback access while the sidebar is hidden: the playlist icon and
+    // the track's file name (no artist metadata exists), before the status.
+    var status_x = x0 + 14;
+    if (@import("app_layout.zig").statusMediaRect(self)) |_| {
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        setSource(cr, ui_theme.global.window_fg);
+        if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x0 + 4), .y = @floatCast(y + 5), .w = 16, .h = 16 })) |icon_layer| {
+            var layer = icon_layer;
+            layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .view_list, .color = ui_theme.global.window_fg });
+            layer.finish();
+        }
+        status_x = x0 + 26;
+        const separator = " · ";
+        const sep_w = measureText(cr, separator, shell_ui.statusSize(), false);
+        const status_w = measureText(cr, status_text, shell_ui.statusSize(), false);
+        const baseline = y + 17;
+        const end = w_f - 52;
+        drawText(cr, separator, status_x, baseline, shell_ui.statusSize(), false);
+        status_x += sep_w;
+        // The filesystem status keeps priority: the label yields first.
+        const song_max = end - status_x - status_w - sep_w;
+        if (song_max >= 24) {
+            const song = std.fs.path.basename(self.audio_state.file());
+            const song_w = @min(measureText(cr, song, shell_ui.statusSize(), false), song_max);
+            drawEllipsis(cr, song, status_x, baseline, song_max, shell_ui.statusSize(), false);
+            status_x += song_w + sep_w;
+            drawText(cr, separator, status_x - sep_w, baseline, shell_ui.statusSize(), false);
+        }
+    }
+
+    drawEllipsis(cr, status_text, status_x, y + 17, @max(0, w_f - 52 - status_x), shell_ui.statusSize(), false);
 }
 
 pub fn renderDialog(self: *App, cr: *c.cairo_t) void {

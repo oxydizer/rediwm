@@ -129,6 +129,9 @@ pub fn hoverKey(self: *App) usize {
         return dlg.buttons.hoverKey();
     }
     if (self.menu != null) return 100 + (self.menuHit(x, y) orelse 99);
+    if (@import("app_layout.zig").statusMediaRect(self)) |area| {
+        if (area.contains(x, y)) return 950;
+    }
     if (self.terminalHit(x, y)) |index| return 900 + index;
     if (self.sidebar_resize != null or self.overSidebarDivider(x, y)) return 0;
     if (self.sidebarHeaderAt(x, y)) |section| return 940 + @as(usize, @backingInt(section));

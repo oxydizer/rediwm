@@ -275,6 +275,30 @@ def run():
                     time.sleep(.4)
                     click(49, 484)
                     wait_for(lambda: status() == 's "Playing"', "narrow section did not resume")
+                    # Hidden-sidebar playback: below 500 px the pane hides and
+                    # the status bar carries the playlist access. The icon
+                    # shows the track's file name (no artist metadata exists)
+                    # and the filesystem status keeps its space.
+                    action("set_window_size", {"id": win["id"], "width": 460, "height": 500})
+                    wait_for(lambda: box()["width"] == 460, "Files did not shrink past the sidebar")
+                    time.sleep(.5)
+                    shot("player-statusbar")
+                    move(13, 487)
+                    assert cursor() == "pointer", "status-bar playlist icon is not hit-testable: " + cursor()
+                    # One click reveals the sidebar (160 px), opens the queue
+                    # and expands the player.
+                    click(13, 487)
+                    time.sleep(.6)
+                    shot("player-statusbar-open")
+                    # The queue popover sits above the section: four rows fit
+                    # at this size, the playing track (zz-09) is the last, so
+                    # the third visible row is zz-08.
+                    click(76, 284)
+                    wait_for(lambda: "zz-08.wav" in mpris("Metadata"),
+                             "the status bar's playlist did not open the queue")
+                    assert status() == 's "Playing"', "opening the queue interrupted playback"
+                    click(140, 358)  # the section's playlist toggle dismisses the queue
+                    time.sleep(.3)
                     click(142, 484)
                     wait_for(lambda: status() == "", "section Stop did not exit player")
                     shot("player-stopped")

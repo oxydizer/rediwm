@@ -207,7 +207,7 @@ commits focused with restartable checkpoints; do not merge master.
 
 ### Implementation sequence
 
-**Batch B progress (2026-12-14, pre-B2):** the player section moved to the
+**Batch B progress (2026-12-14, complete):** the player section moved to the
 sidebar bottom (expanded 158 px: header with expand chevron and playlist
 toggle, title, seek slider, time, Previous/Play/Next/Repeat/Stop on one
 row; collapsed 32 px header with play/pause, title, playlist toggle).
@@ -216,8 +216,19 @@ row; collapsed 32 px header with play/pause, title, playlist toggle).
 section's height through the shared getters; the playlist popover anchors
 upward inside the sidebar until Batch C replaces it. Player expansion
 persists via `preferences.zig` v7 (older layouts load with the expanded
-default). Evidence: `zig build test-files` 1031/6/0; `zig build
-test-files-audio` green with the rewritten suite.
+default). The hidden-sidebar status-bar segment is in: with a playback
+session and the pane hidden, the bar shows the playlist icon and the
+track's file name before the filesystem status (status keeps priority and
+its color; the label ellipsizes first; no artist metadata exists, so the
+artist and its separator are omitted for good). The icon (hover key 950,
+footer-local bounds, dialogs and menus keep priority) reveals the sidebar
+below the auto-hide width (`sidebar_media_reveal`, released when playback
+ends or the window widens past 500 px), opens the queue and expands the
+player. Evidence: `zig build test-files` 1032 passed/6 skipped/0 failed;
+`zig build test-files-audio` green with the rewritten suite, including
+seek, drag-seek, Previous/Next enablement, repeat, wide and narrow
+windows, collapse/expand while playing, the hidden-sidebar reveal and
+Stop.
 
 **Pre-existing defect found while qualifying (not caused by this work):**
 `tests/files_audio.py` did not pass at the `fe204ce0` baseline on the

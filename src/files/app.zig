@@ -377,6 +377,10 @@ pub const App = struct {
     sidebar_scroll: i32 = 0,
     /// User width for this window; responsive layouts still hide the pane.
     sidebar_requested: ?i32 = null,
+    /// The status bar's playlist icon opened the hidden sidebar: the pane
+    /// shows (160 px) even below the auto-hide width until playback ends,
+    /// the window widens past 500 px, or the divider is dragged.
+    sidebar_media_reveal: bool = false,
     sidebar_resize: ?splitter.Drag = null,
     /// Eased sidebar width and place pitch (-1 until the first `stepLayout`,
     /// which adopts the current targets without animating).
@@ -682,6 +686,8 @@ pub const App = struct {
             self.sidebar_scroll_drag.end();
             self.w = @max(360, new_w);
             self.h = @max(240, new_h);
+            // Wider than the auto-hide width, the pane shows by itself.
+            if (self.sidebar_media_reveal and self.w >= 500) self.sidebar_media_reveal = false;
             if (self.sidebar_requested != null and self.w >= 500) self.syncSidebarWidth();
             self.clampScroll();
             self.clampSidebarScroll();
@@ -851,6 +857,7 @@ pub const App = struct {
     pub const sidebarFooter = app_layout.sidebarFooter;
     pub const sidebarViewport = app_layout.sidebarViewport;
     pub const sidebarScrollMax = app_layout.sidebarScrollMax;
+    pub const statusMediaRect = app_layout.statusMediaRect;
     pub const contentTop = app_layout.contentTop;
     pub const viewTop = app_layout.viewTop;
     pub const compactList = app_layout.compactList;
