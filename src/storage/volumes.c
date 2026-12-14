@@ -4,6 +4,7 @@
 #endif
 #include "volumes.h"
 #include "automount_sysfs.h"
+#include "automount_uevent.h"
 
 #include <gio/gio.h>
 #include <stdlib.h>
@@ -639,4 +640,31 @@ void vol_stop(vol_monitor *m)
     g_source_set_callback(source, quit_loop, m, NULL);
     g_source_attach(source, m->context);
     g_source_unref(source);
+}
+
+/* Bind before sampling the baseline, so events during setup are queued. */
+int vol_attachment_open(uint64_t *baseline)
+{
+    *baseline = 0;
+    int fd = automount_uevent_open();
+    if (fd < 0) return -1;
+    int dir = open("/sys/kernel", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir >= 0) {
+        *baseline = automount_read_number(dir, "uevent_seqnum");
+        close(dir);
+    }
+    if (!*baseline) { close(fd); return -1; }
+    return fd;
+}
+
+int vol_attachment_next(int fd, uint64_t *sequence, uint64_t *disk, int *added)
+{
+    automount_event event = {0};
+    int status = automount_uevent_next(fd, &event);
+    if (status == 1) {
+        *sequence = event.sequence;
+        *disk = event.disk_sequence;
+        *added = event.added;
+    }
+    return status;
 }
