@@ -296,3 +296,12 @@ popup animation eligibility and widget lifecycle details remain
 source-audit decisions. Resolve them in Batch A and record the evidence.
 Do not treat the illustrative mockup as authority to change unrelated
 Control Center navigation or styling.
+
+## Qualification checkpoint — 2026-12-14
+
+- Debug suite and shader verification passed at e0a0c6b3; owner visual inspection passed.
+- Material selection and both taskbar orientations passed in subsequent targeted tests.
+- At a83456d1, GLES2 and Vulkan contrast each passed 25/25; backdrop each passed 5/5, with zero phase luminance variation. No shader changes.
+- Taskbar shape remains failed: original body RGB mismatch, then missing persisted taskbar_edge_gap after fixture changes. Owner deferred further investigation; not a passing gate.
+- Qt6 application palette assertion failed during appearance integration; baseline reproduction remains pending.
+- Intensity and animation eligibility, translations, final Debug and ReleaseSafe remain to qualify. Ineligible controls remain visible but disabled to preserve layout stability.

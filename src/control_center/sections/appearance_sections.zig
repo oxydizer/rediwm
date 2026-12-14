@@ -198,7 +198,7 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         out.taskbar_disclosures[1].build(out.cc, .taskbar_windows, i18n.tr("Window buttons"), detailRows(out.taskbar_window_rows[0..if (show_chip_width) @as(usize, 3) else 2])),
         out.taskbar_disclosures[2].build(out.cc, .taskbar_items, i18n.tr("Taskbar items"), items_group),
         out.taskbar_disclosures[3].build(out.cc, .taskbar_clock, i18n.tr("Clock"), detailRows(&out.taskbar_clock_rows)),
-        out.taskbar_disclosures[4].build(out.cc, .taskbar_previews, i18n.tr("Window previews"), detailRows(out.projection_children[2..3])),
+        out.taskbar_disclosures[4].build(out.cc, .taskbar_preview_options, i18n.tr("Window previews"), detailRows(out.projection_children[2..3])),
         out.taskbar_disclosures[5].build(out.cc, .taskbar_start_button, i18n.tr("Start button"), detailRows(&out.taskbar_start_rows)),
     };
     return detailRows(&out.taskbar_section_children);

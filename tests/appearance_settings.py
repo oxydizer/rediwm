@@ -150,12 +150,29 @@ def test_appearance_settings():
                     ipc.wait_for_panel_settled("control_center")
                     assert ui.scroll_into_view(name)["selected_index"] == index
 
+                assert ui.scroll_into_view("taskbar_material_intensity")["is_disabled"]
                 choose_material("taskbar_material", 1)
+                assert not ui.scroll_into_view("taskbar_material_intensity")["is_disabled"]
                 assert read_config()["compositor"]["taskbar_material_enabled"]
                 assert read_config()["compositor"]["taskbar_material"] == "frosted"
                 choose_material("popup_material", 1)
                 assert read_config()["compositor"]["popup_material"] == "smoke"
                 assert read_config()["compositor"]["taskbar_material"] == "frosted"
+                assert not ui.scroll_into_view("popup_material_animated")["is_disabled"]
+                def material_intensity(name, fraction):
+                    click_widget(ui.scroll_into_view(name), fraction)
+                    ipc.wait_for_panel_settled("control_center")
+                    value = read_config()["compositor"][name]
+                    assert abs(value - fraction) <= .03, (name, value)
+                    return value
+
+                taskbar_intensity = material_intensity("taskbar_material_intensity", .30)
+                popup_intensity = material_intensity("popup_material_intensity", .80)
+                assert read_config()["compositor"]["taskbar_material_intensity"] == taskbar_intensity
+                choose_material("popup_material", 2)
+                assert ui.scroll_into_view("popup_material_animated")["is_disabled"]
+                choose_material("popup_material", 1)
+                assert not ui.scroll_into_view("popup_material_animated")["is_disabled"]
                 choose_material("taskbar_material", 2)
                 assert read_config()["compositor"]["taskbar_material"] == "clear"
                 assert read_config()["compositor"]["popup_material"] == "smoke"
@@ -168,6 +185,11 @@ def test_appearance_settings():
                 ipc.wait_for_panel_settled("control_center")
                 assert ui.scroll_into_view("taskbar_material")["selected_index"] == 0
                 assert ui.scroll_into_view("popup_material")["selected_index"] == 0
+                assert ui.scroll_into_view("taskbar_material_intensity")["is_disabled"]
+                assert ui.scroll_into_view("popup_material_intensity")["is_disabled"]
+                assert ui.scroll_into_view("popup_material_animated")["is_disabled"]
+                assert read_config()["compositor"]["taskbar_material_intensity"] == taskbar_intensity
+                assert read_config()["compositor"]["popup_material_intensity"] == popup_intensity
                 assert not ui.scroll_into_view("start_logo_reset")["is_disabled"]
 
                 click_widget(ui.scroll_into_view("start_logo_choose"))

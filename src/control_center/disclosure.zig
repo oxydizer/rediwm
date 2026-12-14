@@ -7,7 +7,7 @@ const search = @import("search.zig");
 const Widget = ui.layout.Widget;
 const ControlCenter = panel.ControlCenter;
 
-pub const Id = enum { theme_actions, app_integration, window_chrome, animation, projection_advanced, display_advanced, taskbar_geometry, taskbar_windows, taskbar_items, taskbar_clock, taskbar_previews, taskbar_start_button };
+pub const Id = enum { theme_actions, app_integration, window_chrome, animation, projection_advanced, display_advanced, taskbar_geometry, taskbar_windows, taskbar_items, taskbar_clock, taskbar_preview_options, taskbar_start_button };
 
 pub const Section = struct {
     children: [2]Widget = undefined,
