@@ -78,3 +78,29 @@ test "request preserves object and operation" {
     defer p.deinit();
     try std.testing.expectEqualStrings("storage.unmount", p.value.object.get("command").?.string);
 }
+
+
+test "legacy capabilities allow fallback but malformed or refused replies do not" {
+    const a = std.testing.allocator;
+    const legacy = try std.json.parseFromSlice(std.json.Value, a, "{\"id\":1,\"Ok\":{\"Capabilities\":[\"ping\"]}}", .{});
+    defer legacy.deinit();
+    try std.testing.expect(!try supported(legacy.value));
+    const current = try std.json.parseFromSlice(std.json.Value, a, "{\"id\":1,\"Ok\":{\"Capabilities\":[\"storage.mount\",\"storage.unmount\"]}}", .{});
+    defer current.deinit();
+    try std.testing.expect(try supported(current.value));
+    const refused = try std.json.parseFromSlice(std.json.Value, a, "{\"id\":1,\"Err\":\"PermissionDenied\"}", .{});
+    defer refused.deinit();
+    try std.testing.expectError(error.Refused, supported(refused.value));
+}
+
+test "completion rejects unrelated target and operation" {
+    const a = std.testing.allocator;
+    const reply = try std.json.parseFromSlice(std.json.Value, a, "{\"id\":2,\"Ok\":{\"StorageResult\":{\"object\":\"/device/a\",\"unmount\":true,\"ok\":true,\"path\":\"\",\"code\":\"\"}}}", .{});
+    defer reply.deinit();
+    try std.testing.expectError(error.InvalidReply, completion(a, reply.value, "/device/b", true));
+    try std.testing.expectError(error.InvalidReply, completion(a, reply.value, "/device/a", false));
+    const result = try completion(a, reply.value, "/device/a", true);
+    defer a.free(result.path);
+    defer a.free(result.code);
+    try std.testing.expect(result.ok);
+}

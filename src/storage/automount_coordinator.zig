@@ -115,3 +115,35 @@ test "manual intent and failed eligibility consume opportunities" {
     coordinator.invalidate();
     try std.testing.expect(!coordinator.admit(second, true));
 }
+
+
+test "session and provider baselines discard prior insertions" {
+    var state: Coordinator = .{};
+    const gate: policy.Gate = .{ .enabled = true, .ready = true, .active = true, .unlocked = true, .linux = true };
+    const old: Key = .{ .provider = 1, .disk = 7, .object = 2 };
+    state.baseline(gate, 1, 10);
+    try std.testing.expect(state.tracker.attached(.{ .disk_sequence = 7, .event_sequence = 11 }));
+    state.baseline(gate, 1, 12);
+    try std.testing.expect(!state.admit(old, true));
+    state.baseline(gate, 2, 13);
+    try std.testing.expect(!state.admit(old, true));
+    try std.testing.expect(state.tracker.attached(.{ .disk_sequence = 8, .event_sequence = 14 }));
+    try std.testing.expect(!state.admit(.{ .provider = 1, .disk = 8, .object = 2 }, true));
+    try std.testing.expect(state.admit(.{ .provider = 2, .disk = 8, .object = 2 }, true));
+}
+
+test "closed session gates cannot admit fresh attachments" {
+    const gates = [_]policy.Gate{
+        .{ .ready = true, .active = true, .unlocked = true, .linux = true },
+        .{ .enabled = true, .active = true, .unlocked = true, .linux = true },
+        .{ .enabled = true, .ready = true, .unlocked = true, .linux = true },
+        .{ .enabled = true, .ready = true, .active = true, .linux = true },
+        .{ .enabled = true, .ready = true, .active = true, .unlocked = true },
+    };
+    for (gates) |gate| {
+        var state: Coordinator = .{};
+        state.baseline(gate, 1, 10);
+        try std.testing.expect(state.tracker.attached(.{ .disk_sequence = 7, .event_sequence = 11 }));
+        try std.testing.expect(!state.admit(.{ .provider = 1, .disk = 7, .object = 2 }, true));
+    }
+}
