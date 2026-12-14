@@ -497,7 +497,8 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
             (source / "bundle" / "child.txt").write_text("nested payload")
         comp, log = spawn_compositor(tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
                                      config_content="[compositor]\nxwayland = false\ndodge_file_drags = false\n" +
-                                                    f"files_single_click_open = {str(spring).lower()}\n",
+                                                    f"files_single_click_open = {str(spring).lower()}\n" +
+                                                    ("desktop_icons_fixed = true\n[desktop]\nenabled = true\n" if from_desktop else ""),
                                      env_extra={"HOME": str(home), "REDIWM_DESKTOP_DIR": str(home / "Desktop"),
                                                 "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_DATA_HOME": str(tmp / "data"),
                                                 "XDG_CACHE_HOME": str(tmp / "cache"), "REDIWM_FILES_DEVICES": "0",
@@ -526,7 +527,7 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     ipc.action('move_window_to', {"id": window["id"], "x": x, "y": 30})
                     return window
                 src = None if from_desktop else launch(source, 10)
-                dst = src if same_window else launch(target.parent if folder else target, 680)
+                dst = src if same_window else launch(target.parent if folder else target, 10 if from_desktop else 680)
                 if src:
                     ipc.action('focus_window', {"id": src["id"]})
                 for window in ([dst] if from_desktop or same_window else [src, dst]):
@@ -547,7 +548,11 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     time.sleep(.3)
                 # Folders sort first: the source file is second in a shared window.
                 if from_desktop:
-                    sx, sy = 48, 36  # Only icon, first Desktop cell.
+                    output = ipc.get_outputs()[0]
+                    # Desktop numbers its columns from the right. Keep the
+                    # receiving window on the left so the source stays visible.
+                    sx = output["x"] + output["logical_width"] - 48
+                    sy = output["y"] + 60
                 else:
                     sx = box["x"] + (220 if spring else 250)
                     sy = box["y"] + ((146 if same_window else 108) if list_view else (182 if same_window else 88))
@@ -572,9 +577,20 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     ipc.action('key', {"keycode": 29, "pressed": True})
                 button(True)
                 time.sleep(.08)
-                for step in range(1, 17):
-                    move(sx + (tx-sx)*step/16, sy + (ty-sy)*step/16)
-                    time.sleep(.04)
+                if from_desktop:
+                    # Confirm the Desktop handed the drag to Wayland before
+                    # entering the folder. This point is inside Files but below
+                    # its items, so waiting here cannot start the dwell.
+                    move(sx - 24, sy + 16)
+                    move(dest["x"] + 300, dest["y"] + 335)
+                    target_log = tmp / "files-10.log"
+                    wait_for(lambda: ".data_offer(" in target_log.read_text(errors="replace"),
+                             "Desktop did not hand a drag offer to Files")
+                    move(tx, ty)
+                else:
+                    for step in range(1, 17):
+                        move(sx + (tx-sx)*step/16, sy + (ty-sy)*step/16)
+                        time.sleep(.04)
                 time.sleep(.2)
                 if spring:
                     def entered():
@@ -651,6 +667,9 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
 
 
 if __name__ == "__main__":
+    if "--spring-desktop" in sys.argv:
+        run_transfer(copy=True, spring=True, from_desktop=True)
+        sys.exit(0)
     if "--spring" in sys.argv:
         run_transfer(same_window=True, spring=True)
         run_transfer(copy=True, list_view=True, spring=True)
