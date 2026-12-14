@@ -287,6 +287,10 @@ msgstr ""
 msgid "Activated by: {name}"
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "Adaptive contrast for custom logo"
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Add"
 msgstr ""
@@ -1748,6 +1752,10 @@ msgstr ""
 msgid "Clipboard transfer timed out"
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "Clock"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Clock day"
 msgstr ""
@@ -2134,6 +2142,10 @@ msgstr ""
 msgid "Could not change the radios. Check access to /dev/rfkill."
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Could not change {item}: {error}"
+msgstr ""
+
 #: src/files/app_listing.zig
 msgid "Could not clear recent history"
 msgstr ""
@@ -2214,8 +2226,12 @@ msgstr ""
 msgid "Could not load SSH keys. Refresh to try again."
 msgstr ""
 
-#: src/files/app_dialogs.zig
+#: src/desktop/app.zig
 msgid "Could not load applications"
+msgstr ""
+
+#: src/desktop/app.zig
+msgid "Could not load applications: {error}"
 msgstr ""
 
 #: src/systemd/live.zig
@@ -2626,6 +2642,10 @@ msgstr ""
 msgid "Could not start CUPS administration."
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Could not start Files; nothing was changed"
+msgstr ""
+
 #: src/files/app_torrents.zig
 msgid "Could not start Transfers"
 msgstr ""
@@ -2650,6 +2670,10 @@ msgstr ""
 msgid "Could not start file drag"
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Could not start file operations"
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Could not start printer diagnostics."
 msgstr ""
@@ -2668,6 +2692,10 @@ msgstr ""
 
 #: src/network/manager_edit.zig
 msgid "Could not start the connection."
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Could not start the file operation"
 msgstr ""
 
 #: src/control_center/sections/keys_forms.zig
@@ -3836,6 +3864,22 @@ msgstr ""
 msgid "Files are committed as they are on disk. Hooks are not run."
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Files cannot be reached: no Wayland display"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files cannot be reached: no runtime directory"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files did not start; nothing was changed"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Files is not available; nothing was changed"
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Files transfers (BitTorrent)"
 msgstr ""
@@ -4246,6 +4290,10 @@ msgstr ""
 
 #: src/control_center/sections/keys_forms.zig
 msgid "Generate key"
+msgstr ""
+
+#: src/control_center/sections/appearance_sections.zig
+msgid "Geometry"
 msgstr ""
 
 #: src/files/app_layout.zig
@@ -5244,12 +5292,8 @@ msgstr ""
 msgid "Matches replaced: {count}"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Material"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Material intensity"
+#: src/control_center/sections/appearance_materials.zig
+msgid "Materials"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalogue.zig
@@ -6361,7 +6405,7 @@ msgstr ""
 msgid "Opened"
 msgstr ""
 
-#: src/files/open_with.zig
+#: src/desktop/app.zig
 msgid "Opened, but could not save the default app"
 msgstr ""
 
@@ -6767,11 +6811,15 @@ msgid "Pointer speed"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "Popup background effects"
+msgid "Popup material"
 msgstr ""
 
-#: src/control_center/sections/appearance_materials.zig
-msgid "Popup backgrounds"
+#: src/control_center/search_index.zig
+msgid "Popup material intensity"
+msgstr ""
+
+#: src/control_center/sections/appearance_projection.zig
+msgid "Popup projection"
 msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
@@ -8488,6 +8536,10 @@ msgstr ""
 msgid "Some items cannot be transferred"
 msgstr ""
 
+#: src/desktop/transfers.zig
+msgid "Some items of {item} could not be changed"
+msgstr ""
+
 #: src/files/app_trash.zig
 msgid "Some kept under a new name"
 msgstr ""
@@ -8530,6 +8582,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Start at boot"
+msgstr ""
+
+#: src/control_center/sections/appearance_sections.zig
+msgid "Start button"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -8880,10 +8936,6 @@ msgstr ""
 msgid "Taskbar"
 msgstr ""
 
-#: src/control_center/sections/appearance_projection.zig
-msgid "Taskbar & previews"
-msgstr ""
-
 #: src/control_center/search_index.zig
 msgid "Taskbar alignment"
 msgstr ""
@@ -8914,6 +8966,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Taskbar length"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Taskbar material"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Taskbar material intensity"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -9420,6 +9480,10 @@ msgstr ""
 msgid "This is a label printer"
 msgstr ""
 
+#: src/desktop/app_pointer.zig
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr ""
+
 #: src/control_center/sections/keys_forms.zig
 msgid "This location and its matching .pub file will move to Trash. Other copies stay where they are. References in SSH configuration and servers may still need this key."
 msgstr ""
@@ -9466,6 +9530,10 @@ msgstr ""
 
 #: src/desktop/watcher.zig
 msgid "This volume is no longer available."
+msgstr ""
+
+#: src/desktop/watcher.zig
+msgid "This volume is read-only."
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -9798,6 +9866,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Unknown program"
+msgstr ""
+
+#: src/desktop/transfers.zig
+msgid "Unknown transfer outcome, check device connection"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -10177,6 +10249,10 @@ msgstr ""
 msgid "Window and panel transitions"
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "Window buttons"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Window control gap"
 msgstr ""
@@ -10199,6 +10275,10 @@ msgstr ""
 
 #: src/osd_paint.zig
 msgid "Window move undone"
+msgstr ""
+
+#: src/control_center/sections/appearance_sections.zig
+msgid "Window previews"
 msgstr ""
 
 #: src/osd_paint.zig
@@ -10806,10 +10886,6 @@ msgid "magnification mouse"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "material smoke frosted glass transparent start menu popup"
-msgstr ""
-
-#: src/control_center/search_index.zig
 msgid "minimap overview"
 msgstr ""
 
@@ -11102,6 +11178,10 @@ msgid "systemd startup boot daemon unit enabled failed slow"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "taskbar background strength"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "taskbar chip size"
 msgstr ""
 
@@ -11111,6 +11191,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "taskbar compact titles"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "taskbar glass clear air"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -11751,56 +11835,4 @@ msgstr ""
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
-msgstr ""
-
-#: src/desktop/app.zig
-msgid "Could not load applications: {error}"
-msgstr ""
-
-#: src/desktop/app_pointer.zig
-msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Could not start file operations"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Files cannot be reached: no Wayland display"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Files cannot be reached: no runtime directory"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Files did not start; nothing was changed"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Files is not available; nothing was changed"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Could not start Files; nothing was changed"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Could not start the file operation"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Could not change {item}: {error}"
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Some items of {item} could not be changed"
-msgstr ""
-
-#: src/desktop/watcher.zig
-msgid "This volume is read-only."
-msgstr ""
-
-#: src/desktop/transfers.zig
-msgid "Unknown transfer outcome, check device connection"
 msgstr ""
