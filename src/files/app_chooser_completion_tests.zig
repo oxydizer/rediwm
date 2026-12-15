@@ -443,9 +443,9 @@ test "explicit chooser paths preserve symlink traversal before dot dot" {
     try ops.createFile(testing.allocator, root, "report.txt");
     const alias = try std.fs.path.join(testing.allocator, &.{ root, "Alias" });
     defer testing.allocator.free(alias);
-    const target_z = try testing.allocator.dupeZ(u8, target);
+    const target_z = try testing.allocator.dupeSentinel(u8, target, 0);
     defer testing.allocator.free(target_z);
-    const alias_z = try testing.allocator.dupeZ(u8, alias);
+    const alias_z = try testing.allocator.dupeSentinel(u8, alias, 0);
     defer testing.allocator.free(alias_z);
     try testing.expectEqual(@as(c_int, 0), libc.symlink(target_z.ptr, alias_z.ptr));
 
