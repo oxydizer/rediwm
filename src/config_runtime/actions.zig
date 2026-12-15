@@ -166,36 +166,7 @@ fn openSystemMonitor(server: *Server) void {
 
 fn tileFocused(server: *Server, dir: snap.Direction) void {
     const toplevel = focusedToplevel(server) orelse return;
-    if (!toplevel.in_world or toplevel.minimized) return;
-    var transaction: ?@import("../layout_undo.zig").Transaction = if (server.world.workspaces.active)
-        @import("../layout_undo.zig").Transaction.begin(server, &.{toplevel.workspace_id})
-    else
-        null;
-    defer if (transaction) |*change| change.finish();
-    const before = toplevel.layout();
-    const target = snap.step(before, dir);
-    const tiler = @import("../auto_tiling.zig");
-    if (target == .tiled and tiler.snapsIntoStrip(toplevel, toplevel.workspace_id)) {
-        var prepared = (tiler.prepareStripSnap(toplevel, toplevel.workspace_id, target.tiled) catch return) orelse return;
-        defer prepared.deinit();
-        tiler.commitStripSnap(toplevel, &prepared, null);
-        return;
-    }
-    const geom = toplevel.clientGeometry();
-    const window: @import("../undo.zig").WindowState = .{
-        .id = toplevel.id,
-        .x = toplevel.x,
-        .y = toplevel.y,
-        .width = geom.width,
-        .height = geom.height,
-        .zoom_index = toplevel.zoom_index,
-        .layout = before,
-    };
-    toplevel.applyLayout(target);
-    if (!toplevel.layout().eql(before)) {
-        const undo_ms = Server.undoNowMs();
-        server.undo.record(.{ .kind = .resize, .press_seq = server.undo.press_seq, .at_ms = undo_ms, .window = window }, undo_ms);
-    }
+    @import("../window_commands.zig").setLayout(server, toplevel, snap.step(toplevel.layout(), dir));
 }
 
 pub fn spawnProcess(server: *Server, cmd: []const u8) void {

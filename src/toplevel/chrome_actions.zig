@@ -4,6 +4,7 @@ const std = @import("std");
 const Toplevel = @import("../Toplevel.zig");
 const Input = @import("../Input.zig");
 const chrome = @import("../chrome.zig");
+const resize = @import("../resize.zig");
 const events = @import("../ipc/events.zig");
 const xdg = @import("../xdg.zig");
 const fromSurface = Toplevel.fromSurface;
@@ -16,6 +17,32 @@ pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
         if (chrome.controlRectFor(width, kind, toplevel.chromeMetrics()).contains(sx, sy)) return kind;
     }
     return null;
+}
+
+/// What a pointer at frame coordinates (`sx`, `sy`) is over. Hover, presses
+/// and input picking all classify chrome through this one rule: titlebar
+/// controls, tabs and the icon win over the resize grab around them.
+pub const ChromeHit = union(enum) {
+    control: chrome.ControlKind,
+    tab,
+    icon,
+    resize: resize.Edges,
+    /// Titlebar space that is none of the above.
+    title,
+    /// The frame's sides and footer, or outside the resize reach.
+    frame,
+};
+
+pub fn chromeHitAt(toplevel: *Toplevel, sx: f64, sy: f64) ChromeHit {
+    if (toplevel.controlAt(sx, sy)) |kind| return .{ .control = kind };
+    if (toplevel.tabAt(sx, sy) != .none) return .tab;
+    if (toplevel.iconAt(sx, sy)) return .icon;
+    const border = chrome.frameBorder();
+    if (resize.detectResizeEdges(sx, sy, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), border, border)) |edges| {
+        return .{ .resize = edges };
+    }
+    if (toplevel.onTitle(sx, sy)) return .title;
+    return .frame;
 }
 
 /// Whether (`sx`, `sy`) is on the app icon of a titlebar without tabs.
