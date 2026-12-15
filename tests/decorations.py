@@ -53,24 +53,45 @@ def run():
                         client = subprocess.Popen([str(tmp / "client")], env=dict(env, WAYLAND_DISPLAY=display, REDIWM_TEST_DECORATION=mode, REDIWM_TEST_RESIZE="1"), stdout=log, stderr=log)
                     clients.append(client)
                     win = wait_for(lambda: next(iter(windows()), None), "client did not map")
-                    decorated = mode in ("server", "default")
+                    decorated = mode == "server"
                     if decorated:
                         assert win["width"] > 400 and win["height"] > 260, win
                     else:
                         assert (win["width"], win["height"]) == (400, 260), win
                     if mode != "absent":
                         assert f"decoration {2 if decorated else 1}" in path.read_text(), path.read_text()
+                    for policy, expected in (("always", True), ("never", False), ("automatic", decorated)):
+                        vertical = '[theme]\nchrome_position = "right"\n[animations]\nenabled = false\n' if policy == "always" else ""
+                        (tmp / "config.toml").write_text(f'[compositor]\nother_app_chrome = "{policy}"\n' + vertical)
+                        action("reload_config", {})
+                        win = wait_for(lambda: next((w for w in windows() if (w["width"] > 400) == expected), None),
+                                       f"{policy} frame for {mode}")
+                        if policy == "always":
+                            # Only clients that asked for the frame get the hover header.
+                            def header_pixels():
+                                action("wait_for_frame", {})
+                                region = {"x": win["x"] + 200, "y": win["y"] + 16, "width": 16, "height": 1}
+                                return action("sample_pixels", region)["SamplePixels"]["pixels"]
+
+                            uncovered = header_pixels()
+                            action("move_cursor", {"x": win["x"] + win["width"] - 25, "y": win["y"] + 42})
+                            hovered = header_pixels()
+                            assert (hovered != uncovered) == decorated, (mode, win, uncovered[0], hovered[0])
+                            debug = request({"version": 1, "command": "get_window_debug", "params": {"id": win["id"]}})["WindowDebug"]
+                            offset = debug["client_box"]["y"] - debug["chrome_box"]["y"]
+                            assert offset == debug["frame_border"], (mode, offset)
+                            action("move_cursor", {"x": 900, "y": 500})
                     action('focus_window', {"id": win["id"]})
                     if mode == "client":
                         # F6 switches to SSD, F5 back to CSD, F7 unsets preference.
                         key(64)
-                        ssd = wait_for(lambda: next((w for w in windows() if w["width"] > 400), None), "SSD switch failed")
+                        wait_for(lambda: next((w for w in windows() if w["width"] > 400), None), "SSD switch failed")
                         key(63)
                         wait_for(lambda: next((w for w in windows() if (w["width"], w["height"]) == (400, 260)), None), "CSD switch left frame extents")
+                        key(64)
+                        wait_for(lambda: next((w for w in windows() if w["width"] > 400), None), "second SSD switch failed")
                         key(65)
-                        wait_for(lambda: next((w for w in windows() if (w["width"], w["height"]) == (ssd["width"], ssd["height"])), None), "unset preference failed")
-                        key(63)
-                        win = wait_for(lambda: next((w for w in windows() if w["width"] == 400), None), "CSD switch failed")
+                        win = wait_for(lambda: next((w for w in windows() if (w["width"], w["height"]) == (400, 260)), None), "unset preference failed")
                     if mode in ("absent", "client"):
                         # The former titlebar is client input, without any offset.
                         start = len(path.read_text())

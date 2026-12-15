@@ -17,6 +17,56 @@ pub fn cornerRadius(round: bool, width: f32, height: f32, default_radius: f32) f
 
 pub const ControlKind = enum { minimize, maximize, close };
 
+/// Where a control sits on the hover chip's glide axis.
+pub fn controlSlot(kind: ControlKind) f32 {
+    return switch (kind) {
+        .minimize => 0,
+        .maximize => 1,
+        .close => 2,
+    };
+}
+
+/// Position and tint follow one continuous slot coordinate, regardless
+/// of whether the three button rectangles run horizontally or vertically.
+pub const ControlChip = struct {
+    box: @import("paint.zig").ClipRect,
+    radius: f32,
+    bevel: f32,
+    fill: [4]f32,
+
+    pub fn init(minimize: Rect, maximize: Rect, close: Rect, position: f32, density: f32) ControlChip {
+        const pos = std.math.clamp(position, 0, 2);
+        const from = if (pos >= 1) maximize else minimize;
+        const to = if (pos >= 1) close else maximize;
+        const amount = if (pos >= 1) pos - 1 else pos;
+        const width = interpolate(from.w, to.w, amount);
+        const height = interpolate(from.h, to.h, amount);
+        const tokens = &theme.global;
+        var close_fill = tokens.window_close_hover;
+        close_fill[3] *= tokens.window_close_hover_alpha;
+        return .{
+            .box = .{ .x = interpolate(from.x, to.x, amount), .y = interpolate(from.y, to.y, amount), .w = width, .h = height },
+            .radius = cornerRadius(tokens.chrome_round_buttons, width, height, control_radius * density),
+            .bevel = tokens.chrome_button_bevel * density,
+            .fill = @import("paint.zig").lerp4(tokens.surface_hover, close_fill, @max(0, pos - 1)),
+        };
+    }
+
+    fn interpolate(from: i32, to: i32, amount: f32) f32 {
+        const start: f32 = @floatFromInt(from);
+        return start + (@as(f32, @floatFromInt(to)) - start) * amount;
+    }
+};
+
+pub fn controlInk(position: f32, opacity: f32, kind: ControlKind) [4]f32 {
+    const tokens = &theme.global;
+    // Keep the theme's dim brightness without its blue tint on the controls.
+    const dim = tokens.window_dim;
+    const brightness = dim[0] * 0.2126 + dim[1] * 0.7152 + dim[2] * 0.0722;
+    const weight = @max(0, 1 - @abs(position - controlSlot(kind))) * clamp01(opacity);
+    return @import("paint.zig").lerp4(.{ brightness, brightness, brightness, dim[3] }, if (kind == .close) tokens.window_close_fg else tokens.window_fg, weight);
+}
+
 // Charcoal header with evenly spaced, unboxed window controls.
 pub fn frameBorder() i32 {
     return outerBorder() + innerBorder();

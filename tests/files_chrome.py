@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import time
@@ -148,16 +149,22 @@ def run(binaries, screenshots, vertical=False):
                     ipc.move_cursor(menu["x"] + menu["width"] // 2, menu["y"] + menu["height"] // 2)
                     wait_for(lambda: menu_pixels() != idle, "app icon hover")
                     shot("rail-icon-hover")
-                    normal_y = settled()["client_box"]["y"]
-                    header_y = frame["y"] + 33
+                    content = settled()["client_box"]
                     center_x = frame["x"] + frame["width"] // 2
+
+                    def header_pixels():
+                        return ipc.sample_pixels(center_x, frame["y"] + 31, 16, 1)["pixels"]
+
+                    uncovered = header_pixels()
                     ipc.move_cursor(center_x, frame["y"] + 2)
-                    wait_for(lambda: settled()["client_box"]["y"] == header_y, "top edge reveals title")
+                    wait_for(lambda: header_pixels() != uncovered, "top edge reveals title")
+                    assert settled()["client_box"] == content
                     shot("rail-header")
                     ipc.move_cursor(center_x, frame["y"] + 180)
-                    time.sleep(2)
-                    assert settled()["client_box"]["y"] == header_y, "header hid too soon"
-                    wait_for(lambda: settled()["client_box"]["y"] == normal_y, "header did not hide", timeout=2)
+                    time.sleep(.1)
+                    assert header_pixels() != uncovered, "header hid too soon"
+                    wait_for(lambda: header_pixels() == uncovered, "header did not hide", timeout=2)
+                    assert settled()["client_box"] == content
                     click_widget("tab_new")
                     wait_for(lambda: len(tabs()) == 2, "rail did not add a tab")
                     first, second = tabs()
@@ -166,17 +173,67 @@ def run(binaries, screenshots, vertical=False):
                     ipc.move_cursor(box["x"] + 15, box["y"] + 15)
                     close = second["name"] + "/close"
                     wait_for(lambda: close in widgets() and widgets()[close]["box"]["width"] > 0, "compact flyout")
-                    assert settled()["client_box"]["y"] == normal_y, "active tab revealed the header"
+                    assert header_pixels() == uncovered, "active tab revealed the header"
                     shot("rail-compact")
                     click_widget(close)
                     wait_for(lambda: len(tabs()) == 1, "flyout close")
                     click_widget("tab_new")
                     wait_for(lambda: len(tabs()) == 2, "second rail tab")
                     before = settled()
-                    expanded = click_and_wait("toggle")
+
+                    def toggle_with_delayed_commit():
+                        # Leave the compositor running while the client holds its old buffer.
+                        client.send_signal(signal.SIGSTOP)
+                        try:
+                            click_widget("toggle")
+                            for _ in range(3):
+                                ipc.wait_for_frame()
+                            content = ipc.get_window_debug(wid)["client_box"]
+                            rail = widgets()["titlebar"]["global_box"]
+                            assert content["x"] + content["width"] == rail["x"], (content, rail)
+                        finally:
+                            client.send_signal(signal.SIGCONT)
+                        return settled()
+
+                    expanded = toggle_with_delayed_commit()
                     assert expanded["chrome_box"] == frame, expanded
+                    controls = widgets()
+                    close_box = controls["close"]["box"]
+                    park_box = controls["collapse"]["box"]
+                    assert park_box["x"] < close_box["x"]
+                    assert all(park_box[key] == close_box[key] for key in ("y", "width", "height"))
                     assert before["client_box"]["width"] - expanded["client_box"]["width"] == 172, expanded
                     shot("rail-expanded")
+                    config_path = tmp / "rediwm-config.toml"
+                    divider = widgets()["titlebar"]["global_box"]
+                    edge_x = divider["x"]
+                    edge_y = divider["y"] + divider["height"] // 2
+                    press_x = edge_x + 1
+                    ipc.move_cursor(press_x, edge_y)
+
+                    def highlighted():
+                        pixel = capture(edge_x, edge_y, 1, 1).convert("RGB").getpixel((0, 0))
+                        return all(abs(channel - target) < 8 for channel, target in zip(pixel, (255, 48, 64)))
+
+                    wait_for(highlighted, "expanded rail divider hover")
+                    shot("rail-divider")
+                    delta = 48
+                    wider = divider["width"] + delta
+                    left_button = 0x110
+                    ipc.pointer_button(left_button, True)
+                    ipc.move_cursor(press_x - delta, edge_y)
+                    wait_for(lambda: widgets()["titlebar"]["box"]["width"] == wider, "live rail resize")
+                    assert "title_rail_width" not in config_path.read_text()
+                    ipc.pointer_button(left_button, False)
+                    assert settled()["chrome_box"] == frame
+                    assert f"title_rail_width = {wider}" in config_path.read_text()
+                    shot("rail-resized")
+                    toggle_with_delayed_commit()
+                    click_and_wait("toggle")
+                    assert widgets()["titlebar"]["box"]["width"] == wider
+                    ipc.drag(press_x - delta, edge_y, press_x, edge_y)
+                    assert settled()["client_box"] == expanded["client_box"]
+                    assert f'title_rail_width = {divider["width"]}' in config_path.read_text()
                     first, second = tabs()
                     a, b = first["global_box"], second["global_box"]
                     ipc.drag(a["x"] + 24, a["y"] + 12, b["x"] + 24, b["y"] + 20)
@@ -188,7 +245,6 @@ def run(binaries, screenshots, vertical=False):
                     shot("rail-parked")
                     assert click_and_wait("collapse")["chrome_box"] == frame
                     assert click_and_wait("toggle")["chrome_box"] == frame
-                    config_path = tmp / "rediwm-config.toml"
 
                     def positions(edge, placement, stack="left"):
                         config_path.write_text(config.replace('chrome_position = "right"',

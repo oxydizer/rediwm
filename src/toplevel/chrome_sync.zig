@@ -55,8 +55,27 @@ fn paintTheme(toplevel: *Toplevel, refit: bool) void {
     syncChrome(toplevel, true, nowMs()) catch |err| {
         log.warn("refreshTheme: could not rebuild chrome: {}", .{err});
     };
-    // Changed decoration extents must keep tiled frames inside their tile.
-    if (refit and geometry_changed and toplevel.in_world) {
+    if (refit and geometry_changed) refitFrame(toplevel);
+}
+
+/// Negotiated frames change on the acknowledging commit. X11 and Wayland
+/// windows without a decoration protocol can change immediately.
+pub fn refreshDecorations(toplevel: *Toplevel) void {
+    if (toplevel.decoration) |decoration| decoration.applyMode();
+    if (toplevel.kde_decoration) |decoration| decoration.applyMode(false);
+    if (toplevel.titlebar_buffer.node.enabled == toplevel.hasServerDecorations() and
+        toplevel.rail.visibility == rail.headerVisibility(toplevel)) return;
+    toplevel.syncChrome(true, nowMs()) catch |err| {
+        log.warn("could not update window decorations: {}", .{err});
+    };
+    if (toplevel.backend == .xwayland and toplevel.in_world and toplevel.layout() == .floating) {
+        const size = toplevel.clientGeometry();
+        _ = toplevel.requestSize(size.width, size.height);
+    }
+}
+
+fn refitFrame(toplevel: *Toplevel) void {
+    if (toplevel.in_world) {
         if (toplevel.maximized and !toplevel.fullscreen) {
             if (toplevel.currentOutput()) |out| toplevel.setMaximizedOn(out);
         } else if (toplevel.tile) |tile| {
@@ -136,7 +155,13 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     defer toplevel.syncSidebarGlass(geometry_box.width, geometry_box.height);
 
     const decorated = toplevel.hasServerDecorations();
+    const pinned = toplevel.rail.visibility == .always_visible;
     rail.syncLayout(toplevel);
+    const changed = toplevel.titlebar_buffer.node.enabled != decorated or pinned != (toplevel.rail.visibility == .always_visible);
+    defer if (changed and toplevel.in_world and !toplevel.fullscreen and !toplevel.isFullscreen()) {
+        refitFrame(toplevel);
+        @import("../auto_tiling.zig").observe(toplevel);
+    };
     toplevel.titlebar_buffer.node.setEnabled(decorated);
     for (toplevel.frame_fills) |rect| rect.node.setEnabled(decorated);
     // A decorated window's border is the shape's ring; the rects only outline
@@ -229,8 +254,8 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
             if (@import("../start_menu/applications.zig").entryForAppId(snapshot.entries, app_id)) |entry| state.rail_app = entry.name;
         }
         state.rail_hover = toplevel.rail.hover;
-        state.chip_alpha = if (state.rail_hover == .none) 0 else toplevel.rail.highlight.value(now_ms);
-        state.chip_pos = 0;
+        if (state.rail_hover == .collapse or state.rail_hover == .toggle)
+            state.rail_highlight = toplevel.rail.highlight.value(now_ms);
         state.hover = 0;
         try rail.overlays(toplevel, state, now_ms);
     }
@@ -247,7 +272,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
 
     toplevel.titlebar_buffer.node.setPosition(bounds.x, bounds.y);
     toplevel.titlebar_buffer.setDestSize(bounds.w, bounds.h);
-    glass.Effect.configure(toplevel.glass_effect, radius, 1);
+    @import("appearance.zig").configureTitlebarGlass(toplevel, radius);
 
     toplevel.syncBorders(width, height);
     toplevel.applyShape();
@@ -257,7 +282,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     if (rebuild_shadow) try toplevel.syncShadow(width, height, radius);
 
     // wlr_scene_xdg_surface_create origin is the geometry top-left.
-    toplevel.content_tree.node.setPosition(toplevel.clientLeft(), toplevel.clientTop());
+    toplevel.content_tree.node.setPosition(toplevel.clientLeft(), toplevel.titlebarHeight());
     switch (toplevel.backend) {
         .placeholder => |*placeholder| placeholder.body_rect.setSize(geometry_box.width, geometry_box.height),
         else => {},
@@ -467,10 +492,12 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
         const layout = toplevel.railLayout();
         const x = if (layout.left) layout.width else 0;
         const span = @max(0, width - layout.width);
-        toplevel.frame_fills[0].node.setPosition(x, 0);
-        toplevel.frame_fills[0].setSize(span, if (toplevel.rail.band == .top_tabs) 0 else edge);
-        toplevel.frame_fills[1].node.setPosition(if (layout.left) width - edge else 0, body_top);
-        toplevel.frame_fills[1].setSize(edge, body_height);
+        const header = toplevel.rail.header.h;
+        const side_top = @max(body_top, header);
+        toplevel.frame_fills[0].node.setPosition(x, header);
+        toplevel.frame_fills[0].setSize(span, @max(0, edge - header));
+        toplevel.frame_fills[1].node.setPosition(if (layout.left) width - edge else 0, side_top);
+        toplevel.frame_fills[1].setSize(edge, @max(0, height - side_top - edge));
         toplevel.frame_fills[2].node.setPosition(x, height - edge);
         toplevel.frame_fills[2].setSize(span, edge);
         return;

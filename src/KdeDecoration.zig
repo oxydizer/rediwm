@@ -17,8 +17,8 @@ resource: *Resource,
 surface: ?*wlr.Surface,
 toplevel: ?*Toplevel = null,
 link: wl.list.Link = undefined,
-requested: Mode = .server,
-pending: Mode = .server,
+requested: Mode = .client,
+pending: Mode = .client,
 current: Mode = .client,
 surface_destroy: wl.Listener(*wlr.Surface) = .init(handleSurfaceDestroy),
 
@@ -53,7 +53,7 @@ pub const Manager = struct {
             return;
         };
         resource.setHandler(*Manager, handleRequest, null, self);
-        resource.sendDefaultMode(@intFromEnum(Mode.server));
+        resource.sendDefaultMode(@backingInt(Mode.client));
     }
 
     fn handleRequest(manager: *ManagerResource, request: ManagerResource.Request, self: *Manager) void {
@@ -101,13 +101,13 @@ pub const Manager = struct {
 pub fn applyMode(self: *Decoration, reply: bool) void {
     var mode = self.requested;
     if (self.toplevel) |toplevel| {
-        if (toplevel.live_rules.decorations) |rule| mode = switch (rule) {
+        mode = switch (toplevel.decorationPolicy()) {
             .auto => self.requested,
             .server => .server,
             .client => .client,
         };
     }
-    if (reply or self.pending != mode) self.resource.sendMode(@intFromEnum(mode));
+    if (reply or self.pending != mode) self.resource.sendMode(@backingInt(mode));
     self.pending = mode;
 }
 

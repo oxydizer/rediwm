@@ -475,6 +475,23 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
             .width = .{ .fixed = segmented_width },
         },
     };
+    out.titlebar_visibility_label = .{
+        labelWidget(i18n.tr("Titlebar visibility")),
+        panel.description(i18n.tr("When window controls are on the left or right")),
+    };
+    out.titlebar_visibility_children = .{
+        .{ .kind = .container, .direction = .column, .gap = 2, .children = &out.titlebar_visibility_label },
+        .{
+            .name = "titlebar_visibility",
+            .kind = .{ .segmented = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Always visible"), i18n.msg("On hover"), i18n.msg("Hidden") }),
+                .selected = @backingInt(out.cc.server.config.compositor.titlebar_visibility),
+                .owner = out,
+                .on_change = &appearance_chrome.ChromeSetting("titlebar_visibility").changed,
+            } },
+            .width = .{ .fixed = segmented_width + 3 * panel.metrics.row_gap },
+        },
+    };
     out.tab_position_children = .{
         labelWidget(i18n.tr("Tab position")),
         .{
@@ -497,6 +514,19 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
                 .selected = if (tokens.stackLeft()) 0 else 1,
                 .owner = out,
                 .on_change = &appearance_chrome.onStackPositionChanged,
+            } },
+            .width = .{ .fixed = segmented_width },
+        },
+    };
+    out.other_app_chrome_children = .{
+        labelWidget(i18n.tr("Other applications")),
+        .{
+            .name = "other_app_chrome",
+            .kind = .{ .segmented = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Automatic"), i18n.msg("Always"), i18n.msg("Never") }),
+                .selected = @backingInt(out.cc.server.config.compositor.other_app_chrome),
+                .owner = out,
+                .on_change = &appearance_chrome.ChromeSetting("other_app_chrome").changed,
             } },
             .width = .{ .fixed = segmented_width },
         },

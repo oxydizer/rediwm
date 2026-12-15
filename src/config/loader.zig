@@ -198,9 +198,13 @@ pub const dock_height_max: u32 = 96;
 pub const dock_height_default: u32 = 68;
 pub const dock_hover_zoom_max: f32 = 1.5;
 
+pub const TitlebarVisibility = enum { always_visible, on_hover, hidden };
+
 pub const CompositorConfig = struct {
+    titlebar_visibility: TitlebarVisibility = .on_hover,
     desktop_mode: DesktopMode = .canvas,
     workspace_window_chrome: bool = true,
+    other_app_chrome: enum { automatic, always, never } = .automatic,
     panorama_angle: u32 = 65,
     panorama_width: u32 = 22,
     panorama_peripheral_height: u32 = 40,
@@ -251,6 +255,8 @@ pub const CompositorConfig = struct {
     focus_zoom: types.FocusZoom = .boost,
     /// Explicit space around/between tiles. Unset uses the active mode's default.
     window_gap: ?u32 = null,
+    /// Preferred expanded side tab width in logical pixels, shared by all windows.
+    title_rail_width: i32 = @import("ui").widgets.title_rail.default_width,
     /// Scrolling: the column widths Super+W steps through, as fractions of
     /// the screen, and a new column's width.
     scroll_column_widths: [max_column_widths]f32 = .{ 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 0, 0, 0, 0 },

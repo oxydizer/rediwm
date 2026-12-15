@@ -31,6 +31,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         !std.mem.eql(u8, if (old.theme_pack) |pack| pack.bytes else "", if (new.theme_pack) |pack| pack.bytes else "");
     if (old.compositor.window_gap != new.compositor.window_gap or old.compositor.scroll_center != new.compositor.scroll_center or
         old.compositor.scroll_column_width != new.compositor.scroll_column_width) server.world.workspaces.tiler.schedule(server);
+    if (old.compositor.title_rail_width != new.compositor.title_rail_width) @import("../toplevel/rail.zig").applyWidth(server);
     if (!std.meta.eql(old.region, new.region)) applyRegion(server);
     if (old.compositor.dialog_button_order != new.compositor.dialog_button_order) applyDialogButtonOrder(server);
     if (!std.mem.eql(u8, old.compositor.default_file_manager, new.compositor.default_file_manager) or
@@ -135,11 +136,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         @import("../auto_tiling.zig").observe(toplevel);
         @import("../window_stacking.zig").rulesChanged(toplevel, was_on_top);
 
-        if (toplevel.live_rules.decorations != prev_rules.decorations) {
-            if (toplevel.decoration) |decoration| decoration.applyMode();
-            if (toplevel.kde_decoration) |decoration| decoration.applyMode(false);
-            toplevel.syncChrome(true, @import("../Toplevel.zig").nowMs()) catch {};
-        }
+        if (toplevel.live_rules.decorations != prev_rules.decorations or old.compositor.other_app_chrome != new.compositor.other_app_chrome or
+            old.compositor.titlebar_visibility != new.compositor.titlebar_visibility)
+            toplevel.refreshDecorations();
         if (toplevel.live_rules.skip_taskbar != prev_rules.skip_taskbar) {
             any_taskbar_changed = true;
         }

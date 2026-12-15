@@ -35,15 +35,11 @@ pub fn applyMode(tracked: *Decoration) void {
     // Clients can request a mode before their first XDG commit. Defer the
     // configure until that surface has been initialized.
     if (!toplevel.isInitialized()) return;
-    // With no preference, offer our frame; explicit CSD requests win unless overridden by rule.
-    const mode: wlr.XdgToplevelDecorationV1.Mode = if (toplevel.live_rules.decorations) |dec| switch (dec) {
+    const mode: wlr.XdgToplevelDecorationV1.Mode = switch (toplevel.decorationPolicy()) {
         .server => .server_side,
         .client => .client_side,
-        .auto => if (tracked.decoration.requested_mode == .client_side) .client_side else .server_side,
-    } else if (tracked.decoration.requested_mode == .client_side)
-        .client_side
-    else
-        .server_side;
+        .auto => if (toplevel.requestsServerDecorations()) .server_side else .client_side,
+    };
     if (tracked.decoration.scheduled_mode != mode) {
         _ = tracked.decoration.setMode(mode);
     }

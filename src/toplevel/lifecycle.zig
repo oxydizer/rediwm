@@ -522,11 +522,7 @@ pub fn handleIdentityChanged(toplevel: *Toplevel) void {
     if (toplevel.live_rules.opacity != prev_rules.opacity) {
         @import("../config_runtime/apply.zig").applyWindowOpacity(toplevel.server);
     }
-    if (toplevel.live_rules.decorations != prev_rules.decorations) {
-        if (toplevel.decoration) |decoration| decoration.applyMode();
-        if (toplevel.kde_decoration) |decoration| decoration.applyMode(false);
-        toplevel.syncChrome(true, nowMs()) catch {};
-    }
+    if (toplevel.live_rules.decorations != prev_rules.decorations) toplevel.refreshDecorations();
     // A PiP window named after it mapped turns Always on Top here.
     stacking.rulesChanged(toplevel, was_on_top);
 

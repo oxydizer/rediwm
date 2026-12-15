@@ -91,6 +91,29 @@ pub fn onFontSizeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     applyThemeChange(section(owner));
 }
 
+pub fn ChromeSetting(comptime key: []const u8) type {
+    return struct {
+        pub fn changed(owner: ?*anyopaque, _: usize, index: usize) void {
+            const self = section(owner);
+            const server = self.cc.server;
+            const previous = @field(server.config.compositor, key);
+            const mode = std.enums.fromInt(@TypeOf(previous), index) orelse return;
+            if (mode == previous) return;
+            setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, mode) catch |err| {
+                std.log.warn("could not save " ++ key ++ ": {}", .{err});
+                const control = &@field(self, key ++ "_children")[1];
+                control.kind.segmented.selected = @backingInt(previous);
+                control.markDirty();
+                return;
+            };
+            @field(server.config.compositor, key) = mode;
+            var iterator = server.world.toplevels.iterator(.forward);
+            while (iterator.next()) |top| top.refreshDecorations();
+            server.scheduleFrames();
+        }
+    };
+}
+
 pub fn onChromePositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const positions = [_][]const u8{ "top", "left", "right" };
     if (index >= positions.len) return;

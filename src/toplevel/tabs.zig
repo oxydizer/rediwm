@@ -137,7 +137,7 @@ pub fn activateLeading(toplevel: *Toplevel) void {
     const strip = toplevel.tabStrip(&storage);
     const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
     const leading = layout.leading orelse return;
-    published.sendLeadingActivated(leading.x, leading.y, leading.w, leading.h, toplevel.clientLeft(), toplevel.clientTop());
+    published.sendLeadingActivated(leading.x, leading.y, leading.w, leading.h, toplevel.clientLeft(), toplevel.titlebarHeight());
 }
 
 /// Another strip of the same client that a dragged-out tab would join.

@@ -478,13 +478,14 @@ pub const CloseSnapshot = struct {
 
 // toplevel/chrome_metrics.zig
 pub const hasServerDecorations = toplevel_chrome_metrics.hasServerDecorations;
+pub const requestsServerDecorations = toplevel_chrome_metrics.requestsServerDecorations;
+pub const decorationPolicy = toplevel_chrome_metrics.decorationPolicy;
 pub const hasWindowedDecorations = toplevel_chrome_metrics.hasWindowedDecorations;
 pub const chromeDensity = toplevel_chrome_metrics.chromeDensity;
 pub const sideTabs = toplevel_chrome_metrics.sideTabs;
 pub const hasRail = toplevel_chrome_metrics.hasRail;
 pub const windowedTitleHeight = toplevel_chrome_metrics.windowedTitleHeight;
 pub const verticalChrome = toplevel_chrome_metrics.verticalChrome;
-pub const clientTop = toplevel_chrome_metrics.clientTop;
 pub const clientLeft = toplevel_chrome_metrics.clientLeft;
 pub const horizontalFrame = toplevel_chrome_metrics.horizontalFrame;
 pub const onTitle = toplevel_chrome_metrics.onTitle;
@@ -534,6 +535,7 @@ pub const updateHeldIcon = toplevel_chrome_sync.updateHeldIcon;
 pub const releaseIcon = toplevel_chrome_sync.releaseIcon;
 pub const syncOutputScale = toplevel_chrome_sync.syncOutputScale;
 pub const clearChromeCache = toplevel_chrome_sync.clearChromeCache;
+pub const refreshDecorations = toplevel_chrome_sync.refreshDecorations;
 pub const syncChrome = toplevel_chrome_sync.syncChrome;
 pub const syncSidebarGlass = toplevel_chrome_sync.syncSidebarGlass;
 pub const stretchesTitlebar = toplevel_chrome_sync.stretchesTitlebar;

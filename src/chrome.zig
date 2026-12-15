@@ -72,6 +72,7 @@ const rail_widget = @import("ui").widgets.title_rail;
 pub const ChromeState = struct {
     rail_app: []const u8 = "",
     rail_hover: rail_widget.Action = .none,
+    rail_highlight: f32 = 0,
     tabs: @import("chrome_tabs.zig").Strip = .{},
     active: bool = false,
     workspace_focus: bool = false,
@@ -119,6 +120,7 @@ pub const ChromeState = struct {
 pub const TitlebarMemo = struct {
     rail: ?rail_widget.Layout = null,
     rail_hover: rail_widget.Action = .none,
+    rail_highlight: f32 = 0,
     rail_app: u64 = 0,
     font_generation: u32 = 0,
     tabs_hash: u64 = 0,
@@ -171,6 +173,7 @@ pub const TitlebarMemo = struct {
         return .{
             .rail = state.tabs.rail,
             .rail_hover = state.rail_hover,
+            .rail_highlight = state.rail_highlight,
             .rail_app = std.hash.Wyhash.hash(0, state.rail_app),
             .font_generation = text.font_generation,
             .width = width,
@@ -238,7 +241,7 @@ pub const TitlebarMemo = struct {
 
     pub fn eql(first: TitlebarMemo, second: TitlebarMemo) bool {
         if (!std.meta.eql(first.rail, second.rail) or first.rail_hover != second.rail_hover or
-            first.rail_app != second.rail_app) return false;
+            first.rail_highlight != second.rail_highlight or first.rail_app != second.rail_app) return false;
         if (first.font_generation != second.font_generation) return false;
         if (first.width != second.width) return false;
         if (first.border_width != second.border_width) return false;
@@ -285,19 +288,7 @@ pub fn iconRect(inset_left: i32, sizes: Metrics) Rect {
     return .{ .x = inset_left + sizes.titleInset(), .y = @divTrunc(sizes.titlebarHeight() - side, 2), .w = side, .h = side };
 }
 
-/// Where a control sits on the hover chip's glide axis.
-pub fn controlSlot(kind: ControlKind) f32 {
-    return switch (kind) {
-        .minimize => 0,
-        .maximize => 1,
-        .close => 2,
-    };
-}
-
-pub inline fn mix(from: f32, to: f32, amount: f32) f32 {
-    return from + (to - from) * amount;
-}
-
+pub const controlSlot = window_chrome.controlSlot;
 pub const controlRect = window_chrome.controlRect;
 pub const controlRectScaled = window_chrome.controlRectScaled;
 pub const controlRectFor = window_chrome.controlRectFor;
@@ -361,7 +352,9 @@ pub const ChromeBuffer = struct {
                 .app = state.rail_app,
                 .title = state.title,
                 .hover = state.rail_hover,
-                .highlight = state.chip_alpha,
+                .highlight = state.rail_highlight,
+                .chip_pos = state.chip_pos,
+                .chip_alpha = state.chip_alpha,
                 .maximized = state.maximized,
                 .image = if (state.icon) |image| .{ .pixels = image.pixels, .width = image.size, .height = image.size } else null,
             });

@@ -124,7 +124,7 @@ pub fn motionReachesClient(input: *const Input) bool {
     if (server.screenshot_selector.output != null) return false;
     if (input.cursor_mode != .passthrough or input.grabbed_toplevel != null or input.resize_session != null) return false;
     if (input.server.world.mini_map.dragging) return false;
-    if (input.desktop_grab or input.seat.drag != null) return false;
+    if (input.desktop_grab or input.seat.drag != null or input.rail_drag != null) return false;
     if (input.window_menu.node != null) return false;
     if (server.tray) |tray| if (tray.menu_item != 0) return false;
     return input.seat.pointer_state.focused_surface != null;

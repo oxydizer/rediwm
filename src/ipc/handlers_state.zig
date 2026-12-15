@@ -238,7 +238,7 @@ fn windowDebug(server: *Server, allocator: std.mem.Allocator, id: u64) !protocol
 
     const client_box: protocol.RectData = .{
         .x = toplevel.x + toplevel.clientLeft(),
-        .y = toplevel.y + toplevel.clientTop(),
+        .y = toplevel.y + toplevel.titlebarHeight(),
         .width = geometry_box.width,
         .height = geometry_box.height,
     };

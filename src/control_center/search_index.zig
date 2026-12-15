@@ -116,6 +116,8 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Window shadow"), .target = "shadow", .keywords = i18n.msg("shadows") },
     .{ .page = .appearance, .title = i18n.msg("Border glow"), .target = "border_glow", .keywords = i18n.msg("window borders") },
     .{ .page = .appearance, .title = i18n.msg("Titlebar opacity"), .target = "chrome_opacity", .keywords = i18n.msg("window transparency chrome") },
+    .{ .page = .appearance, .title = i18n.msg("Titlebar visibility"), .target = "titlebar_visibility", .keywords = i18n.msg("window chrome top bar side always visible on hover hidden") },
+    .{ .page = .appearance, .title = i18n.msg("Other applications"), .target = "other_app_chrome", .keywords = i18n.msg("window chrome decorations title bars client server automatic always never") },
     .{ .page = .appearance, .title = i18n.msg("Titlebar darkness"), .target = "chrome_darkness", .keywords = i18n.msg("window chrome tint") },
     .{ .page = .appearance, .title = i18n.msg("Window stack position"), .target = "stack_position", .keywords = i18n.msg("window chrome park collapse left right") },
     .{ .page = .appearance, .title = i18n.msg("Tab position"), .target = "tab_position", .keywords = i18n.msg("window chrome") },

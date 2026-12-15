@@ -7,6 +7,33 @@ const chrome = @import("../chrome.zig");
 const geometry = @import("../geometry.zig");
 const xdg = @import("../xdg.zig");
 
+/// Explicit window rules take precedence. RediWM clients negotiate their
+/// own frames even when the user forces a mode for other applications.
+pub fn decorationPolicy(toplevel: *const Toplevel) @import("config").window_rules.DecorationMode {
+    if (toplevel.live_rules.decorations) |rule| return rule;
+    const policy = toplevel.server.config.compositor.other_app_chrome;
+    if (policy == .automatic) return .auto;
+    if (toplevel.backend == .xdg and std.mem.startsWith(u8, toplevel.appId(), "rediwm-")) return .auto;
+    return if (policy == .always) .server else .client;
+}
+
+/// The client's preference before window rules or the global override.
+pub fn requestsServerDecorations(top: *const Toplevel) bool {
+    return switch (top.backend) {
+        .xdg => if (top.decoration) |decoration|
+            decoration.decoration.requested_mode == .server_side
+        else if (top.kde_decoration) |decoration|
+            decoration.requested == .server
+        else
+            false,
+        .xwayland => |*adapter| blk: {
+            const hints = adapter.xsurface.decorations;
+            break :blk !(hints.no_title and hints.no_border);
+        },
+        .placeholder, .shell => true,
+    };
+}
+
 /// Only committed negotiation may change the frame, so the client and
 /// compositor switch decorations with the same surface update. A fullscreen
 /// window never draws our titlebar/border/footer regardless of the
@@ -26,7 +53,9 @@ pub fn hasWindowedDecorations(toplevel: *const Toplevel) bool {
             if (toplevel.decoration) |decoration| {
                 break :blk decoration.decoration.current.mode == .server_side;
             }
-            break :blk if (toplevel.kde_decoration) |decoration| decoration.current == .server else false;
+            if (toplevel.kde_decoration) |decoration| break :blk decoration.current == .server;
+            // No protocol to negotiate with. Only an explicit override adds a frame.
+            break :blk toplevel.decorationPolicy() == .server;
         },
         .xwayland => |*adapter| adapter.serverDecorations(),
         .placeholder, .shell => true,
@@ -51,7 +80,10 @@ pub fn titlebarHeight(toplevel: *const Toplevel) i32 {
 }
 
 pub fn windowedTitleHeight(top: *const Toplevel) i32 {
-    if (verticalControls() and (!top.hasTabStrip() or top.sideTabs())) return chrome.frameBorder();
+    if (verticalControls() and (!top.hasTabStrip() or top.sideTabs())) {
+        if (top.server.config.compositor.titlebar_visibility == .always_visible) return rail_widget.header_height;
+        return chrome.frameBorder();
+    }
     return top.chromeMetrics().titlebarHeight();
 }
 
@@ -125,10 +157,6 @@ pub fn railWidth(top: *const Toplevel) i32 {
 
 pub fn horizontalFrame(top: *const Toplevel) i32 {
     return if (top.hasServerDecorations()) 2 * chrome.frameBorder() + top.railWidth() else 0;
-}
-
-pub fn clientTop(top: *const Toplevel) i32 {
-    return @max(top.titlebarHeight(), top.rail.header.h);
 }
 
 pub fn clientLeft(top: *const Toplevel) i32 {

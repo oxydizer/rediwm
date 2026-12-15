@@ -297,7 +297,7 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
 }
 
 fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void {
-    if (input.rail_drag != null) return input.setNamedCursor("ew-resize");
+    if (input.rail_drag) |top| return @import("../toplevel/rail.zig").dragMotion(top);
     if (input.tab_drag) |toplevel| {
         const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
         const dragging = toplevel.tabMotion(local.x, local.y);
@@ -546,7 +546,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             } else {
                 input.hovered_resize_edges = null;
                 input.setHover(toplevel, toplevel.controlAt(hit_chrome.sx, hit_chrome.sy));
-                input.setDefaultCursor();
+                if (toplevel.rail.hover == .resize) input.setNamedCursor("ew-resize") else input.setDefaultCursor();
                 input.seat.pointerClearFocus();
             }
         },

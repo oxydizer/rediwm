@@ -7,13 +7,8 @@ const geometry = @import("geometry.zig");
 const theme = @import("ui").theme;
 const text = @import("ui").text;
 const window_chrome = @import("ui").window_chrome;
-const btn_radius = window_chrome.control_radius;
 const button_glyph_scale = window_chrome.button_glyph_scale;
-const ControlKind = window_chrome.ControlKind;
 const Rect = window_chrome.Rect;
-const chrome_mod = @import("chrome.zig");
-const controlSlot = chrome_mod.controlSlot;
-const mix = chrome_mod.mix;
 
 pub fn borderFill(hover: f32) Color {
     const amount = clamp01(hover);
@@ -56,29 +51,13 @@ pub const Color = struct {
     pub fn divider() Color {
         return fromRgba(theme.global.window_divider);
     }
-    fn text_dim() Color {
-        return fromRgba(theme.global.window_dim);
-    }
-
     // .window:hover border, .win-btn:hover, .win-btn.close:hover and --text.
     fn border_hover() Color {
         return fromRgba(theme.global.window_border_hover);
     }
-    fn control_hover() Color {
-        return fromRgba(theme.global.surface_hover);
-    }
-    fn close_hover() Color {
-        var color = fromRgba(theme.global.window_close_hover);
-        color.a *= theme.global.window_close_hover_alpha;
-        return color;
-    }
     pub fn text() Color {
         return fromRgba(theme.global.window_fg);
     }
-    fn textOnClose() Color {
-        return Color.fromRgba(theme.global.window_close_fg);
-    }
-
     pub fn fromRgba(rgba: [4]f32) Color {
         return .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] };
     }
@@ -124,14 +103,7 @@ pub const Controls = struct {
     // beyond that: farther away on either axis its coverage is zero. 9 units
     // leave room for rounding.
     glyph_reach: f32,
-    show_chip: bool,
-    chip_x: f32 = 0,
-    chip_y: f32 = 0,
-    chip_width: f32 = 0,
-    chip_height: f32 = 0,
-    chip_radius: f32 = 0,
-    chip_bevel: f32 = 0,
-    chip_fill: Color = undefined,
+    chip: ?window_chrome.ControlChip,
     chip_alpha: f32 = 0,
     min_ink: Color,
     max_ink: Color,
@@ -150,7 +122,7 @@ pub const Controls = struct {
     ) Controls {
         // Enlarge glyphs within the existing hover chips and hit targets.
         const glyph_scale = density * button_glyph_scale;
-        var controls: Controls = .{
+        return .{
             .min_btn = min_btn,
             .max_btn = max_btn,
             .close_btn = close_btn,
@@ -159,30 +131,12 @@ pub const Controls = struct {
             .maximized = maximized,
             .glyph_scale = glyph_scale,
             .glyph_reach = 9 * glyph_scale + 0.5 / scale,
-            .show_chip = chip_alpha > 0,
-            .min_ink = iconColor(chip_pos, chip_alpha, .minimize),
-            .max_ink = iconColor(chip_pos, chip_alpha, .maximize),
-            .close_ink = iconColor(chip_pos, chip_alpha, .close),
+            .chip = if (chip_alpha > 0) window_chrome.ControlChip.init(min_btn, max_btn, close_btn, chip_pos, density) else null,
+            .chip_alpha = clamp01(chip_alpha),
+            .min_ink = Color.fromRgba(window_chrome.controlInk(chip_pos, chip_alpha, .minimize)),
+            .max_ink = Color.fromRgba(window_chrome.controlInk(chip_pos, chip_alpha, .maximize)),
+            .close_ink = Color.fromRgba(window_chrome.controlInk(chip_pos, chip_alpha, .close)),
         };
-        // Window-control hover chip, drawn under the glyph. One chip
-        // slides between the buttons; its rect and red-ness are interpolated
-        // from the slot coordinate.
-        if (controls.show_chip) {
-            const pos = std.math.clamp(chip_pos, 0, 2);
-            const from_max = pos >= 1;
-            const a_btn = if (from_max) max_btn else min_btn;
-            const b_btn = if (from_max) close_btn else max_btn;
-            const amount = if (from_max) pos - 1 else pos;
-            controls.chip_width = mix(@floatFromInt(a_btn.w), @floatFromInt(b_btn.w), amount);
-            controls.chip_height = mix(@floatFromInt(a_btn.h), @floatFromInt(b_btn.h), amount);
-            controls.chip_x = mix(@floatFromInt(a_btn.x), @floatFromInt(b_btn.x), amount);
-            controls.chip_y = mix(@floatFromInt(a_btn.y), @floatFromInt(b_btn.y), amount);
-            controls.chip_radius = window_chrome.cornerRadius(theme.global.chrome_round_buttons, controls.chip_width, controls.chip_height, btn_radius * density);
-            controls.chip_bevel = theme.global.chrome_button_bevel * density;
-            controls.chip_fill = Color.lerp(Color.control_hover(), Color.close_hover(), clamp01(pos - 1));
-            controls.chip_alpha = clamp01(chip_alpha);
-        }
-        return controls;
     }
 
     fn reaches(controls: *const Controls, btn: Rect, px: f32, py: f32) bool {
@@ -191,13 +145,14 @@ pub const Controls = struct {
 
     pub fn paint(controls: *const Controls, base: Color, px: f32, py: f32) Color {
         var color = base;
-        if (controls.show_chip) {
-            const distance = if (controls.chip_bevel > 0)
-                sdf.sdBeveledBox(px, py, controls.chip_x, controls.chip_y, controls.chip_width, controls.chip_height, controls.chip_bevel)
+        if (controls.chip) |chip| {
+            const box = chip.box;
+            const distance = if (chip.bevel > 0)
+                sdf.sdBeveledBox(px, py, box.x, box.y, box.w, box.h, chip.bevel)
             else
-                sdRoundedBox(px, py, controls.chip_x, controls.chip_y, controls.chip_width, controls.chip_height, controls.chip_radius);
-            const chip = edgeCoverage(distance, controls.scale);
-            if (chip > 0) color = controls.chip_fill.scaled(chip * controls.chip_alpha).over(color);
+                sdRoundedBox(px, py, box.x, box.y, box.w, box.h, chip.radius);
+            const amount = edgeCoverage(distance, controls.scale);
+            if (amount > 0) color = Color.fromRgba(chip.fill).scaled(amount * controls.chip_alpha).over(color);
         }
         const glyph_scale = controls.glyph_scale;
         if (controls.reaches(controls.min_btn, px, py)) {
@@ -218,16 +173,6 @@ pub const Controls = struct {
         return color;
     }
 };
-
-// Resting glyphs use neutral dim ink, --text on hover, #fff over close red.
-pub fn iconColor(chip_pos: f32, chip_alpha: f32, kind: ControlKind) Color {
-    // Keep the theme's dim brightness without its blue tint on the controls.
-    const dim = Color.text_dim();
-    const luminance = dim.r * 0.2126 + dim.g * 0.7152 + dim.b * 0.0722;
-    const resting = Color{ .r = luminance, .g = luminance, .b = luminance, .a = dim.a };
-    const weight = clamp01(1 - @abs(chip_pos - controlSlot(kind))) * clamp01(chip_alpha);
-    return Color.lerp(resting, if (kind == .close) Color.textOnClose() else Color.text(), weight);
-}
 
 pub fn minimizeIconCoverage(px: f32, py: f32, btn: Rect, scale: f32) f32 {
     // A 12px dash at the lower edge of the glyph area.

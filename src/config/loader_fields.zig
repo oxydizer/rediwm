@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const title_rail = @import("ui").widgets.title_rail;
 const theme_mod = @import("ui").theme;
 const types = @import("types.zig");
 const window_rules = @import("window_rules.zig");
@@ -115,6 +116,8 @@ pub const region_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(RegionConfi
 pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(CompositorConfig), FieldRule, null) = .{
     .desktop_mode = .enumeration,
     .workspace_window_chrome = .boolean,
+    .other_app_chrome = .enumeration,
+    .titlebar_visibility = .enumeration,
     .panorama_angle = .{ .uint = .{ .min = 0, .max = 100 } },
     .panorama_width = .{ .uint = .{ .min = 12, .max = 30 } },
     .panorama_peripheral_height = .{ .uint = .{ .min = 0, .max = 100 } },
@@ -158,6 +161,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .camera_zoom_min = .{ .float = .{ .min = 0, .max = 8, .exclusive_min = true } },
     .camera_zoom_max = .{ .float = .{ .min = 0, .max = 8, .exclusive_min = true } },
     .focus_zoom = .enumeration,
+    .title_rail_width = .{ .int = .{ .min = title_rail.min_width, .max = title_rail.max_width } },
     .window_gap = .{ .uint = .{ .min = 0, .max = 512 } },
     .scroll_column_widths = .column_widths,
     .scroll_column_width_count = .derived,

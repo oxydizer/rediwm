@@ -142,13 +142,11 @@ pub fn detachSurface(self: *Adapter) void {
 }
 
 pub fn serverDecorations(self: *const Adapter) bool {
-    if (self.window.live_rules.decorations) |dec| switch (dec) {
-        .server => return true,
-        .client => return false,
-        .auto => {},
+    return switch (self.window.decorationPolicy()) {
+        .server => true,
+        .client => false,
+        .auto => self.window.requestsServerDecorations(),
     };
-    const decorations = self.xsurface.decorations;
-    return !(decorations.no_title and decorations.no_border);
 }
 
 /// Positions arrive in world coordinates multiplied by the X11 rendering

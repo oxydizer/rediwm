@@ -48,7 +48,7 @@ def run():
                                                   stdin=subprocess.PIPE, stdout=log, stderr=log)
                     clients.append(client)
                     win = wait_for(lambda: next(iter(ipc.get_windows()), None), "KDE client did not map")
-                    assert "default 2" in path.read_text(), path.read_text()
+                    assert "default 1" in path.read_text(), path.read_text()
                     return client, win["id"], path
 
                 def send(client, command):
@@ -78,11 +78,15 @@ def run():
                 for order in ("early", "late"):
                     for mode in (-1, 0, 1, 2):
                         client, window_id, _ = start(order, mode)
-                        framed(window_id, mode in (-1, 2))
+                        framed(window_id, mode == 2)
                         close(client, window_id)
                 print("PASS: KDE default/server/client/none, before and after shell role")
 
                 client, window_id, path = start("early", 2)
+                for policy, expected in (("never", False), ("always", True), ("automatic", True)):
+                    (tmp / "rediwm-config.toml").write_text(base_config + f'[compositor]\nother_app_chrome = "{policy}"\n')
+                    ipc.reload_config()
+                    framed(window_id, expected)
                 # The mode event alone must not move content or change chrome.
                 send(client, "h1")
                 wait_for(lambda: "mode 1" in path.read_text(), "mode request not acknowledged")

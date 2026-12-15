@@ -95,8 +95,9 @@ pub fn finishTilingGrab(input: *Input, commit: bool) void {
 }
 
 pub fn cancelDrag(input: *Input) bool {
-    if (input.rail_drag != null) {
+    if (input.rail_drag) |top| {
         input.rail_drag = null;
+        @import("../toplevel/rail.zig").cancelResize(top);
         input.processCursorMotion(0);
         return true;
     }

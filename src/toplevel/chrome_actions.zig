@@ -10,12 +10,7 @@ const fromSurface = Toplevel.fromSurface;
 
 pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
     if (!toplevel.onTitle(sx, sy)) return null;
-    if (toplevel.verticalChrome()) return switch (toplevel.railLayout().action(sx, sy)) {
-        .close => .close,
-        .maximize => .maximize,
-        .minimize => .minimize,
-        else => null,
-    };
+    if (toplevel.verticalChrome()) return toplevel.railLayout().action(sx, sy).controlKind();
     const width = toplevel.chrome_width - toplevel.controlInsets().right;
     inline for (.{ chrome.ControlKind.close, .maximize, .minimize }) |kind| {
         if (chrome.controlRectFor(width, kind, toplevel.chromeMetrics()).contains(sx, sy)) return kind;

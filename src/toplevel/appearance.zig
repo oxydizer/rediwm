@@ -18,6 +18,7 @@ const chip_slot_px = Toplevel.chip_slot_px;
 pub fn detachInput(toplevel: *Toplevel) void {
     @import("../effects/window_minimize.zig").cancelFor(toplevel.server, toplevel.id);
     @import("../effects/window_move.zig").cancelFor(toplevel.server, toplevel.id);
+    @import("rail.zig").cancelResize(toplevel);
     toplevel.server.input.detachToplevel(toplevel);
     toplevel.clearDragLift();
     toplevel.clearDodge();
@@ -77,6 +78,11 @@ pub fn dimAnimating(toplevel: *const Toplevel, now_ms: i64) bool {
     return !toplevel.dim_anim.settled(now_ms);
 }
 
+pub fn configureTitlebarGlass(toplevel: *Toplevel, radius: f32) void {
+    glass.Effect.configure(toplevel.glass_effect, radius, toplevel.shape_opacity);
+    glass.Effect.configure(toplevel.rail.title.backdrop, radius, toplevel.shape_opacity);
+}
+
 pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
     var opacity = std.math.clamp(toplevel.effectiveOpacity(now_ms) * toplevel.map_opacity.value(now_ms) * toplevel.switch_fade.value(now_ms), 0, 1);
     toplevel.frame_tree.setSurfaceOpacity(opacity);
@@ -91,7 +97,7 @@ pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
     toplevel.shape_opacity = opacity;
     toplevel.applyDim(now_ms);
     toplevel.applyShape();
-    glass.Effect.configure(toplevel.glass_effect, toplevel.cornerRadius(), opacity);
+    configureTitlebarGlass(toplevel, toplevel.cornerRadius());
     glass.Effect.configure(toplevel.sidebar_glass_effect, 0, opacity);
     glass.Effect.configure(toplevel.rail.fly.backdrop, theme.global.radius, opacity);
     switch (toplevel.backend) {
@@ -116,7 +122,7 @@ pub fn applyHover(toplevel: *Toplevel, hovered: bool, control: ?chrome.ControlKi
         toplevel.hover_anim.retargetTo(nowMs(), if (hovered) 1 else 0, anim.curveFor(.titlebar_hover));
         toplevel.server.scheduleFrames();
     }
-    if (control_changed and !toplevel.verticalChrome()) {
+    if (control_changed) {
         toplevel.retargetChip(control);
         toplevel.server.scheduleFrames();
     }

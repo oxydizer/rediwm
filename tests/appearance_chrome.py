@@ -141,6 +141,12 @@ def run(scale, external_theme=False):
                 ipc.reload_config()
 
                 open_appearance()
+                assert ui.scroll_into_view("other_app_chrome")["selected_index"] == 0
+                for index, policy in ((2, "never"), (1, "always"), (0, "automatic")):
+                    slider("other_app_chrome", (index + .5) / 3)
+                    wait_for(lambda: (ipc.get_window_debug(win_id)["titlebar_height"] > 0) == (policy != "never"),
+                             f"live {policy} chrome")
+                    assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["other_app_chrome"] == policy
                 assert ui.scroll_into_view("chrome_height")["value"] == 46
                 assert ui.scroll_into_view("chrome_control_gap")["value"] == 4
                 close_settings()
@@ -279,6 +285,7 @@ def run(scale, external_theme=False):
                 wait_for(lambda: not any(w["id"] == win_id for w in ipc.get_windows()), "close hit target")
 
                 open_appearance()
+                assert ui.scroll_into_view("other_app_chrome")["selected_index"] == 0
                 assert ui.scroll_into_view("chrome_height")["value"] == 84
                 assert ui.scroll_into_view("chrome_control_gap")["value"] == 24
                 for fraction, edge in ((.83, "right"), (.5, "left"), (.17, "top")):
@@ -288,6 +295,14 @@ def run(scale, external_theme=False):
                     settings = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
                     names = {w["name"] for w in ipc.get_widget_tree(f"window/{settings['id']}")["widgets"]}
                     assert "toggle" not in names and ("collapse" in names) == (edge != "top"), names
+                    if edge == "right":
+                        assert ui.scroll_into_view("titlebar_visibility")["selected_index"] == 1
+                        for index, mode in ((0, "always_visible"), (2, "hidden"), (1, "on_hover")):
+                            slider("titlebar_visibility", (index + .5) / 3)
+                            saved = tomllib.loads((tmp / "rediwm-config.toml").read_text())
+                            assert saved["compositor"]["titlebar_visibility"] == mode
+                            current = next(w for w in ipc.get_windows() if w["id"] == settings["id"])
+                            assert (current["height"] > settings["height"]) == (mode == "always_visible"), (mode, current)
                 for fraction, placement in ((.83, "side"), (.5, "top"), (.17, "follow")):
                     slider("tab_position", fraction)
                     wait_for(lambda: tomllib.loads(theme_path.read_text())["theme"].get("tab_position", "follow") == placement,

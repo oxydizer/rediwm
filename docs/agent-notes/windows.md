@@ -56,16 +56,38 @@ output placement, drags or Xwayland. General rules remain in
   (`desktop_drop.Target`) end the grab before negotiating;
   `wlr_data_source_send` closes its fd.
 
+## Application decorations
+
+* Appearance → Window Chrome → Other applications saves
+  `[compositor] other_app_chrome`. With `"automatic"`, only an explicit
+  Wayland server-decoration request gets a frame. Managed X11 windows
+  follow their decoration hints. `"always"` and `"never"` override those
+  preferences except for RediWM clients (Wayland app IDs starting with
+  `rediwm-`). An explicit `[[window_rules]]` decoration mode takes priority.
+  Fullscreen and workspace chrome visibility still apply.
+* `Toplevel.decorationPolicy` chooses what to offer. XDG and KDE change
+  frame geometry on the client commit. With neither protocol, `"always"`
+  adds a frame immediately, even if the client draws its own titlebar.
+  Check `tests/decorations.py`, `tests/kde_decorations.py` and
+  `tests/appearance_chrome.py`.
+
 ## Vertical titlebars
 
 * `ui/widgets/title_rail.zig` supplies frame-local control and tab geometry
   to the shared tab model, painter, input and IPC. The frame includes
   `horizontalFrame()` beyond the client width. Position the client using
-  `clientLeft()` and `clientTop()`. The temporary header slides the content
-  down while the stable vertical frame inset stays at `titlebarHeight()`.
+  `clientLeft()` and `titlebarHeight()`. The temporary header slides over
+  the stationary client. Its visible rows set its input and blur bounds.
+  Blur behind the overlay samples the client, while a pinned header samples
+  the backdrop below the shadow.
   The header and rails use the titlebar's premultiplied `chrome.fillColor()`.
-  Only the top edge and upper rail reveal the header. Leaving starts a
-  one-shot 2.5 s timer. Tab hover keeps its own flyout and hides the header.
+  With side controls, `[compositor] titlebar_visibility` selects the extra
+  top bar. The default `on_hover` reveals it at the top edge and upper rail,
+  unless the app did not request a frame (for example, Brave with forced
+  chrome). Leaving starts a one-shot 450 ms timer. Tab hover keeps its own
+  flyout and hides the temporary header. `always_visible` reserves the
+  header height in the frame. `hidden` suppresses the header. Neither
+  changes a published top tab strip or horizontal window controls.
   The flyout's panel glass belongs immediately below the flyout and above
   the client. Without glass, the label uses a near-opaque theme tint.
 * `verticalChrome()` describes window controls, `sideTabs()` the published
@@ -74,12 +96,18 @@ output placement, drags or Xwayland. General rules remain in
   in frame coordinates until painting. Publication of the first or last
   tab can change frame insets and must refit tiled and maximized windows.
 * `toplevel/rail.zig` holds a window's outer width during expansion and
-  coalesces changes behind the client configure acknowledgement. Parking
+  coalesces changes behind the client configure acknowledgement. Keep
+  `pending_extra` separate from the displayed `extra` until the matching
+  commit so the divider and client buffer move together. Parking
   keeps the window mapped. Its offset is visual, and focus restores it.
   The second control toggles maximize and restore. The third uses normal
   taskbar minimization. Parking is a separate fourth control.
   `Theme.stackLeft()` determines the stack edge and collapse direction.
   Parked compact rails reserve the first row for the app icon.
+  The expanded rail uses the Files splitter on its client-facing edge.
+  Dragging previews locally. Release saves `[compositor] title_rail_width`
+  in logical pixels and updates all expanded rails. Apply client limits
+  per window without writing a constrained width back on toggle or reload.
   Exercise both sides and horizontal fallback with `tests/files_chrome.py`.
 
 ## Xwayland
