@@ -358,8 +358,12 @@ def between_apps(ipc, window, start, chips, settled, tmp, process, clients):
     left = start("tabs.left", strip="a1 a2 a3")
     right = start("tabs.right", strip="r1 r2")
     settled()
-    ipc.action("move_window_to", {"id": right, "x": 100, "y": 60})
-    ipc.action("move_window_to", {"id": left, "x": 100, "y": 420})
+    # Wide enough for every tab: the widget tree lists only the tabs shown,
+    # and a tab is at least 85 px.
+    for wid in (left, right):
+        ipc.action("set_window_size", {"id": wid, "width": 900, "height": 200})
+    ipc.action("move_window_to", {"id": right, "x": 60, "y": 60})
+    ipc.action("move_window_to", {"id": left, "x": 60, "y": 400})
     settled()
 
     def titled(title):
