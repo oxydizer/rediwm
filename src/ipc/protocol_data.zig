@@ -563,6 +563,8 @@ pub const WidgetNodeData = struct {
     open: ?bool = null,
     /// A `select` widget's static option labels (never editable contents).
     options: ?[]const []const u8 = null,
+    /// Option indices that stay visible but cannot be committed.
+    disabled_options: []const usize = &.{},
     selected: ?bool = null,
     text_length: ?usize = null,
     /// Natural label advance in layout pixels (never editable/secret contents).
