@@ -19,7 +19,7 @@ pub fn enabled(menu: *const StartMenu) bool {
 
 fn eligible(window: *Toplevel) bool {
     // Keep the card's rim after minimizing; the bottom segment restores it.
-    return window.in_world and !window.isFullscreen() and window.hasServerDecorations();
+    return @import("menu_windows.zig").listed(window) and window.hasServerDecorations();
 }
 
 fn slotAt(w: i32, h: i32, radius: f32, x: f32, y: f32) ?Slot {
