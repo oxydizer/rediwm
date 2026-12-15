@@ -327,3 +327,101 @@ test "completion ranks 100000 rows across bounded turns and coalesces rapid revi
     try testing.expectEqualStrings(app.filename.text.items, app.chooser_completion.results.items[0].candidate.name);
     std.debug.print("\nchooser ranking (100000 rows, 16 rapid revisions): peak turn {d} us, latest result {d} us across {d} turns (no poll waits)\n", .{ peak_ns / std.time.ns_per_us, (clock.monotonicNs() - start) / std.time.ns_per_us, slices });
 }
+
+test "off-directory completion preserves filename focus and the typed prefix" {
+    const ops = @import("ops.zig");
+    var buffer: [256]u8 = undefined;
+    const root = try @import("io_coordinator_test_support.zig").makeTempDir(&buffer);
+    defer ops.deleteRecursive(testing.allocator, root) catch {};
+    try ops.createFolder(testing.allocator, root, "Nested");
+    const nested = try std.fs.path.join(testing.allocator, &.{ root, "Nested" });
+    defer testing.allocator.free(nested);
+    try ops.createFile(testing.allocator, nested, "report.txt");
+    try ops.createFile(testing.allocator, nested, "result.png");
+
+    var app = try support.testApp();
+    defer app.deinit();
+    try app.history.navigate(root);
+    try setup(&app, .{ .mode = .save }, &.{});
+    app.pasteText("Nested/rep");
+    popup.sync(&app);
+
+    try testing.expect(app.chooser_completion.complete);
+    try testing.expectEqual(@as(usize, 1), app.chooser_completion.results.len);
+    try testing.expectEqualStrings("report.txt", app.chooser_completion.results.items[0].candidate.name);
+    try testing.expectEqualStrings("ort.txt", popup.ghost(&app).suffix);
+    try testing.expectEqual(@as(@TypeOf(app.focus), .filename), app.focus);
+    app.handleKey(c.XKB_KEY_Tab, "");
+    try testing.expectEqualStrings("Nested/report.txt", app.filename.text.items);
+    try testing.expectEqual(@as(@TypeOf(app.focus), .filename), app.focus);
+}
+
+test "off-directory completion rejects a delayed reply after editing" {
+    const ops = @import("ops.zig");
+    var buffer: [256]u8 = undefined;
+    const root = try @import("io_coordinator_test_support.zig").makeTempDir(&buffer);
+    defer ops.deleteRecursive(testing.allocator, root) catch {};
+    try ops.createFolder(testing.allocator, root, "Nested");
+    const nested = try std.fs.path.join(testing.allocator, &.{ root, "Nested" });
+    defer testing.allocator.free(nested);
+    try ops.createFile(testing.allocator, nested, "report.txt");
+
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var handle = try service.registerWindow();
+    defer handle.close();
+    var app = try support.testApp();
+    defer app.deinit();
+    try app.history.navigate(root);
+    app.service.handle = handle;
+    try setup(&app, .{ .mode = .save }, &.{});
+    app.pasteText("Nested/rep");
+    popup.sync(&app);
+    try testing.expect(app.chooser_completion.remote_pending);
+
+    var first = service.tryReceiveCommand() orelse return error.NoCompletionRequest;
+    defer first.command.deinitPayload();
+    const reply = operations.execute(testing.allocator, testing.io, first.command.submit_tag, &first.command.payload.?.data.request.request) orelse
+        return error.NoCompletionReply;
+    app.setChooserName("Nested/new");
+    service.deliverReply(handle.window_id, reply);
+    requests.takeReplies(&app);
+    try testing.expect(!app.chooser_completion.complete);
+    try testing.expectEqual(@as(usize, 0), app.chooser_completion.results.len);
+    try testing.expect(popup.layout(&app) == null);
+
+    app.handleKey(c.XKB_KEY_Down, "");
+    try testing.expect(app.chooser_completion.remote_pending);
+    try testing.expectEqual(@as(@TypeOf(app.focus), .filename), app.focus);
+}
+
+test "off-directory scan ignores hidden entries and applies filters to files only" {
+    const ops = @import("ops.zig");
+    var buffer: [256]u8 = undefined;
+    const root = try @import("io_coordinator_test_support.zig").makeTempDir(&buffer);
+    defer ops.deleteRecursive(testing.allocator, root) catch {};
+    try ops.createFolder(testing.allocator, root, "Visible");
+    try ops.createFile(testing.allocator, root, "report.txt");
+    try ops.createFile(testing.allocator, root, "picture.png");
+    try ops.createFile(testing.allocator, root, ".secret.txt");
+
+    const io_completion = @import("io_chooser_completion.zig");
+    var scan = try io_completion.scan(testing.allocator, testing.io, .{
+        .directory = root,
+        .basename = "",
+        .locale = "C",
+        .filter = .{ .name = "Text", .rules = &.{.{ .kind = 0, .value = "*.txt" }} },
+        .limit = 4096,
+    });
+    defer scan.deinit();
+
+    try testing.expectEqual(@as(usize, 2), scan.results.len);
+    var saw_directory = false;
+    var saw_text = false;
+    for (scan.results.slice()) |result| {
+        if (std.mem.eql(u8, result.candidate.name, "Visible")) saw_directory = result.candidate.is_dir;
+        if (std.mem.eql(u8, result.candidate.name, "report.txt")) saw_text = !result.candidate.is_dir;
+    }
+    try testing.expect(saw_directory and saw_text);
+}
