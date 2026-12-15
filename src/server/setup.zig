@@ -101,6 +101,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     if (!greeter) @import("ui").shell_icons.configure(io, if (loaded.theme_pack) |theme_pack| theme_pack.root else "");
     // The greeter keeps the default order: it never reads a user's preferences.
     if (!greeter) @import("ui").widgets.dialog_footer.preferred = loaded.compositor.dialog_button_order;
+    @import("../chrome.zig").border_controls = loaded.compositor.window_controls == .border;
     ui_theme.global = loaded.theme;
     ui_theme.taskbar_override = if (loaded.taskbar_theme) |chosen| ui_theme.taskbarTokens(chosen) else null;
     @import("ui").text.setFontPreferences(ui_theme.global.font, ui_theme.global.mono_font, ui_theme.global.font_rendering);

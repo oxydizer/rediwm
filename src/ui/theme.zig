@@ -130,6 +130,24 @@ pub const Theme = struct {
     /// Continuous inner frame band, reserved outside the client (zero: none).
     window_inner_border: [4]f32 = .{ 0, 0, 0, 0 },
     window_inner_border_width: f32 = 0,
+    /// Control band inside the frame when `window_controls = "border"`,
+    /// logical px (4–12, rounded to whole pixels).
+    window_band_width: f32 = 6,
+    /// Band colours. Unset: the ring in `window_fg` at 6 %, the hovered
+    /// segment `accent` at 40 %.
+    window_band_fill: ?[4]f32 = null,
+    window_band_hover: ?[4]f32 = null,
+    /// Strength of `accent` on the segment whose click would restore the
+    /// window (the top while maximized, a tile's own segment), 0–1. Off by
+    /// default: it breaks the ring up at rest.
+    window_band_active_alpha: f32 = 0,
+    /// Bevel of the band at rest and of the hovered segment, lit from
+    /// `relief_light_angle` (themes with `relief_depth > 0` only): `raised`
+    /// ring, `inset` groove.
+    window_band_relief: Relief = .flat,
+    window_band_hover_relief: Relief = .flat,
+    /// A window grid cell (Super+click), logical px (40–120).
+    window_grid_cell: f32 = 64,
     /// Active window outline in opt-in workspace mode (#ed1b2e).
     workspace_active_border: [4]f32 = .{ 237.0 / 255.0, 27.0 / 255.0, 46.0 / 255.0, 1 },
     window_divider: [4]f32 = .{ 1, 1, 1, 0.045 },

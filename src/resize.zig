@@ -276,6 +276,9 @@ pub fn detectResizeEdges(
     titlebar_height: i32,
     frame_border: i32,
     footer_height: i32,
+    /// Border window controls: the frame's own pixels belong to the control
+    /// band, so only the reach outside the frame resizes.
+    outside_only: bool,
 ) ?Edges {
     const fw = @as(f64, @floatFromInt(frame_width));
     const fh = @as(f64, @floatFromInt(frame_height));
@@ -283,6 +286,8 @@ pub fn detectResizeEdges(
     if (fx < -reach_outside or fx > fw + reach_outside or fy < -reach_outside or fy > fh + reach_outside) {
         return null;
     }
+
+    if (outside_only and fx >= 0 and fx < fw and fy >= 0 and fy < fh) return null;
 
     const corner_w = @min(16.0, fw / 2.0);
     const corner_h = @min(16.0, fh / 2.0);
@@ -451,13 +456,13 @@ test "detect resize edges and corners with margin" {
     const fb: i32 = 1;
     const foot: i32 = 10;
 
-    if (detectResizeEdges(-3.0, -3.0, fw, fh, tb, fb, foot)) |edges| {
+    if (detectResizeEdges(-3.0, -3.0, fw, fh, tb, fb, foot, false)) |edges| {
         try std.testing.expect(edges.top and edges.left);
     } else {
         return error.ExpectedHit;
     }
 
-    try std.testing.expect(detectResizeEdges(100.0, 100.0, fw, fh, tb, fb, foot) == null);
+    try std.testing.expect(detectResizeEdges(100.0, 100.0, fw, fh, tb, fb, foot, false) == null);
 
     // Straight edges are reachable across the whole outside reach and a few
     // pixels into the titlebar, but never into the client beside it.
@@ -465,19 +470,27 @@ test "detect resize edges and corners with margin" {
     const fhf: f64 = @floatFromInt(fh);
     const mid_y: f64 = 100.0;
     const mid_x: f64 = 100.0;
-    const left = detectResizeEdges(-9.0, mid_y, fw, fh, tb, fb, foot) orelse return error.ExpectedHit;
+    const left = detectResizeEdges(-9.0, mid_y, fw, fh, tb, fb, foot, false) orelse return error.ExpectedHit;
     try std.testing.expect(left.left and !left.top and !left.bottom and !left.right);
-    try std.testing.expect(detectResizeEdges(-11.0, mid_y, fw, fh, tb, fb, foot) == null);
-    const right = detectResizeEdges(fwf + 9.0, mid_y, fw, fh, tb, fb, foot) orelse return error.ExpectedHit;
+    try std.testing.expect(detectResizeEdges(-11.0, mid_y, fw, fh, tb, fb, foot, false) == null);
+    const right = detectResizeEdges(fwf + 9.0, mid_y, fw, fh, tb, fb, foot, false) orelse return error.ExpectedHit;
     try std.testing.expect(right.right and !right.left);
-    const top = detectResizeEdges(mid_x, -9.0, fw, fh, tb, fb, foot) orelse return error.ExpectedHit;
+    const top = detectResizeEdges(mid_x, -9.0, fw, fh, tb, fb, foot, false) orelse return error.ExpectedHit;
     try std.testing.expect(top.top and !top.left and !top.right);
-    const title_top = detectResizeEdges(mid_x, 3.0, fw, fh, tb, fb, foot) orelse return error.ExpectedHit;
+    const title_top = detectResizeEdges(mid_x, 3.0, fw, fh, tb, fb, foot, false) orelse return error.ExpectedHit;
     try std.testing.expect(title_top.top);
-    try std.testing.expect(detectResizeEdges(mid_x, 8.0, fw, fh, tb, fb, foot) == null);
-    const title_left = detectResizeEdges(3.0, 30.0, fw, fh, tb, fb, foot) orelse return error.ExpectedHit;
+    try std.testing.expect(detectResizeEdges(mid_x, 8.0, fw, fh, tb, fb, foot, false) == null);
+    const title_left = detectResizeEdges(3.0, 30.0, fw, fh, tb, fb, foot, false) orelse return error.ExpectedHit;
     try std.testing.expect(title_left.left and !title_left.top);
-    try std.testing.expect(detectResizeEdges(3.0, mid_y, fw, fh, tb, fb, foot) == null);
-    const bottom = detectResizeEdges(mid_x, fhf + 9.0, fw, fh, tb, fb, foot) orelse return error.ExpectedHit;
+    try std.testing.expect(detectResizeEdges(3.0, mid_y, fw, fh, tb, fb, foot, false) == null);
+    // Border controls: nothing inside the frame, the same reach outside.
+    try std.testing.expect(detectResizeEdges(mid_x, 3.0, fw, fh, tb, fb, foot, true) == null);
+    try std.testing.expect(detectResizeEdges(3.0, 3.0, fw, fh, tb, fb, foot, true) == null);
+    try std.testing.expect(detectResizeEdges(mid_x, fhf - 1.0, fw, fh, tb, fb, foot, true) == null);
+    try std.testing.expect((detectResizeEdges(-9.0, mid_y, fw, fh, tb, fb, foot, true) orelse return error.ExpectedHit).left);
+    try std.testing.expect((detectResizeEdges(mid_x, -3.0, fw, fh, tb, fb, foot, true) orelse return error.ExpectedHit).top);
+    const nw = detectResizeEdges(-3.0, -3.0, fw, fh, tb, fb, foot, true) orelse return error.ExpectedHit;
+    try std.testing.expect(nw.top and nw.left);
+    const bottom = detectResizeEdges(mid_x, fhf + 9.0, fw, fh, tb, fb, foot, false) orelse return error.ExpectedHit;
     try std.testing.expect(bottom.bottom and !bottom.left and !bottom.right);
 }

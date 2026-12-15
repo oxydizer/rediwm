@@ -199,6 +199,15 @@ pub fn applyKey(allocator: Allocator, values: *Theme, name_in: []const u8, value
             if (comptime std.mem.eql(u8, name, "window_inner_border_width")) {
                 if (number > 16) return error.InvalidSize;
             }
+            if (comptime std.mem.eql(u8, name, "window_band_width")) {
+                if (number < 4 or number > 12) return error.InvalidSize;
+            }
+            if (comptime std.mem.eql(u8, name, "window_band_active_alpha")) {
+                if (number > 1) return error.InvalidSize;
+            }
+            if (comptime std.mem.eql(u8, name, "window_grid_cell")) {
+                if (number < 40 or number > 120) return error.InvalidSize;
+            }
             if (comptime std.mem.eql(u8, name, "chrome_control_gap")) {
                 if (number > 24) return error.InvalidSize;
             }

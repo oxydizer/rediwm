@@ -536,12 +536,20 @@ msgstr ""
 msgid "Always Tile This App"
 msgstr ""
 
+#: src/window_grid.zig
+msgid "Always float"
+msgstr ""
+
 #: src/taskbar/window_menu.zig
 msgid "Always float this app"
 msgstr ""
 
 #: src/editor/app.zig
 msgid "Always on Top"
+msgstr ""
+
+#: src/window_grid.zig
+msgid "Always tile"
 msgstr ""
 
 #: src/taskbar/window_menu.zig
@@ -1164,8 +1172,16 @@ msgstr ""
 msgid "Boot: from kernel start. Activation times overlap; — means unavailable."
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Border"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Border glow"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Border: click a window's edge to tile, maximize or minimize it; drag the edge to move it."
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -1226,6 +1242,10 @@ msgstr ""
 
 #: src/files/app_git.zig
 msgid "Busy, try again"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Buttons"
 msgstr ""
 
 #: src/control_center/sections/network_proxy.zig
@@ -5132,6 +5152,10 @@ msgstr ""
 msgid "Leave blank to use saved password"
 msgstr ""
 
+#: src/window_grid.zig
+msgid "Leave full"
+msgstr ""
+
 #: src/control_center/sections/power.zig
 msgid "Leave unchanged"
 msgstr ""
@@ -5444,6 +5468,10 @@ msgstr ""
 msgid "Materials"
 msgstr ""
 
+#: src/window_grid.zig
+msgid "Maximize"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Maximize or restore the focused window."
 msgstr ""
@@ -5556,6 +5584,10 @@ msgstr ""
 msgid "Mini map position"
 msgstr ""
 
+#: src/window_grid.zig
+msgid "Minimize"
+msgstr ""
+
 #: src/start_menu/menu_view_windows.zig
 msgid "Minimized"
 msgstr ""
@@ -5594,6 +5626,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Monitor"
+msgstr ""
+
+#: src/window_grid.zig
+msgid "More"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -6344,6 +6380,10 @@ msgstr ""
 msgid "Not found"
 msgstr ""
 
+#: src/window_grid.zig
+msgid "Not on top"
+msgstr ""
+
 #: src/control_center/sections/sound.zig
 msgid "Not saved"
 msgstr ""
@@ -6454,6 +6494,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "On hover"
+msgstr ""
+
+#: src/window_grid.zig
+msgid "On top"
 msgstr ""
 
 #: src/clock/paint.zig
@@ -6579,6 +6623,10 @@ msgstr ""
 
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Open the session and power menu."
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Open the window grid over the window under the pointer: tile, maximize, minimize or close it."
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -9020,6 +9068,10 @@ msgstr ""
 msgid "Super+W steps a column through the widths; Super+[ and Super+] move a window into the next column or out of its own."
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Super+click opens the window grid"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Suspend"
 msgstr ""
@@ -10581,6 +10633,10 @@ msgstr ""
 msgid "Window Chrome"
 msgstr ""
 
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Window Grid"
+msgstr ""
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Window Management"
 msgstr ""
@@ -10607,6 +10663,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Window control spacing"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Window controls"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Window grid"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10935,6 +10999,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "blue light warm screen"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "border edge band tile quarter half maximize minimize close buttons titlebar"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -11522,6 +11590,10 @@ msgid "startup welcome animation"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "super click grid tic tac toe tile maximize minimize close"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "systemd startup boot daemon unit enabled failed slow"
 msgstr ""
 
@@ -12072,7 +12144,7 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
@@ -12182,7 +12254,7 @@ msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""
@@ -12211,3 +12283,4 @@ msgstr ""
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
+

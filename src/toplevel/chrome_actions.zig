@@ -5,11 +5,14 @@ const Toplevel = @import("../Toplevel.zig");
 const Input = @import("../Input.zig");
 const chrome = @import("../chrome.zig");
 const resize = @import("../resize.zig");
+const window_chrome = @import("ui").window_chrome;
+const Slot = window_chrome.Slot;
 const events = @import("../ipc/events.zig");
 const xdg = @import("../xdg.zig");
 const fromSurface = Toplevel.fromSurface;
 
 pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
+    if (chrome.border_controls) return null;
     if (!toplevel.onTitle(sx, sy)) return null;
     if (toplevel.verticalChrome()) return toplevel.railLayout().action(sx, sy).controlKind();
     const width = toplevel.chrome_width - toplevel.controlInsets().right;
@@ -27,6 +30,8 @@ pub const ChromeHit = union(enum) {
     tab,
     icon,
     resize: resize.Edges,
+    /// A segment of the control band (border window controls).
+    band: Slot,
     /// Titlebar space that is none of the above.
     title,
     /// The frame's sides and footer, or outside the resize reach.
@@ -38,8 +43,16 @@ pub fn chromeHitAt(toplevel: *Toplevel, sx: f64, sy: f64) ChromeHit {
     if (toplevel.tabAt(sx, sy) != .none) return .tab;
     if (toplevel.iconAt(sx, sy)) return .icon;
     const border = chrome.frameBorder();
-    if (resize.detectResizeEdges(sx, sy, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), border, border)) |edges| {
+    const band = chrome.controlBand();
+    const resizable = band == 0 or !toplevel.isMaximized();
+    if (resizable) if (resize.detectResizeEdges(sx, sy, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), border, border, band > 0)) |edges| {
         return .{ .resize = edges };
+    };
+    if (band > 0 and toplevel.hasServerDecorations()) {
+        // The whole frame border answers, ring included, as the band is drawn.
+        if (window_chrome.bandSlotAt(toplevel.chrome_width, toplevel.chrome_height, border, sx, sy)) |slot| {
+            if (toplevel.insideFrame(@floatCast(sx + 0.5), @floatCast(sy + 0.5))) return .{ .band = slot };
+        }
     }
     if (toplevel.onTitle(sx, sy)) return .title;
     return .frame;

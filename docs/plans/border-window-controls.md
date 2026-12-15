@@ -1,11 +1,24 @@
 # Plan: border window controls and the window grid (from the Lattice WM prototype)
 
-Status: plan approved by the owner 2026-12-14, not started. Written from a
-read of master `911e9f1` and the Gemini handoff "Lattice WM — Interaction &
-Engineering Handoff" (a React/TypeScript browser prototype). Nothing here has
-been built or tested. Branch `refactor/chrome-hit-and-commands` (Stage 1)
-carries this plan as its first commit. All owner decisions are settled; see
-"Decisions" at the end.
+Status: built and owner-tested in nested sessions (2026-12-15). Stage 1 is
+PR #300 (`refactor/chrome-hit-and-commands`); Stages 2–5 are one commit on
+`feat/border-controls` on top of it, rebased onto master after its window
+rails and titlebar visibility (`838d3ef`, `7365ed8`). Written from a read of
+master `911e9f1` and the Gemini handoff "Lattice WM — Interaction &
+Engineering Handoff" (a React/TypeScript browser prototype); the "As built"
+notes in each section record what changed from the plan. All owner
+decisions are settled; see "Decisions" at the end.
+
+**With rails and titlebar visibility (after the rebase).** The frame border
+is still global (`chrome.frameBorder()`, which adds the band), so every
+window's `borderWidth()`, `horizontalFrame()` and the rail's own width
+follow it. The band is the frame's outer ring on every side, the rail side
+included: `chromeHitAt` checks it before the rail's own press handling, and
+the title is `onTitle()` (rail and header included). With vertical chrome
+the rail's close, maximize and minimize are hidden in border mode
+(`title_rail.Layout.controls`) and collapse moves to the first row. With a
+hidden titlebar the top segments sit at the frame's real top edge. The
+Settings rows moved to Appearance > Window Chrome.
 
 ## Goal
 
@@ -177,6 +190,17 @@ Slot → command:
 
 ## 4. Control band input (Stage 3)
 
+**As built (Stage 3):** `ui.window_chrome.Slot` and `bandSlotAt` (unit
+tested); `ChromeHit.band` after resize; `detectResizeEdges(..., outside_only)`;
+`Input.band_press` with release → `window_commands.forSlot`/`run`, travel →
+`Input.startMoveFrom` (grab and unsnap measured from the press);
+`MoveSnap.keep_y_fraction` for side and bottom presses. Both left and right
+press act as primary. The resize grab stays enabled for maximized windows in
+border mode (it carries the band's sides and bottom) and `chromeHitAt` keeps
+them from resizing; `chromeAcceptsInput` accepts band pixels. Not done here:
+Escape cancelling a band press (a release still decides), and the hint,
+which moves to Stage 4 with the painting it needs.
+
 ### 4.1 One chrome hit test (Stage 1 refactor)
 
 **Done in Stage 1.** `Toplevel.chromeHitAt(sx, sy)` in
@@ -255,6 +279,23 @@ drags, Super/Alt+drag move and resize, drag-to-edge snapping
 
 ## 5. Control band painting (Stage 4)
 
+**As built (Stage 4):** `toplevel/control_band.zig` paints the band between
+the inner border and the client in four strips, each with its own memo of
+the segment states it shows, so a hover change repaints one strip. The hit
+area is the whole frame border (ring included), matching what is drawn.
+Revised after the owner compared it with the prototype: the band is one
+continuous bevelled ring at rest (no ticks, no visible segments), a pixel
+clear of the outer ring so the two read as concentric rings; only the
+hovered or pressed segment shows, as an accent-tinted groove. The bevel
+is shaded from the outline's normal and `relief_light_angle`, so it
+follows any radius or polygon outline and works on light and dark themes.
+Tokens: `window_band_fill`, `window_band_hover` (optional; unset: the ring
+in `window_fg` at 6 %, hover `accent` at 40 %), `window_band_active_alpha`
+(accent on the segment that would restore; default 0, as it breaks the
+ring), `window_band_relief` / `window_band_hover_relief` (`raised` /
+`inset` in the twelve themes with `relief_depth > 0`). Dimmed inert segments and the grid tokens
+are not added; the hint is left for after the owner sees the band.
+
 `toplevel/control_band.zig`, modelled on `toplevel/inner_border.zig`: four
 strip nodes (top, bottom, left, right) in `frame_tree`, `PanelBuffer` rasters
 proportional to the perimeter, no full-window buffer, no idle repaint.
@@ -300,6 +341,65 @@ lime-dusk, paper-slate, rose-dusk, teal-dusk) set band `raised` / hover
 look. Others stay flat and rely on the glow: the Lattice "hover light" look.
 
 ## 6. Window grid (Stage 5)
+
+**As built (Stage 5):** `src/window_grid.zig` (state, input, painting; pure
+`cellAt`, `exitSlot`, `slotForKey` unit tested). Super+press on a window or
+its titlebar arms `Input.grid_press`: release without travel opens the grid
+with its centre under the pointer, travel starts a move (now in every
+desktop mode, where classic and canvas used to pass Super+drag to the
+client). `window_commands.Command` gains `close` and `toggle_floating`
+(Super+V on tiling workspaces; elsewhere floating ↔ `Toplevel.last_layout`).
+Config `window_grid` (`?bool`, unset follows border controls) and
+`window_grid_flick`; theme `window_grid_cell`; Settings toggle "Super+click
+opens the window grid" under Window controls (flick stays config-only);
+`open_window_grid` action bound to Super+G. Cells use the theme's
+`surface_hover`, accent and `window_band_hover_relief`; no separate grid
+colour tokens.
+
+**Revised with the owner (2026-12-15): two grids, no action in a centre.**
+The first grid's centre is "More": it opens a second grid of window
+actions, whose centre ("Back") returns. Second grid: 1 Always on top,
+2 Fullscreen, 3 Close (where a close button sits), 4 / 6 previous / next
+workspace, 7 Float / Tile, 8 Always float (or tile) this app, 9 Undo (the
+`undo` action: reverts the last layout change; it cannot reopen a closed
+window). Every cell flicks, Close included: no click guard, fewest clicks.
+No right-click meaning, no window menu or Force close (those stay on the
+taskbar chip). Super+G and the Menu key open the grid at the pointer over a
+window and behave as Super+click, flicks included (Super+click itself is
+taken by a host session when nested).
+
+**Revised with the owner (2026-12-15): leave through a cell, with a landing
+preview.** Choosing by angle as soon as the pointer left the centre ran 2,
+4, 6 or 8 whenever a diagonal stroke grazed them. Now the cell under the
+pointer only highlights and previews; the cell runs when the pointer leaves
+the grid through it: where its path crosses the outer edge of the cells
+(`exitSlot`, offsets from the centre), so a stroke that clipped 2 on its way
+out of 3 runs 3, and a fast flick that skips cells is judged by where its
+path crosses. The margin beyond the cells counts as outside, so a grid
+clamped against a screen edge can still be left there. Back to the centre or
+Escape cancels; a click still runs a cell at once. A 400 ms dwell was
+considered and rejected: a pause on every action, and a resting pointer
+misfires. The preview is the drag's snap outline (`snap.Preview`, now with a
+danger tone) at the box `window_commands.landing` reads from the same state
+and rectangles the move uses (tile rect, maximize area, strip snap via
+`auto_tiling.stripSnapPreview`, shared with the drag preview, restore
+geometry); Fullscreen shows the output, Close outlines the window in the
+danger colour, Float/Tile its landing; minimize, workspace moves, On top,
+Always float and Undo show none.
+
+**Disabled cells and segments (2026-12-15).** `forSlot` also returns null
+for a strip snap that does not land on the tile's side of the viewport
+(`auto_tiling.stripSnapFits`, `snap.landsIn`): a lone window's right half
+becomes the first column, on the left, and its quarters a full column. The grid dims those cells; the band shows a
+hovered or pressed one as a faint neutral tint, never the accent groove.
+
+**Grid look (2026-12-15).** Cells are the shared button background
+(`ui.widgets.button.paintBackground`): raised on relief themes, the
+selected treatment (pressed relief, accent) while hovered, the theme's
+disabled look, Close destructive, and the pointer edge glow through
+`interaction_surface` glow entries. The grid's surface follows the popup
+material setting, as the window menu. `snap.Preview` recolours on every
+showing, so outlines follow theme changes.
 
 `src/window_grid.zig` (state, layout, gesture), `window_grid_paint.zig`
 (raster), pure geometry tested in `window_grid_tests.zig`.
@@ -363,7 +463,7 @@ live in `config_runtime/apply.zig`, following `switcher_style` and
 window_controls      = "buttons"  # buttons | border: titlebar buttons, or the control band round each window
 # window_grid        = true       # Super+click on a window opens the 3×3 window grid;
 #                                  # unset: on with border controls, off with buttons
-window_grid_flick    = true       # in the grid, moving out of the centre chooses that direction
+window_grid_flick    = true       # in the grid, leaving through a cell runs it
 window_control_hints = true       # name a band segment after a short rest on it
 ```
 
@@ -424,7 +524,8 @@ tests only where named. Owner does strict QC on the real machine.
   * `forSlot` table: each slot × {floating, each tile, maximized, automatic,
     dialog}, Restore cases, inert cases.
   * `detectResizeEdges` with `inside = 0`: no hits inside the frame.
-  * `sectorAt`: axes, diagonals, sector edges, under half a cell → null.
+  * `exitSlot`: inside → null, straight and diagonal exits, a grazed side
+    cell, fast flicks judged where their path crosses the edge.
   * keypad/digit mapping.
 * Integration, one Python file `tests/border_controls.py` (pointer via IPC,
   `wait_for("window_geometry_settled")` before each step):

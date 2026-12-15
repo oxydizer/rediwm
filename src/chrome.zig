@@ -16,7 +16,22 @@ const plate = @import("chrome_plate.zig");
 
 // App dialogs use these same decoration metrics and control hit targets.
 const window_chrome = @import("ui").window_chrome;
-pub const frameBorder = window_chrome.frameBorder;
+/// True when `[compositor] window_controls = "border"`: server-decorated
+/// windows get the control band inside their frame and no titlebar buttons.
+/// Set at startup and on reload (`config_runtime/apply.zig`).
+pub var border_controls: bool = false;
+
+/// The band's width in logical px, or 0 without border controls.
+pub fn controlBand() i32 {
+    if (!border_controls) return 0;
+    return @intFromFloat(@round(std.math.clamp(theme.global.window_band_width, 4, 12)));
+}
+
+/// The compositor's frame border: the ring, the inner border and the control
+/// band. App dialogs share `window_chrome.frameBorder`, which has no band.
+pub fn frameBorder() i32 {
+    return window_chrome.frameBorder() + controlBand();
+}
 pub const outerBorder = window_chrome.outerBorder;
 pub const innerBorder = window_chrome.innerBorder;
 pub const Metrics = window_chrome.Metrics;
@@ -93,6 +108,8 @@ pub const ChromeState = struct {
     // drawn at the titlebar's top-left in place of nothing at all. Absent
     // clients just get the title text starting further left, same as today.
     icon: ?icon_service.Entry = null,
+    // False with border controls: no minimize, maximize and close buttons.
+    controls: bool = true,
     // Logical px the icon and title keep in from the left, and the controls from the
     // right, so a polygon outline's slanted ends do not cut them (`Toplevel.controlInsets`).
     inset_left: i32 = 0,
@@ -139,6 +156,7 @@ pub const TitlebarMemo = struct {
     chip_pos: f32,
     chip_alpha: f32,
     maximized: bool,
+    controls: bool = true,
     icon: ?icon_service.Entry,
     glass: [4]f32,
     border: [4]f32,
@@ -188,6 +206,7 @@ pub const TitlebarMemo = struct {
             .chip_pos = state.chip_pos,
             .chip_alpha = state.chip_alpha,
             .maximized = state.maximized,
+            .controls = state.controls,
             .icon = state.icon,
             .glass = tokens.window_bg,
             .border = tokens.window_border,
@@ -253,7 +272,7 @@ pub const TitlebarMemo = struct {
         if (first.scale != second.scale) return false;
         if (first.hover != second.hover) return false;
         if (first.chip_pos != second.chip_pos or first.chip_alpha != second.chip_alpha) return false;
-        if (first.maximized != second.maximized) return false;
+        if (first.maximized != second.maximized or first.controls != second.controls) return false;
         if (!iconEql(first.icon, second.icon)) return false;
         inline for (.{ "glass", "border", "border_soft", "fg", "dim", "border_hover", "surface_hover", "danger", "close_fg", "workspace_active_border" }) |field| {
             if (!rgbaEql(@field(first, field), @field(second, field))) return false;
@@ -447,8 +466,10 @@ pub const ChromeBuffer = struct {
     fn titleRect(logical_width: i32, state: ChromeState) text.Rect {
         const sizes = state.metrics();
         const title_left: i32 = state.inset_left + sizes.titleInset() + if (state.icon != null) sizes.iconSize() + sizes.length(title_icon_gap) else 0;
-        const controls_left = @min(controlRectFor(state.controlsWidth(logical_width), .minimize, sizes).x, plate.titleRight(logical_width, state) orelse std.math.maxInt(i32));
-        return .{ .x = title_left, .y = 0, .w = @max(0, controls_left - title_left), .h = sizes.titlebarHeight() - frameBorder() };
+        // Without buttons the title keeps the same margin on the right as on the left.
+        const controls_left = if (state.controls) controlRectFor(state.controlsWidth(logical_width), .minimize, sizes).x else state.controlsWidth(logical_width) - sizes.titleInset();
+        const title_right = @min(controls_left, plate.titleRight(logical_width, state) orelse std.math.maxInt(i32));
+        return .{ .x = title_left, .y = 0, .w = @max(0, title_right - title_left), .h = sizes.titlebarHeight() - window_chrome.frameBorder() };
     }
 
     /// Logical width the current title can ink, measured from the title
@@ -536,7 +557,7 @@ pub const ChromeBuffer = struct {
             if (band > 0) row_color = Color.fromRgba(theme.global.window_top_band).scaled(band).over(row_color);
             if (pixel_row == sizes.titlebarHeight() - 1) row_color = Color.divider().over(row_color);
             const flat_color = row_color.argb();
-            const control_row = py >= control_top and py <= control_bottom;
+            const control_row = frame.state.controls and py >= control_top and py <= control_bottom;
             const icon_row = title_plate != null or (frame.state.tabs.tabs.len == 0 and frame.state.icon != null and
                 py >= icon_top and py < icon_top + @as(f32, @floatFromInt(sizes.iconSize())));
             // The icon is left of the controls, but a narrow frame can make

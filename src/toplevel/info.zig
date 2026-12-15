@@ -389,7 +389,10 @@ pub fn chromeAcceptsInput(buffer: *sn.Buffer, sx: *f64, sy: *f64) callconv(.c) b
     var fy: i32 = 0;
     _ = toplevel.frame_tree.node.coords(&fx, &fy);
     const local = geometry.toLocal(@as(f64, @floatFromInt(ox)) + sx.*, @as(f64, @floatFromInt(oy)) + sy.*, fx, fy);
-    if (toplevel.chromeHitAt(local.x, local.y) == .resize) return true;
+    switch (toplevel.chromeHitAt(local.x, local.y)) {
+        .resize, .band => return true,
+        else => {},
+    }
 
     const px = @as(f32, @floatCast(local.x)) + 0.5;
     const py = @as(f32, @floatCast(local.y)) + 0.5;
