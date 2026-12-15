@@ -19,7 +19,9 @@ def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-tab-groups-") as directory:
         tmp = Path(directory)
         compile_client(tmp)
-        process, log = spawn_compositor(tmp, config_content='[compositor]\nxwayland = false\n[animations]\nenabled = false\n',
+        process, log = spawn_compositor(tmp, config_content=(
+            # The test client asks for no decorations: give it our titlebar, where the strip is.
+            '[compositor]\nxwayland = false\nother_app_chrome = "always"\n[animations]\nenabled = false\n'),
             env_extra={"DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": str(tmp / "cache"),
                        "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_DATA_HOME": str(tmp / "data")})
         clients = {}
@@ -75,22 +77,31 @@ def run():
                 hidden = window("tabs.editor")
                 assert hidden["tab_group_front"] == files and hidden["tab_group_index"] == 1, hidden
                 assert hidden["is_minimized"] and not front["is_minimized"], (front, hidden)
-                wait_for(lambda: editor not in chips() and files in chips(), lambda: f"taskbar: {chips()}")
+                wait_for(lambda: editor not in chips() and files in chips(), "taskbar chips did not follow the group")
 
                 # The wheel over the front's strip steps into the hidden member's
                 # tab and back: one strip for both clients.
                 def wheel_over_strip(shown):
-                    w = window(shown)
-                    ipc.move_cursor(w["x"] + 40, w["y"] + 14)
-                    ipc.scroll(0, 1)
+                    debug = ipc.get_window_debug(window(shown)["id"])
+                    assert debug["decoration_mode"] == "server", f"{shown} has no titlebar: {debug['decoration_mode']}"
+                    box = debug["chrome_box"]
+                    # Inside the first tab: it starts 8 px in and fills the
+                    # titlebar's height but for 6 px above and below.
+                    ipc.move_cursor(box["x"] + 40, box["y"] + debug["titlebar_height"] // 2)
+                    ipc.scroll(0, 40)
                     settled()
+
+                def expect_front(name, wid, why):
+                    try:
+                        wait_for(lambda: window(name)["tab_group_front"] == wid, why)
+                    except AssertionError:
+                        raise AssertionError(f"{why}: {[(w['app_id'], w.get('tab_group_front'), w['is_minimized']) for w in ipc.get_windows()]}")
+
                 wheel_over_strip("tabs.files")
-                wait_for(lambda: window("tabs.editor")["tab_group_front"] == editor,
-                         lambda: f"wheel did not switch: {window('tabs.editor')}")
+                expect_front("tabs.editor", editor, "the wheel did not switch to the editor")
                 assert window("tabs.files")["is_minimized"] and not window("tabs.editor")["is_minimized"]
                 wheel_over_strip("tabs.editor")
-                wait_for(lambda: window("tabs.files")["tab_group_front"] == files,
-                         lambda: f"wheel did not switch back: {window('tabs.files')}")
+                expect_front("tabs.files", files, "the wheel did not switch back to files")
 
                 # Restoring a hidden member brings it to the front, in the front's place.
                 place = (front["x"], front["y"])
@@ -100,8 +111,8 @@ def run():
                 assert not shown["is_minimized"] and behind["is_minimized"], (shown, behind)
                 assert shown["tab_group_front"] == editor and behind["tab_group_front"] == editor
                 wait_for(lambda: (window("tabs.editor")["x"], window("tabs.editor")["y"]) == place,
-                         lambda: f"front moved: {window('tabs.editor')} vs {place}")
-                wait_for(lambda: editor in chips() and files not in chips(), lambda: f"taskbar: {chips()}")
+                         "the new front did not take the old front's place")
+                wait_for(lambda: editor in chips() and files not in chips(), "taskbar chips did not follow the group")
 
                 # Join at the start of the strip: order is term, files, editor.
                 ipc.action("tab_group_join", {"id": term, "into": files, "index": 0})
@@ -122,7 +133,7 @@ def run():
                 settled()
                 last = window("tabs.term")
                 assert last.get("tab_group_front") is None and not last["is_minimized"], last
-                wait_for(lambda: term in chips(), lambda: f"taskbar: {chips()}")
+                wait_for(lambda: term in chips(), "taskbar chips did not follow the group")
                 assert process.poll() is None
             print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves")
         except Exception:
