@@ -704,7 +704,11 @@ pub fn processClientButton(
         }
         return;
     }
-    if (hit == .surface) input.server.world.focusSurface(hit.surface.toplevel, hit.surface.surface);
+    if (hit == .surface) {
+        input.server.world.focusSurface(hit.surface.toplevel, hit.surface.surface);
+        // A press in a window asked to close answers it (`TabGroup.close`).
+        @import("../TabGroup.zig").noteInput(hit.surface.toplevel);
+    }
     const routed = if (input.server.xwayland) |xwayland| switch (hit) {
         .surface => |h| if (h.toplevel.backend == .xwayland)
             xwayland.pointer_queue.press(xwayland, h.toplevel, h.sx, h.sy, time_msec, button)

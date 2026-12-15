@@ -625,6 +625,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
             if (state == .pressed and event_keycode < keyboard.client_pressed.len)
                 keyboard.client_pressed[event_keycode] = true;
         }
+        // A key for a window asked to close answers it (`TabGroup.close`).
+        if (state == .pressed) @import("../TabGroup.zig").noteKey(keyboard.server);
     }
 }
 

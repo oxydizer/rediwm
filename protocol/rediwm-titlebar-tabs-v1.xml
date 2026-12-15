@@ -106,6 +106,10 @@
       <arg name="enabled" type="uint" summary="0 is off, anything else on"/>
     </request>
 
+    <!-- Out of version order on purpose: commit (version 1) follows
+         set_detachable (version 2), and wayland-scanner warns about it. Opcodes
+         follow this order, so moving it would break clients built against
+         the file. Add new entries at the end of the list. -->
     <request name="commit">
       <description summary="show the pending strip">
         Replaces the shown strip. A commit with no tabs removes the strip and
@@ -169,6 +173,10 @@
       <arg name="index" type="uint"/>
     </event>
 
+    <!-- Out of version order on purpose: leading_activated (version 1) follows
+         drop_on (version 2), and wayland-scanner warns about it. Opcodes
+         follow this order, so moving it would break clients built against
+         the file. Add new entries at the end of the list. -->
     <event name="leading_activated">
       <description summary="the user pressed the leading button">
         The button's rectangle is in the surface's coordinates. The titlebar

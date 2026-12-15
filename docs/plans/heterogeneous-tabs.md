@@ -284,16 +284,21 @@ integration suites for what changed.
   `close_window` stay per window. The front is asked first; when the asked
   member unmaps (`TabGroup.gone`, from `handleUnmapped`) the window now in
   the group's place is asked, so each app's prompt shows in front, one at a
-  time. Switching the front, or the asked member leaving by drag or IPC,
-  stops the chain. Known gap: an app whose prompt is drawn inside its own
-  window and cancelled leaves the chain waiting on it, so if that member
-  closes later by itself (Ctrl+W, `exit` in the Terminal) the rest close
-  too, unless the front was switched in between.
+  time. The chain goes on only while nobody answers: a key press for the
+  focused window or a pointer press on a window (`TabGroup.noteInput`,
+  `noteKey`), when that window or the one it is a dialog of was asked,
+  stops it, whatever the answer was (cancel or confirm), and the rest stay
+  open. So do switching the front and the asked member leaving by drag or
+  IPC. Closing again starts over from the front. Input costs nothing while
+  no group is closing (`closing_groups`).
 * `protocol/rediwm-titlebar-tabs-v1.xml` lists `commit` (v1) after
   `set_detachable` (v2) and `leading_activated` (v1) after `drop_on` (v2),
   which `wayland-scanner` warns about. Reordering would renumber opcodes and
-  break clients built against the XML, so the order stays and the test
-  helper (`tests/always_on_top_protocol.py`) hides only that warning.
+  break clients built against the XML, so the order stays, a comment in the
+  XML says so, and the test helper (`tests/always_on_top_protocol.py`)
+  hides only that warning. A clean order needs a new interface name
+  (`rediwm_titlebar_tabs_v2`); do it only together with another change that
+  breaks the protocol anyway.
   Still to do in phase 1: segment icons in mixed strips, a tiled front's
   slot handed over (the new front is laid out afresh, and a window that
   leaves by drag is placed under the pointer even if tiling then moves it),

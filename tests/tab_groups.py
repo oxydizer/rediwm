@@ -7,7 +7,8 @@ front in the front's place; leaving and closing hand the front on, and a
 group of one dissolves. Dragging a window's only tab onto another window's
 strip joins it there, in front; dragging it out of a group onto no strip
 takes it out, under the pointer. Closing the window (Alt+F4, like the
-close button) closes every member, one after another."""
+close button) closes every member, one after another, unless the user
+answers one of them (a prompt), which leaves the rest open."""
 import os
 from pathlib import Path
 import subprocess
@@ -38,10 +39,10 @@ def run():
                 def window(name):
                     return next((w for w in ipc.get_windows() if w["app_id"] == name), None)
 
-                def start(name):
+                def start(name, extra_env=None):
                     path = tmp / f"{name}.log"
                     with path.open("w") as out:
-                        child = subprocess.Popen([str(tmp / "tabs-client"), name, "5"], env=env,
+                        child = subprocess.Popen([str(tmp / "tabs-client"), name, "5"], env=dict(env, **(extra_env or {})),
                                                  stdin=subprocess.PIPE, stdout=out, stderr=out, text=True)
                     clients[name] = child
                     wait_for(lambda: "ready\n" in path.read_text(), f"{name} failed to start")
@@ -200,8 +201,42 @@ def run():
                 ipc.key(alt, False)
                 for name in ("tabs.term", "tabs.editor", "tabs.viewer"):
                     wait_for(lambda: window(name) is None, f"closing the group left {name} open")
+
+                # A member that asks before closing and is answered stops the
+                # rest: here the front shows a confirm dialog, the user clicks
+                # in it, and when the front later closes the other member stays.
+                marker = tmp / "confirm-close"
+                marker.touch()
+                asking = start("tabs.asking", {"REDIWM_TEST_CLOSE_MARKER": str(marker)})
+                quiet = start("tabs.quiet")
+                settled()
+                ipc.action("tab_group_join", {"id": quiet, "into": asking})
+                ipc.action("focus_window", {"id": asking})
+                settled()
+                ipc.key(alt, True)
+                ipc.key(f4, True)
+                ipc.key(f4, False)
+                ipc.key(alt, False)
+
+                def confirm():
+                    return next((w for w in ipc.get_windows() if w.get("title") == "Confirm close"), None)
+
+                wait_for(confirm, "the asking member showed no confirm dialog")
+                ipc.wait_for("window_geometry_settled", timeout_ms=5000, window_id=confirm()["id"])
+                dialog = confirm()
+                ipc.click_at(dialog["x"] + dialog["width"] // 2, dialog["y"] + dialog["height"] // 2)
+                ipc.wait_for_frame()
+                marker.unlink()
+                ipc.action("close_window", {"id": dialog["id"]})
+                wait_for(lambda: confirm() is None, "the confirm dialog did not close")
+                ipc.action("close_window", {"id": asking})
+                wait_for(lambda: window("tabs.asking") is None, "the asking member did not close")
+                settled()
+                rest = window("tabs.quiet")
+                assert rest is not None and not rest["is_minimized"], "an answered close went on to the next member"
+                assert rest.get("tab_group_front") is None, rest
                 assert process.poll() is None
-            print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves, drag joins and leaves, close closes every member")
+            print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves, drag joins and leaves, close closes every member, an answered close stops")
         except Exception:
             log.flush()
             for path in tmp.glob("tabs.*.log"):

@@ -24,8 +24,11 @@ segments: [max_members]@import("ui").widgets.title_tabs.Segment = undefined,
 /// The member slot of each of `segments`: members without tabs have none.
 segment_slots: [max_members]usize = undefined,
 /// The member asked to close by `close`: when it goes, the next front is
-/// asked. Null when the group is not closing.
+/// asked. Null when the group is not closing. Set only through `setClosing`.
 closing: ?*Toplevel = null,
+
+/// Groups whose `closing` is set, so input costs nothing while none is.
+var closing_groups: u32 = 0;
 
 pub const max_members = @import("ui").widgets.title_tabs.max_members;
 pub const Error = error{ OutOfMemory, NotJoinable, GroupFull };
@@ -139,17 +142,47 @@ pub fn gone(member: *Toplevel) void {
     const was_asked = group.closing == member;
     const next = remove(member) orelse return;
     if (!was_asked) return;
-    if (next.tab_group) |rest| rest.closing = next;
+    if (next.tab_group) |rest| rest.setClosing(next);
     next.sendClose();
 }
 
 /// Asks every member to close, the front first and each next one when the
-/// one before it has gone (`gone`). Switching the front stops it: a member
-/// that stayed open (its user cancelled a prompt) is not closed later by
-/// surprise.
+/// one before it has gone (`gone`). It goes on only while nobody answers: a
+/// key or button press for the asked member or its dialogs (a prompt about
+/// unsaved work or a running process), switching the front, or the member
+/// leaving the group stops it, and the rest stay open. Closing again starts
+/// over from the front.
 pub fn close(group: *TabGroup) void {
-    group.closing = group.front;
+    group.setClosing(group.front);
     group.front.sendClose();
+}
+
+fn setClosing(group: *TabGroup, asked: ?*Toplevel) void {
+    if (group.closing == null and asked != null) closing_groups += 1;
+    if (group.closing != null and asked == null) closing_groups -= 1;
+    group.closing = asked;
+}
+
+/// The user pressed a key or button for `top` (keyboard focus, or the
+/// surface under the pointer). If it, or the window it is a dialog of, was
+/// asked to close by `close`, the user is answering it: whatever the answer,
+/// the rest of its group stays open.
+pub fn noteInput(top: *Toplevel) void {
+    if (closing_groups == 0) return;
+    var current: ?*Toplevel = top;
+    var depth: usize = 0;
+    while (current) |window| : (current = window.parentWindow()) {
+        if (window.tab_group) |group| if (group.closing == window) group.setClosing(null);
+        depth += 1;
+        if (depth == 32) break;
+    }
+}
+
+/// `noteInput` for the window with keyboard focus.
+pub fn noteKey(server: *@import("Server.zig")) void {
+    if (closing_groups == 0) return;
+    const focused = server.input.seat.keyboard_state.focused_surface orelse return;
+    if (Toplevel.fromSurface(server, focused)) |top| noteInput(top);
 }
 
 /// `leave`; returns the window in the group's place afterwards (the front,
@@ -160,7 +193,7 @@ fn remove(member: *Toplevel) ?*Toplevel {
     const index = group.indexOf(member).?;
     _ = group.members.orderedRemove(index);
     member.tab_group = null;
-    if (group.closing == member) group.closing = null;
+    if (group.closing == member) group.setClosing(null);
     if (group.front == member) {
         const next = group.members.items[@min(index, group.members.items.len - 1)];
         group.front = next;
@@ -174,6 +207,7 @@ fn remove(member: *Toplevel) ?*Toplevel {
     }
     const last = group.members.items[0];
     last.tab_group = null;
+    group.setClosing(null);
     repaint(last);
     group.members.deinit(gpa);
     gpa.destroy(group);
@@ -187,7 +221,7 @@ pub fn bringToFront(member: *Toplevel) void {
     const group = member.tab_group orelse return;
     const old = group.front;
     if (old == member) return;
-    group.closing = null;
+    group.setClosing(null);
     group.front = member;
     copyPlace(old, member);
     member.restore();
