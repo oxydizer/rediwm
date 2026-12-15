@@ -173,6 +173,7 @@ start_key: ?struct { keyboard: *Keyboard, code: u32 } = null,
 pointers: wl.list.Head(Pointer, .link) = undefined,
 /// Monotonic live tokens keep Settings selection safe across allocator reuse.
 next_pointer_id: u64 = 1,
+next_touch_id: u64 = 1,
 // The one open control center, if any (opening/open/closing all count) —
 // routes pointer gestures and captures keys only while focused.
 // Output creates it; ControlCenter.destroy clears this reference.

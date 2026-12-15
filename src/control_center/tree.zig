@@ -179,7 +179,7 @@ fn buildPage(cc: *ControlCenter) void {
             network_section.build(&cc.network, cc);
             cc.append(cc.network.root);
         },
-        .input => for (cc.input.cards) |input_card| cc.append(input_card),
+        .input => for (cc.input.cards[0..cc.input.card_count]) |input_card| cc.append(input_card),
         .displays => display_section.appendPage(&cc.display, cc),
         .audio => {
             var audio_card = card(cc.sound.top_children[1].children);

@@ -1520,5 +1520,67 @@
       "code": 0,
       "saved": null
     }
+  },
+  {
+    "args": [
+      "touchscreens"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "get_touchscreens"
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "touch-mapping",
+      "touch-v1:abc123",
+      "DP-1"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "set_touch_mapping",
+        "params": {
+          "id": "touch-v1:abc123",
+          "output": "DP-1"
+        }
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "touch-mapping",
+      "touch-v1:abc123",
+      "auto"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "set_touch_mapping",
+        "params": {
+          "id": "touch-v1:abc123",
+          "output": "auto"
+        }
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "touch-mapping",
+      "touch-v1:abc123"
+    ],
+    "expected": {
+      "request": null,
+      "code": 1,
+      "saved": null
+    }
   }
 ]

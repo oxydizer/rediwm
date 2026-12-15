@@ -116,6 +116,23 @@ pub fn handleRequest(
         .get_processes => return @import("processes.zig").start(server, request_id, client),
         .get_keyboard_layouts => return .{ .ok = .{ .keyboard_layouts = try @import("../input/layouts.zig").inspect(server, allocator) } },
         .get_input_sources => return .{ .ok = .{ .input_sources = try inputSourcesData(server, allocator) } },
+        .get_touchscreens => {
+            const touch = @import("../input/touch.zig");
+            var list = std.ArrayList(protocol.TouchscreenData).empty;
+            var iterator = server.input.touch.devices.iterator(.forward);
+            while (iterator.next()) |tracked| {
+                const resolved = touch.mapping(tracked);
+                try list.append(allocator, .{
+                    // Borrows the live device; the reply is built synchronously.
+                    .id = tracked.persistentId(),
+                    .name = if (tracked.device.name) |name| std.mem.span(name) else "",
+                    .configured_output = tracked.configuredOutput(),
+                    .effective_output = if (resolved.output) |output| std.mem.span(output.wlr_output.name) else null,
+                    .mapping = @enumFromInt(@backingInt(resolved.kind)),
+                });
+            }
+            return .{ .ok = .{ .touchscreens = try list.toOwnedSlice(allocator) } };
+        },
         .version => {
             return .{ .ok = .{ .version = "0.1.0" } };
         },
@@ -394,6 +411,29 @@ pub fn handleAction(
         .set_output_config => |args| {
             const output = findOutputByName(server, args.output) orelse return .{ .err = "UnknownOutput" };
             output.applyAndPersist(args) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = .handled };
+        },
+        .set_touch_mapping => |args| {
+            const touch = @import("../input/touch.zig");
+            // The id must name exactly one connected touchscreen; identities
+            // the backend cannot distinguish never surface a stable key.
+            var found: ?*touch.Device = null;
+            var iterator = server.input.touch.devices.iterator(.forward);
+            while (iterator.next()) |tracked| {
+                const identity = tracked.persistentId() orelse continue;
+                if (!std.mem.eql(u8, identity, args.id)) continue;
+                if (found != null) return .{ .err = "AmbiguousTouchIdentity" };
+                found = tracked;
+            }
+            _ = found orelse return .{ .err = "UnknownTouchscreen" };
+            const output: ?[]const u8 = if (std.mem.eql(u8, args.output, "auto")) null else args.output;
+            @import("../config_runtime/apply.zig").setTouchOutput(server, args.id, output) catch |err| return .{
+                .err = switch (err) {
+                    error.InvalidConfig => "AmbiguousTouchIdentity",
+                    error.UnknownOutput => "UnknownOutput",
+                    else => @errorName(err),
+                },
+            };
             return .{ .ok = .handled };
         },
         .set_idle_config => |args| {

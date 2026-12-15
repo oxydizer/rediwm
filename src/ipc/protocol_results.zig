@@ -344,6 +344,18 @@ pub const KeyboardLayoutsData = struct {
     current_idx: ?u32 = null,
 };
 
+/// One touchscreen: the persistent id Settings and IPC both use, the stored
+/// assignment (kept even when its display is gone) and today's effective
+/// target. `id` is null when the device has no unique stable identity. The
+/// mapping tags mirror the compositor's `touch.MappingKind` order.
+pub const TouchscreenData = struct {
+    id: ?[]const u8 = null,
+    name: []const u8 = "",
+    configured_output: ?[]const u8 = null,
+    effective_output: ?[]const u8 = null,
+    mapping: enum { configured, backend, builtin, layout, suspended } = .layout,
+};
+
 pub const LayoutTarget = union(enum) {
     next,
     prev,

@@ -3312,7 +3312,7 @@ msgstr ""
 msgid "Dismiss"
 msgstr ""
 
-#: src/control_center/tree.zig
+#: src/control_center/sections/input.zig
 msgid "Display"
 msgstr ""
 
@@ -6272,6 +6272,14 @@ msgstr ""
 msgid "No terminal directory"
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "No touchscreens"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "No touchscreens connected."
+msgstr ""
+
 #: src/transfers/popup_rows.zig
 msgid "No transfers"
 msgstr ""
@@ -7874,6 +7882,10 @@ msgstr ""
 msgid "Reset theme"
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "Reset to automatic"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Reset to default"
 msgstr ""
@@ -9392,6 +9404,10 @@ msgstr ""
 msgid "That branch no longer exists"
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "That display is no longer available."
+msgstr ""
+
 #: src/images/app_dialogs.zig
 msgid "That file already exists. Choose another name."
 msgstr ""
@@ -10064,6 +10080,26 @@ msgstr ""
 msgid "Torrent file or magnet link"
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "Touch input goes to the built-in panel: {output}."
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Touch input goes to the display the device reports: {output}."
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Touch input is assigned to {output}."
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Touch input spans the whole desktop."
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Touchscreen"
+msgstr ""
+
 #: src/clock/layout.zig
 msgid "Track time across your locations"
 msgstr ""
@@ -10523,6 +10559,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "Waiting for the device…"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Waiting for {output} to reconnect. Touch input is paused."
 msgstr ""
 
 #: src/transfers/popup_rows.zig
@@ -12148,7 +12188,7 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm.desktop
+#: data/rediwm-release-safe.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
@@ -12258,7 +12298,7 @@ msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm.desktop
+#: data/rediwm-release-safe.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""

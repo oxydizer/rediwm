@@ -120,6 +120,19 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
             opts.command = .input_sources;
             arg_idx.* += 1;
         },
+        .get_touchscreens => {
+            opts.command = .touchscreens;
+            arg_idx.* += 1;
+        },
+        .set_touch_mapping => {
+            arg_idx.* += 1;
+            if (arg_idx.* + 1 >= raw_args.len) usageError("touch-mapping requires <touchscreen-id> <output|auto>");
+            const id = allocator.dupe(u8, std.mem.span(raw_args[arg_idx.*])) catch return error.OutOfMemory;
+            arg_idx.* += 1;
+            const output = allocator.dupe(u8, std.mem.span(raw_args[arg_idx.*])) catch return error.OutOfMemory;
+            arg_idx.* += 1;
+            opts.command = .{ .touch_mapping = .{ .id = id, .output = output } };
+        },
         .switch_input_source => opts.command = .{ .switch_input_source = try layoutArgument(cli) },
         .get_text_input => {
             opts.command = .text_input;

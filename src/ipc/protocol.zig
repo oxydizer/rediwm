@@ -91,6 +91,7 @@ pub const GesturePhase = protocol_results.GesturePhase;
 pub const OutputConfigPatch = protocol_results.OutputConfigPatch;
 pub const MoveWindowToParams = protocol_results.MoveWindowToParams;
 pub const KeyboardLayoutsData = protocol_results.KeyboardLayoutsData;
+pub const TouchscreenData = protocol_results.TouchscreenData;
 pub const InputSourcesData = protocol_results.InputSourcesData;
 pub const InputSourceData = protocol_results.InputSourceData;
 pub const LayoutTarget = protocol_results.LayoutTarget;
@@ -276,6 +277,9 @@ pub const Action = union(enum) {
     invoke_notification_action: struct { id: u32, action_key: []const u8 },
     set_dnd: struct { enabled: bool },
     clear_notifications,
+    /// `output` is a connected display's name, or "auto" to restore the
+    /// automatic touchscreen mapping.
+    set_touch_mapping: struct { id: []const u8, output: []const u8 },
     undo,
     click_widget: ClickWidgetParams,
     hover_widget: HoverWidgetParams,
@@ -292,6 +296,7 @@ pub const Request = union(enum) {
     get_processes,
     get_keyboard_layouts,
     get_input_sources,
+    get_touchscreens,
     version,
     capabilities,
     describe_ipc,
@@ -386,6 +391,7 @@ pub const ResponsePayload = union(enum) {
     text_input: TextInputResult,
     keyboard_layouts: KeyboardLayoutsData,
     input_sources: InputSourcesData,
+    touchscreens: []const TouchscreenData,
     list_panels: ListPanelsResult,
     click_widget: WidgetPointResult,
     hover_widget: WidgetPointResult,

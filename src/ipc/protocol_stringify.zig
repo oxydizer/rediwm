@@ -62,6 +62,9 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
         .input_sources => |data| {
             try writer.print("{{\"InputSources\":{f}}}", .{std.json.fmt(data, .{})});
         },
+        .touchscreens => |screens| {
+            try writer.print("{{\"Touchscreens\":{f}}}", .{std.json.fmt(screens, .{})});
+        },
         .keyboard_layouts => |layouts| {
             try writer.print("{{\"KeyboardLayouts\":{f}}}", .{std.json.fmt(layouts, .{})});
         },

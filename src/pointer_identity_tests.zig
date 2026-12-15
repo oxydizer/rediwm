@@ -11,13 +11,17 @@ const mouse: identity.Facts = .{
     .interface = "00",
 };
 
+fn build(facts: identity.Facts) ?identity.Identity {
+    return identity.build(identity.pointer_prefix, facts);
+}
+
 test "persistent identity requires more than device name and model" {
-    try expect(identity.build(mouse) == null);
+    try expect(build(mouse) == null);
     var empty = mouse;
     empty.serial = "";
     empty.uniq = "";
     empty.path = "";
-    try expect(identity.build(empty) == null);
+    try expect(build(empty) == null);
 }
 
 test "serial identity survives reconnect and port changes" {
@@ -26,12 +30,12 @@ test "serial identity survives reconnect and port changes" {
     first.path = "pci-0000:00:14.0-usb-0:1:1.0";
     var reconnect = first;
     reconnect.path = "pci-0000:00:14.0-usb-0:5:1.0";
-    const a = identity.build(first).?;
-    const b = identity.build(reconnect).?;
-    try expectEqualStrings(&a.key, &b.key);
+    const a = build(first).?;
+    const b = build(reconnect).?;
+    try expectEqualStrings(a.text(), b.text());
     try expect(a.basis == .unique);
-    try expectEqualStrings("pointer-v1:", a.key[0..11]);
-    try expect(a.key.len == 75);
+    try expectEqualStrings("pointer-v1:", a.text()[0..11]);
+    try expect(a.text().len == 75);
 }
 
 test "uniq is preferred over serial and changing connection paths" {
@@ -41,12 +45,12 @@ test "uniq is preferred over serial and changing connection paths" {
     var second = first;
     second.serial = "different-receiver";
     second.path = "different-port";
-    const a = identity.build(first).?;
-    const b = identity.build(second).?;
-    try expectEqualStrings(&a.key, &b.key);
+    const a = build(first).?;
+    const b = build(second).?;
+    try expectEqualStrings(a.text(), b.text());
     second.uniq = "11:22:33:44:55:77";
-    const other = identity.build(second).?;
-    try expect(!std.mem.eql(u8, &a.key, &other.key));
+    const other = build(second).?;
+    try expect(!std.mem.eql(u8, a.text(), other.text()));
 }
 
 test "identical unnumbered mice are distinguished by physical path" {
@@ -54,32 +58,30 @@ test "identical unnumbered mice are distinguished by physical path" {
     first.path = "pci-0000:00:14.0-usb-0:1:1.0";
     var second = first;
     second.path = "pci-0000:00:14.0-usb-0:2:1.0";
-    const a = identity.build(first).?;
-    const b = identity.build(second).?;
+    const a = build(first).?;
+    const b = build(second).?;
     try expect(a.basis == .path);
-    try expect(!std.mem.eql(u8, &a.key, &b.key));
-    const reconnected = identity.build(first).?;
-    try expectEqualStrings(&a.key, &reconnected.key);
+    try expect(!std.mem.eql(u8, a.text(), b.text()));
+    const reconnected = build(first).?;
+    try expectEqualStrings(a.text(), reconnected.text());
 }
 
 test "serials do not alias other models or logical interfaces" {
     var first = mouse;
     first.serial = "123";
-    const a = identity.build(first).?;
+    const a = build(first).?;
     inline for (.{ "vendor", "product", "bus" }) |field| {
         var second = first;
         @field(second, field) += 1;
-        const b = identity.build(second).?;
-        try expect(!std.mem.eql(u8, &a.key, &b.key));
+        const b = build(second).?;
+        try expect(!std.mem.eql(u8, a.text(), b.text()));
     }
     var second = first;
     second.interface = "01";
-    const b = identity.build(second).?;
-    try expect(!std.mem.eql(u8, &a.key, &b.key));
+    try expect(!std.mem.eql(u8, a.text(), build(second).?.text()));
     second = first;
     second.name = "Different mouse";
-    const c = identity.build(second).?;
-    try expect(!std.mem.eql(u8, &a.key, &c.key));
+    try expect(!std.mem.eql(u8, a.text(), build(second).?.text()));
 }
 
 test "identity frames strings rather than joining with delimiters" {
@@ -89,7 +91,16 @@ test "identity frames strings rather than joining with delimiters" {
     var second = first;
     second.serial = "serial";
     second.interface = "123:01";
-    const a = identity.build(first).?;
-    const b = identity.build(second).?;
-    try expect(!std.mem.eql(u8, &a.key, &b.key));
+    try expect(!std.mem.eql(u8, build(first).?.text(), build(second).?.text()));
+}
+
+test "touch keys never alias pointer keys for the same hardware" {
+    var touch = mouse;
+    touch.name = "Example touchscreen";
+    touch.serial = "A123";
+    const pointer = build(touch).?;
+    const touchscreen = identity.build(identity.touch_prefix, touch).?;
+    try expect(!std.mem.eql(u8, pointer.text(), touchscreen.text()));
+    try expect(std.mem.startsWith(u8, touchscreen.text(), "touch-v1:"));
+    try expect(touchscreen.text().len == 73);
 }

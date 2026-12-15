@@ -35,6 +35,8 @@ pub const Command = union(enum) {
     switch_layout: protocol.LayoutTarget,
     input_sources,
     switch_input_source: protocol.LayoutTarget,
+    touchscreens,
+    touch_mapping: struct { id: []const u8, output: []const u8 },
     hit_test: struct { x: i32, y: i32, output: ?[]const u8 = null },
     scene_tree: struct { max_depth: ?u32 = null },
     layers,

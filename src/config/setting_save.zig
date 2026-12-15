@@ -7,6 +7,8 @@ const effects = @import("effects.zig");
 const theme = @import("ui").theme;
 pub const saveInputDevice = @import("input_device_save.zig").save;
 pub const resetInputDevice = @import("input_device_save.zig").reset;
+pub const saveTouchOutput = @import("input_device_save.zig").saveOutput;
+pub const unsetTouchOutput = @import("input_device_save.zig").unsetOutput;
 
 pub fn savePower(allocator: std.mem.Allocator, io: Io, path: []const u8, source: ?@import("power.zig").Source, comptime key: []const u8, value: anytype) !void {
     if (source) |which| switch (which) {

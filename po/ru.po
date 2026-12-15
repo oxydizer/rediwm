@@ -7953,3 +7953,33 @@ msgstr "панель задач стекло прозрачный воздух"
 
 msgid "taskbar background strength"
 msgstr "интенсивность фона панели задач"
+
+msgid "Touchscreen"
+msgstr "Сенсорный экран"
+
+msgid "No touchscreens"
+msgstr "Нет сенсорных экранов"
+
+msgid "No touchscreens connected."
+msgstr "Сенсорные экраны не подключены."
+
+msgid "Reset to automatic"
+msgstr "Вернуть автоматический режим"
+
+msgid "Touch input is assigned to {output}."
+msgstr "Сенсорный ввод привязан к {output}."
+
+msgid "Waiting for {output} to reconnect. Touch input is paused."
+msgstr "Ожидание повторного подключения {output}. Сенсорный ввод приостановлен."
+
+msgid "Touch input goes to the display the device reports: {output}."
+msgstr "Сенсорный ввод направляется на экран, указанный устройством: {output}."
+
+msgid "Touch input goes to the built-in panel: {output}."
+msgstr "Сенсорный ввод направляется на встроенную панель: {output}."
+
+msgid "Touch input spans the whole desktop."
+msgstr "Сенсорный ввод охватывает весь рабочий стол."
+
+msgid "That display is no longer available."
+msgstr "Этот экран больше недоступен."

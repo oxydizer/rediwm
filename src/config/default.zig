@@ -138,6 +138,10 @@ pub const source =
     \\# Device fields: pointer_speed, natural_scroll, left_handed, tap_to_click,
     \\# tap_drag, disable_while_typing. The latter and speed inherit the *_touchpad
     \\# defaults on touchpads. Scroll direction is controlled per device.
+    \\# Touchscreens use the same record table with a generated touch-v1: id.
+    \\# Set output = "DP-1" to assign a touchscreen to a display.
+    \\# Omit output for automatic mapping. An unavailable assigned display pauses
+    \\# touch delivery until it returns. Settings > Input can manage assignments.
     \\
     \\# ───────────────────────────────────────────────
     \\# Compositor behaviour

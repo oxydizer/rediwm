@@ -25,8 +25,8 @@ test "pointer identities reject live collisions and match distinct connection pa
     const facts: identity.Facts = .{ .bus = 3, .vendor = 1, .product = 2, .name = "Identical Mouse", .path = "pci-usb-1" };
     var other_facts = facts;
     other_facts.path = "pci-usb-2";
-    var first: Pointer = .{ .input = &input, .device = undefined, .id = 1, .identity = identity.build(facts) };
-    var second: Pointer = .{ .input = &input, .device = undefined, .id = 2, .identity = identity.build(other_facts) };
+    var first: Pointer = .{ .input = &input, .device = undefined, .id = 1, .identity = identity.build(identity.pointer_prefix, facts) };
+    var second: Pointer = .{ .input = &input, .device = undefined, .id = 2, .identity = identity.build(identity.pointer_prefix, other_facts) };
     input.pointers.append(&first);
     input.pointers.append(&second);
     try std.testing.expect(first.persistentId() != null);

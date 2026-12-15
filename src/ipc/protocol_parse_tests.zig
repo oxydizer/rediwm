@@ -350,3 +350,29 @@ test "parse audio actions" {
         else => return error.TestFailed,
     }
 }
+
+test "parse touchscreen mapping commands" {
+    const allocator = std.testing.allocator;
+    const query = try protocol.parseRequest(allocator, "{\"version\":1,\"command\":\"get_touchscreens\"}");
+    try std.testing.expect(query == .get_touchscreens);
+
+    const bare = try protocol.parseRequest(allocator, "{\"version\":1,\"command\":\"set_touch_mapping\",\"params\":{\"id\":\"touch-v1:abc\",\"output\":\"DP-1\"}}");
+    const bare_args = bare.action.set_touch_mapping;
+    defer allocator.free(bare_args.id);
+    defer allocator.free(bare_args.output);
+    try std.testing.expectEqualStrings("touch-v1:abc", bare_args.id);
+    try std.testing.expectEqualStrings("DP-1", bare_args.output);
+
+    const auto = try protocol.parseRequest(allocator, "{\"version\":1,\"command\":\"set_touch_mapping\",\"params\":{\"id\":\"touch-v1:abc\",\"output\":\"auto\"}}");
+    const auto_args = auto.action.set_touch_mapping;
+    defer allocator.free(auto_args.id);
+    defer allocator.free(auto_args.output);
+    try std.testing.expectEqualStrings("auto", auto_args.output);
+
+    inline for (.{
+        "{\"version\":1,\"command\":\"set_touch_mapping\",\"params\":{\"id\":\"\",\"output\":\"DP-1\"}}",
+        "{\"version\":1,\"command\":\"set_touch_mapping\",\"params\":{\"id\":\"touch-v1:abc\"}}",
+        "{\"version\":1,\"command\":\"set_touch_mapping\",\"params\":{\"id\":\"touch-v1:abc\",\"output\":false}}",
+        "{\"version\":1,\"command\":\"set_touch_mapping\",\"params\":{\"id\":\"touch-v1:abc\",\"output\":\"\"}}",
+    }) |bytes| try std.testing.expectError(error.InvalidRequest, protocol.parseRequest(allocator, bytes));
+}

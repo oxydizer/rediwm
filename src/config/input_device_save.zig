@@ -16,6 +16,33 @@ pub fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const 
     try setting_save.writeValidated(allocator, io, path, result);
 }
 
+/// Write a touchscreen's `output` assignment, creating the record if needed.
+pub fn saveOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8, output: []const u8) !void {
+    if (path.len == 0) return error.NoConfigPath;
+    if (!device.validOutput(output)) return error.InvalidValue;
+    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    defer allocator.free(original);
+    var quoted: std.ArrayList(u8) = .empty;
+    defer quoted.deinit(allocator);
+    try quoted.appendSlice(allocator, "\"");
+    try quoted.appendSlice(allocator, output);
+    try quoted.appendSlice(allocator, "\"");
+    const result = try rewrite(allocator, original, id, .{ .setting = .{ .key = "output", .value = quoted.items } });
+    defer allocator.free(result);
+    try setting_save.writeValidated(allocator, io, path, result);
+}
+
+/// Restore automatic mapping by removing only the `output` assignment.
+pub fn unsetOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8) !void {
+    if (path.len == 0) return error.NoConfigPath;
+    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    defer allocator.free(original);
+    const result = try rewrite(allocator, original, id, .unset_output);
+    defer allocator.free(result);
+    if (std.mem.eql(u8, original, result)) return;
+    try setting_save.writeValidated(allocator, io, path, result);
+}
+
 pub fn reset(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8) !void {
     if (path.len == 0) return error.NoConfigPath;
     const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
@@ -48,7 +75,10 @@ pub fn resetPatch(a: std.mem.Allocator, original: []const u8, id: []const u8) ![
 
 const Change = union(enum) {
     setting: struct { key: []const u8, value: []const u8 },
+    /// Strip every device field except the identity, matching prepareReset.
     reset,
+    /// Strip only the touchscreen mapping.
+    unset_output,
 };
 
 fn rewrite(a: std.mem.Allocator, original: []const u8, id: []const u8, change: Change) ![]u8 {
@@ -77,6 +107,17 @@ fn rewrite(a: std.mem.Allocator, original: []const u8, id: []const u8, change: C
     return result.toOwnedSlice(a);
 }
 
+fn stripsField(change: Change, field: []const u8) bool {
+    return switch (change) {
+        .setting => false,
+        // Every configurable record field except the identity, so the file
+        // keeps matching prepareReset's in-memory record.
+        .reset => std.meta.stringToEnum(std.meta.FieldEnum(device.Record), field) != null and
+            !std.mem.eql(u8, field, "id"),
+        .unset_output => std.mem.eql(u8, field, "output"),
+    };
+}
+
 fn appendBlock(a: std.mem.Allocator, out: *std.ArrayList(u8), block: []const u8, is_device: bool, id: []const u8, change: Change) !bool {
     var target = false;
     var lines = std.mem.splitScalar(u8, block, '\n');
@@ -100,7 +141,7 @@ fn appendBlock(a: std.mem.Allocator, out: *std.ArrayList(u8), block: []const u8,
         const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
         const equals = std.mem.indexOfScalar(u8, line, '=');
         const field = if (equals) |i| loader.unquoteKey(std.mem.trim(u8, line[0..i], " \t")) else "";
-        if (change == .reset and std.meta.stringToEnum(std.meta.FieldEnum(device.Effective), field) != null) {
+        if (stripsField(change, field)) {
             // Strip the assignment, retaining any inline comment and its line
             // ending. Standalone comments and the identity stay byte-for-byte.
             if (std.mem.indexOfScalar(u8, raw, '#')) |comment| {

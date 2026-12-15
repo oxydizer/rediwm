@@ -1,14 +1,24 @@
-//! Persistent pointer identity, independent of libinput and the event loop.
-//! Hardware uniq/serial survives port changes. Without one, ID_PATH identifies
-//! the physical connection: identical unnumbered peripherals swapped between
-//! ports cannot be distinguished. Callers must reject duplicate live keys.
+//! Persistent input device identity, independent of libinput and the event
+//! loop. Hardware uniq/serial survives port changes. Without one, ID_PATH
+//! identifies the physical connection: identical unnumbered peripherals
+//! swapped between ports cannot be distinguished. Callers must reject
+//! duplicate live keys. The prefix keeps record key spaces disjoint per
+//! device kind, so a pointer record never matches a touchscreen.
 const std = @import("std");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
-const prefix = "pointer-v1:";
+pub const pointer_prefix = "pointer-v1:";
+pub const touch_prefix = "touch-v1:";
+const max_prefix = pointer_prefix.len;
+
 pub const Identity = struct {
-    key: [prefix.len + Sha256.digest_length * 2]u8,
+    key: [max_prefix + Sha256.digest_length * 2]u8,
+    len: usize,
     basis: enum { unique, path },
+
+    pub fn text(self: *const Identity) []const u8 {
+        return self.key[0..self.len];
+    }
 };
 
 pub const Facts = struct {
@@ -22,7 +32,8 @@ pub const Facts = struct {
     path: ?[]const u8 = null,
 };
 
-pub fn build(facts: Facts) ?Identity {
+pub fn build(comptime prefix: []const u8, facts: Facts) ?Identity {
+    comptime if (prefix.len == 0 or prefix.len > max_prefix) @compileError("identity prefix must fit the key");
     const source: []const u8, const stable: []const u8 = if (nonempty(facts.uniq)) |value|
         .{ "uniq", value }
     else if (nonempty(facts.serial)) |value|
@@ -48,10 +59,14 @@ pub fn build(facts: Facts) ?Identity {
     }
     var digest: [Sha256.digest_length]u8 = undefined;
     hash.final(&digest);
-    return .{
-        .key = prefix.* ++ std.fmt.bytesToHex(digest, .lower),
+    var identity = Identity{
+        .key = undefined,
+        .len = prefix.len + digest.len * 2,
         .basis = if (std.mem.eql(u8, source, "path")) .path else .unique,
     };
+    @memcpy(identity.key[0..prefix.len], prefix);
+    _ = std.fmt.bufPrint(identity.key[prefix.len..], "{s}", .{std.fmt.bytesToHex(digest, .lower)}) catch unreachable;
+    return identity;
 }
 
 fn nonempty(value: ?[]const u8) ?[]const u8 {

@@ -107,10 +107,19 @@ pub fn isTouchpadCompanion(device: *wlr.InputDevice, touchpad: *wlr.InputDevice)
 /// The returned key owns its bytes and survives removal of the libinput device.
 /// No sysname, sysfs input number, pointer address, or connection index is used.
 pub fn getIdentity(device: *wlr.InputDevice) ?Identity {
+    return identity.build(identity.pointer_prefix, identityFacts(device) orelse return null);
+}
+
+/// Same hardware facts in the touchscreen record key space.
+pub fn getTouchIdentity(device: *wlr.InputDevice) ?Identity {
+    return identity.build(identity.touch_prefix, identityFacts(device) orelse return null);
+}
+
+fn identityFacts(device: *wlr.InputDevice) ?identity.Facts {
     const dev = handle(device) orelse return null;
     const udev = c.libinput_device_get_udev_device(dev) orelse return null;
     defer _ = c.udev_device_unref(udev);
-    return identity.build(.{
+    return .{
         .bus = busType(dev, udev) orelse return null,
         .vendor = c.libinput_device_get_id_vendor(dev),
         .product = c.libinput_device_get_id_product(dev),
@@ -119,7 +128,7 @@ pub fn getIdentity(device: *wlr.InputDevice) ?Identity {
         .serial = property(udev, "ID_SERIAL_SHORT"),
         .interface = property(udev, "ID_USB_INTERFACE_NUM") orelse ancestorAttribute(udev, "bInterfaceNumber"),
         .path = property(udev, "ID_PATH"),
-    });
+    };
 }
 
 /// libinput_device_get_id_bustype() is new in libinput 1.26 (Ubuntu 24.04 has

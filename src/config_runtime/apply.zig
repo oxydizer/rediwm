@@ -86,6 +86,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
 
     if (!inputEql(old.input, new.input) or !@import("config").input_device.eql(old.input_devices, new.input_devices)) {
         applyInputConfig(server, new.input);
+        // Touchscreen mapping reads the records, not [input]; remapping also
+        // cancels active points, so only a real record change triggers it.
+        if (!@import("config").input_device.eql(old.input_devices, new.input_devices)) server.input.touch.remap();
     }
     if (!@import("config").keymap.namesEqual(old.input, new.input)) {
         if (new.keyboard_keymap) |map| {
@@ -401,6 +404,38 @@ pub fn applyPointerDevice(pointer: *Pointer) void {
             log.warn("could not apply pointer setting '{s}' to '{s}'", .{ setting[0], libinput.getName(device) orelse "pointer" });
         }
     }
+}
+
+/// Settings and IPC both mutate a touchscreen's mapping here, so the stored
+/// record, the effective mapping and the file stay in one order: prepare,
+/// atomic validated save, commit, re-map. A failed save leaves the previous
+/// configuration and mapping intact. The output must name a connected,
+/// enabled monitor; `null` restores automatic mapping.
+pub fn setTouchOutput(server: *Server, id: []const u8, output: ?[]const u8) !void {
+    const input_device = &@import("config").input_device;
+    if (!input_device.validId(id)) return error.InvalidValue;
+    const cfg = &server.config;
+    if (output) |name| {
+        if (!input_device.validOutput(name)) return error.InvalidValue;
+        const target = Server.findOutputByName(server, name) orelse return error.UnknownOutput;
+        if (!target.isLogicallyEnabled()) return error.UnknownOutput;
+    } else if (input_device.findOutput(cfg.input_devices, id) == null) {
+        // Nothing stored: automatic mapping already applies.
+        return;
+    }
+    const prepared = if (output) |name|
+        try input_device.prepareSetOutput(cfg, id, name)
+    else
+        try input_device.prepareUnsetOutput(cfg, id);
+    const gpa = @import("../main.zig").gpa;
+    if (output) |name| {
+        try @import("config").setting_save.saveTouchOutput(gpa, server.io, cfg.path, id, name);
+    } else {
+        try @import("config").setting_save.unsetTouchOutput(gpa, server.io, cfg.path, id);
+    }
+    prepared.commit(cfg);
+    server.input.touch.remap();
+    if (server.input.open_control_center) |cc| cc.refresh();
 }
 
 pub fn applyWindowOpacity(server: *Server) void {

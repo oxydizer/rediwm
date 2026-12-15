@@ -7938,3 +7938,33 @@ msgstr "barra de tarefas vidro ar transparente"
 
 msgid "taskbar background strength"
 msgstr "intensidade do fundo da barra de tarefas"
+
+msgid "Touchscreen"
+msgstr "Tela sensível ao toque"
+
+msgid "No touchscreens"
+msgstr "Nenhuma tela sensível ao toque"
+
+msgid "No touchscreens connected."
+msgstr "Nenhuma tela sensível ao toque conectada."
+
+msgid "Reset to automatic"
+msgstr "Restaurar para automático"
+
+msgid "Touch input is assigned to {output}."
+msgstr "A entrada por toque está atribuída a {output}."
+
+msgid "Waiting for {output} to reconnect. Touch input is paused."
+msgstr "Aguardando {output} reconectar. A entrada por toque está pausada."
+
+msgid "Touch input goes to the display the device reports: {output}."
+msgstr "A entrada por toque vai para a tela informada pelo dispositivo: {output}."
+
+msgid "Touch input goes to the built-in panel: {output}."
+msgstr "A entrada por toque vai para o painel integrado: {output}."
+
+msgid "Touch input spans the whole desktop."
+msgstr "A entrada por toque abrange toda a área de trabalho."
+
+msgid "That display is no longer available."
+msgstr "Essa tela não está mais disponível."

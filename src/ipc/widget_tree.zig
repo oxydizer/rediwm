@@ -63,6 +63,7 @@ fn describe(w: *ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std
             node.selected_index = select.selected;
             node.open = select.open;
             node.options = select.labels;
+            node.disabled_options = select.disabled_options;
         },
         .segmented => |seg| {
             node.selected_index = seg.selected;
