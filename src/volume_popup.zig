@@ -462,6 +462,8 @@ pub const Popup = struct {
             .scale = scale,
             .palette = palette,
         };
+        var cutouts: @import("ui").paint.ProjectionCutouts = .{};
+        if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         popup_style.background(&renderer, buffer, width, placement.logical_height, if (placement.side) 0 else caret_height, placement.tip, placement.top, popup_style.surfaceFor(self.output.server, self.projector.on()));
         const previous_dispatcher = ui.input.active_dispatcher;
         ui.input.active_dispatcher = &self.dispatcher;
@@ -478,6 +480,7 @@ pub const Popup = struct {
         if (frame) |*ink| ink.bind(&renderer);
         ui.paint.paint(&self.tree.root, &renderer);
         self.foreground.publish(self.buffer_node, buffer, if (frame) |*ink| ink else null, placement.scale, adaptive);
+        self.projector.cutouts = cutouts;
         self.buffer_node.setBuffer(&buffer.base);
         self.buffer_node.setDestSize(placement.box.width, placement.box.height);
         // Input readiness follows published widget geometry, not animation.

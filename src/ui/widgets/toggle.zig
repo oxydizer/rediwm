@@ -33,8 +33,9 @@ pub const Options = struct {
 /// Shared switch painter for widget trees and hand-laid panels.
 pub fn paint(renderer: *Renderer, box: Rect, opts: Options) void {
     const palette = renderer.palette orelse theme.global;
-    if (palette.toggle_shaded) return paintShaded(renderer, box, opts, palette);
     const radius: f32 = if (opts.style == .settings) palette.toggle_radius else box.h / 2;
+    renderer.maskProjection(box.x, box.y, box.w, box.h, radius);
+    if (palette.toggle_shaded) return paintShaded(renderer, box, opts, palette);
     var track = trackColor(palette, opts);
     var thumb = palette.toggle_thumb orelse palette.control_thumb;
     if (opts.disabled) {

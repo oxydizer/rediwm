@@ -309,6 +309,7 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
     const thumb_h: f32 = if (settings) palette.slider_settings_thumb_height else palette.slider_thumb_size;
     const thumb_w = if (settings) @min(@min(w, thumb_h), palette.slider_thumb_size) else palette.slider_thumb_size;
     const track_y = cy - track_h / 2;
+    renderer.maskProjection(widget.computed_x, track_y, w, track_h, track_h / 2);
 
     // The scrollbar's feedback: `accent` is 1 under the pointer or a drag and a
     // faint hold after a change (`widgets/slider.zig`).
@@ -324,6 +325,7 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
 
     const thumb_offset = fill_w - thumb_w / 2;
     const thumb_x = widget.computed_x + if (settings) std.math.clamp(thumb_offset, 0, @max(0, w - thumb_w)) else thumb_offset;
+    renderer.maskProjection(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, if (settings) palette.slider_thumb_radius else thumb_h / 2);
     renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) @min(palette.slider_thumb_radius, thumb_h / 2) else palette.slider_thumb_size / 2 });
 }
 
@@ -351,6 +353,7 @@ pub fn paintPill(widget: *const Widget, style: TextStyle, renderer: *Renderer) v
     if (w <= 0 or h <= 0 or style.content.len == 0) return;
     const glow = std.math.clamp(style.glow, 0, 1);
     const wash = lerp4(palette.pill_bg, .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.pill_active_alpha * palette.accent[3] }, glow);
+    renderer.maskProjection(x, y, w, h, h / 2);
     renderer.fillRect(x, y, w, h, .{
         .color = wash,
         .radius = h / 2,
@@ -523,6 +526,7 @@ pub fn paintSelect(widget: *const Widget, data: layout.SelectData, renderer: *Re
     const y = widget.computed_y;
     const w = widget.computed_width;
     const h = widget.computed_height;
+    renderer.maskProjection(x, y, w, h, palette.radius);
     renderer.fillRect(x, y, w, h, .{ .relief = if (data.disabled) .flat else if (data.open) palette.button_pressed_relief else palette.select_relief, .color = if (hovered and !data.disabled) palette.surface_hover else palette.surface, .radius = palette.radius, .border_width = 1, .border_color = if (focused or data.open) palette.accent else if (hovered and !data.disabled) palette.border_hover else palette.border });
     const valid = if (data.selected) |i| i < data.labels.len else false;
     const icon_width: f32 = if (valid and data.selected.? < data.icons.len) 24 else 0;

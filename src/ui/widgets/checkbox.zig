@@ -30,6 +30,7 @@ pub fn paint(renderer: *Renderer, box: Rect, label: []const u8, state: State) vo
     const on = state.checked or state.mixed;
     var fill = if (on) colors.accent else colors.surface;
     if (state.disabled) fill[3] *= 0.5;
+    renderer.maskProjection(box.x, y, box_size, box_size, colors.checkbox_radius);
     renderer.fillRect(box.x, y, box_size, box_size, .{
         .color = fill,
         .radius = colors.checkbox_radius,

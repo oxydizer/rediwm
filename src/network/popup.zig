@@ -649,6 +649,8 @@ pub const Popup = struct {
         const buf = PanelBuffer.create(w, h, scale) catch return;
         defer buf.base.drop();
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        var cutouts: @import("ui").paint.ProjectionCutouts = .{};
+        if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         const palette = theme.shellPalette();
         renderer.palette = palette;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
@@ -754,6 +756,7 @@ pub const Popup = struct {
         const settings_sample = self.addGlow(settings_box, true, 0, null);
         button.paint(&renderer, settings_box, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, .{ .focused = self.focus == .settings, .pointer = if (settings_hovered) .hover else .idle, .proximity_distance = settings_sample.distance, .proximity_x = settings_sample.x, .proximity_y = settings_sample.y });
         self.foreground.publish(self.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
+        self.projector.cutouts = cutouts;
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);

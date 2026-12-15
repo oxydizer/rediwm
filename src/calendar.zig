@@ -203,6 +203,8 @@ pub const Calendar = struct {
         const buf = PanelBuffer.create(@max(1, width), @max(1, height), scale) catch return;
         defer buf.base.drop();
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        var cutouts: @import("ui").paint.ProjectionCutouts = .{};
+        if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         var tokens = theme.shellPalette();
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         const clear_air = self.clearAir();
@@ -288,6 +290,7 @@ pub const Calendar = struct {
             centered(&renderer, if (today) null else glyphs, x, y, std.fmt.bufPrint(&number, "{d}", .{day}) catch "", 14, tone);
         }
         self.publishForeground(buf, glyphs, @max(1, width), @max(1, height), scale);
+        self.projector.cutouts = cutouts;
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(@max(1, width), @max(1, height));
         const trigger_y = if (clock) |anchor| anchor.y + @divTrunc(anchor.height, 2) else box.y + box.height;

@@ -147,7 +147,20 @@ pub const InkRoute = struct {
     icon: *const fn (*anyopaque, *Renderer, ClipRect, IconStyle) bool,
 };
 
+// Masks the projector, not the control paint. Coordinates are normalized to
+// the popup buffer so the cutouts follow the opening and closing animation.
+pub const ProjectionCutouts = struct {
+    pub const Face = extern struct { x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32 };
+    count: usize = 0,
+    faces: [128]Face = undefined,
+
+    pub fn slice(self: *const ProjectionCutouts) []const Face {
+        return self.faces[0..self.count];
+    }
+};
+
 pub const Renderer = struct {
+    projection_cutouts: ?*ProjectionCutouts = null,
     ink_route: ?InkRoute = null,
     // Optional palette for a panel without changing the process-wide theme.
     palette: ?theme.Theme = null,
@@ -167,6 +180,19 @@ pub const Renderer = struct {
     /// first fill over it needs no blending — source-over onto transparent is
     /// the source — so it can be stored outright. Any draw clears the flag.
     clean: bool = false,
+
+    pub fn maskProjection(renderer: *const Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32) void {
+        const mask = renderer.projection_cutouts orelse return;
+        if (mask.count == mask.faces.len or w <= 0 or h <= 0 or renderer.width <= 0 or renderer.height <= 0) return;
+        const sx = renderer.scale / @as(f32, @floatFromInt(renderer.width));
+        const sy = renderer.scale / @as(f32, @floatFromInt(renderer.height));
+        const full: ClipRect = .{ .x = x, .y = y, .w = w, .h = h };
+        const visible = if (renderer.clip) |clip| intersectClip(full, clip) else full;
+        if (visible.w <= 0 or visible.h <= 0) return;
+        const r = if (std.meta.eql(full, visible)) @max(0, @min(radius, @min(w, h) / 2)) else 0;
+        mask.faces[mask.count] = .{ .x = visible.x * sx, .y = visible.y * sy, .w = visible.w * sx, .h = visible.h * sy, .rx = r * sx, .ry = r * sy };
+        mask.count += 1;
+    }
 
     pub fn effectiveClip(renderer: *const Renderer) ?ClipRect {
         if (renderer.damage_clip) |damage| return intersectClip(renderer.clip, damage);

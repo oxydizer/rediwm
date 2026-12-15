@@ -1057,3 +1057,33 @@ test "fractional widget pen and clip are resolved directly in device pixels" {
     });
     try std.testing.expectEqualSlices(u32, &expected, &actual);
 }
+
+test "projector cutouts do not change control pixels" {
+    const cb = struct {
+        fn click(_: ?*anyopaque, _: usize) void {}
+    };
+    const widget = Widget{
+        .kind = .{ .button = .{ .label = "", .on_click = cb.click } },
+        .computed_x = 6,
+        .computed_y = 8,
+        .computed_width = 26,
+        .computed_height = 20,
+    };
+    var a_pixels: [60 * 50]u32 = @splat(0);
+    var b_pixels: [60 * 50]u32 = @splat(0);
+    var a = Renderer.init(&a_pixels, 60, 50, 1.5);
+    var b = Renderer.init(&b_pixels, 60, 50, 1.5);
+    var palette: theme.Theme = .{};
+    palette.surface = .{ 1, 1, 1, 0.25 };
+    a.palette = palette;
+    b.palette = palette;
+    var cutouts: @import("paint.zig").ProjectionCutouts = .{};
+    b.projection_cutouts = &cutouts;
+    paintButton(&widget, widget.kind.button, &a);
+    paintButton(&widget, widget.kind.button, &b);
+    try std.testing.expectEqualSlices(u32, &a_pixels, &b_pixels);
+    try std.testing.expectEqual(@as(usize, 1), cutouts.count);
+    try std.testing.expectApproxEqAbs(@as(f32, 6.0 / 40.0), cutouts.faces[0].x, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 26.0 / 40.0), cutouts.faces[0].w, 0.0001);
+    try std.testing.expect(cutouts.faces[0].rx > 0);
+}

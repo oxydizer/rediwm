@@ -3,8 +3,10 @@
 // (tail 0, head 1, end of soft cap 2), or the opacity of a border halo.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #define REDIWM_RIBBON_VERTICES 256
+struct rediwm_ribbon_cutout { float x, y, w, h, rx, ry; };
 struct rediwm_node;
 struct rediwm_tree;
 struct rediwm_ribbon {
@@ -22,3 +24,7 @@ bool rediwm_ribbon_update_checked(struct rediwm_buffer *node, const struct rediw
     int x, int y, int width, int height);
 void rediwm_ribbon_update(struct rediwm_buffer *node, const struct rediwm_ribbon *mesh,
     int x, int y, int width, int height);
+
+void rediwm_ribbon_set_cutouts(struct rediwm_buffer *, const struct rediwm_ribbon_cutout *,
+    size_t count, bool keep_tint);
+size_t rediwm_ribbon_cutouts(struct rediwm_node *, const struct rediwm_ribbon_cutout **, bool *keep_tint);

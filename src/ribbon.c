@@ -7,10 +7,14 @@
 struct ribbon_node {
     struct wlr_addon addon;
     struct rediwm_ribbon mesh;
+    struct rediwm_ribbon_cutout *cutouts;
+    size_t count, capacity;
+    bool keep_tint;
 };
 static void destroy(struct wlr_addon *addon) {
     struct ribbon_node *r = wl_container_of(addon, r, addon);
     wlr_addon_finish(addon);
+    free(r->cutouts);
     free(r);
 }
 static const struct wlr_addon_interface impl = {"rediwm-ribbon", destroy};
@@ -50,4 +54,35 @@ bool rediwm_ribbon_update_checked(struct rediwm_buffer *b, const struct rediwm_r
 void rediwm_ribbon_update(struct rediwm_buffer *b, const struct rediwm_ribbon *mesh,
         int x, int y, int width, int height) {
     (void)rediwm_ribbon_update_checked(b, mesh, x, y, width, height);
+}
+
+void rediwm_ribbon_set_cutouts(struct rediwm_buffer *b, const struct rediwm_ribbon_cutout *faces,
+        size_t count, bool keep_tint) {
+    struct wlr_addon *addon = wlr_addon_find(&b->node.addons, NULL, &impl);
+    if (!addon) return;
+    struct ribbon_node *r = wl_container_of(addon, r, addon);
+    if (count == r->count && keep_tint == r->keep_tint &&
+            (!count || memcmp(r->cutouts, faces, count * sizeof(*faces)) == 0)) return;
+    if (count > r->capacity) {
+        struct rediwm_ribbon_cutout *next = realloc(r->cutouts, count * sizeof(*faces));
+        if (!next) return;
+        r->cutouts = next;
+        r->capacity = count;
+    }
+    if (count) memcpy(r->cutouts, faces, count * sizeof(*faces));
+    r->count = count;
+    r->keep_tint = keep_tint;
+    if (b->node.scene->buffer_damaged)
+        b->node.scene->buffer_damaged(b->node.scene->changed_data, b, NULL);
+    rediwm_node_touch(&b->node);
+}
+
+size_t rediwm_ribbon_cutouts(struct rediwm_node *node,
+        const struct rediwm_ribbon_cutout **faces, bool *keep_tint) {
+    struct wlr_addon *addon = wlr_addon_find(&node->addons, NULL, &impl);
+    if (!addon) return 0;
+    struct ribbon_node *r = wl_container_of(addon, r, addon);
+    *faces = r->cutouts;
+    *keep_tint = r->keep_tint;
+    return r->count;
 }

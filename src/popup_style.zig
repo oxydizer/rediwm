@@ -67,6 +67,7 @@ pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *
         .reveal = projector.reveal,
         .fill = tokens.popup_bg orelse tokens.window_bg,
     });
+    material.cutOutSmoke(node, &projector.cutouts);
     projector.restack(node);
 }
 

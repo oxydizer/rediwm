@@ -43,6 +43,8 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Re
     const fraction = if (data.max > data.min) std.math.clamp((data.value - data.min) / (data.max - data.min), 0, 1) else 0;
     const cx = std.math.clamp(fraction * w, radius + 1, w - radius - 1);
     const cy = h / 2;
+    renderer.maskProjection(widget.computed_x, widget.computed_y + cy - track_h / 2, w, track_h, track_h / 2);
+    renderer.maskProjection(widget.computed_x + cx - radius, widget.computed_y + cy - radius, diameter, diameter, radius);
     const highlight = palette.slider_highlight orelse palette.control_thumb;
     const intensity = std.math.clamp(data.feel.accent, 0, 1);
     const fill_radius = @min(cx, track_h) / 2;
