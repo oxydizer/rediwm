@@ -323,7 +323,15 @@ def floating_border_quarter():
             wait_for(lambda: s.window(window)["placement"] == "automatic", "window joined the strip")
             s.ipc.action("tiling_action", {"action": "toggle_floating", "id": window})
             wait_for(lambda: s.window(window)["placement"] == "floating", "window did not float")
-            s.settled(window)
+            # Set a known floating size, distinct from both the strip and the quarter.
+            s.ipc.action("set_window_size", {"id": window, "width": 360, "height": 230})
+
+            def client_size():
+                box = s.ipc.get_window_debug(window)["client_box"]
+                return box["width"], box["height"]
+
+            wait_for(lambda: client_size() == (360, 230), "client did not commit the known floating size")
+            s.ipc.wait_for_frame()
             original = s.frame(window)
             assert not s.workspace(1)["columns"], "float left a strip column"
 
