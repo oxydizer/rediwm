@@ -94,7 +94,7 @@ fn expired(self: *Self) c_int {
     // pointer has moved on and `motion` already disarmed or re-armed.
     const found = self.tabUnderDrag() orelse return 0;
     if (found.toplevel.id != self.window_id or found.tab_id != self.tab_id) return 0;
-    const published = found.toplevel.titlebar_tabs orelse return 0;
-    if (published.has(found.tab_id)) published.sendSelect(found.tab_id);
+    // In a tab group this may bring another application's window forward.
+    found.toplevel.selectTab(found.tab_id);
     return 0;
 }

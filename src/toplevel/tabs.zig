@@ -7,6 +7,9 @@ const nowMs = Toplevel.nowMs;
 
 const chrome_tabs = @import("../chrome_tabs.zig");
 const max_tabs = @import("ui").tab_strip.max_tabs;
+const title_tabs = @import("ui").widgets.title_tabs;
+const TabGroup = @import("../TabGroup.zig");
+const TitlebarTabs = @import("../TitlebarTabs.zig");
 
 /// Whether the window has a strip: its client has published tabs
 /// (rediwm_titlebar_tabs_v1).
@@ -43,9 +46,74 @@ pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrom
 /// The strip's tabs into `storage`; returns the index of the tab the client
 /// published as selected.
 fn fillTabs(toplevel: *Toplevel, storage: *[max_tabs]chrome_tabs.Tab, strip: *chrome_tabs.Strip) usize {
+    if (toplevel.tab_group) |group| return fillGroup(group, toplevel, storage, strip);
     if (toplevel.titlebar_tabs) |published| if (published.active()) return published.fill(storage, strip);
     strip.tabs = storage[0..0];
     return 0;
+}
+
+/// Every member's tabs in group order, one segment each; `shown` is the
+/// window whose titlebar shows them (the front).
+fn fillGroup(group: *TabGroup, shown: *Toplevel, storage: *[max_tabs]chrome_tabs.Tab, strip: *chrome_tabs.Strip) usize {
+    var count: usize = 0;
+    var selected: usize = 0;
+    var segments: usize = 0;
+    for (group.members.items, 0..) |member, slot| {
+        const published = member.titlebar_tabs orelse continue;
+        if (!published.active()) continue;
+        const filled = published.fillMember(storage[count..], @intCast(slot), member == shown);
+        if (filled.count == 0) continue;
+        if (member == shown) selected = count + filled.selected;
+        group.segments[segments] = .{ .start = count, .len = filled.count, .owner = published.clientKey() };
+        segments += 1;
+        count += filled.count;
+    }
+    strip.tabs = storage[0..count];
+    strip.segments = group.segments[0..segments];
+    strip.leading = if (shown.titlebar_tabs) |published| published.leading else false;
+    return selected;
+}
+
+/// A tab of the strip a window shows: the window whose client published it
+/// (another member of its tab group, or the window itself) and the client's
+/// id for it.
+pub const TabOwner = struct { toplevel: *Toplevel, published: *TitlebarTabs, id: u64 };
+
+/// Who owns strip tab `id`; null for a tab that is gone.
+pub fn tabOwner(toplevel: *Toplevel, id: u64) ?TabOwner {
+    const group = toplevel.tab_group orelse {
+        const published = toplevel.titlebar_tabs orelse return null;
+        if (!published.has(id)) return null;
+        return .{ .toplevel = toplevel, .published = published, .id = id };
+    };
+    const slot = title_tabs.memberSlot(id);
+    if (slot >= group.members.items.len) return null;
+    const member = group.members.items[slot];
+    const published = member.titlebar_tabs orelse return null;
+    const client_id = title_tabs.clientTabId(id);
+    if (!published.has(client_id)) return null;
+    return .{ .toplevel = member, .published = published, .id = client_id };
+}
+
+/// Shows strip tab `id`: brings its window to the front of the group if it
+/// is behind, and asks its client to select it.
+pub fn selectTab(toplevel: *Toplevel, id: u64) void {
+    const owner = tabOwner(toplevel, id) orelse return;
+    if (TabGroup.hidden(owner.toplevel)) TabGroup.bringToFront(owner.toplevel);
+    if (owner.published.selectedId() != owner.id) owner.published.sendSelect(owner.id);
+}
+
+pub fn closeTab(toplevel: *Toplevel, id: u64) void {
+    const owner = tabOwner(toplevel, id) orelse return;
+    owner.published.sendClose(owner.id);
+}
+
+/// The segment holding strip index `index`: the whole strip without segments.
+fn segmentAt(strip: chrome_tabs.Strip, index: usize) title_tabs.Segment {
+    for (strip.segments) |segment| {
+        if (index >= segment.start and index < segment.start + segment.len) return segment;
+    }
+    return .{ .start = 0, .len = strip.tabs.len, .owner = 0 };
 }
 
 pub fn tabAt(toplevel: *Toplevel, x: f64, y: f64) chrome_tabs.Hit {
@@ -66,8 +134,34 @@ pub fn hoverTab(toplevel: *Toplevel, x: f64, y: f64) void {
     toplevel.syncChrome(false, nowMs()) catch {};
 }
 
+/// Selects the neighbouring tab, wrapping around. In a tab group the step
+/// crosses into the next member's tabs.
 pub fn stepTab(toplevel: *Toplevel, forward: bool) void {
+    if (toplevel.tab_group != null) {
+        var storage: [max_tabs]chrome_tabs.Tab = undefined;
+        const strip = toplevel.tabStrip(&storage);
+        const count = strip.tabs.len;
+        if (count < 2) return;
+        const current = for (strip.tabs, 0..) |tab, i| {
+            if (tab.active) break i;
+        } else return;
+        const next = if (forward) (current + 1) % count else (current + count - 1) % count;
+        return selectTab(toplevel, strip.tabs[next].id);
+    }
     if (toplevel.titlebar_tabs) |published| if (published.active()) published.step(forward);
+}
+
+/// Whether Ctrl+Tab in direction `forward` leaves the selected tab's segment:
+/// the client would wrap within its own tabs, so the compositor steps into the
+/// next member instead.
+pub fn tabCycleLeavesSegment(toplevel: *Toplevel, forward: bool) bool {
+    const group = toplevel.tab_group orelse return false;
+    if (group.members.items.len < 2) return false;
+    const published = toplevel.titlebar_tabs orelse return false;
+    const items = published.items.items;
+    if (items.len == 0) return true;
+    const edge = if (forward) items[items.len - 1] else items[0];
+    return edge.id == published.selectedId();
 }
 
 /// A left press on a tab of a published strip. Whether it is a click or a
@@ -75,8 +169,7 @@ pub fn stepTab(toplevel: *Toplevel, forward: bool) void {
 /// `tabRelease` does. `lx` is the pointer's x in the frame's coordinates.
 /// False when the press is not on such a tab, and nothing is tracked.
 pub fn tabPress(toplevel: *Toplevel, sx: f64, sy: f64, lx: f64) bool {
-    const published = toplevel.titlebar_tabs orelse return false;
-    if (!published.active()) return false;
+    if (!toplevel.hasTabStrip()) return false;
     const id = switch (toplevel.tabAt(sx, sy)) {
         .tab => |id| id,
         else => return false,
@@ -93,8 +186,8 @@ pub fn tabPress(toplevel: *Toplevel, sx: f64, sy: f64, lx: f64) bool {
 /// drag of a detachable tab turns into one that leaves the window.
 pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
     if (!toplevel.tab_drag.pressed()) return false;
-    const alive = if (toplevel.titlebar_tabs) |published| published.active() and published.has(toplevel.tab_drag.id) else false;
-    if (!alive) {
+    const owner = tabOwner(toplevel, toplevel.tab_drag.id);
+    if (owner == null) {
         const was_dragging = toplevel.tab_drag.dragging();
         toplevel.tab_drag.cancel();
         if (was_dragging) toplevel.syncChrome(false, nowMs()) catch {};
@@ -102,7 +195,7 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
     }
     const vertical = toplevel.sideTabs();
     var changed = toplevel.tab_drag.motion(@floatCast(if (vertical) ly else lx), toplevel.chromeDensity());
-    if (toplevel.titlebar_tabs.?.detachable) {
+    if (owner.?.published.detachable) {
         const band: f32 = @floatFromInt(if (vertical) toplevel.railLayout().width else toplevel.titlebarHeight());
         const width: f64 = @floatFromInt(toplevel.chrome_width);
         const outside_x = if (vertical) ly < 0 or ly >= @as(f64, @floatFromInt(toplevel.chrome_height)) else lx < 0 or lx >= width;
@@ -119,14 +212,18 @@ pub fn tabRelease(toplevel: *Toplevel) void {
     if (!toplevel.tab_drag.pressed()) return;
     const id = toplevel.tab_drag.id;
     const dragged = toplevel.tab_drag.dragging();
-    if (toplevel.titlebar_tabs) |published| if (published.active() and published.has(id)) {
+    if (tabOwner(toplevel, id)) |owner| {
         var storage: [max_tabs]chrome_tabs.Tab = undefined;
         const strip = toplevel.tabStrip(&storage);
         const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
+        const from = toplevel.tab_drag.from;
         if (toplevel.tab_drag.release(layout)) |move| {
-            published.sendMove(move.id, move.index);
-        } else if (!dragged) published.sendSelect(id);
-    };
+            // A reorder stays among the tabs of one application; one that
+            // ends among another's snaps back.
+            const segment = segmentAt(strip, from);
+            if (move.index >= segment.start and move.index < segment.start + segment.len) owner.published.sendMove(owner.id, move.index - segment.start);
+        } else if (!dragged) selectTab(toplevel, id);
+    }
     toplevel.tab_drag.cancel();
     if (dragged) toplevel.syncChrome(false, nowMs()) catch {};
 }
@@ -169,12 +266,11 @@ pub fn setTabDrop(toplevel: *Toplevel, index: ?usize) void {
 /// commits. A tab that cannot be asked for simply stays.
 pub fn tabDetach(toplevel: *Toplevel, target: ?DropTarget, x: f64, y: f64) void {
     if (!toplevel.tab_drag.out) return toplevel.tabRelease();
-    const id = toplevel.tab_drag.id;
-    if (toplevel.titlebar_tabs) |published| if (published.active() and published.has(id)) {
+    if (tabOwner(toplevel, toplevel.tab_drag.id)) |owner| {
         if (target) |found| {
-            if (found.toplevel.titlebar_tabs) |destination| _ = published.sendDropOn(id, destination, found.index);
-        } else _ = published.sendTearOff(&toplevel.server.shell.titlebar_tabs, id, x, y);
-    };
+            if (found.toplevel.titlebar_tabs) |destination| _ = owner.published.sendDropOn(owner.id, destination, found.index);
+        } else _ = owner.published.sendTearOff(&toplevel.server.shell.titlebar_tabs, owner.id, x, y);
+    }
     toplevel.tab_drag.cancel();
     toplevel.syncChrome(false, nowMs()) catch {};
 }

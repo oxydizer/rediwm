@@ -5,9 +5,11 @@
 //! `workspaces.visible` leaves it out of every window list (taskbar, dock,
 //! switcher, start menu). Restoring a hidden member brings it to the front.
 //!
+//! The front's titlebar shows every member's tabs, one segment each; strip
+//! ids pack the member's slot (`toplevel/tabs.zig`, `tabOwner`).
+//!
 //! Not yet: a tiled front's slot is not handed over (the new front is laid
-//! out afresh), Always on Top stays per window, and the strip still shows
-//! the front's own tabs only.
+//! out afresh), and Always on Top stays per window.
 const std = @import("std");
 const Toplevel = @import("Toplevel.zig");
 const gpa = @import("main.zig").gpa;
@@ -17,6 +19,8 @@ const TabGroup = @This();
 /// Members in strip order; never fewer than two while the group exists.
 members: std.ArrayList(*Toplevel) = .empty,
 front: *Toplevel,
+/// The front's strip, one segment per member with tabs (`toplevel/tabs.zig`).
+segments: [max_members]@import("ui").widgets.title_tabs.Segment = undefined,
 
 pub const max_members = @import("ui").widgets.title_tabs.max_members;
 pub const Error = error{ OutOfMemory, NotJoinable, GroupFull };
@@ -47,6 +51,7 @@ pub fn join(target: *Toplevel, member: *Toplevel, index: ?usize) Error!void {
         const from = group.indexOf(member).?;
         _ = group.members.orderedRemove(from);
         group.members.insertAssumeCapacity(@min(index orelse group.members.items.len, group.members.items.len), member);
+        repaint(group.front);
         return;
     };
     if (target.tab_group) |group| if (group.members.items.len >= max_members) return error.GroupFull;
@@ -66,6 +71,12 @@ pub fn join(target: *Toplevel, member: *Toplevel, index: ?usize) Error!void {
     member.tab_group = group;
     member.minimize();
     copyPlace(group.front, member);
+    repaint(group.front);
+}
+
+/// The front's titlebar shows every member's tabs: redraw it after a change.
+fn repaint(front: *Toplevel) void {
+    if (front.in_world) front.syncChrome(false, Toplevel.nowMs()) catch {};
 }
 
 /// Takes `member` out of its group, as a window of its own, shown where the
@@ -97,8 +108,10 @@ pub fn leave(member: *Toplevel) void {
         // A minimized group stays minimized.
         if (!member.minimized) next.restore();
     }
-    if (group.members.items.len > 1) return;
-    group.members.items[0].tab_group = null;
+    if (group.members.items.len > 1) return repaint(group.front);
+    const last = group.members.items[0];
+    last.tab_group = null;
+    repaint(last);
     group.members.deinit(gpa);
     gpa.destroy(group);
 }
@@ -114,6 +127,7 @@ pub fn bringToFront(member: *Toplevel) void {
     copyPlace(old, member);
     member.restore();
     old.minimize();
+    repaint(member);
 }
 
 /// Gives `to` the place `from` has: workspace, maximized or fullscreen

@@ -178,6 +178,31 @@ pub fn fill(self: *const TitlebarTabs, storage: *[max_tabs]chrome_tabs.Tab, stri
     return current;
 }
 
+/// The committed tabs as one member's part of a tab group's strip, written
+/// from `out[0]` on with ids packed with the member's `slot`. Only the shown
+/// member's selected tab is active. Stops when `out` is full.
+pub fn fillMember(self: *const TitlebarTabs, out: []chrome_tabs.Tab, slot: u32, shown: bool) struct { count: usize, selected: usize } {
+    const title_tabs = @import("ui").widgets.title_tabs;
+    var selected: usize = 0;
+    const count = @min(out.len, self.items.items.len);
+    for (self.items.items[0..count], 0..) |item, i| {
+        const is_selected = item.id == self.selected;
+        out[i] = .{ .id = title_tabs.memberTabId(slot, item.id), .title = item.title, .active = shown and is_selected, .attention = item.attention, .attention_kind = item.attention_kind, .progress = item.progress };
+        if (is_selected) selected = i;
+    }
+    return .{ .count = count, .selected = selected };
+}
+
+/// The id of the tab the application has selected.
+pub fn selectedId(self: *const TitlebarTabs) u64 {
+    return self.selected;
+}
+
+/// Tells clients apart within one strip (`title_tabs.Segment.owner`).
+pub fn clientKey(self: *const TitlebarTabs) u32 {
+    return @truncate(@intFromPtr(self.resource.getClient()));
+}
+
 pub fn sendSelect(self: *TitlebarTabs, id: u64) void {
     self.resource.sendSelect(@intCast(id));
 }
@@ -354,6 +379,8 @@ fn commit(self: *TitlebarTabs) void {
     self.pending_leading = false;
     if (self.toplevel) |toplevel| {
         if (had_tabs != self.active()) toplevel.refreshTheme() else toplevel.syncChrome(false, Toplevel.nowMs()) catch {};
+        // A member behind the front shows its tabs in the front's titlebar.
+        if (toplevel.tab_group) |group| if (group.front != toplevel) group.front.syncChrome(false, Toplevel.nowMs()) catch {};
     }
 }
 

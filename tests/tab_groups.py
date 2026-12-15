@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tab groups (docs/plans/heterogeneous-tabs.md, phase 1): windows of
-different clients joined over IPC show as one window. Hidden members are
+different clients joined over IPC show as one window with one strip; the
+wheel over it steps across clients. Hidden members are
 minimized and left out of the taskbar; restoring one brings it to the
 front in the front's place; leaving and closing hand the front on, and a
 group of one dissolves."""
@@ -75,6 +76,21 @@ def run():
                 assert hidden["tab_group_front"] == files and hidden["tab_group_index"] == 1, hidden
                 assert hidden["is_minimized"] and not front["is_minimized"], (front, hidden)
                 wait_for(lambda: editor not in chips() and files in chips(), lambda: f"taskbar: {chips()}")
+
+                # The wheel over the front's strip steps into the hidden member's
+                # tab and back: one strip for both clients.
+                def wheel_over_strip(shown):
+                    w = window(shown)
+                    ipc.move_cursor(w["x"] + 40, w["y"] + 14)
+                    ipc.scroll(0, 1)
+                    settled()
+                wheel_over_strip("tabs.files")
+                wait_for(lambda: window("tabs.editor")["tab_group_front"] == editor,
+                         lambda: f"wheel did not switch: {window('tabs.editor')}")
+                assert window("tabs.files")["is_minimized"] and not window("tabs.editor")["is_minimized"]
+                wheel_over_strip("tabs.editor")
+                wait_for(lambda: window("tabs.files")["tab_group_front"] == files,
+                         lambda: f"wheel did not switch back: {window('tabs.files')}")
 
                 # Restoring a hidden member brings it to the front, in the front's place.
                 place = (front["x"], front["y"])

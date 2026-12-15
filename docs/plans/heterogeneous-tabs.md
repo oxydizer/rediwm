@@ -251,6 +251,19 @@ integration suites for what changed.
   `tab_group_front`/`tab_group_index` on window data.
   `tests/tab_groups.py` covers join, switching by restore, leave and close;
   the test client publishes a one-tab strip on `publish TITLE`.
-  Still to do in phase 1: a tiled front's slot is not handed over (the new
-  front is laid out afresh), Always on Top stays per window, the strip shows
-  only the front's tabs, and closing the group's frame closes only the front.
+* Phase 1, step 2 (combined strip): `fillGroup` in `toplevel/tabs.zig` fills
+  every member's tabs (`TitlebarTabs.fillMember`, packed ids) and the
+  segments (`TabGroup.segments`). Every consumer routes through `tabOwner`
+  (strip id → member window, its strip and the client's id) and
+  `selectTab` (brings the owner to the front, then sends `select`): clicks,
+  middle-click and close, the wheel and `stepTab` (which cross segments and
+  wrap), side-rail reveal, drag-hover switching (`drag_tab_hover.zig`), and
+  drag-out (`tab_drop.zig`, which for now refuses a group as a drop target).
+  A reorder that ends outside its own segment snaps back. Ctrl+Tab past
+  either end of the front's own tabs is taken by the compositor
+  (`groupTabCycle` in `keyboard/process.zig`) and steps into the next
+  member. A hidden member's commit repaints the front.
+  Still to do in phase 1: segment icons in mixed strips, a tiled front's
+  slot handed over (the new front is laid out afresh), Always on Top per
+  group, close-all from the frame, and the last-tab drag that joins or
+  leaves a group.

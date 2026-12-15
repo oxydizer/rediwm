@@ -279,6 +279,12 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
+    // Ctrl+Tab past the last tab of one application in a tab group goes to
+    // the next one's; the client would wrap within its own tabs.
+    if (state == .pressed and groupTabCycle(keyboard, wlr_keyboard.getModifiers(), xkb_state.keyGetOneSym(keycode))) {
+        if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
+        return;
+    }
     const client_tab_cycle = state == .pressed and clientWantsTabCycle(keyboard, wlr_keyboard.getModifiers(), xkb_state.keyGetOneSym(keycode));
     if (state == .pressed) {
         const mods = wlr_keyboard.getModifiers();
@@ -620,6 +626,18 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                 keyboard.client_pressed[event_keycode] = true;
         }
     }
+}
+
+/// Steps into the neighbouring member of the focused window's tab group when
+/// Ctrl+Tab would leave the selected tab's application; true when it did.
+fn groupTabCycle(keyboard: *Keyboard, mods: wlr.Keyboard.ModifierMask, sym: xkb.Keysym) bool {
+    if (!clientWantsTabCycle(keyboard, mods, sym)) return false;
+    const surface = keyboard.server.input.seat.keyboard_state.focused_surface orelse return false;
+    const top = @import("../Toplevel.zig").fromSurface(keyboard.server, surface) orelse return false;
+    const forward = sym == xkb.Keysym.Tab and !mods.shift;
+    if (!top.tabCycleLeavesSegment(forward)) return false;
+    top.stepTab(forward);
+    return true;
 }
 
 fn clientWantsTabCycle(keyboard: *Keyboard, mods: wlr.Keyboard.ModifierMask, sym: xkb.Keysym) bool {

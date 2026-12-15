@@ -7,13 +7,16 @@ const scene_data = @import("../scene_data.zig");
 /// The strip under the pointer that may take the tab, if the drag is out.
 pub fn target(input: *Input, source: *Toplevel) ?Toplevel.DropTarget {
     if (!source.tab_drag.out) return null;
-    const own = source.titlebar_tabs orelse return null;
+    const own = (source.tabOwner(source.tab_drag.id) orelse return null).published;
     if (!own.detachable) return null;
     const res = switch (scene_data.hitTest(input.server, input.cursor.x, input.cursor.y)) {
         .chrome => |chrome| chrome,
         else => return null,
     };
     if (res.toplevel == source) return null;
+    // Strip indices of a tab group mix applications' tabs: dropping into
+    // one is the next step (docs/plans/heterogeneous-tabs.md, phase 2).
+    if (res.toplevel.tab_group != null) return null;
     const other = res.toplevel.titlebar_tabs orelse return null;
     if (!other.active() or !other.detachable) return null;
     // Never another application's strip.
