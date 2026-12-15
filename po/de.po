@@ -7941,3 +7941,34 @@ msgstr "Taskleiste Glas klare Luft"
 
 msgid "taskbar background strength"
 msgstr "Taskleiste Hintergrund Stärke"
+
+msgid "Touchscreen"
+msgstr "Touchscreen"
+
+msgid "No touchscreens"
+msgstr "Keine Touchscreens"
+
+msgid "No touchscreens connected."
+msgstr "Keine Touchscreens verbunden."
+
+msgid "Reset to automatic"
+msgstr "Auf automatisch zurücksetzen"
+
+msgid "Touch input is assigned to {output}."
+msgstr "Toucheingaben gehen an {output}."
+
+msgid "Waiting for {output} to reconnect. Touch input is paused."
+msgstr "Warte auf {output} zum Wiederverbinden. Toucheingaben sind pausiert."
+
+msgid "Touch input goes to the display the device reports: {output}."
+msgstr "Toucheingaben gehen an das vom Gerät gemeldete Display: {output}."
+
+msgid "Touch input goes to the built-in panel: {output}."
+msgstr "Toucheingaben gehen an das eingebaute Panel: {output}."
+
+msgid "Touch input spans the whole desktop."
+msgstr "Toucheingaben erstrecken sich über den gesamten Schreibtisch."
+
+msgid "That display is no longer available."
+msgstr "Dieses Display ist nicht mehr verfügbar."
+

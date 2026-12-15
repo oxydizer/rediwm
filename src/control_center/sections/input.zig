@@ -11,6 +11,8 @@ const panel = @import("../panel.zig");
 const Widget = layout.Widget;
 const Input = @import("../../Input.zig");
 const Pointer = @import("../../Pointer.zig");
+const touch_mod = @import("../../input/touch.zig");
+const config_apply = @import("../../config_runtime/apply.zig");
 const gpa = @import("../../main.zig").gpa;
 const config = @import("config");
 const libinput = @import("../../libinput.zig");
@@ -26,8 +28,11 @@ const pan_speed_labels = [_][]const u8{ "1x", "2x", "3x", "4x" };
 const pan_speed_segmented_width: f32 = 180;
 
 pub const Section = struct {
-    cards: [3]Widget = undefined,
-    row_storage: [8]Widget = undefined,
+    cards: [4]Widget = undefined,
+    /// Cards actually shown: the Touchscreens card appears only when a
+    /// touch device is connected.
+    card_count: usize = 3,
+    row_storage: [9]Widget = undefined,
     selector_children: [4]Widget = undefined,
     selector_header_children: [2]Widget = undefined,
     speed_group_children: [2]Widget = undefined,
@@ -42,6 +47,22 @@ pub const Section = struct {
     titlebar_scroll_row_children: [2]Widget = undefined,
     delay_row_children: [2]Widget = undefined,
     rate_row_children: [2]Widget = undefined,
+
+    // Touchscreens. Live tokens only; callbacks resolve them every time.
+    touch_children: [5]Widget = undefined,
+    touch_header_children: [2]Widget = undefined,
+    touch_output_row_children: [2]Widget = undefined,
+    touch_status_buf: [192]u8 = undefined,
+    touch_ids: []u64 = &.{},
+    touch_labels: [][]const u8 = &.{},
+    touch_icons: []layout.IconId = &.{},
+    touch_output_names: [][]const u8 = &.{},
+    touch_output_stale: ?[]const u8 = null,
+    touch_disabled_options: [1]usize = .{0},
+    touch_disabled_count: usize = 0,
+    touch_output_selected: usize = 0,
+    touch_selected: ?u64 = null,
+    touch_status: enum { none, save_failed, unknown_output } = .none,
 
     // Labels and token arrays belong to the section, never to a device or to
     // the replaceable configuration arena. Tokens are resolved again on use.
@@ -429,6 +450,237 @@ fn onSpeedChanged(owner: ?*anyopaque, id: usize, value: f32) void {
     section.speed_header_children[1].markDirty();
 }
 
+// --- Touchscreens ---
+
+fn selectedTouch(section: *Section, id: usize) ?*touch_mod.Device {
+    // A queued callback from the old selection must not edit the new one.
+    if (section.touch_selected != @as(?u64, @intCast(id))) return null;
+    return section.input.touch.findDevice(@intCast(id));
+}
+
+fn enumerateTouch(section: *Section) void {
+    // The arena was reset by the pointer enumeration; only allocate here.
+    const a = section.arena.allocator();
+    section.touch_ids = &.{};
+    section.touch_labels = &.{};
+    section.touch_icons = &.{};
+    const count = section.input.touch.devices.length();
+    const ids = a.alloc(u64, count) catch return;
+    const labels = a.alloc([]const u8, count) catch return;
+    const icons = a.alloc(layout.IconId, count) catch return;
+    const duplicate = a.alloc(bool, count) catch return;
+    var iterator = section.input.touch.devices.iterator(.forward);
+    var found: usize = 0;
+    while (iterator.next()) |tracked| {
+        const friendly = libinput.getFriendlyName(a, tracked.device) catch null;
+        const raw_name = if (tracked.device.name) |name| std.mem.span(name) else "";
+        const fallback_name = if (raw_name.len > 0) raw_name else i18n.tr("Touchscreen");
+        const label = friendly orelse (a.dupe(u8, fallback_name) catch break);
+        ids[found] = tracked.id;
+        labels[found] = label;
+        icons[found] = .display;
+        found += 1;
+    }
+    // Only simultaneous name collisions need a live suffix; labels never
+    // participate in configuration matching.
+    @memset(duplicate[0..found], false);
+    for (labels[0..found], 0..) |name, i| {
+        for (labels[i + 1 .. found], i + 1..) |other, j| {
+            if (std.mem.eql(u8, name, other)) {
+                duplicate[i] = true;
+                duplicate[j] = true;
+            }
+        }
+    }
+    for (duplicate[0..found], 0..) |collides, i| {
+        if (!collides) continue;
+        const tracked = section.input.touch.findDevice(ids[i]) orelse continue;
+        labels[i] = if (libinput.getSysname(tracked.device)) |sysname|
+            std.fmt.allocPrint(a, "{s} ({s})", .{ labels[i], sysname }) catch labels[i]
+        else
+            std.fmt.allocPrint(a, "{s} ({d})", .{ labels[i], i + 1 }) catch labels[i];
+    }
+    section.touch_ids = ids[0..found];
+    section.touch_labels = labels[0..found];
+    section.touch_icons = icons[0..found];
+    if (section.touch_selected) |token| {
+        // Keep a queued callback's error status alive with its selection.
+        if (std.mem.indexOfScalar(u64, section.touch_ids, token) != null) return;
+    }
+    section.touch_selected = if (found > 0) ids[0] else null;
+    section.touch_status = .none;
+}
+
+fn touchIdentityText(tracked: ?*touch_mod.Device) []const u8 {
+    const device = tracked orelse return i18n.tr("No touchscreens connected.");
+    if (device.persistentId() != null) return i18n.tr("Settings apply only to this device.");
+    return i18n.tr("No unique device identity; settings are unavailable.");
+}
+
+fn touchStatusText(section: *Section, tracked: ?*touch_mod.Device) []const u8 {
+    if (section.touch_status == .save_failed) return i18n.tr("Could not save. The previous settings were restored.");
+    if (section.touch_status == .unknown_output) return i18n.tr("That display is no longer available.");
+    const device = tracked orelse return "";
+    if (device.persistentId() == null) return "";
+    const resolved = touch_mod.mapping(device);
+    const output_name = if (resolved.output) |output| std.mem.span(output.wlr_output.name) else "";
+    return switch (resolved.kind) {
+        .configured => i18n.fmt(&section.touch_status_buf, i18n.tr("Touch input is assigned to {output}."), .{ .output = output_name }) catch "",
+        .suspended => i18n.fmt(&section.touch_status_buf, i18n.tr("Waiting for {output} to reconnect. Touch input is paused."), .{ .output = device.configuredOutput() orelse "" }) catch "",
+        .backend => i18n.fmt(&section.touch_status_buf, i18n.tr("Touch input goes to the display the device reports: {output}."), .{ .output = output_name }) catch "",
+        .builtin => i18n.fmt(&section.touch_status_buf, i18n.tr("Touch input goes to the built-in panel: {output}."), .{ .output = output_name }) catch "",
+        .layout => i18n.tr("Touch input spans the whole desktop."),
+    };
+}
+
+/// Invalidates a menu that predates a device or display list change, even
+/// when the labels happen to survive.
+fn touchGeneration(section: *Section, chosen_index: usize) usize {
+    var hasher = std.hash.Wyhash.init(0);
+    hasher.update(std.mem.sliceAsBytes(section.touch_ids));
+    for (section.touch_output_names) |name| {
+        var len: usize = name.len;
+        hasher.update(std.mem.asBytes(&len));
+        hasher.update(name);
+    }
+    hasher.update(std.mem.asBytes(&chosen_index));
+    for (section.touch_disabled_options[0..section.touch_disabled_count]) |option| {
+        hasher.update(std.mem.asBytes(&option));
+    }
+    return @truncate(hasher.final());
+}
+
+fn onTouchscreenPicked(owner: ?*anyopaque, generation: usize, index: usize) void {
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    if (generation != std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(section.touch_ids))) return;
+    if (index >= section.touch_ids.len) return;
+    const token = section.touch_ids[index];
+    if (section.input.touch.findDevice(token) == null) return refresh(section);
+    section.touch_selected = token;
+    section.touch_status = .none;
+    refresh(section);
+}
+
+fn onTouchOutputPicked(owner: ?*anyopaque, id: usize, index: usize) void {
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    if (id != touchGeneration(section, section.touch_output_selected)) return;
+    if (index >= section.touch_output_names.len) return;
+    const device = (if (section.touch_selected) |token| section.input.touch.findDevice(token) else null) orelse return refresh(section);
+    const identity = device.persistentId() orelse return refresh(section);
+    const chosen: ?[]const u8 = if (index == 0) null else section.touch_output_names[index];
+    config_apply.setTouchOutput(section.input.server, identity, chosen) catch |err| {
+        std.log.warn("could not save touchscreen mapping: {}", .{err});
+        section.touch_status = if (err == error.UnknownOutput) .unknown_output else .save_failed;
+        return refresh(section);
+    };
+    section.touch_status = .none;
+    refresh(section);
+}
+
+fn onTouchReset(owner: ?*anyopaque, id: usize) void {
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    const device = selectedTouch(section, id) orelse return refresh(section);
+    const identity = device.persistentId() orelse return refresh(section);
+    if (device.configuredOutput() == null) return refresh(section);
+    config_apply.setTouchOutput(section.input.server, identity, null) catch |err| {
+        std.log.warn("could not restore automatic touchscreen mapping: {}", .{err});
+        section.touch_status = .save_failed;
+        return refresh(section);
+    };
+    section.touch_status = .none;
+    refresh(section);
+}
+
+fn buildTouch(section: *Section, row_count: *usize) void {
+    enumerateTouch(section);
+    const tracked = if (section.touch_selected) |token| section.input.touch.findDevice(token) else null;
+    const identity = if (tracked) |device| device.persistentId() else null;
+    const a = section.arena.allocator();
+
+    // Display options: Automatic, every connected enabled output, and a
+    // stored-but-unreachable assignment kept visible as a disabled choice.
+    var enabled_count: usize = 0;
+    var outputs = section.input.server.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        if (output.isLogicallyEnabled()) enabled_count += 1;
+    }
+    const names = a.alloc([]const u8, enabled_count + 2) catch return;
+    names[0] = i18n.tr("Automatic");
+    var name_count: usize = 1;
+    outputs = section.input.server.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        if (!output.isLogicallyEnabled()) continue;
+        names[name_count] = a.dupe(u8, std.mem.span(output.wlr_output.name)) catch return;
+        name_count += 1;
+    }
+    var disabled_options: []const usize = &.{};
+    var chosen_index: usize = 0;
+    if (tracked) |device| {
+        if (device.configuredOutput()) |wanted| {
+            for (names[0..name_count], 0..) |name, index| {
+                if (index != 0 and std.mem.eql(u8, name, wanted)) chosen_index = index;
+            }
+            if (chosen_index == 0) {
+                // The saved preference stays visible and stored, but cannot
+                // be committed again while its target is disconnected.
+                names[name_count] = a.dupe(u8, wanted) catch return;
+                section.touch_disabled_options[0] = name_count;
+                disabled_options = section.touch_disabled_options[0..1];
+                chosen_index = name_count;
+                name_count += 1;
+            }
+        }
+    }
+    section.touch_output_names = names[0..name_count];
+    section.touch_disabled_count = disabled_options.len;
+    section.touch_output_selected = chosen_index;
+
+    section.touch_header_children = .{
+        fgLabel(i18n.tr("Touchscreen")),
+        .{ .name = "touch_reset", .kind = .{ .button = .{
+            .label = i18n.tr("Reset to automatic"),
+            .owner = section,
+            .id = if (tracked) |device| @intCast(device.id) else 0,
+            .on_click = &onTouchReset,
+            .state = if (tracked != null and identity != null and tracked.?.configuredOutput() != null) .idle else .disabled,
+        } }, .height = .{ .fixed = 32 } },
+    };
+    const device_index = if (section.touch_selected) |token| std.mem.indexOfScalar(u64, section.touch_ids, token) else null;
+    section.touch_output_row_children = .{
+        fgLabel(i18n.tr("Display")),
+        .{ .name = "touch_output", .kind = .{ .select = .{
+            .labels = section.touch_output_names,
+            .selected = chosen_index,
+            .disabled_options = disabled_options,
+            .disabled = tracked == null or identity == null,
+            .owner = section,
+            .id = touchGeneration(section, chosen_index),
+            .on_change = &onTouchOutputPicked,
+        } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = panel.metrics.control_height } },
+    };
+    section.touch_children = .{
+        row(&section.touch_header_children),
+        .{
+            .name = "touch_device",
+            .kind = .{ .select = .{
+                .labels = section.touch_labels,
+                .icons = section.touch_icons,
+                .id = @intCast(std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(section.touch_ids))),
+                .selected = device_index,
+                .disabled = section.touch_ids.len == 0,
+                .placeholder = i18n.tr("No touchscreens"),
+                .owner = section,
+                .on_change = &onTouchscreenPicked,
+            } },
+            .width = .{ .percent = 1 },
+        },
+        dimLabel(touchIdentityText(tracked)),
+        row(&section.touch_output_row_children),
+        dimLabel(touchStatusText(section, tracked)),
+    };
+    layout.appendRow(&section.row_storage, row_count, .{ .kind = .container, .direction = .column, .gap = 8, .children = &section.touch_children });
+}
+
 fn indexOfNearest(values: []const f32, target: f32) usize {
     var best: usize = 0;
     var best_d = @abs(values[0] - target);
@@ -512,8 +764,18 @@ pub fn build(out: *Section, input: *Input) void {
         panel.card(out.row_storage[0..4]),
         panel.card(out.row_storage[4..6]),
         panel.card(out.row_storage[6..row_count]),
+        .{ .kind = .container },
     };
-    for (&out.cards) |*card| card.name = "input";
+    out.card_count = 3;
+    // The Touchscreens card appears only while a touch device is connected.
+    if (input.touch.devices.length() > 0) {
+        const global_rows = row_count;
+        buildTouch(out, &row_count);
+        out.cards[2] = panel.card(out.row_storage[6..global_rows]);
+        out.cards[3] = panel.card(out.row_storage[global_rows..row_count]);
+        out.card_count = 4;
+    }
+    for (out.cards[0..out.card_count]) |*card| card.name = "input";
 }
 
 fn onTitlebarScrollChanged(owner: ?*anyopaque, _: usize, enabled: bool) void {

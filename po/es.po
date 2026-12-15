@@ -7938,3 +7938,34 @@ msgstr "barra de tareas vidrio aire transparente"
 
 msgid "taskbar background strength"
 msgstr "intensidad del fondo de la barra de tareas"
+
+msgid "Touchscreen"
+msgstr "Pantalla táctil"
+
+msgid "No touchscreens"
+msgstr "Sin pantallas táctiles"
+
+msgid "No touchscreens connected."
+msgstr "No hay pantallas táctiles conectadas."
+
+msgid "Reset to automatic"
+msgstr "Restablecer a automático"
+
+msgid "Touch input is assigned to {output}."
+msgstr "La entrada táctil se asigna a {output}."
+
+msgid "Waiting for {output} to reconnect. Touch input is paused."
+msgstr "Esperando a que {output} se reconecte. La entrada táctil está en pausa."
+
+msgid "Touch input goes to the display the device reports: {output}."
+msgstr "La entrada táctil va a la pantalla que informa el dispositivo: {output}."
+
+msgid "Touch input goes to the built-in panel: {output}."
+msgstr "La entrada táctil va al panel integrado: {output}."
+
+msgid "Touch input spans the whole desktop."
+msgstr "La entrada táctil abarca todo el escritorio."
+
+msgid "That display is no longer available."
+msgstr "Esa pantalla ya no está disponible."
+
