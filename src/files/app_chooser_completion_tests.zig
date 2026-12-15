@@ -347,7 +347,8 @@ test "off-directory completion preserves filename focus and the typed prefix" {
     popup.sync(&app);
 
     try testing.expect(app.chooser_completion.complete);
-    try testing.expectEqual(@as(usize, 1), app.chooser_completion.results.len);
+    // Fuzzy matching may also return result.png after the stronger prefix match.
+    try testing.expect(app.chooser_completion.results.len >= 1);
     try testing.expectEqualStrings("report.txt", app.chooser_completion.results.items[0].candidate.name);
     try testing.expectEqualStrings("ort.txt", popup.ghost(&app).suffix);
     try testing.expectEqual(@as(@TypeOf(app.focus), .filename), app.focus);
@@ -394,6 +395,13 @@ test "off-directory completion rejects a delayed reply after editing" {
     app.handleKey(c.XKB_KEY_Down, "");
     try testing.expect(app.chooser_completion.remote_pending);
     try testing.expectEqual(@as(@TypeOf(app.focus), .filename), app.focus);
+
+    // A registered service window cannot close while a command remains
+    // queued; explicitly retire this second request before teardown.
+    var second = service.tryReceiveCommand() orelse return error.NoCompletionRequest;
+    defer second.command.deinitPayload();
+    service.failReply(handle.window_id, second.command.submit_tag);
+    requests.takeReplies(&app);
 }
 
 test "off-directory scan ignores hidden entries and applies filters to files only" {
