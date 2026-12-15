@@ -42,6 +42,10 @@ pub const Target = struct {
         return if (offersUriList(source)) source else null;
     }
 
+    pub fn fileDrag(_: *const Target, seat: *wlr.Seat) bool {
+        return dragSource(seat) != null;
+    }
+
     pub fn nativeSource(_: *const Target, seat: *wlr.Seat) bool {
         const source = dragSource(seat) orelse return false;
         for (source.mime_types.slice([*:0]const u8)) |mime| {

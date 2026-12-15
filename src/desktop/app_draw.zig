@@ -12,6 +12,11 @@ const a = std.heap.c_allocator;
 const Icon = @import("app.zig").Icon;
 const deinit = App.deinit;
 
+/// The artwork occupies this part of the icon cell (not the label).
+pub fn iconArtwork(rect: grid.Rect) grid.Rect {
+    return .{ .x = rect.x + @divTrunc(rect.w - grid.width, 2) + 20, .y = rect.y + 8, .w = 56, .h = 56 };
+}
+
 pub fn iconPattern(cr: *c.cairo_t, desktop_icon: *Icon, key: IconRaster.Key, name: []const u8, cached: bool) ?*c.cairo_pattern_t {
     if (cached and desktop_icon.raster.pattern != null and std.meta.eql(desktop_icon.raster.key, key) and
         (key.renaming or (desktop_icon.name_cache.surface != null and std.mem.eql(u8, desktop_icon.name_cache.name, name))))
@@ -21,7 +26,8 @@ pub fn iconPattern(cr: *c.cairo_t, desktop_icon: *Icon, key: IconRaster.Key, nam
     const rect = key.rect;
     // Cells stretch to fill the output; the icon and label keep the size they
     // were designed at (a 96px cell) and stay centred in whatever the cell got.
-    const ox = rect.x + @divTrunc(rect.w - grid.width, 2);
+    const art = iconArtwork(rect);
+    const ox = art.x - 20;
     c.cairo_save(cr);
     // Unbounded groups allocate/clear/composite an output-sized image
     // for *every icon*. Retain the group for identical alpha blending,
@@ -59,17 +65,17 @@ pub fn iconPattern(cr: *c.cairo_t, desktop_icon: *Icon, key: IconRaster.Key, nam
         // An icon loaded for this density (not pulsing) is copied 1:1.
         const raster = RasterScale.of(cr);
         if (key.hand == .right and raster.aligned and raster.pixels(56) == icon.size) {
-            if (surface) |image| paintRaster(cr, image, ox + 20, rect.y + 8, raster);
+            if (surface) |image| paintRaster(cr, image, art.x, art.y, raster);
         } else {
             c.cairo_save(cr);
-            c.cairo_translate(cr, @floatFromInt(ox + 20), @floatFromInt(rect.y + 8));
+            c.cairo_translate(cr, @floatFromInt(art.x), @floatFromInt(art.y));
             c.cairo_scale(cr, 56.0 / @as(f64, @floatFromInt(icon.size)), 56.0 / @as(f64, @floatFromInt(icon.size)));
             c.cairo_set_source_surface(cr, surface, 0, 0);
             c.cairo_paint(cr);
             c.cairo_restore(cr);
         }
     } else {
-        rounded(cr, ox + 20, rect.y + 8, 56, 56, 12);
+        rounded(cr, art.x, art.y, art.w, art.h, 12);
         const grad = c.cairo_pattern_create_linear(0, @floatFromInt(rect.y), 0, @floatFromInt(rect.y + 64));
         const start = appearance_theme.global.desktop_icon_start;
         const end = appearance_theme.global.desktop_icon_end;

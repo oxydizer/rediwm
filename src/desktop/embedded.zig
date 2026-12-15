@@ -418,7 +418,7 @@ pub const Desktop = struct {
             next = at;
             self.timer_for_canvas = true;
         };
-        const delay: c_int = if (self.animating) 0 else if (next) |at| @intCast(std.math.clamp(at - now, 1, 60_000)) else 0;
+        const delay: c_int = if (self.app.folder_dwell.progress != null) @import("ui").folder_dwell.frame_ms else if (self.animating) 0 else if (next) |at| @intCast(std.math.clamp(at - now, 1, 60_000)) else 0;
         timer.timerUpdate(delay) catch {};
     }
 
@@ -505,10 +505,51 @@ pub const Desktop = struct {
             self.applyCursor();
         }
         self.app.motion(x, y);
+        const index = self.springTarget();
+        const path = if (index) |i| self.app.icons.items[i].item.path else null;
+        if (self.app.folder_dwell.target(a, path, app_mod.nowMs())) self.app.invalidate();
         if (self.app.dirty) self.schedule();
     }
 
+    fn springTarget(self: *Desktop) ?usize {
+        if (!self.hovered or self.server.locker != null or self.server.polkit_dialog != null or
+            self.app.menu or self.app.edit != .none or self.transfer != .none) return null;
+        const seat = self.server.input.seat;
+        if (!self.app.dragging and !self.drop_target.fileDrag(seat)) return null;
+        const i = self.app.hit(self.app.x, self.app.y) orelse return null;
+        const item = self.app.icons.items[i].item;
+        if (!item.folder or item.builtin != .none or item.volume != null or
+            (self.app.dragging and self.app.dragMember(i))) return null;
+        return i;
+    }
+
+    fn stepFolderDwell(self: *Desktop) void {
+        const dwell = &self.app.folder_dwell;
+        if (dwell.progress == null) return;
+        const index = self.springTarget() orelse return self.cancelFolderDwell();
+        if (!dwell.matches(self.app.icons.items[index].item.path)) return self.cancelFolderDwell();
+        const ready = dwell.advance(app_mod.nowMs());
+        self.app.damageIcon(index);
+        if (!ready) return;
+        const input = &self.server.input;
+        const hit = @import("../scene_data.zig").hitTest(self.server, input.cursor.x, input.cursor.y);
+        if (hit != .desktop or hit.desktop.desktop != self or self.app.hit(hit.desktop.x, hit.desktop.y) != index) return;
+        if (self.app.dragging) {
+            if (!self.handOver()) return;
+            input.desktop_grab = false;
+        }
+        self.worker.enqueue(.{ .kind = .launch, .path = dwell.path.?, .folder = true });
+    }
+
+    fn cancelFolderDwell(self: *Desktop) void {
+        if (self.app.folder_dwell.target(a, null, app_mod.nowMs())) {
+            self.app.invalidate();
+            self.schedule();
+        }
+    }
+
     pub fn pointerLeave(self: *Desktop) void {
+        self.cancelFolderDwell();
         if (!self.hovered) return;
         self.hovered = false;
         self.app.leave();
@@ -516,6 +557,7 @@ pub const Desktop = struct {
     }
 
     pub fn pointerButton(self: *Desktop, button: u32, pressed: bool) void {
+        self.cancelFolderDwell();
         self.syncModifiers();
         if (pressed and self.app.pressed == null and !self.app.dragging) {
             self.app.drag_hand = @import("../input/cursor.zig").dragPreviewHand(&self.server.input);
@@ -624,6 +666,7 @@ pub const Desktop = struct {
     /// Receives a client drag released over the desktop. False leaves the
     /// drag to wlroots, which cancels it.
     pub fn drop(self: *Desktop, button: u32) bool {
+        self.cancelFolderDwell();
         // A drag this desktop handed over ends as its own drop.
         if (self.dropOwn(button)) return true;
         if (self.transfer != .none) return false;
@@ -785,6 +828,7 @@ pub const Desktop = struct {
     }
 
     fn deadline(self: *Desktop) c_int {
+        self.stepFolderDwell();
         // Freeing the idle canvas needs no frame; every App deadline does.
         if (!self.timer_for_canvas or self.animating or self.app.dirty) {
             self.schedule();

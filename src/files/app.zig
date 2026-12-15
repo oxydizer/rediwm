@@ -289,6 +289,7 @@ pub const App = struct {
     /// While a drag hovers PLACES: the gap, among the pins, where a drop lands.
     pin_drop: ?usize = null,
     folder_drop: ?usize = null,
+    folder_dwell: @import("ui").folder_dwell = .{},
     /// While a drag hovers the sidebar's Trash row (a drop there trashes).
     trash_drop: bool = false,
 

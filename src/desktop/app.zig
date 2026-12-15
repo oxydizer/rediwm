@@ -82,6 +82,7 @@ pub const App = struct {
     pressed: ?usize = null,
     down_ctrl: bool = false,
     dragging: bool = false,
+    folder_dwell: @import("ui").folder_dwell = .{},
     drag_hand: @import("../ui/drag_preview.zig").Hand = .right,
     rubber: bool = false,
     ctrl: bool = false,
@@ -194,6 +195,7 @@ pub const App = struct {
         self.damageRect(damage_mod.expand(self.geometry.rect(self.geometry.snap(self.x, self.y)), 1));
     }
     pub fn deinit(self: *App) void {
+        self.folder_dwell.clear(a);
         self.properties_dialog.close();
         app_transfer.deinitPlacements(self);
         self.closePicker();
