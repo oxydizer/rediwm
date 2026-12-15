@@ -164,6 +164,8 @@ fn observe(app: *App) bool {
         state.filter_index = filter_index;
         state.show_hidden = app.show_hidden;
         state.navigation = app.navigation_count;
+        state.requested = app.filename.cursor == app.filename.text.items.len and
+            app.filename.anchor == app.filename.cursor and app.filename.text.items.len != 0;
     }
     return true;
 }
