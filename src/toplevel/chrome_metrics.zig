@@ -75,11 +75,20 @@ pub fn chromeDensity(toplevel: *const Toplevel) f32 {
     };
 }
 
+/// A frame forced by the global policy only needs its clickable rim when
+/// the app already supplies its own header. Explicit server rules and
+/// compositor titlebar tabs keep the full frame.
+pub fn borderOnlyChrome(top: *const Toplevel) bool {
+    return chrome.controlBand() > 0 and top.live_rules.decorations == null and
+        top.decorationPolicy() == .server and !top.requestsServerDecorations() and !top.hasTabStrip();
+}
+
 pub fn titlebarHeight(toplevel: *const Toplevel) i32 {
     return if (toplevel.hasServerDecorations()) toplevel.windowedTitleHeight() else 0;
 }
 
 pub fn windowedTitleHeight(top: *const Toplevel) i32 {
+    if (borderOnlyChrome(top)) return chrome.frameBorder();
     if (verticalControls() and (!top.hasTabStrip() or top.sideTabs())) {
         if (top.server.config.compositor.titlebar_visibility == .always_visible) return rail_widget.header_height;
         return chrome.frameBorder();
@@ -131,7 +140,7 @@ const rail_widget = @import("ui").widgets.title_rail;
 const theme = @import("ui").theme;
 
 pub fn verticalChrome(top: *const Toplevel) bool {
-    return verticalControls() and top.hasServerDecorations();
+    return verticalControls() and top.hasServerDecorations() and !borderOnlyChrome(top);
 }
 
 fn verticalControls() bool {
@@ -145,11 +154,11 @@ pub fn sideTabs(top: *const Toplevel) bool {
 }
 
 pub fn hasRail(top: *const Toplevel) bool {
-    return (verticalControls() or top.sideTabs()) and top.hasServerDecorations();
+    return (verticalControls() or top.sideTabs()) and top.hasServerDecorations() and !borderOnlyChrome(top);
 }
 
 pub fn railWidth(top: *const Toplevel) i32 {
-    if (!verticalControls() and !top.sideTabs()) return 0;
+    if (borderOnlyChrome(top) or (!verticalControls() and !top.sideTabs())) return 0;
     // The outer frame ring occupies the outside edge of the painted rail.
     const band: i32 = @intFromFloat(@round(rail_widget.compact_width * top.chromeDensity()));
     return @max(1, band - chrome.frameBorder()) + (if (top.sideTabs()) top.rail.extra else 0);
@@ -183,7 +192,7 @@ pub fn railLayout(top: *const Toplevel) rail_widget.Layout {
 }
 
 pub fn onTitle(top: *const Toplevel, x: f64, y: f64) bool {
-    if (!top.hasServerDecorations()) return false;
+    if (!top.hasServerDecorations() or borderOnlyChrome(top)) return false;
     if (top.hasRail() and (top.railLayout().bounds().contains(x, y) or top.rail.flyHit(x, y) != null or top.rail.header.contains(x, y))) return true;
     return y < @as(f64, @floatFromInt(top.titlebarHeight()));
 }

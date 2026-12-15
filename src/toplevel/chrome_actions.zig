@@ -60,7 +60,8 @@ pub fn chromeHitAt(toplevel: *Toplevel, sx: f64, sy: f64) ChromeHit {
 
 /// Whether (`sx`, `sy`) is on the app icon of a titlebar without tabs.
 pub fn iconAt(toplevel: *Toplevel, sx: f64, sy: f64) bool {
-    if (!toplevel.hasServerDecorations() or toplevel.hasTabStrip()) return false;
+    if (!toplevel.hasServerDecorations() or toplevel.hasTabStrip() or
+        @import("chrome_metrics.zig").borderOnlyChrome(toplevel)) return false;
     if (toplevel.verticalChrome()) return toplevel.railLayout().icon().contains(sx, sy);
     return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics()).contains(sx, sy);
 }

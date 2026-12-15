@@ -63,7 +63,10 @@ fn paintTheme(toplevel: *Toplevel, refit: bool) void {
 pub fn refreshDecorations(toplevel: *Toplevel) void {
     if (toplevel.decoration) |decoration| decoration.applyMode();
     if (toplevel.kde_decoration) |decoration| decoration.applyMode(false);
-    if (toplevel.titlebar_buffer.node.enabled == toplevel.hasServerDecorations() and
+    const decorated = toplevel.hasServerDecorations();
+    const border_only = decorated and @import("chrome_metrics.zig").borderOnlyChrome(toplevel);
+    if (toplevel.titlebar_buffer.node.enabled == decorated and
+        toplevel.last_border_only_chrome == border_only and
         toplevel.rail.visibility == rail.headerVisibility(toplevel)) return;
     toplevel.syncChrome(true, nowMs()) catch |err| {
         log.warn("could not update window decorations: {}", .{err});
@@ -157,7 +160,10 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     const decorated = toplevel.hasServerDecorations();
     const pinned = toplevel.rail.visibility == .always_visible;
     rail.syncLayout(toplevel);
-    const changed = toplevel.titlebar_buffer.node.enabled != decorated or pinned != (toplevel.rail.visibility == .always_visible);
+    const border_only = decorated and @import("chrome_metrics.zig").borderOnlyChrome(toplevel);
+    const changed = toplevel.titlebar_buffer.node.enabled != decorated or
+        toplevel.last_border_only_chrome != border_only or pinned != (toplevel.rail.visibility == .always_visible);
+    toplevel.last_border_only_chrome = border_only;
     defer if (changed and toplevel.in_world and !toplevel.fullscreen and !toplevel.isFullscreen()) {
         refitFrame(toplevel);
         @import("../auto_tiling.zig").observe(toplevel);
@@ -198,18 +204,17 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     const displayed = rail.frame(toplevel, animated.w, animated.h, now_ms);
     const width = displayed.w;
     const height = displayed.h;
-    const window_title = toplevel.title();
+    const window_title = if (border_only) "" else toplevel.title();
     const app_id = toplevel.appId();
     const icon_side = if (toplevel.verticalChrome()) @as(i32, 64) else toplevel.chromeMetrics().iconSize();
-    const icon_lookup = toplevel.server.iconLookup(app_id, geometry.devicePixels(icon_side, toplevel.render_scale));
-    const icon: ?icon_service.Entry = switch (icon_lookup) {
+    const icon: ?icon_service.Entry = if (border_only) null else switch (toplevel.server.iconLookup(app_id, geometry.devicePixels(icon_side, toplevel.render_scale))) {
         .ready => |ready| ready,
         .pending => null,
         // Every server-decorated window shows an icon: it opens the window menu.
         .missing => fallbackIcon(geometry.devicePixels(icon_side, toplevel.render_scale)),
     };
     const hover = toplevel.hover_anim.value(now_ms);
-    const chip_alpha = toplevel.chip_alpha.value(now_ms);
+    const chip_alpha = if (border_only) 0 else toplevel.chip_alpha.value(now_ms);
     // Only a window with published tabs has a strip. Others skip the 4 KiB scratch, which
     // ReleaseSafe would fill on every client commit.
     const tab_storage = if (toplevel.hasTabStrip()) try gpa.create([@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab) else null;
@@ -261,7 +266,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         state.hover = 0;
         try rail.overlays(toplevel, state, now_ms);
     }
-    const title_memo = chrome.TitlebarMemo.capture(bounds.w, toplevel.titlePtr(), state);
+    const title_memo = chrome.TitlebarMemo.capture(bounds.w, if (border_only) null else toplevel.titlePtr(), state);
     const skip_titlebar = toplevel.cached_titlebar != null and if (toplevel.last_titlebar) |prev| prev.eql(title_memo) or toplevel.stretchesTitlebar(prev, title_memo, now_ms) else false;
     if (!skip_titlebar) {
         const rendered = if (toplevel.cached_titlebar != null and toplevel.last_titlebar != null and toplevel.last_titlebar.?.reusableFor(title_memo))

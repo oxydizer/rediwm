@@ -276,6 +276,7 @@ hover_anim: anim.Anim = .{},
 chip_pos: anim.Anim = .{},
 chip_alpha: anim.Anim = .{ .property = .opacity },
 last_painted_hover: f32 = 0,
+last_border_only_chrome: bool = false,
 /// Edge highlight near the pointer (`setGlow`): `glow_anim` is its strength,
 /// eased toward `glow_near`, and (`glow_x`, `glow_y`) the point of the frame's
 /// edge it is centred on, in frame units.
