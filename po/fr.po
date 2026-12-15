@@ -7971,4 +7971,3 @@ msgstr "L'entrée tactile couvre tout le bureau."
 
 msgid "That display is no longer available."
 msgstr "Cet écran n'est plus disponible."
-

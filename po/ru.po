@@ -7983,4 +7983,3 @@ msgstr "Сенсорный ввод охватывает весь рабочий
 
 msgid "That display is no longer available."
 msgstr "Этот экран больше недоступен."
-

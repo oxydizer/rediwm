@@ -7968,4 +7968,3 @@ msgstr "A entrada por toque abrange toda a área de trabalho."
 
 msgid "That display is no longer available."
 msgstr "Essa tela não está mais disponível."
-

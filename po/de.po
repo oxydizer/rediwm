@@ -7971,4 +7971,3 @@ msgstr "Toucheingaben erstrecken sich über den gesamten Schreibtisch."
 
 msgid "That display is no longer available."
 msgstr "Dieses Display ist nicht mehr verfügbar."
-
