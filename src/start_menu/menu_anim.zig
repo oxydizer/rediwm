@@ -50,6 +50,8 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
         menu.dirty = true;
     }
     if (menu.stepHighlights(now_ms)) menu.dirty = true;
+    if (menu.drill != null and @import("menu_view_windows.zig").syncActionHint(&menu.root))
+        menu.dirty = true;
     if (menu.dirty) {
         menu.paintContent();
         // Painting publishes the buffer at its natural size.
@@ -59,6 +61,7 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
         // curve, so `sampleChanged` never sees it.
         anim.observeNoteChanged();
     }
+    menu.previews.sync(menu, now_ms);
     _ = menu.slide.sampleChanged(now_ms, anim.quantum_alpha);
     // The blink is a phase timer, not an Anim: it holds the output awake
     // for the whole timeout window and would otherwise report nothing.

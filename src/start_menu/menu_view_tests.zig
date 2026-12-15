@@ -163,11 +163,12 @@ test "a running app's windows and actions lay out and paint" {
         .{ .action = .close_all, .label = "Close All Windows" },
     };
     var s = spec(.home, "");
-    s.windows = .{ .app_index = 1, .app_name = "Files", .fallback_icon = .folder, .windows = &windows, .actions = &actions, .selected = 0, .callbacks = windows_callbacks };
+    s.windows = .{ .app_index = 1, .app_name = "Files", .fallback_icon = .folder, .windows = &windows, .actions = &actions, .selected = 0, .preview_cards = true, .callbacks = windows_callbacks };
     try render("windows", s, "amber-dusk", null);
     var wide = launcherSpec(.home, "");
     wide.windows = s.windows;
     wide.windows.?.action_columns = 2;
+    wide.windows.?.preview_cards = false;
     try renderAt("launcher-windows", wide, "amber-dusk", null, 768, 540);
     s.windows.?.selected = 4;
     try render("windows-action", s, "rediwm-light", null);
@@ -239,4 +240,130 @@ test "tile retains visual hover across child targets" {
     dispatcher.setHovered(close);
     dispatcher.setHovered(null);
     try std.testing.expect(!tile.kind.row.child_hovered);
+}
+
+test "Start preview cards keep their layout through wheel and scrollbar movement" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const windows = [_]view.windows_view.Window{
+        .{ .title = "First terminal", .detail = "WS 1 · Tiled", .floating = false },
+        .{ .title = "Second terminal", .detail = "WS 2 · Tiled", .floating = false },
+        .{ .title = "Third terminal", .detail = "WS 3 · Floating", .floating = true },
+    };
+    const fixture_width: f32 = 432;
+    const fixture_height: f32 = 490;
+    var s = spec(.home, "");
+    s.width = fixture_width;
+    s.windows = .{
+        .app_index = 1,
+        .app_name = "Terminal",
+        .windows = &windows,
+        .actions = &.{},
+        .preview_cards = true,
+        .callbacks = windows_callbacks,
+    };
+    var root = try view.build(a, s, ui.theme.shellPalette());
+    root.width = .{ .fixed = fixture_width };
+    root.height = .{ .fixed = fixture_height };
+    root.linkParents();
+    ui.measure.measureAtScale(&root, fixture_width, fixture_height, 1.5);
+    ui.arrange.arrange(&root, 0, 0, fixture_width, fixture_height);
+    const results = find(&root, "results").?;
+    const card = find(results, "drill_window").?;
+    const close = find(card, "window_close").?;
+    const initial_y = card.computed_y;
+    const initial_height = card.computed_height;
+    const initial_close_y = close.computed_y - card.computed_y;
+    try std.testing.expect(initial_height >= card.computed_width * 9 / 16);
+    const scroll = ui.widgets.scroll_container;
+    for (0..20) |_| scroll.scrollBy(results, 14);
+    try std.testing.expect(card.computed_y < initial_y);
+    try std.testing.expectEqual(initial_height, card.computed_height);
+    for (0..20) |_| scroll.scrollBy(results, -14);
+    try std.testing.expectEqual(initial_y, card.computed_y);
+    const bar = scroll.geometry(results).?;
+    const start_y = bar.thumb.y + bar.thumb.h / 2;
+    try std.testing.expectEqual(scroll.BarPress.grabbed, scroll.pressBar(results, bar.thumb.x + bar.thumb.w / 2, start_y));
+    for (1..16) |i| scroll.dragTo(results, start_y + @as(f32, @floatFromInt(i)) * 3);
+    scroll.dragTo(results, start_y);
+    scroll.endDrag(results);
+    try std.testing.expectEqual(initial_y, card.computed_y);
+    try std.testing.expectEqual(initial_height, card.computed_height);
+    try std.testing.expectEqual(initial_close_y, close.computed_y - card.computed_y);
+}
+
+test "Start preview controls align with a compact pinned app header" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const windows = [_]view.windows_view.Window{
+        .{ .title = "First", .detail = "WS 1 · Tiled", .floating = false },
+        .{ .title = "Second", .detail = "WS 2 · Tiled" },
+    };
+    const actions = [_]view.windows_view.ActionRow{
+        .{ .action = .new_window, .label = "Open New Window" },
+        .{ .action = .move_here, .label = "Move to Workspace 1" },
+        .{ .action = .toggle_split, .label = "Toggle Split" },
+        .{ .action = .close_all, .label = "Close All Windows" },
+    };
+    var s = spec(.home, "");
+    s.windows = .{ .app_index = 1, .app_name = "Files", .windows = &windows, .actions = &actions, .preview_cards = true, .callbacks = windows_callbacks };
+    var root = try view.build(a, s, ui.theme.shellPalette());
+    root.width = .{ .fixed = 432 };
+    root.height = .{ .fixed = 430 };
+    root.linkParents();
+    ui.measure.measureAtScale(&root, 432, 430, 1.5);
+    ui.arrange.arrange(&root, 0, 0, 432, 430);
+    const bar = find(&root, "drill_actions").?;
+    const results = find(&root, "results").?;
+    const header = find(&root, "drill_header").?;
+    const back = find(header, "drill_back").?;
+    const open_new = &bar.children[2];
+    const close_all = &bar.children[3];
+    const tile = find(results, "window_float").?;
+    const close = find(results, "window_close").?;
+    try std.testing.expect(bar.parent == back and back.parent == header);
+    try std.testing.expectEqual(header.computed_width, back.computed_width);
+    try std.testing.expectEqual(back.computed_y + back.computed_height / 2, bar.computed_y + bar.computed_height / 2);
+    try std.testing.expectEqual(tile.computed_x, open_new.computed_x);
+    try std.testing.expectEqual(close.computed_x, close_all.computed_x);
+    try std.testing.expectEqual(close.computed_height, close_all.computed_height);
+    try std.testing.expectEqual(tile.computed_width, open_new.computed_width);
+    try std.testing.expectEqual(@as(usize, 0), open_new.kind.button.id);
+    try std.testing.expectEqual(@as(usize, 3), close_all.kind.button.id);
+    try std.testing.expect(ui.input.hitTest(&root, back.computed_x + 3, back.computed_y + 4) == back);
+    try std.testing.expect(ui.input.hitTest(&root, close_all.computed_x + 3, close_all.computed_y + 4) == close_all);
+    const heading = find(&root, "drill_open_windows").?;
+    try std.testing.expect(heading.parent == &root);
+    try std.testing.expectEqualStrings("2 windows", find(heading, "drill_window_count").?.kind.text.content);
+    try std.testing.expect(find(header, "drill_window_count") == null);
+    try std.testing.expect(bar.computed_y + bar.computed_height <= heading.computed_y);
+    try std.testing.expect(heading.computed_y + heading.computed_height <= results.computed_y);
+    try std.testing.expect(find(results, "drill_window_action") == null);
+    try std.testing.expect(find(results, "drill_open_windows") == null);
+    const scrollbar = ui.widgets.scroll_container.geometry(results).?;
+    try std.testing.expectEqual(results.computed_y, scrollbar.track.y);
+    try std.testing.expectEqual(results.computed_y, find(results, "drill_window").?.computed_y);
+    const original_y = bar.computed_y;
+    const heading_y = heading.computed_y;
+    ui.widgets.scroll_container.scrollBy(results, 180);
+    try std.testing.expect(results.kind.scroll_container.scroll_offset > 0);
+    try std.testing.expectEqual(original_y, bar.computed_y);
+    try std.testing.expectEqual(heading_y, heading.computed_y);
+    const hint = find(heading, "drill_action_hint").?;
+    try std.testing.expectEqualStrings("", hint.kind.text.content);
+    var dispatcher: ui.input.Dispatcher = .{};
+    dispatcher.pointerMotion(&root, back.computed_x + 3, back.computed_y + 4);
+    try std.testing.expect(back.kind.row.state == .hover);
+    dispatcher.pointerMotion(&root, close_all.computed_x + 3, close_all.computed_y + 4);
+    try std.testing.expect(dispatcher.hovered == close_all);
+    try std.testing.expect(back.kind.row.child_hovered);
+    try std.testing.expect(view.windows_view.syncActionHint(&root));
+    try std.testing.expectEqualStrings("Close All Windows", hint.kind.text.content);
+    dispatcher.pointerLeave(&root);
+    view.windows_view.clearAppHeaderHover(&dispatcher);
+    try std.testing.expect(!back.kind.row.child_hovered);
+    try std.testing.expect(view.windows_view.syncActionHint(&root));
+    try std.testing.expectEqualStrings("", hint.kind.text.content);
 }
