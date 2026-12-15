@@ -126,7 +126,8 @@ pub const App = struct {
     chooser_paths: std.ArrayList([]const u8) = .empty,
     chooser_choices: std.ArrayList([]const u8) = .empty,
     chooser_filter_labels: std.ArrayList([]const u8) = .empty,
-    overwrite_pending: bool = false,
+    chooser_epoch: usize = 0,
+    chooser_replace: ?app_chooser.Replace = null,
     chooser_choice_index: usize = 0,
     allocator: Allocator,
     io: std.Io,
@@ -550,6 +551,7 @@ pub const App = struct {
         self.filename.deinit(self.allocator);
         for (self.chooser_paths.items) |path| self.allocator.free(path);
         self.chooser_paths.deinit(self.allocator);
+        self.invalidateChooserSubmission();
         self.chooser_choices.deinit(self.allocator);
         self.chooser_filter_labels.deinit(self.allocator);
         if (self.preferences_path) |path| self.allocator.free(path);
@@ -853,6 +855,7 @@ pub const App = struct {
     pub const acceptChooser = app_chooser.acceptChooser;
     pub const collectChooser = app_chooser.collectChooser;
     pub const finishChooser = app_chooser.finishChooser;
+    pub const invalidateChooserSubmission = app_chooser.invalidateChooserSubmission;
     pub const renderChooser = app_chooser.renderChooser;
 
     pub const BreadcrumbHit = struct { path: []const u8, index: usize };

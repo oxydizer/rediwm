@@ -446,7 +446,6 @@ pub fn pasteText(self: *App, bytes: []const u8) void {
         return;
     }
     const edit = self.activeEditor() orelse return;
-    if (self.focus == .filename) self.overwrite_pending = false;
     const revision = edit.text_revision;
     edit.paste(self.allocator, bytes) catch {
         self.setStatusNotice(@import("i18n").tr("Clipboard text is invalid or too long"), true);

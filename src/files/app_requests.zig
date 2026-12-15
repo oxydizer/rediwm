@@ -42,7 +42,7 @@ pub const Pending = union(enum) {
     /// A drop onto the listing: `[destination, sources..., parents...]` were
     /// canonicalised.
     drop: struct { paths: [][]u8, move: bool },
-    chooser: struct { named: ?[]u8 },
+    chooser: @import("app_chooser.zig").Submission,
     /// A transfer's conflict, to show in the dialog.
     conflict,
     /// A free name for a conflict renamed, in `dir`.
@@ -60,7 +60,7 @@ pub const Pending = union(enum) {
             .folder_tab => |args| allocator.free(args.path),
             .open_pin => |args| allocator.free(args.path),
             .drop => |args| freeAll(allocator, args.paths),
-            .chooser => |args| if (args.named) |path| allocator.free(path),
+            .chooser => |args| if (args.target) |path| allocator.free(path),
             .conflict_rename => |args| allocator.free(args.dir),
             .properties => |args| if (args.preview) |image| allocator.free(image.pixels),
             .git => |*args| args.deinit(allocator),
@@ -208,7 +208,7 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
         .bookmarks => |edited| self.applyBookmarks(reply.data.bookmarks, edited),
         .terminal_directory => |args| finishTerminal(self, args.navigation, reply.data.canonical),
         .drop => |args| finishDrop(self, args.paths, args.move, reply.data.canonical),
-        .chooser => |args| self.finishChooser(args.named, &reply.data.chooser),
+        .chooser => |*args| self.finishChooser(args, &reply.data.chooser),
         .conflict => app_transfers.showConflict(self, reply.data.conflict),
         .conflict_rename => |args| {
             const name = reply.data.unique_name catch return self.setStatusNotice(tr("Could not resolve file conflict"), true);

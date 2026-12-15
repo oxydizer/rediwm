@@ -217,7 +217,7 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
     self.paste_folder_requested = null;
     if (self.grouped_folder_selection) |pending| self.allocator.free(pending);
     self.grouped_folder_selection = null;
-    self.overwrite_pending = false;
+    if (self.chooser != null) self.invalidateChooserSubmission();
     if (self.chooser != null and self.chooser.?.mode == .open) self.setChooserName("");
     self.cancelWheel();
     self.cancelDrag();
