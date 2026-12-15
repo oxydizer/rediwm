@@ -1,0 +1,139 @@
+//! Windows of several applications shown as one window with one tab strip
+//! (docs/plans/heterogeneous-tabs.md). One member, the front, is shown and
+//! carries the group's place; the others are hidden members. A hidden member
+//! is minimized, so it is suspended, out of layout and never focused, and
+//! `workspaces.visible` leaves it out of every window list (taskbar, dock,
+//! switcher, start menu). Restoring a hidden member brings it to the front.
+//!
+//! Not yet: a tiled front's slot is not handed over (the new front is laid
+//! out afresh), Always on Top stays per window, and the strip still shows
+//! the front's own tabs only.
+const std = @import("std");
+const Toplevel = @import("Toplevel.zig");
+const gpa = @import("main.zig").gpa;
+
+const TabGroup = @This();
+
+/// Members in strip order; never fewer than two while the group exists.
+members: std.ArrayList(*Toplevel) = .empty,
+front: *Toplevel,
+
+pub const max_members = @import("ui").widgets.title_tabs.max_members;
+pub const Error = error{ OutOfMemory, NotJoinable, GroupFull };
+
+/// A member that is not the front: minimized because it is behind it.
+pub fn hidden(top: *const Toplevel) bool {
+    const group = top.tab_group orelse return false;
+    return group.front != top;
+}
+
+/// Only windows that publish a tab strip join, and never dialogs.
+fn joinable(top: *Toplevel) bool {
+    const strip = top.titlebar_tabs orelse return false;
+    return top.in_world and !top.closing and !top.backend_gone and strip.active() and top.parentWindow() == null;
+}
+
+pub fn indexOf(group: *const TabGroup, top: *const Toplevel) ?usize {
+    for (group.members.items, 0..) |member, i| if (member == top) return i;
+    return null;
+}
+
+/// Adds `member` to `target`'s group, making one if it has none, at `index`
+/// among the members (clamped; null appends). The member goes behind the
+/// front. A member of the same group only moves to `index`.
+pub fn join(target: *Toplevel, member: *Toplevel, index: ?usize) Error!void {
+    if (target == member or !joinable(target) or !joinable(member)) return error.NotJoinable;
+    if (target.tab_group) |group| if (member.tab_group == group) {
+        const from = group.indexOf(member).?;
+        _ = group.members.orderedRemove(from);
+        group.members.insertAssumeCapacity(@min(index orelse group.members.items.len, group.members.items.len), member);
+        return;
+    };
+    if (target.tab_group) |group| if (group.members.items.len >= max_members) return error.GroupFull;
+    const group = target.tab_group orelse blk: {
+        const made = try gpa.create(TabGroup);
+        made.* = .{ .front = target };
+        made.members.append(gpa, target) catch |err| {
+            gpa.destroy(made);
+            return err;
+        };
+        target.tab_group = made;
+        break :blk made;
+    };
+    try group.members.ensureUnusedCapacity(gpa, 1);
+    leave(member);
+    group.members.insertAssumeCapacity(@min(index orelse group.members.items.len, group.members.items.len), member);
+    member.tab_group = group;
+    member.minimize();
+    copyPlace(group.front, member);
+}
+
+/// Takes `member` out of its group, as a window of its own, shown where the
+/// group is. The group's place stays with the rest.
+pub fn detach(member: *Toplevel) void {
+    const group = member.tab_group orelse return;
+    const front = group.front;
+    const was_hidden = front != member;
+    leave(member);
+    if (was_hidden and member.in_world) {
+        copyPlace(front, member);
+        member.restore();
+    }
+}
+
+/// Removes `member` from its group without showing it: for a member that
+/// closes, unmaps or is about to join another group. The next member takes
+/// the front's place (the right neighbour, else the left one); a group left
+/// with one window dissolves.
+pub fn leave(member: *Toplevel) void {
+    const group = member.tab_group orelse return;
+    const index = group.indexOf(member).?;
+    _ = group.members.orderedRemove(index);
+    member.tab_group = null;
+    if (group.front == member) {
+        const next = group.members.items[@min(index, group.members.items.len - 1)];
+        group.front = next;
+        copyPlace(member, next);
+        // A minimized group stays minimized.
+        if (!member.minimized) next.restore();
+    }
+    if (group.members.items.len > 1) return;
+    group.members.items[0].tab_group = null;
+    group.members.deinit(gpa);
+    gpa.destroy(group);
+}
+
+/// Shows `member` in the front's place and hides the old front behind it.
+/// Called by `restore` for a hidden member, so anything that restores a
+/// window (activation, the taskbar, IPC) brings it forward.
+pub fn bringToFront(member: *Toplevel) void {
+    const group = member.tab_group orelse return;
+    const old = group.front;
+    if (old == member) return;
+    group.front = member;
+    copyPlace(old, member);
+    member.restore();
+    old.minimize();
+}
+
+/// Gives `to` the place `from` has: workspace, maximized or fullscreen
+/// state, and otherwise its position and client size.
+fn copyPlace(from: *Toplevel, to: *Toplevel) void {
+    if (!from.in_world or !to.in_world) return;
+    const spaces = &to.server.world.workspaces;
+    if (spaces.active and from.workspace_id != 0 and to.workspace_id != from.workspace_id) spaces.moveTo(to, from.workspace_id);
+    const output = from.currentOutput();
+    if (from.fullscreen) {
+        if (output) |out| to.setFullscreenOn(out);
+        return;
+    }
+    if (to.fullscreen) to.setFullscreen(false);
+    if (from.maximized) {
+        if (output) |out| to.setMaximizedOn(out);
+        return;
+    }
+    if (to.maximized) to.setMaximized(false);
+    to.setPosition(from.x, from.y);
+    const box = from.clientGeometry();
+    if (box.width > 0 and box.height > 0) _ = to.requestSize(box.width, box.height);
+}

@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Tab groups (docs/plans/heterogeneous-tabs.md, phase 1): windows of
+different clients joined over IPC show as one window. Hidden members are
+minimized and left out of the taskbar; restoring one brings it to the
+front in the front's place; leaving and closing hand the front on, and a
+group of one dissolves."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from always_on_top_protocol import compile_client
+from desktop_zoom import wait_for
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
+
+
+def run():
+    with tempfile.TemporaryDirectory(prefix="rediwm-tab-groups-") as directory:
+        tmp = Path(directory)
+        compile_client(tmp)
+        process, log = spawn_compositor(tmp, config_content='[compositor]\nxwayland = false\n[animations]\nenabled = false\n',
+            env_extra={"DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": str(tmp / "cache"),
+                       "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_DATA_HOME": str(tmp / "data")})
+        clients = {}
+        try:
+            with IPCClient(tmp) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
+                env.pop("WAYLAND_DEBUG", None)
+
+                def window(name):
+                    return next((w for w in ipc.get_windows() if w["app_id"] == name), None)
+
+                def start(name):
+                    path = tmp / f"{name}.log"
+                    with path.open("w") as out:
+                        child = subprocess.Popen([str(tmp / "tabs-client"), name, "5"], env=env,
+                                                 stdin=subprocess.PIPE, stdout=out, stderr=out, text=True)
+                    clients[name] = child
+                    wait_for(lambda: "ready\n" in path.read_text(), f"{name} failed to start")
+                    wait_for(lambda: window(name), f"{name} did not map")
+                    child.stdin.write(f"publish {name}\n")
+                    child.stdin.flush()
+                    wait_for(lambda: "ack publish" in path.read_text(), f"{name} did not publish")
+                    return window(name)["id"]
+
+                def chips():
+                    return {c["window_id"] for bar in ipc.get_shell_state()["taskbars"] for c in bar.get("chips", [])}
+
+                def settled():
+                    ipc.wait_for("window_geometry_settled", timeout_ms=5000)
+                    ipc.wait_for_frame()
+
+                files, editor, term = start("tabs.files"), start("tabs.editor"), start("tabs.term")
+                settled()
+                ipc.action("move_window_to", {"id": files, "x": 200, "y": 150})
+                settled()
+
+                # A window cannot join itself.
+                try:
+                    ipc.action("tab_group_join", {"id": files, "into": files})
+                    raise AssertionError("a window joined itself")
+                except IPCError:
+                    pass
+
+                ipc.action("tab_group_join", {"id": editor, "into": files})
+                settled()
+                front = window("tabs.files")
+                assert front["tab_group_front"] == files and front["tab_group_index"] == 0, front
+                hidden = window("tabs.editor")
+                assert hidden["tab_group_front"] == files and hidden["tab_group_index"] == 1, hidden
+                assert hidden["is_minimized"] and not front["is_minimized"], (front, hidden)
+                wait_for(lambda: editor not in chips() and files in chips(), lambda: f"taskbar: {chips()}")
+
+                # Restoring a hidden member brings it to the front, in the front's place.
+                place = (front["x"], front["y"])
+                ipc.action("restore_window", {"id": editor})
+                settled()
+                shown, behind = window("tabs.editor"), window("tabs.files")
+                assert not shown["is_minimized"] and behind["is_minimized"], (shown, behind)
+                assert shown["tab_group_front"] == editor and behind["tab_group_front"] == editor
+                wait_for(lambda: (window("tabs.editor")["x"], window("tabs.editor")["y"]) == place,
+                         lambda: f"front moved: {window('tabs.editor')} vs {place}")
+                wait_for(lambda: editor in chips() and files not in chips(), lambda: f"taskbar: {chips()}")
+
+                # Join at the start of the strip: order is term, files, editor.
+                ipc.action("tab_group_join", {"id": term, "into": files, "index": 0})
+                settled()
+                assert [window(n)["tab_group_index"] for n in ("tabs.term", "tabs.files", "tabs.editor")] == [0, 1, 2]
+                assert window("tabs.term")["is_minimized"]
+
+                # The front leaves: it stays shown, and its left neighbour takes the group's place.
+                ipc.action("tab_group_leave", {"id": editor})
+                settled()
+                assert window("tabs.editor").get("tab_group_front") is None and not window("tabs.editor")["is_minimized"]
+                assert window("tabs.files")["tab_group_front"] == files and not window("tabs.files")["is_minimized"]
+                assert window("tabs.term")["is_minimized"]
+
+                # The front closes: the last member comes forward and the group dissolves.
+                stop_process(clients.pop("tabs.files"))
+                wait_for(lambda: window("tabs.files") is None, "files did not close")
+                settled()
+                last = window("tabs.term")
+                assert last.get("tab_group_front") is None and not last["is_minimized"], last
+                wait_for(lambda: term in chips(), lambda: f"taskbar: {chips()}")
+                assert process.poll() is None
+            print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves")
+        except Exception:
+            log.flush()
+            for path in tmp.glob("tabs.*.log"):
+                print(f"{path.name}:\n{path.read_text(errors='replace')[-3000:]}")
+            print((tmp / "compositor.log").read_text()[-3000:])
+            raise
+        finally:
+            for client in clients.values():
+                stop_process(client)
+            stop_process(process)
+            log.close()
+
+
+if __name__ == "__main__":
+    run()

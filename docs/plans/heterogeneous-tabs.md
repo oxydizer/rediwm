@@ -240,3 +240,17 @@ integration suites for what changed.
   their ids and hashes); `snapToBoundary`; the painter draws a hairline
   (`taskbar_border`) between segments. Nothing in the compositor fills
   `segments` yet: the group model (phase 1) is the first caller.
+* Phase 1, step 1 (group model): `src/TabGroup.zig` with `join`, `leave`,
+  `detach`, `bringToFront`; `Toplevel.tab_group`. Hidden members are
+  minimized (no minimize animation) and `workspaces.visible` is false for
+  them, which keeps them out of the taskbar, dock, switcher, start menu and
+  focus fallback; the overview skips them too. `restore` of a hidden member
+  calls `bringToFront`. The new front takes the old one's workspace,
+  maximized/fullscreen state, or position and client size. IPC:
+  `tab_group_join {id, into, index?}`, `tab_group_leave {id}`, and
+  `tab_group_front`/`tab_group_index` on window data.
+  `tests/tab_groups.py` covers join, switching by restore, leave and close;
+  the test client publishes a one-tab strip on `publish TITLE`.
+  Still to do in phase 1: a tiled front's slot is not handed over (the new
+  front is laid out afresh), Always on Top stays per window, the strip shows
+  only the front's tabs, and closing the group's frame closes only the front.

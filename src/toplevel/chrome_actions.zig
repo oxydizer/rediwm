@@ -172,7 +172,8 @@ pub fn minimize(toplevel: *Toplevel) void {
     // hidden by the visual sync in detachInput (window_visibility.visible), so with
     // the flame on the flag is set after the snapshot. Off, it is set first, as
     // it always was.
-    const flame = @import("../effects/window_minimize.zig").wanted(toplevel.server);
+    // Going behind another tab of its group is a tab switch, not a minimize.
+    const flame = !@import("../TabGroup.zig").hidden(toplevel) and @import("../effects/window_minimize.zig").wanted(toplevel.server);
     if (!flame) toplevel.minimized = true;
     toplevel.detachInput();
     toplevel.finishSwitch();
@@ -271,6 +272,8 @@ fn hasDialogs(owner: *Toplevel) bool {
 pub fn restore(toplevel: *Toplevel) void {
     defer if (hasDialogs(toplevel)) @import("../window_visibility.zig").refresh(toplevel.server);
     if (!toplevel.minimized or !toplevel.in_world) return;
+    // A window behind the front of its tab group is shown in the front's place.
+    if (@import("../TabGroup.zig").hidden(toplevel)) return @import("../TabGroup.zig").bringToFront(toplevel);
     @import("../effects/window_minimize.zig").cancelFor(toplevel.server, toplevel.id);
     toplevel.minimized = false;
     toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));

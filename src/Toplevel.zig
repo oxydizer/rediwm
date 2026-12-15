@@ -164,6 +164,9 @@ decoration: ?*Decoration = null,
 kde_decoration: ?*@import("KdeDecoration.zig") = null,
 /// Tabs the client publishes for the titlebar (rediwm_titlebar_tabs_v1).
 titlebar_tabs: ?*@import("TitlebarTabs.zig") = null,
+/// The tab group this window shows in with other applications' windows
+/// (`TabGroup.zig`); null for a window of its own.
+tab_group: ?*@import("TabGroup.zig") = null,
 frame_data: scene_data.SceneData = undefined,
 chrome_data: scene_data.SceneData = undefined,
 

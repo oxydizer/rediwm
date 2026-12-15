@@ -35,7 +35,9 @@ Names are the wire names (`"command": "..."`). The CLI column is the
 | `move_window_to` | Action `move-window-to --id` | `--x --y` or `--output` |
 | `maximize_window` | `maximize <id>` | |
 | `minimize_window` | `minimize <id>` | |
-| `restore_window` | `restore <id>` | |
+| `restore_window` | `restore <id>` | a window hidden in a tab group comes to the front |
+| `tab_group_join` | none | `id`, `into`, optional `index`: show `id` as a tab of the tab group of window `into` |
+| `tab_group_leave` | none | `id`: take it out of its tab group, shown where the group is |
 | `fullscreen_window` | `fullscreen <id> [--output]` | |
 | `set_window_size` | none | `id`, `width`, `height`, requests a client resize |
 | `set_window_zoom` | `set-zoom <id> <pct>` | |

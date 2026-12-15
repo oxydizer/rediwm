@@ -717,6 +717,21 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             const id_v = fields.get("id") orelse fields.get("window_id") orelse return error.InvalidRequest;
             return .{ .restore_window = .{ .id = try parseU64(id_v) } };
         },
+        .tab_group_join => {
+            const fields = params orelse return error.InvalidRequest;
+            const id_v = fields.get("id") orelse return error.InvalidRequest;
+            const into_v = fields.get("into") orelse return error.InvalidRequest;
+            return .{ .tab_group_join = .{
+                .id = try parseU64(id_v),
+                .into = try parseU64(into_v),
+                .index = if (fields.get("index")) |index| try parseOptU64(index) else null,
+            } };
+        },
+        .tab_group_leave => {
+            const fields = params orelse return error.InvalidRequest;
+            const id_v = fields.get("id") orelse return error.InvalidRequest;
+            return .{ .tab_group_leave = .{ .id = try parseU64(id_v) } };
+        },
         .fullscreen_window => {
             const fields = params orelse return error.InvalidRequest;
             const id_v = fields.get("id") orelse fields.get("window_id") orelse return error.InvalidRequest;

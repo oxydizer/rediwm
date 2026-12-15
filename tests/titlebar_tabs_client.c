@@ -1,6 +1,7 @@
-// rediwm_titlebar_tabs_v1 peer driven by always_on_top_protocol.py: binds the
-// manager at the version given as argv[2], prints each always_on_top event as
-// "on_top N" and asks for a change on "set N".
+// rediwm_titlebar_tabs_v1 peer driven by always_on_top_protocol.py and
+// tab_groups.py: binds the manager at the version given as argv[2], prints
+// each always_on_top event as "on_top N", asks for a change on "set N" and
+// publishes a one-tab strip on "publish TITLE".
 #define main zoom_fixture_main
 #include "zoom_client.c"
 #undef main
@@ -54,6 +55,11 @@ static void command(char *line) {
   unsigned enabled;
   if (sscanf(line, "set %u", &enabled) == 1) {
     rediwm_titlebar_tabs_v1_set_always_on_top(strip, enabled);
+  } else if (!strncmp(line, "publish ", 8)) {
+    // One tab titled by the rest of the line, as an app with one tab shows it.
+    rediwm_titlebar_tabs_v1_add_tab(strip, 1, line + 8, NULL, 0);
+    rediwm_titlebar_tabs_v1_set_selected(strip, 1);
+    rediwm_titlebar_tabs_v1_commit(strip);
   } else if (strcmp(line, "sync")) {
     fprintf(stderr, "Unknown command: %s\n", line);
     abort();

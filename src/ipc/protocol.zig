@@ -251,6 +251,8 @@ pub const Action = union(enum) {
     maximize_window: struct { id: u64 },
     minimize_window: struct { id: u64 },
     restore_window: struct { id: u64 },
+    tab_group_join: struct { id: u64, into: u64, index: ?u64 = null },
+    tab_group_leave: struct { id: u64 },
     fullscreen_window: struct { id: u64, output: ?[]const u8 = null },
     stop_xwayland,
     set_window_size: struct { id: u64, width: i32, height: i32 },

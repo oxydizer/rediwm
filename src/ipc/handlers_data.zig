@@ -140,6 +140,8 @@ pub fn makeWindowData(server: *Server, toplevel: *Toplevel) protocol.WindowData 
         .parent_id = if (toplevel.owner()) |owner| owner.id else null,
         .is_modal = toplevel.isModal(),
         .is_always_on_top = @import("../window_stacking.zig").alwaysOnTop(toplevel),
+        .tab_group_front = if (toplevel.tab_group) |group| group.front.id else null,
+        .tab_group_index = if (toplevel.tab_group) |group| group.indexOf(toplevel) else null,
     };
 }
 
