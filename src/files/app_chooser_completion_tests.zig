@@ -473,3 +473,27 @@ test "explicit chooser paths preserve symlink traversal before dot dot" {
     defer testing.allocator.free(expected);
     try testing.expectEqualStrings(expected, reply.data.chooser.paths[0]);
 }
+
+test "path completion re-arms after navigation and filter changes" {
+    var app = try support.testApp();
+    defer app.deinit();
+    try setup(&app, .{ .mode = .save, .filters = &.{
+        .{ .name = "Text", .rules = &.{.{ .kind = 0, .value = "*.txt" }} },
+        .{ .name = "All", .rules = &.{.{ .kind = 0, .value = "*" }} },
+    } }, &.{"report.txt"});
+
+    app.pasteText("rep");
+    popup.sync(&app);
+    try testing.expect(app.chooser_completion.complete);
+
+    app.navigation_count +%= 1;
+    popup.sync(&app);
+    try testing.expect(app.chooser_completion.requested);
+    try testing.expect(app.chooser_completion.complete);
+
+    app.chooser.?.filter_index = 1;
+    popup.sync(&app);
+    try testing.expect(app.chooser_completion.requested);
+    try testing.expect(app.chooser_completion.complete);
+    try testing.expectEqualStrings("report.txt", app.chooser_completion.results.items[0].candidate.name);
+}
