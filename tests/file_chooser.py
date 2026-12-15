@@ -92,7 +92,8 @@ def run():
                     wait_for(lambda: not windows(), "dialog closes")
                     return result[0]
                 def click(window, x, y):
-                    ipc.click_at(round(window["x"] + 1 + x), round(window["y"] + 61 + y))
+                    ipc.wait_for("window_geometry_settled", window_id=window["id"])
+                    ipc.click_at(round(window["x"] + 1 + x), round(window["y"] + 45 + y))
                     time.sleep(.15)
 
                 # The app's exported window (xdg-foreign) parents the chooser,
@@ -151,7 +152,7 @@ def run():
 
                 for multiple in (False, True):
                     request = start("OpenFile", {"filters": filters, "multiple": GLib.Variant("b", multiple)})
-                    click(request[3], 70, 190)  # Recent, below Trash
+                    click(request[3], 70, 162)  # Recent, below Trash
                     if multiple:
                         key(30, ctrl=True)
                     else:
@@ -166,7 +167,7 @@ def run():
                 click(request[3], 650, 490)
                 key(108)
                 key(28)
-                click(request[3], 350, 180)
+                click(request[3], 350, 108)  # First filtered row
                 key(28)
                 code, result = finish(request)
                 assert code == 0 and result["uris"] == [(docs / "image.png").as_uri()], result
