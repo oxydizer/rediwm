@@ -235,6 +235,9 @@ def run_session(fixture, ipc, restart):
             assert str(err) in ("UnknownTouchscreen", "UnknownOutput"), err
     fixture.command(CONNECT, 2)  # Same hardware facts as device 0: ambiguous.
     fixture.wait_mapped(2, None)
+    # The existing peer must lose its explicit assignment immediately.
+    assert fixture.mapped(0) == "HEADLESS-1", fixture.state()
+    assert by_name(ipc, "Fixture Touchscreen A")["mapping"] == "backend"
     for entry in touchscreens(ipc):
         if entry["name"] == "Fixture Touchscreen A":
             assert entry["id"] is None, entry
@@ -244,6 +247,10 @@ def run_session(fixture, ipc, restart):
         except IPCError as err:
             assert str(err) == "UnknownTouchscreen", err
     fixture.command(DISCONNECT, 2)
+    assert fixture.mapped(0) == "HEADLESS-1", fixture.state()
+    assert by_name(ipc, "Fixture Touchscreen A")["id"] is None
+    assert next(r for r in fixture.saved()["input_device"] if r["id"] == identity_a)["output"] == "HEADLESS-2"
+    print("PASS: collision remaps the existing peer and preserves its stored assignment")
     fixture.command(DISCONNECT, 0)
     fixture.command(CONNECT, 0, BACKEND_1)
     fixture.wait_mapped(0, "HEADLESS-2")  # Reconnection restores the assignment.
@@ -346,6 +353,14 @@ def run_session(fixture, ipc, restart):
         fixture.wait_mapped(0, peer_output)
         fixture.touch(DOWN, 0, x=.5, y=.5)
         peer.wait("pointer-button 272 press")
+        fixture.command(CONNECT, 1)
+        identity_b = by_name(ipc, "Fixture Touchscreen B")["id"]
+        ipc.action("set_touch_mapping", {"id": identity_b, "output": peer_output})
+        fixture.wait_mapped(1, peer_output)
+        assert ipc.get_input_state()["held_buttons"], "unrelated mapping released the active press"
+        fixture.command(DISCONNECT, 1)
+        assert ipc.get_input_state()["held_buttons"], "unrelated disconnect released the active press"
+        print("PASS: unrelated mapping changes preserve pointer emulation")
         ipc.action("set_touch_mapping", {"id": identity_a, "output": "HEADLESS-1" if peer_output == "HEADLESS-2" else "HEADLESS-2"})
         peer.wait("pointer-button 272 release")
         fixture.touch(UP, 0)  # The cancelled point's up arrives unbalanced; ignored.
@@ -381,6 +396,14 @@ def run_session(fixture, ipc, restart):
         first, second = (line.split() for line in downs)
         assert first[3] != second[3], downs  # seat-global ids never collide
         assert float(first[4]) == float(second[4]), downs
+        # Change a persisted record without changing either effective mapping.
+        text = fixture.config_file.read_text()
+        changed = text.replace("pointer_speed = -0.4", "pointer_speed = -0.3")
+        # Change a disconnected device override to exercise input-device remap.
+        changed = changed.replace("natural_scroll = false", "natural_scroll = true")
+        assert changed != text
+        fixture.config_file.write_text(changed)
+        ipc.reload_config()
         fixture.touch(MOTION, 0, touch_id=0, x=.7, y=.6)
         fixture.touch(MOTION, 1, touch_id=0, x=.7, y=.6)
         wait(lambda: peer.text().count("touch-motion") == 2, "both devices delivered motion")
@@ -388,6 +411,9 @@ def run_session(fixture, ipc, restart):
         fixture.touch(UP, 1, touch_id=0)
         wait(lambda: peer.text().count("touch-up") == 2, "both devices delivered up")
         assert "touch-cancel" not in peer.text()
+        fixture.config_file.write_text(text)
+        ipc.reload_config()
+        print("PASS: unchanged effective mappings preserve native touch sequences across reload")
         # Changing the mapping during a client-routed touch cancels it.
         fixture.touch(DOWN, 0, touch_id=1)
         wait(lambda: peer.text().count("touch-down") == 3, "third touch delivered")
