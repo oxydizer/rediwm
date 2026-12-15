@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Desktop note editing, damage and persistence across headless sessions."""
+from contextlib import closing, contextmanager
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+
+from PIL import Image, ImageChops
+
+import dead_keys
+from desktop_zoom import wait_for
+from scrolling import Session
+
+PRIMARY = "HEADLESS-1"
+SECONDARY = "HEADLESS-2"
+LEFT, RIGHT = 272, 273
+CTRL = 29
+
+
+@contextmanager
+def desktop(tmp, count, fixed=True):
+    config = f"""[compositor]
+xwayland = false
+mini_map_enabled = false
+desktop_icons_fixed = {str(fixed).lower()}
+wallpaper = "{tmp}/wallpaper.png"
+[desktop]
+enabled = true
+[animations]
+enabled = false
+[[outputs]]
+name = "{PRIMARY}"
+primary = true
+scale = 1
+[[outputs]]
+name = "{SECONDARY}"
+scale = 1.5
+"""
+    session = Session(tmp, config, outputs=count, scale="auto", binary=os.getenv("REDIWM_TEST_BINARY"),
+                      env_extra={"REDIWM_DESKTOP_DIR": str(tmp / "Desktop"),
+                                 "PULSE_SERVER": "unix:" + str(tmp / "no-audio")})
+    try:
+        ipc = session.ipc
+        ipc.wait_for("catalog_published", timeout_ms=10000)
+        wait_for(lambda: ipc.hit_test(100, 100, PRIMARY)["target_type"] == "desktop", "desktop input")
+        yield ipc
+    finally:
+        session.stop()
+    assert session.process.returncode == 0, "desktop did not shut down cleanly"
+
+
+def frame(tmp, ipc, output):
+    """The same logical area on either display, clear of the taskbar."""
+    path = tmp / "frame.png"
+    path.unlink(missing_ok=True)
+    ipc.wait_for_frame(output=output)
+    ipc.screenshot(path=str(path), output=output)
+    scale = next(item["scale"] for item in ipc.get_outputs() if item["name"] == output)
+    with Image.open(path) as image:
+        return image.convert("RGB").crop(tuple(round(v * scale) for v in (65, 65, 720, 430)))
+
+
+def changed(before, after):
+    # Fractional GLES2 pixels may round differently by a level.
+    return ImageChops.difference(before, after).point(lambda value: value if value > 1 else 0).getbbox()
+
+
+def notes(path):
+    if not path.exists():
+        return None
+    document = json.loads(path.read_text())
+    assert document["version"] == 1
+    return document["notes"]
+
+
+def saved(path, **expected):
+    def matches():
+        current = notes(path)
+        if current and len(current) == 1 and all(current[0][key] == value for key, value in expected.items()):
+            return current[0]
+    return wait_for(matches, f"expected one saved note with {expected}")
+
+
+def new_note(ipc, output, x, y):
+    ipc.click_at(x, y, RIGHT, output)
+    ipc.key_press("Down")
+    ipc.key_press("Down")
+    ipc.key_press("Return")
+
+
+def edit_and_move(tmp, path):
+    with desktop(tmp, 2) as ipc:
+        clean = frame(tmp, ipc, PRIMARY)
+        new_note(ipc, PRIMARY, 101, 103)
+        ipc.type_text("First")
+        ipc.key_press("Return")
+        # IPC's synthetic US keyboard cannot directly type Unicode.
+        with closing(dead_keys.Keyboard(tmp, "latam")) as keyboard:
+            keyboard.press(dead_keys.ACUTE)
+            keyboard.press(dead_keys.A)
+        body = "First\ná"
+        original = saved(path, body=body, output=PRIMARY, x=101, y=103, w=360, h=180, opacity=80)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert not ipc.get_windows()
+        assert changed(clean, frame(tmp, ipc, PRIMARY)), "note did not appear"
+
+        ipc.key(CTRL, True)
+        ipc.key_press("a")
+        ipc.key_press("x")
+        saved(path, body="")
+        ipc.key_press("v")
+        ipc.key(CTRL, False)
+        saved(path, body=body)
+        for _ in range(2):
+            ipc.click_at(175, 127, output=PRIMARY)
+        ipc.type_text("Today")
+        ipc.key_press("Return")
+        ipc.key_press("Escape")
+        saved(path, title="Today", body=body)
+
+        # Cancel a live move before changing the colour and opacity.
+        before = frame(tmp, ipc, PRIMARY)
+        ipc.move_cursor(230, 127, PRIMARY)
+        ipc.pointer_button(LEFT, True)
+        ipc.move_cursor(400, 200, PRIMARY)
+        assert changed(before, frame(tmp, ipc, PRIMARY)), "drag did not move note"
+        ipc.key_press("Escape")
+        ipc.pointer_button(LEFT, False)
+        assert not changed(before, frame(tmp, ipc, PRIMARY)), "cancel left stale pixels"
+        ipc.click_at(150, 200, RIGHT, PRIMARY)
+        ipc.key_press("Right")
+        ipc.key_press("Down")
+        ipc.key_press("Return")
+        ipc.click_at(150, 200, RIGHT, PRIMARY)
+        ipc.key_press("Down")
+        ipc.key_press("Return")
+        ipc.key_press("Return")
+        saved(path, accent="red", opacity=40)
+        assert changed(before, frame(tmp, ipc, PRIMARY)), "style changes invisible"
+
+        ipc.move_cursor(230, 127, PRIMARY)
+        ipc.pointer_button(LEFT, True)
+        ipc.move_cursor(329, 174, SECONDARY)
+        ipc.pointer_button(LEFT, False)
+        saved(path, output=SECONDARY, x=200, y=150)
+        assert not changed(clean, frame(tmp, ipc, PRIMARY)), "moving left a ghost behind"
+        ipc.drag(558, 328, 608, 368, output=SECONDARY)
+        saved(path, w=410, h=220)
+        ipc.click_at(544, 174, output=SECONDARY)
+        saved(path, pinned=True)
+        ipc.drag(300, 174, 420, 206, output=SECONDARY)
+        ipc.drag(608, 368, 680, 410, output=SECONDARY)
+        ipc.click_at(300, 300, output=SECONDARY)
+        ipc.key_press("End")
+        ipc.type_text("!")
+        # Clean shutdown immediately, before the typing debounce expires.
+    return saved(path, id=original["id"], title="Today", body=body + "!", output=SECONDARY,
+                 x=200, y=150, w=410, h=220, pinned=True, accent="red", opacity=40)
+
+
+def run(tmp):
+    (tmp / "Desktop").mkdir()
+    Image.new("RGB", (8, 8), (96, 40, 72)).save(tmp / "wallpaper.png")
+    dead_keys.compile_client(tmp)
+    path = tmp / "XDG_DATA_HOME/rediwm/sticky-notes.json"
+    record = edit_and_move(tmp, path)
+    assert not list((tmp / "Desktop").iterdir()), "text paste created desktop files"
+
+    # A missing output temporarily brings the card home. Editing the note on
+    # that display must preserve its preferred output and position.
+    with desktop(tmp, 1, fixed=False) as ipc:
+        ipc.click_at(300, 300, output=PRIMARY)
+        ipc.key_press("End")
+        ipc.type_text("?")
+        record["body"] += "?"
+        saved(path, **record)
+
+    with desktop(tmp, 2) as ipc:
+        assert not ipc.get_windows()
+        ipc.move_cursor(80, 80, PRIMARY)
+        primary = frame(tmp, ipc, PRIMARY)
+        before = frame(tmp, ipc, SECONDARY)
+        ipc.click_at(582, 174, output=SECONDARY)
+        ipc.move_cursor(80, 80, PRIMARY)
+        assert changed(primary, frame(tmp, ipc, PRIMARY)) or changed(before, frame(tmp, ipc, SECONDARY)), \
+            "closing a nonempty note skipped confirmation"
+        ipc.key_press("Escape")
+        assert not changed(primary, frame(tmp, ipc, PRIMARY)), "cancel left the dialog visible"
+        assert not changed(before, frame(tmp, ipc, SECONDARY)), "cancel changed note"
+        ipc.click_at(300, 300, RIGHT, SECONDARY)
+        ipc.key_press("Up")  # Delete Note
+        ipc.key_press("Return")
+        ipc.key_press("Tab")  # Cancel is initially focused.
+        ipc.key_press("Return")
+        wait_for(lambda: notes(path) == [], "confirmed delete did not persist")
+        clean = frame(tmp, ipc, SECONDARY)
+        assert changed(before, clean), "deleted note still visible"
+
+    with desktop(tmp, 2) as ipc:
+        assert not changed(clean, frame(tmp, ipc, SECONDARY)), "deleted note returned after restart"
+        # Force both the menu and the card to fit the bottom-right corner.
+        # Placement follows the original click, even when the menu shifts up.
+        output = next(item for item in ipc.get_outputs() if item["name"] == SECONDARY)
+        right = output["logical_width"]
+        bottom = output["logical_height"] - output["bottom_exclusion"]
+        ipc.click_at(right - 26, bottom - 66, RIGHT, SECONDARY)
+        ipc.click_at(right - 90, bottom - 196, output=SECONDARY)  # New Sticky Note
+        empty = saved(path, output=SECONDARY, x=right - 360, y=bottom - 180, title="", body="")
+        ipc.click_at(right - 28, empty["y"] + 24, output=SECONDARY)
+        wait_for(lambda: notes(path) == [], "empty note required confirmation")
+    assert notes(path) == []
+
+    damaged = b'{"version":1,"notes":['
+    path.write_bytes(damaged)
+    with desktop(tmp, 1) as ipc:
+        new_note(ipc, PRIMARY, 105, 106)
+        ipc.type_text("Blocked")
+    assert path.read_bytes() == damaged, "startup replaced an unreadable file"
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="rediwm-sticky-notes-") as directory:
+        run(Path(directory))
+    print("PASS: desktop sticky notes, text clipboard, two scales, monitor loss and restart")

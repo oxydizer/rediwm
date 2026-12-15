@@ -131,6 +131,24 @@ pub const Editor = struct {
         self.cursor = sel[0] + bytes.len;
         self.anchor = self.cursor;
     }
+    pub fn paste(self: *Editor, a: std.mem.Allocator, bytes: []const u8) !void {
+        // A multi-line field takes Windows and old Mac line breaks as '\n'.
+        var normalized: std.ArrayList(u8) = .empty;
+        defer normalized.deinit(a);
+        const text = if (self.multiline and std.mem.indexOfScalar(u8, bytes, '\r') != null) lines: {
+            try normalized.ensureTotalCapacity(a, bytes.len);
+            var i: usize = 0;
+            while (i < bytes.len) : (i += 1) {
+                if (bytes[i] == '\r') {
+                    normalized.appendAssumeCapacity('\n');
+                    if (i + 1 < bytes.len and bytes[i + 1] == '\n') i += 1;
+                } else normalized.appendAssumeCapacity(bytes[i]);
+            }
+            break :lines normalized.items;
+        } else bytes;
+        try self.insert(a, text);
+    }
+
     pub fn key(self: *Editor, a: std.mem.Allocator, sym: u32, utf8: []const u8, ctrl: bool, shift: bool, alt: bool) void {
         self.interruptClicks();
         self.normalize();

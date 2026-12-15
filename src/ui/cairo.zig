@@ -53,7 +53,11 @@ pub fn measureText(cr: *anyopaque, str: []const u8, size: f64, bold: bool) f64 {
 pub const FontMetrics = struct { ascent: f64, descent: f64 };
 
 pub fn fontMetrics(cr: *anyopaque, size: f64) FontMetrics {
-    const metrics = text.verticalMetrics(.manrope, @floatCast(size), scaleOf(cr)) catch
+    return fontMetricsAtScale(.manrope, size, scaleOf(cr));
+}
+
+pub fn fontMetricsAtScale(font: text.Font, size: f64, scale: f32) FontMetrics {
+    const metrics = text.verticalMetrics(font, @floatCast(size), scale) catch
         return .{ .ascent = size * 0.8, .descent = size * 0.2 };
     return .{ .ascent = metrics.ascent, .descent = metrics.descent };
 }
@@ -155,6 +159,19 @@ pub fn roundedPath(cr_any: *anyopaque, x: f64, y: f64, w: f64, h: f64, radius: f
     c.cairo_arc(cr, x + radius, y + h - radius, radius, std.math.pi / 2.0, std.math.pi);
     c.cairo_arc(cr, x + radius, y + radius, radius, std.math.pi, 3 * std.math.pi / 2.0);
     c.cairo_close_path(cr);
+}
+
+/// Feather the edge of a rounded surface in concentric steps. A translucent
+/// caller replaces the shadow under its fill with CAIRO_OPERATOR_SOURCE.
+pub fn drawShadow(cr: *anyopaque, box: ItemBox, radius: f64, offset_y: f64, steps: usize, strength: f32) void {
+    var color = theme.global.shadow;
+    color[3] *= strength;
+    setSource(cr, color);
+    for (0..steps) |step| {
+        const spread: f64 = @floatFromInt(step);
+        roundedPath(cr, box.x - spread, box.y + offset_y - spread, box.w + 2 * spread, box.h + 2 * spread, radius + spread);
+        c.cairo_fill(@ptrCast(cr));
+    }
 }
 
 pub fn drawSplitter(cr_any: *anyopaque, geometry: splitter.Geometry, engaged: bool) void {

@@ -54,19 +54,31 @@ pub const Layout = struct {
     fn wrapParagraph(self: *Layout, gpa: std.mem.Allocator, text: []const u8, start: usize, end: usize, width: f64, measure: Measure) !void {
         var line_start = start;
         while (true) {
-            if (line_start == end or measure.of(text[line_start..end]) <= width) {
-                try self.lines.append(gpa, .{ .start = line_start, .end = end });
-                return;
+            // Bound the search near the visible line. Measuring the whole
+            // remaining paragraph for every wrap would shape and cache a
+            // quadratic amount of text on the compositor thread.
+            const initial_probe_bytes = 32;
+            var probe = @min(end, line_start + initial_probe_bytes);
+            while (true) {
+                while (probe < end and !isBoundary(text, probe)) probe += 1;
+                if (line_start != end and measure.of(text[line_start..probe]) > width) break;
+                if (probe == end) {
+                    try self.lines.append(gpa, .{ .start = line_start, .end = end });
+                    return;
+                }
+                probe = @min(end, probe + (probe - line_start));
             }
             // The longest prefix that fits, at least one character.
             var fit = nextBoundary(text, line_start);
             var low = fit;
+            // Keep the existing UTF-8 midpoint sequence. Skip shaping
+            // prefixes already known to exceed this line's width.
             var high = end;
             while (low < high) {
                 var mid = low + (high - low + 1) / 2;
                 while (mid > low and !isBoundary(text, mid)) mid -= 1;
                 if (mid == low) break;
-                if (measure.of(text[line_start..mid]) <= width) {
+                if (mid < probe and measure.of(text[line_start..mid]) <= width) {
                     low = mid;
                     fit = mid;
                 } else high = mid - 1;
@@ -278,4 +290,25 @@ test "scrolling keeps the caret line in view" {
     try std.testing.expectEqual(@as(f64, 60), scrollToLine(0, 7, 20, 100, 10));
     try std.testing.expectEqual(@as(f64, 40), scrollToLine(80, 2, 20, 100, 10));
     try std.testing.expectEqual(@as(f64, 100), scrollToLine(500, 9, 20, 100, 10));
+}
+
+test "wrapping a long unbroken paste measures only local UTF-8 prefixes" {
+    const Probe = struct {
+        longest: usize = 0,
+        fn width(context: *const anyopaque, text: []const u8) f64 {
+            const self: *@This() = @ptrCast(@alignCast(@constCast(context)));
+            self.longest = @max(self.longest, text.len);
+            std.debug.assert(std.unicode.utf8ValidateSlice(text));
+            return tenEach(context, text);
+        }
+    };
+    var probe = Probe{};
+    var layout: Layout = .{};
+    defer layout.deinit(std.testing.allocator);
+    const characters: [512][3]u8 = @splat("雪".*);
+    const text = std.mem.asBytes(&characters);
+    try layout.update(std.testing.allocator, text, 1, 200, .{ .context = &probe, .width = Probe.width });
+    try std.testing.expectEqual(@as(usize, 26), layout.lines.items.len);
+    try std.testing.expectEqual(@as(usize, 60), layout.lines.items[0].end);
+    try std.testing.expect(probe.longest < 100);
 }

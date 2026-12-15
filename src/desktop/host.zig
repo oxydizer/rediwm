@@ -6,7 +6,21 @@ const std = @import("std");
 
 /// `busy` is launch feedback; `text` is over the rename field; `grabbing`
 /// while icons are dragged.
-pub const Cursor = enum { normal, busy, text, grabbing };
+pub const Cursor = enum { normal, busy, text, grabbing, resize };
+
+/// All coordinates are logical and relative to the primary desktop origin.
+/// The output name is borrowed only for the duration of the caller's operation.
+pub const Screen = struct {
+    name: []const u8,
+    x: i32,
+    y: i32,
+    usable: @import("grid.zig").Rect,
+    scale: f32,
+};
+pub const ScreenTarget = union(enum) {
+    name: []const u8,
+    point: struct { x: f64, y: f64 },
+};
 
 /// How a paste request was handled.
 pub const Paste = enum {
@@ -24,6 +38,10 @@ pub const Host = struct {
     vtable: *const VTable = &none_vtable,
 
     pub const VTable = struct {
+        screen: ?*const fn (?*anyopaque, ScreenTarget) ?Screen = null,
+        copyText: ?*const fn (?*anyopaque, []const u8) void = null,
+        pasteText: ?*const fn (?*anyopaque) void = null,
+        cancelPaste: ?*const fn (?*anyopaque) void = null,
         propertiesExecutor: *const fn (ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor = struct {
             fn f(_: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
                 return error.Unsupported;

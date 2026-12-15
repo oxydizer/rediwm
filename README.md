@@ -63,7 +63,7 @@ https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
 
 <table width="100%">
   <tr>
-    <td width="33%" valign="top"><h3>Desktop shell</h3>Taskbar, dock, launcher, desktop icons and graphical settings, designed together.</td>
+    <td width="33%" valign="top"><h3>Desktop shell</h3>Taskbar, dock, launcher, desktop icons, sticky notes and graphical settings, designed together.</td>
     <td width="34%" valign="top"><h3>Lock / Login</h3>PAM authentication, screen locking and the optional <code>rediwm-dm</code> display manager and greeter.</td>
     <td width="33%" valign="top"><h3>Notifications</h3>Notification actions, images and do-not-disturb controls.</td>
   </tr>
@@ -77,6 +77,18 @@ https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
 Keep using your favourite Wayland and Xwayland applications. RediWM also supports tools such as `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc` and docks.
 
 <a name="built-in-apps"></a>
+### Sticky notes
+
+Right-click empty desktop space and choose **New Sticky Note**. Start typing,
+double-click the header for a title, or drag the header to move the note.
+Drag an edge or corner to resize. The pin locks the position and size.
+Right-click a note to change its accent colour or background opacity.
+
+Notes stay below windows and out of the taskbar. They save automatically as plain text in
+`$XDG_DATA_HOME/rediwm/sticky-notes.json` (normally
+`~/.local/share/rediwm/sticky-notes.json`). Disabling the desktop hides them
+until you enable it again.
+
 ## 📦 Native applications
 
 RediWM comes with its own application suite, developed around a shared UI toolkit and visual language. These are standalone applications running in their own processes, not utilities embedded in the compositor.

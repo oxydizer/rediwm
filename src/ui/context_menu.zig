@@ -85,14 +85,7 @@ fn rounded(cr: *c.cairo_t, rect: Rect, radius: f64) void {
 pub fn frame(cr_any: *anyopaque, box: Rect, context: bool) void {
     const cr: *c.cairo_t = @ptrCast(cr_any);
     const radius: f64 = if (context) 12 else 7;
-    var shadow = theme.global.shadow;
-    shadow[3] *= 0.16;
-    for (0..6) |step| {
-        const spread: f64 = @floatFromInt(step);
-        rounded(cr, .{ .x = box.x - spread, .y = box.y + 3 - spread, .w = box.w + 2 * spread, .h = box.h + 2 * spread }, radius + spread);
-        ui.setSource(cr, shadow);
-        c.cairo_fill(cr);
-    }
+    ui.drawShadow(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, radius, 3, 6, 0.16);
     rounded(cr, box, radius);
     ui.setSource(cr, theme.global.app_toolbar);
     c.cairo_fill_preserve(cr);

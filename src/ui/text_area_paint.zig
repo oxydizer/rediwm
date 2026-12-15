@@ -8,6 +8,7 @@ const std = @import("std");
 const c = @import("c_gfx");
 const cairo = @import("cairo.zig");
 const text_area = @import("text_area.zig");
+const fonts = @import("text.zig");
 
 /// Where the text goes, in user units.
 pub const Rect = struct { x: f64, y: f64, w: f64, h: f64 };
@@ -26,14 +27,38 @@ pub const CairoMeasure = struct {
     }
 };
 
+/// During input, use the output scale directly. During painting the
+/// Cairo context supplies it, keeping glyphs and caret geometry in sync.
+pub const ScaledFont = struct {
+    scale: f32,
+    size: f64,
+    font: fonts.Font = .manrope,
+
+    pub fn metrics(self: *const ScaledFont) cairo.FontMetrics {
+        return cairo.fontMetricsAtScale(self.font, self.size, self.scale);
+    }
+    pub fn pitch(self: *const ScaledFont) f64 {
+        const vertical = self.metrics();
+        return @ceil((vertical.ascent + vertical.descent) * 1.3);
+    }
+
+    pub fn measure(self: *const ScaledFont) text_area.Measure {
+        return .{ .context = self, .width = width };
+    }
+    fn width(context: *const anyopaque, bytes: []const u8) f64 {
+        const self: *const ScaledFont = @ptrCast(@alignCast(context));
+        return fonts.measureWidthF(bytes, self.font, @floatCast(self.size), self.scale) catch 0;
+    }
+};
+
 /// Line pitch for text at `size`.
 pub fn lineHeight(cr: *anyopaque, size: f64) f64 {
-    const metrics = cairo.fontMetrics(cr, size);
-    return @ceil((metrics.ascent + metrics.descent) * 1.3);
+    return (ScaledFont{ .scale = cairo.scaleOf(cr), .size = size }).pitch();
 }
 
 pub const Options = struct {
     size: f64,
+    font: fonts.Font = .manrope,
     focused: bool,
     /// Byte offsets; equal for no selection.
     selection: [2]usize = .{ 0, 0 },
@@ -54,11 +79,11 @@ pub const Options = struct {
 /// Paints `text`, laid out in `layout` for `area.w`, inside `area`.
 pub fn paint(cr_any: *anyopaque, area: Rect, text: []const u8, layout: *const text_area.Layout, options: Options) void {
     const cr: *c.cairo_t = @ptrCast(cr_any);
-    const line_h = lineHeight(cr_any, options.size);
-    const metrics = cairo.fontMetrics(cr_any, options.size);
+    const measurer: ScaledFont = .{ .scale = cairo.scaleOf(cr_any), .size = options.size, .font = options.font };
+    const line_h = measurer.pitch();
+    const metrics = measurer.metrics();
     const ink_h = metrics.ascent + metrics.descent;
     const pad = (line_h - ink_h) / 2;
-    var measurer: CairoMeasure = .{ .cr = cr_any, .size = options.size };
     const measure = measurer.measure();
 
     c.cairo_save(cr);
@@ -71,7 +96,7 @@ pub fn paint(cr_any: *anyopaque, area: Rect, text: []const u8, layout: *const te
             var faint = options.fg;
             faint[3] *= 0.5;
             cairo.setSource(cr_any, faint);
-            cairo.drawText(cr_any, hint, area.x, area.y + pad + metrics.ascent - options.scroll, options.size, false);
+            cairo.drawTextFont(cr_any, hint, area.x, area.y + pad + metrics.ascent - options.scroll, options.size, options.font);
         }
     }
 
@@ -99,20 +124,20 @@ pub fn paint(cr_any: *anyopaque, area: Rect, text: []const u8, layout: *const te
         const baseline = top + pad + metrics.ascent;
         const preedit_here = options.focused and options.preedit.len > 0 and i == caret.line;
         if (!preedit_here) {
-            cairo.drawText(cr_any, text[line.start..line.end], area.x, baseline, options.size, false);
+            cairo.drawTextFont(cr_any, text[line.start..line.end], area.x, baseline, options.size, options.font);
             continue;
         }
         // The composition sits at the caret; what follows moves right of it.
         const at = std.math.clamp(options.cursor, line.start, line.end);
         const before_w = measure.of(text[line.start..at]);
         const preedit_w = measure.of(options.preedit);
-        cairo.drawText(cr_any, text[line.start..at], area.x, baseline, options.size, false);
+        cairo.drawTextFont(cr_any, text[line.start..at], area.x, baseline, options.size, options.font);
         cairo.setSource(cr_any, options.accent);
-        cairo.drawText(cr_any, options.preedit, area.x + before_w, baseline, options.size, false);
+        cairo.drawTextFont(cr_any, options.preedit, area.x + before_w, baseline, options.size, options.font);
         c.cairo_rectangle(cr, area.x + before_w, top + pad + ink_h - 1, preedit_w, 1);
         c.cairo_fill(cr);
         cairo.setSource(cr_any, options.fg);
-        cairo.drawText(cr_any, text[at..line.end], area.x + before_w + preedit_w, baseline, options.size, false);
+        cairo.drawTextFont(cr_any, text[at..line.end], area.x + before_w + preedit_w, baseline, options.size, options.font);
     }
 
     if (options.focused) {
