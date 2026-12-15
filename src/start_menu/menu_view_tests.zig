@@ -163,11 +163,12 @@ test "a running app's windows and actions lay out and paint" {
         .{ .action = .close_all, .label = "Close All Windows" },
     };
     var s = spec(.home, "");
-    s.windows = .{ .app_index = 1, .app_name = "Files", .fallback_icon = .folder, .windows = &windows, .actions = &actions, .selected = 0, .callbacks = windows_callbacks };
+    s.windows = .{ .app_index = 1, .app_name = "Files", .fallback_icon = .folder, .windows = &windows, .actions = &actions, .selected = 0, .preview_cards = true, .callbacks = windows_callbacks };
     try render("windows", s, "amber-dusk", null);
     var wide = launcherSpec(.home, "");
     wide.windows = s.windows;
     wide.windows.?.action_columns = 2;
+    wide.windows.?.preview_cards = false;
     try renderAt("launcher-windows", wide, "amber-dusk", null, 768, 540);
     s.windows.?.selected = 4;
     try render("windows-action", s, "rediwm-light", null);

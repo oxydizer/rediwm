@@ -49,10 +49,12 @@ pub const Spec = struct {
     selected: ?usize = 0,
     /// Actions per line: the centred launcher lays them out two by two.
     action_columns: usize = 1,
+    preview_cards: bool = false,
     callbacks: Callbacks,
 };
 
 pub const row_height: f32 = 44;
+pub const card_height: f32 = 148;
 pub const icon_size: f32 = 28;
 
 pub fn rowCount(spec: Spec) usize {
@@ -64,7 +66,7 @@ pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) ![]Widg
     var kids: std.ArrayList(Widget) = .empty;
     try kids.append(a, try backRow(a, owner, spec, theme));
     try kids.append(a, try heading(a, i18n.tr("Open Windows"), theme));
-    for (spec.windows, 0..) |window, i| try kids.append(a, try windowRow(a, owner, spec, window, i, theme));
+    for (spec.windows, 0..) |window, i| try kids.append(a, if (spec.preview_cards) try windowCard(a, owner, spec, window, i, theme) else try windowRow(a, owner, spec, window, i, theme));
     if (spec.actions.len > 0) {
         try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 6 } });
         try kids.append(a, try heading(a, i18n.tr("Window Manager"), theme));
@@ -132,6 +134,49 @@ fn heading(a: Allocator, label: []const u8, theme: Theme) !Widget {
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 26 },
         .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = label, .font_size = 11.5, .weight = 600, .color = theme.dim } } }}),
+    };
+}
+
+fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index: usize, theme: Theme) !Widget {
+    const selected = spec.selected == index;
+    const styles = rowStyles(theme, selected);
+    var controls: std.ArrayList(Widget) = .empty;
+    try controls.append(a, .{ .kind = .container, .width = .{ .flex = 1 } });
+    if (window.floating) |floating| try controls.append(a, iconButton(
+        "window_float",
+        if (floating) .desktop_tiles else .desktop_canvas,
+        if (floating) i18n.tr("Tile window") else i18n.tr("Float window"),
+        owner,
+        index,
+        spec.callbacks.toggle_float,
+    ));
+    try controls.append(a, iconButton("window_close", .close, i18n.tr("Close window"), owner, index, spec.callbacks.close));
+    return .{
+        .name = "drill_window",
+        .kind = .{ .row = .{
+            .owner = owner,
+            .id = index,
+            .on_click = spec.callbacks.focus,
+            .selected = selected,
+            .background = .{ .color = theme.surface, .radius = theme.radius, .border_width = 1, .border_color = theme.border_soft },
+            .hover_background = styles.hover,
+        } },
+        .direction = .column,
+        .@"align" = .stretch,
+        .padding = .{ .left = 7, .right = 7, .top = 6, .bottom = 6 },
+        .margin = .{ .bottom = 6 },
+        .width = .{ .percent = 1 },
+        .height = .{ .fixed = card_height },
+        .children = try a.dupe(Widget, &.{
+            .{ .name = "preview_controls", .kind = .container, .direction = .row, .gap = 4, .height = .{ .fixed = 26 }, .children = try controls.toOwnedSlice(a) },
+            .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .center, .height = .{ .flex = 1 }, .children = try a.dupe(Widget, &.{
+                .{ .kind = .{ .icon = .{ .id = spec.fallback_icon, .color = theme.dim } }, .width = .{ .fixed = 27 }, .height = .{ .fixed = 27 } },
+            }) },
+            .{ .name = "preview_caption", .kind = .container, .direction = .column, .@"align" = .stretch, .height = .{ .fixed = 34 }, .children = try a.dupe(Widget, &.{
+                .{ .kind = .{ .text = .{ .content = window.title, .font_size = 13, .weight = 600, .color = theme.fg } }, .height = .{ .fixed = 18 } },
+                .{ .kind = .{ .text = .{ .content = window.detail, .font_size = 10.5, .family = .mono, .color = if (window.focused) theme.accent else theme.dim } }, .height = .{ .fixed = 16 } },
+            }) },
+        }),
     };
 }
 

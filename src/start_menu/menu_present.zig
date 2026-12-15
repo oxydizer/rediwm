@@ -278,6 +278,7 @@ pub fn paintContent(menu: *StartMenu) void {
     menu.buffer_node.setDestSize(menu.panel_box.width, menu.panel_box.height);
     buf.base.drop();
     panel_present.addPaint(elapsed_ns);
+    menu.previews.chrome_stamp +%= 1;
     menu.dirty = false;
 }
 

@@ -162,6 +162,7 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
         .actions = actions.items,
         .selected = drill.selected,
         .action_columns = if (menu.mode == .launcher) 2 else 1,
+        .preview_cards = menu.mode == .start,
         .callbacks = callbacks,
     };
 }
