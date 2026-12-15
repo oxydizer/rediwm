@@ -8,8 +8,7 @@
 //! The front's titlebar shows every member's tabs, one segment each; strip
 //! ids pack the member's slot (`toplevel/tabs.zig`, `tabOwner`).
 //!
-//! Not yet: a tiled front's slot is not handed over (the new front is laid
-//! out afresh), and Always on Top stays per window.
+//! Not yet: Always on Top stays per window.
 const std = @import("std");
 const Toplevel = @import("Toplevel.zig");
 const gpa = @import("main.zig").gpa;
@@ -199,7 +198,7 @@ fn remove(member: *Toplevel) ?*Toplevel {
     if (group.front == member) {
         const next = group.members.items[@min(index, group.members.items.len - 1)];
         group.front = next;
-        copyPlace(member, next);
+        handOver(member, next);
         // A minimized group stays minimized.
         if (!member.minimized) next.restore();
     }
@@ -225,10 +224,31 @@ pub fn bringToFront(member: *Toplevel) void {
     if (old == member) return;
     group.setClosing(null);
     group.front = member;
-    copyPlace(old, member);
+    handOver(old, member);
     member.restore();
     old.minimize();
     repaint(member);
+}
+
+/// Makes `to` the group's window in `from`'s place: `copyPlace`, plus the
+/// layout `from` is part of. A snapped tile goes with it; an automatic tile
+/// (tree leaf or scrolling column) is keyed by `workspace_order`, so the two
+/// swap orders and `to` takes `from`'s leaf, as a launch placeholder hands
+/// its leaf on. Its own float choice follows too: the group floats or tiles
+/// as one. `from` keeps `to`'s old order: it is hidden, or leaving the group
+/// as a window of its own that is laid out afresh.
+fn handOver(from: *Toplevel, to: *Toplevel) void {
+    copyPlace(from, to);
+    if (!from.in_world or !to.in_world) return;
+    if (from.tile) |tile| {
+        if (from.currentOutput()) |output| to.setTiledOn(output, tile);
+    } else if (to.tile != null) to.dropTile();
+    to.auto_float = from.auto_float;
+    to.auto_float_override = from.auto_float_override;
+    if (from.workspace_id == to.workspace_id) std.mem.swap(u64, &from.workspace_order, &to.workspace_order);
+    // It takes `from`'s leaf, not one it may have held before it joined.
+    to.auto_reinsert = null;
+    to.server.world.workspaces.tiler.schedule(to.server);
 }
 
 /// Gives `to` the place `from` has: workspace, maximized or fullscreen

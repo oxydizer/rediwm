@@ -308,8 +308,16 @@ integration suites for what changed.
   generic glyph; one still loading draws nothing until the icon service's
   wake repaints the chrome (icon ids are in the layout hash). A group of one
   client's windows has no icons and looks like a single window.
-  Still to do in phase 1: a tiled front's
-  slot handed over (the new front is laid out afresh, and a window that
-  leaves by drag is placed under the pointer even if tiling then moves it),
-  Always on Top per group, and one taskbar entry per group checked against
-  the switcher and cover flow.
+* Phase 1, step 3d (tiled groups): a new front takes the old front's layout
+  (`TabGroup.handOver`, on switching and when the front leaves or closes).
+  A snapped tile is set on it; an automatic tile, a tree leaf or a
+  scrolling column, is keyed by `workspace_order`, so the two swap orders
+  and the new front takes the old one's leaf, the way a launch placeholder
+  hands its leaf on. The old front's float choice (`auto_float`,
+  `auto_float_override`) goes with it, so the group floats or tiles as one,
+  and the leaving window keeps it. A window that leaves gets a tile of its
+  own; one that leaves by drag on a tiling desktop is placed under the
+  pointer and then tiled. `tests/tab_groups.py` runs a second session on a
+  tiling desktop.
+  Still to do in phase 1: Always on Top per group, and one taskbar entry
+  per group checked against the switcher and cover flow.
