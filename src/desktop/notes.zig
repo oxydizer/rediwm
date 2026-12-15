@@ -99,7 +99,8 @@ pub const Board = struct {
     reordered: bool = false,
     save_at: ?i64 = null,
     save_by: i64 = 0,
-    unsaved: bool = false,
+    needs_snapshot: bool = false,
+    save_failed: bool = false,
 
     pub fn front(self: *Board) *Note {
         return &self.items.items[self.items.items.len - 1];
@@ -129,7 +130,7 @@ pub const Board = struct {
         const typing_pause_ms = 400;
         const continuous_typing_ms = 2500;
         if (self.save_at == null) self.save_by = now + continuous_typing_ms;
-        self.unsaved = true;
+        self.needs_snapshot = true;
         self.save_at = if (typing) @min(now + typing_pause_ms, self.save_by) else now;
     }
 
@@ -176,6 +177,11 @@ pub fn syncLayout(app: *App) void {
 
 pub fn load(app: *App) void {
     const board = &app.notes;
+    const failed = app.worker.notes_save_failed.load(.acquire);
+    if (board.save_failed != failed) {
+        board.save_failed = failed;
+        board.invalidate();
+    }
     if (board.ready or board.failed) return;
     var result = app.worker.takeNotes() orelse return;
     defer result.deinit();
@@ -262,14 +268,14 @@ pub fn askDelete(app: *App) void {
 pub fn flush(app: *App) void {
     const board = &app.notes;
     board.save_at = null;
-    if (!board.unsaved or !board.ready) return;
+    if (!board.needs_snapshot or !board.ready) return;
     var records: [store.max_notes]store.Record = undefined;
     for (board.items.items, 0..) |*note, i| records[i] = note.record();
     app.worker.saveNotes(records[0..board.items.items.len]) catch {
         app.notify("{s}", .{i18n.tr("Could not save sticky notes.")});
         return;
     };
-    board.unsaved = false;
+    board.needs_snapshot = false;
 }
 
 pub fn deinit(app: *App) void {

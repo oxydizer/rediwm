@@ -212,6 +212,24 @@ def run(tmp):
         wait_for(lambda: notes(path) == [], "empty note required confirmation")
     assert notes(path) == []
 
+    with desktop(tmp, 1) as ipc:
+        new_note(ipc, PRIMARY, 101, 103)
+        ipc.type_text("Before")
+        saved(path, body="Before")
+        header = (90, 43, 300, 68)
+        original = frame(tmp, ipc, PRIMARY).crop(header)
+        # A directory at the file path makes atomic replacement fail even as root.
+        backup = path.with_suffix(".backup")
+        path.rename(backup)
+        path.mkdir()
+        ipc.type_text(" recovery")
+        wait_for(lambda: changed(original, frame(tmp, ipc, PRIMARY).crop(header)), "missing unsaved warning")
+        assert notes(backup)[0]["body"] == "Before"
+        path.rmdir()
+        backup.rename(path)
+        saved(path, body="Before recovery")
+        wait_for(lambda: not changed(original, frame(tmp, ipc, PRIMARY).crop(header)), "stale unsaved warning")
+
     damaged = b'{"version":1,"notes":['
     path.write_bytes(damaged)
     with desktop(tmp, 1) as ipc:

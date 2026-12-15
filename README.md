@@ -87,7 +87,9 @@ Right-click a note to change its accent colour or background opacity.
 Notes stay below windows and out of the taskbar. They save automatically as plain text in
 `$XDG_DATA_HOME/rediwm/sticky-notes.json` (normally
 `~/.local/share/rediwm/sticky-notes.json`). Disabling the desktop hides them
-until you enable it again.
+until you enable it again. If a write fails, the note headers show **Unsaved**
+and RediWM retries every five seconds. Check disk space and permissions
+before logging out. Closing the session while writes still fail can lose edits.
 
 ## 📦 Native applications
 

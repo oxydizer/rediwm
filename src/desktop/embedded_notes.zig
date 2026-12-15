@@ -81,7 +81,7 @@ pub fn draw(self: *Desktop, cr: *c.cairo_t, note: *Note) void {
         else => .none,
     } else .none;
     c.cairo_translate(cr, @floatFromInt(note.rect.x), @floatFromInt(note.rect.y));
-    note.card.paint(cr, note.rect.w, note.rect.h, note.scale, if (front) board.focus else null, note.hover, pressed);
+    note.card.paint(cr, note.rect.w, note.rect.h, note.scale, if (front) board.focus else null, note.hover, pressed, board.save_failed);
 }
 
 pub fn screen(ctx: ?*anyopaque, target: host.ScreenTarget) ?host.Screen {

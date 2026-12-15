@@ -463,7 +463,8 @@ while the filter is active, before and after the restart.
 
 Run `python3 tests/desktop_notes.py` for sticky note input, text clipboard,
 movement between differently scaled monitors, save and restore on restart,
-and deletion. It uses isolated data directories and headless IPC screenshots.
+failed-save recovery without further edits, and deletion. It uses
+isolated data directories and headless IPC screenshots.
 
 Run `python3 tests/desktop_canvas.py` for Canvas fit zoom, edge panning,
 arrow pixels, drag suppression, Settings persistence and live reload. Repeat with

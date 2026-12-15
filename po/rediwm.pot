@@ -8924,6 +8924,10 @@ msgstr ""
 msgid "Sticky notes are still loading."
 msgstr ""
 
+#: src/desktop/watcher.zig
+msgid "Sticky notes are unsaved. Check disk space and permissions. Retrying automatically."
+msgstr ""
+
 #: src/files/app_torrent_browse.zig
 msgid "Still downloading"
 msgstr ""
@@ -10260,6 +10264,10 @@ msgstr ""
 msgid "Unsaved work will be lost."
 msgstr ""
 
+#: src/desktop/note_card.zig
+msgid "Unsaved — retrying…"
+msgstr ""
+
 #: src/images/app_thumbs.zig
 msgid "Unsupported image, missing decoder, or file unavailable"
 msgstr ""
@@ -11419,10 +11427,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "running apps indicator"
-msgstr ""
-
-#: src/desktop/watcher.zig
-msgid "save sticky notes"
 msgstr ""
 
 #: src/control_center/search_index.zig

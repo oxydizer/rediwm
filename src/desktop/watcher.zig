@@ -225,6 +225,9 @@ pub const Worker = struct {
     /// Immutable snapshots exchanged separately from the icon directory.
     initial_notes: ?note_store.Snapshot = null,
     pending_notes: ?note_store.Snapshot = null,
+    notes_save_failed: std.atomic.Value(bool) = .init(false),
+    // Only the worker thread reads or changes the retry deadline.
+    notes_retry_at: ?i64 = null,
     notes_writable: bool = false,
     commands: std.ArrayList(Command) = .empty,
     stop: std.atomic.Value(bool) = .init(false),
@@ -714,8 +717,7 @@ pub const Worker = struct {
         signal(self.wake_worker);
     }
 
-    /// Retain a failed write for a final try on shutdown. Only a new snapshot
-    /// supersedes it. Unrelated wakeups never retry disk I/O.
+    /// Retry the latest snapshot on its deadline, a new edit or shutdown.
     fn flushNotes(self: *Worker, unsaved: *?note_store.Snapshot, final: bool) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         const pending = self.pending_notes;
@@ -724,18 +726,28 @@ pub const Worker = struct {
         if (pending) |newest| {
             if (unsaved.*) |*old| old.deinit();
             unsaved.* = newest;
-        } else if (!final) return;
+        } else if (!final) {
+            const deadline = self.notes_retry_at orelse return;
+            if (platform.clock.monotonicMs() < deadline) return;
+        }
 
         var snapshot = unsaved.* orelse return;
         note_store.save(self.io, self.environ, snapshot.notes) catch |err| {
             if (!final) {
-                self.reportError(i18n.tr("save sticky notes"), err);
+                const retry_ms = 5000;
+                self.notes_retry_at = platform.clock.monotonicMs() + retry_ms;
+                if (!self.notes_save_failed.swap(true, .acq_rel)) {
+                    std.log.warn("saving sticky notes: {}", .{err});
+                    self.publishVolumeNotice(i18n.tr("Sticky notes are unsaved. Check disk space and permissions. Retrying automatically."));
+                }
                 return;
             }
             std.log.err("could not save sticky notes on shutdown: {}", .{err});
         };
         snapshot.deinit();
         unsaved.* = null;
+        self.notes_retry_at = null;
+        if (!final and self.notes_save_failed.swap(false, .acq_rel)) signal(self.wake_main);
     }
 
     fn run(self: *Worker) void {
@@ -830,9 +842,12 @@ pub const Worker = struct {
                 .{ .fd = self.volume_storage.monitorFd(), .events = c.POLLIN, .revents = 0 },
                 .{ .fd = self.volume_storage.mount_fd, .events = c.POLLPRI, .revents = 0 },
             };
-            // Only a failed watch retry needs a clock; commands and
-            // filesystem changes wake the poll directly.
-            const timeout: c_int = if (watcher.fd >= 0 and watch < 0) 1000 else -1;
+            // Sleep indefinitely unless a failed watch or save needs a retry.
+            var timeout: c_int = if (watcher.fd >= 0 and watch < 0) 1000 else -1;
+            if (self.notes_retry_at) |deadline| {
+                const remaining: c_int = @intCast(@max(0, deadline - platform.clock.monotonicMs()));
+                timeout = if (timeout < 0) remaining else @min(timeout, remaining);
+            }
             _ = c.poll(&fds, fds.len, timeout);
             if (fds[0].revents & c.POLLIN != 0) drain(self.wake_worker);
             if (fds[3].revents & c.POLLIN != 0 and self.volume_storage.drain())

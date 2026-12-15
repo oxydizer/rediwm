@@ -191,7 +191,7 @@ pub const Card = struct {
         self.goal_x = null;
     }
 
-    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit) void {
+    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit, save_failed: bool) void {
         const cr: *c.cairo_t = @ptrCast(cr_any);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
@@ -201,7 +201,7 @@ pub const Card = struct {
         palette.fg[3] = 1;
         paintPanel(cr, geo, self.opacity, palette);
         self.paintButtons(cr, geo, hover, pressed, palette);
-        self.paintTitle(cr, geo, scale, focus == .title, palette);
+        self.paintTitle(cr, geo, scale, focus == .title, palette, save_failed);
 
         const face = measureFor(.body, scale);
         self.wrap(geo.body, &face) catch return;
@@ -212,12 +212,12 @@ pub const Card = struct {
         area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.body, face, palette, focus == .body, self.body.scroll));
     }
 
-    fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme) void {
+    fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme, save_failed: bool) void {
         const face = measureFor(.title, scale);
         const x: f64 = @floatFromInt(geo.title.x);
         const width: f64 = @floatFromInt(geo.title.w);
         const y = geo.title.centerY() - face.pitch() / 2;
-        const text = self.title.text.items;
+        const text = if (save_failed and !focused) i18n.tr("Unsaved — retrying…") else self.title.text.items;
         const extent = face.measure().of(text);
         cairo.setSource(cr, palette.accent);
         c.cairo_rectangle(cr, 16, @floatFromInt(geo.header.h - 2), 24 + @min(width, extent + 8), 2);
