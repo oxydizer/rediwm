@@ -225,7 +225,7 @@ fn dropTask(self: *Coordinator, task: io_service_tasks.Task) void {
             if (request.window_id == policy.policy_window_id)
                 self.finishPolicyRename(null, request.tag)
             else
-                self.service.cancelReplyReservation(request.window_id);
+                self.service.failReply(request.window_id, request.tag);
         },
         .scan_staging => |scan| {
             self.allocator.free(scan.path);
@@ -270,7 +270,7 @@ fn collect(self: *Coordinator, from: Lane) void {
             } else if (replied.reply) |reply|
                 self.service.deliverReply(replied.window_id, reply)
             else
-                self.service.cancelReplyReservation(replied.window_id),
+                self.service.failReply(replied.window_id, replied.tag),
             .scanned => |*scanned| self.finishScan(scanned.token, &scanned.scan),
         }
     }
@@ -910,7 +910,10 @@ fn discardBacklog(self: *Coordinator, backlog: *std.ArrayList(io_service_tasks.T
             );
             self.allocator.free(delete.path);
         },
-        .request => |request| request.payload.deinit(),
+        .request => |request| {
+            request.payload.deinit();
+            if (request.window_id != policy.policy_window_id) self.service.failReply(request.window_id, request.tag);
+        },
         .scan_staging => |scan| self.allocator.free(scan.path),
     };
     backlog.clearRetainingCapacity();

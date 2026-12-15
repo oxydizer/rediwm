@@ -122,6 +122,7 @@ pub fn stepService(self: *App) void {
     link.outbox.flush(handle) catch |err| {
         std.log.warn("Files service command refused: {s}", .{@errorName(err)});
     };
+    app_requests.takeRefusals(self);
     app_ghosts.updateWatches(self);
     app_transfers.checkConflicts(self);
     @import("app_archives.zig").openPendingPasswordDialog(self);
@@ -129,6 +130,7 @@ pub fn stepService(self: *App) void {
     link.dirty = false;
     var records: [16]io_service.JobRecord = undefined;
     link.last_fetch = link.reader.fetch(handle, &records) catch |err| {
+        if (err == error.WindowClosed) app_requests.deinitPending(self);
         std.log.warn("Files job records unreadable: {s}", .{@errorName(err)});
         link.reader.pending = false;
         return;

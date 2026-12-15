@@ -147,19 +147,32 @@ pub fn takeReplies(self: *App) void {
     const link = &self.service;
     const handle = link.handle orelse return;
     while (link.request_count > 0) {
-        const reply = (handle.takeReply() catch |err| switch (err) {
+        const event = (handle.takeReply() catch |err| switch (err) {
             // Retried on the next turn (`serviceTimeout`).
             error.ServiceBusy => {
                 link.dirty = true;
                 return;
             },
+            error.WindowClosed => return deinitPending(self),
             else => return,
         }) orelse return;
-        defer reply.destroy();
-        var pending = link.takeRequest(reply.tag) orelse continue;
-        defer pending.deinit(self.allocator);
-        finish(self, &pending, reply);
+        defer if (event.reply) |reply| reply.destroy();
+        retire(self, event.tag, event.reply);
     }
+}
+
+pub fn takeRefusals(self: *App) void {
+    while (self.service.outbox.rejected_requests.pop()) |tag| retire(self, tag, null);
+}
+
+fn retire(self: *App, tag: u64, reply: ?*io_service.Reply) void {
+    var pending = self.service.takeRequest(tag) orelse return;
+    defer pending.deinit(self.allocator);
+    if (reply) |value| return finish(self, &pending, value);
+    if (pending == .chooser) {
+        var failure: io_requests.ChooserResult = .{ .verdict = .inaccessible };
+        self.finishChooser(&pending.chooser, &failure);
+    } else self.setStatusNotice(tr("Busy, try again"), true);
 }
 
 pub fn deinitPending(self: *App) void {
