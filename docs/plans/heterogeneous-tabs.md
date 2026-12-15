@@ -334,8 +334,13 @@ integration suites for what changed.
   toplevel list keeps every member, hidden ones as minimized. Layout saving
   (`workspace_persistence.zig`) stores a hidden member as not minimized, so
   after a restart members come back as windows of their own, all shown.
-* Known gap: layout undo (`layout_undo.zig`) snapshots `workspace_order`.
-  Undoing a tiling change made before the group's front switched gives the
-  orders back to the members that had them, so the shown front gets a new
-  tile and the layout shifts. Fix with phase 2 if it shows up in use.
+* Phase 1, step 3g (undo): a layout undo snapshot records which windows
+  were hidden group members (`group_hidden`). On apply (`layout_undo.find`)
+  those restore nothing, and an entry whose window is now hidden applies to
+  the group's current front, which holds the group's tile key after
+  `handOver`; the tree keys are renamed by window identity, so without this
+  the group's tile went to the hidden member. Undo has one slot and a tab
+  switch records a focus entry, so Super+Z right after a switch undoes the
+  focus: it now restores a hidden member (switching back) instead of
+  focusing a window that is not shown (`executeUndo`).
 * Phase 1 is complete.

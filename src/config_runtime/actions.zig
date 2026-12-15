@@ -737,7 +737,10 @@ fn executeUndo(server: *Server) ?undo.Kind {
         if (server.findToplevelById(focus_id)) |toplevel| {
             const ipc = @import("../ipc/handlers.zig");
             const previous = ipc.findFocusedToplevel(server);
-            server.world.focus(toplevel);
+            // A member behind its tab group's front is brought forward, so
+            // undoing a tab switch switches back instead of focusing a
+            // window that is not shown.
+            if (@import("../TabGroup.zig").hidden(toplevel)) toplevel.restore() else server.world.focus(toplevel);
             if (restored == null and previous != ipc.findFocusedToplevel(server)) restored = .focus;
         }
     }

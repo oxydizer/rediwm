@@ -9,8 +9,8 @@ strip joins it there, in front; dragging it out of a group onto no strip
 takes it out, under the pointer. Closing the window (Alt+F4, like the
 close button) closes every member, one after another, unless the user
 answers one of them (a prompt), which leaves the rest open. On a tiling
-desktop the group keeps one tile whichever member is in front, and
-Always on Top is the group's."""
+desktop the group keeps one tile whichever member is in front, Always on
+Top is the group's, and undoing a tab switch switches back."""
 import os
 from pathlib import Path
 import subprocess
@@ -314,6 +314,16 @@ def tiled(ipc, window, start, chips, settled, tmp, process, clients):
     settled()
     expect("tabs.first", "switching back did not keep the group's tile")
     assert not window("tabs.first").get("is_always_on_top")
+
+    # Undo right after a tab switch switches back, in the group's tile,
+    # instead of focusing the member that is now hidden.
+    ipc.action("restore_window", {"id": second})
+    settled()
+    expect("tabs.second", "the new front did not take the group's tile")
+    ipc.action("undo")
+    settled()
+    expect("tabs.first", "undoing the tab switch did not bring the old front back")
+    assert window("tabs.second")["is_minimized"]
 
     # The front leaves: the other member keeps the tile, the leaver gets one of its own.
     ipc.action("tab_group_leave", {"id": first})

@@ -7,6 +7,7 @@ const workspaces = @import("workspaces.zig");
 const tiling = @import("auto_tiling.zig");
 const undo = @import("undo.zig");
 const gpa = @import("main.zig").gpa;
+const TabGroup = @import("TabGroup.zig");
 pub const Snapshot = undo.LayoutSnapshot;
 
 pub fn capture(server: *Server, ids: []const u8) ?*Snapshot {
@@ -58,6 +59,7 @@ fn captureOwned(server: *Server, ids: []const u8) !*Snapshot {
             .tile_restore = top.tile_restore,
             .maximize_restore = top.maximize_restore,
             .reinsert = top.auto_reinsert,
+            .group_hidden = TabGroup.hidden(top),
         });
     }
     return snapshot;
@@ -111,7 +113,19 @@ pub fn commitGesture(server: *Server, resized: ?Resize) bool {
     return true;
 }
 
+/// The window a saved entry restores. A tab group's layout belongs to the
+/// group, not to a member: switching the front hands the tile key on
+/// (`TabGroup.handOver`), so what was saved for the member then in front
+/// applies to whichever member is in front now, and a member that was
+/// hidden then has nothing to restore.
 fn find(server: *Server, saved: Snapshot.Window) ?*Top {
+    if (saved.group_hidden) return null;
+    const top = findSaved(server, saved) orelse return null;
+    if (TabGroup.hidden(top)) return top.tab_group.?.front;
+    return top;
+}
+
+fn findSaved(server: *Server, saved: Snapshot.Window) ?*Top {
     if (server.findToplevelById(saved.id)) |top| return top;
     // Placeholder replacement hands its insertion identity to the real client.
     var iterator = server.world.toplevels.iterator(.forward);
