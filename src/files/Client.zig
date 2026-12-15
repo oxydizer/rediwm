@@ -203,19 +203,39 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
     }
 }
 
+/// Only the editable location/Search field in the Files toolbar.
+fn fieldTraceActive(self: *const Client) bool {
+    const anim = @import("ui").anim;
+    if (!self.configured or !self.focused or self.keyboard == null or self.app.menu != null or self.app.dialog != null or
+        !@import("app_kit").settings.textFieldFocusTrace() or !anim.enabled() or anim.reducedMotion()) return false;
+    return if (self.app.search_visible) self.app.focus == .search else self.app.focus == .location_bar;
+}
+
+pub fn stepFieldTrace(self: *Client, now: i64) void {
+    const anim = @import("ui").anim;
+    const phase = if (self.fieldTraceActive()) anim.outlinePhase(now) else null;
+    if (phase == self.app.field_trace_phase) return;
+    self.app.field_trace_phase = phase;
+    self.app.addDamage(@import("header.zig").field(self.app.w, self.app.trashContext()));
+}
+
 /// Worker results, the preview helper, clipboard pipes and input all wake
 /// the poll, including file-operation state changes. Only animation and
 /// known deadlines need a timeout; an idle window sleeps.
 pub fn pollTimeout(self: *Client) c_int {
     if (self.app.folder_dwell.progress != null) return @import("ui").folder_dwell.frame_ms;
     if (self.app.wheel_glide.active() or self.app.selectionNeedsScroll() or self.app.hover_active or self.app.layout_active or self.app.scroll_appearance.active or self.app.sidebar_scroll_appearance.active or self.app.horizontal_appearance.active or self.app.terminal.active or self.app.terminal.bar.active) return 16;
-    if (self.app.hasRunningFolderSize()) return 33;
+    const now = app_mod.nowMs();
     var deadline: ?i64 = self.app.torrents.retry_at;
+    if (self.app.hasRunningFolderSize()) deadline = earlier(deadline, now + 33);
+    if (self.fieldTraceActive()) {
+        const period = @import("ui").anim.outline_tick_ms;
+        deadline = earlier(deadline, now + period - @mod(now, period));
+    }
     // Folder-size notifications can arrive while all other UI work is idle.
     if (self.app.size_owner != null) deadline = earlier(deadline, app_mod.nowMs() + 250);
     if (self.app.terminal.close_at) |at| deadline = earlier(deadline, at);
     if (self.app.terminal.selection_drag.deadline) |at| deadline = earlier(deadline, at);
-    const now = app_mod.nowMs();
     if (self.primary.timeoutMs(now)) |wait| deadline = earlier(deadline, now + wait);
     if (self.app.terminal.visible) if (self.app.terminal.bar.deadline) |at| {
         deadline = earlier(deadline, at);

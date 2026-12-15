@@ -411,6 +411,7 @@ pub const App = struct {
 
     // Focus & location field
     focus: Focus = .file_view,
+    field_trace_phase: ?f32 = null,
     location: Editor = .{},
     text_dragging: bool = false,
     edit_revision: usize = 0,

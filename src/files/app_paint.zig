@@ -539,6 +539,7 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
     editor_field.draw(cr, edit, rect, .{
         .font_size = self.fieldFontSize(edit),
         .focused = focused,
+        .trace_phase = if (focused and isHeaderEditor(self, edit)) self.field_trace_phase else null,
         .search = search,
         .compact = isHeaderEditor(self, edit),
         .hint = hint,

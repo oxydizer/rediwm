@@ -215,6 +215,7 @@ pub fn step(self: *Client) !void {
     @import("app_torrent_browse.zig").step(&self.app);
     self.app.sync();
     @import("client_dnd.zig").stepFolderDwell(self);
+    self.stepFieldTrace(app_mod.nowMs());
     self.app.stepService();
     self.app.syncBookmarkGeneration();
     self.stepArchiveDrag();

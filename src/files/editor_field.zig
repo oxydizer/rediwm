@@ -19,6 +19,7 @@ const setSource = shell_ui.setSource;
 pub const Paint = struct {
     font_size: f64,
     focused: bool,
+    trace_phase: ?f32 = null,
     search: bool = false,
     compact: bool = false,
     hint: ?[]const u8 = null,
@@ -56,7 +57,7 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
     const palette = ui_theme.shellPalette();
     if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) })) |begun| {
         var layer = begun;
-        _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(options.search, compact), .{ .focused = focused });
+        _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(options.search, compact), .{ .focused = focused, .trace_phase = options.trace_phase });
         layer.finish();
     }
     const area = textArea(rect, options.search, compact);
@@ -198,5 +199,35 @@ test "composition hit testing follows painted prefix and suffix" {
         const after = hitAtWithPreedit(&edit, area, 14, scale, origin + prefix + width + suffix * 0.75, false, composition).?;
         try std.testing.expectEqual(@as(usize, 1), after.character);
         try std.testing.expectEqual(@as(usize, 2), after.caret);
+    }
+}
+
+test "Files toolbar renders a moving trace only on the focused editor" {
+    const render = struct {
+        fn hash(focused: bool, phase: ?f32, search: bool) !u64 {
+            const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 200, 40) orelse return error.TestUnexpectedResult;
+            defer c.cairo_surface_destroy(surface);
+            const cr = c.cairo_create(surface) orelse return error.TestUnexpectedResult;
+            defer c.cairo_destroy(cr);
+            var edit: Editor = .{};
+            draw(cr, &edit, .{ .x = 2, .y = 2, .w = 196, .h = 36 }, .{
+                .font_size = 13,
+                .focused = focused,
+                .compact = true,
+                .search = search,
+                .trace_phase = phase,
+            });
+            c.cairo_surface_flush(surface);
+            const pixels = c.cairo_image_surface_get_data(surface) orelse return error.TestUnexpectedResult;
+            const bytes: usize = @intCast(c.cairo_image_surface_get_stride(surface) * 40);
+            return std.hash.Wyhash.hash(0, pixels[0..bytes]);
+        }
+    };
+    for ([_]bool{ false, true }) |search| {
+        const plain = try render.hash(true, null, search);
+        const start = try render.hash(true, 0, search);
+        try std.testing.expect(plain != start);
+        try std.testing.expect(start != try render.hash(true, 0.5, search));
+        try std.testing.expectEqual(try render.hash(false, null, search), try render.hash(false, 0.5, search));
     }
 }
