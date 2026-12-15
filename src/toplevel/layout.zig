@@ -13,6 +13,15 @@ const ConfigureWait = Toplevel.ConfigureWait;
 const RestoreGeometry = Toplevel.RestoreGeometry;
 
 pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
+    setMaximizedRouted(toplevel, output, true);
+}
+
+/// Used only after a tab member has already committed the maximize size.
+pub fn showPreparedMaximized(toplevel: *Toplevel, output: *Output) void {
+    setMaximizedRouted(toplevel, output, false);
+}
+
+fn setMaximizedRouted(toplevel: *Toplevel, output: *Output, animate: bool) void {
     toplevel.clearZoomBoost();
     toplevel.finishZoomAnimation();
     toplevel.maximized = true;
@@ -30,22 +39,7 @@ pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
         return;
     }
     toplevel.scroll_cover = false;
-    const panorama = @import("../world/panorama.zig");
-    const usable = panorama.maximizeFor(toplevel, output);
-    if (usable.width <= 0 or usable.height <= 0) return;
-
-    const decorated = toplevel.hasWindowedDecorations();
-    const border = if (decorated) chrome.frameBorder() else 0;
-    const rail_width = if (decorated) toplevel.railWidth() else 0;
-    const titlebar = if (decorated) toplevel.windowedTitleHeight() else 0;
-    const scale = toplevel.zoom();
-    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - 2 * border - rail_width;
-    const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.height)) / scale))) - titlebar - border;
-    if (width <= 0 or height <= 0) return;
-
-    const point = toplevel.server.world.toWorld(@floatFromInt(usable.x), @floatFromInt(usable.y));
-    const wx: i32 = @intFromFloat(@round(point.x));
-    const wy: i32 = @intFromFloat(@round(point.y));
+    const target = maximizeGeometry(toplevel, output) orelse return;
     if (toplevel.maximize_restore == null) {
         if (!toplevel.placed and !toplevel.in_world) {
             toplevel.setupInitialRestoreGeometry(output);
@@ -55,9 +49,14 @@ pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
         }
     }
     toplevel.dropTile();
-    toplevel.maximize_target = .{ .x = wx, .y = wy, .width = width, .height = height };
-    _ = toplevel.requestSizeAnimated(width, height);
-    toplevel.setPositionAnimated(wx, wy);
+    toplevel.maximize_target = target;
+    if (animate) {
+        _ = toplevel.requestSizeAnimated(target.width, target.height);
+        toplevel.setPositionAnimated(target.x, target.y);
+    } else {
+        toplevel.finishSizeAnimation();
+        toplevel.setPosition(target.x, target.y);
+    }
     toplevel.scheduleForcedGeometry();
 
     toplevel.syncForeign();
@@ -66,6 +65,27 @@ pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
         events.onWindowChanged(ipc, toplevel);
         ipc.wait_mgr.checkAll();
     }
+}
+
+/// The same frame and client size used for maximize, without changing state.
+pub fn maximizeGeometry(toplevel: *Toplevel, output: *Output) ?RestoreGeometry {
+    const panorama = @import("../world/panorama.zig");
+    const usable = panorama.maximizeFor(toplevel, output);
+    if (usable.width <= 0 or usable.height <= 0) return null;
+
+    const decorated = toplevel.hasWindowedDecorations();
+    const border = if (decorated) chrome.frameBorder() else 0;
+    const rail_width = if (decorated) toplevel.railWidth() else 0;
+    const titlebar = if (decorated) toplevel.windowedTitleHeight() else 0;
+    const scale = toplevel.zoom();
+    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - 2 * border - rail_width;
+    const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.height)) / scale))) - titlebar - border;
+    if (width <= 0 or height <= 0) return null;
+
+    const point = toplevel.server.world.toWorld(@floatFromInt(usable.x), @floatFromInt(usable.y));
+    const wx: i32 = @intFromFloat(@round(point.x));
+    const wy: i32 = @intFromFloat(@round(point.y));
+    return .{ .x = wx, .y = wy, .width = width, .height = height };
 }
 
 pub fn setFullscreenOn(toplevel: *Toplevel, output: *Output) void {

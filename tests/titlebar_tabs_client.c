@@ -199,11 +199,48 @@ static void tabs_global(void *d, struct wl_registry *r, uint32_t id, const char 
 }
 static const struct wl_registry_listener tabs_registry = {tabs_global, removed};
 
+// Hold a size configure for the first surface, without blocking roundtrips.
+static int hold_size, painted_w, painted_h, held_w, held_h;
+static uint32_t held_serial;
+static void holdable_configure(void *data, struct xdg_surface *xs, uint32_t serial) {
+  if (hold_size && painted_w > 0 && (width != painted_w || height != painted_h)) {
+    held_serial = serial;
+    held_w = width;
+    held_h = height;
+    printf("held_size %u %d %d\n", serial, width, height);
+    return;
+  }
+  held_serial = 0;  // This configure supersedes the held serial.
+  configured(data, xs, serial);
+  painted_w = width;
+  painted_h = height;
+}
+
+static const struct xdg_surface_listener holdable_listener = {holdable_configure};
+
 static void command(char *line) {
   unsigned enabled;
   struct window *first = &windows[0];
   if (sscanf(line, "set %u", &enabled) == 1) {
     rediwm_titlebar_tabs_v1_set_always_on_top(first->strip, enabled);
+  } else if (!strcmp(line, "hold-size")) {
+    hold_size = 1;
+    held_serial = 0;
+    held_w = held_h = 0;
+  } else if (!strcmp(line, "ack-held-size")) {
+    assert(held_serial);
+    xdg_surface_ack_configure(xdg, held_serial);
+    held_serial = 0;
+    wl_surface_commit(surface);  // ACK only, keep the existing buffer.
+  } else if (!strcmp(line, "release-held-size")) {
+    assert(held_w > 0 && held_h > 0);
+    hold_size = 0;
+    if (held_serial) xdg_surface_ack_configure(xdg, held_serial);
+    width = painted_w = held_w;
+    height = painted_h = held_h;
+    held_serial = 0;
+    paint(surface, width, height, test_fill);
+    wl_surface_commit(surface);
   } else if (!strncmp(line, "publish ", 8)) {
     // One tab titled by the rest of the line, as an app with one tab shows it.
     rediwm_titlebar_tabs_v1_add_tab(first->strip, 1, line + 8, NULL, 0);
@@ -248,7 +285,7 @@ int main(int argc, char **argv) {
   first->strip = rediwm_titlebar_tabs_manager_v1_get_titlebar_tabs(tabs_manager, surface);
   rediwm_titlebar_tabs_v1_add_listener(first->strip, &strip_listener, NULL);
   printf("bound %u\n", rediwm_titlebar_tabs_v1_get_version(first->strip));
-  xdg = xdg_wm_base_get_xdg_surface(wm, surface); xdg_surface_add_listener(xdg, &xdg_listener, NULL);
+  xdg = xdg_wm_base_get_xdg_surface(wm, surface); xdg_surface_add_listener(xdg, &holdable_listener, NULL);
   toplevel = xdg_surface_get_toplevel(xdg); xdg_toplevel_add_listener(toplevel, &top_listener, NULL);
   first->xdg = xdg;
   first->top = toplevel;

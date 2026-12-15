@@ -129,7 +129,14 @@ pub fn tabOwner(toplevel: *Toplevel, id: u64) ?TabOwner {
 /// is behind, and asks its client to select it.
 pub fn selectTab(toplevel: *Toplevel, id: u64) void {
     const owner = tabOwner(toplevel, id) orelse return;
-    if (TabGroup.hidden(owner.toplevel)) TabGroup.bringToFront(owner.toplevel);
+    if (toplevel.tab_group) |group| group.cancelSelection();
+    if (TabGroup.hidden(owner.toplevel)) {
+        if (TabGroup.deferSelection(owner.toplevel, owner.id)) {
+            if (owner.published.selectedId() != owner.id) owner.published.sendSelect(owner.id);
+            return;
+        }
+        TabGroup.bringToFront(owner.toplevel);
+    }
     if (owner.published.selectedId() != owner.id) owner.published.sendSelect(owner.id);
 }
 

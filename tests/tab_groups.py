@@ -19,7 +19,9 @@ client it moves into that window's strip (drop_on), in a group or not."""
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 
 from always_on_top_protocol import compile_client
 from desktop_zoom import wait_for
@@ -502,11 +504,72 @@ def between_apps(ipc, window, start, chips, settled, tmp, process, clients):
     print("PASS: tab groups between applications: a tab joins another client's group, moves within its own client's segment, and back; reordering crosses clients; a moved window joins a strip")
 
 
+def maximized_handoff(ipc, window, start, chips, settled, tmp, process, clients):
+    """A committed sized buffer, not merely a configure ACK, reveals the new front."""
+    del chips, process
+    first = start("tabs.front", strip="Front")
+    target = start("tabs.target", strip="Target")
+    slow = start("tabs.slow", strip="Slow")
+    for wid in (target, slow):
+        ipc.action("tab_group_join", {"id": wid, "into": first})
+    ipc.focus_window(first)
+    ipc.maximize(first)
+    settled()
+
+    def frame(wid):
+        return ipc.get_window_debug(wid)["chrome_box"]
+
+    def select(wid, title):
+        tree = ipc.get_widget_tree(f"window/{wid}")["widgets"]
+        tab = next(w["global_box"] for w in tree if w["name"].startswith("tab/") and w["label"] == title)
+        ipc.click_at(tab["x"] + min(18, tab["width"] // 2), tab["y"] + tab["height"] // 2)
+
+    def command(name, verb):
+        child = clients[name]
+        child.stdin.write(verb + "\n")
+        child.stdin.flush()
+        wait_for(lambda: f"ack {verb}\n" in (tmp / f"{name}.log").read_text(), verb)
+
+    def held(name):
+        return "held_size" in (tmp / f"{name}.log").read_text()
+
+    original = frame(first)
+    command("tabs.target", "hold-size")
+    select(first, "Target")
+    wait_for(lambda: held("tabs.target"), "hidden target did not receive a size configure")
+    assert window("tabs.front")["is_focused"] and window("tabs.target")["is_minimized"]
+    assert frame(first) == original
+    command("tabs.target", "ack-held-size")
+    ipc.wait_for_frame()
+    assert window("tabs.front")["is_focused"] and window("tabs.target")["is_minimized"], "ACK alone switched the tab"
+
+    command("tabs.target", "release-held-size")
+    wait_for(lambda: window("tabs.target")["is_focused"], "correctly sized target did not take focus")
+    assert frame(target) == original, (frame(target), original)
+    assert window("tabs.front")["is_minimized"]
+
+    command("tabs.slow", "hold-size")
+    select(target, "Slow")
+    wait_for(lambda: held("tabs.slow"), "second target did not receive a size configure")
+    # Timeout sends the old size back to the hidden client. Its first hold
+    # remains in the log; cancellation should leave the current front as is.
+    time.sleep(0.7)
+    command("tabs.slow", "release-held-size")
+    ipc.wait_for_frame()
+    assert window("tabs.target")["is_focused"] and window("tabs.slow")["is_minimized"], "late commit switched the tab"
+    assert frame(target) == original
+    print("PASS: maximized tab handoff waits for size, keeps the frame, and ignores a timed-out commit")
+
+
 def run():
     run_session("rediwm-tab-groups-", "", canvas)
     run_session("rediwm-tab-groups-between-", "", between_apps)
     run_session("rediwm-tab-groups-tiled-", 'desktop_mode = "tiling"\nwindow_gap = 8\n', tiled)
+    run_session("rediwm-tab-groups-maximized-", 'desktop_mode = "canvas"\n', maximized_handoff)
 
 
 if __name__ == "__main__":
-    run()
+    if "--maximized-handoff-only" in sys.argv:
+        run_session("rediwm-tab-groups-maximized-", 'desktop_mode = "canvas"\n', maximized_handoff)
+    else:
+        run()

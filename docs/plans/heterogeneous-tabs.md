@@ -424,3 +424,13 @@ integration suites for what changed.
   moves a two-member group by its titlebar onto a three-member group's
   strip.
 * Phase 3 is complete.
+
+
+### Showing a maximized tab at its final size
+
+For explicit tab selection in a settled, maximized XDG group, keep the
+old member visible and focused while the chosen hidden client configures.
+Reveal the new front only after the current configure and matching client
+size have committed. Cancel an unready selection on timeout, superseding
+selection, or member removal. This first gate does not change the handoff
+for drag/drop, external activation, fullscreen, or strip covers.

@@ -92,6 +92,7 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
             ipc.wait_mgr.checkAll();
         }
     }
+    @import("../TabGroup.zig").selectionCommitted(toplevel);
 }
 
 pub fn handleMapped(toplevel: *Toplevel) void {

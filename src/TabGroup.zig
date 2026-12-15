@@ -10,6 +10,9 @@
 //! is one window to the user: its place, layout, float choice and Always on
 //! Top go with the front (`handOver`).
 const std = @import("std");
+const wl = @import("wayland").server.wl;
+const Output = @import("Output.zig");
+const window_layout = @import("toplevel/layout.zig");
 const Toplevel = @import("Toplevel.zig");
 const gpa = @import("main.zig").gpa;
 const stacking = @import("window_stacking.zig");
@@ -28,6 +31,17 @@ segment_icons: [max_members]@import("ui").widgets.title_tabs.SegmentIcon = undef
 /// The member asked to close by `close`: when it goes, the next front is
 /// asked. Null when the group is not closing. Set only through `setClosing`.
 closing: ?*Toplevel = null,
+pending: ?Pending = null,
+
+const Pending = struct {
+    member: *Toplevel,
+    tab: u64,
+    timer: *wl.EventSource,
+    configure: Toplevel.ConfigureWait,
+    target: Toplevel.RestoreGeometry,
+    before: Toplevel.RestoreGeometry,
+    restore: Toplevel.RestoreGeometry,
+};
 
 /// Groups whose `closing` is set, so input costs nothing while none is.
 var closing_groups: u32 = 0;
@@ -190,6 +204,7 @@ pub fn gone(member: *Toplevel) void {
 /// leaving the group stops it, and the rest stay open. Closing again starts
 /// over from the front.
 pub fn close(group: *TabGroup) void {
+    group.cancelSelection();
     group.setClosing(group.front);
     group.front.sendClose();
 }
@@ -227,6 +242,7 @@ pub fn noteKey(server: *@import("Server.zig")) void {
 /// no group.
 fn remove(member: *Toplevel) ?*Toplevel {
     const group = member.tab_group orelse return null;
+    group.cancelSelection();
     const index = group.indexOf(member).?;
     _ = group.members.orderedRemove(index);
     member.tab_group = null;
@@ -234,7 +250,7 @@ fn remove(member: *Toplevel) ?*Toplevel {
     if (group.front == member) {
         const next = group.members.items[@min(index, group.members.items.len - 1)];
         group.front = next;
-        handOver(member, next);
+        handOver(member, next, null);
         // A minimized group stays minimized.
         if (!member.minimized) next.restore();
         stacking.reconcile(next.server);
@@ -252,16 +268,117 @@ fn remove(member: *Toplevel) ?*Toplevel {
     return last;
 }
 
+/// Only explicit tab selection from a settled maximized XDG window uses this
+/// path. Normal ownership, visibility, and focus stay on the current front.
+pub fn deferSelection(member: *Toplevel, tab: u64) bool {
+    const group = member.tab_group orelse return false;
+    const target = group.selectionGeometry(member) orelse return false;
+    const timer = member.server.wl_server.getEventLoop().addTimer(*TabGroup, selectionExpired, group) catch return true;
+    timer.timerUpdate(600) catch {
+        timer.remove();
+        return true;
+    };
+    const before = member.rememberGeometry();
+    const restore = member.floatingGeometry();
+    const backend = member.backend.xdg.xdg_toplevel;
+    if (backend.resource.getVersion() >= 6) _ = backend.setSuspended(false);
+    _ = backend.setMaximized(true);
+    group.pending = .{
+        .member = member,
+        .tab = tab,
+        .timer = timer,
+        .configure = member.requestSize(target.width, target.height),
+        .target = target,
+        .before = before,
+        .restore = restore,
+    };
+    return true;
+}
+
+fn selectionGeometry(group: *TabGroup, member: *Toplevel) ?Toplevel.RestoreGeometry {
+    const front = group.front;
+    if (member == front or member.backend != .xdg or front.backend != .xdg or
+        !member.minimized or !member.in_world or !member.isMapped() or
+        !front.activated or !front.isMapped() or front.minimized or !front.maximized or !front.isMaximized() or
+        front.scroll_cover or front.fullscreen or member.fullscreen or
+        member.workspace_id != front.workspace_id or
+        front.size_wait != .none or front.size_w.active() or front.size_h.active() or
+        front.move_x.active() or front.move_y.active() or front.isResizing() or
+        member.size_wait != .none or member.size_w.active() or member.size_h.active() or
+        member.zoom_anim.active() or front.zoom_anim.active()) return null;
+    const output = front.currentOutput() orelse return null;
+    if (member.currentOutput() != output or !front.hasWindowedDecorations() or !member.hasWindowedDecorations()) return null;
+    const old = front.maximize_target orelse return null;
+    if (front.x != old.x or front.y != old.y) return null;
+    const target = window_layout.maximizeGeometry(member, output) orelse return null;
+    if (!std.meta.eql(target, old) or member.zoom() != front.zoom() or
+        member.windowedTitleHeight() != front.windowedTitleHeight() or member.railWidth() != front.railWidth()) return null;
+    const limits = member.sizeConstraints();
+    if (target.width < limits.min_width or target.height < limits.min_height or
+        (limits.max_width > 0 and target.width > limits.max_width) or
+        (limits.max_height > 0 and target.height > limits.max_height)) return null;
+    return target;
+}
+
+fn takeSelection(group: *TabGroup) ?Pending {
+    const pending = group.pending orelse return null;
+    group.pending = null;
+    pending.timer.remove();
+    return pending;
+}
+
+pub fn cancelSelection(group: *TabGroup) void {
+    const pending = group.takeSelection() orelse return;
+    const member = pending.member;
+    if (!member.isMapped() or !member.minimized or member.backend != .xdg) return;
+    const backend = member.backend.xdg.xdg_toplevel;
+    _ = backend.setMaximized(member.maximized);
+    if (pending.before.width > 0 and pending.before.height > 0)
+        _ = member.requestSize(pending.before.width, pending.before.height);
+    if (backend.resource.getVersion() >= 6) _ = backend.setSuspended(true);
+}
+
+fn selectionExpired(group: *TabGroup) c_int {
+    group.cancelSelection();
+    return 0;
+}
+
+/// Called after chrome has observed the new committed client geometry. An
+/// acknowledgement alone does not make the old buffer safe to show.
+pub fn selectionCommitted(member: *Toplevel) void {
+    const group = member.tab_group orelse return;
+    const pending = group.pending orelse return;
+    if (pending.member != member or !member.configureCompleted(pending.configure)) return;
+    const published = member.titlebar_tabs orelse return group.cancelSelection();
+    if (!published.has(pending.tab)) return group.cancelSelection();
+    const target = group.selectionGeometry(member) orelse return group.cancelSelection();
+    if (!std.meta.eql(target, pending.target)) return group.cancelSelection();
+    const actual = member.clientGeometry();
+    if (actual.width != target.width or actual.height != target.height) return;
+    const output = group.front.currentOutput() orelse return group.cancelSelection();
+    _ = group.takeSelection();
+    if (member.maximize_restore == null) {
+        member.maximize_restore = pending.restore;
+        member.maximize_from = member.tile;
+    }
+    bringToFrontRouted(member, output);
+}
+
 /// Shows `member` in the front's place and hides the old front behind it.
 /// Called by `restore` for a hidden member, so anything that restores a
 /// window (activation, the taskbar, IPC) brings it forward.
 pub fn bringToFront(member: *Toplevel) void {
+    bringToFrontRouted(member, null);
+}
+
+fn bringToFrontRouted(member: *Toplevel, prepared_output: ?*Output) void {
     const group = member.tab_group orelse return;
+    group.cancelSelection();
     const old = group.front;
     if (old == member) return;
     group.setClosing(null);
     group.front = member;
-    handOver(old, member);
+    handOver(old, member, prepared_output);
     member.restore();
     old.minimize();
     stacking.reconcile(member.server);
@@ -275,8 +392,8 @@ pub fn bringToFront(member: *Toplevel) void {
 /// its leaf on. Its own float choice follows too: the group floats or tiles
 /// as one. `from` keeps `to`'s old order: it is hidden, or leaving the group
 /// as a window of its own that is laid out afresh.
-fn handOver(from: *Toplevel, to: *Toplevel) void {
-    copyPlace(from, to);
+fn handOver(from: *Toplevel, to: *Toplevel, prepared_output: ?*Output) void {
+    if (prepared_output) |output| window_layout.showPreparedMaximized(to, output) else copyPlace(from, to);
     if (!from.in_world or !to.in_world) return;
     if (from.tile) |tile| {
         if (from.currentOutput()) |output| to.setTiledOn(output, tile);
