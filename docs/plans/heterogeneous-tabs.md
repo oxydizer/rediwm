@@ -375,3 +375,16 @@ integration suites for what changed.
   end), drops a second tab of the same client on that segment inside the
   group, moves it back out to its first window, and joins a tab of the
   other client at the start of a third strip.
+* Phase 2, reorder across segments: a reorder inside a group's strip that
+  ends outside the tab's own segment no longer snaps back (phase 1 did, so
+  a one-tab member could not be moved in the strip at all). Its index,
+  counted in the strip without the dragged tab, goes where a drop from
+  outside would (`reorderAcross` in `toplevel/tabs.zig`): a window's only
+  tab moves its whole window to the nearer segment edge (`TabGroup.move`,
+  also used by `join` within a group) and brings it to the front; another
+  tab touching a segment of its own client is moved there (`move`, or
+  `drop_on` for another window of that client), and otherwise its client
+  tears it off into a window that joins the group at the nearer edge. The
+  preview while dragging is not snapped yet: the tab lands at the edge on
+  release. `between_apps` reorders a one-tab member past another client's
+  tabs, and a tab of a two-tab member past another client's tab.

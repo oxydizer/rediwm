@@ -450,7 +450,30 @@ def between_apps(ipc, window, start, chips, settled, tmp, process, clients):
     assert titled("tabs.right #1")["tab_group_index"] == 0 and titled("tabs.left")["tab_group_index"] == 1
     expect_strip(back, ["r1", "a1", "a2"], "r1 did not join at the start of the strip")
     expect_strip(torn, ["r2", "a3"], "r1 stayed in its old group")
-    print("PASS: tab groups between applications: a tab joins another client's group, moves within its own client's segment, and back")
+
+    def reorder(wid, title, to_x):
+        """Drags tab `title` along the strip, never leaving it, to `to_x`."""
+        b = tab_box(wid, title)
+        x, y = b["x"] + min(18, b["width"] // 2), b["y"] + b["height"] // 2
+        ipc.move_cursor(x, y)
+        ipc.pointer_button(0x110, True)
+        ipc.move_cursor(x + 12, y)
+        ipc.move_cursor(to_x, y)
+        ipc.wait_for_frame()
+        ipc.pointer_button(0x110, False)
+        settled()
+
+    # Reordering inside a group's strip crosses applications too: r1, its
+    # window's only tab, past the other client's tabs moves its window.
+    reorder(back, "r1", after(back, "a2")[0])
+    expect_strip(back, ["a1", "a2", "r1"], "reordering a window's only tab past another client's did not move it")
+    assert titled("tabs.right #1")["tab_group_index"] == 1 and titled("tabs.left")["tab_group_index"] == 0
+    # a1 past r1: one tab of several leaves its window and joins at the end.
+    reorder(back, "a1", after(back, "r1")[0])
+    moved = wait_for(lambda: titled("tabs.left #2"), "reordering a1 past another client's tab opened no window")["id"]
+    wait_for(lambda: titled("tabs.left #2").get("tab_group_index") == 2, "a1's window did not join at the end")
+    expect_strip(moved, ["a2", "r1", "a1"], "reordering a1 past r1 did not put it last")
+    print("PASS: tab groups between applications: a tab joins another client's group, moves within its own client's segment, and back; reordering crosses clients")
 
 
 def run():

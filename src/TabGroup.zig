@@ -72,13 +72,7 @@ pub fn indexOf(group: *const TabGroup, top: *const Toplevel) ?usize {
 /// front. A member of the same group only moves to `index`.
 pub fn join(target: *Toplevel, member: *Toplevel, index: ?usize) Error!void {
     if (target == member or !joinable(target) or !joinable(member)) return error.NotJoinable;
-    if (target.tab_group) |group| if (member.tab_group == group) {
-        const from = group.indexOf(member).?;
-        _ = group.members.orderedRemove(from);
-        group.members.insertAssumeCapacity(@min(index orelse group.members.items.len, group.members.items.len), member);
-        repaint(group.front);
-        return;
-    };
+    if (target.tab_group) |group| if (member.tab_group == group) return move(member, index);
     if (target.tab_group) |group| if (group.members.items.len >= max_members) return error.GroupFull;
     const group = target.tab_group orelse blk: {
         const made = try gpa.create(TabGroup);
@@ -96,6 +90,15 @@ pub fn join(target: *Toplevel, member: *Toplevel, index: ?usize) Error!void {
     member.tab_group = group;
     member.minimize();
     copyPlace(group.front, member);
+    repaint(group.front);
+}
+
+/// Moves `member` to `index` among its group's members, counted without it
+/// (clamped; null for the end). Its tabs move with it in the strip.
+pub fn move(member: *Toplevel, index: ?usize) void {
+    const group = member.tab_group orelse return;
+    _ = group.members.orderedRemove(group.indexOf(member).?);
+    group.members.insertAssumeCapacity(@min(index orelse group.members.items.len, group.members.items.len), member);
     repaint(group.front);
 }
 
