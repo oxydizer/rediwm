@@ -35,6 +35,7 @@ const Overlay = struct {
         }
         if (self.node == null) {
             const node = try top.frame_tree.createSceneBuffer(null);
+            top.control_band.placeRailOverlay(&node.node);
             node.setFilterMode(.bilinear);
             node.point_accepts_input = Toplevel.chromeAcceptsInput;
             top.chrome_data.attach(&node.node);
