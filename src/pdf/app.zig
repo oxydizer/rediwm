@@ -208,6 +208,7 @@ pub const App = struct {
 
     // In-page search
     search_open: bool = false,
+    search_trace_phase: ?f32 = null,
     search_editor: Editor = .{},
     search_matches: std.ArrayList(SearchMatch) = .empty,
     search_match_idx: usize = 0,

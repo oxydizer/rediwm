@@ -571,6 +571,15 @@ pub fn renderSearchBar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_rectangle(cr, search_bar.x, search_bar.y, search_bar.w, search_bar.h);
     c.api.cairo_stroke(cr);
 
+    if (self.search_trace_phase) |phase| {
+        const query: app_mod.Rect = .{ .x = search_bar.x + 10, .y = search_bar.y, .w = search_bar.w - 110, .h = search_bar.h };
+        if (shell_ui.Layer.beginVisible(cr, app_mod.shellRect(query))) |value| {
+            var layer = value;
+            ui_field.paintTrace(&layer.renderer, layer.local(), 0, phase);
+            layer.finish();
+        }
+    }
+
     // Search input text
     const qtxt = self.search_editor.text.items;
     // Half-strength white, not the shell's blue-grey `faint`.

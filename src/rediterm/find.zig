@@ -77,6 +77,33 @@ fn panel(self: *const App) ?Panel {
     };
 }
 
+fn traceEnabled() bool {
+    return @import("app_kit").settings.textFieldFocusTrace() and ui.anim.enabled() and !ui.anim.reducedMotion();
+}
+
+fn traceTarget(self: *const App, enabled: bool) ?Box {
+    if (!enabled or !self.focused or self.suspended or self.closed or self.closing or
+        self.menu.isOpen() or self.close_dialog.target != null or self.hints.active) return null;
+    const bar = panel(self) orelse return null;
+    return if (bar.query.w > 0 and bar.query.h > 0) bar.query else null;
+}
+
+/// Use the shell trace clock, but wake only while Find owns the keys.
+pub fn traceDeadline(self: *const App, now: i64) ?i64 {
+    _ = traceTarget(self, traceEnabled()) orelse return null;
+    return now + ui.anim.outline_tick_ms - @mod(now, ui.anim.outline_tick_ms);
+}
+
+pub fn stepTrace(self: *App, now: i64) void {
+    const target = traceTarget(self, traceEnabled());
+    const phase = if (target != null) ui.anim.outlinePhase(now) else null;
+    if (phase == self.find_trace_phase) return;
+    self.find_trace_phase = phase;
+    const query = target orelse if (panel(self)) |bar| bar.query else return;
+    self.damage.add(.around(query.x, query.y, query.w, query.h));
+    self.dirty = true;
+}
+
 pub fn damageRect(self: *const App) ?Rect {
     const bar = panel(self) orelse return null;
     return .around(bar.bounds.x, bar.bounds.y, bar.bounds.w, bar.bounds.h);
@@ -107,6 +134,7 @@ pub fn close(self: *App) void {
     interrupt(self);
     if (!self.find_open) return;
     self.find_open = false;
+    self.find_trace_phase = null;
     self.find_span = null;
     self.find_index = 0;
     self.find_total = 0;
@@ -415,7 +443,11 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     defer layer.finish();
     const palette = theme.shellPalette();
     layer.renderer.fillRect(0, 0, bar.bounds.w, bar.bounds.h, .{ .color = theme.global.app_bar, .radius = 8 });
-    const arranged = field.paintFrame(&layer.renderer, local(bar, bar.query), .{ .size = .md, .leading_icon = .search }, .{ .focused = true });
+    const trace_phase = if (traceTarget(self, traceEnabled()) != null) self.find_trace_phase else null;
+    const arranged = field.paintFrame(&layer.renderer, local(bar, bar.query), .{ .size = .md, .leading_icon = .search }, .{
+        .focused = true,
+        .trace_phase = trace_phase,
+    });
     paintQuery(&layer.renderer, arranged, &self.find_query);
     if (bar.count) |count| {
         var buf: [48]u8 = undefined;
@@ -502,10 +534,30 @@ fn testApp(scale: i32) App {
         .io = undefined,
         .environ = undefined,
         .paste_preference = undefined,
+        .auto_copy_preference = undefined,
         .busy_preference = undefined,
         .find_open = true,
         .scale = scale,
     };
+}
+
+test "RediTerm Find traces only a visible field that owns the keys" {
+    var app = testApp(1);
+    try std.testing.expect(traceTarget(&app, true) == null);
+    app.focused = true;
+    try std.testing.expect(traceTarget(&app, true) != null);
+    try std.testing.expect(traceTarget(&app, false) == null);
+    app.suspended = true;
+    try std.testing.expect(traceTarget(&app, true) == null);
+    app.suspended = false;
+    app.hints.active = true;
+    try std.testing.expect(traceTarget(&app, true) == null);
+    app.hints.active = false;
+    app.w = 10;
+    try std.testing.expect(traceTarget(&app, true) == null);
+    app.w = 760;
+    app.find_open = false;
+    try std.testing.expect(traceTarget(&app, true) == null);
 }
 
 test "RediTerm Find click cycle and replacement at both buffer scales" {

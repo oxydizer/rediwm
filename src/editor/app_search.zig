@@ -4,6 +4,7 @@ const i18n = @import("i18n");
 const tr = i18n.tr;
 const c = @import("c_gfx");
 const ui = @import("ui").cairo;
+const anim = @import("ui").anim;
 const theme = @import("ui").theme;
 const field = @import("ui").widgets.field;
 const button = @import("ui").widgets.button;
@@ -37,6 +38,28 @@ pub fn searchEditor(self: *App) ?*Editor {
         .replacement => &self.replacement,
         else => null,
     };
+}
+
+fn traceControl(self: *const App) ?Control {
+    if (!self.focused or !self.find_open or self.menu_open or self.close_tab != null) return null;
+    return switch (self.search_focus) {
+        .query => .query,
+        .replacement => if (self.replace_open) .replacement else null,
+        else => null,
+    };
+}
+
+pub fn searchTraceActive(self: *const App) bool {
+    return traceControl(self) != null and @import("app_kit").settings.textFieldFocusTrace() and
+        anim.enabled() and !anim.reducedMotion();
+}
+
+pub fn stepSearchTrace(self: *App, now: i64) void {
+    const phase: ?f32 = if (searchTraceActive(self)) anim.outlinePhase(now) else null;
+    if (self.search_trace_phase != phase) {
+        self.search_trace_phase = phase;
+        self.search_trace_dirty = true;
+    }
 }
 
 fn visible(self: *App, control: Control) bool {
@@ -361,7 +384,10 @@ fn paintField(self: *App, cr: *c.cairo_t, resolved: layout.Layout, control: Cont
 
     if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) })) |layer_value| {
         var layer = layer_value;
-        _ = field.paintFrame(&layer.renderer, layer.local(), .{}, .{ .focused = focused });
+        _ = field.paintFrame(&layer.renderer, layer.local(), .{}, .{
+            .focused = focused,
+            .trace_phase = if (traceControl(self) == control) self.search_trace_phase else null,
+        });
         layer.finish();
     }
     const text = textBox(resolved, control);
@@ -424,4 +450,22 @@ pub fn paintSearch(self: *App, cr: *c.cairo_t) void {
         });
         layer.finish();
     }
+}
+
+
+test "focus trace applies only to the visible editing field in the focused window" {
+    var app: App = .{ .io = std.testing.io };
+    try std.testing.expectEqual(@as(?Control, null), traceControl(&app));
+    app.focused = true;
+    app.find_open = true;
+    try std.testing.expectEqual(@as(?Control, .query), traceControl(&app));
+    app.search_focus = .replacement;
+    try std.testing.expectEqual(@as(?Control, null), traceControl(&app));
+    app.replace_open = true;
+    try std.testing.expectEqual(@as(?Control, .replacement), traceControl(&app));
+    app.menu_open = true;
+    try std.testing.expectEqual(@as(?Control, null), traceControl(&app));
+    app.menu_open = false;
+    app.focused = false;
+    try std.testing.expectEqual(@as(?Control, null), traceControl(&app));
 }

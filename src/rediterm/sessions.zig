@@ -367,6 +367,7 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
     if (fds[0].revents != 0) while (self.children.next() != null) {};
     const now = nowMs();
     self.reportTerminalFocus();
+    @import("find.zig").stepTrace(self, now);
     // Wayland may add or move tabs after pollFds. Each session keeps its
     // descriptor offset, and all removals wait until after readiness is read.
     for (self.tabs.items, 0..) |*tab, i| {
@@ -425,6 +426,7 @@ pub fn timeoutMs(self: *App, now: i64) ?i64 {
     for (self.tabs.items) |tab| if (tab.hangup_at) |at| {
         next = @min(next orelse at, at);
     };
+    if (@import("find.zig").traceDeadline(self, now)) |at| next = @min(next orelse at, at);
     if (!self.suspended and ui.anim.enabled() and !ui.anim.reducedMotion() and @import("controls.zig").hasSpinner(self)) {
         const frame_ms = ui.widgets.progress_ring.frame_ms;
         const at = now + frame_ms - @mod(now, frame_ms);

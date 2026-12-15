@@ -247,9 +247,27 @@ pub const App = struct {
     pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
         if (self.client.pollReady(fds)) self.updateAlerts();
     }
+    fn worldSearchTraceAllowed(self: *const App) bool {
+        return self.focused and !self.suspended and self.page == .world and self.dialog_kind == .none and
+            self.panel.editing() and @import("app_kit").settings.textFieldFocusTrace() and
+            ui.anim.enabled() and !ui.anim.reducedMotion();
+    }
+
+    fn stepWorldSearchTrace(self: *App, now: i64) void {
+        if (!self.panel.editing()) return;
+        const step = self.panel.dispatcher.stepFieldTrace(now, self.worldSearchTraceAllowed());
+        if (step.changed) self.repaint(controls.rect(self.panel.field.?));
+    }
+
+    fn worldSearchTraceDeadline(self: *const App, now: i64) ?i64 {
+        if (!self.worldSearchTraceAllowed()) return null;
+        return now + ui.anim.outline_tick_ms - @mod(now, ui.anim.outline_tick_ms);
+    }
+
     pub fn onLoop(self: *App, now: i64) void {
         self.initialize();
         if (self.client.onLoop(now)) self.updateAlerts();
+        self.stepWorldSearchTrace(now);
         if (self.suspended) return;
         if (self.notice_until) |at| if (now >= at) {
             self.message = "";
@@ -276,7 +294,7 @@ pub const App = struct {
     pub fn timeoutMs(self: *App, now: i64) ?i64 {
         var wait = self.client.timeoutMs(now);
         if (!self.suspended) {
-            for ([_]?i64{ self.next_tick, self.bar_deadline, self.tooltip_at, self.notice_until, input.caretDeadline(self, now) }) |deadline| {
+            for ([_]?i64{ self.next_tick, self.bar_deadline, self.tooltip_at, self.notice_until, input.caretDeadline(self, now), self.worldSearchTraceDeadline(now) }) |deadline| {
                 if (deadline) |at| wait = @min(wait orelse std.math.maxInt(i64), @max(1, at - now));
             }
         }
@@ -315,3 +333,42 @@ pub const App = struct {
     pub const commitComposition = input.commitComposition;
     pub const setPreedit = input.setPreedit;
 };
+
+
+test "the world search trace stops with lost focus, reduced motion or a hidden field" {
+    const saved_enabled = ui.anim.enabled();
+    const saved_reduced_motion = ui.anim.reducedMotion();
+    defer ui.anim.setEnabled(saved_enabled);
+    defer ui.anim.setReducedMotion(saved_reduced_motion);
+    ui.anim.setEnabled(true);
+    ui.anim.setReducedMotion(false);
+
+    var self: App = .{ .places = undefined, .client = undefined };
+    defer self.panel.deinit();
+    self.panel.fieldAt(&self, controls.box(0, 0, 250, 40), true);
+    self.panel.finish();
+    self.panel.focus(self.panel.field);
+    const tick = ui.anim.outline_tick_ms;
+
+    try std.testing.expectEqual(@as(?i64, null), self.worldSearchTraceDeadline(0));
+    self.focused = true;
+    try std.testing.expectEqual(@as(?i64, tick), self.worldSearchTraceDeadline(0));
+    self.stepWorldSearchTrace(0);
+    const start = self.panel.dispatcher.field_trace_phase;
+    try std.testing.expect(start != null);
+    self.stepWorldSearchTrace(tick);
+    try std.testing.expect(start != self.panel.dispatcher.field_trace_phase);
+
+    self.focused = false;
+    self.stepWorldSearchTrace(2 * tick);
+    try std.testing.expectEqual(@as(?f32, null), self.panel.dispatcher.field_trace_phase);
+    self.focused = true;
+    ui.anim.setReducedMotion(true);
+    try std.testing.expectEqual(@as(?i64, null), self.worldSearchTraceDeadline(0));
+    ui.anim.setReducedMotion(false);
+    self.dialog_kind = .alarm;
+    try std.testing.expectEqual(@as(?i64, null), self.worldSearchTraceDeadline(0));
+    self.dialog_kind = .none;
+    self.suspended = true;
+    try std.testing.expectEqual(@as(?i64, null), self.worldSearchTraceDeadline(0));
+}

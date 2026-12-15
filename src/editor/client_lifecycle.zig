@@ -118,6 +118,7 @@ pub fn step(self: *Client) !void {
     self.app.stepReflow(now);
     self.app.stepCaret(now, caret_state.active, restart, snap);
     self.app.stepMenus(now);
+    self.app.stepSearchTrace(now);
     try self.render();
 }
 
