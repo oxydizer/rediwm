@@ -107,6 +107,7 @@ pub fn pointerLeave(menu: *StartMenu) void {
     const revision = ui.layout.paint_revision;
     menu.pointer_at = null;
     menu.dispatcher.pointerLeave(&menu.root);
+    @import("menu_view_windows.zig").clearAppHeaderHover(&menu.dispatcher);
     syncFocus(menu, anim.nowMs());
     menu.clearHoverItem();
     if (revision != ui.layout.paint_revision) menu.requestWidgetRepaint();

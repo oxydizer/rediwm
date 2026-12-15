@@ -323,7 +323,8 @@ test "Start preview controls align with a compact pinned app header" {
     const close_all = &bar.children[3];
     const tile = find(results, "window_float").?;
     const close = find(results, "window_close").?;
-    try std.testing.expect(bar.parent == header and back.parent == header);
+    try std.testing.expect(bar.parent == back and back.parent == header);
+    try std.testing.expectEqual(header.computed_width, back.computed_width);
     try std.testing.expectEqual(back.computed_y + back.computed_height / 2, bar.computed_y + bar.computed_height / 2);
     try std.testing.expectEqual(tile.computed_x, open_new.computed_x);
     try std.testing.expectEqual(close.computed_x, close_all.computed_x);
@@ -352,10 +353,17 @@ test "Start preview controls align with a compact pinned app header" {
     try std.testing.expectEqual(heading_y, heading.computed_y);
     const hint = find(heading, "drill_action_hint").?;
     try std.testing.expectEqualStrings("", hint.kind.text.content);
-    close_all.kind.button.state = .hover;
+    var dispatcher: ui.input.Dispatcher = .{};
+    dispatcher.pointerMotion(&root, back.computed_x + 3, back.computed_y + 4);
+    try std.testing.expect(back.kind.row.state == .hover);
+    dispatcher.pointerMotion(&root, close_all.computed_x + 3, close_all.computed_y + 4);
+    try std.testing.expect(dispatcher.hovered == close_all);
+    try std.testing.expect(back.kind.row.child_hovered);
     try std.testing.expect(view.windows_view.syncActionHint(&root));
     try std.testing.expectEqualStrings("Close All Windows", hint.kind.text.content);
-    close_all.kind.button.state = .idle;
+    dispatcher.pointerLeave(&root);
+    view.windows_view.clearAppHeaderHover(&dispatcher);
+    try std.testing.expect(!back.kind.row.child_hovered);
     try std.testing.expect(view.windows_view.syncActionHint(&root));
     try std.testing.expectEqualStrings("", hint.kind.text.content);
 }

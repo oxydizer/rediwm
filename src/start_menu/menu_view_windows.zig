@@ -171,22 +171,37 @@ pub fn openWindowsHeading(a: Allocator, theme: Theme, inset: f32, count: ?usize)
 
 pub fn appHeader(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme, body_inset: f32) !Widget {
     var back = try backRow(a, owner, spec, theme);
-    back.width = .{ .flex = 1 };
-    back.padding.right = 4;
+    back.kind.row.hover_with_children = true;
+    back.padding.right = body_inset + card_control_inset;
+    if (spec.actions.len > 0) {
+        // The row owns the entire hover surface. Nested buttons still win
+        // hit testing before the Back action on the enclosing row.
+        const children = try a.alloc(Widget, back.children.len + 1);
+        @memcpy(children[0..back.children.len], back.children);
+        children[children.len - 1] = try actionButtons(a, owner, spec);
+        back.children = children;
+    }
     return .{
         .name = "drill_header",
         .kind = .container,
         .direction = .row,
         .@"align" = .center,
-        .gap = control_gap,
-        .padding = .{ .right = body_inset + card_control_inset },
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 48 },
-        .children = if (spec.actions.len > 0)
-            try a.dupe(Widget, &.{ back, try actionButtons(a, owner, spec) })
-        else
-            try a.dupe(Widget, &.{back}),
+        .children = try a.dupe(Widget, &.{back}),
     };
+}
+
+/// The general input dispatcher retains row hover on pointer leave. This
+/// header ends its hover immediately, including when a child held it.
+pub fn clearAppHeaderHover(dispatcher: *ui.input.Dispatcher) void {
+    var hovered = dispatcher.hovered;
+    while (hovered) |widget| : (hovered = widget.parent) {
+        if (std.mem.eql(u8, widget.name orelse "", "drill_header")) {
+            dispatcher.setHovered(null);
+            return;
+        }
+    }
 }
 
 fn heading(a: Allocator, label: []const u8, theme: Theme) !Widget {
@@ -334,8 +349,11 @@ pub fn syncActionHint(root: *Widget) bool {
     var hint: ?*Widget = null;
     for (root.children) |*child| {
         const name = child.name orelse continue;
-        if (std.mem.eql(u8, name, "drill_header") and child.children.len == 2)
-            controls = child.children[1].children;
+        if (std.mem.eql(u8, name, "drill_header")) {
+            for (child.children[0].children) |*item| {
+                if (std.mem.eql(u8, item.name orelse "", "drill_actions")) controls = item.children;
+            }
+        }
         if (std.mem.eql(u8, name, "drill_open_windows") and child.children.len == 3)
             hint = &child.children[1];
     }
