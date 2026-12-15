@@ -1,0 +1,233 @@
+const std = @import("std");
+const App = @import("app.zig").App;
+const support = @import("app_tests.zig");
+const popup = @import("app_chooser_completion.zig");
+const chooser = @import("chooser.zig");
+const Snapshot = @import("worker.zig").Snapshot;
+const Item = @import("worker.zig").Item;
+const clock = @import("platform").clock;
+const c = @import("c_gfx");
+const testing = std.testing;
+
+fn snapshot(app: *const App, count: usize) !*Snapshot {
+    const new = try std.heap.c_allocator.create(Snapshot);
+    new.* = .{
+        .dir = "",
+        .request_id = app.active_request_id,
+        .items = &.{},
+        .arena = std.heap.ArenaAllocator.init(testing.allocator),
+    };
+    errdefer new.destroy();
+    const mem = new.arena.allocator();
+    new.dir = try mem.dupe(u8, app.history.current);
+    new.items = try mem.alloc(Item, count);
+    return new;
+}
+
+fn item(listing: *Snapshot, index: usize, name: []const u8, directory: bool) !void {
+    const mem = listing.arena.allocator();
+    listing.items[index] = .{
+        .name = try mem.dupe(u8, name),
+        .path = try std.fs.path.join(mem, &.{ listing.dir, name }),
+        .bytes = 0,
+        .mtime = 0,
+        .is_dir = directory,
+        .is_symlink = false,
+        .is_broken = false,
+        .icon_name = "",
+    };
+}
+
+fn setup(app: *App, options: chooser.Options, names: []const []const u8) !void {
+    try app.configureChooser(options);
+    const listing = try snapshot(app, names.len);
+    errdefer listing.destroy();
+    for (names, 0..) |name, index| try item(listing, index, name, false);
+    app.snapshot = listing;
+    app.focus = .filename;
+    popup.setWindowFocus(app, true);
+}
+
+test "completion geometry clamps to app bounds and maps clipped rows once" {
+    const geometry = popup.arrange(.{ .x = 103, .y = 184, .w = 90, .h = 32 }, 194, 76, 28, 14, 20).?;
+    try testing.expect(geometry.box.x >= 0 and geometry.box.x + geometry.box.w <= 194);
+    try testing.expect(geometry.box.y >= 76 and geometry.box.y + geometry.box.h < 184);
+    try testing.expectEqual(@as(usize, 2), geometry.count);
+    try testing.expectEqual(@as(usize, 12), geometry.first);
+    try testing.expectEqual(geometry.row(0).y + geometry.row_height, geometry.row(1).y);
+    try testing.expect(popup.arrange(.{ .x = 10, .y = 100, .w = 75, .h = 32 }, 110, 80, 32, 14, 0) == null);
+}
+
+test "completion ranks admitted snapshot rows, applies filters and drops borrowed results before replacement" {
+    var app = try support.testApp();
+    defer app.deinit();
+    try setup(&app, .{
+        .mode = .open,
+        .filters = &.{.{ .name = "Text", .rules = &.{.{ .kind = 0, .value = "*.txt" }} }},
+    }, &.{ "apricot.txt", "apple.png", "apps", "ap-broken.txt" });
+    app.snapshot.?.items[2].is_dir = true;
+    app.snapshot.?.items[3].is_broken = true;
+    app.pasteText("ap");
+    popup.sync(&app);
+    try testing.expectEqual(@as(usize, 2), app.chooser_completion.results.len);
+
+    const replacement = try snapshot(&app, 1);
+    item(replacement, 0, "aperture.txt", false) catch |err| {
+        replacement.destroy();
+        return err;
+    };
+    @import("app_listing.zig").applySnapshot(&app, replacement);
+    try testing.expectEqual(@as(usize, 0), app.chooser_completion.results.len);
+    popup.sync(&app);
+    try testing.expectEqualStrings("aperture.txt", app.chooser_completion.results.slice()[0].candidate.name);
+
+    app.active_request_id += 1;
+    popup.sync(&app);
+    try testing.expect(popup.layout(&app) == null);
+    try testing.expectEqual(@as(usize, 0), app.chooser_completion.results.len);
+}
+
+test "completion keyboard routes empty suggestions, traversal, caret and IME" {
+    var app = try support.testApp();
+    defer app.deinit();
+    try setup(&app, .{ .mode = .save }, &.{ "alpha.txt", "alpine.txt" });
+
+    try testing.expect(app.keyRepeats(c.XKB_KEY_Down, ""));
+    app.handleKey(c.XKB_KEY_Up, "");
+    try testing.expectEqual(@as(usize, 1), app.chooser_completion.highlight);
+    try testing.expect(popup.layout(&app) != null and popup.ghost(&app).suffix.len == 0);
+    app.handleKey(c.XKB_KEY_Down, "");
+    try testing.expectEqual(@as(usize, 0), app.chooser_completion.highlight);
+    app.handleKey(c.XKB_KEY_Escape, "");
+    try testing.expect(!app.chooser_done and popup.layout(&app) == null);
+
+    app.pasteText("alp");
+    popup.sync(&app);
+    try testing.expectEqualStrings("ha.txt", popup.ghost(&app).suffix);
+    app.handleKey(c.XKB_KEY_Left, "");
+    try testing.expectEqual(@as(usize, 2), app.filename.cursor);
+    try testing.expectEqualStrings("", popup.ghost(&app).suffix);
+    app.handleKey(c.XKB_KEY_Right, "");
+    try testing.expectEqualStrings("alp", app.filename.text.items);
+    app.handleKey(c.XKB_KEY_Right, "");
+    try testing.expectEqualStrings("alpha.txt", app.filename.text.items);
+    try testing.expect(popup.layout(&app) == null);
+
+    try app.filename.set(app.allocator, "al");
+    popup.sync(&app);
+    app.preedit_editor = &app.filename;
+    try app.preedit.appendSlice(app.allocator, "p");
+    try testing.expect(popup.ghost(&app).suffix.len == 0);
+    popup.sync(&app);
+    try testing.expect(popup.layout(&app) == null);
+    app.preedit_editor = null;
+    app.preedit.clearRetainingCapacity();
+    app.pasteText("p");
+    popup.sync(&app);
+    try testing.expect(popup.layout(&app) != null);
+    popup.setWindowFocus(&app, false);
+    popup.setWindowFocus(&app, true);
+    popup.sync(&app);
+    try testing.expect(popup.layout(&app) == null);
+
+    app.handleKey(c.XKB_KEY_Down, "");
+    app.shift = true;
+    app.handleKey(c.XKB_KEY_ISO_Left_Tab, "");
+    try testing.expectEqual(@as(@TypeOf(app.focus), .file_view), app.focus);
+    try testing.expect(popup.layout(&app) == null);
+    try testing.expectEqualStrings("alp", app.filename.text.items);
+    app.focus = .filename;
+    app.setChooserName("no-match");
+    app.handleKey(c.XKB_KEY_Up, "");
+    app.handleKey(c.XKB_KEY_Escape, "");
+    try testing.expect(app.chooser_done);
+}
+
+test "completion consumes matching pointer release, owns wheel and forwards an outside click" {
+    var app = try support.testApp();
+    defer app.deinit();
+    try setup(&app, .{ .mode = .save, .filters = &.{.{ .name = "All", .rules = &.{.{ .kind = 0, .value = "*" }} }} }, &.{ "alpha0", "alpha1", "alpha2", "alpha3", "alpha4", "alpha5", "alpha6", "alpha7", "alpha8" });
+    app.h = 300;
+    app.pasteText("a");
+    popup.sync(&app);
+    const geometry = popup.layout(&app).?;
+    try testing.expect(geometry.max_first > 0);
+    const row = geometry.row(0);
+    app.handleMotion(row.x + 4, row.y + 8);
+    try testing.expectEqual(@as(usize, 0), app.hoverKey());
+    app.handleWheel(100, 1000);
+    try testing.expect(app.chooser_completion.first_row > 0);
+    try testing.expectEqual(@as(i32, 0), app.scroll_y);
+    const expected = app.chooser_completion.results.items[app.chooser_completion.first_row].candidate.name;
+    app.handleButton(0x110, true);
+    try testing.expectEqualStrings(expected, app.filename.text.items);
+    try testing.expect(popup.layout(&app) == null);
+    app.text_dragging = true;
+    app.handleButton(0x110, false);
+    try testing.expect(app.text_dragging);
+    app.text_dragging = false;
+
+    try app.filename.set(app.allocator, "al");
+    popup.sync(&app);
+    const filter = app.chooserRect(3);
+    app.handleMotion(filter.x + 4, filter.y + 4);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    try testing.expectEqual(@as(@TypeOf(app.menu), .chooser_filter), app.menu);
+    try testing.expect(popup.layout(&app) == null);
+}
+
+test "chooser ghost painting leaves text, caret and clipboard untouched" {
+    var app = try support.testApp();
+    defer app.deinit();
+    try setup(&app, .{ .mode = .save }, &.{"alpha.txt"});
+    app.pasteText("al");
+    popup.sync(&app);
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, app.w, app.h).?;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface).?;
+    defer c.cairo_destroy(cr);
+    app.renderEditor(cr, &app.filename, app.chooserRect(0), true, false);
+    popup.render(&app, cr);
+    try testing.expectEqualStrings("al", app.filename.text.items);
+    try testing.expectEqual(@as(usize, 2), app.filename.cursor);
+    app.ctrl = true;
+    app.handleKey(c.XKB_KEY_a, "");
+    try testing.expectEqualStrings("", popup.ghost(&app).suffix);
+    app.handleKey(c.XKB_KEY_c, "");
+    try testing.expectEqualStrings("al", app.clipboard_text.items);
+}
+
+test "completion ranks 100000 rows across bounded turns and coalesces rapid revisions" {
+    var app = try support.testApp();
+    defer app.deinit();
+    try app.configureChooser(.{ .mode = .save });
+    popup.setWindowFocus(&app, true);
+    const listing = try snapshot(&app, 100_000);
+    app.snapshot = listing;
+    for (0..listing.items.len) |index| {
+        var name_buffer: [64]u8 = undefined;
+        const name = try std.fmt.bufPrint(&name_buffer, "image-{d}-résumé.png", .{index});
+        try item(listing, index, name, false);
+    }
+    var peak_ns: u64 = 0;
+    for (0..16) |index| {
+        var query_buffer: [32]u8 = undefined;
+        const query = try std.fmt.bufPrint(&query_buffer, "image-{d}", .{index});
+        try app.filename.set(app.allocator, query);
+        const start = clock.monotonicNs();
+        popup.sync(&app);
+        peak_ns = @max(peak_ns, clock.monotonicNs() - start);
+    }
+    try app.filename.set(app.allocator, "image-99999-résumé.png");
+    const start = clock.monotonicNs();
+    var slices: usize = 0;
+    while (!app.chooser_completion.complete or app.filename.text_revision != app.chooser_completion.revision) : (slices += 1) {
+        const slice_start = clock.monotonicNs();
+        popup.sync(&app);
+        peak_ns = @max(peak_ns, clock.monotonicNs() - slice_start);
+    }
+    try testing.expect(slices > 1);
+    try testing.expectEqualStrings(app.filename.text.items, app.chooser_completion.results.items[0].candidate.name);
+    std.debug.print("\nchooser ranking (100000 rows, 16 rapid revisions): peak turn {d} us, latest result {d} us across {d} turns (no poll waits)\n", .{ peak_ns / std.time.ns_per_us, (clock.monotonicNs() - start) / std.time.ns_per_us, slices });
+}

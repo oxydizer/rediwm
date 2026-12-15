@@ -9,6 +9,7 @@ const nowMs = @import("app_draw.zig").nowMs;
 const openFolderTab = @import("app_pointer.zig").openFolderTab;
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
+    if (self.chooser != null and @import("app_chooser_completion.zig").button(self, button, pressed)) return;
     if (!pressed and button == 0x110) self.text_dragging = false;
     // Preserve a chooser click run only for another press in its live field.
     if (pressed) {

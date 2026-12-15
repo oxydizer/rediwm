@@ -206,6 +206,48 @@ def run():
                 assert (docs / "alpha.txt").read_text() == "keep this"
                 print("save returns a destination and confirms replacement without writing it", flush=True)
 
+                request = start("SaveFile", {"current_name": GLib.Variant("s", "alpha.txt")})
+                key(28)
+                key(38, ctrl=True)
+                ipc.type_text(str(recent_dir))
+                key(28)
+                key(28)
+                assert request[1].is_alive() and windows(), "replacement authority survived navigation"
+                key(28)
+                assert finish(request)[1]["uris"] == [recent_text.as_uri()]
+
+                request = start("OpenFile", {"filters": filters})
+                key(15)  # File view to filename
+                ipc.type_text("al")
+                time.sleep(.15)
+                if preview := os.environ.get("REDIWM_CHOOSER_COMPLETION_PREVIEW"):
+                    ipc.screenshot(preview)
+                key(28)
+                assert finish(request)[1]["uris"] == [(docs / "alpha.txt").as_uri()]
+
+                request = start("SaveFile")
+                ipc.type_text("al")
+                time.sleep(.15)
+                key(1)  # Dismiss the popup, leaving only the typed text
+                key(28)
+                assert finish(request)[1]["uris"] == [(docs / "al").as_uri()]
+                assert not (docs / "al").exists()
+
+                completion_root = home / "Completion"
+                completion_folder = completion_root / "Nested"
+                completion_folder.mkdir(parents=True)
+                (completion_folder / "leaf.txt").touch()
+                request = start("OpenFile", {"current_folder": GLib.Variant("ay", os.fsencode(completion_root) + b"\0")})
+                key(15)
+                ipc.type_text("Ne")
+                time.sleep(.15)
+                key(28)  # Complete the folder and navigate through chooser validation
+                ipc.type_text("leaf")
+                time.sleep(.3)
+                key(28)
+                assert finish(request)[1]["uris"] == [(completion_folder / "leaf.txt").as_uri()]
+                print("single-file completion submits files and navigates folders, and Escape preserves literal input", flush=True)
+
                 request = start("OpenFile", {"directory": GLib.Variant("b", True)})
                 # Breadcrumb Home goes up without typing.
                 click(request[3], 144, 28)

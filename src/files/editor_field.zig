@@ -23,6 +23,8 @@ pub const Paint = struct {
     compact: bool = false,
     hint: ?[]const u8 = null,
     preedit: []const u8 = "",
+    ghost_suffix: []const u8 = "",
+    ghost_slash: bool = false,
 };
 
 /// Header fields reserve the trailing slot for the search split button.
@@ -108,6 +110,11 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
         drawText(cr, text[caret..], x + pen + preedit_w, top + metrics.ascent, font_size, false);
     }
     if (focused) {
+        if (preedit.len == 0 and (options.ghost_suffix.len != 0 or options.ghost_slash)) {
+            setSource(cr, withAlpha(palette.fg, 0.5));
+            drawText(cr, options.ghost_suffix, x + pen, top + metrics.ascent, font_size, false);
+            if (options.ghost_slash) drawText(cr, "/", x + pen + measureText(cr, options.ghost_suffix, font_size, false), top + metrics.ascent, font_size, false);
+        }
         setSource(cr, palette.caretColor());
         c.cairo_rectangle(cr, x + pen, top, palette.caret_width, ink_h);
         c.cairo_fill(cr);

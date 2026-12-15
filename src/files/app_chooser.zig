@@ -13,6 +13,7 @@ const ui_theme = @import("ui").theme;
 const app_requests = @import("app_requests.zig");
 const io_requests = @import("io_requests.zig");
 const chooser_mod = @import("chooser.zig");
+const completion = @import("app_chooser_completion.zig");
 const Focus = @import("app_model.zig").Focus;
 const setSource = @import("app_draw.zig").setSource;
 const drawEllipsis = @import("app_draw.zig").drawEllipsis;
@@ -70,6 +71,7 @@ pub fn setChooserName(self: *App, name: []const u8) void {
     self.filename.set(self.allocator, name) catch return;
     self.text_dragging = false;
     invalidateChooserSubmission(self);
+    completion.dismiss(self);
 }
 
 pub fn chooserRect(self: *App, index: usize) header.Rect {
@@ -144,6 +146,7 @@ pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
 }
 
 pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
+    if (completion.key(self, sym)) return true;
     if (sym == c.XKB_KEY_Escape and self.focus != .location_bar and self.focus != .search) {
         cancelChooser(self, true);
         self.invalidate();
@@ -228,6 +231,7 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
 }
 
 pub fn acceptChooser(self: *App) void {
+    completion.dismiss(self);
     self.collectChooser() catch {
         self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true);
     };

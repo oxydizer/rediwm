@@ -9188,6 +9188,10 @@ msgstr ""
 msgid "Tab position"
 msgstr ""
 
+#: src/files/app_chooser_completion.zig
+msgid "Tab to complete"
+msgstr ""
+
 #: src/rediterm/command_notice.zig
 msgid "Tab {tab} · {seconds} s"
 msgstr ""

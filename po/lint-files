@@ -81,6 +81,7 @@ src/editor_main.zig
 src/files/Client.zig
 src/files/app.zig
 src/files/app_chooser.zig
+src/files/app_chooser_completion.zig
 src/files/app_dialogs.zig
 src/files/app_fileops.zig
 src/files/app_git_sidebar.zig

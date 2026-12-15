@@ -207,6 +207,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
 /// the poll, including file-operation state changes. Only animation and
 /// known deadlines need a timeout; an idle window sleeps.
 pub fn pollTimeout(self: *Client) c_int {
+    if (self.app.chooser_completion.ranking) return 1;
     if (self.app.folder_dwell.progress != null) return @import("ui").folder_dwell.frame_ms;
     if (self.app.wheel_glide.active() or self.app.selectionNeedsScroll() or self.app.hover_active or self.app.layout_active or self.app.scroll_appearance.active or self.app.sidebar_scroll_appearance.active or self.app.horizontal_appearance.active or self.app.terminal.active or self.app.terminal.bar.active) return 16;
     if (self.app.hasRunningFolderSize()) return 33;

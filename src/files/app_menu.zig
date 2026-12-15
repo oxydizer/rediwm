@@ -693,6 +693,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
 }
 
 pub fn openMenu(self: *App, kind: MenuKind, x: f64, y: f64) void {
+    @import("app_chooser_completion.zig").dismiss(self);
     if (kind == .file and self.search_visible) self.restore_view = false;
     self.menu = kind;
     self.menu_run_first = kind == .file and self.selectedExecutable() != null;

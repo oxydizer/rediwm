@@ -116,6 +116,7 @@ pub const App = struct {
     torrents: @import("torrents.zig").Client = .{},
     children: platform.child.Set = .{},
     chooser: ?chooser_mod.Options = null,
+    chooser_completion: @import("app_chooser_completion.zig").State = .{},
     filename: Editor = .{},
     chooser_done: bool = false,
     /// A window that shows only the conflict dialog (`app_conflict_host.zig`).
@@ -579,6 +580,7 @@ pub const App = struct {
         if (self.grouped_folder_selection) |path| self.allocator.free(path);
         if (self.status_notice) |sn| self.allocator.free(sn);
 
+        @import("app_chooser_completion.zig").invalidateSnapshot(self);
         if (self.snapshot) |snap| snap.destroy();
         if (self.git_result) |git_result| git_result.destroy();
         self.preedit.deinit(self.allocator);

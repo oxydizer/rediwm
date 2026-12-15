@@ -20,6 +20,7 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
     if (self.dialog == null and self.menu == null and self.focus == .terminal) return !(self.ctrl and self.shift and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_v or sym == c.XKB_KEY_V));
     if (self.ctrl or self.alt) return false;
     const vertical = sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down;
+    if (vertical and @import("app_chooser_completion.zig").repeatVertical(self)) return true;
     const typing = shell_key_repeat.editingKey(switch (sym) {
         c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right => true,
         else => false,
@@ -112,6 +113,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     self.cancelDrag();
     self.edit_revision += 1;
     if (self.dialog != null) {
+        @import("app_chooser_completion.zig").dismiss(self);
         self.handleDialogKey(sym, utf8);
         return;
     }
