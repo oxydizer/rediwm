@@ -6,7 +6,8 @@ minimized and left out of the taskbar; restoring one brings it to the
 front in the front's place; leaving and closing hand the front on, and a
 group of one dissolves. Dragging a window's only tab onto another window's
 strip joins it there, in front; dragging it out of a group onto no strip
-takes it out, under the pointer."""
+takes it out, under the pointer. Closing the window (Alt+F4, like the
+close button) closes every member, one after another."""
 import os
 from pathlib import Path
 import subprocess
@@ -181,8 +182,26 @@ def run():
                 assert not left["is_minimized"] and not rest["is_minimized"], (left, rest)
                 assert rest.get("tab_group_front") is None, rest
                 assert abs(left["x"] - (drop_x - 100)) < 40 and abs(left["y"] - drop_y) < 60, (left, drop_x, drop_y)
+
+                # Closing the window closes the whole group: the front first,
+                # then each member that comes forward (the test clients exit
+                # on close).
+                viewer = start("tabs.viewer")
+                settled()
+                ipc.action("tab_group_join", {"id": editor, "into": term})
+                ipc.action("tab_group_join", {"id": viewer, "into": term})
+                ipc.action("focus_window", {"id": term})
+                settled()
+                assert window("tabs.term")["tab_group_front"] == term
+                alt, f4 = 56, 62
+                ipc.key(alt, True)
+                ipc.key(f4, True)
+                ipc.key(f4, False)
+                ipc.key(alt, False)
+                for name in ("tabs.term", "tabs.editor", "tabs.viewer"):
+                    wait_for(lambda: window(name) is None, f"closing the group left {name} open")
                 assert process.poll() is None
-            print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves, drag joins and leaves")
+            print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves, drag joins and leaves, close closes every member")
         except Exception:
             log.flush()
             for path in tmp.glob("tabs.*.log"):

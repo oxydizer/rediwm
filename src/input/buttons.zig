@@ -227,7 +227,7 @@ pub fn processButton(
                 },
                 .chip => |target| {
                     input.taskbar_close_buttons |= screenshot_bit;
-                    target.sendClose();
+                    target.closeWindow();
                     return;
                 },
                 else => {},

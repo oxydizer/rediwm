@@ -132,7 +132,7 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
     };
     if (toplevel.verticalChrome() and button != Input.btn_left) return;
     if (toplevel.controlAt(sx, sy)) |kind| switch (kind) {
-        .close => toplevel.sendClose(),
+        .close => toplevel.closeWindow(),
         .maximize => toplevel.toggleMaximize(),
         .minimize => toplevel.minimize(),
     } else if (button == Input.btn_left) {

@@ -224,8 +224,7 @@ integration suites for what changed.
 * **Focus when switching:** keyboard focus moves between clients. Check
   text-input-v3 `leave` and `enter` with the Editor's find bar and the
   Terminal's IME open.
-* **Open:** should the close button close the whole group (proposed) or only
-  the front segment?
+* **Decided:** the close button closes the whole group (step 3b).
 * **Open:** should a group whose members are all one client look exactly like
   today's single window (no segment icons)? Proposed: yes, icons only when
   clients mix.
@@ -277,8 +276,26 @@ integration suites for what changed.
   fullscreen, grabbed 100 px into its titlebar like a torn-off tab, focused);
   a window of its own stays where it was. `tests/tab_groups.py` drags a
   one-tab window into another's strip and back out.
+* Phase 1, step 3b (close-all): `Toplevel.closeWindow` closes the window as
+  the user sees it, every member of a group (`TabGroup.close`), and is what
+  the close button, border controls, Alt+F4/`close_window`, the taskbar
+  chip's close, the window menu, the window grid and the start menu's window
+  list call. A tab's own close, a foreign-toplevel client's close and IPC
+  `close_window` stay per window. The front is asked first; when the asked
+  member unmaps (`TabGroup.gone`, from `handleUnmapped`) the window now in
+  the group's place is asked, so each app's prompt shows in front, one at a
+  time. Switching the front, or the asked member leaving by drag or IPC,
+  stops the chain. Known gap: an app whose prompt is drawn inside its own
+  window and cancelled leaves the chain waiting on it, so if that member
+  closes later by itself (Ctrl+W, `exit` in the Terminal) the rest close
+  too, unless the front was switched in between.
+* `protocol/rediwm-titlebar-tabs-v1.xml` lists `commit` (v1) after
+  `set_detachable` (v2) and `leading_activated` (v1) after `drop_on` (v2),
+  which `wayland-scanner` warns about. Reordering would renumber opcodes and
+  break clients built against the XML, so the order stays and the test
+  helper (`tests/always_on_top_protocol.py`) hides only that warning.
   Still to do in phase 1: segment icons in mixed strips, a tiled front's
   slot handed over (the new front is laid out afresh, and a window that
   leaves by drag is placed under the pointer even if tiling then moves it),
-  Always on Top per group, close-all from the frame, and one taskbar entry
-  per group checked against the switcher and cover flow.
+  Always on Top per group, and one taskbar entry per group checked against
+  the switcher and cover flow.

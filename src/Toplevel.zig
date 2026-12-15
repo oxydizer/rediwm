@@ -414,6 +414,7 @@ pub const raise = toplevel_focus_close.raise;
 pub const syncXwaylandStack = toplevel_focus_close.syncXwaylandStack;
 pub const setActivated = toplevel_focus_close.setActivated;
 pub const syncForeign = toplevel_focus_close.syncForeign;
+pub const closeWindow = toplevel_focus_close.closeWindow;
 pub const sendClose = toplevel_focus_close.sendClose;
 pub const forceClose = toplevel_focus_close.forceClose;
 

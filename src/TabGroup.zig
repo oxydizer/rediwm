@@ -23,6 +23,9 @@ front: *Toplevel,
 segments: [max_members]@import("ui").widgets.title_tabs.Segment = undefined,
 /// The member slot of each of `segments`: members without tabs have none.
 segment_slots: [max_members]usize = undefined,
+/// The member asked to close by `close`: when it goes, the next front is
+/// asked. Null when the group is not closing.
+closing: ?*Toplevel = null,
 
 pub const max_members = @import("ui").widgets.title_tabs.max_members;
 pub const Error = error{ OutOfMemory, NotJoinable, GroupFull };
@@ -124,10 +127,40 @@ pub fn detachAt(member: *Toplevel, x: f64, y: f64) void {
 /// the front's place (the right neighbour, else the left one); a group left
 /// with one window dissolves.
 pub fn leave(member: *Toplevel) void {
+    _ = remove(member);
+}
+
+/// A member unmapped or closed (`handleUnmapped`): it leaves, and if it was
+/// the one asked by `close`, the window now in the group's place is asked
+/// next, so each application's own prompt (unsaved work, a running process)
+/// shows in front, one at a time.
+pub fn gone(member: *Toplevel) void {
     const group = member.tab_group orelse return;
+    const was_asked = group.closing == member;
+    const next = remove(member) orelse return;
+    if (!was_asked) return;
+    if (next.tab_group) |rest| rest.closing = next;
+    next.sendClose();
+}
+
+/// Asks every member to close, the front first and each next one when the
+/// one before it has gone (`gone`). Switching the front stops it: a member
+/// that stayed open (its user cancelled a prompt) is not closed later by
+/// surprise.
+pub fn close(group: *TabGroup) void {
+    group.closing = group.front;
+    group.front.sendClose();
+}
+
+/// `leave`; returns the window in the group's place afterwards (the front,
+/// or the last window of a group that dissolved), null if `member` was in
+/// no group.
+fn remove(member: *Toplevel) ?*Toplevel {
+    const group = member.tab_group orelse return null;
     const index = group.indexOf(member).?;
     _ = group.members.orderedRemove(index);
     member.tab_group = null;
+    if (group.closing == member) group.closing = null;
     if (group.front == member) {
         const next = group.members.items[@min(index, group.members.items.len - 1)];
         group.front = next;
@@ -135,12 +168,16 @@ pub fn leave(member: *Toplevel) void {
         // A minimized group stays minimized.
         if (!member.minimized) next.restore();
     }
-    if (group.members.items.len > 1) return repaint(group.front);
+    if (group.members.items.len > 1) {
+        repaint(group.front);
+        return group.front;
+    }
     const last = group.members.items[0];
     last.tab_group = null;
     repaint(last);
     group.members.deinit(gpa);
     gpa.destroy(group);
+    return last;
 }
 
 /// Shows `member` in the front's place and hides the old front behind it.
@@ -150,6 +187,7 @@ pub fn bringToFront(member: *Toplevel) void {
     const group = member.tab_group orelse return;
     const old = group.front;
     if (old == member) return;
+    group.closing = null;
     group.front = member;
     copyPlace(old, member);
     member.restore();

@@ -302,7 +302,7 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
     @import("rail.zig").cancelHide(toplevel);
-    @import("../TabGroup.zig").leave(toplevel);
+    @import("../TabGroup.zig").gone(toplevel);
     if (toplevel.closing) return;
     @import("../taskbar/preview.zig").invalidateTarget(toplevel.server, null, toplevel.id);
     toplevel.finishZoomAnimation();

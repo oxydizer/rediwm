@@ -59,7 +59,7 @@ pub fn executeAction(server: *Server, action: Action) void {
             };
             spawnArgv(server, args);
         },
-        .close_window => if (focusedToplevel(server)) |toplevel| toplevel.sendClose(),
+        .close_window => if (focusedToplevel(server)) |toplevel| toplevel.closeWindow(),
         .open_window_grid => openWindowGrid(server),
         .toggle_fullscreen => if (focusedToplevel(server)) |toplevel| toplevel.toggleFullscreen(),
         .toggle_maximize => if (focusedToplevel(server)) |toplevel| toplevel.toggleMaximize(),

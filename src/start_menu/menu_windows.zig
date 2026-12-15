@@ -246,7 +246,7 @@ pub fn onClose(owner: ?*anyopaque, id: usize) void {
     const window = top.id;
     // Shell windows can go away synchronously: note it before asking.
     if (menu.drill) |*drill| drill.markClosing(window);
-    top.sendClose();
+    top.closeWindow();
     rebuild(menu);
 }
 
@@ -284,7 +284,7 @@ fn run(menu: *StartMenu, action: view.Action) void {
         .close_all => {
             const windows = menu.drill_windows;
             menu.drill = null;
-            for (windows) |window| if (find(server, window)) |top| top.sendClose();
+            for (windows) |window| if (find(server, window)) |top| top.closeWindow();
             rebuild(menu);
         },
     }

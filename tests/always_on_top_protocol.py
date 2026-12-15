@@ -16,7 +16,16 @@ def compile_client(tmp):
     build_client(tmp)
     xml = ROOT / "protocol/rediwm-titlebar-tabs-v1.xml"
     for mode, suffix in (("client-header", "client-protocol.h"), ("private-code", "protocol.c")):
-        subprocess.run(["wayland-scanner", mode, str(xml), str(tmp / f"rediwm-titlebar-tabs-v1-{suffix}")], check=True)
+        scanned = subprocess.run(["wayland-scanner", mode, str(xml), str(tmp / f"rediwm-titlebar-tabs-v1-{suffix}")],
+                                 capture_output=True, text=True)
+        # Version 1 entries follow version 2 ones in the XML. Moving them would
+        # renumber their opcodes and break clients built against it, so the
+        # scanner's warning about that order is expected; anything else shows.
+        other = [line for line in scanned.stderr.splitlines()
+                 if line.strip() and "since version not increasing" not in line]
+        if other or scanned.returncode != 0:
+            print("\n".join(other) or scanned.stderr)
+        scanned.check_returncode()
     subprocess.run(["cc", "-Wall", "-Wextra", f"-I{tmp}", str(ROOT / "tests/titlebar_tabs_client.c"),
                     str(tmp / "xdg-shell-protocol.c"), str(tmp / "xdg-decoration-protocol.c"),
                     str(tmp / "rediwm-titlebar-tabs-v1-protocol.c"), "-lwayland-client", "-lm",

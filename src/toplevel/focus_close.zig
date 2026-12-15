@@ -99,6 +99,14 @@ pub fn syncForeign(toplevel: *Toplevel) void {
     if (toplevel.wlr_foreign) |handle| handle.sync();
 }
 
+/// Closes the window as the user sees it: every member of a tab group
+/// (`TabGroup.close`), else the window itself. For the close button and other
+/// window actions; a tab's own close and a client's request stay per window.
+pub fn closeWindow(toplevel: *Toplevel) void {
+    if (toplevel.tab_group) |group| return group.close();
+    toplevel.sendClose();
+}
+
 pub fn sendClose(toplevel: *Toplevel) void {
     switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.sendClose(),
