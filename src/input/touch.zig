@@ -210,7 +210,9 @@ pub fn addDevice(self: *Self, device: *wlr.InputDevice) void {
     self.devices.append(tracked);
     markIdentityCollisions(tracked);
     self.input.cursor.attachInputDevice(device);
-    self.mapDevice(tracked);
+    // A new identity collision can invalidate an existing peer's override.
+    // Re-resolve every device before publishing the updated Settings state.
+    self.remap();
     refreshSettings(self);
 }
 
