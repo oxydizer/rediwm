@@ -117,6 +117,8 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Border glow"), .target = "border_glow", .keywords = i18n.msg("window borders") },
     .{ .page = .appearance, .title = i18n.msg("Titlebar opacity"), .target = "chrome_opacity", .keywords = i18n.msg("window transparency chrome") },
     .{ .page = .appearance, .title = i18n.msg("Titlebar darkness"), .target = "chrome_darkness", .keywords = i18n.msg("window chrome tint") },
+    .{ .page = .appearance, .title = i18n.msg("Window stack position"), .target = "stack_position", .keywords = i18n.msg("window chrome park collapse left right") },
+    .{ .page = .appearance, .title = i18n.msg("Tab position"), .target = "tab_position", .keywords = i18n.msg("window chrome") },
     .{ .page = .appearance, .title = i18n.msg("Titlebar position"), .target = "chrome_position", .keywords = i18n.msg("window chrome") },
     .{ .page = .appearance, .title = i18n.msg("Titlebar height"), .target = "chrome_height", .keywords = i18n.msg("window chrome") },
     .{ .page = .appearance, .title = i18n.msg("Window control spacing"), .target = "chrome_control_gap", .keywords = i18n.msg("buttons close maximize minimize") },

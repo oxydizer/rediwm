@@ -12,8 +12,8 @@ pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
     if (!toplevel.onTitle(sx, sy)) return null;
     if (toplevel.verticalChrome()) return switch (toplevel.railLayout().action(sx, sy)) {
         .close => .close,
-        .maximize, .restore => .maximize,
-        .collapse => .minimize,
+        .maximize => .maximize,
+        .minimize => .minimize,
         else => null,
     };
     const width = toplevel.chrome_width - toplevel.controlInsets().right;
@@ -89,8 +89,7 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
             .tab => |id| published.sendSelect(id),
             .close => |id| published.sendClose(id),
             .plus => published.sendNewTab(),
-            .previous => published.step(false),
-            .next => published.step(true),
+            .previous, .next => revealTab(toplevel, hit == .next),
             .leading => toplevel.activateLeading(),
             .none => {},
         }
@@ -104,6 +103,18 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
     } else if (button == Input.btn_left) {
         toplevel.beginMove();
     }
+}
+
+// Horizontal arrows cycle the selection. The rail only offers an arrow
+// where there are hidden tabs, so reveal the first one beyond that edge.
+fn revealTab(toplevel: *Toplevel, forward: bool) void {
+    if (!toplevel.sideTabs()) return toplevel.stepTab(forward);
+    const published = toplevel.titlebar_tabs orelse return;
+    var storage: [@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
+    const strip = toplevel.tabStrip(&storage);
+    const layout = strip.rail.?.geometry(strip);
+    const index = if (forward) layout.first + layout.count else layout.first -| 1;
+    if (index < strip.tabs.len) published.sendSelect(strip.tabs[index].id);
 }
 
 // The client stays mapped while minimized. xdg-shell v6 reports suspended

@@ -72,7 +72,6 @@ const rail_widget = @import("ui").widgets.title_rail;
 pub const ChromeState = struct {
     rail_app: []const u8 = "",
     rail_hover: rail_widget.Action = .none,
-    parked: bool = false,
     tabs: @import("chrome_tabs.zig").Strip = .{},
     active: bool = false,
     workspace_focus: bool = false,
@@ -120,7 +119,6 @@ pub const ChromeState = struct {
 pub const TitlebarMemo = struct {
     rail: ?rail_widget.Layout = null,
     rail_hover: rail_widget.Action = .none,
-    parked: bool = false,
     rail_app: u64 = 0,
     font_generation: u32 = 0,
     tabs_hash: u64 = 0,
@@ -173,7 +171,6 @@ pub const TitlebarMemo = struct {
         return .{
             .rail = state.tabs.rail,
             .rail_hover = state.rail_hover,
-            .parked = state.parked,
             .rail_app = std.hash.Wyhash.hash(0, state.rail_app),
             .font_generation = text.font_generation,
             .width = width,
@@ -241,7 +238,7 @@ pub const TitlebarMemo = struct {
 
     pub fn eql(first: TitlebarMemo, second: TitlebarMemo) bool {
         if (!std.meta.eql(first.rail, second.rail) or first.rail_hover != second.rail_hover or
-            first.parked != second.parked or first.rail_app != second.rail_app) return false;
+            first.rail_app != second.rail_app) return false;
         if (first.font_generation != second.font_generation) return false;
         if (first.width != second.width) return false;
         if (first.border_width != second.border_width) return false;
@@ -358,7 +355,7 @@ pub const ChromeBuffer = struct {
         };
         frame.base.init(&impl, width, height);
         if (state.tabs.rail != null) {
-            @memset(pixels, 0);
+            @memset(pixels, fillColor().argb());
             var renderer = @import("ui").paint.Renderer.init(pixels, width, height, state.scale);
             rail_widget.paint(&renderer, state.tabs, .{
                 .app = state.rail_app,
@@ -366,7 +363,6 @@ pub const ChromeBuffer = struct {
                 .hover = state.rail_hover,
                 .highlight = state.chip_alpha,
                 .maximized = state.maximized,
-                .parked = state.parked,
                 .image = if (state.icon) |image| .{ .pixels = image.pixels, .width = image.size, .height = image.size } else null,
             });
             frame.state.rail_app = "";

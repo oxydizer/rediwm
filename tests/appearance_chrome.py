@@ -285,6 +285,17 @@ def run(scale, external_theme=False):
                     slider("chrome_position", fraction)
                     wait_for(lambda: tomllib.loads(theme_path.read_text())["theme"].get("chrome_position", "top") == edge,
                              f"Titlebar position {edge} did not persist")
+                    settings = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
+                    names = {w["name"] for w in ipc.get_widget_tree(f"window/{settings['id']}")["widgets"]}
+                    assert "toggle" not in names and ("collapse" in names) == (edge != "top"), names
+                for fraction, placement in ((.83, "side"), (.5, "top"), (.17, "follow")):
+                    slider("tab_position", fraction)
+                    wait_for(lambda: tomllib.loads(theme_path.read_text())["theme"].get("tab_position", "follow") == placement,
+                             f"Tab position {placement} did not persist")
+                for fraction, edge in ((.75, "right"), (.25, "left")):
+                    slider("stack_position", fraction)
+                    wait_for(lambda: tomllib.loads(theme_path.read_text())["theme"].get("stack_position", "left") == edge,
+                             f"Window stack position {edge} did not persist")
             print(f"PASS: chrome round buttons, height/gap, pixels and controls (scale={scale}, external={external_theme})")
         finally:
             if focus_client is not None:

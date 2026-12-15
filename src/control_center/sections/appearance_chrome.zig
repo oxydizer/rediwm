@@ -98,6 +98,20 @@ pub fn onChromePositionChanged(owner: ?*anyopaque, _: usize, index: usize) void 
     applyThemeChange(section(owner));
 }
 
+pub fn onTabPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const positions = [_][]const u8{ "follow", "top", "side" };
+    if (index >= positions.len) return;
+    theme.global.tab_position = positions[index];
+    applyThemeChange(section(owner));
+}
+
+pub fn onStackPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const positions = [_][]const u8{ "left", "right" };
+    if (index >= positions.len) return;
+    theme.global.stack_position = positions[index];
+    applyThemeChange(section(owner));
+}
+
 pub fn onRadiusChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     theme.applyRadiusPreset(&theme.global, @fromBackingInt(@intCast(index)));
     applyThemeChange(section(owner));

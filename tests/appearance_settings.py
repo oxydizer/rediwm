@@ -478,7 +478,7 @@ def test_appearance_settings():
                 # opacity set above. Only Reset discards those overrides.
                 # IPC lists every pack; the picker leaves out the retired ones (picker_hidden)
                 # unless one is active, so positions are counted over the rest.
-                shown_packs = [pack for pack in ipc.query("theme.list")["packs"] if pack["id"] not in ("redi-mocha", "gold")]
+                shown_packs = [pack for pack in ipc.query("theme.list")["packs"] if pack["id"] not in ("monolith", "redi-mocha", "gold")]
                 theme_indices = {pack["id"]: i for i, pack in enumerate(shown_packs)}
                 light_index = theme_indices["rediwm-light"]
                 dark_index = theme_indices["rediwm-dark"]

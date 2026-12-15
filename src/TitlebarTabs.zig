@@ -344,6 +344,7 @@ fn commit(self: *TitlebarTabs) void {
         }
         self.selected = wanted;
     }
+    const had_tabs = self.active();
     freeItems(&self.items);
     self.items.deinit(gpa);
     self.items = self.pending;
@@ -351,7 +352,9 @@ fn commit(self: *TitlebarTabs) void {
     self.pending_selected = null;
     self.leading = self.pending_leading;
     self.pending_leading = false;
-    if (self.toplevel) |toplevel| toplevel.syncChrome(false, Toplevel.nowMs()) catch {};
+    if (self.toplevel) |toplevel| {
+        if (had_tabs != self.active()) toplevel.refreshTheme() else toplevel.syncChrome(false, Toplevel.nowMs()) catch {};
+    }
 }
 
 fn freeItems(list: *std.ArrayList(Item)) void {
@@ -382,5 +385,5 @@ fn handleDestroy(_: *Resource, self: *TitlebarTabs) void {
     freeItems(&self.pending);
     self.pending.deinit(gpa);
     gpa.destroy(self);
-    if (toplevel) |top| top.syncChrome(true, Toplevel.nowMs()) catch {};
+    if (toplevel) |top| top.refreshTheme();
 }

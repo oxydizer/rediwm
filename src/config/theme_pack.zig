@@ -242,6 +242,7 @@ pub fn list(a: A, io: Io, env: std.process.Environ, config_path: []const u8) ![]
 /// offered in the picker, unless one is the active theme. Uncomment to offer
 /// them again.
 const picker_hidden = [_][]const u8{
+    "monolith",
     "redi-mocha",
     "gold",
 };

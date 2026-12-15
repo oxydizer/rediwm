@@ -301,6 +301,7 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 }
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
+    @import("rail.zig").cancelHide(toplevel);
     if (toplevel.closing) return;
     @import("../taskbar/preview.zig").invalidateTarget(toplevel.server, null, toplevel.id);
     toplevel.finishZoomAnimation();
@@ -479,6 +480,7 @@ pub fn destroyNow(toplevel: *Toplevel) void {
         toplevel.backend_gone = true;
     }
     toplevel.clearChromeCache();
+    @import("rail.zig").cancelHide(toplevel);
     toplevel.frame_tree.node.destroy();
     toplevel.releaseIcon();
     gpa.destroy(toplevel);

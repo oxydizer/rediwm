@@ -63,9 +63,23 @@ output placement, drags or Xwayland. General rules remain in
   `horizontalFrame()` beyond the client width. Position the client using
   `clientLeft()` and `clientTop()`. The temporary header slides the content
   down while the stable vertical frame inset stays at `titlebarHeight()`.
+  The header and rails use the titlebar's premultiplied `chrome.fillColor()`.
+  Only the top edge and upper rail reveal the header. Leaving starts a
+  one-shot 2.5 s timer. Tab hover keeps its own flyout and hides the header.
+  The flyout's panel glass belongs immediately below the flyout and above
+  the client. Without glass, the label uses a near-opaque theme tint.
+* `verticalChrome()` describes window controls, `sideTabs()` the published
+  strip. Only side tabs enable the width toggle. When the axes differ,
+  `rail.secondaryBand` puts the tabs in a second buffer. Keep its geometry
+  in frame coordinates until painting. Publication of the first or last
+  tab can change frame insets and must refit tiled and maximized windows.
 * `toplevel/rail.zig` holds a window's outer width during expansion and
   coalesces changes behind the client configure acknowledgement. Parking
   keeps the window mapped. Its offset is visual, and focus restores it.
+  The second control toggles maximize and restore. The third uses normal
+  taskbar minimization. Parking is a separate fourth control.
+  `Theme.stackLeft()` determines the stack edge and collapse direction.
+  Parked compact rails reserve the first row for the app icon.
   Exercise both sides and horizontal fallback with `tests/files_chrome.py`.
 
 ## Xwayland

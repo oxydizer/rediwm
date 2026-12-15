@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 from PIL import Image
 
@@ -13,7 +14,7 @@ from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from desktop_zoom import wait_for
 
 
-def run(binaries, screenshots, monolith=False):
+def run(binaries, screenshots, vertical=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-files-chrome-") as directory:
         tmp = Path(directory)
         home = tmp / "Home"
@@ -42,8 +43,8 @@ def run(binaries, screenshots, monolith=False):
         config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
                   '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
                   '[theme]\nchrome_height = 46\n')
-        if monolith:
-            config = config.replace("chrome_height = 46", 'base = "monolith"').replace("[animations]\nenabled = false", "[animations]\nenabled = true")
+        if vertical:
+            config = config.replace("chrome_height = 46", 'chrome_position = "right"\nshell_accent = "#ff3040"').replace("[animations]\nenabled = false", "[animations]\nenabled = true")
         comp, log = spawn_compositor(tmp, config_content=config, binary=binaries / "rediwm",
                                      env_extra=isolated)
         env["REDIWM_CONFIG"] = str(tmp / "rediwm-config.toml")
@@ -120,7 +121,7 @@ def run(binaries, screenshots, monolith=False):
                 wait_for(lambda: len(tabs()) == 1, "single tab did not publish")
                 title("Documents")
                 def check_rail():
-                    ipc.action("move_window_to", {"id": wid, "x": 144, "y": 70})
+                    ipc.action("move_window_to", {"id": wid, "x": 144, "y": 18})
 
                     def settled():
                         ipc.wait_for("window_geometry_settled", window_id=wid)
@@ -133,6 +134,30 @@ def run(binaries, screenshots, monolith=False):
                     frame = settled()["chrome_box"]
                     bar = widgets()["titlebar"]["box"]
                     assert bar["x"] + bar["width"] == frame["width"] and bar["height"] == frame["height"]
+                    assert "tab_previous" not in widgets() and "tab_next" not in widgets()
+                    active = tabs()[0]["global_box"]
+                    marker = capture(active["x"] + active["width"] // 2, active["y"] + active["height"] - 4, 1, 1)
+                    red, green, blue = marker.convert("RGB").getpixel((0, 0))
+                    assert red > 240 and abs(green - 48) < 8 and abs(blue - 64) < 8, (red, green, blue)
+                    menu = widgets()["tab_leading"]["global_box"]
+
+                    def menu_pixels():
+                        return capture(menu["x"], menu["y"], menu["width"], menu["height"]).tobytes()
+
+                    idle = menu_pixels()
+                    ipc.move_cursor(menu["x"] + menu["width"] // 2, menu["y"] + menu["height"] // 2)
+                    wait_for(lambda: menu_pixels() != idle, "app icon hover")
+                    shot("rail-icon-hover")
+                    normal_y = settled()["client_box"]["y"]
+                    header_y = frame["y"] + 33
+                    center_x = frame["x"] + frame["width"] // 2
+                    ipc.move_cursor(center_x, frame["y"] + 2)
+                    wait_for(lambda: settled()["client_box"]["y"] == header_y, "top edge reveals title")
+                    shot("rail-header")
+                    ipc.move_cursor(center_x, frame["y"] + 180)
+                    time.sleep(2)
+                    assert settled()["client_box"]["y"] == header_y, "header hid too soon"
+                    wait_for(lambda: settled()["client_box"]["y"] == normal_y, "header did not hide", timeout=2)
                     click_widget("tab_new")
                     wait_for(lambda: len(tabs()) == 2, "rail did not add a tab")
                     first, second = tabs()
@@ -141,8 +166,8 @@ def run(binaries, screenshots, monolith=False):
                     ipc.move_cursor(box["x"] + 15, box["y"] + 15)
                     close = second["name"] + "/close"
                     wait_for(lambda: close in widgets() and widgets()[close]["box"]["width"] > 0, "compact flyout")
-                    wait_for(lambda: settled()["client_box"]["y"] == frame["y"] + 33, "active tab header")
-                    shot("monolith-compact")
+                    assert settled()["client_box"]["y"] == normal_y, "active tab revealed the header"
+                    shot("rail-compact")
                     click_widget(close)
                     wait_for(lambda: len(tabs()) == 1, "flyout close")
                     click_widget("tab_new")
@@ -151,7 +176,7 @@ def run(binaries, screenshots, monolith=False):
                     expanded = click_and_wait("toggle")
                     assert expanded["chrome_box"] == frame, expanded
                     assert before["client_box"]["width"] - expanded["client_box"]["width"] == 172, expanded
-                    shot("monolith-expanded")
+                    shot("rail-expanded")
                     first, second = tabs()
                     a, b = first["global_box"], second["global_box"]
                     ipc.drag(a["x"] + 24, a["y"] + 12, b["x"] + 24, b["y"] + 20)
@@ -160,25 +185,117 @@ def run(binaries, screenshots, monolith=False):
                     wait_for(lambda: len(tabs()) == 1, "expanded close")
                     parked = click_and_wait("collapse")
                     assert parked["chrome_box"]["width"] == widgets()["titlebar"]["box"]["width"]
-                    shot("monolith-parked")
+                    shot("rail-parked")
                     assert click_and_wait("collapse")["chrome_box"] == frame
                     assert click_and_wait("toggle")["chrome_box"] == frame
                     config_path = tmp / "rediwm-config.toml"
-                    config_path.write_text(config_path.read_text().replace('[theme]', '[theme]\nchrome_position = "left"'))
-                    ipc.reload_config()
+
+                    def positions(edge, placement, stack="left"):
+                        config_path.write_text(config.replace('chrome_position = "right"',
+                            f'chrome_position = "{edge}"\ntab_position = "{placement}"\nstack_position = "{stack}"'))
+                        ipc.reload_config()
+                        settled()
+
+                    positions("left", "follow")
                     wait_for(lambda: widgets()["titlebar"]["box"]["x"] == 0, "left rail")
                     assert settled()["client_box"]["x"] == frame["x"] + bar["width"]
-                    shot("monolith-left")
+                    shot("rail-left")
+                    tab = tabs()[0]
+                    box = tab["global_box"]
+                    ipc.move_cursor(box["x"] + 15, box["y"] + 15)
+                    wait_for(lambda: widgets().get(tab["name"] + "/close", {}).get("box", {}).get("width") == 24,
+                             "left tab flyout")
+                    settled()
+                    shot("rail-flyout")
+                    close_y = widgets()["close"]["box"]["y"]
+                    parked = click_and_wait("collapse")["chrome_box"]
+                    assert parked["x"] < frame["x"] and parked["width"] == bar["width"]
+                    assert widgets()["close"]["box"]["y"] > close_y, "no room for parked app icon"
+                    shot("stack-left")
+                    positions("left", "follow", "right")
+                    wait_for(lambda: settled()["chrome_box"]["x"] > frame["x"] + frame["width"],
+                             "changing the stack edge should move a parked window")
+                    shot("stack-right")
+                    assert click_and_wait("collapse")["chrome_box"] == frame
+                    assert widgets()["titlebar"]["box"]["x"] == 0
+                    shot("rail-left-stack-right")
+                    controls = widgets()
+                    assert "restore" not in controls
+                    maximize_box = controls["maximize"]["box"]
+                    assert maximize_box["y"] < controls["minimize"]["box"]["y"] < controls["collapse"]["box"]["y"]
+                    click_widget("minimize")
+                    wait_for(lambda: ipc.get_window_debug(wid)["minimized"], "rail minimize to taskbar")
+                    ipc.restore(wid)
+                    wait_for(lambda: not ipc.get_window_debug(wid)["minimized"], "taskbar restore")
+                    assert settled()["chrome_box"] == frame
                     click_widget("maximize")
                     wait_for(lambda: find_window()["is_maximized"], "rail maximize")
                     settled()
+                    controls = widgets()
+                    assert "maximize" not in controls and "minimize" in controls
+                    assert controls["restore"]["box"]["y"] == maximize_box["y"]
+                    shot("rail-maximized")
                     click_widget("restore")
                     wait_for(lambda: not find_window()["is_maximized"], "rail restore")
                     assert settled()["chrome_box"] == frame
-                    click_widget("close")
-                    wait_for(lambda: find_window() is None, "window close on left rail")
+                    positions("left", "top")
+                    assert "toggle" not in widgets()
+                    click_widget("tab_new")
+                    wait_for(lambda: len(tabs()) == 2, "top strip beside left rail")
+                    first, second = tabs()
+                    assert bar["width"] <= first["box"]["x"] < second["box"]["x"]
+                    shot("rail-top-tabs")
+                    click_widget(second["name"] + "/close")
+                    wait_for(lambda: len(tabs()) == 1, "top strip close")
+                    positions("top", "side")
+                    assert "minimize" in widgets() and "collapse" not in widgets()
+                    assert tabs()[0]["box"]["y"] >= widgets()["titlebar"]["box"]["height"]
+                    click_widget("tab_new")
+                    wait_for(lambda: len(tabs()) == 2, "side strip below top controls")
+                    assert tabs()[0]["box"]["y"] < tabs()[1]["box"]["y"]
+                    shot("rail-top-controls")
+                    before = settled()
+                    expanded = click_and_wait("toggle")
+                    assert expanded["client_box"]["width"] < before["client_box"]["width"]
+                    click_widget(tabs()[1]["name"] + "/close")
+                    wait_for(lambda: len(tabs()) == 1, "side strip close")
+                    positions("top", "follow")
+                    wait_for(lambda: settled()["client_box"]["width"] == before["client_box"]["width"],
+                             "removing an expanded rail should return the space to Files")
+                    assert "toggle" not in widgets()
+                    positions("left", "follow")
 
-                if monolith:
+                    def selected():
+                        return next((tab["name"] for tab in tabs() if tab["is_focused"]), None)
+
+                    extra_tabs = 12
+                    for _ in range(extra_tabs):
+                        previous = selected()
+                        click_widget("tab_new")
+                        wait_for(lambda: selected() and selected() != previous, "new tab selected")
+                    last = selected()
+                    assert "tab_previous" in widgets() and "tab_next" not in widgets()
+                    shot("rail-overflow-bottom")
+                    click_widget("tab_previous")
+                    wait_for(lambda: "tab_next" in widgets(), "up arrow reveals the previous hidden tab")
+                    assert selected() == tabs()[0]["name"]
+                    shot("rail-overflow-middle")
+                    click_widget("tab_next")
+                    wait_for(lambda: selected() == last, "down arrow reveals last hidden tab")
+                    click_and_wait("toggle")
+                    for _ in range(extra_tabs):
+                        if "tab_previous" not in widgets():
+                            break
+                        previous = selected()
+                        click_widget("tab_previous")
+                        wait_for(lambda: selected() != previous, "expanded up arrow")
+                    assert "tab_previous" not in widgets()
+                    assert "tab_next" in widgets() and selected() == tabs()[0]["name"]
+                    shot("rail-overflow-top")
+                    click_widget("close")
+                    wait_for(lambda: find_window() is None, "window close after switching layouts")
+
+                if vertical:
                     check_rail()
                     return
                 bar = widgets()["titlebar"]["box"]
@@ -267,5 +384,5 @@ if __name__ == "__main__":
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     run(args.binaries, args.screenshots)
-    run(args.binaries, args.screenshots, monolith=True)
+    run(args.binaries, args.screenshots, vertical=True)
     print("Files chrome checks passed")

@@ -85,7 +85,7 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
         renderer.fillRect(x, layout.y + 4 * density, 3 * density, layout.height - 8 * density, .{ .color = theme.shellPalette().accent });
     }
     if (layout.leading) |box| {
-        button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .radius = navigationRadius(box) }, .{ .pointer = if (strip.hover == key(.leading)) .hover else .idle });
+        leadingBackground(renderer, box, strip.hover);
         const side = @min(20 * density, box.h - 6);
         const x = box.x + (box.w - side) / 2;
         const y = box.y + (box.h - side) / 2;
@@ -94,8 +94,16 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
         } else renderer.drawIcon(x, y, side, side, .{ .id = leading.icon, .color = theme.global.window_fg });
     }
     button.paint(renderer, layout.plus, .{ .variant = .ghost, .size = .sm, .icon = .plus, .label = i18n.tr("New tab"), .radius = navigationRadius(layout.plus) }, .{ .pointer = if (strip.hover == key(.plus)) .hover else .idle });
-    if (layout.previous) |box| button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .icon = .chevron_left, .radius = navigationRadius(box) }, .{ .pointer = if (strip.hover == key(.previous)) .hover else .idle });
-    if (layout.next) |box| button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .icon = .chevron_right, .radius = navigationRadius(box) }, .{ .pointer = if (strip.hover == key(.next)) .hover else .idle });
+    arrows(renderer, layout, strip.hover);
+}
+
+pub fn leadingBackground(renderer: *Renderer, box: Rect, hover: u64) void {
+    button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .radius = navigationRadius(box) }, .{ .pointer = if (hover == key(.leading)) .hover else .idle });
+}
+
+pub fn arrows(renderer: *Renderer, layout: title_tabs.Geometry, hover: u64) void {
+    if (layout.previous) |box| button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .icon = if (layout.vertical) .chevron_up else .chevron_left, .radius = navigationRadius(box) }, .{ .pointer = if (hover == key(.previous)) .hover else .idle });
+    if (layout.next) |box| button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .icon = if (layout.vertical) .chevron_down else .chevron_right, .radius = navigationRadius(box) }, .{ .pointer = if (hover == key(.next)) .hover else .idle });
 }
 
 /// A straight colour with its alpha multiplied, as a premultiplied scale would.

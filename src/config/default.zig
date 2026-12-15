@@ -29,18 +29,25 @@ pub const source =
     \\# Theme — merged with/replaces REDIWM_THEME
     \\# ───────────────────────────────────────────────
     \\[theme]
-    \\base = "monolith"
-    \\# chrome_position = "right" # right, left or top
+    \\font         = "Manrope"
+    \\mono_font    = "JetBrains Mono"
     \\# start_button_icon = "/absolute/path/to/logo.svg" # omitted/empty: bundled Redi logo
-    \\# font_size    = 13.0
-    \\# title_size = 13.5          # window title font size, independent of titlebar height
-    \\# chrome_height = 46.0       # window titlebar height, 28–84px; scales icons and controls
-    \\# chrome_control_gap = 4.0   # gap between window controls, 0–24px
-    \\# radius       = 6.0          # --r-sm base
-    \\# chrome_round_buttons = false # true: circular window controls and pill-shaped tabs
-    \\# accent       = "#e11d48"
-    \\# accent_2     = "#fb375d"
-    \\# glass        = "#0e10153d"
+    \\font_size    = 13.0
+    \\title_size = 13.5          # window title font size, independent of titlebar height
+    \\chrome_height = 46.0       # window titlebar height, 28–84px; scales icons and controls
+    \\chrome_control_gap = 4.0   # gap between window controls, 0–24px
+    \\radius       = 5.0          # --r-sm base
+    \\chrome_round_buttons = false # true: circular window controls and pill-shaped tabs
+    \\bg           = "#090b18"    # shell background
+    \\fg           = "#eef1fb"    # --text
+    \\dim          = "#9aa2c4"    # --text-dim
+    \\faint        = "#666d92"    # --text-faint
+    \\accent       = "#5eead4"
+    \\accent_2     = "#a78bfa"
+    \\accent_3     = "#f472b6"
+    \\danger       = "#f87171"
+    \\glass        = "rgba(15,19,38,0.56)"
+    \\border       = "rgba(255,255,255,0.09)"
     \\caret_width  = 1.5          # text insertion caret, not the mouse pointer
     \\scrollbar_width = 8.0      # every scrollbar, 4–24 logical px
     \\selection_alpha = 0.35       # highlight opacity when it follows the accent
@@ -171,8 +178,8 @@ pub const source =
     \\# Desktop application IDs; empty keeps Files and $TERMINAL or RediTerm.
     \\default_file_manager = ""
     \\default_terminal = ""
-    \\dock_enabled = true # compact launcher alongside the taskbar
-    \\dock_position = "left" # top, bottom, left or right
+    \\dock_enabled = false # compact launcher alongside the taskbar
+    \\dock_position = "bottom" # top, bottom, left or right
     \\dock_height = 68 # thickness in logical px; 48-96, icons and spacing resize together
     \\dock_hover_zoom = 1.05 # 1.0-1.5; 1.0 disables icon enlargement on hover
     \\dock_auto_hide = false # show the dock only when the pointer reaches its edge; false reserves its space
@@ -182,7 +189,7 @@ pub const source =
     \\dock_hidden_shortcuts = [] # applications, files, terminal, settings
     \\dock_pinned_apps = [] # desktop entry IDs pinned by dragging them from the start menu
     \\# Taskbar sections, ordered within each section; prefix with - to hide an item.
-    \\taskbar_position = "top" # top, bottom, left or right
+    \\taskbar_position = "bottom" # top, bottom, left or right
     \\# taskbar_icons_only = false # hide titles from window buttons
     \\taskbar_auto_hide = false # show the taskbar only when the pointer reaches its edge; false reserves its space
     \\taskbar_alignment = "center" # left, center or right; visible below 100% length

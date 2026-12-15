@@ -37,10 +37,12 @@ pub fn repaintTheme(toplevel: *Toplevel) void {
 fn paintTheme(toplevel: *Toplevel, refit: bool) void {
     defer @import("../auto_tiling.zig").observe(toplevel);
     const geometry_changed = if (toplevel.last_titlebar) |memo|
-        (memo.rail != null) != toplevel.verticalChrome() or memo.chrome_height != theme.global.chrome_height or memo.border_width != chrome.frameBorder()
+        (memo.rail != null) != toplevel.verticalChrome() or
+            toplevel.rail.band != rail.secondaryBand(toplevel) or
+            memo.chrome_height != theme.global.chrome_height or memo.border_width != chrome.frameBorder()
     else
         false;
-    if (toplevel.verticalChrome()) {
+    if (toplevel.hasRail()) {
         toplevel.clearChromeCache();
         toplevel.rail.title.key = null;
         toplevel.rail.fly.key = null;
@@ -134,7 +136,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     defer toplevel.syncSidebarGlass(geometry_box.width, geometry_box.height);
 
     const decorated = toplevel.hasServerDecorations();
-    if (!toplevel.verticalChrome()) rail.reset(toplevel);
+    rail.syncLayout(toplevel);
     toplevel.titlebar_buffer.node.setEnabled(decorated);
     for (toplevel.frame_fills) |rect| rect.node.setEnabled(decorated);
     // A decorated window's border is the shape's ring; the rects only outline
@@ -212,6 +214,12 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         if (state.tabs.hasSpinner(strip_geometry)) state.tabs.spinner_phase = @import("ui").widgets.progress_ring.frame(now_ms);
     }
 
+    if (state.tabs.rail) |layout| {
+        if (layout.separate) {
+            try rail.overlays(toplevel, state, now_ms);
+            state.tabs = .{};
+        }
+    }
     const bounds: chrome.Rect = if (state.tabs.rail) |layout| layout.bounds() else .{ .x = 0, .y = 0, .w = width, .h = toplevel.titlebarHeight() };
     const catalog = if (state.tabs.rail != null and state.tabs.rail.?.wide) toplevel.server.start_menu_catalog.retainSnapshot() else null;
     defer if (catalog) |snapshot| snapshot.release();
@@ -221,7 +229,6 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
             if (@import("../start_menu/applications.zig").entryForAppId(snapshot.entries, app_id)) |entry| state.rail_app = entry.name;
         }
         state.rail_hover = toplevel.rail.hover;
-        state.parked = toplevel.rail.parked;
         state.chip_alpha = if (state.rail_hover == .none) 0 else toplevel.rail.highlight.value(now_ms);
         state.chip_pos = 0;
         state.hover = 0;
@@ -461,7 +468,7 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
         const x = if (layout.left) layout.width else 0;
         const span = @max(0, width - layout.width);
         toplevel.frame_fills[0].node.setPosition(x, 0);
-        toplevel.frame_fills[0].setSize(span, edge);
+        toplevel.frame_fills[0].setSize(span, if (toplevel.rail.band == .top_tabs) 0 else edge);
         toplevel.frame_fills[1].node.setPosition(if (layout.left) width - edge else 0, body_top);
         toplevel.frame_fills[1].setSize(edge, body_height);
         toplevel.frame_fills[2].node.setPosition(x, height - edge);
@@ -471,9 +478,9 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
     toplevel.frame_fills[0].node.setPosition(0, body_top);
     toplevel.frame_fills[0].setSize(edge, body_height);
     toplevel.frame_fills[1].node.setPosition(width - edge, body_top);
-    toplevel.frame_fills[1].setSize(edge, body_height);
+    toplevel.frame_fills[1].setSize(if (toplevel.sideTabs()) 0 else edge, body_height);
     toplevel.frame_fills[2].node.setPosition(0, height - edge);
-    toplevel.frame_fills[2].setSize(width, edge);
+    toplevel.frame_fills[2].setSize(@max(0, width - toplevel.railWidth()), edge);
 }
 
 /// A generic application glyph for windows whose app has no icon, drawn

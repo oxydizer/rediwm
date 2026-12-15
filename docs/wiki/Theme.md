@@ -5,38 +5,41 @@ Put these keys in `[theme]` in `$XDG_CONFIG_HOME/rediwm/config.toml`.
 file's `[theme]` section. Omitted keys use the built-in defaults below, and
 Appearance saves custom tokens along with its sliders and selectors.
 
+## Window Chrome
+
+In **Settings → Appearance → Window Chrome**, choose **Top** for a horizontal
+titlebar or **Left** or **Right** for a vertical one. This works with any
+theme on windows decorated by RediWM.
+
+**Tab position** applies to apps that publish tabs, such as Files. **Auto**
+keeps tabs with the titlebar. **Top** keeps them above the content. **Side**
+uses the same edge as a vertical titlebar or the right edge with a horizontal
+titlebar. Use the button at the bottom of a tab rail to show or hide labels.
+Windows without side tabs, including Settings, have no expansion button.
+If the rail fills up, an up or down arrow appears wherever more tabs are
+available. Click it to select the nearest hidden tab. The active tab uses
+the same shell accent as a horizontal tab.
+
+**Window stack position** chooses the left or right edge for parked windows,
+independently of the dock and titlebar. Click the double arrow to park a
+window. Its app icon appears at the top of the stack entry, and the arrows
+reverse to bring the window back. Changing the edge moves the whole stack.
+
+The defaults in `[theme]` are `chrome_position = "top"` (also `"left"` or
+`"right"`), `tab_position = "follow"` (also `"top"` or `"side"`), and
+`stack_position = "left"` (also `"right"`).
+
 ## Theme packs and the picker
 
-New configurations use **MONOLITH**, with smoked glass, crimson accents, a
-top taskbar and a left dock. Existing configurations keep their selected
-theme. Choose MONOLITH in Settings → Appearance or set `base = "monolith"`
-in `[theme]`. Explicit colour and layout overrides still apply.
-
-In Settings → Appearance → Windows, **Titlebar position** places the controls
-on the right, left or top. The corresponding `[theme]` key is
-`chrome_position = "right"`, `"left"` or `"top"`. Packs that omit this key use
-the horizontal titlebar. Applications that draw their own decorations keep them.
-
-On a side titlebar, the bottom arrows widen the rail from 52 to up to 224
-logical pixels, subject to the window width and the application's minimum
-size. Hover over a letter to see the tab title and close button. The wider
-view shows the application name, active document and full tab rows. Scroll
-over a tab to step through pages, or drag a tab vertically to reorder it.
-These actions are available for applications that publish titlebar tabs.
-
-The double chevron below the window controls collapses the window to a
-strip beside the dock. Click it again to restore the window. Drag the grip
-onto another collapsed strip to swap their positions.
-
-The picker also offers RediWM Dark, RediWM Light and Redi Blue. Redi Blue uses deep
+The picker offers RediWM Dark, RediWM Light and Redi Blue. Redi Blue uses deep
 navy surfaces, blue selection fills and brighter azure focus outlines. Window
 edges have a subtle hover glow, and the close button turns RediWM red on hover.
 Title bars are 82% opaque, and text selections use a 30% blue tint. Light uses
 75% window chrome opacity and teal selection accents.
 
-Redi-Mocha (Catppuccin Mocha palette, mauve accents, `wallpaper-mocha.png`) and
-Gold are installed but hidden from the picker (`picker_hidden` in
-`src/config/theme_pack.zig`). A config with `base = "redi-mocha"` or `"gold"`
+Monolith, Redi-Mocha (Catppuccin Mocha palette, mauve accents,
+`wallpaper-mocha.png`) and Gold are installed but hidden from the picker (`picker_hidden` in
+`src/config/theme_pack.zig`). A config with `base = "monolith"`, `"redi-mocha"` or `"gold"`
 loads as before, keeps its overrides, and still shows as selected; switching
 away removes it from the list. `chamfer-blue` (`assets/themes/chamfer-blue.toml`)
 is likewise not offered. Gold's clock is bold, not italic.

@@ -37,7 +37,7 @@ pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
     const decorated = toplevel.hasWindowedDecorations();
     const border = if (decorated) chrome.frameBorder() else 0;
     const rail_width = if (decorated) toplevel.railWidth() else 0;
-    const titlebar = if (rail_width > 0) border else if (decorated) (chrome.Metrics{ .density = toplevel.chromeDensity() }).titlebarHeight() else 0;
+    const titlebar = if (decorated) toplevel.windowedTitleHeight() else 0;
     const scale = toplevel.zoom();
     const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - 2 * border - rail_width;
     const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.height)) / scale))) - titlebar - border;

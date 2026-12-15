@@ -475,6 +475,32 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
             .width = .{ .fixed = segmented_width },
         },
     };
+    out.tab_position_children = .{
+        labelWidget(i18n.tr("Tab position")),
+        .{
+            .name = "tab_position",
+            .kind = .{ .segmented = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Auto"), i18n.msg("Top"), i18n.msg("Side") }),
+                .selected = if (std.mem.eql(u8, tokens.tab_position, "follow")) 0 else if (std.mem.eql(u8, tokens.tab_position, "top")) 1 else 2,
+                .owner = out,
+                .on_change = &appearance_chrome.onTabPositionChanged,
+            } },
+            .width = .{ .fixed = segmented_width },
+        },
+    };
+    out.stack_position_children = .{
+        labelWidget(i18n.tr("Window stack position")),
+        .{
+            .name = "stack_position",
+            .kind = .{ .segmented = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Left"), i18n.msg("Right") }),
+                .selected = if (tokens.stackLeft()) 0 else 1,
+                .owner = out,
+                .on_change = &appearance_chrome.onStackPositionChanged,
+            } },
+            .width = .{ .fixed = segmented_width },
+        },
+    };
     const opacity_val = std.math.clamp(tokens.window_bg[3], 0.0, 1.0);
     const opacity_formatted = std.fmt.bufPrint(&out.opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(opacity_val * 100.0)))}) catch "?";
     const opacity_slider: Widget = .{

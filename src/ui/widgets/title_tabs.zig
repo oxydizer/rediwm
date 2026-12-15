@@ -102,17 +102,20 @@ pub const Geometry = struct {
 pub const drag_gap: f32 = 48;
 
 pub fn geometry(width: i32, density: f32, strip: Strip) Geometry {
-    if (strip.rail) |rail| return rail.geometry(strip);
+    if (strip.rail) |rail| if (rail.side_tabs) return rail.geometry(strip);
     const metrics: window_chrome.Metrics = .{ .density = density };
     const height: f32 = @floatFromInt(metrics.titlebarHeight());
     const h = @max(18, height - 12 * density);
     const y = (height - h) / 2;
     // Room is kept before the window controls so the titlebar can always be grabbed.
-    const right = if (strip.controls)
+    var right = if (strip.controls)
         @as(f32, @floatFromInt(window_chrome.controlRectFor(width, .minimize, metrics).x)) - (10 + drag_gap) * density
     else
         @as(f32, @floatFromInt(width)) - 8 * density;
     var left: f32 = 8 * density;
+    if (strip.rail) |rail| {
+        if (rail.left) left += @floatFromInt(rail.width) else right -= @floatFromInt(rail.width);
+    }
     const leading: ?Rect = if (strip.leading) .{ .x = left, .y = y, .w = h, .h = h } else null;
     if (leading != null) left += h + 4 * density;
     const plus_size = @min(26 * density, h);
@@ -165,7 +168,7 @@ pub fn layoutHash(strip: Strip) u64 {
     return hashImpl(strip, false);
 }
 fn hashImpl(strip: Strip, include_titles: bool) u64 {
-    if (strip.tabs.len == 0) return 0;
+    if (strip.tabs.len == 0) return if (strip.rail != null) strip.hover else 0;
     var h = std.hash.Wyhash.init(0);
     h.update(std.mem.asBytes(&strip.first));
     h.update(std.mem.asBytes(&strip.hover));

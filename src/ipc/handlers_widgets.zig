@@ -345,18 +345,16 @@ pub fn buildWindowWidgetTree(
         .{ .name = "minimize", .kind = .minimize },
     };
 
-    if (vertical) {
+    if (toplevel.hasRail()) {
         const rail = @import("ui").widgets.title_rail;
+        const layout = toplevel.railLayout();
         for (rail.actions) |action| {
-            const name = @tagName(action);
-            const disabled = switch (action) {
-                .maximize => toplevel.maximized,
-                .restore => !toplevel.maximized,
-                else => false,
-            };
-            try appendTabWidget(toplevel, widgets, allocator, name, name, rail.rect(toplevel.railLayout().control(action)), is_visible, false, disabled);
+            if (!layout.hasAction(action)) continue;
+            const name = if (action == .maximize and toplevel.isMaximized()) "restore" else @tagName(action);
+            try appendTabWidget(toplevel, widgets, allocator, name, name, rail.rect(layout.control(action)), is_visible, false, false);
         }
-    } else for (controls) |control| {
+    }
+    if (!vertical) for (controls) |control| {
         const crect = chrome.controlRectFor(toplevel.chrome_width - toplevel.controlInsets().right, control.kind, toplevel.chromeMetrics());
         const cpt = toplevel.frameWorld(@floatFromInt(crect.x), @floatFromInt(crect.y));
         const cw = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(crect.w)) * toplevel.worldScale())));
@@ -379,7 +377,7 @@ pub fn buildWindowWidgetTree(
             .is_disabled = false,
             .is_focused = is_focused,
         });
-    }
+    };
     var tab_storage: [@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
     const strip = toplevel.tabStrip(&tab_storage);
     if (strip.tabs.len > 0) {
@@ -391,6 +389,7 @@ pub fn buildWindowWidgetTree(
                 try appendTabWidget(toplevel, widgets, allocator, try std.fmt.allocPrint(allocator, "tab/{d}/close", .{tab.id}), "Close tab", close, is_visible, false, false);
             }
         }
+        if (geom.leading) |rect| try appendTabWidget(toplevel, widgets, allocator, "tab_leading", "App menu", rect, is_visible, false, false);
         try appendTabWidget(toplevel, widgets, allocator, "tab_new", "New tab", geom.plus, is_visible, false, false);
         if (geom.previous) |rect| try appendTabWidget(toplevel, widgets, allocator, "tab_previous", "Previous tab", rect, is_visible, false, false);
         if (geom.next) |rect| try appendTabWidget(toplevel, widgets, allocator, "tab_next", "Next tab", rect, is_visible, false, false);

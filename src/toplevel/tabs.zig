@@ -19,7 +19,7 @@ pub fn hasTabStrip(toplevel: *const Toplevel) bool {
 pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrome_tabs.Strip {
     const metrics = toplevel.chromeMetrics();
     var strip: chrome_tabs.Strip = .{
-        .rail = if (toplevel.verticalChrome()) toplevel.railLayout() else null,
+        .rail = if (toplevel.hasRail()) toplevel.railLayout() else null,
         .first = toplevel.tab_first,
         .hover = toplevel.tab_hover,
         .drag = toplevel.tab_drag,
@@ -29,6 +29,7 @@ pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrom
         toplevel.tab_first = 0;
         return strip;
     };
+    strip.controls = !toplevel.verticalChrome();
     const selected = fillTabs(toplevel, tabs, &strip);
     const geom = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, metrics.density, strip);
     if (selected < strip.first) strip.first = selected;
@@ -54,7 +55,9 @@ pub fn tabAt(toplevel: *Toplevel, x: f64, y: f64) chrome_tabs.Hit {
 
 pub fn hoverTab(toplevel: *Toplevel, x: f64, y: f64) void {
     const hit = toplevel.tabAt(x, y);
-    const next = chrome_tabs.key(hit);
+    const menu_icon = toplevel.verticalChrome() and
+        (toplevel.iconAt(x, y) or (toplevel.rail.parked and toplevel.railLayout().icon().contains(x, y)));
+    const next = chrome_tabs.key(if (menu_icon) .leading else hit);
     const changed = next != toplevel.tab_hover;
     toplevel.tab_hover = next;
     if (@import("rail.zig").hover(toplevel, x, y, hit) or !changed) return;
@@ -95,7 +98,7 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
         if (was_dragging) toplevel.syncChrome(false, nowMs()) catch {};
         return false;
     }
-    const vertical = toplevel.verticalChrome();
+    const vertical = toplevel.sideTabs();
     var changed = toplevel.tab_drag.motion(@floatCast(if (vertical) ly else lx), toplevel.chromeDensity());
     if (toplevel.titlebar_tabs.?.detachable) {
         const band: f32 = @floatFromInt(if (vertical) toplevel.railLayout().width else toplevel.titlebarHeight());

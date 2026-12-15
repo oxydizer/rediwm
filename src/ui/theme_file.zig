@@ -152,6 +152,12 @@ pub fn applyKey(allocator: Allocator, values: *Theme, name_in: []const u8, value
     inline for (string_keys) |name| {
         if (std.mem.eql(u8, key, name)) {
             const text = try unquote(value);
+            if (comptime std.mem.eql(u8, name, "stack_position")) {
+                if (!std.mem.eql(u8, text, "left") and !std.mem.eql(u8, text, "right")) return error.InvalidStackPosition;
+            }
+            if (comptime std.mem.eql(u8, name, "tab_position")) {
+                if (!std.mem.eql(u8, text, "follow") and !std.mem.eql(u8, text, "top") and !std.mem.eql(u8, text, "side")) return error.InvalidTabPosition;
+            }
             if (comptime std.mem.eql(u8, name, "chrome_position")) {
                 if (!std.mem.eql(u8, text, "top") and !std.mem.eql(u8, text, "left") and !std.mem.eql(u8, text, "right")) return error.InvalidChromePosition;
             }

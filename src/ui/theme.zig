@@ -67,6 +67,8 @@ pub const Theme = struct {
     radius_lg: f32 = 10.0,
     title_size: f32 = 13.5,
     chrome_position: []const u8 = "top",
+    tab_position: []const u8 = "follow",
+    stack_position: []const u8 = "left",
     /// Window titlebar height; icons and controls scale with it.
     chrome_height: f32 = 46.0,
     /// Space between window controls, independent of their size.
@@ -568,6 +570,10 @@ pub const Theme = struct {
     button_hover_brightness: f32 = 1.08,
     button_selected_alpha: f32 = 0.6,
     button_selected_hover_alpha: f32 = 0.7,
+
+    pub fn stackLeft(theme: *const Theme) bool {
+        return std.mem.eql(u8, theme.stack_position, "left");
+    }
 
     pub fn caretColor(theme: Theme) [4]f32 {
         return theme.caret orelse theme.accent;

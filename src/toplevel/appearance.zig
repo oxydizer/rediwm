@@ -93,6 +93,7 @@ pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
     toplevel.applyShape();
     glass.Effect.configure(toplevel.glass_effect, toplevel.cornerRadius(), opacity);
     glass.Effect.configure(toplevel.sidebar_glass_effect, 0, opacity);
+    glass.Effect.configure(toplevel.rail.fly.backdrop, theme.global.radius, opacity);
     switch (toplevel.backend) {
         .placeholder => |*placeholder| col.setRect(placeholder.body_rect, col.Straight.fromRgba(theme.global.window_bg).premultiply().scale(opacity)),
         else => {},

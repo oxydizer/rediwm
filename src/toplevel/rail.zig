@@ -1,22 +1,25 @@
 //! Per-window rail transitions. Keep the outer frame stable while the client
 //! commits the new content size. A parked window keeps its underlying layout.
 const std = @import("std");
+const wl = @import("wayland").server.wl;
 const ui = @import("ui");
 const widget = ui.widgets.title_rail;
 const anim = ui.anim;
 const sn = @import("../node.zig");
 const chrome = @import("../chrome.zig");
+const glass = @import("../glass.zig");
 const Toplevel = @import("../Toplevel.zig");
 const Panel = @import("../panel_buffer.zig").PanelBuffer;
 const Hit = ui.widgets.title_tabs.Hit;
 const empty: chrome.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 };
 const Overlay = struct {
     node: ?*sn.Buffer = null,
+    backdrop: ?*glass.Effect = null,
     key: ?u64 = null,
     fn hide(self: *Overlay) void {
         if (self.node) |node| node.node.setEnabled(false);
     }
-    fn show(self: *Overlay, top: *Toplevel, box: chrome.Rect, key: u64) !?*Panel {
+    fn show(self: *Overlay, top: *Toplevel, box: chrome.Rect, key: u64, background: u32) !?*Panel {
         if (box.w <= 0 or box.h <= 0) {
             self.hide();
             return null;
@@ -32,7 +35,21 @@ const Overlay = struct {
         node.node.setPosition(box.x, box.y);
         node.node.setEnabled(true);
         if (self.key == key) return null;
-        return try Panel.create(box.w, box.h, top.render_scale);
+        const buffer = try Panel.createUninitialized(box.w, box.h, top.render_scale);
+        @memset(buffer.pixels, background);
+        return buffer;
+    }
+    // Attach immediately behind the label, above the client. The scene owns
+    // the effect and follows the target as it slides, hides or is destroyed.
+    fn flyoutTint(self: *Overlay, top: *Toplevel) [4]f32 {
+        const node = self.node.?;
+        const tokens = &ui.theme.global;
+        if (self.backdrop == null) self.backdrop = glass.Engine.attach(top.server.glass_engine, node, &node.node, .panel);
+        glass.Effect.configure(self.backdrop, tokens.radius, top.shape_opacity);
+        var tint = tokens.glass_strong;
+        const minimum_alpha: f32 = if (self.backdrop == null) 0.96 else 0.74;
+        tint[3] = @max(tint[3], minimum_alpha);
+        return tint;
     }
     fn publish(self: *Overlay, buf: *Panel, box: chrome.Rect, key: u64) void {
         const node = self.node.?;
@@ -42,7 +59,16 @@ const Overlay = struct {
         self.key = key;
     }
 };
+pub const Band = enum { none, top_tabs, side_tabs };
+
+pub fn secondaryBand(top: *const Toplevel) Band {
+    if (!top.hasTabStrip() or !top.hasServerDecorations()) return .none;
+    if (top.verticalChrome()) return if (top.sideTabs()) .none else .top_tabs;
+    return if (top.sideTabs()) .side_tabs else .none;
+}
+
 pub const State = struct {
+    band: Band = .none,
     extra: i32 = 0,
     width: anim.Anim = .{},
     outer: i32 = 0,
@@ -50,6 +76,7 @@ pub const State = struct {
     hover: widget.Action = .none,
     highlight: anim.Anim = .{ .property = .opacity },
     reveal: anim.Anim = .{},
+    hide_timer: ?*wl.EventSource = null,
     header: chrome.Rect = empty,
     title: Overlay = .{},
     fly: Overlay = .{},
@@ -71,6 +98,7 @@ pub const State = struct {
 
 pub fn reset(top: *Toplevel) void {
     const state = &top.rail;
+    cancelHide(top);
     state.title.hide();
     state.fly.hide();
     if (state.parked or state.park.active()) {
@@ -82,6 +110,28 @@ pub fn reset(top: *Toplevel) void {
     }
     state.* = .{ .title = state.title, .fly = state.fly, .extra = state.extra };
     state.width.cancel(@floatFromInt(state.extra));
+}
+
+// A window can lose its last published tab while the rail is expanded.
+// Return the borrowed space to a floating client and discard stale flyouts.
+pub fn syncLayout(top: *Toplevel) void {
+    const state = &top.rail;
+    const band = secondaryBand(top);
+    if (!top.hasRail() or state.band != band) reset(top);
+    state.band = band;
+    if (!top.sideTabs() and (state.extra != 0 or state.outer != 0)) {
+        const extra = state.extra;
+        state.extra = 0;
+        state.outer = 0;
+        state.wait = .none;
+        state.width.cancel(0);
+        if (extra > 0 and top.in_world and top.hasServerDecorations() and
+            !top.maximized and top.tile == null and top.auto_target == null)
+        {
+            const client = top.clientGeometry();
+            _ = top.requestSize(client.width + extra, client.height);
+        }
+    }
 }
 
 fn refresh(top: *Toplevel) void {
@@ -151,16 +201,15 @@ pub fn setParked(top: *Toplevel, on: bool) void {
 }
 
 pub fn press(top: *Toplevel, x: f64, y: f64) bool {
-    if (!top.verticalChrome()) return false;
+    if (!top.hasRail()) return false;
     switch (top.railLayout().action(x, y)) {
         .toggle => toggleWidth(top),
         .collapse => if (top.rail.parked) top.server.world.focus(top) else setParked(top, true),
-        .maximize, .restore => {
-            const kind = top.railLayout().action(x, y);
+        .maximize => {
             if (top.rail.parked) top.server.world.focus(top);
-            if ((kind == .maximize) != top.maximized) top.toggleMaximize();
+            top.toggleMaximize();
         },
-        .close => return false,
+        .close, .minimize => return false,
         .none => {
             if (!top.rail.parked) return false;
             if (top.tabAt(x, y) != .none) return false;
@@ -205,7 +254,7 @@ pub fn frame(top: *Toplevel, width: i32, height: i32, now: i64) struct { w: i32,
     }
     const parked_width = top.railWidth() + chrome.frameBorder();
     const viewport_width: i32 = @intFromFloat(@ceil(@as(f64, @floatFromInt(parked_width)) * top.worldScale()));
-    const side = if (top.server.config.compositor.dock_position == .right) box.width - offset - viewport_width else offset;
+    const side = if (ui.theme.global.stackLeft()) offset else box.width - offset - viewport_width;
     const point = top.server.world.toWorld(@floatFromInt(box.x + std.math.clamp(side, 0, @max(0, box.width - viewport_width))), @floatFromInt(box.y + 8));
     state.dx = blend(0, @as(i32, @intFromFloat(@round(point.x))) - top.x, amount);
     state.dy = blend(0, @as(i32, @intFromFloat(@round(point.y))) - top.y, amount);
@@ -217,7 +266,7 @@ pub fn frame(top: *Toplevel, width: i32, height: i32, now: i64) struct { w: i32,
 }
 
 pub fn surfaceMotion(top: *Toplevel) void {
-    if (!top.verticalChrome()) return;
+    if (!top.hasRail()) return;
     const cursor = top.server.input.cursor;
     const local = top.frameLocal(cursor.x, cursor.y);
     const previous = top.tab_hover;
@@ -225,12 +274,41 @@ pub fn surfaceMotion(top: *Toplevel) void {
     if (!hover(top, local.x, local.y, .none) and previous != 0) top.syncChrome(false, Toplevel.nowMs()) catch {};
 }
 pub fn leave(top: *Toplevel) void {
-    if (!top.verticalChrome()) return;
+    if (!top.hasRail()) return;
     _ = hover(top, -1, -1, .none);
 }
+const header_hold_ms = 2500;
+const header_motion_ms = 220;
+
+pub fn cancelHide(top: *Toplevel) void {
+    if (top.rail.hide_timer) |timer| timer.remove();
+    top.rail.hide_timer = null;
+}
+
+fn hideHeader(top: *Toplevel) c_int {
+    cancelHide(top);
+    if (!top.in_world or !top.hasRail()) return 0;
+    top.rail.reveal.retarget(Toplevel.nowMs(), 0, header_motion_ms, .out_cubic);
+    refresh(top);
+    return 0;
+}
+
+// Arm once on exit. Motion elsewhere must not extend the deadline or
+// keep the frame clock running while the header is stationary.
+fn holdHeader(top: *Toplevel) bool {
+    if (top.rail.hide_timer != null) return true;
+    const timer = top.server.wl_server.getEventLoop().addTimer(*Toplevel, hideHeader, top) catch return false;
+    timer.timerUpdate(header_hold_ms) catch {
+        timer.remove();
+        return false;
+    };
+    top.rail.hide_timer = timer;
+    return true;
+}
+
 /// Returns true when a change also repainted the tab hover.
 pub fn hover(top: *Toplevel, x: f64, y: f64, hit: Hit) bool {
-    if (!top.verticalChrome()) return false;
+    if (!top.hasRail()) return false;
     const state = &top.rail;
     const layout = top.railLayout();
     const now = Toplevel.nowMs();
@@ -239,13 +317,15 @@ pub fn hover(top: *Toplevel, x: f64, y: f64, hit: Hit) bool {
         .tab, .close => |id| id,
         else => 0,
     };
-    const active = if (top.titlebar_tabs) |published| id != 0 and published.selected == id else false;
-    const show = !state.parked and ((y >= 0 and (y <= 5 or state.header.contains(x, y) or (layout.bounds().contains(x, y) and y <= 52))) or active);
-    const fly = !layout.wide and !state.parked and id != 0 and !state.width.active();
+    const can_show = state.band == .none and !state.parked and hit == .none and top.in_world;
+    const over_header = y >= 0 and (y <= 5 or state.header.contains(x, y) or (layout.bounds().contains(x, y) and y <= 52));
+    if (!can_show or over_header) cancelHide(top);
+    const show = can_show and (over_header or (state.reveal.to != 0 and holdHeader(top)));
+    const fly = layout.side_tabs and !layout.wide and !state.parked and id != 0 and !state.width.active();
     const changed = action != state.hover or show != (state.reveal.to != 0) or fly != (state.fly_motion.to != 0) or (fly and state.fly_id != id);
     if (action != state.hover and action != .none) state.highlight.pulse(now, 0, 1, 160);
     state.hover = action;
-    if (show != (state.reveal.to != 0)) state.reveal.retarget(now, if (show) 1 else 0, 220, .out_cubic);
+    if (show != (state.reveal.to != 0)) state.reveal.retarget(now, if (show) 1 else 0, header_motion_ms, .out_cubic);
     if (fly and state.fly_id != id) {
         state.fly_id = id;
         state.fly_motion.pulse(now, 0, 1, 240);
@@ -255,7 +335,7 @@ pub fn hover(top: *Toplevel, x: f64, y: f64, hit: Hit) bool {
 }
 
 pub fn tick(top: *Toplevel, now: i64) bool {
-    if (!top.verticalChrome()) return false;
+    if (!top.hasRail()) return false;
     const state = &top.rail;
     const resizing = state.outer != 0 and state.wait == .none;
     if (resizing) resize(top, now);
@@ -287,25 +367,61 @@ fn overlayKey(state: chrome.ChromeState, box: chrome.Rect, text: []const u8) u64
     hash.update(std.mem.asBytes(&ui.text.font_generation));
     return hash.final();
 }
+// The secondary band carries tabs alone when controls and tabs use different axes.
+fn paintTabBand(top: *Toplevel, state: chrome.ChromeState, box: chrome.Rect, now: i64) !void {
+    const rail = &top.rail;
+    const layout = state.tabs.rail.?;
+    const highlight = rail.highlight.value(now);
+    const key = overlayKey(state, box, state.title) ^ ui.widgets.title_tabs.hash(state.tabs) ^
+        std.hash.Wyhash.hash(0, std.mem.asBytes(&highlight)) ^ @as(u64, @backingInt(rail.hover)) ^
+        (if (state.icon) |image| image.id else 0);
+    const buffer = try rail.title.show(top, box, key, chrome.fillColor().argb()) orelse return;
+    var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, state.scale);
+    const image_data: ?ui.paint.Image = if (state.icon) |image| .{ .pixels = image.pixels, .width = image.size, .height = image.size } else null;
+    if (layout.separate) {
+        widget.paint(&renderer, state.tabs, .{
+            .app = "",
+            .title = state.title,
+            .image = image_data,
+            .hover = rail.hover,
+            .highlight = highlight,
+            .maximized = state.maximized,
+        });
+    } else {
+        var strip = state.tabs;
+        strip.rail = null;
+        strip.drag.x -= @floatFromInt(box.x);
+        ui.widgets.title_tabs.paint(&renderer, box.w - state.inset_right, state.density, strip, .{ .image = image_data });
+    }
+    rail.title.publish(buffer, box, key);
+}
+
 pub fn overlays(top: *Toplevel, state: chrome.ChromeState, now: i64) !void {
     const rail = &top.rail;
     const layout = state.tabs.rail.?;
     const tokens = &ui.theme.global;
     const width = top.chrome_width - layout.width;
     const start = if (layout.left) layout.width else 0;
-    const header_h = blend(0, @min(top.chrome_height, 33), rail.reveal.value(now));
-    rail.header = .{ .x = start, .y = 0, .w = width, .h = header_h };
-    const title_key = overlayKey(state, rail.header, state.title) ^ (if (state.icon) |image| image.id else 0);
-    if (try rail.title.show(top, rail.header, title_key)) |buffer| {
-        var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, state.scale);
-        renderer.fillRect(0, 0, @floatFromInt(width), 33, .{ .color = tokens.glass_strong });
-        if (state.icon) |image| renderer.drawImageSmooth(12, 9, 15, 15, 0, .{ .pixels = image.pixels, .width = image.size, .height = image.size });
-        renderer.drawText(37, 0, @floatFromInt(@max(0, width - 49)), 33, .{ .content = state.title, .font_size = tokens.title_size, .color = tokens.window_fg });
-        rail.title.publish(buffer, rail.header, title_key);
+    if (rail.band == .side_tabs) {
+        rail.header = empty;
+        try paintTabBand(top, state, layout.bounds(), now);
+    } else if (rail.band == .top_tabs) {
+        rail.header = .{ .x = start, .y = 0, .w = width, .h = top.titlebarHeight() };
+        try paintTabBand(top, state, rail.header, now);
+    } else {
+        const header_h = blend(0, @min(top.chrome_height, 33), rail.reveal.value(now));
+        rail.header = .{ .x = start, .y = 0, .w = width, .h = header_h };
+        const title_key = overlayKey(state, rail.header, state.title) ^ (if (state.icon) |image| image.id else 0);
+        if (try rail.title.show(top, rail.header, title_key, chrome.fillColor().argb())) |buffer| {
+            var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, state.scale);
+            if (state.icon) |image| renderer.drawImageSmooth(12, 9, 15, 15, 0, .{ .pixels = image.pixels, .width = image.size, .height = image.size });
+            renderer.drawText(37, 0, @floatFromInt(@max(0, width - 49)), 33, .{ .content = state.title, .font_size = tokens.title_size, .color = tokens.window_fg });
+            rail.title.publish(buffer, rail.header, title_key);
+        }
     }
     const amount = rail.fly_motion.value(now);
     rail.fly_box = empty;
-    if (amount > 0 and !layout.wide and width > 0) {
+    if (layout.side_tabs and amount > 0 and !layout.wide and width > 0) {
         const geom = layout.geometry(state.tabs);
         for (state.tabs.tabs[geom.first..][0..geom.count], 0..) |entry, i| {
             if (entry.id != rail.fly_id) continue;
@@ -317,12 +433,12 @@ pub fn overlays(top: *Toplevel, state: chrome.ChromeState, now: i64) !void {
             const side = @min(24, @max(0, @min(box.h - 4, w - 12)));
             rail.fly_close = .{ .x = if (layout.left) box.x + 6 else box.x + w - side - 6, .y = box.y + @divTrunc(box.h - side, 2), .w = side, .h = side };
             const key = overlayKey(state, box, entry.title) ^ @as(u64, @intFromBool(entry.active)) ^ @as(u64, @intFromBool(layout.left)) << 1;
-            if (try rail.fly.show(top, box, key)) |buffer| {
+            if (try rail.fly.show(top, box, key, 0)) |buffer| {
                 var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, state.scale);
                 var area = widget.rect(box);
                 area.x = 0;
                 area.y = 0;
-                renderer.fillRect(if (layout.left) -tokens.radius else 0, 0, area.w + tokens.radius, area.h, .{ .color = tokens.glass_strong, .radius = tokens.radius, .border_width = 1, .border_color = tokens.border_hover });
+                renderer.fillRect(if (layout.left) -tokens.radius else 0, 0, area.w + tokens.radius, area.h, .{ .color = rail.fly.flyoutTint(top), .radius = tokens.radius, .border_width = 1, .border_color = tokens.border_hover });
                 if (entry.active) renderer.fillRect(0, 0, area.w, area.h, .{ .color = tokens.surface_hover, .radius = tokens.radius });
                 var close = widget.rect(rail.fly_close);
                 close.x -= @floatFromInt(box.x);
