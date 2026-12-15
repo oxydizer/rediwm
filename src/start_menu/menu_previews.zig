@@ -85,6 +85,8 @@ pub const Previews = struct {
             !menu.slide.settled(now) or menu.projector.progress(now) < 1 or !menu.buffer_node.node.enabled)
             return self.clear();
         const scroll = menu.resultsScroll() orelse return self.clear();
+        const band = @import("menu_preview_band.zig");
+        const inset: i32 = if (band.enabled(menu)) band.width else 2;
         var viewport = boxOf(scroll, 0);
         if (ui.widgets.scroll_container.geometry(scroll)) |bar|
             viewport.width = @min(viewport.width, @as(i32, @intFromFloat(@floor(bar.track.x))) - viewport.x);
@@ -105,7 +107,7 @@ pub const Previews = struct {
         for (scroll.children) |*row| {
             const index = rowIndex(row) orelse continue;
             if (index >= menu.drill_windows.len) continue;
-            const box = boxOf(row, 2);
+            const box = boxOf(row, inset);
             const clip = intersection(box, viewport) orelse continue;
             if (visible_count == visible.len) break;
             visible[visible_count] = .{ .id = menu.drill_windows[index], .row = row, .box = box, .clip = clip };

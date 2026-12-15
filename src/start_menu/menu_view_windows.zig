@@ -50,6 +50,7 @@ pub const Spec = struct {
     /// Actions per line: the centred launcher lays them out two by two.
     action_columns: usize = 1,
     preview_cards: bool = false,
+    preview_band: ?layout.Underlay = null,
     callbacks: Callbacks,
 };
 
@@ -247,6 +248,7 @@ fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, inde
         .padding = .{ .left = 7, .right = card_control_inset, .top = 6, .bottom = 6 },
         .width = .{ .percent = 1 },
         .height = .{ .fixed = height },
+        .underlay = spec.preview_band,
         .children = try a.dupe(Widget, &.{
             .{ .name = "preview_controls", .kind = .container, .direction = .row, .gap = control_gap, .height = .{ .fixed = control_size }, .children = try controls.toOwnedSlice(a) },
             .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .center, .height = .{ .flex = 1 }, .children = try a.dupe(Widget, &.{

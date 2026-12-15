@@ -906,7 +906,7 @@ def check_window_title_refresh(client, retitle):
     print("Window title updates preserve Start scrollbar drags and refresh search after release")
 
 
-def run_windows():
+def run_windows(border=False):
     """A running app opens to its windows: focus, close one, back, close all."""
     with tempfile.TemporaryDirectory(prefix="rediwm-start-windows-") as directory:
         tmp = Path(directory)
@@ -924,8 +924,9 @@ def run_windows():
         live.write_text("ff2255dd 400 260 Fixture A")
         env = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "empty"),
                "XDG_CACHE_HOME": str(tmp / "cache"), "XDG_STATE_HOME": str(tmp / "state"), "REDIWM_FILES_DEVICES": "0"}
-        process, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
-                                        env_extra=env)
+        controls = "border" if border else "buttons"
+        config = f'[compositor]\nxwayland = false\nwindow_controls = "{controls}"\n[animations]\nenabled = false\n'
+        process, log = spawn_compositor(tmp, config_content=config, env_extra=env)
         clients = []
         try:
             with IPCClient(tmp) as client:
@@ -1036,6 +1037,25 @@ def run_windows():
 
                 open_app()
                 assert len(named("drill_window")) == 2, named("drill_window")
+                if border:
+                    title = titles()[0]
+                    target = next(w["id"] for w in client.get_windows() if w["title"] == title)
+
+                    def maximized():
+                        return next(w for w in client.get_windows() if w["id"] == target)["is_maximized"]
+
+                    def top_rim():
+                        box = named("drill_window")[0]["global_box"]
+                        return round(box["x"] + box["width"] / 2), round(box["y"] + 2)
+
+                    client.click_at(*top_rim())
+                    wait_for(maximized, "Start top rim did not maximize its window")
+                    assert client.get_shell_state()["start_menu"]["state"] == "open", "rim click fell through to activation"
+                    client.wait_for("window_geometry_settled", window_id=target)
+                    client.click_at(*top_rim())
+                    wait_for(lambda: not maximized(), "Start top rim did not restore its window")
+                    assert client.get_shell_state()["start_menu"]["state"] == "open"
+                    print("Start preview top rim maximizes and restores without activating the card")
                 check_live_preview()
                 retitle("Fixture Updated")
                 assert any(w.get("label") == "Fixture Updated" for w in widgets()), "window list kept the old title"
@@ -1095,6 +1115,9 @@ def run_windows():
 
 if __name__ == "__main__":
     import sys
+    if "--window-band-only" in sys.argv:
+        run_windows(border=True)
+        sys.exit(0)
     if "--window-cards-only" in sys.argv:
         run_windows()
         sys.exit(0)
