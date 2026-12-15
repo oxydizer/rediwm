@@ -55,8 +55,16 @@ cycle_shortcut: bool = false,
 sent_on_top: ?bool = null,
 
 /// Where the compositor put the pointer when it asked a client to tear a tab
-/// off, so the window that follows opens there.
-pub const TearOff = struct { client: *wl.Client, x: f64, y: f64, deadline_ms: i64 };
+/// off, so the window that follows opens there, and the tab group it joins
+/// when the tab was dropped on another client's strip.
+pub const TearOff = struct { client: *wl.Client, x: f64, y: f64, join: ?Join = null, deadline_ms: i64 };
+/// The window a torn-off tab was dropped on (its id, so a window that has
+/// gone is simply not found) and where its new window goes among that
+/// window's tab group's members; null for the end.
+pub const Join = struct { into: u64, index: ?usize };
+/// Where a torn-off tab's window opens (`takePlacement`): at `x`, `y`, or,
+/// with `join`, in that tab group, placed at `x`, `y` if it cannot join.
+pub const Placement = struct { x: f64, y: f64, join: ?Join = null };
 const tear_off_window_ms = 2000;
 
 pub const Manager = struct {
@@ -75,7 +83,11 @@ pub const Manager = struct {
     }
 
     /// Where to open `toplevel` if it is the window a tear-off asked for (once).
-    pub fn takePlacement(self: *Manager, toplevel: *Toplevel) ?struct { x: f64, y: f64 } {
+    /// A tear-off that joins a tab group waits for a window that can only be
+    /// the torn-off tab's: no dialog, and a strip of exactly one tab. Another
+    /// window the client opens first (a dialog, a second New Window) leaves
+    /// the hint for it.
+    pub fn takePlacement(self: *Manager, toplevel: *Toplevel) ?Placement {
         const pending = self.tear_off orelse return null;
         const surface = toplevel.surface() orelse return null;
         if (Toplevel.nowMs() > pending.deadline_ms) {
@@ -83,8 +95,12 @@ pub const Manager = struct {
             return null;
         }
         if (surface.resource.getClient() != pending.client) return null;
+        if (pending.join != null) {
+            const strip = toplevel.titlebar_tabs orelse return null;
+            if (strip.items.items.len != 1 or toplevel.parentWindow() != null) return null;
+        }
         self.tear_off = null;
-        return .{ .x = pending.x, .y = pending.y };
+        return .{ .x = pending.x, .y = pending.y, .join = pending.join };
     }
 
     /// Called for each new toplevel: adopts a strip created before the shell role.
@@ -212,10 +228,13 @@ pub fn sendClose(self: *TitlebarTabs, id: u64) void {
 }
 
 /// Asks the client to move `id` into a new window. `x`, `y` are layout
-/// coordinates of the pointer. False when the client cannot be asked.
-pub fn sendTearOff(self: *TitlebarTabs, manager: *Manager, id: u64, x: f64, y: f64) bool {
+/// coordinates of the pointer; with `join`, the new window joins that tab
+/// group instead (`toplevel/lifecycle.zig`). The event is the same either
+/// way: the client never learns about the group. False when the client
+/// cannot be asked.
+pub fn sendTearOff(self: *TitlebarTabs, manager: *Manager, id: u64, x: f64, y: f64, join: ?Join) bool {
     if (!self.detachable or self.resource.getVersion() < 2 or self.items.items.len < 2) return false;
-    manager.tear_off = .{ .client = self.resource.getClient(), .x = x, .y = y, .deadline_ms = Toplevel.nowMs() + tear_off_window_ms };
+    manager.tear_off = .{ .client = self.resource.getClient(), .x = x, .y = y, .join = join, .deadline_ms = Toplevel.nowMs() + tear_off_window_ms };
     self.resource.sendTearOff(@intCast(id), @intFromFloat(@round(x)), @intFromFloat(@round(y)));
     return true;
 }

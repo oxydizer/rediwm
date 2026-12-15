@@ -10,7 +10,12 @@ takes it out, under the pointer. Closing the window (Alt+F4, like the
 close button) closes every member, one after another, unless the user
 answers one of them (a prompt), which leaves the rest open. On a tiling
 desktop the group keeps one tile whichever member is in front, Always on
-Top is the group's, and undoing a tab switch switches back."""
+Top is the group's, and undoing a tab switch switches back.
+
+Phase 2, single tabs between applications: a tab dropped on another
+client's strip is torn off by its client into a window that joins that
+strip's group before it is ever shown on its own; over a segment of its own
+client it moves into that window's strip (drop_on), in a group or not."""
 import os
 from pathlib import Path
 import subprocess
@@ -42,7 +47,7 @@ def run_session(prefix, config, scenario):
                 def window(name):
                     return next((w for w in ipc.get_windows() if w["app_id"] == name), None)
 
-                def start(name, extra_env=None):
+                def start(name, extra_env=None, strip=None):
                     path = tmp / f"{name}.log"
                     with path.open("w") as out:
                         child = subprocess.Popen([str(tmp / "tabs-client"), name, "5"], env=dict(env, **(extra_env or {})),
@@ -50,9 +55,11 @@ def run_session(prefix, config, scenario):
                     clients[name] = child
                     wait_for(lambda: "ready\n" in path.read_text(), f"{name} failed to start")
                     wait_for(lambda: window(name), f"{name} did not map")
-                    child.stdin.write(f"publish {name}\n")
+                    # One tab named after the window, or a detachable strip of several.
+                    command = f"tabs {strip}" if strip else f"publish {name}"
+                    child.stdin.write(command + "\n")
                     child.stdin.flush()
-                    wait_for(lambda: "ack publish" in path.read_text(), f"{name} did not publish")
+                    wait_for(lambda: f"ack {command}" in path.read_text(), f"{name} did not publish")
                     return window(name)["id"]
 
                 def chips():
@@ -340,8 +347,111 @@ def tiled(ipc, window, start, chips, settled, tmp, process, clients):
     print("PASS: tab groups on a tiling desktop: the front takes the group's tile")
 
 
+def between_apps(ipc, window, start, chips, settled, tmp, process, clients):
+    """One tab at a time between applications' windows (phase 2)."""
+    # Titles tell windows apart: a torn-off tab's window has its app id.
+    del window, chips, process, clients
+
+    def log(name):
+        return (tmp / f"{name}.log").read_text()
+
+    left = start("tabs.left", strip="a1 a2 a3")
+    right = start("tabs.right", strip="r1 r2")
+    settled()
+    ipc.action("move_window_to", {"id": right, "x": 100, "y": 60})
+    ipc.action("move_window_to", {"id": left, "x": 100, "y": 420})
+    settled()
+
+    def titled(title):
+        return next((w for w in ipc.get_windows() if w.get("title") == title), None)
+
+    def tabs(wid):
+        """The strip `wid` shows, in order: (title, global box) per tab."""
+        widgets = ipc.get_widget_tree(f"window/{wid}")["widgets"]
+        return [(w["label"], w["global_box"]) for w in widgets
+                if w["name"].startswith("tab/") and not w["name"].endswith("/close")]
+
+    def titles(wid):
+        return [title for title, _ in tabs(wid)]
+
+    def expect_strip(wid, expected, why):
+        try:
+            wait_for(lambda: titles(wid) == expected, why)
+        except AssertionError:
+            raise AssertionError(f"{why}: {titles(wid)}, expected {expected}")
+
+    def tab_box(wid, title):
+        return next(b for t, b in tabs(wid) if t == title)
+
+    def drag_tab(wid, title, to_x, to_y):
+        """Presses tab `title` of window `wid`, takes it out of the window
+        well below its strip, and releases it at `to_x`, `to_y`."""
+        ipc.action("focus_window", {"id": wid})
+        settled()
+        b = tab_box(wid, title)
+        x, y = b["x"] + min(18, b["width"] // 2), b["y"] + b["height"] // 2
+        ipc.move_cursor(x, y)
+        ipc.pointer_button(0x110, True)
+        ipc.move_cursor(x + 12, y)
+        ipc.move_cursor(x + 12, y + 4 * b["height"])
+        ipc.move_cursor(to_x, to_y)
+        ipc.wait_for_frame()
+        ipc.pointer_button(0x110, False)
+        settled()
+
+    def after(wid, title):
+        """A point over the right end of tab `title`: the marker goes after it."""
+        b = tab_box(wid, title)
+        return b["x"] + b["width"] - 3, b["y"] + b["height"] // 2
+
+    def before(wid, title):
+        b = tab_box(wid, title)
+        return b["x"] + 3, b["y"] + b["height"] // 2
+
+    expect_strip(left, ["a1", "a2", "a3"], "the left window did not show its tabs")
+    expect_strip(right, ["r1", "r2"], "the right window did not show its tabs")
+
+    # a3 onto the end of the other client's strip: its client tears it off
+    # and the new window joins the right window's group, in front.
+    drag_tab(left, "a3", *after(right, "r2"))
+    wait_for(lambda: "tear_off" in log("tabs.left"), "dropping a3 on another client's strip asked for no tear-off")
+    torn = wait_for(lambda: titled("tabs.left #1"), "the torn-off tab opened no window")["id"]
+    try:
+        wait_for(lambda: titled("tabs.left #1").get("tab_group_front") == torn, "the torn-off tab's window did not join in front")
+    except AssertionError:
+        raise AssertionError(f"not joined: {[(w['title'], w.get('tab_group_front'), w.get('tab_group_index'), w['is_minimized'], w['x'], w['y']) for w in ipc.get_windows()]}")
+    assert titled("tabs.right")["tab_group_front"] == torn and titled("tabs.right")["is_minimized"]
+    assert titled("tabs.right")["tab_group_index"] == 0 and titled("tabs.left #1")["tab_group_index"] == 1
+    expect_strip(torn, ["r1", "r2", "a3"], "the group's strip does not end with the moved tab")
+    expect_strip(left, ["a1", "a2"], "the moved tab stayed in its old window")
+
+    # a2 onto the a3 segment: the same client's window, inside a group,
+    # takes it with drop_on at the exact place, after a3.
+    drag_tab(left, "a2", *after(torn, "a3"))
+    wait_for(lambda: "drop_on" in log("tabs.left"), "a2 over its own client's segment asked for no drop_on")
+    expect_strip(torn, ["r1", "r2", "a3", "a2"], "drop_on into the group's segment did not land after a3")
+    expect_strip(left, ["a1"], "a2 stayed in its old window")
+    assert titled("tabs.left #1")["tab_group_front"] == torn
+
+    # And back: a2 out of the group onto its first window's strip.
+    drag_tab(torn, "a2", *after(left, "a1"))
+    expect_strip(left, ["a1", "a2"], "a2 did not move back")
+    expect_strip(torn, ["r1", "r2", "a3"], "a2 stayed in the group")
+
+    # The other way round: r1, from inside the group, onto the start of
+    # the left window's strip. Its new window comes first in a new group.
+    drag_tab(torn, "r1", *before(left, "a1"))
+    back = wait_for(lambda: titled("tabs.right #1"), "r1 opened no window")["id"]
+    wait_for(lambda: titled("tabs.right #1").get("tab_group_front") == back, "r1's window did not join the left window's group")
+    assert titled("tabs.right #1")["tab_group_index"] == 0 and titled("tabs.left")["tab_group_index"] == 1
+    expect_strip(back, ["r1", "a1", "a2"], "r1 did not join at the start of the strip")
+    expect_strip(torn, ["r2", "a3"], "r1 stayed in its old group")
+    print("PASS: tab groups between applications: a tab joins another client's group, moves within its own client's segment, and back")
+
+
 def run():
     run_session("rediwm-tab-groups-", "", canvas)
+    run_session("rediwm-tab-groups-between-", "", between_apps)
     run_session("rediwm-tab-groups-tiled-", 'desktop_mode = "tiling"\nwindow_gap = 8\n', tiled)
 
 

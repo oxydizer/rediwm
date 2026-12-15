@@ -670,5 +670,6 @@ pub const activateLeading = toplevel_tabs.activateLeading;
 pub const DropTarget = toplevel_tabs.DropTarget;
 pub const tabDropIndex = toplevel_tabs.tabDropIndex;
 pub const windowDropAt = toplevel_tabs.windowDropAt;
+pub const tabDropAt = toplevel_tabs.tabDropAt;
 pub const setTabDrop = toplevel_tabs.setTabDrop;
 pub const tabDetach = toplevel_tabs.tabDetach;

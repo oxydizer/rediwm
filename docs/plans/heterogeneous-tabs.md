@@ -1,6 +1,6 @@
 # Plan: heterogeneous tabs (one window, several apps)
 
-Status: draft, 2026-12-15. Nothing is built. Written from a read of master
+Status: phase 1 built; phase 2 step 4 built (see "As built"), 2026-12-15. Written from a read of master
 (`51cf8e2`); file references are from reading, not from a build.
 
 Goal: windows of different `rediwm-*` apps share one frame and one titlebar
@@ -344,3 +344,34 @@ integration suites for what changed.
   focus: it now restores a hidden member (switching back) instead of
   focusing a window that is not shown (`executeUndo`).
 * Phase 1 is complete.
+* Phase 2, step 4 (single tabs between apps): `tab_drop.target` accepts any
+  window's strip whose own client is detachable, a tab group's too, when
+  the dragged tab's client is (`tabs.tabDropAt`). The marker snaps out of
+  other clients' segments (`title_tabs.snapToBoundary`; a window not in a
+  group is one segment of its client). Where it lands on a segment of the
+  tab's own client, edges included, the drop is `drop_on` to that member's
+  strip at the index within its segment (`.tab`, `into`, `tab_index`),
+  whether the window is in a group or not. Otherwise it is a join
+  (`.join`): `sendTearOff` records `TitlebarTabs.Join {into, index}` (the
+  hovered window's id and the member index of the edge, as for a whole
+  window) in the tear-off hint, and the event the client gets is the same
+  as for any tear-off, so no protocol change was needed (#308 stays
+  separate). `takePlacement` returns a `Placement {x, y, join}`; a joining
+  hint is taken only by a window of that client with no parent and a strip
+  of exactly one tab, so a dialog or another new window opened first leaves
+  it for the right one. `handleMapped` places the window under the pointer
+  as before and, at its end, `joinTornTab` joins it to the target's group
+  (by id; a target that has gone or is full leaves it where it is) and
+  brings it to the front, in the same dispatch as the map, so no frame
+  shows it alone. `TabGroup.canTake` checks the target before the drop. A
+  window's only tab still moves the whole window (phase 1 path). The
+  strip must be committed before the window's first buffer, as Files,
+  Editor and rediterm do (`client_tabs.sync` runs before rendering); a
+  window whose strip comes later opens where the platform puts it and does
+  not join. `tests/titlebar_tabs_client.c` now acts like an app with tabs
+  in several windows (`tabs T1 T2 ...`; `select`, `tear_off` opening a
+  window titled `APP_ID #N`, and `drop_on`), and `tests/tab_groups.py`
+  `between_apps` moves a tab into another client's window (joining at the
+  end), drops a second tab of the same client on that segment inside the
+  group, moves it back out to its first window, and joins a tab of the
+  other client at the start of a third strip.

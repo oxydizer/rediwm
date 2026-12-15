@@ -54,6 +54,14 @@ pub fn canJoin(target: *Toplevel, member: *Toplevel) bool {
     return member.tab_group == group or group.members.items.len < max_members;
 }
 
+/// Whether a window that does not exist yet (a tab torn off onto `target`'s
+/// strip) could join `target`'s tab group: the target can, and there is room.
+pub fn canTake(target: *Toplevel) bool {
+    if (!joinable(target)) return false;
+    const group = target.tab_group orelse return true;
+    return group.members.items.len < max_members;
+}
+
 pub fn indexOf(group: *const TabGroup, top: *const Toplevel) ?usize {
     for (group.members.items, 0..) |member, i| if (member == top) return i;
     return null;

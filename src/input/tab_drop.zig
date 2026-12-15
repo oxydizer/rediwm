@@ -1,6 +1,7 @@
-//! A tab dragged out of its window: which strip it hovers (one of the same
-//! client, or for a window's only tab any window's), the marker that strip
-//! shows, and what happens when the button comes up.
+//! A tab dragged out of its window: which strip it hovers (any window's,
+//! when both clients let tabs leave, or for a window's only tab any
+//! window's), the marker that strip shows, and what happens when the button
+//! comes up.
 const Input = @import("../Input.zig");
 const Toplevel = @import("../Toplevel.zig");
 const scene_data = @import("../scene_data.zig");
@@ -8,8 +9,10 @@ const TabGroup = @import("../TabGroup.zig");
 const tabs = @import("../toplevel/tabs.zig");
 
 /// The strip under the pointer that may take the tab, if the drag is out. A
-/// window's only tab takes the whole window to any window's strip; other tabs
-/// go only to strips of their own client.
+/// window's only tab takes the whole window to any window's strip. Another
+/// tab goes into a strip of its own client, or, over another client's strip
+/// whose window takes tabs (detachable), into a window of its own that joins
+/// that window's tab group (`tabs.tabDropAt`).
 pub fn target(input: *Input, source: *Toplevel) ?Toplevel.DropTarget {
     if (!source.tab_drag.out) return null;
     const owner = source.tabOwner(source.tab_drag.id) orelse return null;
@@ -27,15 +30,9 @@ pub fn target(input: *Input, source: *Toplevel) ?Toplevel.DropTarget {
         if (!TabGroup.canJoin(res.toplevel, owner.toplevel)) return null;
         return res.toplevel.windowDropAt(along);
     }
-    // Strip indices of a tab group mix applications' tabs: dropping one tab
-    // into one is the next step (docs/plans/heterogeneous-tabs.md, phase 2).
-    if (res.toplevel.tab_group != null) return null;
     const other = res.toplevel.titlebar_tabs orelse return null;
     if (!other.active() or !other.detachable) return null;
-    // Never another application's strip.
-    if (other.resource.getClient() != own.resource.getClient()) return null;
-    const index = res.toplevel.tabDropIndex(along) orelse return null;
-    return .{ .toplevel = res.toplevel, .index = index };
+    return res.toplevel.tabDropAt(along, own);
 }
 
 /// Keeps the drop marker on the strip under the pointer, and only there.

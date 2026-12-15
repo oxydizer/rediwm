@@ -269,16 +269,24 @@ pub fn activateLeading(toplevel: *Toplevel) void {
     published.sendLeadingActivated(leading.x, leading.y, leading.w, leading.h, toplevel.clientLeft(), toplevel.titlebarHeight());
 }
 
-/// The strip a dragged-out tab would join: another strip of the same client
-/// (`.tab`, asked for with `drop_on`), or, for a window's only tab, any
-/// window's strip, whose tab group the dragged window joins (`.window`).
-/// `index` is where the marker shows among the strip's tabs.
+/// The strip a dragged-out tab would join, shown by `toplevel` with the
+/// marker at `index` among its tabs:
+/// * `.tab`: a strip of the tab's own client, `into` (the shown window or a
+///   member of its tab group), at `tab_index` among its tabs; asked for with
+///   `drop_on`.
+/// * `.join`: another client's strip; the client tears the tab off and its
+///   new window joins `toplevel`'s tab group (`TitlebarTabs.Join`).
+/// * `.window`: for a window's only tab, any window's strip, whose tab group
+///   the dragged window itself joins.
 pub const DropTarget = struct {
     toplevel: *Toplevel,
     index: usize,
-    kind: enum { tab, window } = .tab,
-    /// `.window`: where the joining window goes among the group's members;
-    /// null for the end.
+    kind: enum { tab, join, window } = .tab,
+    /// `.tab`: the window whose strip takes the tab.
+    into: ?*Toplevel = null,
+    tab_index: usize = 0,
+    /// `.join`, `.window`: where the joining window goes among the group's
+    /// members; null for the end.
     member_index: ?usize = null,
 };
 
@@ -301,11 +309,45 @@ pub fn windowDropAt(toplevel: *Toplevel, along: f64) ?DropTarget {
     var storage: [max_tabs]chrome_tabs.Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
     const snapped = title_tabs.snapToEdge(index, strip.segments, strip.tabs.len);
-    var member_index: ?usize = if (snapped == 0) 0 else null;
+    return .{ .toplevel = toplevel, .index = snapped, .kind = .window, .member_index = memberIndexAt(toplevel, strip, snapped) };
+}
+
+/// The member index a window joining at segment edge `edge` of `toplevel`'s
+/// strip takes: the slot of the segment starting there, null for the end.
+fn memberIndexAt(toplevel: *Toplevel, strip: chrome_tabs.Strip, edge: usize) ?usize {
+    var member_index: ?usize = if (edge == 0) 0 else null;
     if (toplevel.tab_group) |group| for (strip.segments, 0..) |segment, i| {
-        if (segment.start == snapped) member_index = group.segment_slots[i];
+        if (segment.start == edge) member_index = group.segment_slots[i];
     };
-    return .{ .toplevel = toplevel, .index = snapped, .kind = .window, .member_index = member_index };
+    return member_index;
+}
+
+/// Where one tab of `own` (a strip with other tabs too) dropped at `along`
+/// (frame coordinates, along the strip) would go in this window's strip.
+/// The marker snaps out of other clients' segments
+/// (`title_tabs.snapToBoundary`). Touching a segment of the tab's own client,
+/// even at its edge, the tab moves into that window's strip (`.tab`);
+/// otherwise its client tears it off into a window that joins this one's
+/// tab group there (`.join`). Null when neither can happen.
+pub fn tabDropAt(toplevel: *Toplevel, along: f64, own: *const TitlebarTabs) ?DropTarget {
+    const index = toplevel.tabDropIndex(along) orelse return null;
+    var storage: [max_tabs]chrome_tabs.Tab = undefined;
+    const strip = toplevel.tabStrip(&storage);
+    const shown = toplevel.titlebar_tabs orelse return null;
+    // A window not in a group is one segment, its own client's.
+    const whole = [1]title_tabs.Segment{.{ .start = 0, .len = strip.tabs.len, .owner = shown.clientKey() }};
+    const segments = if (strip.segments.len > 0) strip.segments else &whole;
+    const snapped = title_tabs.snapToBoundary(index, segments, own.clientKey());
+    for (segments, 0..) |segment, i| {
+        if (segment.owner != own.clientKey()) continue;
+        if (snapped < segment.start or snapped > segment.start + segment.len) continue;
+        const into = if (toplevel.tab_group) |group| group.members.items[group.segment_slots[i]] else toplevel;
+        const published = into.titlebar_tabs orelse return null;
+        if (!published.active() or !published.detachable) return null;
+        return .{ .toplevel = toplevel, .index = snapped, .into = into, .tab_index = snapped - segment.start };
+    }
+    if (!TabGroup.canTake(toplevel)) return null;
+    return .{ .toplevel = toplevel, .index = snapped, .kind = .join, .member_index = memberIndexAt(toplevel, strip, snapped) };
 }
 
 /// Shows (or removes) the marker for a tab about to be dropped here.
@@ -316,18 +358,24 @@ pub fn setTabDrop(toplevel: *Toplevel, index: ?usize) void {
 }
 
 /// The button came up after the tab left the window: ask the client to move it
-/// into `target`, or into a new window of its own at the pointer (`x`, `y`,
-/// layout coordinates). Either only asks; the strip changes when the client
-/// commits. A tab that cannot be asked for simply stays. A window's only tab
-/// moves the whole window instead (`dropWindow`).
+/// into another of its strips, or into a new window of its own at the pointer
+/// (`x`, `y`, layout coordinates), which joins `target`'s tab group when that
+/// is another client's strip. Either only asks; the strip changes when the
+/// client commits. A tab that cannot be asked for simply stays. A window's
+/// only tab moves the whole window instead (`dropWindow`).
 pub fn tabDetach(toplevel: *Toplevel, target: ?DropTarget, x: f64, y: f64) void {
     if (!toplevel.tab_drag.out) return toplevel.tabRelease();
     if (tabOwner(toplevel, toplevel.tab_drag.id)) |owner| {
+        const manager = &toplevel.server.shell.titlebar_tabs;
         if (draggedWholeWindow(owner)) {
             dropWindow(owner.toplevel, target, x, y);
-        } else if (target) |found| {
-            if (found.toplevel.titlebar_tabs) |destination| _ = owner.published.sendDropOn(owner.id, destination, found.index);
-        } else _ = owner.published.sendTearOff(&toplevel.server.shell.titlebar_tabs, owner.id, x, y);
+        } else if (target) |found| switch (found.kind) {
+            .tab => if (found.into) |into| if (into.titlebar_tabs) |destination| {
+                _ = owner.published.sendDropOn(owner.id, destination, found.tab_index);
+            },
+            .join => _ = owner.published.sendTearOff(manager, owner.id, x, y, .{ .into = found.toplevel.id, .index = found.member_index }),
+            .window => {},
+        } else _ = owner.published.sendTearOff(manager, owner.id, x, y, null);
     }
     toplevel.tab_drag.cancel();
     toplevel.syncChrome(false, nowMs()) catch {};
