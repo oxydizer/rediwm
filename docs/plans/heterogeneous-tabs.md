@@ -406,3 +406,21 @@ integration suites for what changed.
   drawn once when the tab leaves the strip; an icon not loaded by then
   shows the generic glyph for that drag. Every ghost has it, not only in
   groups.
+* Phase 3, whole windows by a move grab (`input/window_drop.zig`): a
+  window with a strip moved by a move grab (its titlebar, or Super+drag)
+  and released over another window's strip joins that window's group at
+  the nearer segment edge, in front (`TabGroup.joinWindow`); a group moved
+  this way joins with every member, in order, and dissolves
+  (`TabGroup.canTakeWindow` checks every member and the room). The moved
+  window is under the pointer, so `stripUnder` walks `World.tree`'s frames
+  top down, skipping it, and stops at the first window at the pointer:
+  only its strip counts. `processMove` keeps the marker on that strip
+  (`input.tab_drop_target`, shared with tab drags, which never run at the
+  same time) and fades the moved window to 45 % (`strip_drop_fade` in
+  `applyOpacity`) so the marker under it shows. `endMove` asks
+  `window_drop.finish` first: a join drops the move's undo entry and skips
+  placing and snapping; a cancel only clears the marker and the fade.
+  Tiled windows moved by the tiling grab are not covered. `between_apps`
+  moves a two-member group by its titlebar onto a three-member group's
+  strip.
+* Phase 3 is complete.

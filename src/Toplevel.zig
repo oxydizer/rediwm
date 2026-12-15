@@ -241,6 +241,9 @@ dodge_y: anim.Anim = .{},
 switch_x: anim.Anim = .{},
 switch_y: anim.Anim = .{},
 switch_fade: anim.Anim = .{ .from = 1, .to = 1, .property = .opacity },
+/// A move grab holds the window over a tab strip it would join
+/// (`input/window_drop.zig`).
+strip_drop_fade: bool = false,
 switch_leaving: bool = false,
 size_w: anim.Anim = .{},
 size_h: anim.Anim = .{},
@@ -582,6 +585,7 @@ pub const dimTarget = toplevel_appearance.dimTarget;
 pub const applyDim = toplevel_appearance.applyDim;
 pub const dimAnimating = toplevel_appearance.dimAnimating;
 pub const applyOpacity = toplevel_appearance.applyOpacity;
+pub const setStripDropFade = toplevel_appearance.setStripDropFade;
 pub const applyHover = toplevel_appearance.applyHover;
 pub const retargetChip = toplevel_appearance.retargetChip;
 pub const resetChip = toplevel_appearance.resetChip;

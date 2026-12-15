@@ -473,7 +473,33 @@ def between_apps(ipc, window, start, chips, settled, tmp, process, clients):
     moved = wait_for(lambda: titled("tabs.left #2"), "reordering a1 past another client's tab opened no window")["id"]
     wait_for(lambda: titled("tabs.left #2").get("tab_group_index") == 2, "a1's window did not join at the end")
     expect_strip(moved, ["a2", "r1", "a1"], "reordering a1 past r1 did not put it last")
-    print("PASS: tab groups between applications: a tab joins another client's group, moves within its own client's segment, and back; reordering crosses clients")
+
+    # A whole group moved by its titlebar onto another group's strip joins
+    # it with every member, at the end, in front.
+    ipc.action("focus_window", {"id": torn})
+    settled()
+    debug = ipc.get_window_debug(torn)
+    last = tab_box(torn, "a3")
+    # The titlebar past the last tab and the new-tab button: empty, it moves the window.
+    grab_x = last["x"] + last["width"] + 120
+    grab_y = debug["chrome_box"]["y"] + debug["titlebar_height"] // 2
+    assert grab_x < debug["chrome_box"]["x"] + debug["chrome_box"]["width"] - 160, (grab_x, debug["chrome_box"])
+    to_x, to_y = after(moved, "a1")
+    ipc.move_cursor(grab_x, grab_y)
+    ipc.pointer_button(0x110, True)
+    for step in range(1, 9):
+        ipc.move_cursor(grab_x + (to_x - grab_x) * step // 8, grab_y + (to_y - grab_y) * step // 8)
+    ipc.wait_for_frame()
+    ipc.pointer_button(0x110, False)
+    settled()
+    try:
+        wait_for(lambda: all(titled(t).get("tab_group_front") == torn for t in
+                             ("tabs.left", "tabs.left #1", "tabs.left #2", "tabs.right", "tabs.right #1")),
+                 "moving a group by its titlebar onto a strip did not join it")
+    except AssertionError:
+        raise AssertionError(f"not joined: {[(w['title'], w.get('tab_group_front'), w.get('tab_group_index')) for w in ipc.get_windows()]}")
+    expect_strip(torn, ["a2", "r1", "a1", "r2", "a3"], "the moved group's tabs did not join at the end")
+    print("PASS: tab groups between applications: a tab joins another client's group, moves within its own client's segment, and back; reordering crosses clients; a moved window joins a strip")
 
 
 def run():

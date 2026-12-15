@@ -62,6 +62,30 @@ pub fn canTake(target: *Toplevel) bool {
     return group.members.items.len < max_members;
 }
 
+/// Whether `window` with all its tabs (every member of its group, if it is
+/// in one) could join `target`'s tab group (`joinWindow`).
+pub fn canTakeWindow(target: *Toplevel, window: *Toplevel) bool {
+    const group = window.tab_group orelse return canJoin(target, window);
+    if (!joinable(target) or target.tab_group == group) return false;
+    for (group.members.items) |member| if (!joinable(member)) return false;
+    const there = if (target.tab_group) |other| other.members.items.len else 1;
+    return there + group.members.items.len <= max_members;
+}
+
+/// `window` joins `target`'s tab group at `index` (null for the end), or,
+/// if it is in a group itself, every member of it does, in order, from there.
+/// The caller brings `window` to the front.
+pub fn joinWindow(target: *Toplevel, window: *Toplevel, index: ?usize) Error!void {
+    const group = window.tab_group orelse return join(target, window, index);
+    var members: [max_members]*Toplevel = undefined;
+    const count = group.members.items.len;
+    @memcpy(members[0..count], group.members.items);
+    // Each join takes a member out of `group`, which dissolves on the way.
+    for (members[0..count], 0..) |member, offset| {
+        try join(target, member, if (index) |at| at + offset else null);
+    }
+}
+
 pub fn indexOf(group: *const TabGroup, top: *const Toplevel) ?usize {
     for (group.members.items, 0..) |member, i| if (member == top) return i;
     return null;
