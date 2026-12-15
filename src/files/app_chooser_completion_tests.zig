@@ -425,3 +425,43 @@ test "off-directory scan ignores hidden entries and applies filters to files onl
     }
     try testing.expect(saw_directory and saw_text);
 }
+
+test "explicit chooser paths preserve symlink traversal before dot dot" {
+    const ops = @import("ops.zig");
+    const libc = @import("c");
+    var buffer: [256]u8 = undefined;
+    const root = try @import("io_coordinator_test_support.zig").makeTempDir(&buffer);
+    defer ops.deleteRecursive(testing.allocator, root) catch {};
+
+    try ops.createFolder(testing.allocator, root, "Real");
+    const real = try std.fs.path.join(testing.allocator, &.{ root, "Real" });
+    defer testing.allocator.free(real);
+    try ops.createFolder(testing.allocator, real, "Nested");
+    const target = try std.fs.path.join(testing.allocator, &.{ real, "Nested" });
+    defer testing.allocator.free(target);
+    try ops.createFile(testing.allocator, real, "report.txt");
+    try ops.createFile(testing.allocator, root, "report.txt");
+    const alias = try std.fs.path.join(testing.allocator, &.{ root, "Alias" });
+    defer testing.allocator.free(alias);
+    const target_z = try testing.allocator.dupeZ(u8, target);
+    defer testing.allocator.free(target_z);
+    const alias_z = try testing.allocator.dupeZ(u8, alias);
+    defer testing.allocator.free(alias_z);
+    try testing.expectEqual(@as(c_int, 0), libc.symlink(target_z.ptr, alias_z.ptr));
+
+    const typed = try std.fmt.allocPrint(testing.allocator, "{s}/Alias/../report.txt", .{root});
+    defer testing.allocator.free(typed);
+    const request: operations.Request = .{ .chooser = .{
+        .mode = .open,
+        .parent = root,
+        .named = typed,
+        .resolve_path = true,
+    } };
+    const reply = operations.execute(testing.allocator, testing.io, 42, &request) orelse return error.NoChooserReply;
+    defer reply.destroy();
+    try testing.expectEqual(operations.ChooserVerdict.accept, reply.data.chooser.verdict);
+    try testing.expectEqual(@as(usize, 1), reply.data.chooser.paths.len);
+    const expected = try std.fs.path.join(testing.allocator, &.{ real, "report.txt" });
+    defer testing.allocator.free(expected);
+    try testing.expectEqualStrings(expected, reply.data.chooser.paths[0]);
+}
