@@ -10,6 +10,7 @@ const Editor = @import("../files/editor.zig").Editor;
 const store = @import("note_store.zig");
 const Rect = ui.window_chrome.Rect;
 const a = std.heap.c_allocator;
+const panel_corner_radius = 14;
 
 pub const shadow: i32 = 12;
 pub const min_width: i32 = 176;
@@ -210,15 +211,9 @@ pub const Card = struct {
         } else self.clampScroll(geo.body, face.pitch());
         self.reveal_cursor = false;
         area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.body, face, palette, focus == .body, self.body.scroll));
-        if (trace_phase) |phase| if (focus) |active| {
-            const box: cairo.Rect = switch (active) {
-                .title => toBox(geo.title),
-                .body => .{ .x = @floatCast(geo.body.x), .y = @floatCast(geo.body.y), .w = @floatCast(geo.body.w), .h = @floatCast(geo.body.h) },
-            };
-            var layer = cairo.Layer.begin(cr, box) orelse return;
-            defer layer.finish();
-            ui.widgets.field.paintTrace(&layer.renderer, layer.local(), palette.field_radius, phase);
-        };
+        if (focus != null) {
+            if (trace_phase) |phase| paintFocusRail(cr, geo.panel, phase);
+        }
     }
 
     fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme, save_failed: bool) void {
@@ -311,7 +306,7 @@ fn paintPanel(cr: *c.cairo_t, geo: Geometry, opacity: u8, palette: ui.theme.Them
     const w: f64 = @floatFromInt(geo.panel.w);
     const h: f64 = @floatFromInt(geo.panel.h);
     const bar: f64 = @floatFromInt(geo.header.h);
-    const radius = @min(14, w / 2, h / 2);
+    const radius = @min(panel_corner_radius, w / 2, h / 2);
     cairo.drawShadow(cr, .{ .x = 0, .y = 0, .w = w, .h = h }, radius, 3, 10, 0.1);
     var fill = palette.app_bg;
     fill[3] = @as(f32, @floatFromInt(opacity)) / 100;
@@ -333,5 +328,27 @@ fn paintPanel(cr: *c.cairo_t, geo: Geometry, opacity: u8, palette: ui.theme.Them
     c.cairo_stroke(cr);
     cairo.setSource(cr, palette.accent);
     c.cairo_arc(cr, 24, bar / 2, 7, 0, 2 * std.math.pi);
+    c.cairo_fill(cr);
+}
+
+fn paintFocusRail(cr: *c.cairo_t, panel: Rect, phase: f32) void {
+    const field = ui.widgets.field;
+    const box = toBox(panel);
+    const radius = @min(panel_corner_radius, box.w / 2, box.h / 2);
+    const center = field.traceCenter(box, radius, phase) orelse return;
+
+    // Rail and dot share the card's rounded edge. Draw straight into the
+    // existing note raster instead of allocating another card-sized layer.
+    const inset = field.trace_inset;
+    cairo.roundedPath(cr, box.x + inset, box.y + inset, box.w - 2 * inset, box.h - 2 * inset, @max(0, radius - inset));
+    cairo.setSource(cr, .{ 1, 0.72, 0.24, 0.56 });
+    c.cairo_set_line_width(cr, 1.2);
+    c.cairo_stroke(cr);
+
+    cairo.setSource(cr, .{ 1, 0.72, 0.24, 0.42 });
+    c.cairo_arc(cr, center.x, center.y, 1.85, 0, 2 * std.math.pi);
+    c.cairo_fill(cr);
+    cairo.setSource(cr, .{ 1, 0.93, 0.72, 0.95 });
+    c.cairo_arc(cr, center.x, center.y, 0.95, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
 }
