@@ -98,8 +98,10 @@ pub fn dataEvent(_: *wl.DataDevice, event: wl.DataDevice.Event, self: *Client) v
 
 pub fn dragOver(self: *Client, x: f64, y: f64, entered: bool) void {
     const offer = self.drag_offer orelse return;
+    const local_y = y - @as(f64, @floatFromInt(self.titlebarHeight()));
+    if (entered or x != self.drag_x or local_y != self.drag_y) self.spring_landed = null;
     self.drag_x = x;
-    self.drag_y = y - @as(f64, @floatFromInt(self.titlebarHeight()));
+    self.drag_y = local_y;
     const available = offer.uri and self.drop_receiving == null;
     // The Trash row takes moves only, like the dock's Trash: a source that
     // can only copy (Files' own Trash view among them) is refused.
@@ -110,7 +112,11 @@ pub fn dragOver(self: *Client, x: f64, y: f64, entered: bool) void {
     if (!pin) self.app.setPinDrop(null);
     const terminal = available and !pin and !trash and self.app.terminalDropAt(x, self.drag_y);
     const folder = available and !pin and !terminal and !trash and self.app.dropDirectoryAt(x, self.drag_y) != null;
-    self.app.highlightDrop(x, self.drag_y, folder);
+    self.app.highlightDrop(x, self.drag_y, folder and self.spring_landed == null);
+    if (self.spring_navigation != self.app.navigation_count) self.app.folder_dwell.clear(self.app.allocator);
+    self.spring_navigation = self.app.navigation_count;
+    if (self.app.folder_dwell.target(self.app.allocator, if (folder and self.spring_landed == null) springFolder(self) else null, app_mod.nowMs()))
+        damageFolderDwell(self);
     const wanted = pin or folder or terminal or trash;
     const moving = trash or (folder and offer.files and !self.app.ctrl);
     if (!entered and !trash_changed and wanted == self.drag_accepting and moving == self.drag_moving) return;
@@ -125,6 +131,44 @@ pub fn dragOver(self: *Client, x: f64, y: f64, entered: bool) void {
     }
 }
 
+fn springFolder(self: *Client) ?[]const u8 {
+    const app = &self.app;
+    const index = app.itemAt(self.drag_x, self.drag_y) orelse return null;
+    const item = app.items.items[index];
+    if (!item.is_dir or item.missing or item.is_broken or item.transfer_ghost or
+        (self.drag_source != null and item.selected)) return null;
+    const dir = app.dropDirectoryAt(self.drag_x, self.drag_y) orelse return null;
+    return if (std.mem.eql(u8, dir, item.path)) dir else null;
+}
+
+fn damageFolderDwell(self: *Client) void {
+    if (self.app.folder_drop) |index| @import("app_places.zig").damageFolderDrop(&self.app, index);
+}
+
+pub fn stepFolderDwell(self: *Client) void {
+    const dwell = &self.app.folder_dwell;
+    if (!self.drag_here or self.spring_navigation != self.app.navigation_count or self.spring_landed != null) {
+        if (dwell.path != null) {
+            dwell.clear(self.app.allocator);
+            damageFolderDwell(self);
+        }
+        return;
+    }
+    // An asynchronous listing can put a folder under a stationary pointer.
+    // Reuse the normal Wayland drop hit test and acceptance in that case.
+    const path = springFolder(self);
+    if (if (path) |p| !dwell.matches(p) else dwell.path != null)
+        self.dragOver(self.drag_x, self.drag_y + @as(f64, @floatFromInt(self.titlebarHeight())), false);
+    if (dwell.progress == null) return;
+    if (dwell.advance(app_mod.nowMs())) {
+        const before = self.app.navigation_count;
+        self.app.highlightDrop(0, 0, false);
+        self.app.navigate(dwell.path.?);
+        dwell.clear(self.app.allocator);
+        if (self.app.navigation_count != before) self.spring_landed = self.app.navigation_count;
+    } else damageFolderDwell(self);
+}
+
 pub fn dragDropped(self: *Client) void {
     const offer = self.drag_offer orelse return;
     self.drag_offer = null;
@@ -134,7 +178,9 @@ pub fn dragDropped(self: *Client) void {
     const trash = self.app.takeTrashDrop();
     const slot = self.app.takePinDrop();
     const terminal = !trash and slot == null and self.app.terminalDropAt(self.drag_x, self.drag_y);
-    const directory = if (slot) |gap| self.app.pinBefore(gap) orelse "" else if (trash or terminal) "" else self.app.dropDirectoryAt(self.drag_x, self.drag_y) orelse {
+    const landed = self.spring_landed == self.app.navigation_count and self.app.dialog == null and self.app.menu == null;
+    self.spring_landed = null;
+    const directory = if (slot) |gap| self.app.pinBefore(gap) orelse "" else if (trash or terminal) "" else if (landed) self.app.history.current else self.app.dropDirectoryAt(self.drag_x, self.drag_y) orelse {
         self.discardOffer(offer);
         return;
     };

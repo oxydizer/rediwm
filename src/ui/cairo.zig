@@ -690,17 +690,47 @@ test "a scrollbar thumb paints its look through cairo" {
     try std.testing.expectEqualSlices(u32, &expected, data[0..expected.len]);
 }
 
+fn iconProgressBox(icon: ItemBox) ItemBox {
+    const size = @min(26.0, @min(icon.w, icon.h));
+    return .{
+        .x = icon.x + (icon.w - size) / 2,
+        .y = icon.y + (icon.h - size) / 2,
+        .w = size,
+        .h = size,
+    };
+}
+
+pub fn drawIconProgressRing(cr: *anyopaque, icon: ItemBox, fraction: f64, color: [4]f32) void {
+    drawProgressRing(cr, iconProgressBox(icon), fraction, color);
+}
+
+/// A visible countdown from the first hover frame, regardless of folder color.
+pub fn drawFolderDwellRing(cr_any: *anyopaque, icon: ItemBox, fraction: f64) void {
+    const cr: *c.cairo_t = @ptrCast(cr_any);
+    const box = iconProgressBox(icon);
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_new_path(cr);
+    c.cairo_arc(cr, box.x + box.w / 2, box.y + box.h / 2, box.w / 2, 0, 2 * std.math.pi);
+    setSource(cr, .{ 0.04, 0.05, 0.07, 0.86 });
+    c.cairo_fill(cr);
+    paintProgressRing(cr, box, fraction, .{ 1, 1, 1, 1 }, .{ 1, 1, 1, 0.42 });
+}
+
 /// A determinate progress ring. Updates follow its data; no frame clock.
 pub fn drawProgressRing(cr_any: *anyopaque, box: ItemBox, fraction: f64, color: [4]f32) void {
-    const cr: *c.cairo_t = @ptrCast(cr_any);
+    var track = theme.global.window_fg;
+    track[3] *= 0.2;
+    paintProgressRing(@ptrCast(cr_any), box, fraction, color, track);
+}
+
+fn paintProgressRing(cr: *c.cairo_t, box: ItemBox, fraction: f64, color: [4]f32, track: [4]f32) void {
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     const radius = @max(0, @min(box.w, box.h) / 2 - 3);
     const x = box.x + box.w / 2;
     const y = box.y + box.h / 2;
     c.cairo_set_line_width(cr, 2);
-    var track = theme.global.window_fg;
-    track[3] *= 0.2;
     setSource(cr, track);
     c.cairo_arc(cr, x, y, radius, 0, 2 * std.math.pi);
     c.cairo_stroke(cr);

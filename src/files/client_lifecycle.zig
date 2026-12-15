@@ -214,6 +214,7 @@ pub fn step(self: *Client) !void {
     @import("app_torrent_browse.zig").stepPending(&self.app);
     @import("app_torrent_browse.zig").step(&self.app);
     self.app.sync();
+    @import("client_dnd.zig").stepFolderDwell(self);
     self.app.stepService();
     self.app.syncBookmarkGeneration();
     self.stepArchiveDrag();
@@ -305,6 +306,7 @@ pub fn pollDrain(self: *Client, fds: *const [poll_slots]c.struct_pollfd) void {
 
 /// Takes the window down and frees it.
 pub fn destroy(self: *Client) void {
+    self.app.folder_dwell.clear(self.app.allocator);
     // Every object bound here has a listener that points at this window. The
     // connection outlives it, so each one goes first, or the next event for it
     // lands in freed memory.

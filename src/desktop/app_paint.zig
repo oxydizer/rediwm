@@ -183,6 +183,15 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         c.cairo_set_source(cr, group);
         c.cairo_paint_with_alpha(cr, opacity);
         c.cairo_pattern_destroy(group);
+        if (self.folder_dwell.fraction(icon.item.path)) |progress| {
+            const art = @import("app_draw.zig").iconArtwork(bounds);
+            shell_cairo.drawFolderDwellRing(cr, .{
+                .x = @floatFromInt(art.x),
+                .y = @floatFromInt(art.y),
+                .w = @floatFromInt(art.w),
+                .h = @floatFromInt(art.h),
+            }, progress);
+        }
     }
     if (self.edit == .file or self.edit == .folder) {
         const bounds = self.geometry.rect(self.newFileCell());

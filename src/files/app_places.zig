@@ -339,20 +339,22 @@ pub fn highlightDrop(self: *App, x: f64, y: f64, accepted: bool) void {
     }
     const idx = if (accepted) self.itemAt(x, y) else null;
     if (self.folder_drop == idx) return;
-    const per_row: usize = @intCast(self.columns());
-    for ([_]?usize{ self.folder_drop, idx }) |index| {
-        const i = index orelse continue;
-        var rect = self.itemHighlight(.{ .col = @floatFromInt(i % per_row), .row = @floatFromInt(i / per_row) });
-        rect.x -= 2;
-        rect.y -= 2;
-        rect.w += 4;
-        rect.h += 4;
-        self.addDamage(self.clipToViewport(rect));
-    }
+    for ([_]?usize{ self.folder_drop, idx }) |index| if (index) |i| damageFolderDrop(self, i);
     self.folder_drop = idx;
 }
 
+pub fn damageFolderDrop(self: *App, index: usize) void {
+    const per_row: usize = @intCast(self.columns());
+    var rect = self.itemHighlight(.{ .col = @floatFromInt(index % per_row), .row = @floatFromInt(index / per_row) });
+    rect.x -= 2;
+    rect.y -= 2;
+    rect.w += 4;
+    rect.h += 4;
+    self.addDamage(self.clipToViewport(rect));
+}
+
 pub fn dropLeave(self: *App) void {
+    self.folder_dwell.clear(self.allocator);
     self.highlightDrop(0, 0, false);
     self.setPinDrop(null);
     self.setTrashDrop(false);
