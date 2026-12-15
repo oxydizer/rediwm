@@ -281,6 +281,7 @@ pub fn runFrame(output: *Output) void {
         }
     }
 
+    output.server.input.window_menu.paintHover(output);
     var taskbar_popup_animating = false;
     if (output.wifi_popup) |popup| taskbar_popup_animating = popup.tick(now_ms);
     if (output.volume_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;

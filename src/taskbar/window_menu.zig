@@ -47,6 +47,7 @@ pub const Menu = struct {
     /// every motion while the menu is open. Drives the shared proximity
     /// glow; keyboard navigation never touches it.
     pointer: ?[2]f32 = null,
+    hover_paint: popup_style.HoverPaint = .{},
     /// Glow state for the rows and close buttons of the last paint,
     /// recorded in paint order. `close` resets the whole menu, so a
     /// reopen starts without stale proximity.
@@ -354,7 +355,11 @@ pub const Menu = struct {
         if (self.selected == next and self.close_hover == close_hover and !self.glowMoved()) return;
         self.selected = next;
         self.close_hover = close_hover;
-        self.paint();
+        if (self.output) |output| self.hover_paint.request(output);
+    }
+
+    pub fn paintHover(self: *Menu, output: *Output) void {
+        if (self.output == output and self.hover_paint.pending) self.paint();
     }
 
     fn glowMoved(self: *Menu) bool {
@@ -481,6 +486,7 @@ pub const Menu = struct {
     }
 
     fn paint(self: *Menu) void {
+        self.hover_paint.pending = false;
         const output = self.output orelse return;
         const node = self.node orelse return;
         self.glow_count = 0;

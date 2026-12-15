@@ -9,6 +9,18 @@ const Server = @import("Server.zig");
 const Output = @import("Output.zig");
 const material_scene = @import("effects/material_scene.zig");
 
+/// Input can arrive much faster than the display refreshes. Keep hit testing
+/// synchronous, but paint the latest hover state on the owning output's frame.
+pub const HoverPaint = struct {
+    pending: bool = false,
+
+    pub fn request(self: *HoverPaint, output: *Output) void {
+        if (self.pending) return;
+        self.pending = true;
+        output.wlr_output.scheduleFrame();
+    }
+};
+
 /// How a popup's surface is drawn: its theme's own (the default), or
 /// projected out of its trigger (`effects/laser_scene.zig`), which replaces
 /// the decorative tail with the whole panel at one background opacity and

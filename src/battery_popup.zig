@@ -40,6 +40,7 @@ pub const Popup = struct {
     /// Pointer position in logical popup coordinates; null once the pointer
     /// has left. Drives the shared proximity glow.
     pointer: ?[2]f32 = null,
+    hover_paint: popup_style.HoverPaint = .{},
     /// Glow state for the three profile rows and the settings button,
     /// re-derived at each paint against current geometry.
     glow: [4]interaction_surface.GlowEntry = @splat(.{}),
@@ -64,7 +65,7 @@ pub const Popup = struct {
     }
 
     pub fn tick(self: *Popup, now_ms: i64) bool {
-        if (self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
+        if (self.hover_paint.pending or self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
@@ -112,12 +113,12 @@ pub const Popup = struct {
 
     pub fn pointerMotion(self: *Popup, sx: f64, sy: f64) void {
         self.pointer = .{ @floatCast(sx / self.factor), @floatCast(sy / self.factor) };
-        if (self.glowMoved()) self.refresh();
+        if (self.glowMoved()) self.hover_paint.request(self.output);
     }
 
     pub fn pointerLeave(self: *Popup) void {
         self.pointer = null;
-        if (self.glowMoved()) self.refresh();
+        if (self.glowMoved()) self.hover_paint.request(self.output);
     }
 
     fn glowMoved(self: *Popup) bool {
@@ -144,6 +145,7 @@ pub const Popup = struct {
     }
 
     pub fn refresh(self: *Popup) void {
+        self.hover_paint.pending = false;
         const bar = self.output.taskbar orelse return;
         const anchor = bar.itemBox(.battery) orelse return;
         var box: wlr.Box = undefined;

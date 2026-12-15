@@ -88,6 +88,7 @@ pub const Popup = struct {
     /// Pointer position in logical popup coordinates; null once the pointer
     /// has left. Drives the shared proximity glow, never keyboard focus.
     pointer: ?[2]f32 = null,
+    hover_paint: popup_style.HoverPaint = .{},
     /// Glow state for the controls of the last paint, recorded in paint
     /// order beside the hit array. The popup is destroyed on close, so no
     /// stale proximity survives a reopen.
@@ -192,16 +193,14 @@ pub const Popup = struct {
         // The sonar sits at a fixed spot on the settled panel: not while it grows.
         if (moving and self.projector.on()) self.sonar_node.node.setEnabled(false);
         const row_quantum = anim.rasterPixelQuantum(self.output.wlr_output.scale) / (row_height * self.factor);
-        if (self.item_hover.step(now, 1, row_quantum)) self.refresh();
+        const row_moved = self.item_hover.step(now, 1, row_quantum);
         const expanding = !self.opening.height.settled(now) or !self.closing.height.settled(now);
         // Sample both every frame: sampleChanged must run once per frame each.
         const quantum = 1 / (self.output.wlr_output.scale * self.factor);
         const moved_open = self.opening.height.sampleChanged(now, quantum);
         const moved_close = self.closing.height.sampleChanged(now, quantum);
-        if (moved_open or moved_close) {
-            self.refresh();
-            if (!self.opening.height.settled(now)) self.ensureFormVisible();
-        }
+        if (self.hover_paint.pending or row_moved or moved_open or moved_close) self.refresh();
+        if ((moved_open or moved_close) and !self.opening.height.settled(now)) self.ensureFormVisible();
         return active or phase != null or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
     }
     fn searching(self: *Popup) bool {
@@ -305,7 +304,7 @@ pub const Popup = struct {
                 null else null;
             self.item_hover.setTarget(anim.nowMs(), target);
         }
-        self.refresh();
+        self.hover_paint.request(self.output);
     }
 
     pub fn pointerLeave(self: *Popup) void {
@@ -316,7 +315,7 @@ pub const Popup = struct {
         const had_hover = self.hover != null;
         self.hover = null;
         if (had_hover) self.item_hover.setTarget(anim.nowMs(), null);
-        if (glow_cleared or had_hover) self.refresh();
+        if (glow_cleared or had_hover) self.hover_paint.request(self.output);
     }
 
     /// The scrolled strip rows and forms are clipped to.
@@ -623,6 +622,7 @@ pub const Popup = struct {
         return 0;
     }
     pub fn refresh(self: *Popup) void {
+        self.hover_paint.pending = false;
         const bar = self.output.taskbar orelse return;
         const anchor = bar.itemBox(.wifi) orelse return;
         var output_box: wlr.Box = undefined;
