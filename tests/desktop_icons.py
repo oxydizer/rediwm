@@ -17,7 +17,7 @@ def difference(expected, actual):
     diff = ImageChops.difference(expected, actual)
     # GLES can composite unchanged background pixels one level differently
     # after camera changes, including on an unmodified compositor.
-    return diff.point(lambda value: 0 if value <= 1 else value) if os.getenv('REDIWM_TEST_RENDERER') == 'gles2' else diff
+    return diff.point(lambda value: 0 if value <= 1 else value) if os.getenv('REDIWM_TEST_RENDERER', 'gles2') == 'gles2' else diff
 
 def run(new_file_only=False):
     with tempfile.TemporaryDirectory(prefix='rediwm-icons-') as directory:
@@ -169,12 +169,17 @@ def run(new_file_only=False):
             click(1200,60);time.sleep(.05);click(1200,60)
             time.sleep(.8)
             assert not marker.exists(), 'an untrusted desktop launcher ran'
+            # The Desktop notification covers the launcher while hovered.
+            def dismiss_toasts():
+                for toast in action('get_notifications')['Notifications']['toasts']:
+                    action('dismiss_notification', {'id': toast['id']})
+                wait_for(lambda: not action('get_notifications')['Notifications']['toasts'], 'toast still visible')
+            dismiss_toasts()
             # Allow Launching, the last row of its menu, marks it executable.
             click(1200,60,273)
             key(103);key(28)
             wait_for(lambda: os.access(launcher, os.X_OK), 'Allow Launching did not mark the launcher executable')
             click(600,400)
-            time.sleep(5.2) # the untrusted-launcher notice expires before the pixel checks
             icons=capture('icons')
             assert difference(empty,icons).crop((1150,20,1270,145)).getbbox(), 'icon missing'
             # Default-on icons stay at the same pixels after a camera pan.
@@ -359,6 +364,7 @@ def run(new_file_only=False):
             key(28)
             time.sleep(.5)
             assert (desktop/'Trash A.txt').exists() and (desktop/'Trash B.txt').exists(), 'Trash failure fell back to permanent deletion'
+            dismiss_toasts()
             trash_failure.unlink()
             key(111); key(28)
             wait_for(lambda: not (desktop/'Trash A.txt').exists() and not (desktop/'Trash B.txt').exists(), 'Desktop multi-item Trash failed')
