@@ -199,7 +199,12 @@ fn requestRemote(app: *App, prefix: []const u8, basename: []const u8) void {
 /// stale replies are retired without retaining any borrowed candidate.
 pub fn finishRemote(app: *App, generation: u64, scan: ?*io_completion.Scan) void {
     const state = &app.chooser_completion;
-    if (!state.remote_pending or state.generation != generation) return;
+    if (!state.remote_pending or state.generation != generation) {
+        // A retired obsolete request may free the only slot for the latest
+        // query. Schedule a retry instead of leaving that query stranded.
+        if (state.requested and !state.remote_pending and !state.complete) app.invalidate();
+        return;
+    }
     state.remote_pending = false;
     if (!eligible(app) or state.revision != app.filename.text_revision or
         state.caret != app.filename.cursor or state.anchor != app.filename.anchor or
