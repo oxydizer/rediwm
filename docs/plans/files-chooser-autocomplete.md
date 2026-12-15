@@ -135,11 +135,14 @@ not create files or authorize mutations.
 1. Pure completion engine: token grammar, round-trip formatting, ranking,
    highlight spans, active-token replacement and ghost suffix; unit tests.
 2. Native single-file popup: current-directory listing, rendering, editor
-   integration, keyboard/pointer ownership and lifecycle tests.
+   integration, keyboard/pointer ownership and lifecycle tests. Fence pending
+   chooser validation and Replace confirmation before enabling popup Enter to submit.
 3. Path completion: asynchronous enumeration, request coalescing, ownership,
-   stale reply rejection and chooser-specific path validation.
+   stale reply rejection and chooser-specific path validation. Handle terminal
+   request failure before depending on a single in-flight completion request.
 4. Multiple-file Open: authoritative selection, token synchronization,
-   cross-directory paths and all-or-nothing validation.
+   cross-directory paths and atomic, all-or-nothing validation, result construction
+   and submission.
 5. Qualification and hardening: portal integration, performance, rendering,
    lifecycle and manual interaction. Keep increments independently testable.
 
@@ -168,6 +171,9 @@ not create files or authorize mutations.
 
 Use Debug for development qualification; optimized builds at PR preparation.
 Use headless GLES2 integration where appropriate, plus human visual testing.
+Investigate the [pre-existing Recent qualification failure](files-chooser-autocomplete-audit.md#baseline-validation)
+separately from completion changes. Establish its root cause before final
+chooser qualification.
 No merge authorization implied.
 
 ## 10. Design review and remaining risks
