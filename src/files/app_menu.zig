@@ -843,7 +843,10 @@ pub fn runMenu(self: *App, row: usize) void {
             },
         },
         .chooser_filter => {
-            if (row < self.chooser.?.filters.len) self.chooser.?.filter_index = row;
+            if (row < self.chooser.?.filters.len) {
+                if (self.chooser.?.filter_index != row) self.invalidateChooserSubmission();
+                self.chooser.?.filter_index = row;
+            }
             self.rebuildView();
         },
         .new => if (row < newActions(self).len) switch (newActions(self)[row]) {

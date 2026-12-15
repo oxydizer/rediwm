@@ -183,6 +183,7 @@ fn releaseButton(self: *App, button: u32) void {
         const open_index = self.open_on_release;
         if (self.collapse_on_release) |idx| {
             for (self.items.items, 0..) |*item, i| item.selected = i == idx;
+            _ = @import("app_chooser_multiple.zig").rowsChanged(self);
             self.invalidate();
         }
         if (self.deselect_on_release) |idx| {
@@ -498,7 +499,7 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
             }
             self.selection_anchor = idx;
         }
-        if (self.chooser != null and !self.items.items[idx].is_dir) self.setChooserName(self.items.items[idx].name);
+        if (self.chooser != null and !@import("app_chooser_multiple.zig").enabled(self) and !self.items.items[idx].is_dir) self.setChooserName(self.items.items[idx].name);
         if (self.chooser == null and button == 0x110 and self.items.items[idx].selected and !self.items.items[idx].missing) self.drag_origin = .{ .x = x, .y = y };
         if (single_click and !just_opened) self.open_on_release = idx;
     } else {
@@ -515,5 +516,6 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
             self.focused_index = null;
         }
     }
+    _ = @import("app_chooser_multiple.zig").rowsChanged(self);
     self.invalidate();
 }

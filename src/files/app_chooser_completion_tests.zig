@@ -497,3 +497,53 @@ test "path completion re-arms after navigation and filter changes" {
     try testing.expect(app.chooser_completion.complete);
     try testing.expectEqualStrings("report.txt", app.chooser_completion.results.items[0].candidate.name);
 }
+
+test "multiple Open popup highlights without committing and completes only the active token" {
+    var app = try support.testApp();
+    defer app.deinit();
+    try setup(&app, .{ .mode = .open, .multiple = true }, &.{ "alpha.txt", "alpine.txt", "beta.txt" });
+    app.pasteText("beta.txt al");
+    popup.sync(&app);
+    try testing.expect(popup.layout(&app) != null);
+    try testing.expectEqual(@as(usize, 1), app.chooser_selection.paths.items.len);
+    app.handleKey(c.XKB_KEY_Down, "");
+    try testing.expectEqual(@as(usize, 1), app.chooser_selection.paths.items.len);
+    app.handleKey(c.XKB_KEY_Tab, "");
+    try testing.expectEqualStrings("beta.txt alpine.txt ", app.filename.text.items);
+    try testing.expectEqual(@as(usize, 2), app.chooser_selection.paths.items.len);
+    try testing.expectEqual(.filename, app.focus);
+
+    try app.filename.set(app.allocator, "al beta.txt");
+    app.filename.move(2, false);
+    popup.sync(&app);
+    try testing.expect(popup.layout(&app) != null);
+    app.handleKey(c.XKB_KEY_Tab, "");
+    try testing.expectEqualStrings("alpha.txt beta.txt", app.filename.text.items);
+    try testing.expect(app.chooser_selection.contains("/tmp/alpha.txt"));
+    try testing.expect(app.chooser_selection.contains("/tmp/beta.txt"));
+}
+
+test "multiple Open Ctrl and Shift selection stays in sync with the filename" {
+    var app = try support.testApp();
+    defer app.deinit();
+    try setup(&app, .{ .mode = .open, .multiple = true }, &.{ "alpha.txt", "beta.txt", "gamma.txt" });
+    app.rebuildView();
+    app.focus = .file_view;
+    app.selectIndex(0);
+    try testing.expectEqualStrings("alpha.txt", app.filename.text.items);
+    app.shift = true;
+    app.selectIndex(2);
+    app.shift = false;
+    try testing.expectEqualStrings("alpha.txt beta.txt gamma.txt", app.filename.text.items);
+
+    const y: f64 = @floatFromInt(app.viewTop() + app.itemInset() + app.rowHeight() + @divTrunc(app.rowHeight(), 2));
+    const x: f64 = @floatFromInt(app.sidebarWidth() + app.itemLeftInset() + 70);
+    try testing.expectEqual(@as(?usize, 1), app.itemAt(x, y));
+    app.ctrl = true;
+    app.handleMotion(x, y);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    app.ctrl = false;
+    try testing.expectEqualStrings("alpha.txt gamma.txt", app.filename.text.items);
+    try testing.expect(!app.items.items[1].selected);
+}

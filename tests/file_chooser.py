@@ -248,6 +248,48 @@ def run():
                 assert finish(request)[1]["uris"] == [(completion_folder / "leaf.txt").as_uri()]
                 print("single-file completion submits files and navigates folders, and Escape preserves literal input", flush=True)
 
+                multiple = {"multiple": GLib.Variant("b", True)}
+                named_file = docs / r'space, quote " and backslash \ é.txt'
+                named_file.touch()
+                quoted = json.dumps(named_file.name, ensure_ascii=False)
+                request = start("OpenFile", multiple)
+                key(15)
+                ipc.type_text("al")
+                time.sleep(.3)
+                key(15)  # Accept alpha.txt without leaving the filename field.
+                ipc.type_text(quoted)
+                key(28)
+                code, result = finish(request)
+                assert code == 0 and result["uris"] == [(docs / "alpha.txt").as_uri(), named_file.as_uri()], result
+
+                request = start("OpenFile", multiple)
+                key(15)
+                ipc.type_text("alpha.txt ")
+                key(38, ctrl=True)
+                ipc.type_text(str(completion_folder))
+                key(28)
+                # The queued name was relative before navigation; it must
+                # still point into Documents after another file is added.
+                key(15)
+                ipc.type_text(" leaf.txt")
+                time.sleep(.3)
+                key(28)
+                code, result = finish(request)
+                assert code == 0 and result["uris"] == [(docs / "alpha.txt").as_uri(), (completion_folder / "leaf.txt").as_uri()], result
+
+                request = start("OpenFile", multiple)
+                key(15)
+                ipc.type_text('alpha.txt "unterminated')
+                key(28)
+                assert request[1].is_alive() and windows(), "malformed input produced a result"
+                key(30, ctrl=True)
+                ipc.type_text("alpha.txt missing-member.txt")
+                key(28)
+                assert request[1].is_alive() and windows(), "invalid member produced a partial result"
+                key(1)
+                assert finish(request) == (1, {})
+                print("multiple Open completes tokens, retains queued paths and rejects malformed or missing members", flush=True)
+
                 request = start("SaveFile", {"current_folder": GLib.Variant("ay", os.fsencode(completion_root) + b"\0")})
                 ipc.type_text("Ne")
                 time.sleep(.15)

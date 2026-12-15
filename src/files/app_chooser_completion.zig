@@ -12,6 +12,7 @@ const engine = @import("chooser_completion.zig");
 const io_completion = @import("io_chooser_completion.zig");
 const app_requests = @import("app_requests.zig");
 const confirmation = @import("app_chooser.zig");
+const multiple = @import("app_chooser_multiple.zig");
 
 const padding = 6;
 const gap = 4;
@@ -85,7 +86,7 @@ pub fn arrange(field: Rect, width: f64, top: f64, row_height: f64, total: usize,
 
 fn eligible(app: *const App) bool {
     const options = app.chooser orelse return false;
-    return (options.mode == .save or (options.mode == .open and !options.multiple)) and
+    return (options.mode == .save or options.mode == .open) and
         app.chooser_completion.window_focused and app.focus == .filename and
         !app.chooser_done and !app.closed and app.dialog == null and app.menu == null and
         app.preedit_editor != &app.filename and !confirmation.hasReplace(app) and
@@ -131,13 +132,14 @@ pub fn dismiss(app: *App) void {
 /// A changed caret or selection invalidates the highlighted candidate as well
 /// as any remote request. Text edits at the end may start a fresh query.
 pub fn noteCaret(app: *App) void {
+    multiple.editorChanged(app);
     const state = &app.chooser_completion;
     const changed_text = state.revision != app.filename.text_revision;
     if (!changed_text and state.caret == app.filename.cursor and state.anchor == app.filename.anchor) return;
     dismiss(app);
     const edit = &app.filename;
-    state.requested = edit.text.items.len != 0 and
-        edit.cursor == edit.text.items.len and edit.anchor == edit.cursor;
+    state.requested = edit.text.items.len != 0 and edit.anchor == edit.cursor and
+        (multiple.enabled(app) or edit.cursor == edit.text.items.len);
 }
 
 pub fn setWindowFocus(app: *App, focused: bool) void {
@@ -164,7 +166,7 @@ fn observe(app: *App) bool {
         state.filter_index = filter_index;
         state.show_hidden = app.show_hidden;
         state.navigation = app.navigation_count;
-        state.requested = app.filename.cursor == app.filename.text.items.len and
+        state.requested = (multiple.enabled(app) or app.filename.cursor == app.filename.text.items.len) and
             app.filename.anchor == app.filename.cursor and app.filename.text.items.len != 0;
     }
     return true;
@@ -211,8 +213,7 @@ pub fn finishRemote(app: *App, generation: u64, scan: ?*io_completion.Scan) void
     if (!eligible(app) or state.revision != app.filename.text_revision or
         state.caret != app.filename.cursor or state.anchor != app.filename.anchor or
         state.filter_index != app.chooser.?.filter_index or state.navigation != app.navigation_count or
-        state.show_hidden != app.show_hidden or
-        engine.splitPath(app.filename.text.items).prefix.len == 0) return;
+        state.show_hidden != app.show_hidden) return;
     const value = scan orelse {
         state.requested = false;
         return;
@@ -232,13 +233,30 @@ pub fn finishRemote(app: *App, generation: u64, scan: ?*io_completion.Scan) void
     app.invalidate();
 }
 
+fn activeText(app: *App) !struct { text: []const u8, owned: ?[]u8 = null, retained: usize = 0 } {
+    const edit = &app.filename;
+    if (!multiple.enabled(app)) return .{ .text = edit.text.items };
+    const token = try engine.activeToken(edit.text.items, edit.cursor, .multiple);
+    const raw = edit.text.items[token.span.start..token.span.end];
+    const retained = edit.text.items.len - raw.len;
+    if (!token.quoted) return .{ .text = raw, .retained = retained };
+    const decoded = try engine.decodeToken(app.allocator, edit.text.items, token);
+    return .{ .text = decoded, .owned = decoded, .retained = retained };
+}
+
 /// Rank the admitted snapshot locally; other folders use the existing I/O
 /// service, and replies are fenced by the edit and navigation generation.
 pub fn sync(app: *App) void {
     if (!observe(app)) return;
     const state = &app.chooser_completion;
     if (!state.requested) return;
-    const split = engine.splitPath(app.filename.text.items);
+    const active = activeText(app) catch return;
+    defer if (active.owned) |owned| app.allocator.free(owned);
+    const split = engine.splitPath(active.text);
+    if (multiple.enabled(app) and active.text.len == 0) {
+        state.requested = false;
+        return;
+    }
     if (split.prefix.len != 0) {
         if (state.complete) {
             reveal(app);
@@ -256,7 +274,7 @@ pub fn sync(app: *App) void {
     state.ranking = true;
     const options = app.chooser.?;
     const filter = if (options.filters.len != 0) options.filters[options.filter_index] else null;
-    const query = app.filename.text.items;
+    const query = active.text;
     const folding: ui.fold.Options = .{ .turkish = @import("i18n").isTurkish() };
     const started = clock.monotonicNs();
     while (state.next_item < snapshot.items.len) {
@@ -264,7 +282,7 @@ pub fn sync(app: *App) void {
         state.next_item += 1;
         if (!item.is_broken and !item.missing and
             (item.is_dir or filter == null or @import("chooser.zig").matches(filter.?, item.name, .cached)))
-            state.results.consider(.{ .name = item.name, .key = item.name_key orelse item.name, .path = item.path, .is_dir = item.is_dir }, query, folding, app.filename.limit);
+            state.results.consider(.{ .name = item.name, .key = item.name_key orelse item.name, .path = item.path, .is_dir = item.is_dir }, query, folding, app.filename.limit -| active.retained);
         if (state.next_item % ranking_batch == 0 and clock.monotonicNs() -| started >= ranking_budget_ns) return;
     }
     state.ranking = false;
@@ -312,17 +330,45 @@ pub fn ghost(app: *App) Ghost {
     const text = edit.text.items;
     if (text.len == 0 or edit.cursor != text.len or edit.selection()[0] != edit.selection()[1]) return .{};
     const active = app.chooser_completion.results.items[app.chooser_completion.highlight].candidate;
-    const split = engine.splitPath(text);
+    const query = activeText(app) catch return .{};
+    defer if (query.owned) |owned| app.allocator.free(owned);
+    // Quoting or escaping changes visible bytes, so it cannot use a
+    // literal ghost suffix. Right still accepts a complete active token.
+    if (query.owned != null or (multiple.enabled(app) and std.mem.indexOfAny(u8, active.name, " \t\x22\x5c") != null)) return .{};
+    const split = engine.splitPath(query.text);
     if (active.is_dir and std.mem.eql(u8, active.name, split.basename)) return .{ .slash = true };
     return .{
-        .suffix = engine.ghostSuffix(split.basename, active.name, split.basename.len, split.basename.len, edit.limit -| split.prefix.len) orelse return .{},
+        .suffix = engine.ghostSuffix(split.basename, active.name, split.basename.len, split.basename.len, edit.limit -| split.prefix.len -| query.retained) orelse return .{},
         .slash = active.is_dir,
     };
 }
 
 fn accept(app: *App, index: usize, submit: bool) void {
     const candidate = app.chooser_completion.results.items[index].candidate;
-    const prefix = engine.splitPath(app.filename.text.items).prefix;
+    const query = activeText(app) catch return;
+    defer if (query.owned) |owned| app.allocator.free(owned);
+    const prefix = engine.splitPath(query.text).prefix;
+    if (multiple.enabled(app)) {
+        const directory = candidate.is_dir;
+        const should_navigate = directory and submit and app.chooser_selection.paths.items.len == 0;
+        const name = std.fmt.allocPrint(app.allocator, "{s}{s}{s}", .{ prefix, candidate.name, if (directory) "/" else "" }) catch return;
+        defer app.allocator.free(name);
+        multiple.acceptToken(app, name, directory) catch return;
+        dismiss(app);
+        if (should_navigate) {
+            const target = if (std.fs.path.isAbsolute(name))
+                app.allocator.dupe(u8, name) catch return
+            else
+                std.fs.path.join(app.allocator, &.{ app.history.current, name }) catch return;
+            defer app.allocator.free(target);
+            confirmation.navigateMultipleSuggestion(app, target);
+        } else if (submit and !directory) {
+            app.acceptChooser(.accept);
+        } else if (directory) {
+            app.chooser_completion.requested = true;
+        }
+        return;
+    }
     const name = std.fmt.allocPrint(app.allocator, "{s}{s}{s}", .{
         prefix, candidate.name, if (candidate.is_dir and !submit) "/" else "",
     }) catch return;
@@ -370,7 +416,12 @@ pub fn key(app: *App, sym: u32) bool {
         c.XKB_KEY_Tab => accept(app, state.highlight, false),
         c.XKB_KEY_Right => {
             const preview = ghost(app);
-            if (preview.suffix.len == 0 and !preview.slash) return false;
+            if (preview.suffix.len == 0 and !preview.slash) {
+                if (!multiple.enabled(app)) return false;
+                const token = engine.activeToken(app.filename.text.items, app.filename.cursor, .multiple) catch return false;
+                if (token.span.start == token.span.end or token.span.end != app.filename.cursor or
+                    app.filename.anchor != app.filename.cursor) return false;
+            }
             accept(app, state.highlight, false);
         },
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => accept(app, state.highlight, true),

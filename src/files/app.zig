@@ -124,6 +124,9 @@ pub const App = struct {
     /// When it last had nothing to ask; 0 while it has.
     host_idle_since_ms: i64 = 0,
     chooser_accepted: bool = false,
+    chooser_selection: @import("chooser_selection.zig").Selection = .{},
+    chooser_selection_editor_stale: bool = false,
+    chooser_selection_revision: usize = 0,
     chooser_paths: std.ArrayList([]const u8) = .empty,
     chooser_choices: std.ArrayList([]const u8) = .empty,
     chooser_filter_labels: std.ArrayList([]const u8) = .empty,
@@ -552,6 +555,7 @@ pub const App = struct {
         self.filename.deinit(self.allocator);
         for (self.chooser_paths.items) |path| self.allocator.free(path);
         self.chooser_paths.deinit(self.allocator);
+        self.chooser_selection.deinit(self.allocator);
         self.invalidateChooserSubmission();
         self.chooser_choices.deinit(self.allocator);
         self.chooser_filter_labels.deinit(self.allocator);

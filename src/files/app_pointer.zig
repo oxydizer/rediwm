@@ -444,6 +444,7 @@ pub fn updateSelectionBand(self: *App) void {
             rect.y < y + @as(f64, @floatFromInt(self.cardHeight())) and rect.y + rect.h > y;
         item.selected = if (band.toggle) item.selected_before_band != hit else hit or (band.extend and item.selected_before_band);
     }
+    _ = @import("app_chooser_multiple.zig").rowsChanged(self);
     self.invalidate();
 }
 

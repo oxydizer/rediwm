@@ -150,6 +150,8 @@ pub const ChooserCheck = struct {
     overwrite_destination: ?[]const u8 = null,
     /// Open or folder by selection: the selected items, in order.
     selected: []const []const u8 = &.{},
+    /// Multiple Open resolves and validates the entire set before publishing.
+    atomic_open: bool = false,
     /// Folder mode with nothing selected: the folder shown, if loaded.
     fallback: ?[]const u8 = null,
     /// Names the caller wants to save into the chosen folder; each gets a
@@ -276,6 +278,7 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
             .resolve_path = payload.resolve_path,
             .overwrite_destination = if (payload.overwrite_destination) |path| try a.dupe(u8, path) else null,
             .selected = try dupeAll(a, payload.selected),
+            .atomic_open = payload.atomic_open,
             .fallback = if (payload.fallback) |fallback_path| try a.dupe(u8, fallback_path) else null,
             .files = try dupeAll(a, payload.files),
         } },
@@ -393,6 +396,7 @@ fn resolveChooserPath(allocator: Allocator, path: []const u8, directory: bool) !
 /// The chooser's confirm, as `app_chooser.collectChooser` did it on the
 /// window's thread.
 fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
+    if (check.mode == .open and check.atomic_open) return checkMultipleOpen(allocator, check.selected);
     if (check.mode == .navigate and check.named == null) return .{ .verdict = .inaccessible };
     var paths: std.ArrayList([]u8) = .empty;
     errdefer {
@@ -473,4 +477,74 @@ fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
         }
     }
     return .{ .verdict = .accept, .paths = try paths.toOwnedSlice(allocator) };
+}
+
+fn checkMultipleOpen(allocator: Allocator, selected: []const []const u8) !ChooserResult {
+    var paths: std.ArrayList([]u8) = .empty;
+    defer {
+        for (paths.items) |path| allocator.free(path);
+        paths.deinit(allocator);
+    }
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    defer seen.deinit(allocator);
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    for (selected) |raw| {
+        if (!std.fs.path.isAbsolute(raw) or std.mem.endsWith(u8, raw, "/") or
+            std.mem.indexOfScalar(u8, raw, 0) != null) return .{ .verdict = .inaccessible };
+        const path = try resolveChooserPath(allocator, raw, false);
+        var transferred = false;
+        defer if (!transferred) allocator.free(path);
+        if (seen.contains(path)) continue;
+        const path_z = try zPath(&buf, path);
+        var stat: c.struct_stat = undefined;
+        if (c.stat(path_z, &stat) != 0 or c.access(path_z, c.R_OK) != 0 or
+            stat.st_mode & c.S_IFMT == c.S_IFDIR) return .{ .verdict = .inaccessible };
+        try seen.put(allocator, path, {});
+        try paths.append(allocator, path);
+        transferred = true;
+    }
+    if (paths.items.len == 0) return .{ .verdict = .no_selection };
+    return .{ .verdict = .accept, .paths = try paths.toOwnedSlice(allocator) };
+}
+
+test "multiple Open resolves exact duplicates and rejects invalid selections atomically" {
+    const support = @import("io_coordinator_test_support.zig");
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer @import("ops.zig").deleteRecursive(allocator, temp) catch {};
+    try @import("ops.zig").createFile(allocator, temp, "lower.txt");
+    const first = try std.fs.path.join(allocator, &.{ temp, "lower.txt" });
+    defer allocator.free(first);
+    try @import("ops.zig").createFile(allocator, temp, "UPPER.txt");
+    const second = try std.fs.path.join(allocator, &.{ temp, "UPPER.txt" });
+    defer allocator.free(second);
+    const alias = try std.fs.path.join(allocator, &.{ temp, ".", "lower.txt" });
+    defer allocator.free(alias);
+    const missing = try std.fs.path.join(allocator, &.{ temp, "missing.txt" });
+    defer allocator.free(missing);
+
+    const accepted = try checkMultipleOpen(allocator, &.{ first, alias, second });
+    defer {
+        for (accepted.paths) |path| allocator.free(path);
+        allocator.free(accepted.paths);
+    }
+    try std.testing.expectEqual(ChooserVerdict.accept, accepted.verdict);
+    try std.testing.expectEqual(@as(usize, 2), accepted.paths.len);
+    try std.testing.expectEqualStrings("lower.txt", std.fs.path.basename(accepted.paths[0]));
+    try std.testing.expectEqualStrings("UPPER.txt", std.fs.path.basename(accepted.paths[1]));
+    try std.testing.checkAllAllocationFailures(allocator, qualifyMultipleAllocation, .{ first, second });
+    const bad = try checkMultipleOpen(allocator, &.{ first, missing, second });
+    try std.testing.expectEqual(ChooserVerdict.inaccessible, bad.verdict);
+    try std.testing.expectEqual(@as(usize, 0), bad.paths.len);
+}
+
+fn qualifyMultipleAllocation(allocator: Allocator, first: []const u8, second: []const u8) !void {
+    const result = try checkMultipleOpen(allocator, &.{ first, second });
+    defer {
+        for (result.paths) |path| allocator.free(path);
+        allocator.free(result.paths);
+    }
+    try std.testing.expectEqual(ChooserVerdict.accept, result.verdict);
+    try std.testing.expectEqual(@as(usize, 2), result.paths.len);
 }

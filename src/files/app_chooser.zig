@@ -14,13 +14,14 @@ const app_requests = @import("app_requests.zig");
 const io_requests = @import("io_requests.zig");
 const chooser_mod = @import("chooser.zig");
 const completion = @import("app_chooser_completion.zig");
+const multiple = @import("app_chooser_multiple.zig");
 const Focus = @import("app_model.zig").Focus;
 const setSource = @import("app_draw.zig").setSource;
 const drawEllipsis = @import("app_draw.zig").drawEllipsis;
 const drawText = @import("app_draw.zig").drawText;
 
 pub const Submission = struct {
-    source: enum { other, named, recent, selected } = .other,
+    source: enum { other, named, recent, selected, multiple } = .other,
     target: ?[]u8 = null,
     epoch: usize = 0,
     revision: usize = 0,
@@ -105,6 +106,7 @@ pub fn chooserRect(self: *App, index: usize) header.Rect {
 pub fn cycleChooserFilter(self: *App, reverse: bool) void {
     const opts = &self.chooser.?;
     if (opts.filters.len == 0) return;
+    invalidateChooserSubmission(self);
     opts.filter_index = (opts.filter_index + opts.filters.len + (if (reverse) @as(usize, 0) else 2) - 1) % opts.filters.len;
     self.rebuildView();
     self.invalidate();
@@ -175,7 +177,7 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
         index = (index + (if (self.shift) order.len - 1 else 1)) % order.len;
         self.focus = order[index];
         if (self.focus == .chooser_choice) self.chooser_choice_index = index - 4;
-        if (self.focus == .filename) self.filename.selectStem();
+        if (self.focus == .filename and !multiple.enabled(self)) self.filename.selectStem();
         if (self.focus == .location_bar and self.search_visible) {
             self.search_visible = false;
             self.search.text.clearRetainingCapacity();
@@ -261,7 +263,12 @@ pub fn collectChooser(self: *App, intent: SubmitIntent) !void {
     var submission: Submission = .{ .epoch = self.chooser_epoch, .revision = self.filename.text_revision };
     var selected: std.ArrayList([]const u8) = .empty;
     defer selected.deinit(self.allocator);
-    if (opts.mode == .save or (opts.mode == .open and !opts.multiple and self.filename.text.items.len > 0)) {
+    if (multiple.enabled(self)) {
+        try multiple.prepareSubmission(self);
+        submission.source = .multiple;
+        check.atomic_open = true;
+        check.selected = self.chooser_selection.paths.items;
+    } else if (opts.mode == .save or (opts.mode == .open and !opts.multiple and self.filename.text.items.len > 0)) {
         const name = self.filename.text.items;
         const absolute = std.fs.path.isAbsolute(name);
         const explicit = @import("chooser_completion.zig").splitPath(name).prefix.len != 0 or
@@ -297,6 +304,21 @@ pub fn collectChooser(self: *App, intent: SubmitIntent) !void {
     }
     // The pending entry owns the target from here, sent or not.
     if (!app_requests.send(self, .{ .chooser = check }, .{ .chooser = submission })) return error.Unavailable;
+}
+
+pub fn navigateMultipleSuggestion(self: *App, path: []const u8) void {
+    if (!multiple.enabled(self) or waitingForSubmission(self)) return;
+    const target = self.allocator.dupe(u8, path) catch return;
+    _ = app_requests.send(self, .{ .chooser = .{
+        .mode = .navigate,
+        .named = target,
+        .resolve_path = true,
+    } }, .{ .chooser = .{
+        .source = .named,
+        .target = target,
+        .epoch = self.chooser_epoch,
+        .revision = self.filename.text_revision,
+    } });
 }
 
 fn selectedPath(self: *const App, recent_name: ?[]const u8) ?[]const u8 {
@@ -346,14 +368,14 @@ pub fn finishChooser(self: *App, submission: *Submission, result: *io_requests.C
             self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true);
         },
         .accept => {
+            self.chooser_paths.ensureTotalCapacity(self.allocator, result.paths.len) catch {
+                self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true);
+                self.invalidate();
+                return;
+            };
             for (self.chooser_paths.items) |path| self.allocator.free(path);
             self.chooser_paths.clearRetainingCapacity();
-            for (result.paths) |path| {
-                self.chooser_paths.append(self.allocator, path) catch {
-                    self.allocator.free(path);
-                    continue;
-                };
-            }
+            for (result.paths) |path| self.chooser_paths.appendAssumeCapacity(path);
             // The paths now belong to the chooser.
             self.allocator.free(result.paths);
             result.paths = &.{};

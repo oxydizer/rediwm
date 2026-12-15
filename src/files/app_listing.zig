@@ -221,7 +221,9 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
         self.invalidateChooserSubmission();
         @import("app_chooser_completion.zig").dismiss(self);
     }
-    if (self.chooser != null and self.chooser.?.mode == .open) self.setChooserName("");
+    if (@import("app_chooser_multiple.zig").enabled(self)) {
+        @import("app_chooser_multiple.zig").showAfterNavigation(self);
+    } else if (self.chooser != null and self.chooser.?.mode == .open) self.setChooserName("");
     self.cancelWheel();
     self.cancelDrag();
     self.cancelRunningFolderSizes();
@@ -646,6 +648,7 @@ pub fn rebuildView(self: *App) void {
     const snap_opt = self.snapshot;
     const profile_started = ui_profile.start();
     defer ui_profile.finish(profile_started, "listing_rebuild", self.items.items.len);
+    defer @import("app_chooser_multiple.zig").projectRows(self);
 
     self.torrents.rows_changed = false;
     // Keep old storage alive until names, selection and focus have been copied.
