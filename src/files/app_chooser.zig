@@ -27,6 +27,7 @@ pub const Submission = struct {
 };
 
 pub const Replace = struct { path: []u8, revision: usize };
+pub const SubmitIntent = enum { accept, navigate };
 
 pub fn invalidateChooserSubmission(self: *App) void {
     self.chooser_epoch +%= 1;
@@ -112,7 +113,7 @@ pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
         return false;
     }
     if (button != 0x110) return true;
-    if (self.chooserRect(1).contains(x, y)) self.acceptChooser() else if (self.chooserRect(2).contains(x, y)) {
+    if (self.chooserRect(1).contains(x, y)) self.acceptChooser(.accept) else if (self.chooserRect(2).contains(x, y)) {
         cancelChooser(self, true);
     } else if (self.chooserRect(0).contains(x, y) and self.chooser.?.mode != .folder) {
         if (hasReplace(self)) invalidateChooserSubmission(self);
@@ -183,7 +184,7 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
     }
     if (self.ctrl and (sym == c.XKB_KEY_l or sym == c.XKB_KEY_L or sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) return false;
     if (self.focus == .filename) {
-        if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) self.acceptChooser() else self.editKey(&self.filename, sym, utf8);
+        if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) self.acceptChooser(.accept) else self.editKey(&self.filename, sym, utf8);
         return true;
     }
     if (self.focus == .chooser_choice) {
@@ -199,7 +200,7 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
     }
     if (self.focus == .chooser_accept or self.focus == .chooser_cancel) {
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space) {
-            if (self.focus == .chooser_accept) self.acceptChooser() else cancelChooser(self, false);
+            if (self.focus == .chooser_accept) self.acceptChooser(.accept) else cancelChooser(self, false);
         }
         return true;
     }
@@ -223,16 +224,16 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
                     return true;
                 }
             }
-            self.acceptChooser();
+            self.acceptChooser(.accept);
             return true;
         }
     }
     return false;
 }
 
-pub fn acceptChooser(self: *App) void {
+pub fn acceptChooser(self: *App, intent: SubmitIntent) void {
     completion.dismiss(self);
-    self.collectChooser() catch {
+    self.collectChooser(intent) catch {
         self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true);
     };
     self.invalidate();
@@ -240,12 +241,12 @@ pub fn acceptChooser(self: *App) void {
 
 /// Checks the choice on the I/O service; `finishChooser` acts on the
 /// verdict. What needs no filesystem (names, the selection) is checked here.
-pub fn collectChooser(self: *App) !void {
+pub fn collectChooser(self: *App, intent: SubmitIntent) !void {
     const opts = self.chooser orelse return;
     if (self.closed or self.chooser_done or waitingForSubmission(self)) return;
     for (opts.files) |name| if (!chooser_mod.validName(name)) return error.InvalidName;
     var check: io_requests.ChooserCheck = .{
-        .mode = switch (opts.mode) {
+        .mode = if (intent == .navigate) .navigate else switch (opts.mode) {
             .open => .open,
             .save => .save,
             .folder => .folder,

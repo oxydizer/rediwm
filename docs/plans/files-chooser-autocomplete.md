@@ -137,6 +137,8 @@ not create files or authorize mutations.
 2. Native single-file popup: current-directory listing, rendering, editor
    integration, keyboard/pointer ownership and lifecycle tests. Fence pending
    chooser validation and Replace confirmation before enabling popup Enter to submit.
+   Suspend completion while a submission still has authority. Edits can
+   invalidate that submission and start a fresh query.
 3. Path completion: asynchronous enumeration, request coalescing, ownership,
    stale reply rejection and chooser-specific path validation. Handle terminal
    request failure before depending on a single in-flight completion request.
@@ -145,6 +147,12 @@ not create files or authorize mutations.
    and submission.
 5. Qualification and hardening: portal integration, performance, rendering,
    lifecycle and manual interaction. Keep increments independently testable.
+
+In Stage 2, Tab, Right and a click can complete a directory as `Nested/`.
+Suggestions stop at the slash. To continue into the directory, use Enter on
+its suggestion before accepting it with one of those keys. The worker takes
+directory-only intent for that Enter action, including when the listing is
+stale. Completion after a trailing slash belongs to Stage 3.
 
 ## 9. Qualification
 
@@ -175,6 +183,34 @@ Investigate the [pre-existing Recent qualification failure](files-chooser-autoco
 separately from completion changes. Establish its root cause before final
 chooser qualification.
 No merge authorization implied.
+
+### Stage 2 owner visual qualification
+
+Run from the feature worktree. The headless test uses its fixed Documents
+fixture and captures the Open popup for `al` with the Text files filter.
+Each run keeps its screenshot and manual fixture in a new directory under
+the XDG state path.
+
+```sh
+chooser_qa_root="${XDG_STATE_HOME:-$HOME/.local/state}/rediwm/chooser-stage2"
+mkdir -p "$chooser_qa_root"
+chooser_qa_run="$(mktemp -d "$chooser_qa_root/run.XXXXXX")"
+mkdir -p "$chooser_qa_run/fixture/Nested"
+touch -t 202601010000 "$chooser_qa_run/fixture/alpha.txt" \
+  "$chooser_qa_run/fixture/alpine.txt" "$chooser_qa_run/fixture/Nested/leaf.txt"
+REDIWM_CHOOSER_COMPLETION_PREVIEW="$chooser_qa_run/popup.png" \
+  zig build test-file-chooser -Doptimize=Debug
+printf '%s\n' "$chooser_qa_run/popup.png"
+zig-out/bin/rediwm-files --save "$chooser_qa_run/fixture"
+```
+
+In the Save dialog, type `al` and use Up and Down to move the highlight.
+Check that the caret stays in the filename field and that Escape leaves the
+typed prefix intact. Replace the prefix with `Ne`, press Enter, then select
+all and type `new.txt` in the still-focused field. Press Enter again and check
+that the returned path ends in `fixture/Nested/new.txt`. Repeat the visual checks in
+a narrow window, with light and dark themes, at fractional scale, and with
+IME preedit active.
 
 ## 10. Design review and remaining risks
 

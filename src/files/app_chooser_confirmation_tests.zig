@@ -9,7 +9,7 @@ const c = @import("c_gfx");
 const testing = std.testing;
 
 fn submit(app: *App, service: *io.Service, path: []const u8, replacing: bool) !u64 {
-    try app.collectChooser();
+    try app.collectChooser(.accept);
     var routed = service.tryReceiveCommand() orelse return error.NoCommand;
     defer routed.command.deinitPayload();
     const check = routed.command.payload.?.data.request.request.chooser;

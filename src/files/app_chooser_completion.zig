@@ -79,6 +79,7 @@ fn eligible(app: *const App) bool {
         app.chooser_completion.window_focused and app.focus == .filename and
         !app.chooser_done and !app.closed and app.dialog == null and app.menu == null and
         app.preedit_editor != &app.filename and !confirmation.hasReplace(app) and
+        !confirmation.waitingForSubmission(app) and
         app.history.archive_len == 0 and app.transfer_browse_root == null and !app.isRecent() and
         std.mem.indexOfScalar(u8, app.filename.text.items, '/') == null;
 }
@@ -230,7 +231,7 @@ fn accept(app: *App, index: usize, submit: bool) void {
     app.invalidateChooserSubmission();
     dismiss(app);
     app.invalidate();
-    if (submit) app.acceptChooser();
+    if (submit) app.acceptChooser(if (candidate.is_dir) .navigate else .accept);
 }
 
 pub fn key(app: *App, sym: u32) bool {

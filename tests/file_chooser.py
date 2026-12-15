@@ -248,6 +248,21 @@ def run():
                 assert finish(request)[1]["uris"] == [(completion_folder / "leaf.txt").as_uri()]
                 print("single-file completion submits files and navigates folders, and Escape preserves literal input", flush=True)
 
+                request = start("SaveFile", {"current_folder": GLib.Variant("ay", os.fsencode(completion_root) + b"\0")})
+                ipc.type_text("Ne")
+                time.sleep(.15)
+                key(28)
+                assert request[1].is_alive() and windows(), "directory completion closed Save"
+                key(30, ctrl=True)  # Replace the filename without refocusing the field.
+                ipc.type_text("new.txt")
+                time.sleep(.15)
+                key(28)
+                code, result = finish(request)
+                destination = completion_folder / "new.txt"
+                assert code == 0 and result["uris"] == [destination.as_uri()], (code, result)
+                assert completion_folder.is_dir() and not destination.exists()
+                print("Save Enter on a directory suggestion navigates and keeps filename focus", flush=True)
+
                 request = start("OpenFile", {"directory": GLib.Variant("b", True)})
                 # Breadcrumb Home goes up without typing.
                 click(request[3], 144, 28)

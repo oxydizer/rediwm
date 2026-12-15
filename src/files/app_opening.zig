@@ -462,7 +462,7 @@ pub fn activateItem(self: *App, idx: usize) void {
     } else if (self.chooser != null) {
         self.setChooserName(item.name);
         for (self.items.items, 0..) |*entry, i| entry.selected = i == idx or (self.chooser.?.multiple and entry.selected);
-        self.acceptChooser();
+        self.acceptChooser(.accept);
     } else if (self.history.archive_len > 0) {
         self.openArchiveMember(item.path, false);
     } else if (archive.candidate(item.name)) {

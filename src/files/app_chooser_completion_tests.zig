@@ -3,6 +3,10 @@ const App = @import("app.zig").App;
 const support = @import("app_tests.zig");
 const popup = @import("app_chooser_completion.zig");
 const chooser = @import("chooser.zig");
+const confirmation = @import("app_chooser.zig");
+const requests = @import("app_requests.zig");
+const service_mod = @import("io_service.zig");
+const operations = @import("io_requests.zig");
 const Snapshot = @import("worker.zig").Snapshot;
 const Item = @import("worker.zig").Item;
 const clock = @import("platform").clock;
@@ -141,6 +145,98 @@ test "completion keyboard routes empty suggestions, traversal, caret and IME" {
     app.handleKey(c.XKB_KEY_Up, "");
     app.handleKey(c.XKB_KEY_Escape, "");
     try testing.expect(app.chooser_done);
+}
+
+test "current chooser validation suppresses completion until a new edit" {
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var handle = try service.registerWindow();
+    defer handle.close();
+    var app = try support.testApp();
+    defer app.deinit();
+    app.service.handle = handle;
+    try setup(&app, .{ .mode = .save }, &.{ "alpha.txt", "alpine.txt" });
+
+    app.pasteText("al");
+    popup.sync(&app);
+    try testing.expect(popup.layout(&app) != null);
+    app.handleKey(c.XKB_KEY_Return, "");
+    var submitted = service.tryReceiveCommand() orelse return error.NoChooserRequest;
+    defer submitted.command.deinitPayload();
+    try testing.expect(confirmation.waitingForSubmission(&app));
+    try testing.expectEqualStrings("alpha.txt", app.filename.text.items);
+
+    for ([_]u32{ c.XKB_KEY_Up, c.XKB_KEY_Down }) |sym| {
+        try testing.expect(!app.keyRepeats(sym, ""));
+        app.handleKey(sym, "");
+        popup.sync(&app);
+        try testing.expect(!app.chooser_completion.requested and popup.layout(&app) == null);
+        try testing.expectEqualStrings("", popup.ghost(&app).suffix);
+        try testing.expectEqual(@as(@TypeOf(app.focus), .filename), app.focus);
+    }
+
+    app.handleKey(c.XKB_KEY_BackSpace, "");
+    try testing.expectEqualStrings("alpha.tx", app.filename.text.items);
+    try testing.expect(!confirmation.waitingForSubmission(&app));
+    popup.sync(&app);
+    try testing.expectEqualStrings("t", popup.ghost(&app).suffix);
+
+    const reply = try testing.allocator.create(operations.Reply);
+    reply.* = .{
+        .allocator = testing.allocator,
+        .tag = submitted.command.submit_tag,
+        .data = .{ .chooser = .{ .verdict = .confirm_overwrite } },
+    };
+    service.deliverReply(handle.window_id, reply);
+    requests.takeReplies(&app);
+    try testing.expect(!confirmation.hasReplace(&app));
+    try testing.expect(popup.layout(&app) != null);
+
+    app.handleKey(c.XKB_KEY_Return, "");
+    var fresh = service.tryReceiveCommand() orelse return error.NoChooserRequest;
+    defer fresh.command.deinitPayload();
+    try testing.expect(confirmation.waitingForSubmission(&app));
+    app.handleKey(c.XKB_KEY_Escape, "");
+    try testing.expect(app.chooser_done and !app.chooser_accepted);
+}
+
+test "Save directory completion cannot save or replace a stale directory suggestion" {
+    const ops = @import("ops.zig");
+    var temp_buffer: [256]u8 = undefined;
+    const directory = try @import("io_coordinator_test_support.zig").makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(testing.allocator, directory) catch {};
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var handle = try service.registerWindow();
+    defer handle.close();
+    var app = try support.testApp();
+    defer app.deinit();
+    try app.history.navigate(directory);
+    app.service.handle = handle;
+    try setup(&app, .{ .mode = .save }, &.{"Nested"});
+    app.snapshot.?.items[0].is_dir = true;
+
+    for ([_]bool{ false, true }) |replaced_with_file| {
+        if (replaced_with_file) try ops.createFile(testing.allocator, directory, "Nested");
+        app.setChooserName("");
+        app.pasteText("Ne");
+        popup.sync(&app);
+        app.handleKey(c.XKB_KEY_Return, "");
+        var submitted = service.tryReceiveCommand() orelse return error.NoChooserRequest;
+        defer submitted.command.deinitPayload();
+        const request = &submitted.command.payload.?.data.request.request;
+        try testing.expectEqual(operations.ChooserCheck.Mode.navigate, request.chooser.mode);
+        const reply = operations.execute(testing.allocator, testing.io, submitted.command.submit_tag, request) orelse
+            return error.NoChooserReply;
+        const verdict = reply.data.chooser.verdict;
+        service.deliverReply(handle.window_id, reply);
+        requests.takeReplies(&app);
+        try testing.expectEqual(operations.ChooserVerdict.inaccessible, verdict);
+        try testing.expect(!app.chooser_done and !confirmation.hasReplace(&app));
+        try testing.expectEqualStrings(directory, app.history.current);
+    }
 }
 
 test "completion consumes matching pointer release, owns wheel and forwards an outside click" {

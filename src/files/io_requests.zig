@@ -130,7 +130,7 @@ pub const Handoff = struct {
 };
 
 pub const ChooserCheck = struct {
-    pub const Mode = enum { open, save, folder };
+    pub const Mode = enum { open, save, folder, navigate };
     mode: Mode,
     /// Open by name, or save: the one path named in the filename field.
     named: ?[]const u8 = null,
@@ -364,6 +364,7 @@ fn zPath(buf: *[std.fs.max_path_bytes]u8, path: []const u8) ![:0]u8 {
 /// The chooser's confirm, as `app_chooser.collectChooser` did it on the
 /// window's thread.
 fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
+    if (check.mode == .navigate and check.named == null) return .{ .verdict = .inaccessible };
     var paths: std.ArrayList([]u8) = .empty;
     errdefer {
         for (paths.items) |path| allocator.free(path);
@@ -375,6 +376,7 @@ fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
         const path_z = try zPath(&buf, path);
         const exists = c.stat(path_z, &stat) == 0;
         if (exists and stat.st_mode & c.S_IFMT == c.S_IFDIR) return .{ .verdict = .navigate };
+        if (check.mode == .navigate) return .{ .verdict = .inaccessible };
         if (check.mode == .open and (!exists or c.access(path_z, c.R_OK) != 0)) return .{ .verdict = .inaccessible };
         if (check.mode == .save) {
             var parent_buf: [std.fs.max_path_bytes]u8 = undefined;
