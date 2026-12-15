@@ -52,8 +52,8 @@ pub const App = struct {
     /// Only the toolbar strip changed (its buttons' proximity glow): the
     /// client may repaint and damage just that strip instead of the window.
     toolbar_dirty: bool = false,
-    /// What pointer motion changed outside the toolbar strip (proximity glow
-    /// of content items, the hover hint), in app coordinates: like
+    /// Local content damage outside the toolbar strip, in app coordinates:
+    /// proximity glow, hover hints, or the Save As focus trace. Like
     /// `toolbar_dirty`, a frame with only this repaints just these rects.
     pointer_damage: @import("ui").repaint.Region = .{},
     title: [1024:0]u8 = @splat(0),
@@ -93,6 +93,7 @@ pub const App = struct {
     dialog_order: ?@import("ui").widgets.dialog_footer.Order = null,
     pending: Pending = .none,
     filename: Editor = .{},
+    filename_trace_phase: ?f32 = null,
     notice: [1024]u8 = @splat(0),
     notice_len: usize = 0,
     operation: ?*edit.Operation = null,

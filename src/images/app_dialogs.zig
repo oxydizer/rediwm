@@ -270,7 +270,7 @@ pub fn drawDialog(self: *App, cr: *c.cairo_t) void {
         ui_dialog.paintFrame(renderer, layer.local());
         if (self.dialog == .save) {
             const field = self.filenameRect();
-            _ = ui_field.paintFrame(renderer, .{ .x = @floatCast(field.x - box.x), .y = @floatCast(field.y - box.y), .w = @floatCast(field.w), .h = @floatCast(field.h) }, .{}, .{ .focused = true });
+            _ = ui_field.paintFrame(renderer, .{ .x = @floatCast(field.x - box.x), .y = @floatCast(field.y - box.y), .w = @floatCast(field.w), .h = @floatCast(field.h) }, .{}, .{ .focused = true, .trace_phase = self.filename_trace_phase });
         }
         self.dialog_order = dialog_footer.preferred;
         const placed = self.dialogFooter();

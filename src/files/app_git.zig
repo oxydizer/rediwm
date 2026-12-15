@@ -402,7 +402,7 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
     app_draw.drawText(cr, tr("Commit message"), x, geometry.label_y, size, false);
     if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(geometry.field.x), .y = @floatCast(geometry.field.y), .w = @floatCast(geometry.field.w), .h = @floatCast(geometry.field.h) })) |begun| {
         var layer = begun;
-        _ = ui_field.paintFrame(&layer.renderer, layer.local(), .{}, .{ .focused = !dialog_state.busy });
+        _ = ui_field.paintFrame(&layer.renderer, layer.local(), .{}, .{ .focused = !dialog_state.busy, .trace_phase = self.field_trace_phase });
         layer.finish();
     }
     const area = fieldText(self, geometry);
@@ -439,6 +439,13 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
 }
 
 /// The message caret in window coordinates, for the input method.
+pub fn traceRect(self: *App) ?header.Rect {
+    const dialog_state = state(self) orelse return null;
+    if (dialog_state.busy) return null;
+    const rect = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement).field;
+    return if (rect.w > 0 and rect.h > 0) rect else null;
+}
+
 pub fn caretRect(self: *App) ?header.Rect {
     const dialog_state = state(self) orelse return null;
     const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);

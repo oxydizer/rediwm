@@ -11,6 +11,8 @@ const Agent = @import("agent.zig").Agent;
 const Event = @import("helper.zig").Event;
 const ui = @import("ui");
 const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
+const field_trace = @import("../field_trace_overlay.zig");
+const Trace = field_trace.Trace;
 const CaretOverlay = @import("../caret_overlay.zig").CaretOverlay;
 const anim = @import("ui").anim;
 const gpa = @import("../main.zig").gpa;
@@ -29,6 +31,8 @@ pub const Dialog = struct {
     node: *sn.Buffer,
     /// The response field's caret, above `node`.
     caret: CaretOverlay,
+    trace: Trace,
+    paint_ready: bool = false,
     /// Last key into the dialog: restarts the caret's blink phase.
     caret_edit_ms: i64 = 0,
     memory: *anyopaque,
@@ -107,7 +111,9 @@ pub const Dialog = struct {
         errdefer node.node.destroy();
         node.setFilterMode(.bilinear);
         const caret = try CaretOverlay.create(server.lock_tree);
-        self.* = .{ .server = server, .output = output, .scrim = scrim, .node = node, .caret = caret, .memory = memory, .input = .{ .storage = @as([*]u8, @ptrCast(memory))[0..510] }, .action = owned_action, .message = owned_message, .account = agent.active.?.account };
+        errdefer caret.node.node.destroy();
+        const trace = try Trace.create(server.lock_tree);
+        self.* = .{ .server = server, .output = output, .scrim = scrim, .node = node, .caret = caret, .trace = trace, .memory = memory, .input = .{ .storage = @as([*]u8, @ptrCast(memory))[0..510] }, .action = owned_action, .message = owned_message, .account = agent.active.?.account };
         self.attempt = agent.active.?.attempt;
         if (self.attempt > 1) {
             set(&self.status, i18n.tr("Authentication failed. Please try again."));
@@ -124,6 +130,7 @@ pub const Dialog = struct {
         rediwm_polkit_secret_free(self.memory);
         self.scrim.node.destroy();
         self.caret.destroy();
+        self.trace.node.node.destroy();
         self.node.node.destroy();
         gpa.free(self.action);
         gpa.free(self.message);
@@ -176,6 +183,8 @@ pub const Dialog = struct {
         self.paint();
     }
     pub fn relayout(self: *Dialog) void {
+        self.trace.hide();
+        self.paint_ready = false;
         var box: wlr.Box = undefined;
         self.server.output_layout.getBox(self.output, &box);
         self.fit = @max(0.1, @min(1, @min(@as(f32, @floatFromInt(box.width - 24)) / 560, @as(f32, @floatFromInt(box.height - 24)) / 480)));
@@ -354,6 +363,7 @@ pub const Dialog = struct {
             });
         }
         buf.publish(self.node, scale, null);
+        self.paint_ready = true;
         self.node.setDestSize(self.panel_box.width, self.panel_box.height);
         buf.base.drop();
         self.caret.update(anim.nowMs(), if (field.caret) |place| .{
@@ -369,7 +379,17 @@ pub const Dialog = struct {
 
     /// The caret's blink and glide, from the output's frame handler.
     pub fn frame(self: *Dialog, now_ms: i64) bool {
-        return self.caret.frame(now_ms);
+        const target: ?Trace.Box = if (self.server.polkit_dialog == self and self.server.locker == null and
+            self.paint_ready and self.node.node.enabled and self.focus == .input and !self.waiting and !self.ended and
+            self.server.config.compositor.text_field_focus_trace and field_trace.ownsKeys(self.server, .polkit)) .{
+            .x = @as(f32, @floatFromInt(self.panel_box.x)) + field_box.x * self.fit,
+            .y = @as(f32, @floatFromInt(self.panel_box.y)) + field_box.y * self.fit,
+            .w = field_box.w * self.fit, .h = field_box.h * self.fit,
+            .radius = ui.widgets.field.metrics(.lg, ui.theme.shellPalette()).radius * self.fit,
+            .scale = self.output.scale,
+        } else null;
+        const tracing = self.trace.frame(now_ms, target);
+        return self.caret.frame(now_ms) or tracing;
     }
 };
 fn set(out: []u8, value: []const u8) void {

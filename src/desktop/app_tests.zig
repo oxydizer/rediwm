@@ -96,11 +96,14 @@ test "desktop Open With search supports keyboard focus and pointer selection" {
     };
     defer app.closePicker();
     const state = &app.applications.?;
+    try std.testing.expect(state.hasSearchFocus(app.geometry.w, app.geometry.h));
+    try std.testing.expect(!state.hasSearchFocus(app.geometry.w, picker.minimumContentHeight() - 1));
     app.key(c.XKB_KEY_a, "a");
     app.key(c.XKB_KEY_b, "b");
     try std.testing.expectEqualStrings("ab", state.search_edit.text.items);
     app.key(c.XKB_KEY_Down, "");
     try std.testing.expectEqual(.list, state.focus);
+    try std.testing.expect(!state.hasSearchFocus(app.geometry.w, app.geometry.h));
     app.shift = true;
     app.key(c.XKB_KEY_ISO_Left_Tab, "");
     app.shift = false;
@@ -656,4 +659,45 @@ test "sticky notes overlap in stacking order and cancel an edge drag without cha
     try std.testing.expectEqual(back, app.notes.front().preferred);
     const tiny = @import("grid.zig").Rect{ .x = -128, .y = 32, .w = 120, .h = 80 };
     try std.testing.expectEqual(tiny, notes.fitted(front, tiny));
+}
+
+test "sticky notes focus dot runs on the outer rail for title and body" {
+    const note = @import("note_card.zig");
+    const width = 200;
+    const height = 120;
+    const Sample = enum { spot, top, right, bottom, left, inside };
+    const Capture = struct {
+        fn paint(focus: ?note.Field, phase: ?f32) !std.EnumArray(Sample, u32) {
+            var card = note.Card.init();
+            defer card.deinit();
+            const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, width, height).?;
+            defer c.cairo_surface_destroy(surface);
+            const cr = c.cairo_create(surface).?;
+            defer c.cairo_destroy(cr);
+            card.paint(cr, width, height, 1, focus, .none, .none, false, phase);
+            c.cairo_surface_flush(surface);
+            const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
+            const data = c.cairo_image_surface_get_data(surface);
+            const points = [_][2]usize{ .{ 14, 1 }, .{ 100, 1 }, .{ 199, 80 }, .{ 100, 119 }, .{ 0, 80 }, .{ 100, 80 } };
+            var result: std.EnumArray(Sample, u32) = undefined;
+            for (points, &result.values) |point, *pixel| {
+                pixel.* = std.mem.readInt(u32, data[point[1] * stride + point[0] * 4 ..][0..4], .little);
+            }
+            return result;
+        }
+    };
+    const unfocused = try Capture.paint(null, 0);
+    const title = try Capture.paint(.title, 0);
+    const body = try Capture.paint(.body, 0);
+    const half_lap = try Capture.paint(.body, 0.5);
+    const disabled = try Capture.paint(.body, null);
+    for ([_]Sample{ .top, .right, .bottom, .left }) |edge| {
+        try std.testing.expectEqual(title.get(edge), body.get(edge));
+        try std.testing.expectEqual(body.get(edge), half_lap.get(edge));
+        try std.testing.expectEqual(unfocused.get(edge), disabled.get(edge));
+        try std.testing.expect(body.get(edge) != disabled.get(edge));
+    }
+    try std.testing.expectEqual(title.get(.spot), body.get(.spot));
+    try std.testing.expect(body.get(.spot) != half_lap.get(.spot));
+    try std.testing.expectEqual(half_lap.get(.inside), disabled.get(.inside));
 }

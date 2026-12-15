@@ -139,6 +139,7 @@ pub const State = struct {
     query: []const u8 = "",
     search_edit: Editor = .{},
     search_dragging: bool = false,
+    search_trace_phase: ?f32 = null,
     selected: usize = 0,
     offset: usize = 0,
     all: bool = false,
@@ -203,6 +204,14 @@ pub const State = struct {
 
     pub fn searchRect(self: *const State, w: i32, h: i32) HeaderRect {
         return self.geometry(w, h).searchRect();
+    }
+
+    /// A visible search input that owns this picker's keyboard focus.
+    /// Add Application uses the list's type-to-filter subtitle instead.
+    pub fn hasSearchFocus(self: *const State, w: i32, h: i32) bool {
+        if (self.focus != .search) return false;
+        const rect = self.searchRect(w, h);
+        return rect.w > 0 and rect.h > 0;
     }
 
     pub fn placeSearchCaret(self: *State, w: i32, h: i32, scale: f32, x: f64, extend: bool) void {
@@ -463,6 +472,7 @@ pub const State = struct {
                 editor_field.draw(cr, &self.search_edit, geo.searchRect(), .{
                     .font_size = ui.textSize(),
                     .focused = self.focus == .search,
+                    .trace_phase = if (self.focus == .search) self.search_trace_phase else null,
                     .search = true,
                     .hint = tr("Search applications…"),
                     .preedit = preedit,

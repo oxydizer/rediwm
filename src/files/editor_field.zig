@@ -16,9 +16,22 @@ const measureText = shell_ui.measureText;
 const fontMetrics = shell_ui.fontMetrics;
 const setSource = shell_ui.setSource;
 
+const TraceTarget = enum { header, filename };
+
+/// The filename field only exists in the Open and Save choosers.
+pub fn traceTarget(focus: @import("app_model.zig").Focus, search_visible: bool, mode: ?@import("chooser.zig").Mode) ?TraceTarget {
+    return switch (focus) {
+        .filename => if (mode) |value| if (value == .folder) null else .filename else null,
+        .location_bar => if (!search_visible) .header else null,
+        .search => if (search_visible) .header else null,
+        else => null,
+    };
+}
+
 pub const Paint = struct {
     font_size: f64,
     focused: bool,
+    trace_phase: ?f32 = null,
     search: bool = false,
     compact: bool = false,
     hint: ?[]const u8 = null,
@@ -56,7 +69,7 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
     const palette = ui_theme.shellPalette();
     if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) })) |begun| {
         var layer = begun;
-        _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(options.search, compact), .{ .focused = focused });
+        _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(options.search, compact), .{ .focused = focused, .trace_phase = options.trace_phase });
         layer.finish();
     }
     const area = textArea(rect, options.search, compact);
@@ -198,5 +211,56 @@ test "composition hit testing follows painted prefix and suffix" {
         const after = hitAtWithPreedit(&edit, area, 14, scale, origin + prefix + width + suffix * 0.75, false, composition).?;
         try std.testing.expectEqual(@as(usize, 1), after.character);
         try std.testing.expectEqual(@as(usize, 2), after.caret);
+    }
+}
+
+test "Open and Save trace the filename keyboard focus, not other controls" {
+    const expectEqual = std.testing.expectEqual;
+    try expectEqual(@as(?TraceTarget, .filename), traceTarget(.filename, false, .open));
+    try expectEqual(@as(?TraceTarget, .filename), traceTarget(.filename, false, .save));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.filename, false, .folder));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.filename, false, null));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.chooser_filter, false, .open));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.file_view, false, .save));
+    try expectEqual(@as(?TraceTarget, .header), traceTarget(.location_bar, false, .open));
+    try expectEqual(@as(?TraceTarget, .header), traceTarget(.search, true, .save));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.search, false, .open));
+}
+
+test "Files toolbar and chooser render a moving trace only on the focused editor" {
+    const render = struct {
+        fn hash(focused: bool, phase: ?f32, search: bool, compact: bool) !u64 {
+            const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 200, 40) orelse return error.TestUnexpectedResult;
+            defer c.cairo_surface_destroy(surface);
+            const cr = c.cairo_create(surface) orelse return error.TestUnexpectedResult;
+            defer c.cairo_destroy(cr);
+            var edit: Editor = .{};
+            draw(cr, &edit, .{ .x = 2, .y = 2, .w = 196, .h = 36 }, .{
+                .font_size = 13,
+                .focused = focused,
+                .compact = compact,
+                .search = search,
+                .trace_phase = phase,
+            });
+            c.cairo_surface_flush(surface);
+            const pixels = c.cairo_image_surface_get_data(surface) orelse return error.TestUnexpectedResult;
+            const bytes: usize = @intCast(c.cairo_image_surface_get_stride(surface) * 40);
+            return std.hash.Wyhash.hash(0, pixels[0..bytes]);
+        }
+    };
+    const contexts = [_]struct { search: bool, compact: bool }{
+        .{ .search = false, .compact = true },
+        .{ .search = true, .compact = true },
+        .{ .search = false, .compact = false },
+    };
+    for (contexts) |field| {
+        const plain = try render.hash(true, null, field.search, field.compact);
+        const start = try render.hash(true, 0, field.search, field.compact);
+        try std.testing.expect(plain != start);
+        try std.testing.expect(start != try render.hash(true, 0.5, field.search, field.compact));
+        try std.testing.expectEqual(
+            try render.hash(false, null, field.search, field.compact),
+            try render.hash(false, 0.5, field.search, field.compact),
+        );
     }
 }

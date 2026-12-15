@@ -5,12 +5,14 @@
 const std = @import("std");
 const wl = @import("app_kit").wayland.client.wl;
 const c = @import("c_gfx");
-const Region = @import("ui").repaint.Region;
+const ui = @import("ui");
+const Region = ui.repaint.Region;
 const App = @import("app.zig").App;
 
 /// Takes what the loaders finished and steps the filmstrip's animations.
 pub fn onLoop(self: *App, now: i64) void {
     self.sync();
+    stepFilenameTrace(self, now);
     self.stepAnimations(now);
 }
 
@@ -21,8 +23,71 @@ pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
     return 3;
 }
 
+/// Save As routes keystrokes directly to the filename until the dialog closes
+/// or a save starts. No other Images dialog has an editable field.
+fn filenameTraceAllowed(self: *const App) bool {
+    return self.focused and !self.suspended and !self.closed and self.dialog == .save and
+        self.operation == null and @import("app_kit").settings.textFieldFocusTrace() and
+        ui.anim.enabled() and !ui.anim.reducedMotion();
+}
+
+fn stepFilenameTrace(self: *App, now: i64) void {
+    const phase: ?f32 = if (filenameTraceAllowed(self)) ui.anim.outlinePhase(now) else null;
+    if (phase == self.filename_trace_phase) return;
+    self.filename_trace_phase = phase;
+    if (self.dialog == .save) {
+        const field = self.filenameRect();
+        self.pointer_damage.add(.around(field.x, field.y, field.w, field.h));
+    }
+}
+
 pub fn timeoutMs(self: *App, now: i64) ?i64 {
-    return if (self.animationTimeout(now)) |wait| wait else null;
+    const other: ?i64 = if (self.animationTimeout(now)) |wait| wait else null;
+    if (!filenameTraceAllowed(self)) return other;
+    const period = ui.anim.outline_tick_ms;
+    const trace_wait = period - @mod(now, period);
+    return if (other) |wait| @min(wait, trace_wait) else trace_wait;
+}
+
+test "Save As focus trace damages only the filename and sleeps without focus or motion" {
+    var app: App = .{
+        .paths = &.{},
+        .selected = 0,
+        .loader = undefined,
+        .thumbnail_loader = undefined,
+        .dirty = false,
+        .dialog = .save,
+        .focused = true,
+    };
+    const was_enabled = ui.anim.enabled();
+    const was_reduced = ui.anim.reducedMotion();
+    defer ui.anim.setEnabled(was_enabled);
+    defer ui.anim.setReducedMotion(was_reduced);
+    ui.anim.setEnabled(true);
+    ui.anim.setReducedMotion(false);
+
+    const now = ui.anim.outline_tick_ms;
+    stepFilenameTrace(&app, now);
+    const first = app.filename_trace_phase;
+    try std.testing.expect(first != null);
+    try std.testing.expectEqual(@as(?i64, now), timeoutMs(&app, now));
+    const field = app.filenameRect();
+    const damage = frameDamage(&app);
+    try std.testing.expect(!damage.full);
+    try std.testing.expectEqual(@as(usize, 1), damage.len);
+    try std.testing.expectEqual(ui.repaint.Rect.around(field.x, field.y, field.w, field.h), damage.slice()[0]);
+    stepFilenameTrace(&app, now + 1);
+    try std.testing.expect(!repaintPending(&app));
+    stepFilenameTrace(&app, 2 * now);
+    try std.testing.expect(app.filename_trace_phase != first);
+
+    app.focused = false;
+    stepFilenameTrace(&app, 2 * now);
+    try std.testing.expectEqual(@as(?f32, null), app.filename_trace_phase);
+    try std.testing.expectEqual(@as(?i64, null), timeoutMs(&app, 2 * now));
+    app.focused = true;
+    ui.anim.setReducedMotion(true);
+    try std.testing.expectEqual(@as(?i64, null), timeoutMs(&app, 2 * now));
 }
 
 pub fn setSuspended(self: *App, suspended: bool) void {

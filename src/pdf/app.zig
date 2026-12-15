@@ -208,6 +208,8 @@ pub const App = struct {
 
     // In-page search
     search_open: bool = false,
+    trace_focus: Focus = .none,
+    trace_phase: ?f32 = null,
     search_editor: Editor = .{},
     search_matches: std.ArrayList(SearchMatch) = .empty,
     search_match_idx: usize = 0,
@@ -356,6 +358,27 @@ pub const App = struct {
 
     // app_layout.zig
     pub const searchBarRect = app_layout.searchBarRect;
+
+    pub fn traceRect(self: *const App, focus: Focus) ?Rect {
+        return switch (focus) {
+            .none => null,
+            .page_number => .{ .x = 126, .y = 8, .w = 48, .h = 28 },
+            .search => blk: {
+                const bar = self.searchBarRect();
+                break :blk .{ .x = bar.x + 10, .y = bar.y, .w = bar.w - 110, .h = bar.h };
+            },
+            .password => .{
+                .x = (@as(f64, @floatFromInt(self.w)) - 440) / 2 + 24,
+                .y = (@as(f64, @floatFromInt(self.h)) - 190) / 2 + 80,
+                .w = 392,
+                .h = 44,
+            },
+        };
+    }
+
+    pub fn tracePhaseFor(self: *const App, focus: Focus) ?f32 {
+        return if (self.trace_focus == focus) self.trace_phase else null;
+    }
 
     // app_scroll.zig
     pub const goToPage = app_scroll.goToPage;

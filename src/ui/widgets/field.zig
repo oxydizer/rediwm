@@ -146,12 +146,19 @@ pub fn paintFrame(renderer: *Renderer, box: Rect, opts: Options, state: State) L
     return out;
 }
 
-fn paintTrace(renderer: *Renderer, box: Rect, radius: f32, phase: f32) void {
-    const inset = 0.85;
-    if (box.w <= 2 * inset or box.h <= 2 * inset) return;
+pub const trace_inset = 0.85;
+
+pub fn traceCenter(box: Rect, radius: f32, phase: f32) ?@import("field_trace.zig").Point {
+    const inset = trace_inset;
+    if (box.w <= 2 * inset or box.h <= 2 * inset) return null;
     const p = @import("field_trace.zig").point(box.w - 2 * inset, box.h - 2 * inset, @max(0, radius - inset), phase);
-    const x = box.x + inset + p.x;
-    const y = box.y + inset + p.y;
+    return .{ .x = box.x + inset + p.x, .y = box.y + inset + p.y };
+}
+
+pub fn paintTrace(renderer: *Renderer, box: Rect, radius: f32, phase: f32) void {
+    const center = traceCenter(box, radius, phase) orelse return;
+    const x = center.x;
+    const y = center.y;
     const clip = renderer.clip;
     defer renderer.clip = clip;
     renderer.clip = @import("../paint.zig").intersectClip(clip, box);

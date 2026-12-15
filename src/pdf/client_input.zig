@@ -162,7 +162,9 @@ pub fn repeatDue(self: *Client) void {
 
 pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) void {
     switch (event) {
+        .enter => |ev| self.keyboard_focused = ev.surface == self.surface,
         .leave => {
+            self.keyboard_focused = false;
             self.key_repeat.stop();
             self.compose.reset();
             self.app.interruptFieldClicks();
@@ -214,7 +216,6 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
             } else self.key_repeat.release(ev.key);
         },
         .repeat_info => |ev| self.key_repeat.setInfo(ev.rate, ev.delay),
-        else => {},
     }
 }
 

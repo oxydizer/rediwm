@@ -247,9 +247,36 @@ pub const App = struct {
     pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
         if (self.client.pollReady(fds)) self.updateAlerts();
     }
+    fn fieldTracePanel(self: *const App) ?*const controls.Panel {
+        if (!self.focused or self.suspended or !@import("app_kit").settings.textFieldFocusTrace() or
+            !ui.anim.enabled() or ui.anim.reducedMotion()) return null;
+        const panel = switch (self.dialog_kind) {
+            .alarm => &self.modal,
+            .none => if (self.page == .world) &self.panel else return null,
+            .confirm_close => return null,
+        };
+        return if (panel.editing()) panel else null;
+    }
+
+    fn stepFieldTrace(self: *App, now: i64) void {
+        const active_panel = self.fieldTracePanel();
+        // A modal can cover an editor that still owns its dispatcher's focus.
+        for ([_]*controls.Panel{ &self.panel, &self.modal }) |panel| {
+            if (!panel.editing()) continue;
+            const step = panel.dispatcher.stepFieldTrace(now, active_panel == panel);
+            if (step.changed) self.repaint(controls.rect(panel.field.?));
+        }
+    }
+
+    fn fieldTraceDeadline(self: *const App, now: i64) ?i64 {
+        if (self.fieldTracePanel() == null) return null;
+        return now + ui.anim.outline_tick_ms - @mod(now, ui.anim.outline_tick_ms);
+    }
+
     pub fn onLoop(self: *App, now: i64) void {
         self.initialize();
         if (self.client.onLoop(now)) self.updateAlerts();
+        self.stepFieldTrace(now);
         if (self.suspended) return;
         if (self.notice_until) |at| if (now >= at) {
             self.message = "";
@@ -276,7 +303,7 @@ pub const App = struct {
     pub fn timeoutMs(self: *App, now: i64) ?i64 {
         var wait = self.client.timeoutMs(now);
         if (!self.suspended) {
-            for ([_]?i64{ self.next_tick, self.bar_deadline, self.tooltip_at, self.notice_until, input.caretDeadline(self, now) }) |deadline| {
+            for ([_]?i64{ self.next_tick, self.bar_deadline, self.tooltip_at, self.notice_until, input.caretDeadline(self, now), self.fieldTraceDeadline(now) }) |deadline| {
                 if (deadline) |at| wait = @min(wait orelse std.math.maxInt(i64), @max(1, at - now));
             }
         }
@@ -315,3 +342,83 @@ pub const App = struct {
     pub const commitComposition = input.commitComposition;
     pub const setPreedit = input.setPreedit;
 };
+
+
+test "the world search trace stops with lost focus, reduced motion or a hidden field" {
+    const saved_enabled = ui.anim.enabled();
+    const saved_reduced_motion = ui.anim.reducedMotion();
+    defer ui.anim.setEnabled(saved_enabled);
+    defer ui.anim.setReducedMotion(saved_reduced_motion);
+    ui.anim.setEnabled(true);
+    ui.anim.setReducedMotion(false);
+
+    var self: App = .{ .places = undefined, .client = undefined };
+    defer self.panel.deinit();
+    self.panel.fieldAt(&self, controls.box(0, 0, 250, 40), true);
+    self.panel.finish();
+    self.panel.focus(self.panel.field);
+    const tick = ui.anim.outline_tick_ms;
+
+    try std.testing.expectEqual(@as(?i64, null), self.fieldTraceDeadline(0));
+    self.focused = true;
+    try std.testing.expectEqual(@as(?i64, tick), self.fieldTraceDeadline(0));
+    self.stepFieldTrace(0);
+    const start = self.panel.dispatcher.field_trace_phase;
+    try std.testing.expect(start != null);
+    self.stepFieldTrace(tick);
+    try std.testing.expect(start != self.panel.dispatcher.field_trace_phase);
+
+    self.focused = false;
+    self.stepFieldTrace(2 * tick);
+    try std.testing.expectEqual(@as(?f32, null), self.panel.dispatcher.field_trace_phase);
+    self.focused = true;
+    ui.anim.setReducedMotion(true);
+    try std.testing.expectEqual(@as(?i64, null), self.fieldTraceDeadline(0));
+    ui.anim.setReducedMotion(false);
+    self.dialog_kind = .alarm;
+    try std.testing.expectEqual(@as(?i64, null), self.fieldTraceDeadline(0));
+    self.dialog_kind = .none;
+    self.suspended = true;
+    try std.testing.expectEqual(@as(?i64, null), self.fieldTraceDeadline(0));
+}
+
+
+test "the focused alarm label traces instead of the covered World Clock search" {
+    const saved_enabled = ui.anim.enabled();
+    const saved_reduced_motion = ui.anim.reducedMotion();
+    defer ui.anim.setEnabled(saved_enabled);
+    defer ui.anim.setReducedMotion(saved_reduced_motion);
+    ui.anim.setEnabled(true);
+    ui.anim.setReducedMotion(false);
+
+    var self: App = .{ .places = undefined, .client = undefined, .focused = true };
+    defer self.panel.deinit();
+    defer self.modal.deinit();
+    self.panel.fieldAt(&self, controls.box(0, 0, 250, 40), true);
+    self.panel.finish();
+    self.panel.focus(self.panel.field);
+    self.stepFieldTrace(0);
+    try std.testing.expect(self.panel.dispatcher.field_trace_phase != null);
+
+    self.dialog_kind = .alarm;
+    self.modal.fieldAt(&self, controls.box(10, 50, 250, 40), false);
+    const stepper = &self.modal.nodes[self.modal.count];
+    self.modal.stepper(&self, controls.box(10, 10, 100, 30), 0, 0, 23);
+    self.modal.finish();
+    self.modal.focus(stepper);
+    const tick = ui.anim.outline_tick_ms;
+    self.stepFieldTrace(tick);
+    try std.testing.expectEqual(@as(?f32, null), self.panel.dispatcher.field_trace_phase);
+    try std.testing.expectEqual(@as(?i64, null), self.fieldTraceDeadline(tick));
+
+    self.modal.focus(self.modal.field);
+    self.stepFieldTrace(2 * tick);
+    try std.testing.expectEqual(@as(?f32, null), self.panel.dispatcher.field_trace_phase);
+    try std.testing.expect(self.modal.dispatcher.field_trace_phase != null);
+    try std.testing.expectEqual(@as(?i64, 3 * tick), self.fieldTraceDeadline(2 * tick));
+
+    self.focused = false;
+    self.stepFieldTrace(3 * tick);
+    try std.testing.expectEqual(@as(?f32, null), self.modal.dispatcher.field_trace_phase);
+    try std.testing.expectEqual(@as(?i64, null), self.fieldTraceDeadline(3 * tick));
+}

@@ -90,6 +90,13 @@ pub fn open(self: *App, archive_tag: u64, wrong_password: bool) void {
     self.invalidate();
 }
 
+pub fn traceRect(self: *App) ?header.Rect {
+    const dlg = if (self.dialog) |*active| active else return null;
+    const state = dlg.archive_password orelse return null;
+    const rect = geometry(self.w, self.h, state.placement, footerOrder(dlg)).field;
+    return if (rect.w > 0 and rect.h > 0) rect else null;
+}
+
 pub fn render(self: *App, cr: *c.cairo_t) void {
     const dlg = if (self.dialog) |*active_dialog| active_dialog else return;
     const state = dlg.archive_password orelse return;
@@ -139,6 +146,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             .{ .trailing = .reveal },
             .{
                 .focused = true,
+                .trace_phase = self.field_trace_phase,
                 .revealed = state.revealed,
                 .trailing_focused = geo.field.contains(self.mouse_x, self.mouse_y),
             },

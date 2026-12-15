@@ -338,7 +338,11 @@ pub const Desktop = struct {
     /// Runs from the output's frame handler, before projection is synced.
     /// Returns whether the desktop is still animating.
     pub fn frame(self: *Desktop, output: *Output) bool {
-        if (self.output != output or (!self.pending and !self.animating)) return false;
+        if (self.output != output) return false;
+        const now = app_mod.nowMs();
+        const trace_changed = self.stepOverlayFieldTrace(now);
+        if (!self.pending and !self.animating and !trace_changed and
+            !embedded_notes.fieldTraceNeedsFrame(self, now)) return false;
         self.pending = false;
         if (self.transfer != .none and self.worker.drop_done.load(.acquire)) {
             if (self.transfer == .drop) self.drop_target.finish(self.worker.drop_success.load(.acquire));
@@ -350,8 +354,13 @@ pub const Desktop = struct {
         if (self.app.properties_dialog.state) |*state| {
             if (state.pollSizes()) self.app.invalidate();
         }
-        embedded_notes.paint(self) catch |err| log.warn("painting sticky notes: {}", .{err});
-        if (self.app.dirty) self.paint();
+        embedded_notes.paint(self, now) catch |err| log.warn("painting sticky notes: {}", .{err});
+        if (self.app.dirty) {
+            self.paint();
+        } else if (trace_changed) {
+            // The dot lives on the separate overlay, not on the desktop tiles.
+            self.paintOverlay() catch |err| log.warn("desktop field trace: {}", .{err});
+        }
         self.armDeadline();
         return self.animating;
     }
@@ -360,6 +369,11 @@ pub const Desktop = struct {
         const timer = self.timer orelse return;
         const now = app_mod.nowMs();
         var next = self.app.nextDeadline(now);
+        if (self.overlayFieldTraceTarget() != null or embedded_notes.fieldTraceActive(self)) {
+            const tick = @import("ui").anim.outline_tick_ms;
+            const at = now + tick - @mod(now, tick);
+            next = @min(next orelse at, at);
+        }
         if (self.app.properties_dialog.state) |*state| {
             if (state.sizesRunning() or (state.sizes != null and !state.sizes_shown)) {
                 const at = now + 100;
@@ -375,6 +389,48 @@ pub const Desktop = struct {
         timer.timerUpdate(delay) catch {};
     }
 
+    const OverlayField = enum { name, application_search };
+
+    pub fn ownsFieldTrace(self: *const Desktop) bool {
+        if (!self.keyboard_focused or self.app.menu or
+            !@import("../effects/laser_scene.zig").fieldTraceEnabled(self.server)) return false;
+        const seat_keyboard = self.server.input.seat.getKeyboard() orelse return false;
+        var keyboards = self.server.input.keyboards.iterator(.forward);
+        while (keyboards.next()) |keyboard| {
+            if (keyboard.device != &seat_keyboard.base) continue;
+            // Shell surfaces such as Start can take keys without changing
+            // Wayland surface focus.
+            const target = @import("../keyboard/shell.zig").currentShellTarget(keyboard) orelse return false;
+            return target == .desktop;
+        }
+        return false;
+    }
+
+    fn overlayFieldTraceTarget(self: *Desktop) ?OverlayField {
+        if (!self.ownsFieldTrace()) return null;
+        if (self.app.editingName() and self.app.renameGeometry() != null) return .name;
+        if (self.app.edit == .open_with and !self.app.open_with_pending and !self.app.open_with_launch_pending) {
+            if (self.app.applications) |*picker| if (picker.hasSearchFocus(self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom)) {
+                return .application_search;
+            };
+        }
+        return null;
+    }
+
+    fn stepOverlayFieldTrace(self: *Desktop, now: i64) bool {
+        const target = self.overlayFieldTraceTarget();
+        const phase = @import("ui").anim.outlinePhase(now);
+        const rename_phase: ?f32 = if (target == .name) phase else null;
+        var changed = self.app.rename_editor.trace_phase != rename_phase;
+        self.app.rename_editor.trace_phase = rename_phase;
+        if (self.app.applications) |*picker| {
+            const search_phase: ?f32 = if (target == .application_search) phase else null;
+            changed = changed or picker.search_trace_phase != search_phase;
+            picker.search_trace_phase = search_phase;
+        }
+        return changed;
+    }
+
     pub fn paintOverlay(self: *Desktop) !void {
         const rect = self.app.overlayRect() orelse {
             self.overlay_rect = null;
@@ -383,7 +439,7 @@ pub const Desktop = struct {
             return;
         };
         const scale = if (self.app.menu) notes.at(&self.app, @floatFromInt(self.app.menu_x), @floatFromInt(self.app.menu_y)).scale else self.scale;
-        const buffer = try self.rasterize(rect, scale, null);
+        const buffer = try self.rasterize(rect, scale, null, null);
         defer buffer.base.drop();
         const opening = self.overlay_rect == null;
         self.overlay_rect = rect;
@@ -393,7 +449,7 @@ pub const Desktop = struct {
     }
 
     /// Both desktop layers use cleared buffers and logical desktop coordinates.
-    pub fn rasterize(self: *Desktop, rect: grid.Rect, scale: f32, note: ?*notes.Note) !*PanelBuffer {
+    pub fn rasterize(self: *Desktop, rect: grid.Rect, scale: f32, note: ?*notes.Note, note_trace_phase: ?f32) !*PanelBuffer {
         const buffer = try PanelBuffer.create(rect.w, rect.h, scale);
         errdefer buffer.base.drop();
         const surface = c.cairo_image_surface_create_for_data(@ptrCast(buffer.pixels.ptr), c.CAIRO_FORMAT_ARGB32, buffer.width, buffer.height, buffer.width * 4) orelse return error.CairoFailed;
@@ -405,7 +461,7 @@ pub const Desktop = struct {
         c.cairo_scale(cr, scale, scale);
         c.cairo_translate(cr, -@as(f64, @floatFromInt(rect.x)), -@as(f64, @floatFromInt(rect.y)));
         if (note) |item| {
-            embedded_notes.draw(self, cr, item);
+            embedded_notes.draw(self, cr, item, note_trace_phase);
         } else {
             self.app.picker_theme = self.server.icon_theme_cfg;
             self.app.paintOverlay(cr, app_mod.nowMs());

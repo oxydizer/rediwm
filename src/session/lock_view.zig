@@ -12,6 +12,8 @@ const text = @import("ui").text;
 const anim = @import("ui").anim;
 const greeter_mod = @import("greeter.zig");
 const lock_controls = @import("lock_controls.zig");
+const field_trace = @import("../field_trace_overlay.zig");
+const Trace = field_trace.Trace;
 const CaretOverlay = @import("../caret_overlay.zig").CaretOverlay;
 const Greeter = greeter_mod.Greeter;
 const text_field = ui.widgets.field;
@@ -84,6 +86,7 @@ pub const View = struct {
     /// The password field's caret, above `ui_node`: it blinks and glides
     /// without re-rastering the whole screen.
     caret: CaretOverlay,
+    trace: Trace,
     /// The volume/brightness block: its own small raster (`Lock.controls`),
     /// so dragging a slider never re-rasters the screen under it.
     controls_node: *sn.Buffer,
@@ -104,11 +107,12 @@ pub const View = struct {
         const node = try tree.createSceneBuffer(null);
         node.setFilterMode(.bilinear);
         const caret = try CaretOverlay.create(tree);
+        const trace = try Trace.create(tree);
         const controls_node = try tree.createSceneBuffer(null);
         controls_node.setFilterMode(.bilinear);
         controls_node.node.setEnabled(false);
         tree.node.setEnabled(false);
-        return .{ .tree = tree, .guard = guard, .wallpaper = wallpaper, .ui_node = node, .caret = caret, .controls_node = controls_node };
+        return .{ .tree = tree, .guard = guard, .wallpaper = wallpaper, .ui_node = node, .caret = caret, .trace = trace, .controls_node = controls_node };
     }
 
     pub fn cover(self: *View, out: *Output) void {
@@ -127,6 +131,7 @@ pub const View = struct {
         self.ui_node.setBuffer(null);
         self.wallpaper.setBuffer(null);
         self.caret.hide();
+        self.trace.hide();
         self.hideControls();
         self.revision = 0;
         self.content_ready = false;
@@ -175,6 +180,7 @@ pub const View = struct {
         self.wallpaper.node.setEnabled(!covered);
         if (covered) {
             self.caret.hide();
+            self.trace.hide();
             self.hideControls();
             return false;
         }
@@ -182,8 +188,21 @@ pub const View = struct {
         const scale = out.wlr_output.scale;
         const now = anim.nowMs();
         self.syncControls(lock, cached, scale);
-        if (self.revision == lock.revision and self.width == cached.width and self.height == cached.height and self.scale == scale) return self.caret.frame(now);
-        if (cached.width <= 0 or cached.height <= 0) return false;
+        if (cached.width <= 0 or cached.height <= 0) {
+            self.trace.hide();
+            return false;
+        }
+        const target: ?Trace.Box = if (lock.client == null and lock.focus == 0 and !lock.busy() and
+            out.server.config.compositor.text_field_focus_trace and field_trace.ownsKeys(out.server, .lock)) blk: {
+            const geo = Geometry.init(@floatFromInt(cached.width), @floatFromInt(cached.height));
+            const box = geo.field();
+            break :blk .{ .x = box.x * geo.s, .y = box.y * geo.s, .w = box.w * geo.s, .h = box.h * geo.s,
+                .radius = text_field.metrics(.lg, ui.theme.shellPalette()).radius * geo.s, .scale = scale };
+        } else null;
+        if (self.revision == lock.revision and self.width == cached.width and self.height == cached.height and self.scale == scale) {
+            const tracing = self.trace.frame(now, if (self.content_ready) target else null);
+            return self.caret.frame(now) or tracing;
+        }
         // Drop stale pixels before a failed resize allocation.
         self.content_ready = false;
         out.greeter_presented = false;
@@ -195,7 +214,10 @@ pub const View = struct {
         } else if (out.server.wallpaper) |image| {
             image.attach(self.wallpaper, cached.width, cached.height);
         } else self.wallpaper.setBuffer(null);
-        const buf = Buffer.create(cached.width, cached.height, scale) catch return false;
+        const buf = Buffer.create(cached.width, cached.height, scale) catch {
+            self.trace.hide();
+            return false;
+        };
         defer buf.base.drop();
         buf.sensitive = true;
         var renderer = ui.paint.Renderer{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale };
@@ -215,7 +237,8 @@ pub const View = struct {
         self.width = cached.width;
         self.height = cached.height;
         self.scale = scale;
-        return self.caret.frame(now);
+        const tracing = self.trace.frame(now, target);
+        return self.caret.frame(now) or tracing;
     }
 };
 

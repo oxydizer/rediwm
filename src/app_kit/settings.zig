@@ -28,6 +28,7 @@ pub const ThemeUpdate = struct {
     auto_folder_sizes: bool = false,
     terminal_opacity: ?f32 = null,
     dialog_button_order: dialog_footer.Order = .trailing,
+    text_field_focus_trace: bool = (config.CompositorConfig{}).text_field_focus_trace,
 
     fn init(a: std.mem.Allocator, source: theme.Theme, prefs: config.RegionConfig, root: []const u8, icon_name: []const u8, io: std.Io) !ThemeUpdate {
         var value = source;
@@ -76,6 +77,11 @@ pub const ThemeUpdate = struct {
 
 var applied_theme: ?ThemeUpdate = null;
 var region: config.RegionConfig = .{};
+
+/// The same persisted preference used by Start and Control Center.
+pub fn textFieldFocusTrace() bool {
+    return if (applied_theme) |applied| applied.text_field_focus_trace else (config.CompositorConfig{}).text_field_focus_trace;
+}
 
 /// Open With uses the same formats preference as directory names. Empty
 /// asks newlocale to inherit the process LC_COLLATE environment.
@@ -180,6 +186,7 @@ pub const Settings = struct {
         var auto_folder_sizes = false;
         var terminal_opacity: ?f32 = null;
         var dialog_button_order: dialog_footer.Order = .trailing;
+        var text_field_focus_trace = (config.CompositorConfig{}).text_field_focus_trace;
         self.animations = .{};
         self.caret_motion_ms = (config.InputConfig{}).caret_motion_ms;
         self.region = .{};
@@ -205,6 +212,7 @@ pub const Settings = struct {
                     auto_folder_sizes = value.compositor.files_auto_folder_sizes;
                     terminal_opacity = value.compositor.terminal_opacity;
                     dialog_button_order = value.compositor.dialog_button_order;
+                    text_field_focus_trace = value.compositor.text_field_focus_trace;
                     if (value.theme_pack) |pack| root = arena.allocator().dupe(u8, pack.root) catch return null;
                     inline for (.{ "font", "mono_font", "start_button_icon" }) |field| @field(result, field) = arena.allocator().dupe(u8, @field(result, field)) catch return null;
                     prefs = value.region;
@@ -228,6 +236,7 @@ pub const Settings = struct {
         update.auto_folder_sizes = auto_folder_sizes;
         update.terminal_opacity = terminal_opacity;
         update.dialog_button_order = dialog_button_order;
+        update.text_field_focus_trace = text_field_focus_trace;
         return update;
     }
 };

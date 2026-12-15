@@ -93,6 +93,7 @@ pub const App = struct {
     font_path: ?[]const u8 = null,
     /// Scrollback search (Ctrl+Shift+F). The query is kept while the bar is closed.
     find_open: bool = false,
+    find_trace_phase: ?f32 = null,
     /// The kitty keyboard protocol's key state (`kitty_keys.zig`).
     kitty: kitty_keys.State = .{},
     /// Keyboard link hints (Ctrl+Shift+O, `hints.zig`).

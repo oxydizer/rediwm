@@ -11,6 +11,8 @@ const c = @import("c.zig");
 const app_mod = @import("app.zig");
 const key_repeat = @import("ui").key_repeat;
 const ui_theme = @import("ui").theme;
+const anim = @import("ui").anim;
+const app_settings = @import("app_kit").settings;
 const shell_ui = @import("ui").cairo;
 const shell_text = @import("ui").text;
 const client_window = @import("client_window.zig");
@@ -40,6 +42,7 @@ pub const Client = struct {
     axis_source: wl.Pointer.AxisSource = .wheel,
     finger_navigation: @import("ui").trackpad_navigation.Gesture = .{},
     keyboard: ?*wl.Keyboard = null,
+    keyboard_focused: bool = false,
     input_serial: u32 = 0,
     wm_base: ?*xdg.WmBase = null,
     activation: ?*xdg.ActivationV1 = null,
@@ -182,8 +185,13 @@ pub fn run(init: std.process.Init.Minimal) !void {
     if (print_fd < 0) std.log.warn("print helper unavailable; printing is disabled", .{});
     const force_csd = init.environ.getPosix("REDIWM_PDF_FORCE_CSD") != null;
     // Read before the sandbox closes the filesystem.
-    @import("app_kit").settings.loadTheme(a, std.Io.Threaded.global_single_threaded.io(), init.environ);
-    defer @import("app_kit").settings.deinitTheme();
+    if (app_settings.Settings.init(a, init.environ)) |initial| {
+        var settings = initial;
+        defer settings.deinit(a);
+        if (settings.poll(a, std.Io.Threaded.global_single_threaded.io())) |update| update.apply();
+        anim.applySettings(settings.animations);
+    } else |_| {}
+    defer app_settings.deinitTheme();
     // Open the selected faces now: user-installed fonts can live outside
     // the system font directories the sandbox permits.
     for ([_]shell_text.Font{ .manrope, .manrope_bold }) |font| {
@@ -266,6 +274,30 @@ pub fn run(init: std.process.Init.Minimal) !void {
     try runLoop(&self);
 }
 
+fn fieldTraceFocus(self: *const Client) app_mod.Focus {
+    if (!self.configured or !self.keyboard_focused or self.keyboard == null or
+        !app_settings.textFieldFocusTrace() or !anim.enabled() or anim.reducedMotion()) return .none;
+    return switch (self.app.focus) {
+        .password => if (self.app.dialog == .password) .password else .none,
+        .page_number => if (self.app.dialog == .none) .page_number else .none,
+        .search => if (self.app.dialog == .none and self.app.search_open) .search else .none,
+        .none => .none,
+    };
+}
+
+fn stepFieldTrace(self: *Client, now: i64) void {
+    const focus = fieldTraceFocus(self);
+    const phase = if (focus != .none) anim.outlinePhase(now) else null;
+    const previous = self.app.trace_focus;
+    if (focus == previous and phase == self.app.trace_phase) return;
+    self.app.trace_focus = focus;
+    self.app.trace_phase = phase;
+    if (previous != focus) {
+        if (self.app.traceRect(previous)) |r| self.app.pointer_damage.add(.around(r.x, r.y, r.w, r.h));
+    }
+    if (self.app.traceRect(focus)) |r| self.app.pointer_damage.add(.around(r.x, r.y, r.w, r.h));
+}
+
 fn runLoop(self: *Client) !void {
     const display = self.display;
     while (self.running) {
@@ -284,7 +316,9 @@ fn runLoop(self: *Client) !void {
             self.app.title_changed = false;
         }
 
-        self.app.stepBar(key_repeat.nowMs());
+        const paint_now = key_repeat.nowMs();
+        self.app.stepBar(paint_now);
+        stepFieldTrace(self, paint_now);
         try self.render();
 
         while (!display.prepareRead()) {
@@ -311,6 +345,10 @@ fn runLoop(self: *Client) !void {
             .{ .fd = self.print_fd, .events = c.api.POLLIN, .revents = 0 },
         };
         if (self.app.barTimeout(now)) |wait| timeout = if (timeout < 0) @intCast(wait) else @min(timeout, @as(c_int, @intCast(wait)));
+        if (fieldTraceFocus(self) != .none) {
+            const wait: c_int = @intCast(anim.outline_tick_ms - @mod(now, anim.outline_tick_ms));
+            timeout = if (timeout < 0) wait else @min(timeout, wait);
+        } else if (self.app.trace_phase != null) timeout = 0;
         const result = c.api.poll(&fds, fds.len, timeout);
         if (result > 0 and (fds[0].revents & c.api.POLLIN != 0)) {
             if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
