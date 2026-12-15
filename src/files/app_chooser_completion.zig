@@ -9,6 +9,8 @@ const App = @import("app.zig").App;
 const Rect = @import("header.zig").Rect;
 const Snapshot = @import("worker.zig").Snapshot;
 const engine = @import("chooser_completion.zig");
+const io_completion = @import("io_chooser_completion.zig");
+const app_requests = @import("app_requests.zig");
 const confirmation = @import("app_chooser.zig");
 
 const padding = 6;
@@ -32,6 +34,14 @@ pub const State = struct {
     first_row: usize = 0,
     wheel_remainder: f64 = 0,
     captured_buttons: u8 = 0,
+    /// Borrowed results are always dropped before the remote scan is freed.
+    remote_scan: ?io_completion.Scan = null,
+    remote_pending: bool = false,
+    generation: u64 = 0,
+    caret: usize = 0,
+    anchor: usize = 0,
+    navigation: u32 = 0,
+    show_hidden: bool = false,
 };
 
 pub const Layout = struct {
@@ -80,8 +90,7 @@ fn eligible(app: *const App) bool {
         !app.chooser_done and !app.closed and app.dialog == null and app.menu == null and
         app.preedit_editor != &app.filename and !confirmation.hasReplace(app) and
         !confirmation.waitingForSubmission(app) and
-        app.history.archive_len == 0 and app.transfer_browse_root == null and !app.isRecent() and
-        std.mem.indexOfScalar(u8, app.filename.text.items, '/') == null;
+        app.history.archive_len == 0 and app.transfer_browse_root == null and !app.isRecent();
 }
 
 fn currentSnapshot(app: *const App) ?*const Snapshot {
@@ -94,7 +103,11 @@ fn currentSnapshot(app: *const App) ?*const Snapshot {
 pub fn invalidateSnapshot(app: *App) void {
     const state = &app.chooser_completion;
     if (state.complete and state.results.len != 0) app.invalidate();
+    state.generation +%= 1;
     state.results = .{};
+    if (state.remote_scan) |*scan| scan.deinit();
+    state.remote_scan = null;
+    state.remote_pending = false;
     state.next_item = 0;
     state.complete = false;
     state.ranking = false;
@@ -108,7 +121,23 @@ pub fn dismiss(app: *App) void {
     state.requested = false;
     state.prefer_last = false;
     state.revision = app.filename.text_revision;
+    state.caret = app.filename.cursor;
+    state.anchor = app.filename.anchor;
+    state.navigation = app.navigation_count;
+    state.show_hidden = app.show_hidden;
     invalidateSnapshot(app);
+}
+
+/// A changed caret or selection invalidates the highlighted candidate as well
+/// as any remote request. Text edits at the end may start a fresh query.
+pub fn noteCaret(app: *App) void {
+    const state = &app.chooser_completion;
+    const changed_text = state.revision != app.filename.text_revision;
+    if (!changed_text and state.caret == app.filename.cursor and state.anchor == app.filename.anchor) return;
+    dismiss(app);
+    const edit = &app.filename;
+    state.requested = edit.text.items.len != 0 and
+        edit.cursor == edit.text.items.len and edit.anchor == edit.cursor;
 }
 
 pub fn setWindowFocus(app: *App, focused: bool) void {
@@ -126,24 +155,89 @@ fn observe(app: *App) bool {
         return false;
     }
     const state = &app.chooser_completion;
-    if (state.revision != app.filename.text_revision) {
-        dismiss(app);
-        state.requested = app.filename.text.items.len != 0;
-    }
+    noteCaret(app);
     const filter_index = app.chooser.?.filter_index;
-    if (state.filter_index != filter_index) {
+    if (state.filter_index != filter_index or state.show_hidden != app.show_hidden or
+        state.navigation != app.navigation_count)
+    {
         invalidateSnapshot(app);
         state.filter_index = filter_index;
+        state.show_hidden = app.show_hidden;
+        state.navigation = app.navigation_count;
     }
     return true;
 }
 
-/// Rank in short slices on the UI loop. The next edit abandons the entire
-/// partial result before it can publish. Ordinary small listings finish in one pass.
+/// Directory candidates are resolved by the kernel, not by lexical path
+/// normalization. This preserves symlink/.. traversal semantics.
+fn requestRemote(app: *App, prefix: []const u8, basename: []const u8) void {
+    const state = &app.chooser_completion;
+    if (state.remote_pending or app.service.request_count == app.service.requests.len) return;
+    const directory = if (std.fs.path.isAbsolute(prefix))
+        app.allocator.dupe(u8, prefix) catch return
+    else
+        std.fs.path.join(app.allocator, &.{ app.history.current, prefix }) catch return;
+    defer app.allocator.free(directory);
+    const opts = app.chooser.?;
+    const filter = if (opts.filters.len != 0) opts.filters[opts.filter_index] else null;
+    const locale = if (currentSnapshot(app)) |snapshot| snapshot.collation_name else "C";
+    state.remote_pending = true;
+    state.navigation = app.navigation_count;
+    const sent = app_requests.send(app, .{ .chooser_completion = .{
+        .directory = directory,
+        .basename = basename,
+        .locale = locale,
+        .filter = filter,
+        .show_hidden = app.show_hidden,
+        .turkish = @import("i18n").isTurkish(),
+        .limit = app.filename.limit -| prefix.len,
+    } }, .{ .chooser_completion = state.generation });
+    if (!sent) state.remote_pending = false;
+}
+
+/// The reply owns its scan until this handler explicitly takes it. Failed and
+/// stale replies are retired without retaining any borrowed candidate.
+pub fn finishRemote(app: *App, generation: u64, scan: ?*io_completion.Scan) void {
+    const state = &app.chooser_completion;
+    if (!state.remote_pending or state.generation != generation) return;
+    state.remote_pending = false;
+    if (!eligible(app) or state.revision != app.filename.text_revision or
+        state.caret != app.filename.cursor or state.anchor != app.filename.anchor or
+        state.filter_index != app.chooser.?.filter_index or state.navigation != app.navigation_count or
+        state.show_hidden != app.show_hidden or
+        engine.splitPath(app.filename.text.items).prefix.len == 0) return;
+    const value = scan orelse {
+        state.requested = false;
+        return;
+    };
+    state.remote_scan = value.*;
+    value.* = .{ .allocator = value.allocator };
+    state.results = state.remote_scan.?.results;
+    state.complete = true;
+    if (state.results.len == 0) {
+        state.requested = false;
+        return;
+    }
+    if (state.prefer_last) state.highlight = state.results.len - 1;
+    reveal(app);
+    app.cancelWheel();
+    app.filename_tip_rect = null;
+    app.invalidate();
+}
+
+/// Rank the admitted snapshot locally; other folders use the existing I/O
+/// service, and replies are fenced by the edit and navigation generation.
 pub fn sync(app: *App) void {
     if (!observe(app)) return;
     const state = &app.chooser_completion;
     if (!state.requested) return;
+    const split = engine.splitPath(app.filename.text.items);
+    if (split.prefix.len != 0) {
+        if (state.complete) {
+            reveal(app);
+        } else requestRemote(app, split.prefix, split.basename);
+        return;
+    }
     const snapshot = currentSnapshot(app) orelse {
         invalidateSnapshot(app);
         return;
@@ -182,7 +276,8 @@ pub fn sync(app: *App) void {
 pub fn layout(app: *App) ?Layout {
     const state = &app.chooser_completion;
     if (!state.complete or state.results.len == 0 or state.revision != app.filename.text_revision or
-        !eligible(app) or state.filter_index != app.chooser.?.filter_index or currentSnapshot(app) == null) return null;
+        !eligible(app) or state.filter_index != app.chooser.?.filter_index or
+        (engine.splitPath(app.filename.text.items).prefix.len == 0 and currentSnapshot(app) == null)) return null;
     return arrange(app.chooserRect(0), @floatFromInt(app.w), @floatFromInt(app.contentTop()), @max(ui.context_menu.row_height, @ceil(cairo.textSize()) + 12), state.results.len, state.first_row);
 }
 
@@ -210,21 +305,22 @@ pub fn ghost(app: *App) Ghost {
     const text = edit.text.items;
     if (text.len == 0 or edit.cursor != text.len or edit.selection()[0] != edit.selection()[1]) return .{};
     const active = app.chooser_completion.results.items[app.chooser_completion.highlight].candidate;
-    if (active.is_dir and std.mem.eql(u8, active.name, text)) return .{ .slash = true };
+    const split = engine.splitPath(text);
+    if (active.is_dir and std.mem.eql(u8, active.name, split.basename)) return .{ .slash = true };
     return .{
-        .suffix = engine.ghostSuffix(text, active.name, edit.cursor, edit.anchor, edit.limit) orelse return .{},
+        .suffix = engine.ghostSuffix(split.basename, active.name, split.basename.len, split.basename.len, edit.limit -| split.prefix.len) orelse return .{},
         .slash = active.is_dir,
     };
 }
 
 fn accept(app: *App, index: usize, submit: bool) void {
     const candidate = app.chooser_completion.results.items[index].candidate;
-    const name = if (candidate.is_dir and !submit)
-        std.fmt.allocPrint(app.allocator, "{s}/", .{candidate.name}) catch return
-    else
-        null;
-    defer if (name) |owned| app.allocator.free(owned);
-    app.filename.set(app.allocator, name orelse candidate.name) catch return;
+    const prefix = engine.splitPath(app.filename.text.items).prefix;
+    const name = std.fmt.allocPrint(app.allocator, "{s}{s}{s}", .{
+        prefix, candidate.name, if (candidate.is_dir and !submit) "/" else "",
+    }) catch return;
+    defer app.allocator.free(name);
+    app.filename.set(app.allocator, name) catch return;
     app.filename.interruptClicks();
     app.text_dragging = false;
     app.edit_revision +%= 1;
@@ -257,7 +353,7 @@ pub fn key(app: *App, sym: u32) bool {
         state.requested = true;
         state.prefer_last = sym == c.XKB_KEY_Up;
         sync(app);
-        return layout(app) != null or state.ranking or currentSnapshot(app) == null;
+        return layout(app) != null or state.ranking or state.remote_pending or state.requested or currentSnapshot(app) == null;
     }
     _ = layout(app) orelse return false;
     switch (sym) {
@@ -331,7 +427,8 @@ pub fn render(app: *App, cr: *c.cairo_t) void {
         @import("app_items.zig").drawFallbackItemIcon(cr, row.x + 6, row.y + (row.h - icon_size) / 2, icon_size, if (entry.candidate.is_dir) .folder else .document);
         menu.row(cr, .{ .x = row.x, .y = row.y, .w = row.w, .h = row.h }, .{ .label = label }, true);
         var buffer: [std.fs.max_path_bytes]engine.Span = undefined;
-        const spans = engine.highlights(label, app.filename.text.items, folding, entry.score, &buffer) catch continue;
+        const query = engine.splitPath(app.filename.text.items).basename;
+        const spans = engine.highlights(label, query, folding, entry.score, &buffer) catch continue;
         if (spans.len == 0 or row.w <= 48) continue;
         const x = row.x + 36;
         const y = row.y + (row.h + metrics.ascent - metrics.descent) / 2;
