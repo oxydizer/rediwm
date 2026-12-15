@@ -186,6 +186,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         toplevel.syncBorders(animated.w, animated.h);
         toplevel.applyShape();
         try toplevel.syncInnerBorder();
+        try toplevel.syncControlBand();
         try toplevel.syncCornerAccents();
         return;
     }
@@ -228,6 +229,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         .chip_pos = if (chip_alpha > 0) toplevel.chip_pos.value(now_ms) else 0,
         .chip_alpha = chip_alpha,
         .icon = icon,
+        .controls = !chrome.border_controls,
     };
     const insets = toplevel.controlInsets();
     state.inset_left = insets.left;
@@ -277,6 +279,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     toplevel.syncBorders(width, height);
     toplevel.applyShape();
     try toplevel.syncInnerBorder();
+    try toplevel.syncControlBand();
     try toplevel.syncCornerAccents();
     toplevel.syncResizeGrab(width, height);
     if (rebuild_shadow) try toplevel.syncShadow(width, height, radius);
@@ -417,7 +420,9 @@ pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !vo
 // sync. Off while maximized, like the shadow: `startResize` refuses then.
 pub fn syncResizeGrab(toplevel: *Toplevel, width: i32, height: i32) void {
     const reach: i32 = @intFromFloat(@ceil(resize.reach_outside));
-    toplevel.resize_grab.node.setEnabled(!toplevel.isMaximized() and !toplevel.rail.parked);
+    // With border controls it also carries the band of a maximized window,
+    // which `chromeHitAt` keeps from resizing.
+    toplevel.resize_grab.node.setEnabled((!toplevel.isMaximized() or chrome.border_controls) and !toplevel.rail.parked);
     toplevel.resize_grab.node.setPosition(-reach, -reach);
     toplevel.resize_grab.setDestSize(width + 2 * reach, height + 2 * reach);
 }

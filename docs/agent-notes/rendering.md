@@ -42,7 +42,8 @@ chrome, capture, or retained panel painting. General rules remain in
   something must be drawn under every ring pixel: the titlebar `ChromeBuffer`
   (a plain band) on top and the three `frame_fills` rects beside and below the
   client. `chrome.outerBorder()` resolves `window_border_width` for the outer ring.
-  `chrome.frameBorder()` adds `window_inner_border_width` for client offsets,
+  `chrome.frameBorder()` adds `window_inner_border_width`, and with
+  `window_controls = "border"` the control band (`chrome.controlBand()`), for client offsets,
   side fills, footer and resize/layout geometry. The optional inner ring
   (`toplevel/inner_border.zig`) paints `window_inner_border` in four disjoint,
   memoized perimeter strips, below corner accents and above the clipped client

@@ -309,6 +309,7 @@ pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool) void {
 }
 
 pub fn clearAutoTile(toplevel: *Toplevel, restore_floating: bool) void {
+    toplevel.strip_slot = null;
     if (toplevel.auto_target == null) return;
     const saved = toplevel.auto_restore;
     toplevel.auto_target = null;

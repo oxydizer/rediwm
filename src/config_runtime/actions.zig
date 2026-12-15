@@ -60,6 +60,7 @@ pub fn executeAction(server: *Server, action: Action) void {
             spawnArgv(server, args);
         },
         .close_window => if (focusedToplevel(server)) |toplevel| toplevel.sendClose(),
+        .open_window_grid => openWindowGrid(server),
         .toggle_fullscreen => if (focusedToplevel(server)) |toplevel| toplevel.toggleFullscreen(),
         .toggle_maximize => if (focusedToplevel(server)) |toplevel| toplevel.toggleMaximize(),
         .tile_left => tileFocused(server, .left),
@@ -104,12 +105,15 @@ pub fn executeAction(server: *Server, action: Action) void {
         .record_screen => @import("../capture/recording.zig").toggle(server),
         .save_layout => |name| saveLayout(server, name),
         .restore_layout => |name| restoreLayout(server, name),
-        .undo => {
-            const restored = executeUndo(server);
-            @import("../osd.zig").show(server, .{ .kind = .undo, .undo_change = restored });
-        },
+        .undo => undoLast(server),
         .restore_shortcuts => _ = server.input.shortcuts_inhibit.revoke(),
     }
+}
+
+/// Reverts the last recorded window change and says what came back.
+pub fn undoLast(server: *Server) void {
+    const restored = executeUndo(server);
+    @import("../osd.zig").show(server, .{ .kind = .undo, .undo_change = restored });
 }
 
 pub fn focusedToplevel(server: *Server) ?*Toplevel {
@@ -162,6 +166,20 @@ fn openSystemMonitor(server: *Server) void {
     if (spawnTracked(server, "rediwm-monitor", false, &.{executable})) |pid| {
         server.launch_feedback.begin(.{ .pid = pid, .desktop_id = "rediwm-monitor.desktop" });
     }
+}
+
+/// At the pointer, for the window under it, else the focused one (the grid
+/// names its window): always where a flick starts. Closes an open grid.
+fn openWindowGrid(server: *Server) void {
+    const input = &server.input;
+    if (input.window_grid.isOpen()) return input.window_grid.close();
+    const under: ?*Toplevel = switch (@import("../scene_data.zig").hitTest(server, input.cursor.x, input.cursor.y)) {
+        .surface => |hit| hit.toplevel,
+        .chrome => |hit| hit.toplevel,
+        else => null,
+    };
+    const toplevel = under orelse focusedToplevel(server) orelse return;
+    input.window_grid.open(server, toplevel, input.cursor.x, input.cursor.y);
 }
 
 fn tileFocused(server: *Server, dir: snap.Direction) void {

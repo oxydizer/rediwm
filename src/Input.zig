@@ -233,6 +233,14 @@ taskbar_drag: ?TaskbarDragSession = null,
 /// The window whose published tab is pressed (a click, or a reorder once the pointer travels).
 rail_drag: ?*Toplevel = null,
 tab_drag: ?*Toplevel = null,
+/// A press on a control band segment: a click runs the segment's command,
+/// travel past `snap.click_slop_px` moves the window.
+band_press: ?BandPress = null,
+/// The window grid (Super+click); one across all outputs.
+window_grid: @import("window_grid.zig").Grid = .{},
+/// A Super+press on a window: a click opens the window grid, travel past
+/// `snap.click_slop_px` moves the window.
+grid_press: ?GridPress = null,
 /// The window whose strip shows the drop marker for that drag.
 tab_drop_target: ?*Toplevel = null,
 tray_buttons: u32 = 0,
@@ -536,6 +544,25 @@ pub const MoveSnap = struct {
     unsnap_from: ?geometry.Vec2 = null,
     /// Floating geometry before the drag, restored when leaving the snap.
     origin: ?Toplevel.RestoreGeometry = null,
+    /// Pressed below the titlebar (a band side or bottom): tearing off keeps
+    /// the pointer at the same fraction of the window's height too.
+    keep_y_fraction: bool = false,
+};
+
+pub const GridPress = struct {
+    toplevel: *Toplevel,
+    /// Where it was pressed, in layout coordinates.
+    x: f64,
+    y: f64,
+};
+
+pub const BandPress = struct {
+    toplevel: *Toplevel,
+    slot: @import("ui").window_chrome.Slot,
+    button: u32,
+    /// Where it was pressed, in layout coordinates.
+    x: f64,
+    y: f64,
 };
 
 pub const TitlePress = struct {
@@ -548,6 +575,7 @@ pub const TitlePress = struct {
 
 // input/grabs.zig
 pub const startMove = input_grabs.startMove;
+pub const startMoveFrom = input_grabs.startMoveFrom;
 pub const endMove = input_grabs.endMove;
 pub const floatGrabbed = input_grabs.floatGrabbed;
 pub const updateSnapTarget = input_grabs.updateSnapTarget;
@@ -590,6 +618,13 @@ pub fn detachToplevel(input: *Input, toplevel: *Toplevel) void {
         input.tab_drag = null;
     }
     if (input.tab_drop_target == toplevel) input.tab_drop_target = null;
+    if (input.band_press) |press| {
+        if (press.toplevel == toplevel) input.band_press = null;
+    }
+    if (input.grid_press) |press| {
+        if (press.toplevel == toplevel) input.grid_press = null;
+    }
+    input.window_grid.forget(toplevel);
     if (input.taskbar_drag) |session| {
         if (session.window_id == toplevel.id) {
             input.taskbar_drag = null;

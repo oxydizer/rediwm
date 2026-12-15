@@ -114,6 +114,11 @@ pub const SwitcherStyle = enum { linear, circular, cover_flow };
 /// Where a dialog's primary action sits (`ui/widgets/dialog_footer.zig`).
 pub const DialogButtonOrder = @import("ui").widgets.dialog_footer.Order;
 
+/// How server-decorated windows offer minimize, maximize and tiling: the
+/// titlebar buttons, or the control band round the frame
+/// (docs/plans/border-window-controls.md).
+pub const WindowControls = enum { buttons, border };
+
 /// Taskbar window preview size (`effects/laser.zig` `presetSpec`).
 pub const PreviewSize = enum { compact, balanced, detailed, quarter_max };
 

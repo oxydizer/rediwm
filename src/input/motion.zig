@@ -278,6 +278,11 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
         input.seat.pointerClearFocus();
         return;
     }
+    if (input.window_grid.isOpen()) {
+        input.window_grid.motion(input.cursor.x, input.cursor.y);
+        input.seat.pointerClearFocus();
+        return;
+    }
     if (input.server.tray) |tray| {
         if (tray.menu_item != 0) {
             tray.menuMotion(input.cursor.x, input.cursor.y);
@@ -304,6 +309,33 @@ fn railOrDefaultCursor(input: *Input, toplevel: *Toplevel) void {
 
 fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void {
     if (input.rail_drag) |top| return @import("../toplevel/rail.zig").dragMotion(top);
+    if (input.grid_press) |press| {
+        const dx = input.cursor.x - press.x;
+        const dy = input.cursor.y - press.y;
+        if (dx * dx + dy * dy < snap.click_slop_px * snap.click_slop_px) return;
+        // Not a click: Super+drag moves the window, as before the grid.
+        input.grid_press = null;
+        input.startMoveFrom(press.toplevel, press.x, press.y, false);
+        if (input.cursor_mode == .move) processMove(input);
+        return;
+    }
+    if (input.band_press) |press| {
+        const dx = input.cursor.x - press.x;
+        const dy = input.cursor.y - press.y;
+        if (dx * dx + dy * dy < snap.click_slop_px * snap.click_slop_px) return;
+        input.band_press = null;
+        press.toplevel.setBandPressed(null);
+        const below_title = switch (press.slot) {
+            .left, .right, .bottom_left, .bottom, .bottom_right => true,
+            .top_left, .top, .top_right, .center => false,
+        };
+        input.startMoveFrom(press.toplevel, press.x, press.y, below_title);
+        if (input.cursor_mode == .move) {
+            input.setNamedCursor("grabbing");
+            processMove(input);
+        }
+        return;
+    }
     if (input.tab_drag) |toplevel| {
         const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
         const dragging = toplevel.tabMotion(local.x, local.y);
@@ -542,7 +574,8 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                 input.server.world.focus(toplevel);
             }
             toplevel.hoverTab(hit_chrome.sx, hit_chrome.sy);
-            switch (toplevel.chromeHitAt(hit_chrome.sx, hit_chrome.sy)) {
+            const chrome_hit = toplevel.chromeHitAt(hit_chrome.sx, hit_chrome.sy);
+            switch (chrome_hit) {
                 .resize => |edges| {
                     input.hovered_resize_edges = edges;
                     input.setHover(toplevel, null);
@@ -553,12 +586,23 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                     input.setHover(toplevel, kind);
                     railOrDefaultCursor(input, toplevel);
                 },
+                .band => |slot| {
+                    input.hovered_resize_edges = null;
+                    input.setHover(toplevel, null);
+                    toplevel.setBandHover(slot);
+                    // A segment that does something on click points; one that
+                    // can only be dragged (no command for this window now)
+                    // offers the hand. Only this cursor is set, never the
+                    // default in between, so wlroots keeps the same image.
+                    input.setNamedCursor(if (toplevel.band_hover_disabled) "grab" else "pointer");
+                },
                 .tab, .icon, .title, .frame => {
                     input.hovered_resize_edges = null;
                     input.setHover(toplevel, null);
                     railOrDefaultCursor(input, toplevel);
                 },
             }
+            if (chrome_hit != .band) toplevel.setBandHover(null);
             input.seat.pointerClearFocus();
         },
         .wifi_popup => |res| {

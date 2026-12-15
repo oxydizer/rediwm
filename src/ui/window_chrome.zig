@@ -138,6 +138,61 @@ pub const Rect = struct {
     }
 };
 
+/// The control band's segments with border window controls, and the window
+/// grid's cells: the same nine places, as on a keypad read top-left first.
+/// The band has no `center`.
+pub const Slot = enum { top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right };
+
+/// The band segment under (`x`, `y`), in frame coordinates, for a frame of
+/// `width` × `height` with a band `band` px wide inside its edge. The corners
+/// are L-shaped and reach a quarter of each side; the rest of each side is its
+/// middle segment. Null off the band. The caller checks the window outline.
+pub fn bandSlotAt(width: i32, height: i32, band: i32, x: f64, y: f64) ?Slot {
+    const w: f64 = @floatFromInt(width);
+    const h: f64 = @floatFromInt(height);
+    const b: f64 = @floatFromInt(band);
+    if (band <= 0 or x < 0 or y < 0 or x >= w or y >= h) return null;
+    const on_top = y < b;
+    const on_bottom = y >= h - b;
+    const on_left = x < b;
+    const on_right = x >= w - b;
+    if (!(on_top or on_bottom or on_left or on_right)) return null;
+    const left_quarter = x < w / 4;
+    const right_quarter = x >= w - w / 4;
+    const top_quarter = y < h / 4;
+    const bottom_quarter = y >= h - h / 4;
+    if (left_quarter and top_quarter) return .top_left;
+    if (right_quarter and top_quarter) return .top_right;
+    if (left_quarter and bottom_quarter) return .bottom_left;
+    if (right_quarter and bottom_quarter) return .bottom_right;
+    if (on_top) return .top;
+    if (on_bottom) return .bottom;
+    return if (on_left) .left else .right;
+}
+
+test "band segments: L corners take a quarter of each side" {
+    const width = 400;
+    const height = 200;
+    const band = 6;
+    // Off the band: inside, outside, and with no band at all.
+    try std.testing.expectEqual(@as(?Slot, null), bandSlotAt(width, height, band, 200, 100));
+    try std.testing.expectEqual(@as(?Slot, null), bandSlotAt(width, height, band, -1, 100));
+    try std.testing.expectEqual(@as(?Slot, null), bandSlotAt(width, height, 0, 0, 0));
+    // Middle segments.
+    try std.testing.expectEqual(@as(?Slot, .top), bandSlotAt(width, height, band, 200, 2));
+    try std.testing.expectEqual(@as(?Slot, .bottom), bandSlotAt(width, height, band, 200, 197));
+    try std.testing.expectEqual(@as(?Slot, .left), bandSlotAt(width, height, band, 3, 100));
+    try std.testing.expectEqual(@as(?Slot, .right), bandSlotAt(width, height, band, 397, 100));
+    // An L corner runs along both sides up to the quarter mark.
+    try std.testing.expectEqual(@as(?Slot, .top_left), bandSlotAt(width, height, band, 99, 2));
+    try std.testing.expectEqual(@as(?Slot, .top), bandSlotAt(width, height, band, 100, 2));
+    try std.testing.expectEqual(@as(?Slot, .top_left), bandSlotAt(width, height, band, 3, 49));
+    try std.testing.expectEqual(@as(?Slot, .left), bandSlotAt(width, height, band, 3, 50));
+    try std.testing.expectEqual(@as(?Slot, .top_right), bandSlotAt(width, height, band, 397, 10));
+    try std.testing.expectEqual(@as(?Slot, .bottom_left), bandSlotAt(width, height, band, 3, 190));
+    try std.testing.expectEqual(@as(?Slot, .bottom_right), bandSlotAt(width, height, band, 350, 197));
+}
+
 pub fn controlRect(frame_width: i32, kind: ControlKind) Rect {
     return controlRectScaled(frame_width, kind, 1);
 }

@@ -286,6 +286,12 @@ pub const CompositorConfig = struct {
     /// (OK · Cancel), for compositor and app dialogs alike. An interaction
     /// preference, not a theme property.
     dialog_button_order: types.DialogButtonOrder = .trailing,
+    window_controls: types.WindowControls = .buttons,
+    /// Super+click on a window opens the window grid. Unset: on with
+    /// `window_controls = "border"`, off with buttons.
+    window_grid: ?bool = null,
+    /// In the window grid, leaving the grid through a cell runs it.
+    window_grid_flick: bool = true,
     inactive_opacity: f32 = 1.0,
     /// Background alpha handed to Foot, kitty, Alacritty, Ghostty and WezTerm at launch (`config/terminal_theme.zig`).
     /// Unset keeps the `alpha` of the user's own Foot configuration.

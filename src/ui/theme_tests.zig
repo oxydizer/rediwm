@@ -84,6 +84,8 @@ test "desktop selection inherits the shell accent and preserves explicit colours
 }
 
 test "writeInto then parse round-trips every field" {
+    // One `inline for` per key list, over every theme field.
+    @setEvalBranchQuota(10000);
     var t: Theme = .{};
     t.clock_bold = true;
     t.clock_italic = true;
@@ -100,6 +102,8 @@ test "writeInto then parse round-trips every field" {
     t.radius_lg = 12;
     t.window_border_width = 2;
     t.window_inner_border_width = 3;
+    t.window_band_active_alpha = 0.5;
+    t.window_grid_cell = 72;
     t.glass = .{ 0.2, 0.4, 0.6, 0.56 };
     t.taskbar_bg = .{ 0.1, 0.2, 0.3, 0.62 };
     t.taskbar_chip_soft = true;

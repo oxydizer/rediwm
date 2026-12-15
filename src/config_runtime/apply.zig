@@ -34,6 +34,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (old.compositor.title_rail_width != new.compositor.title_rail_width) @import("../toplevel/rail.zig").applyWidth(server);
     if (!std.meta.eql(old.region, new.region)) applyRegion(server);
     if (old.compositor.dialog_button_order != new.compositor.dialog_button_order) applyDialogButtonOrder(server);
+    if (old.compositor.window_controls != new.compositor.window_controls) applyWindowControls(server);
     if (!std.mem.eql(u8, old.compositor.default_file_manager, new.compositor.default_file_manager) or
         !std.mem.eql(u8, old.compositor.default_terminal, new.compositor.default_terminal))
     {
@@ -432,6 +433,26 @@ fn logKeybindDiff(old: Config, new: Config) void {
             log.debug("keybind removed: {s}", .{keybinds.describeAction(bind.action, &buf)});
         }
     }
+}
+
+/// Called by both Settings and config reload. The frame border changes width,
+/// so decorated windows repaint and maximized, tiled and automatic windows
+/// refit, as after a theme change.
+pub fn applyWindowControls(server: *Server) void {
+    const chrome = @import("../chrome.zig");
+    const border = server.config.compositor.window_controls == .border;
+    if (chrome.border_controls == border) return;
+    chrome.border_controls = border;
+    // A hovered titlebar button may be gone.
+    server.input.setHover(null, null);
+    var toplevels = server.world.toplevels.iterator(.forward);
+    while (toplevels.next()) |toplevel| {
+        toplevel.refreshTheme();
+        if (toplevel.isMaximized()) {
+            if (toplevel.resolveTargetOutput()) |out| toplevel.setMaximizedOn(out);
+        }
+    }
+    server.world.workspaces.tiler.schedule(server);
 }
 
 /// Called by both Settings and config reload. Open compositor dialogs drop any

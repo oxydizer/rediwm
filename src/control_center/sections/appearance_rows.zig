@@ -257,6 +257,25 @@ pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) Widget {
         .{ .kind = .{ .text = .{ .content = i18n.tr("Qt apps that RediWM colors and some GTK 3 dialogs follow this too. GTK 4 apps always show Cancel, OK."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
     };
 
+    out.window_controls_labels = .{ i18n.tr("Buttons"), i18n.tr("Border") };
+    out.window_controls_children = .{
+        labelWidget(i18n.tr("Window controls")),
+        .{
+            .name = "window_controls",
+            .kind = .{ .segmented = .{ .labels = &out.window_controls_labels, .selected = @backingInt(out.cc.server.config.compositor.window_controls), .owner = out, .on_change = &appearance_chrome.onWindowControlsChanged } },
+            .width = .{ .fixed = segmented_width },
+        },
+    };
+    out.window_controls_group = .{
+        panel.settingRow(&out.window_controls_children),
+        .{ .kind = .{ .text = .{ .content = i18n.tr("Border: click a window's edge to tile, maximize or minimize it; drag the edge to move it."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
+    };
+    const compositor = &out.cc.server.config.compositor;
+    out.window_grid_children = .{
+        labelWidget(i18n.tr("Super+click opens the window grid")),
+        .{ .name = "window_grid", .kind = .{ .toggle = .{ .on = compositor.window_grid orelse (compositor.window_controls == .border), .owner = out, .on_change = &appearance_chrome.onWindowGridChanged } } },
+    };
+
     out.drag_feedback_children = .{
         labelWidget(i18n.tr("Drag feedback")),
         .{ .name = "drag_feedback", .kind = .{ .toggle = .{ .on = out.cc.server.config.compositor.drag_feedback, .owner = out, .on_change = &onDragFeedbackChanged } } },
