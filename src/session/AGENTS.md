@@ -76,3 +76,13 @@ ext-session-lock) are in the root `AGENTS.md`.
   their positions. Hardware volume/brightness OSDs use `Lock.showControl`
   rather than drawing another overlay. Backend reports alone don't reveal
   controls. The clock timer also handles their idle timeout; no polling.
+
+## Workspace autosave
+
+* The compositor snapshots live window state before leaving tiled mode or
+  destroying clients. Only owned JSON and a path go to the single writer in
+  `layout_autosave.zig`. It replaces pending work with the newest snapshot,
+  keeps the queue mutex out of filesystem calls and drains on teardown.
+  Named saves still complete synchronously. Run
+  `python3 tests/workspaces.py --persistence-only` for blocked sync, shutdown
+  and restart coverage.

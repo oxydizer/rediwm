@@ -13,10 +13,42 @@ const ui_theme = @import("ui").theme;
 const app_requests = @import("app_requests.zig");
 const io_requests = @import("io_requests.zig");
 const chooser_mod = @import("chooser.zig");
+const completion = @import("app_chooser_completion.zig");
+const multiple = @import("app_chooser_multiple.zig");
 const Focus = @import("app_model.zig").Focus;
 const setSource = @import("app_draw.zig").setSource;
 const drawEllipsis = @import("app_draw.zig").drawEllipsis;
 const drawText = @import("app_draw.zig").drawText;
+
+pub const Submission = struct {
+    source: enum { other, named, recent, selected, multiple } = .other,
+    target: ?[]u8 = null,
+    epoch: usize = 0,
+    revision: usize = 0,
+};
+
+pub const Replace = struct { path: []u8, destination: ?[]u8, revision: usize };
+pub const SubmitIntent = enum { accept, navigate };
+
+pub fn invalidateChooserSubmission(self: *App) void {
+    self.chooser_epoch +%= 1;
+    if (self.chooser_replace) |replace| {
+        self.allocator.free(replace.path);
+        if (replace.destination) |path| self.allocator.free(path);
+    }
+    self.chooser_replace = null;
+}
+
+pub fn hasReplace(self: *const App) bool {
+    const replace = self.chooser_replace orelse return false;
+    return replace.revision == self.filename.text_revision;
+}
+
+fn cancelChooser(self: *App, dismiss_replace: bool) void {
+    const close = !dismiss_replace or !hasReplace(self);
+    invalidateChooserSubmission(self);
+    if (close) self.chooser_done = true;
+}
 
 pub fn configureChooser(self: *App, options: chooser_mod.Options) !void {
     self.chooser = options;
@@ -41,15 +73,10 @@ pub fn configureChooser(self: *App, options: chooser_mod.Options) !void {
 }
 
 pub fn setChooserName(self: *App, name: []const u8) void {
-    self.filename.interruptClicks();
+    self.filename.set(self.allocator, name) catch return;
     self.text_dragging = false;
-    self.filename.text.clearRetainingCapacity();
-    self.filename.text.appendSlice(self.allocator, name) catch {};
-    self.filename.cursor = self.filename.text.items.len;
-    self.filename.anchor = self.filename.cursor;
-    self.filename.select_all = false;
-    self.filename.scroll = 0;
-    self.overwrite_pending = false;
+    invalidateChooserSubmission(self);
+    completion.dismiss(self);
 }
 
 pub fn chooserRect(self: *App, index: usize) header.Rect {
@@ -79,6 +106,7 @@ pub fn chooserRect(self: *App, index: usize) header.Rect {
 pub fn cycleChooserFilter(self: *App, reverse: bool) void {
     const opts = &self.chooser.?;
     if (opts.filters.len == 0) return;
+    invalidateChooserSubmission(self);
     opts.filter_index = (opts.filter_index + opts.filters.len + (if (reverse) @as(usize, 0) else 2) - 1) % opts.filters.len;
     self.rebuildView();
     self.invalidate();
@@ -86,14 +114,14 @@ pub fn cycleChooserFilter(self: *App, reverse: bool) void {
 
 pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
     if (y < @as(f64, @floatFromInt(self.h - self.footerHeight()))) {
-        self.overwrite_pending = false;
+        if (hasReplace(self)) invalidateChooserSubmission(self);
         return false;
     }
     if (button != 0x110) return true;
-    if (self.chooserRect(1).contains(x, y)) self.acceptChooser() else if (self.chooserRect(2).contains(x, y)) {
-        if (self.overwrite_pending) self.overwrite_pending = false else self.chooser_done = true;
+    if (self.chooserRect(1).contains(x, y)) self.acceptChooser(.accept) else if (self.chooserRect(2).contains(x, y)) {
+        cancelChooser(self, true);
     } else if (self.chooserRect(0).contains(x, y) and self.chooser.?.mode != .folder) {
-        self.overwrite_pending = false;
+        if (hasReplace(self)) invalidateChooserSubmission(self);
         if (self.focus != .filename) {
             self.filename.interruptClicks();
             self.filename.scroll = 0;
@@ -124,8 +152,9 @@ pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
 }
 
 pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
+    if (completion.key(self, sym)) return true;
     if (sym == c.XKB_KEY_Escape and self.focus != .location_bar and self.focus != .search) {
-        if (self.overwrite_pending) self.overwrite_pending = false else self.chooser_done = true;
+        cancelChooser(self, true);
         self.invalidate();
         return true;
     }
@@ -148,7 +177,7 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
         index = (index + (if (self.shift) order.len - 1 else 1)) % order.len;
         self.focus = order[index];
         if (self.focus == .chooser_choice) self.chooser_choice_index = index - 4;
-        if (self.focus == .filename) self.filename.selectStem();
+        if (self.focus == .filename and !multiple.enabled(self)) self.filename.selectStem();
         if (self.focus == .location_bar and self.search_visible) {
             self.search_visible = false;
             self.search.text.clearRetainingCapacity();
@@ -160,10 +189,8 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
     }
     if (self.ctrl and (sym == c.XKB_KEY_l or sym == c.XKB_KEY_L or sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) return false;
     if (self.focus == .filename) {
-        if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) self.acceptChooser() else {
-            self.overwrite_pending = false;
-            self.editKey(&self.filename, sym, utf8);
-        }
+        if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) self.acceptChooser(.accept) else self.editKey(&self.filename, sym, utf8);
+        completion.noteCaret(self);
         return true;
     }
     if (self.focus == .chooser_choice) {
@@ -179,7 +206,7 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
     }
     if (self.focus == .chooser_accept or self.focus == .chooser_cancel) {
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space) {
-            if (self.focus == .chooser_accept) self.acceptChooser() else self.chooser_done = true;
+            if (self.focus == .chooser_accept) self.acceptChooser(.accept) else cancelChooser(self, false);
         }
         return true;
     }
@@ -203,15 +230,16 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
                     return true;
                 }
             }
-            self.acceptChooser();
+            self.acceptChooser(.accept);
             return true;
         }
     }
     return false;
 }
 
-pub fn acceptChooser(self: *App) void {
-    self.collectChooser() catch {
+pub fn acceptChooser(self: *App, intent: SubmitIntent) void {
+    completion.dismiss(self);
+    self.collectChooser(intent) catch {
         self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true);
     };
     self.invalidate();
@@ -219,36 +247,48 @@ pub fn acceptChooser(self: *App) void {
 
 /// Checks the choice on the I/O service; `finishChooser` acts on the
 /// verdict. What needs no filesystem (names, the selection) is checked here.
-pub fn collectChooser(self: *App) !void {
+pub fn collectChooser(self: *App, intent: SubmitIntent) !void {
     const opts = self.chooser orelse return;
-    if (app_requests.waiting(self, .chooser)) return;
+    if (self.closed or self.chooser_done or waitingForSubmission(self)) return;
     for (opts.files) |name| if (!chooser_mod.validName(name)) return error.InvalidName;
     var check: io_requests.ChooserCheck = .{
-        .mode = switch (opts.mode) {
+        .mode = if (intent == .navigate) .navigate else switch (opts.mode) {
             .open => .open,
             .save => .save,
             .folder => .folder,
         },
         .parent = self.history.current,
-        .overwrite_confirmed = self.overwrite_pending,
         .files = opts.files,
     };
-    var named: ?[]u8 = null;
-    errdefer if (named) |path| self.allocator.free(path);
+    var submission: Submission = .{ .epoch = self.chooser_epoch, .revision = self.filename.text_revision };
     var selected: std.ArrayList([]const u8) = .empty;
     defer selected.deinit(self.allocator);
-    if (opts.mode == .save or (opts.mode == .open and !opts.multiple and self.filename.text.items.len > 0)) {
+    if (multiple.enabled(self)) {
+        try multiple.prepareSubmission(self);
+        submission.source = .multiple;
+        check.atomic_open = true;
+        check.selected = self.chooser_selection.paths.items;
+    } else if (opts.mode == .save or (opts.mode == .open and !opts.multiple and self.filename.text.items.len > 0)) {
         const name = self.filename.text.items;
-        if (!chooser_mod.validName(name)) return error.InvalidName;
-        named = if (self.isRecent()) selected: {
-            // Recent spans directories, so the filename alone is not a path.
-            for (self.items.items) |item| {
-                if (item.selected and std.mem.eql(u8, item.name, name))
-                    break :selected try self.allocator.dupe(u8, item.path);
-            }
-            return error.NoSelection;
-        } else try std.fs.path.join(self.allocator, &.{ self.history.current, name });
-        check.named = named;
+        const absolute = std.fs.path.isAbsolute(name);
+        const explicit = @import("chooser_completion.zig").splitPath(name).prefix.len != 0 or
+            std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..");
+        const recent_name = self.isRecent() and !absolute;
+        if (name.len == 0 or std.mem.indexOfScalar(u8, name, 0) != null or
+            ((!explicit or recent_name) and !chooser_mod.validName(name))) return error.InvalidName;
+        check.resolve_path = explicit;
+        submission.source = if (recent_name) .recent else .named;
+        submission.target = if (recent_name)
+            try self.allocator.dupe(u8, selectedPath(self, name) orelse return error.NoSelection)
+        else if (absolute)
+            try self.allocator.dupe(u8, name)
+        else
+            try std.fs.path.join(self.allocator, &.{ self.history.current, name });
+        check.named = submission.target;
+        if (hasReplace(self) and std.mem.eql(u8, self.chooser_replace.?.path, check.named.?)) {
+            check.overwrite_confirmed = true;
+            check.overwrite_destination = self.chooser_replace.?.destination;
+        }
     } else {
         for (self.items.items) |item| {
             if (!item.selected or item.is_broken or item.is_dir != (opts.mode == .folder)) continue;
@@ -257,28 +297,85 @@ pub fn collectChooser(self: *App) !void {
         }
         check.selected = selected.items;
         if (opts.mode == .folder and !self.loading and self.error_message == null) check.fallback = self.history.current;
+        if (opts.mode == .open and !opts.multiple) {
+            submission.source = .selected;
+            if (selected.items.len != 0) submission.target = try self.allocator.dupe(u8, selected.items[0]);
+        }
     }
-    // The pending entry owns `named` from here, sent or not.
-    const pending: app_requests.Pending = .{ .chooser = .{ .named = named } };
-    named = null;
-    if (!app_requests.send(self, .{ .chooser = check }, pending)) return error.Unavailable;
+    // The pending entry owns the target from here, sent or not.
+    if (!app_requests.send(self, .{ .chooser = check }, .{ .chooser = submission })) return error.Unavailable;
+}
+
+pub fn navigateMultipleSuggestion(self: *App, path: []const u8) void {
+    if (!multiple.enabled(self) or waitingForSubmission(self)) return;
+    const target = self.allocator.dupe(u8, path) catch return;
+    _ = app_requests.send(self, .{ .chooser = .{
+        .mode = .navigate,
+        .named = target,
+        .resolve_path = true,
+    } }, .{ .chooser = .{
+        .source = .named,
+        .target = target,
+        .epoch = self.chooser_epoch,
+        .revision = self.filename.text_revision,
+    } });
+}
+
+fn selectedPath(self: *const App, recent_name: ?[]const u8) ?[]const u8 {
+    for (self.items.items) |item| {
+        if (!item.selected) continue;
+        if (recent_name) |name| {
+            if (std.mem.eql(u8, name, item.name)) return item.path;
+        } else if (!item.is_broken and !item.is_dir) return item.path;
+    }
+    return null;
+}
+
+fn submissionCurrent(self: *const App, submission: Submission) bool {
+    if (self.closed or self.chooser_done) return false;
+    if (submission.source == .other) return true;
+    if (submission.epoch != self.chooser_epoch or submission.revision != self.filename.text_revision) return false;
+    const path = switch (submission.source) {
+        .recent => selectedPath(self, self.filename.text.items),
+        .selected => selectedPath(self, null),
+        else => return true,
+    };
+    return if (path) |current| std.mem.eql(u8, current, submission.target orelse return false) else submission.target == null;
+}
+
+pub fn waitingForSubmission(self: *const App) bool {
+    for (self.service.requests[0..self.service.request_count]) |entry| {
+        if (entry.pending == .chooser and submissionCurrent(self, entry.pending.chooser)) return true;
+    }
+    return false;
 }
 
 /// The service checked the choice (`collectChooser`).
-pub fn finishChooser(self: *App, named: ?[]const u8, result: *io_requests.ChooserResult) void {
+pub fn finishChooser(self: *App, submission: *Submission, result: *io_requests.ChooserResult) void {
+    if (!submissionCurrent(self, submission.*)) return;
     switch (result.verdict) {
-        .navigate => if (named) |path| self.navigate(path),
-        .confirm_overwrite => self.overwrite_pending = true,
-        .inaccessible, .no_selection => self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true),
+        .navigate => if (submission.source == .named or submission.source == .recent) {
+            if (submission.target) |path| self.navigate(result.destination orelse path);
+        },
+        .confirm_overwrite => if (submission.target) |path| {
+            invalidateChooserSubmission(self);
+            self.chooser_replace = .{ .path = path, .destination = result.destination, .revision = submission.revision };
+            submission.target = null;
+            result.destination = null;
+        },
+        .inaccessible, .no_selection => {
+            if (hasReplace(self)) invalidateChooserSubmission(self);
+            self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true);
+        },
         .accept => {
+            self.chooser_paths.ensureTotalCapacity(self.allocator, result.paths.len) catch {
+                self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true);
+                self.invalidate();
+                return;
+            };
             for (self.chooser_paths.items) |path| self.allocator.free(path);
             self.chooser_paths.clearRetainingCapacity();
-            for (result.paths) |path| {
-                self.chooser_paths.append(self.allocator, path) catch {
-                    self.allocator.free(path);
-                    continue;
-                };
-            }
+            for (result.paths) |path| self.chooser_paths.appendAssumeCapacity(path);
             // The paths now belong to the chooser.
             self.allocator.free(result.paths);
             result.paths = &.{};
@@ -291,6 +388,7 @@ pub fn finishChooser(self: *App, named: ?[]const u8, result: *io_requests.Choose
 
 pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
     const opts = self.chooser.?;
+    const replace = hasReplace(self);
     const top: f64 = @floatFromInt(self.h - self.footerHeight());
     setSource(cr, ui_theme.global.app_bar);
     c.cairo_rectangle(cr, 0, top, @floatFromInt(self.w), @floatFromInt(self.footerHeight()));
@@ -306,7 +404,7 @@ pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
     for (1..4) |i| {
         const area = self.chooserRect(i);
         const text = switch (i) {
-            1 => if (self.overwrite_pending) tr("Replace") else if (opts.accept_label.len > 0) opts.accept_label else switch (opts.mode) {
+            1 => if (replace) tr("Replace") else if (opts.accept_label.len > 0) opts.accept_label else switch (opts.mode) {
                 .open => tr("Open"),
                 .save => tr("Save"),
                 .folder => tr("Select"),
@@ -335,8 +433,8 @@ pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
         ui_button.paint(&layer.renderer, layer.local(), .{ .label = label }, .{ .selected = self.focus == .chooser_choice and self.chooser_choice_index == i, .pointer = if (area.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
         layer.finish();
     }
-    if (self.overwrite_pending or self.status_notice != null) {
+    if (replace or self.status_notice != null) {
         setSource(cr, ui_theme.global.window_fg);
-        drawEllipsis(cr, if (self.overwrite_pending) tr("A file with this name exists. Replace it?") else self.status_notice.?, 16, top + (if (self.w >= 800) @as(f64, 78) else 56), @floatFromInt(self.w - 32), shell_ui.textSize(), false);
+        drawEllipsis(cr, if (replace) tr("A file with this name exists. Replace it?") else self.status_notice.?, 16, top + (if (self.w >= 800) @as(f64, 78) else 56), @floatFromInt(self.w - 32), shell_ui.textSize(), false);
     }
 }

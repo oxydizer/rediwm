@@ -37,6 +37,13 @@ pub fn columns(a: std.mem.Allocator, strip: *const @import("scroll_layout.zig").
 }
 pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
     if (server.greeter_mode or !server.world.workspaces.active) return;
+    const bytes = try snapshot(server, gpa);
+    defer gpa.free(bytes);
+    try writeSnapshot(server.io, path, bytes, last_hash);
+}
+
+/// All live window references stay on the compositor thread.
+pub fn snapshot(server: *Server, allocator: std.mem.Allocator) ![]u8 {
     server.world.workspaces.tiler.flushNow(server);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -104,17 +111,21 @@ pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
     const saved: format.Saved = .{ .version = for (workspaces.items) |slot| {
         if (slot.zones != null) break @as(u32, 4);
     } else 3, .mode = if (manager.last_tiled == .scrolling) .scrolling else .tiling, .windows = windows.items, .workspaces = workspaces.items, .camera = .{ .offset_x = manager.saved_camera.offset_x, .offset_y = manager.saved_camera.offset_y, .zoom_index = manager.saved_camera.zoom_index }, .bounds = .{ .max_x = manager.saved_bounds.max_x, .max_y = manager.saved_bounds.max_y, .origin_x = manager.saved_bounds.origin_x, .origin_y = manager.saved_bounds.origin_y, .width = manager.saved_bounds.width, .height = manager.saved_bounds.height } };
-    const bytes = try format.stringify(a, saved);
+    return format.stringify(allocator, saved);
+}
+
+pub fn writeSnapshot(io: std.Io, path: []const u8, bytes: []const u8, last_hash: ?*?u64) !void {
     const hash = std.hash.Wyhash.hash(0, bytes);
     if (last_hash) |last| if (last.* == hash) return;
-    if (std.fs.path.dirname(path)) |dir| try std.Io.Dir.cwd().createDirPath(server.io, dir);
-    const temporary = try std.fmt.allocPrint(a, "{s}.tmp", .{path});
-    const file = try std.Io.Dir.cwd().createFile(server.io, temporary, .{ .permissions = .fromMode(0o600) });
-    defer file.close(server.io);
-    defer std.Io.Dir.cwd().deleteFile(server.io, temporary) catch {};
-    try file.writeStreamingAll(server.io, bytes);
-    try file.sync(server.io);
-    try std.Io.Dir.rename(.cwd(), temporary, .cwd(), path, server.io);
+    if (std.fs.path.dirname(path)) |dir| try std.Io.Dir.cwd().createDirPath(io, dir);
+    const temporary = try std.fmt.allocPrint(std.heap.c_allocator, "{s}.tmp", .{path});
+    defer std.heap.c_allocator.free(temporary);
+    const file = try std.Io.Dir.cwd().createFile(io, temporary, .{ .permissions = .fromMode(0o600) });
+    defer file.close(io);
+    defer std.Io.Dir.cwd().deleteFile(io, temporary) catch {};
+    try file.writeStreamingAll(io, bytes);
+    try file.sync(io);
+    try std.Io.Dir.rename(.cwd(), temporary, .cwd(), path, io);
     if (last_hash) |last| last.* = hash;
 }
 

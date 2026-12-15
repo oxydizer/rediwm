@@ -192,7 +192,6 @@ pub const Ime = struct {
             app.edit_revision += 1;
             if (app.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
             self.method_change = true;
-            if (app.focus == .filename) app.overwrite_pending = false;
             if (app.dialog == null and app.focus == .search) app.rebuildView();
         }
         app.preedit.clearRetainingCapacity();

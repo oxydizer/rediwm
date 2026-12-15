@@ -677,14 +677,24 @@ pub fn drawItemIcon(self: *App, cr: *c.cairo_t, item: ViewItem, x: f64, y: f64, 
         }
     }
 
-    // Fallback vector icon
-    if (item.is_broken) {
+    drawFallbackItemIcon(cr, x, y, size, if (item.is_broken) .broken else if (item.is_dir) .folder else .document);
+    if (item.is_symlink) {
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        c.cairo_translate(cr, x, y);
+        self.drawSymlinkEmblem(cr, size);
+    }
+}
+
+/// Theme-painted file and folder icons that need no icon lookup.
+pub fn drawFallbackItemIcon(cr: *c.cairo_t, x: f64, y: f64, size: f64, kind: enum { broken, folder, document }) void {
+    if (kind == .broken) {
         setSource(cr, ui_theme.global.file_broken);
         roundedRect(cr, x + 2, y + 2, size - 4, size - 4, 4);
         c.cairo_fill(cr);
         setSource(cr, ui_theme.global.window_fg);
         drawText(cr, "!", x + 10, y + 17, 14, true);
-    } else if (item.is_dir) {
+    } else if (kind == .folder) {
         // Folder icon
         setSource(cr, ui_theme.global.file_folder_back);
         roundedRect(cr, x + 2, y + size * 0.1, size * 0.42, size * 0.25, size * 0.0625);
@@ -702,13 +712,6 @@ pub fn drawItemIcon(self: *App, cr: *c.cairo_t, item: ViewItem, x: f64, y: f64, 
         c.cairo_rectangle(cr, x + 7, y + 13, size - 14, 2);
         c.cairo_rectangle(cr, x + 7, y + 18, size - 18, 2);
         c.cairo_fill(cr);
-    }
-
-    if (item.is_symlink) {
-        c.cairo_save(cr);
-        defer c.cairo_restore(cr);
-        c.cairo_translate(cr, x, y);
-        self.drawSymlinkEmblem(cr, size);
     }
 }
 

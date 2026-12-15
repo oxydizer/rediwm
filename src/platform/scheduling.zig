@@ -18,14 +18,15 @@
 //! * ambient `CAP_SYS_NICE` is lowered at startup, as KWin does, so no child
 //!   inherits it.
 //!
-//! Linux only. Elsewhere every request reports `Unsupported` and nothing is
-//! changed (FreeBSD elevation is a separate increment).
+//! Linux elevation only. FreeBSD reports the native thread class and
+//! process nice value without changing either.
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 const wake = @import("wake.zig");
 
 const is_linux = builtin.os.tag == .linux;
+pub const supports_elevation = is_linux;
 
 pub const Error = error{ PermissionDenied, Unsupported, Failed };
 
@@ -47,8 +48,42 @@ pub const State = struct {
     }
 };
 
+// FreeBSD sys/rtprio.h and sys/resource.h. Thread id zero selects the
+// caller. Priority is the native value (smaller means higher for RT).
+fn freebsdCurrent() ?State {
+    const bsd = struct {
+        const Rtprio = extern struct { class: c_ushort, priority: c_ushort };
+        const RTP_LOOKUP = 0;
+        const RTP_PRIO_REALTIME = 2;
+        const RTP_PRIO_NORMAL = 3;
+        const RTP_PRIO_IDLE = 4;
+        const RTP_PRIO_FIFO = 8 | RTP_PRIO_REALTIME;
+        const PRIO_PROCESS = 0;
+        extern "c" fn rtprio_thread(function: c_int, tid: i32, result: *Rtprio) c_int;
+        extern "c" fn getpriority(which: c_int, who: c_int) c_int;
+    };
+    var result: bsd.Rtprio = undefined;
+    if (bsd.rtprio_thread(bsd.RTP_LOOKUP, 0, &result) != 0) return null;
+    std.c._errno().* = 0; // -1 is also a valid nice value.
+    const nice = bsd.getpriority(bsd.PRIO_PROCESS, 0);
+    if (std.c.errno(nice) != .SUCCESS) return null;
+    return .{
+        .policy = switch (result.class) {
+            bsd.RTP_PRIO_REALTIME => .round_robin,
+            bsd.RTP_PRIO_FIFO => .fifo,
+            bsd.RTP_PRIO_NORMAL => .normal,
+            bsd.RTP_PRIO_IDLE => .idle,
+            else => .unknown,
+        },
+        .priority = result.priority,
+        .nice = nice,
+        .reset_on_fork = false,
+    };
+}
+
 /// Effective scheduling of the calling thread; null where not measured.
 pub fn current() ?State {
+    if (builtin.os.tag == .freebsd) return freebsdCurrent();
     if (!is_linux) return null;
     const raw = linux.sched_getscheduler(0);
     if (linux.errno(raw) != .SUCCESS) return null;
@@ -310,11 +345,10 @@ pub fn setNormal() Error!void {
     if (after.policy != .normal or after.nice < 0) return error.Failed;
 }
 
-test "current reports the calling thread's normal scheduling" {
-    if (!is_linux) return error.SkipZigTest;
+test "current reports the calling thread's scheduling" {
     const state = current().?;
     try std.testing.expect(state.policy != .unknown);
-    try std.testing.expect(try minRealtimePriority() >= 1);
+    if (supports_elevation) try std.testing.expect(try minRealtimePriority() >= 1);
 }
 
 const skip_status: u8 = 77;

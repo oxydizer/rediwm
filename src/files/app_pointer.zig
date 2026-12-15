@@ -84,6 +84,7 @@ pub fn toggleInlinePermission(self: *App, hit: PermissionHit) void {
 pub fn hoverKey(self: *App) usize {
     const x = self.mouse_x;
     const y = self.mouse_y;
+    if (@import("app_chooser_completion.zig").covers(self, x, y)) return 0;
     if (self.dialog) |dlg| {
         if (dlg.kind == .properties) return switch (dlg.properties.?.hit(self.w, self.h, x, y)) {
             .none => 0,
@@ -331,6 +332,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     const old_hover = self.hoverKey();
     self.mouse_x = x;
     self.mouse_y = y;
+    @import("app_chooser_completion.zig").motion(self, old_x, old_y);
     self.bookmarkMotion(x, y);
     self.updateToolbarSurface();
     self.updateSidebarSurface();
@@ -442,6 +444,7 @@ pub fn updateSelectionBand(self: *App) void {
             rect.y < y + @as(f64, @floatFromInt(self.cardHeight())) and rect.y + rect.h > y;
         item.selected = if (band.toggle) item.selected_before_band != hit else hit or (band.extend and item.selected_before_band);
     }
+    _ = @import("app_chooser_multiple.zig").rowsChanged(self);
     self.invalidate();
 }
 

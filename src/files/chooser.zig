@@ -31,7 +31,7 @@ pub const Result = struct {
     choices: []const []const u8 = &.{},
 };
 
-pub fn matches(filter: Filter, name: []const u8) bool {
+pub fn matches(filter: Filter, name: []const u8, comptime mime: enum { live, cached }) bool {
     var name_buf: [4096]u8 = undefined;
     const zname = std.fmt.bufPrintSentinel(&name_buf, "{s}", .{name}, 0) catch return false;
     for (filter.rules) |rule| {
@@ -40,7 +40,7 @@ pub fn matches(filter: Filter, name: []const u8) bool {
         if (rule.kind == 0) {
             if (c.fnmatch(pattern, zname, 0) == 0) return true;
         } else if (rule.kind == 1) {
-            if (mime_db.isA(mime_db.guess(name), rule.value)) return true;
+            if (if (mime == .cached) mime_db.cachedNameIsA(name, rule.value) else mime_db.isA(mime_db.guess(name), rule.value)) return true;
         }
     }
     return false;
@@ -51,9 +51,9 @@ pub fn validName(name: []const u8) bool {
 }
 
 test "chooser filters preserve glob semantics and MIME inheritance" {
-    try std.testing.expect(matches(.{ .name = "Images", .rules = &.{.{ .kind = 0, .value = "*.png" }} }, "a.png"));
-    try std.testing.expect(!matches(.{ .name = "Images", .rules = &.{.{ .kind = 0, .value = "*.png" }} }, "a.txt"));
-    try std.testing.expect(matches(.{ .name = "Text", .rules = &.{.{ .kind = 1, .value = "text/plain" }} }, "a.txt"));
+    try std.testing.expect(matches(.{ .name = "Images", .rules = &.{.{ .kind = 0, .value = "*.png" }} }, "a.png", .live));
+    try std.testing.expect(!matches(.{ .name = "Images", .rules = &.{.{ .kind = 0, .value = "*.png" }} }, "a.txt", .live));
+    try std.testing.expect(matches(.{ .name = "Text", .rules = &.{.{ .kind = 1, .value = "text/plain" }} }, "a.txt", .live));
     try std.testing.expect(!validName("../outside"));
     try std.testing.expect(validName("a\nquoted\".txt"));
 }

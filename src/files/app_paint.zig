@@ -220,9 +220,11 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     self.renderTerminal(cr);
 
     self.filename_tip_rect = null;
-    if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null and self.selection_band == null) self.renderFilenameTip(cr);
+    if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null and self.selection_band == null and
+        @import("app_chooser_completion.zig").layout(self) == null) self.renderFilenameTip(cr);
     self.renderPermissionTip(cr);
     self.renderPlaylistTip(cr);
+    @import("app_chooser_completion.zig").render(self, cr);
     if (self.menu != null) self.renderMenu(cr);
     if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null) self.renderTorrentTip(cr);
 
@@ -364,6 +366,7 @@ pub fn editorTextArea(self: *App) header.Rect {
 }
 
 pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
+    if (@import("app_chooser_completion.zig").covers(self, x, y)) return "default";
     if (@import("app_audio_playlist.zig").cursor(self)) |cursor| return cursor;
     if (self.terminal.resize != null or self.overTerminalDivider(x, y)) return "row-resize";
     if (self.dialog == null and self.menu == null) {
@@ -517,11 +520,13 @@ pub fn pressNameEditor(self: *App, edit: *Editor, x: f64, y: f64, mode: @import(
     }
     const count = edit.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
     self.text_dragging = editor_field.applyHit(edit, hit, mode, count, self.shift);
+    if (edit == &self.filename) @import("app_chooser_completion.zig").noteCaret(self);
 }
 
 pub fn placeCaret(self: *App, x: f64, extend: bool) void {
     const edit = self.activeEditor() orelse return;
     editor_field.placeCaret(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, extend, self.text_dragging);
+    if (edit == &self.filename) @import("app_chooser_completion.zig").noteCaret(self);
 }
 
 /// The focused field's caret in app coordinates. text-input-v3 anchors the
@@ -544,6 +549,8 @@ pub fn editorCaretRect(self: *App) ?header.Rect {
 }
 
 pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect, focused: bool, search: bool) void {
+    const completion = @import("app_chooser_completion.zig");
+    const ghost: completion.Ghost = if (edit == &self.filename and focused) completion.ghost(self) else .{};
     const hint: ?[]const u8 = if (search)
         tr("Search this folder")
     else if (self.dialog != null and self.dialog.?.kind == .torrent_source and edit == &self.dialog.?.edit)
@@ -558,6 +565,8 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
         .compact = isHeaderEditor(self, edit),
         .hint = hint,
         .preedit = if (self.preedit_editor == edit) self.preedit.items else "",
+        .ghost_suffix = ghost.suffix,
+        .ghost_slash = ghost.slash,
     });
 }
 

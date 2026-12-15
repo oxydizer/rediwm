@@ -17,7 +17,7 @@ pub const Autosave = struct {
     restore_timer: *wl.EventSource,
     prepare_idle: ?*wl.EventSource = null,
     save_pending: bool = false,
-    workspace_hash: ?u64 = null,
+    writer: Writer,
     workspace_restore: ?persistence.Restore = null,
 
     pub fn create(server: *Server) !*Autosave {
@@ -27,7 +27,7 @@ pub const Autosave = struct {
         const save_timer = try loop.addTimer(*Autosave, onSaveTimer, self);
         errdefer save_timer.remove();
         const restore_timer = try loop.addTimer(*Autosave, onRestoreDeadline, self);
-        self.* = .{ .server = server, .save_timer = save_timer, .restore_timer = restore_timer };
+        self.* = .{ .server = server, .save_timer = save_timer, .restore_timer = restore_timer, .writer = .{ .io = server.io } };
 
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
@@ -49,6 +49,7 @@ pub const Autosave = struct {
         self.cancelWorkspaceRestore();
         self.save_timer.remove();
         self.restore_timer.remove();
+        self.writer.finish();
         gpa.destroy(self);
     }
 
@@ -80,13 +81,19 @@ pub const Autosave = struct {
     }
 
     pub fn saveNow(self: *Autosave) void {
-        if (!self.server.world.workspaces.active) return;
-        var arena = std.heap.ArenaAllocator.init(gpa);
-        defer arena.deinit();
-        if (workspacePath(arena.allocator(), self.server)) |path|
-            persistence.save(self.server, path, &self.workspace_hash) catch |err| {
-                log.warn("workspace autosave: {s}", .{@errorName(err)});
-            };
+        if (self.server.greeter_mode or !self.server.world.workspaces.active) return;
+        self.queueSnapshot() catch |err| log.warn("workspace autosave: {s}", .{@errorName(err)});
+    }
+
+    fn queueSnapshot(self: *Autosave) !void {
+        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        errdefer arena.deinit();
+        const path = workspacePath(arena.allocator(), self.server) orelse {
+            arena.deinit();
+            return;
+        };
+        const bytes = try persistence.snapshot(self.server, arena.allocator());
+        try self.writer.submit(.{ .arena = arena, .path = path, .bytes = bytes });
     }
 
     pub fn mapped(self: *Autosave, top: *Top) void {
@@ -134,3 +141,58 @@ fn workspacePath(a: std.mem.Allocator, server: *Server) ?[]const u8 {
     const dir = (window_sizes.resolveStateDir(a, server.environ) catch return null) orelse return null;
     return std.fmt.allocPrint(a, "{s}/workspace-layout.json", .{dir}) catch null;
 }
+
+/// One active write and at most one replacement. The worker owns the hash
+/// of the last successful rename. Never hold the queue lock over storage I/O.
+const Writer = struct {
+    const Snapshot = struct {
+        arena: std.heap.ArenaAllocator,
+        path: []const u8,
+        bytes: []const u8,
+    };
+
+    io: std.Io,
+    thread: ?std.Thread = null,
+    mutex: std.Io.Mutex = .init,
+    ready: std.Io.Condition = .init,
+    pending: ?Snapshot = null,
+    closing: bool = false,
+
+    fn submit(self: *Writer, snapshot: Snapshot) !void {
+        if (self.thread == null) self.thread = try std.Thread.spawn(.{}, run, .{self});
+        self.mutex.lockUncancelable(self.io);
+        var previous = self.pending;
+        self.pending = snapshot;
+        self.mutex.unlock(self.io);
+        self.ready.signal(self.io);
+        if (previous) |*old| old.arena.deinit();
+    }
+
+    fn take(self: *Writer) ?Snapshot {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        while (self.pending == null and !self.closing)
+            self.ready.waitUncancelable(self.io, &self.mutex);
+        const next = self.pending;
+        self.pending = null;
+        return next;
+    }
+
+    fn run(self: *Writer) void {
+        var last_hash: ?u64 = null;
+        while (self.take()) |next| {
+            defer next.arena.deinit();
+            persistence.writeSnapshot(self.io, next.path, next.bytes, &last_hash) catch |err|
+                log.warn("workspace autosave: {s}", .{@errorName(err)});
+        }
+    }
+
+    fn finish(self: *Writer) void {
+        const thread = self.thread orelse return;
+        self.mutex.lockUncancelable(self.io);
+        self.closing = true;
+        self.mutex.unlock(self.io);
+        self.ready.signal(self.io);
+        thread.join();
+    }
+};

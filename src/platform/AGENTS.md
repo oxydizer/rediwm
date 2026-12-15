@@ -91,11 +91,15 @@ any target). FreeBSD notes are in `docs/plans/freebsd.md`.
   `CAP_SYS_NICE`. Lowering `RLIMIT_RTTIME` is permanent and launched programs
   inherit the lower hard limit. `exec` keeps the policy but not the handler:
   `setNormal` must succeed before re-executing, and process entry drops
-  inherited real time, else guards it, else refuses to start
-  (`src/scheduling.zig` `protectInheritedRealtime`). Once a real-time
+  inherited Linux elevation (including negative nice) before workers start.
+  Keeping real time requires reset-on-fork and a guard, otherwise startup
+  fails (`src/scheduling.zig` `protectInheritedScheduling`). RTKit cannot
+  increase the local 200 ms hard ceiling. Once a real-time
   request's outcome is unknown, the guard stays for the rest of the process
-  and the compositor restarts in place instead of through `exec`. Linux only; elsewhere everything reports
-  `Unsupported`.
+  and the compositor restarts in place instead of through `exec`. FreeBSD
+  reads the native thread class and priority with `rtprio_thread` and process
+  nice with `getpriority`. This is diagnostic only. Keep elevation gated by
+  `supports_elevation`, independent of whether `current()` succeeds.
 
 Still direct Linux calls (later steps of the plan): the DM's event loop and
 process calls (`signalfd`, `epoll`, `poll`, `fork`, `kill`, `wait4`; it is not
