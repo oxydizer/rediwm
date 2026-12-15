@@ -130,6 +130,12 @@ class TouchPeer:
     def wait(self, marker):
         wait(lambda: marker in self.text(), f"peer missing {marker!r}: {self.text()[-800:]}")
 
+    def sync(self):
+        expected = self.text().count("sync-done") + 1
+        self.process.stdin.write("sync\n")
+        self.process.stdin.flush()
+        wait(lambda: self.text().count("sync-done") == expected, "peer event barrier")
+
     def close(self):
         self.process.stdin.write("quit\n")
         self.process.stdin.flush()
@@ -357,9 +363,11 @@ def run_session(fixture, ipc, restart):
         identity_b = by_name(ipc, "Fixture Touchscreen B")["id"]
         ipc.action("set_touch_mapping", {"id": identity_b, "output": peer_output})
         fixture.wait_mapped(1, peer_output)
-        assert ipc.get_input_state()["held_buttons"], "unrelated mapping released the active press"
+        peer.sync()
+        assert "pointer-button 272 release" not in peer.text(), "unrelated mapping released the active press"
         fixture.command(DISCONNECT, 1)
-        assert ipc.get_input_state()["held_buttons"], "unrelated disconnect released the active press"
+        peer.sync()
+        assert "pointer-button 272 release" not in peer.text(), "unrelated disconnect released the active press"
         print("PASS: unrelated mapping changes preserve pointer emulation")
         ipc.action("set_touch_mapping", {"id": identity_a, "output": "HEADLESS-1" if peer_output == "HEADLESS-2" else "HEADLESS-2"})
         peer.wait("pointer-button 272 release")
