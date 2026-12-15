@@ -360,6 +360,9 @@ pub fn key(app: *App, sym: u32) bool {
         sync(app);
         return layout(app) != null or state.ranking or state.remote_pending or state.requested or currentSnapshot(app) == null;
     }
+    // A caret returning to the end re-enables completion. The next Right
+    // may accept the suffix after refreshing the current query.
+    if (sym == c.XKB_KEY_Right and state.requested and !state.complete) sync(app);
     _ = layout(app) orelse return false;
     switch (sym) {
         c.XKB_KEY_Tab => accept(app, state.highlight, false),
