@@ -327,6 +327,29 @@ test "a whole window snaps to the nearer edge of any segment, its own client's t
     try std.testing.expectEqual(@as(usize, 1), tt.snapToEdge(1, &.{}, 1));
 }
 
+test "a segment's icon shows in its first tab, and in the first tab shown when scrolled into it" {
+    var split = strip();
+    split.segments = &.{ .{ .start = 0, .len = 2, .owner = 1 }, .{ .start = 2, .len = 1, .owner = 2 } };
+    split.segment_icons = &.{ .generic, .none };
+    try std.testing.expect(split.segmentIcon(0, 0) != null);
+    try std.testing.expect(split.segmentIcon(1, 0) == null);
+    try std.testing.expect(split.segmentIcon(1, 1) != null);
+    // Not loaded yet: nothing.
+    try std.testing.expect(split.segmentIcon(2, 0) == null);
+    // No icons without one per segment.
+    split.segment_icons = &.{.generic};
+    try std.testing.expect(split.segmentIcon(0, 0) == null);
+}
+
+test "segment icons change the layout hash when they load" {
+    var split = strip();
+    split.segments = &.{ .{ .start = 0, .len = 2, .owner = 1 }, .{ .start = 2, .len = 1, .owner = 2 } };
+    split.segment_icons = &.{ .none, .generic };
+    var loaded = split;
+    loaded.segment_icons = &.{ .{ .image = .{ .id = 7, .image = .{ .pixels = &.{}, .width = 0, .height = 0 } } }, .generic };
+    try std.testing.expect(tt.layoutHash(split) != tt.layoutHash(loaded));
+}
+
 test "segments change the layout hash only when present" {
     const plain = strip();
     var split = strip();

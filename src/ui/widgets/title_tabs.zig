@@ -35,6 +35,24 @@ pub const Tab = struct {
 /// `owner` tells the clients apart, so tabs of one client are never snapped.
 pub const Segment = struct { start: usize, len: usize, owner: u32 };
 
+/// The application icon at the start of a segment, shown when a strip mixes
+/// applications. The strip's owner looks it up from the window's app id, never
+/// from the client, so one application can't dress its tabs as another's.
+pub const SegmentIcon = union(enum) {
+    /// Not loaded yet: nothing is drawn until it is.
+    none,
+    /// No icon for the app id: the generic application glyph.
+    generic,
+    /// `id` changes when the picture does (the icon service's handle).
+    image: struct { id: u64, image: @import("../paint.zig").Image },
+
+    fn hashInto(icon: SegmentIcon, h: *std.hash.Wyhash) void {
+        const tag: u8 = @backingInt(std.meta.activeTag(icon));
+        h.update(&.{tag});
+        if (icon == .image) h.update(std.mem.asBytes(&icon.image.id));
+    }
+};
+
 /// Packs a member's slot in its tab group and the id its client gave a tab
 /// into one strip id. Slot 0 keeps the client's id unchanged, so a window that
 /// is not in a group has the ids it always had.
@@ -100,7 +118,21 @@ pub const Strip = struct {
     /// Empty for a window holding one application's window: its tabs are one
     /// segment. Otherwise covers `tabs` in order, one entry per member.
     segments: []const Segment = &.{},
+    /// Empty, or one per segment: the icon painted in each segment's first
+    /// tab (and in the first tab shown when the strip is scrolled into it).
+    segment_icons: []const SegmentIcon = &.{},
     spinner_phase: u5 = 0,
+
+    /// The icon to paint in tab `index`, if any; `first` is the first tab shown.
+    pub fn segmentIcon(strip: Strip, index: usize, first: usize) ?SegmentIcon {
+        if (strip.segment_icons.len != strip.segments.len) return null;
+        for (strip.segments, strip.segment_icons) |segment, icon| {
+            if (index < segment.start or index >= segment.start + segment.len) continue;
+            if (index != segment.start and index != first) return null;
+            return if (icon == .none) null else icon;
+        }
+        return null;
+    }
 
     pub fn hasSpinner(strip: Strip, layout: Geometry) bool {
         for (strip.tabs[layout.first..][0..layout.count]) |tab| {
@@ -241,6 +273,7 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
     h.update(std.mem.asBytes(&drop));
     // Hashed only when present, so a strip without segments hashes as before.
     for (strip.segments) |segment| h.update(std.mem.asBytes(&segment));
+    for (strip.segment_icons) |icon| icon.hashInto(&h);
     for (strip.tabs) |entry| {
         h.update(std.mem.asBytes(&entry.id));
         if (include_titles) {

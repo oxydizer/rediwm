@@ -23,6 +23,8 @@ front: *Toplevel,
 segments: [max_members]@import("ui").widgets.title_tabs.Segment = undefined,
 /// The member slot of each of `segments`: members without tabs have none.
 segment_slots: [max_members]usize = undefined,
+/// The app icon of each of `segments`, used while the strip mixes clients.
+segment_icons: [max_members]@import("ui").widgets.title_tabs.SegmentIcon = undefined,
 /// The member asked to close by `close`: when it goes, the next front is
 /// asked. Null when the group is not closing. Set only through `setClosing`.
 closing: ?*Toplevel = null,

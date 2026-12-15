@@ -225,9 +225,8 @@ integration suites for what changed.
   text-input-v3 `leave` and `enter` with the Editor's find bar and the
   Terminal's IME open.
 * **Decided:** the close button closes the whole group (step 3b).
-* **Open:** should a group whose members are all one client look exactly like
-  today's single window (no segment icons)? Proposed: yes, icons only when
-  clients mix.
+* **Decided:** a group whose members are all one client has no segment icons
+  (step 3c).
 * **Open:** should Always on Top and floating be set per group (proposed) or
   stay per member?
 
@@ -299,7 +298,17 @@ integration suites for what changed.
   hides only that warning. A clean order needs a new interface name
   (`rediwm_titlebar_tabs_v2`, proposed in #308); do it only together with another change that
   breaks the protocol anyway.
-  Still to do in phase 1: segment icons in mixed strips, a tiled front's
+* Phase 1, step 3c (segment icons): when a group's strip mixes clients,
+  `Strip.segment_icons` holds one `SegmentIcon` per segment, looked up from
+  the member's app id at the titlebar icon's size (`segmentIcons` in
+  `toplevel/tabs.zig`, sharing that cache entry). The painter draws it
+  inside the segment's first tab, before the title, and in the first tab
+  shown when the strip is scrolled into a segment, so tab geometry, hit
+  testing and the drag arithmetic are unchanged. A missing icon draws the
+  generic glyph; one still loading draws nothing until the icon service's
+  wake repaints the chrome (icon ids are in the layout hash). A group of one
+  client's windows has no icons and looks like a single window.
+  Still to do in phase 1: a tiled front's
   slot handed over (the new front is laid out afresh, and a window that
   leaves by drag is placed under the pointer even if tiling then moves it),
   Always on Top per group, and one taskbar entry per group checked against

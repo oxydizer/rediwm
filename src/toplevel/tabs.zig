@@ -71,8 +71,30 @@ fn fillGroup(group: *TabGroup, shown: *Toplevel, storage: *[max_tabs]chrome_tabs
     }
     strip.tabs = storage[0..count];
     strip.segments = group.segments[0..segments];
+    strip.segment_icons = segmentIcons(group, shown, segments);
     strip.leading = if (shown.titlebar_tabs) |published| published.leading else false;
     return selected;
+}
+
+/// Each segment's app icon, from its window's app id, when the strip mixes
+/// clients; none when every segment is one client's, which then looks like
+/// any window of that client.
+fn segmentIcons(group: *TabGroup, shown: *Toplevel, segments: usize) []const title_tabs.SegmentIcon {
+    if (segments < 2) return &.{};
+    const owner = group.segments[0].owner;
+    for (group.segments[1..segments]) |segment| {
+        if (segment.owner != owner) break;
+    } else return &.{};
+    // The size of the titlebar icon, so the lookup shares its cache entry.
+    const side = geometry.devicePixels(shown.chromeMetrics().iconSize(), shown.render_scale);
+    for (group.segment_slots[0..segments], group.segment_icons[0..segments]) |slot, *icon| {
+        icon.* = switch (shown.server.iconLookup(group.members.items[slot].appId(), side)) {
+            .ready => |entry| .{ .image = .{ .id = entry.id, .image = .{ .pixels = entry.pixels, .width = entry.size, .height = entry.size } } },
+            .pending => .none,
+            .missing => .generic,
+        };
+    }
+    return group.segment_icons[0..segments];
 }
 
 /// A tab of the strip a window shows: the window whose client published it

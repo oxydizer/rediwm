@@ -62,6 +62,17 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
         var left = rect.x + 12 * density;
         var close = layout.close(i);
         close.x += rect.x - layout.tab(i).x;
+        if (strip.segmentIcon(layout.first + i, layout.first)) |icon| {
+            const side = @min(16 * density, rect.h - 6);
+            if (left + side <= close.x - 3) {
+                const y = rect.y + (rect.h - side) / 2;
+                switch (icon) {
+                    .image => |shown| renderer.drawImageCover(left, y, side, side, 0, shown.image),
+                    else => renderer.drawIcon(left, y, side, side, .{ .id = .generic, .color = theme.global.window_fg }),
+                }
+                left += side + 5 * density;
+            }
+        }
         if (tab.progress.state != .hidden and left + 11 * density <= close.x - 3) {
             progress_ring.paint(renderer, left + 5.5 * density, rect.y + rect.h / 2, density, tab.progress, strip.spinner_phase);
             left += 16 * density;
