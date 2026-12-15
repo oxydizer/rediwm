@@ -249,9 +249,10 @@ def run():
                 print("single-file completion submits files and navigates folders, and Escape preserves literal input", flush=True)
 
                 multiple = {"multiple": GLib.Variant("b", True)}
-                named_file = docs / r'space, quote " and backslash \ é.txt'
+                # The virtual keyboard's type_text helper types ASCII only.
+                named_file = docs / r'space, quote " and backslash \ name.txt'
                 named_file.touch()
-                quoted = json.dumps(named_file.name, ensure_ascii=False)
+                quoted = json.dumps(named_file.name)
                 request = start("OpenFile", multiple)
                 key(15)
                 ipc.type_text("al")
