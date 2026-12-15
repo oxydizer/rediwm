@@ -238,7 +238,7 @@ test "prototype button states retain neutral premultiplied fills" {
     try std.testing.expectEqual(@as(u32, 0x14141414), pixels[15 * 30 + 15]);
 }
 
-test "popup control faces hide smoke while empty space and ghost buttons stay clear" {
+test "popup control faces dim smoke while empty space and ghost buttons stay clear" {
     const Callback = struct {
         fn click(_: ?*anyopaque, _: usize) void {}
         fn slide(_: ?*anyopaque, _: usize, _: f32) void {}
@@ -276,10 +276,12 @@ test "popup control faces hide smoke while empty space and ghost buttons stay cl
         paintButton(&button, button.kind.button, &r);
         @import("paint_widgets.zig").paintSelect(&select, select.kind.select, &r);
         @import("paint_widgets.zig").paintSlider(&slider, slider.kind.slider, &r);
-        // Solid interiors are independent of the smoke behind this buffer.
+        // The interiors pass some of the projected light, even in shaded mode.
         for ([_]usize{ 18 * 120 + 19, 18 * 120 + 63, 52 * 120 + 88 }) |pixel| {
-            try std.testing.expectEqual(@as(u32, 255), pixels[pixel] >> 24);
+            const alpha = pixels[pixel] >> 24;
+            try std.testing.expect(alpha > 0 and alpha < 255);
         }
+        const backed_button = pixels[18 * 120 + 19] >> 24;
         try std.testing.expectEqual(@as(u32, 0), pixels[36 * 120 + 19]);
         try std.testing.expectEqual(@as(u32, 0), pixels[0]);
         @memset(&pixels, 0);
@@ -287,7 +289,20 @@ test "popup control faces hide smoke while empty space and ghost buttons stay cl
         try std.testing.expectEqual(@as(u32, 0), pixels[18 * 120 + 19]);
         r.control_backing = null;
         paintButton(&button, button.kind.button, &r);
-        try std.testing.expect(pixels[18 * 120 + 19] >> 24 < 255);
+        try std.testing.expect(pixels[18 * 120 + 19] >> 24 < backed_button);
+    }
+}
+
+test "popup face tint retains most of the theme's backdrop transmission" {
+    var pixels: [1]u32 = @splat(0);
+    var renderer = Renderer.init(&pixels, 1, 1, 1);
+    renderer.control_backing = .{ 0.2, 0.2, 0.2 };
+    const rgba = renderer.controlFace(.{ 1, 1, 1, 0.25 });
+    try std.testing.expectApproxEqAbs(@as(f32, 0.45), 1 - rgba[3], 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.31), rgba[0] * rgba[3], 0.0001);
+    for ([_]f32{ 0, 1 }) |alpha| {
+        const face = [4]f32{ 1, 1, 1, alpha };
+        try std.testing.expectEqual(face, renderer.controlFace(face));
     }
 }
 
