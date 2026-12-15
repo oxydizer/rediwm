@@ -1061,7 +1061,17 @@ def run_windows():
                 client.wait_for("menu_closed", timeout_ms=5000)
 
                 open_app()
-                client.click_at(*reveal(lambda: next(w for w in widgets() if w.get("label") == "Close All Windows")))
+                def close_all_button():
+                    return next(w for w in named("drill_window_action") if w.get("label") == "Close All Windows")
+
+                before_scroll = close_all_button()["global_box"]
+                viewport = named("results")[0]["global_box"]
+                assert before_scroll["y"] + before_scroll["height"] <= viewport["y"], (before_scroll, viewport)
+                client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
+                client.scroll(0, 130)
+                client.wait_for_frame()
+                assert close_all_button()["global_box"] == before_scroll, "window actions moved while previews scrolled"
+                client.click_at(*centre(close_all_button()))
                 wait_for(lambda: not client.get_windows(), "Close All Windows left windows")
                 wait_for(lambda: not named("drill_back"), "the menu stayed on a closed app")
                 print("Running apps open to their windows: focus, close, back and close all")

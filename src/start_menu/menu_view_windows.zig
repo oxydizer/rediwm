@@ -68,7 +68,7 @@ pub fn rowCount(spec: Spec) usize {
 /// The children of the body's scroll container.
 pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme, available_width: f32) ![]Widget {
     var kids: std.ArrayList(Widget) = .empty;
-    try kids.append(a, try backRow(a, owner, spec, theme));
+    if (!spec.preview_cards) try kids.append(a, try backRow(a, owner, spec, theme));
     try kids.append(a, try heading(a, i18n.tr("Open Windows"), theme));
     for (spec.windows, 0..) |window, i| {
         // Scroll placement reuses the measured child height. A spacer
@@ -79,7 +79,7 @@ pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme, availab
         else
             try windowRow(a, owner, spec, window, i, theme));
     }
-    if (spec.actions.len > 0) {
+    if (!spec.preview_cards and spec.actions.len > 0) {
         try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 6 } });
         try kids.append(a, try heading(a, i18n.tr("Window Manager"), theme));
         if (spec.action_columns > 1) {
@@ -109,7 +109,7 @@ fn rowStyles(theme: Theme, selected: bool) struct { base: layout.RectStyle, hove
     };
 }
 
-fn backRow(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) !Widget {
+pub fn backRow(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) !Widget {
     const styles = rowStyles(theme, false);
     const count = try i18n.allocPrint(a, i18n.trn("{count} window", "{count} windows", spec.windows.len), .{ .count = spec.windows.len });
     return .{
@@ -237,16 +237,81 @@ fn windowRow(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index
     };
 }
 
-fn actionRow(a: Allocator, owner: ?*anyopaque, spec: Spec, row: ActionRow, index: usize, theme: Theme) !Widget {
-    const selected = spec.selected == spec.windows.len + index;
-    const styles = rowStyles(theme, selected);
-    const danger = row.action == .close_all;
-    const icon: layout.IconId = switch (row.action) {
+const action_bar_name = "drill_actions";
+const action_hint_name = "drill_action_hint";
+
+fn actionIcon(action: Action) layout.IconId {
+    return switch (action) {
         .new_window => .plus,
         .move_here => .squares,
         .toggle_split => .desktop_tiles,
         .close_all => .close,
     };
+}
+
+/// Sibling of the scrolling body. Start users can reach every app-wide
+/// command even when the result viewport is scrolled to its last card.
+pub fn actionBar(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) !Widget {
+    const kids = try a.alloc(Widget, spec.actions.len + 1);
+    kids[0] = .{
+        .name = action_hint_name,
+        .kind = .{ .text = .{ .content = i18n.tr("Window Manager"), .font_size = 11.5, .weight = 600, .color = theme.dim } },
+        .width = .{ .flex = 1 },
+        .height = .{ .fixed = 30 },
+    };
+    for (spec.actions, 0..) |row, index| {
+        var button = iconButton("drill_window_action", actionIcon(row.action), row.label, owner, index, spec.callbacks.action);
+        button.width = .{ .fixed = 30 };
+        button.height = .{ .fixed = 30 };
+        button.kind.button.variant = .secondary;
+        button.kind.button.destructive = row.action == .close_all;
+        button.kind.button.selected = spec.selected == spec.windows.len + index;
+        kids[index + 1] = button;
+    }
+    return .{
+        .name = action_bar_name,
+        .kind = .container,
+        .direction = .row,
+        .@"align" = .center,
+        .gap = 5,
+        .padding = .{ .left = 15, .right = 12, .top = 3, .bottom = 6 },
+        .width = .{ .percent = 1 },
+        .height = .{ .fixed = 39 },
+        .children = kids,
+    };
+}
+
+/// Explain an icon in place on hover or keyboard selection. The label has
+/// fixed height and flex width, so changing it never relays out the cards.
+pub fn syncActionHint(root: *Widget, focused: ?*const Widget) bool {
+    for (root.children) |*bar| {
+        if (!std.mem.eql(u8, bar.name orelse "", action_bar_name)) continue;
+        const hint = &bar.children[0];
+        var label = i18n.tr("Window Manager");
+        for (bar.children[1..]) |*button| {
+            const data = button.kind.button;
+            if (data.selected or focused == button) label = data.label;
+        }
+        for (bar.children[1..]) |*button| {
+            const data = button.kind.button;
+            if (data.state == .hover or data.state == .press) {
+                label = data.label;
+                break;
+            }
+        }
+        if (std.mem.eql(u8, hint.kind.text.content, label)) return false;
+        hint.kind.text.content = label;
+        hint.markPaintDirty();
+        return true;
+    }
+    return false;
+}
+
+fn actionRow(a: Allocator, owner: ?*anyopaque, spec: Spec, row: ActionRow, index: usize, theme: Theme) !Widget {
+    const selected = spec.selected == spec.windows.len + index;
+    const styles = rowStyles(theme, selected);
+    const danger = row.action == .close_all;
+    const icon = actionIcon(row.action);
     var kids: std.ArrayList(Widget) = .empty;
     try kids.append(a, try leadingIcon(a, icon, if (danger) theme.danger else theme.dim, 14));
     try kids.append(a, .{ .kind = .{ .text = .{ .content = row.label, .font_size = 13, .color = if (danger) theme.danger else theme.fg } }, .width = .{ .flex = 1 } });

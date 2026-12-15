@@ -147,6 +147,12 @@ fn loadStartIcons(menu: *StartMenu) bool {
     var changed = false;
     var first_visible: ?usize = null;
     var last_visible: usize = 0;
+    // Start pins the app identity above the scrolling results. The centred
+    // launcher retains its original back row within the result viewport.
+    for (menu.root.children) |*child| {
+        if (std.mem.eql(u8, child.name orelse "", "drill_back"))
+            changed = loadItemIcon(menu, &menu.root, child, &child.children[1], 32, child.kind.row.id) or changed;
+    }
     for (viewport.children) |*child| {
         if (std.mem.eql(u8, child.name orelse "", "drill_back")) {
             changed = loadItemIcon(menu, viewport, child, &child.children[1], 32, child.kind.row.id) or changed;

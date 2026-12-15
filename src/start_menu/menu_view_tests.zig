@@ -292,3 +292,40 @@ test "Start preview cards keep their layout through wheel and scrollbar movement
     try std.testing.expectEqual(initial_height, card.computed_height);
     try std.testing.expectEqual(initial_close_y, close.computed_y - card.computed_y);
 }
+
+test "Start preview action bar is pinned and identifies an icon on hover" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const windows = [_]view.windows_view.Window{
+        .{ .title = "First", .detail = "WS 1 · Tiled" },
+        .{ .title = "Second", .detail = "WS 2 · Tiled" },
+    };
+    const actions = [_]view.windows_view.ActionRow{
+        .{ .action = .new_window, .label = "Open New Window" },
+        .{ .action = .close_all, .label = "Close All Windows" },
+    };
+    var s = spec(.home, "");
+    s.windows = .{ .app_index = 1, .app_name = "Files", .windows = &windows, .actions = &actions, .preview_cards = true, .callbacks = windows_callbacks };
+    var root = try view.build(a, s, ui.theme.shellPalette());
+    root.width = .{ .fixed = 432 };
+    root.height = .{ .fixed = 430 };
+    root.linkParents();
+    ui.measure.measureAtScale(&root, 432, 430, 1.5);
+    ui.arrange.arrange(&root, 0, 0, 432, 430);
+    const bar = find(&root, "drill_actions").?;
+    const results = find(&root, "results").?;
+    try std.testing.expect(bar.parent == &root);
+    try std.testing.expect(bar.computed_y + bar.computed_height <= results.computed_y);
+    try std.testing.expect(find(results, "drill_window_action") == null);
+    const original_y = bar.computed_y;
+    ui.widgets.scroll_container.scrollBy(results, 180);
+    try std.testing.expect(results.kind.scroll_container.scroll_offset > 0);
+    try std.testing.expectEqual(original_y, bar.computed_y);
+    bar.children[2].kind.button.state = .hover;
+    try std.testing.expect(view.windows_view.syncActionHint(&root, null));
+    try std.testing.expectEqualStrings("Close All Windows", bar.children[0].kind.text.content);
+    bar.children[2].kind.button.state = .idle;
+    try std.testing.expect(view.windows_view.syncActionHint(&root, &bar.children[1]));
+    try std.testing.expectEqualStrings("Open New Window", bar.children[0].kind.text.content);
+}

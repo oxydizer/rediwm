@@ -50,6 +50,8 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
         menu.dirty = true;
     }
     if (menu.stepHighlights(now_ms)) menu.dirty = true;
+    if (menu.drill != null and @import("menu_view_windows.zig").syncActionHint(&menu.root, menu.dispatcher.focused))
+        menu.dirty = true;
     if (menu.dirty) {
         menu.paintContent();
         // Painting publishes the buffer at its natural size.
