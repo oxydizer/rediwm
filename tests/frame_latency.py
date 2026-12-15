@@ -6,7 +6,7 @@ Needs a compositor built with `-Dframe-trace=true`:
     zig build install -Dframe-trace=true -Doptimize=ReleaseSafe --prefix zig-out/frame-trace-late
 
 Each scenario runs in its own isolated compositor (private runtime dir and
-config, no D-Bus; the host session is never touched) with `late_render` off
+config, no session bus; the host session is never touched) with `late_render` off
 and/or on:
 
   idle     nothing happens: CPU and wakeups must not change
@@ -193,11 +193,17 @@ def session_env(args, tmp):
 def jitter_pointer(ipc, area, seconds, rng):
     """Pointer motion at about 125 Hz with jitter, back and forth across `area` (x, y, w, h)."""
     x0, y0, w, h = area
+    samples = []
     started, count = time.monotonic(), 0
     while time.monotonic() - started < seconds:
         count += 1
-        ipc.move_cursor(int(x0 + w * (0.1 + 0.8 * abs((count % 200) / 100 - 1))), int(y0 + h * (0.3 + 0.4 * abs((count % 50) / 25 - 1))))
+        x = int(x0 + w * (0.1 + 0.8 * abs((count % 200) / 100 - 1)))
+        y = int(y0 + h * (0.3 + 0.4 * abs((count % 50) / 25 - 1)))
+        sent = time.monotonic_ns()
+        ipc.move_cursor(x, y)
+        samples.append((time.monotonic_ns() - sent) / 1e6)
         time.sleep(rng.uniform(.005, .011))
+    return samples
 
 
 def run_scenario(args, scenario, late, probe_bin):
@@ -234,7 +240,7 @@ def run_scenario(args, scenario, late, probe_bin):
                 started = time.monotonic()
                 rng = random.Random(1)
                 if scenario in ("pointer", "event"):
-                    jitter_pointer(ipc, area, args.seconds, rng)
+                    result["pointer_ms"] = jitter_pointer(ipc, area, args.seconds, rng)
                 else:
                     time.sleep(args.seconds)
                 elapsed = time.monotonic() - started
@@ -261,6 +267,11 @@ def summary_row(result, skip):
     _, rows = trace_rows(result["log"], skip)
     late = sum(1 for r in rows if r.get("late"))
     row = f"{result['scenario']:8s} late={'on ' if result['late'] else 'off'} cpu={result['cpu_percent']:5.2f}% wakeups={result['switches_per_s']:7.1f}/s frames={len(rows):5d} late_frames={late:5d}"
+    for line in result["log"].splitlines():
+        if "scheduling): " in line:
+            row += f"\n         {line}"
+    if "pointer_ms" in result:
+        row += "\n         " + stats_line("pointer IPC round trip ms", result["pointer_ms"])
     if probe:
         row += (f"\n{'':9s}commit->photon ms: p50={percentile(probe, 50):6.2f} p95={percentile(probe, 95):6.2f} "
                 f"p99={percentile(probe, 99):6.2f} max={max(probe):6.2f} spread(p99-p50)={percentile(probe, 99) - percentile(probe, 50):5.2f} n={len(probe)}")

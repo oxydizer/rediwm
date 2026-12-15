@@ -399,6 +399,26 @@ builds contain none of it. Headless presents synchronously, so only the cost
 columns mean anything there; presentation latency needs DRM (a spare VT) and
 the `present flags` line showing vsync with a hardware clock.
 
+For Linux scheduling comparisons, run the same workload throughout the
+measurement window. On an unprivileged account without direct RT or nice
+rights, compare these private headless runs.
+
+```sh
+zig build -Dframe-trace=true -Doptimize=ReleaseSafe --prefix zig-out/frame-trace-late
+DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent-rediwm-bus python3 tests/frame_latency.py --late off --scenario event
+prlimit --rttime=0:0 python3 tests/frame_latency.py --late off --scenario event
+python3 tests/frame_latency.py --late off --scenario event
+```
+
+The first disables the system bus for the test process tree. The second
+makes the RT guard ineligible, exercising the nice fallback. The last
+uses automatic scheduling. Check the printed policy, priority, nice and
+any demotion for every run. A refused request can leave multiple runs
+under the same policy. The pointer IPC time includes Python, socket
+transport, compositor dispatch and the reply. Only one request is in
+flight, so long stalls reduce the sample count. See the
+[scheduling investigation](docs/agent-notes/scheduling.md) for limitations.
+
 Audit memory retention with [memory_retention.py](tests/memory_retention.py):
 
 ```sh

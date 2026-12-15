@@ -1144,6 +1144,50 @@ def xwayland_routing():
             stop_process(process)
             log.close()
 
+def blocked_autosave():
+    """A blocked staging file must leave the event loop responsive."""
+    import json
+    with tempfile.TemporaryDirectory(prefix="rediwm-blocked-autosave-") as directory:
+        tmp = Path(directory)
+        saved = tmp / "state/rediwm/workspace-layout.json"
+        saved.parent.mkdir(parents=True)
+        staging = saved.with_suffix(".json.tmp")
+        gate = tmp / "sync-blocked"
+        hook = tmp / "workspace_save_hook.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                        str(Path(__file__).with_name("workspace_save_hook.c")), "-o", str(hook), "-ldl"], check=True)
+        process, log = spawn_compositor(tmp, config_content='[compositor]\ndesktop_mode = "tiling"\n',
+            env_extra={"DBUS_SESSION_BUS_ADDRESS": "", "LD_PRELOAD": str(hook),
+                       "REDIWM_TEST_WORKSPACE_STAGING": str(staging), "REDIWM_TEST_WORKSPACE_GATE": str(gate)})
+        try:
+            with IPCClient(tmp, timeout=5) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=15000)
+
+                def switch(mode):
+                    ipc.action("set_desktop_mode", {"mode": mode, "persist": False})
+
+                switch("canvas")
+                wait_for(gate.exists, "autosave never reached fsync")
+                ipc.move_cursor(150, 150)
+                assert ipc.get_workspaces()[0]["name"] == "Canvas"
+                switch("tiling")
+                ipc.action("set_workspace_layout", {"workspace": 2, "automatic": False})
+                switch("canvas")
+                assert not saved.exists(), "published before the sync completed"
+                # Exit with the latest snapshot still queued behind the first.
+                process.terminate()
+                gate.unlink()
+                assert process.wait(timeout=10) == 0
+                snapshot = json.loads(saved.read_text())
+                assert any(w["id"] == 2 and w["layout"] == "floating" for w in snapshot["workspaces"])
+                assert not staging.exists()
+        finally:
+            gate.unlink(missing_ok=True)
+            stop_process(process)
+            log.close()
+        print("PASS: input and workspace edits during blocked autosave, latest snapshot published", flush=True)
+
+
 def persistence_controls():
     """Rules, Settings, shared IPC, duplicate matching and restart split recovery."""
     import json
@@ -1302,6 +1346,7 @@ if __name__ == "__main__":
     if "--acceptance-only" in sys.argv:
         rollout_acceptance()
         sys.exit(0)
+    blocked_autosave()
     if "--persistence-only" in sys.argv:
         persistence_controls()
         sys.exit(0)
