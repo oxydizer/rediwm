@@ -49,7 +49,10 @@ def run():
                     return {c["window_id"] for bar in ipc.get_shell_state()["taskbars"] for c in bar.get("chips", [])}
 
                 def settled():
-                    ipc.wait_for("window_geometry_settled", timeout_ms=5000)
+                    # Every shown window; hidden members do not move.
+                    for shown in ipc.get_windows():
+                        if not shown["is_minimized"]:
+                            ipc.wait_for("window_geometry_settled", timeout_ms=5000, window_id=shown["id"])
                     ipc.wait_for_frame()
 
                 files, editor, term = start("tabs.files"), start("tabs.editor"), start("tabs.term")
