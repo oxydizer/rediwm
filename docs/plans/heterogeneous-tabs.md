@@ -227,8 +227,7 @@ integration suites for what changed.
 * **Decided:** the close button closes the whole group (step 3b).
 * **Decided:** a group whose members are all one client has no segment icons
   (step 3c).
-* **Open:** should Always on Top and floating be set per group (proposed) or
-  stay per member?
+* **Decided:** Always on Top and floating are the group's (steps 3d, 3e).
 
 ## As built
 
@@ -319,5 +318,11 @@ integration suites for what changed.
   own; one that leaves by drag on a tiling desktop is placed under the
   pointer and then tiled. `tests/tab_groups.py` runs a second session on a
   tiling desktop.
-  Still to do in phase 1: Always on Top per group, and one taskbar entry
-  per group checked against the switcher and cover flow.
+* Phase 1, step 3e (Always on Top per group): `window_stacking.set` on a
+  member gives every member the same choice and tells each member's menu
+  (`publish`); `handOver` gives a new front the old front's effective state
+  and the order is reconciled after the switch. A window that leaves keeps
+  the state it had. `tests/tab_groups.py` sets it from the front's menu,
+  switches, and clears it from the new front's.
+  Still to do in phase 1: one taskbar entry per group checked against the
+  switcher and cover flow.

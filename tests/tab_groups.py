@@ -9,7 +9,8 @@ strip joins it there, in front; dragging it out of a group onto no strip
 takes it out, under the pointer. Closing the window (Alt+F4, like the
 close button) closes every member, one after another, unless the user
 answers one of them (a prompt), which leaves the rest open. On a tiling
-desktop the group keeps one tile whichever member is in front."""
+desktop the group keeps one tile whichever member is in front, and
+Always on Top is the group's."""
 import os
 from pathlib import Path
 import subprocess
@@ -261,7 +262,7 @@ def canvas(ipc, window, start, chips, settled, tmp, process, clients):
 def tiled(ipc, window, start, chips, settled, tmp, process, clients):
     """On a tiling desktop the group keeps one tile: the member that comes to
     the front takes the old front's tile, and the other windows stay put."""
-    del chips, tmp, process, clients
+    del chips, process
 
     def box(name):
         shown = window(name)
@@ -289,6 +290,30 @@ def tiled(ipc, window, start, chips, settled, tmp, process, clients):
     ipc.action("restore_window", {"id": first})
     settled()
     expect("tabs.first", "switching back did not keep the group's tile")
+
+    # Always on Top is the group's: set from the front's menu, the hidden
+    # member's menu hears it and a new front comes forward pinned.
+    def log(name):
+        return (tmp / f"{name}.log").read_text()
+
+    ipc.action("focus_window", {"id": first})
+    settled()
+    clients["tabs.first"].stdin.write("set 1\n")
+    clients["tabs.first"].stdin.flush()
+    wait_for(lambda: window("tabs.first").get("is_always_on_top"), "the front did not become Always on Top")
+    wait_for(lambda: "on_top 1" in log("tabs.second"), "the hidden member's menu was not told")
+    ipc.action("restore_window", {"id": second})
+    settled()
+    expect("tabs.second", "the new front did not take the group's tile")
+    assert window("tabs.second").get("is_always_on_top"), "the new front is not Always on Top"
+    clients["tabs.second"].stdin.write("set 0\n")
+    clients["tabs.second"].stdin.flush()
+    wait_for(lambda: not window("tabs.second").get("is_always_on_top"), "turning Always on Top off did not apply")
+    wait_for(lambda: log("tabs.first").count("on_top 0") >= 2, "the hidden member's menu did not hear it end")
+    ipc.action("restore_window", {"id": first})
+    settled()
+    expect("tabs.first", "switching back did not keep the group's tile")
+    assert not window("tabs.first").get("is_always_on_top")
 
     # The front leaves: the other member keeps the tile, the leaver gets one of its own.
     ipc.action("tab_group_leave", {"id": first})

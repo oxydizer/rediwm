@@ -6,12 +6,13 @@
 //! switcher, start menu). Restoring a hidden member brings it to the front.
 //!
 //! The front's titlebar shows every member's tabs, one segment each; strip
-//! ids pack the member's slot (`toplevel/tabs.zig`, `tabOwner`).
-//!
-//! Not yet: Always on Top stays per window.
+//! ids pack the member's slot (`toplevel/tabs.zig`, `tabOwner`). The group
+//! is one window to the user: its place, layout, float choice and Always on
+//! Top go with the front (`handOver`).
 const std = @import("std");
 const Toplevel = @import("Toplevel.zig");
 const gpa = @import("main.zig").gpa;
+const stacking = @import("window_stacking.zig");
 
 const TabGroup = @This();
 
@@ -201,6 +202,7 @@ fn remove(member: *Toplevel) ?*Toplevel {
         handOver(member, next);
         // A minimized group stays minimized.
         if (!member.minimized) next.restore();
+        stacking.reconcile(next.server);
     }
     if (group.members.items.len > 1) {
         repaint(group.front);
@@ -227,6 +229,7 @@ pub fn bringToFront(member: *Toplevel) void {
     handOver(old, member);
     member.restore();
     old.minimize();
+    stacking.reconcile(member.server);
     repaint(member);
 }
 
@@ -245,6 +248,11 @@ fn handOver(from: *Toplevel, to: *Toplevel) void {
     } else if (to.tile != null) to.dropTile();
     to.auto_float = from.auto_float;
     to.auto_float_override = from.auto_float_override;
+    // Always on Top is the group's too; the new front is raised by its
+    // restore, under or among the pinned windows as that says.
+    const on_top = stacking.alwaysOnTop(from);
+    if (stacking.alwaysOnTop(to) != on_top) to.always_on_top_override = on_top;
+    stacking.publish(to);
     if (from.workspace_id == to.workspace_id) std.mem.swap(u64, &from.workspace_order, &to.workspace_order);
     // It takes `from`'s leaf, not one it may have held before it joined.
     to.auto_reinsert = null;
