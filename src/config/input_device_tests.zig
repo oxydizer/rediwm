@@ -138,3 +138,64 @@ test "reset clears explicit overrides while inheritance indicators reflect prese
     try std.testing.expectEqual(@as(usize, 2), cfg.input_devices.len);
     try std.testing.expectError(error.InvalidValue, device.prepareReset(&cfg, ""));
 }
+
+test "touchscreen output records parse validate and stay independent of pointer overrides" {
+    var cfg = try loader.parse(std.testing.allocator,
+        \\[[input_device]]
+        \\id = "touch-a"
+        \\output = "DP-1"
+        \\[[input_device]]
+        \\id = "touch-b"
+    , "test");
+    defer cfg.deinit();
+    try std.testing.expectEqualStrings("DP-1", device.findOutput(cfg.input_devices, "touch-a").?);
+    try std.testing.expectEqual(@as(?[]const u8, null), device.findOutput(cfg.input_devices, "touch-b"));
+    try std.testing.expectEqual(@as(?[]const u8, null), device.findOutput(cfg.input_devices, "absent"));
+    // A mapping-only record is not a pointer override.
+    try std.testing.expect(!device.hasOverrides(cfg.input_devices, "touch-a"));
+    inline for (.{
+        "[[input_device]]\nid = \"t\"\noutput = \"\"\n",
+        "[[input_device]]\nid = \"t\"\noutput = \"DP-1\"\noutput = \"DP-2\"\n",
+        "[[input_device]]\nid = \"t\"\noutput = 'DP-1'\n",
+        "[[input_device]]\nid = \"t\"\noutput = \"a\\b\"\n",
+    }) |bytes| try std.testing.expectError(error.InvalidConfig, loader.parse(std.testing.allocator, bytes, "invalid-mapping"));
+}
+
+test "record equality is content-based so a re-parsed file stays unchanged" {
+    var first = try loader.parse(std.testing.allocator, "[[input_device]]\nid = \"t\"\noutput = \"DP-1\"\nnatural_scroll = true\n", "one");
+    defer first.deinit();
+    var second = try loader.parse(std.testing.allocator, "[[input_device]]\noutput = \"DP-1\"\nid = \"t\"\nnatural_scroll = true\n", "two");
+    defer second.deinit();
+    try std.testing.expect(device.eql(first.input_devices, second.input_devices));
+}
+
+test "touchscreen mapping changes are unpublished atomic and leave pointer fields intact" {
+    var cfg = try loader.parse(
+        std.testing.allocator,
+        "[[input_device]]\nid = \"touch-a\"\nnatural_scroll = false\n[[input_device]]\nid = \"touch-b\"\noutput = \"DP-2\"\n",
+        "test",
+    );
+    defer cfg.deinit();
+    const set = try device.prepareSetOutput(&cfg, "touch-a", "DP-1");
+    try std.testing.expectEqual(@as(?[]const u8, null), cfg.input_devices[0].output);
+    set.commit(&cfg);
+    try std.testing.expectEqualStrings("DP-1", cfg.input_devices[0].output.?);
+    try std.testing.expectEqual(@as(?bool, false), cfg.input_devices[0].natural_scroll);
+    const unset = try device.prepareUnsetOutput(&cfg, "touch-a");
+    unset.commit(&cfg);
+    try std.testing.expectEqual(@as(?[]const u8, null), cfg.input_devices[0].output);
+    try std.testing.expectEqual(@as(?bool, false), cfg.input_devices[0].natural_scroll);
+    try std.testing.expectEqualStrings("DP-2", cfg.input_devices[1].output.?);
+    try std.testing.expectError(error.InvalidValue, device.prepareSetOutput(&cfg, "touch-a", ""));
+    try std.testing.expectError(error.InvalidValue, device.prepareSetOutput(&cfg, "bad\"id", "DP-1"));
+    try std.testing.expectError(error.InvalidValue, device.prepareSetOutput(&cfg, "touch-a", "no\"quotes"));
+    // Unsetting an absent device neither creates a record nor rewrites the file.
+    const absent = try device.prepareUnsetOutput(&cfg, "absent");
+    try std.testing.expectEqual(@as(?usize, null), absent.index);
+    absent.commit(&cfg);
+    try std.testing.expectEqual(@as(usize, 2), cfg.input_devices.len);
+    // A full device reset drops the mapping with the pointer overrides.
+    const reset = try device.prepareReset(&cfg, "touch-b");
+    reset.commit(&cfg);
+    try std.testing.expectEqual(@as(?[]const u8, null), cfg.input_devices[1].output);
+}

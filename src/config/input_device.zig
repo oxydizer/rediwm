@@ -12,6 +12,10 @@ pub const Record = struct {
     tap_to_click: ?bool = null,
     tap_drag: ?bool = null,
     disable_while_typing: ?bool = null,
+    /// Touchscreen mapping: a connector name. Omitted (or reset) selects
+    /// automatic mapping. String fields need arena ownership and
+    /// content-based comparison, never the scalar machinery.
+    output: ?[]const u8 = null,
 };
 
 pub const Effective = struct {
@@ -29,6 +33,13 @@ pub fn validId(id: []const u8) bool {
     if (id.len == 0 or id.len > 1024) return false;
     for (id) |char| if (char < 0x21 or char > 0x7e or char == '"' or char == '\\') return false;
     return true;
+}
+
+/// Connector names share the identity charset: the save patcher writes them
+/// inside one quoted string without escaping. An absent mapping is automatic;
+/// there is no empty-name form.
+pub fn validOutput(name: []const u8) bool {
+    return validId(name);
 }
 
 pub fn resolve(defaults: loader.InputConfig, records: []const Record, id: ?[]const u8, touchpad: bool) Effective {
@@ -75,15 +86,29 @@ pub fn hasOverrides(records: []const Record, id: ?[]const u8) bool {
     return false;
 }
 
+/// The stored touchscreen mapping, even when its output is not connected.
+pub fn findOutput(records: []const Record, id: []const u8) ?[]const u8 {
+    const record = find(records, id) orelse return null;
+    return record.output;
+}
+
 pub fn eql(first: []const Record, second: []const Record) bool {
     if (first.len != second.len) return false;
     for (first, second) |left, right| {
         if (!std.mem.eql(u8, left.id, right.id)) return false;
+        if (!stringEql(left.output, right.output)) return false;
         inline for (@typeInfo(Effective).@"struct".field_names) |key| {
             if (@field(left, key) != @field(right, key)) return false;
         }
     }
     return true;
+}
+
+/// Arena re-parsing can move a string with identical content; only the
+/// bytes decide equality.
+fn stringEql(first: ?[]const u8, second: ?[]const u8) bool {
+    if (first == null or second == null) return first == null and second == null;
+    return std.mem.eql(u8, first.?, second.?);
 }
 
 pub fn Value(comptime key: []const u8) type {
@@ -148,6 +173,54 @@ pub fn prepareReset(cfg: *loader.Config, id: []const u8) !Prepared {
     return .{ .records = cfg.input_devices, .index = selected, .record = empty };
 }
 
+/// Assign a touchscreen's monitor. The name is duped into cfg's arena before
+/// anything is saved; the caller validates that the output is connected.
+pub fn prepareSetOutput(cfg: *loader.Config, id: []const u8, output: []const u8) !Prepared {
+    if (!validId(id) or !validOutput(output)) return error.InvalidValue;
+    var prepared = try prepareRecord(cfg, id);
+    prepared.record.output = try cfg.arena.allocator().dupe(u8, output);
+    return prepared;
+}
+
+/// Restore automatic mapping, leaving any pointer settings on the same
+/// record. An absent record stays absent: nothing to unset.
+pub fn prepareUnsetOutput(cfg: *loader.Config, id: []const u8) !Prepared {
+    if (!validId(id)) return error.InvalidValue;
+    var selected: ?usize = null;
+    for (cfg.input_devices, 0..) |record, index| {
+        if (!std.mem.eql(u8, record.id, id)) continue;
+        if (selected != null) return error.InvalidConfig;
+        selected = index;
+    }
+    const index = selected orelse return .{ .records = cfg.input_devices, .index = null, .record = .{} };
+    var prepared: Prepared = .{ .records = cfg.input_devices, .index = null, .record = cfg.input_devices[index] };
+    if (cfg.input_devices[index].output != null) {
+        prepared.index = index;
+        prepared.record.output = null;
+    }
+    return prepared;
+}
+
+/// Shared record selection for the mapping mutators.
+fn prepareRecord(cfg: *loader.Config, id: []const u8) !Prepared {
+    var selected: ?usize = null;
+    for (cfg.input_devices, 0..) |record, i| {
+        if (!std.mem.eql(u8, record.id, id)) continue;
+        if (selected != null) return error.InvalidConfig;
+        selected = i;
+    }
+    var prepared: Prepared = undefined;
+    if (selected) |index| {
+        prepared = .{ .records = cfg.input_devices, .index = index, .record = cfg.input_devices[index] };
+    } else {
+        const a = cfg.arena.allocator();
+        const records = try a.alloc(Record, cfg.input_devices.len + 1);
+        @memcpy(records[0..cfg.input_devices.len], cfg.input_devices);
+        prepared = .{ .records = records, .index = cfg.input_devices.len, .record = .{ .id = try a.dupe(u8, id) } };
+    }
+    return prepared;
+}
+
 /// Parser state deliberately notices empty records and duplicate fields, so
 /// neither an incomplete matcher nor last-write-wins can target another device.
 pub const Parser = struct {
@@ -165,6 +238,7 @@ pub const Parser = struct {
 
     pub fn flush(self: *Parser, a: std.mem.Allocator) !void {
         if (!validId(self.current.id)) return error.InvalidIdentity;
+        if (self.current.output) |output| if (!validOutput(output)) return error.InvalidValue;
         for (self.records.items) |record| if (std.mem.eql(u8, record.id, self.current.id)) return error.DuplicateIdentity;
         try self.records.append(a, self.current);
         self.current = .{};

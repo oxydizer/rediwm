@@ -101,6 +101,7 @@ pub const input_device_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(@impo
     .tap_to_click = input_rules.tap_to_click,
     .tap_drag = input_rules.tap_drag,
     .disable_while_typing = input_rules.disable_while_typing,
+    .output = .string,
 };
 
 pub const region_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(RegionConfig), FieldRule, null) = .{

@@ -54,10 +54,10 @@ pub fn persistentId(pointer: *const Pointer) ?[]const u8 {
     while (iterator.next()) |other| {
         if (other == pointer) continue;
         if (other.identity) |other_identity| {
-            if (std.mem.eql(u8, &identity.key, &other_identity.key)) return null;
+            if (std.mem.eql(u8, identity.text(), other_identity.text())) return null;
         }
     }
-    return &identity.key;
+    return identity.text();
 }
 
 fn markIdentityCollisions(pointer: *Pointer) void {
@@ -66,7 +66,7 @@ fn markIdentityCollisions(pointer: *Pointer) void {
     while (iterator.next()) |other| {
         if (other == pointer) continue;
         if (other.identity) |other_identity| {
-            if (std.mem.eql(u8, &identity.key, &other_identity.key)) {
+            if (std.mem.eql(u8, identity.text(), other_identity.text())) {
                 pointer.identity_ambiguous = true;
                 other.identity_ambiguous = true;
             }
@@ -80,7 +80,7 @@ fn reapplyIdentityPeers(pointer: *const Pointer) void {
     while (iterator.next()) |other| {
         if (other == pointer) continue;
         if (other.identity) |other_identity| {
-            if (std.mem.eql(u8, &identity.key, &other_identity.key)) config_apply.applyPointerDevice(other);
+            if (std.mem.eql(u8, identity.text(), other_identity.text())) config_apply.applyPointerDevice(other);
         }
     }
 }

@@ -144,3 +144,76 @@ test "reset persists inheritance leaves absent devices alone and refuses invalid
     defer a.free(invalid_unchanged);
     try std.testing.expectEqualStrings(malformed, invalid_unchanged);
 }
+
+test "touchscreen output persistence adds quotes and replaces in place" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "# preferences\n[[input_device]] # touch\nid = \"touch-a\"\nnatural_scroll = false # wheel\n[[input_device]]\nid = \"touch-b\"\noutput = \"DP-2\" # target\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    try save.saveOutput(a, io, path, "touch-a", "DP-1");
+    const added = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(added);
+    const expected_added = try std.mem.replaceOwned(u8, a, original, "natural_scroll = false # wheel", "natural_scroll = false # wheel\noutput = \"DP-1\"");
+    defer a.free(expected_added);
+    try std.testing.expectEqualStrings(expected_added, added);
+    try save.saveOutput(a, io, path, "touch-a", "HDMI-1");
+    const replaced = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(replaced);
+    const expected_replaced = try std.mem.replaceOwned(u8, a, expected_added, "output = \"DP-1\"", "output = \"HDMI-1\"");
+    defer a.free(expected_replaced);
+    try std.testing.expectEqualStrings(expected_replaced, replaced);
+    var cfg = try loader.parse(a, replaced, "saved");
+    defer cfg.deinit();
+    try std.testing.expectEqualStrings("HDMI-1", device.findOutput(cfg.input_devices, "touch-a").?);
+    try std.testing.expectEqualStrings("DP-2", device.findOutput(cfg.input_devices, "touch-b").?);
+    try std.testing.expectEqual(@as(?bool, false), cfg.input_devices[0].natural_scroll);
+    // Invalid names leave the file untouched.
+    try std.testing.expectError(error.InvalidValue, save.saveOutput(a, io, path, "touch-a", ""));
+    try std.testing.expectError(error.InvalidValue, save.saveOutput(a, io, path, "touch-a", "no\"quotes"));
+    const unchanged = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(unchanged);
+    try std.testing.expectEqualStrings(expected_replaced, unchanged);
+}
+
+test "restoring automatic mapping strips only the output assignment" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "# preferences\n[[input_device]]\nid = \"touch-a\"\nnatural_scroll = false # wheel\noutput = \"DP-1\" # target\n# keep mouse\n[theme]\nfont = \"Example\"\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    try save.unsetOutput(a, io, path, "touch-a");
+    const restored = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(restored);
+    const expected = try std.mem.replaceOwned(u8, a, original, "output = \"DP-1\" # target", "# target");
+    defer a.free(expected);
+    try std.testing.expectEqualStrings(expected, restored);
+    var cfg = try loader.parse(a, restored, "restored");
+    defer cfg.deinit();
+    try std.testing.expectEqual(@as(?[]const u8, null), device.findOutput(cfg.input_devices, "touch-a"));
+    try std.testing.expectEqual(@as(?bool, false), cfg.input_devices[0].natural_scroll);
+    try std.testing.expectEqualStrings("Example", cfg.theme.font);
+    // Nothing stored: the file is not rewritten.
+    try save.unsetOutput(a, io, path, "touch-a");
+    const unchanged = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(unchanged);
+    try std.testing.expectEqualStrings(expected, unchanged);
+    // A whole-record reset drops the mapping as well, comments preserved.
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    try save.reset(a, io, path, "touch-a");
+    const reset = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(reset);
+    const expected_reset = try std.mem.replaceOwned(u8, a, original, "natural_scroll = false # wheel\noutput = \"DP-1\" # target", "# wheel\n# target");
+    defer a.free(expected_reset);
+    try std.testing.expectEqualStrings(expected_reset, reset);
+    var restarted = try loader.parse(a, reset, "reset");
+    defer restarted.deinit();
+    try std.testing.expectEqual(@as(?[]const u8, null), restarted.input_devices[0].output);
+    try std.testing.expectEqual(@as(?bool, null), restarted.input_devices[0].natural_scroll);
+}
