@@ -266,7 +266,7 @@ pub const Inherited = enum { normal, demoted, guarded };
 /// Normalize inherited scheduling before spawning workers. Retaining an
 /// elevated policy requires reset-on-fork and, for RR or FIFO, a guard.
 pub fn protectInheritedScheduling(ops: EntryOps) error{Unprotected}!Inherited {
-    const inherited = ops.effective() orelse return .normal;
+    const inherited = ops.effective() orelse return error.Unprotected;
     // Early workers and autostarts precede the asynchronous RTKit request.
     // A runtime guard alone cannot stop a child inheriting the policy.
     if (!inherited.elevated()) return .normal;
