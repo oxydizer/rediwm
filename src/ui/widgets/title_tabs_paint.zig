@@ -80,6 +80,7 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
         });
         button.paint(renderer, close, .{ .variant = .chrome, .size = .sm, .icon = .close, .icon_scale = 0.39, .label = i18n.tr("Close tab") }, .{ .pointer = if (strip.hover == key(.{ .close = tab.id })) .hover else .idle });
     };
+    separators(renderer, layout, density, strip);
     if (strip.drop_index) |slot| {
         const x = layout.x + @as(f32, @floatFromInt(slot -| layout.first)) * (layout.width + 4) - 2 * density + drop_gap * density / 2 - 1.5 * density;
         renderer.fillRect(x, layout.y + 4 * density, 3 * density, layout.height - 8 * density, .{ .color = theme.shellPalette().accent });
@@ -95,6 +96,25 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
     }
     button.paint(renderer, layout.plus, .{ .variant = .ghost, .size = .sm, .icon = .plus, .label = i18n.tr("New tab"), .radius = navigationRadius(layout.plus) }, .{ .pointer = if (strip.hover == key(.plus)) .hover else .idle });
     arrows(renderer, layout, strip.hover);
+}
+
+/// A thin line in the gap before each segment but the first, where the tabs
+/// of one application end and the next one's begin.
+fn separators(renderer: *Renderer, layout: title_tabs.Geometry, density: f32, strip: Strip) void {
+    if (strip.segments.len < 2 or layout.count == 0) return;
+    for (strip.segments[1..]) |segment| {
+        if (segment.start <= layout.first or segment.start >= layout.first + layout.count) continue;
+        const slot: f32 = @floatFromInt(segment.start - layout.first);
+        if (layout.vertical) {
+            const y = layout.y + slot * layout.pitch() - 2.5 * density;
+            renderer.fillRect(layout.x + 6 * density, y, layout.width - 12 * density, density, .{ .color = theme.global.taskbar_border });
+        } else {
+            // Tabs from the drop slot on step aside for a tab dragged in.
+            const drop: f32 = if (strip.drop_index) |index| (if (segment.start >= index) drop_gap * density else 0) else 0;
+            const x = layout.x + slot * layout.pitch() - 2.5 * density + drop;
+            renderer.fillRect(x, layout.y + 6 * density, density, layout.height - 12 * density, .{ .color = theme.global.taskbar_border });
+        }
+    }
 }
 
 pub fn leadingBackground(renderer: *Renderer, box: Rect, hover: u64) void {

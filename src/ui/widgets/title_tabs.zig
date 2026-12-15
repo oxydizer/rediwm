@@ -30,6 +30,41 @@ pub const Tab = struct {
         return h.final();
     }
 };
+/// A run of consecutive tabs published by one window. A window that holds
+/// several applications' windows (a tab group) shows one segment per member;
+/// `owner` tells the clients apart, so tabs of one client are never snapped.
+pub const Segment = struct { start: usize, len: usize, owner: u32 };
+
+/// Packs a member's slot in its tab group and the id its client gave a tab
+/// into one strip id. Slot 0 keeps the client's id unchanged, so a window that
+/// is not in a group has the ids it always had.
+pub fn memberTabId(slot: u32, client_id: u32) u64 {
+    std.debug.assert(slot < max_members);
+    return (@as(u64, slot) << 32) | client_id;
+}
+pub fn memberSlot(id: u64) u32 {
+    return @intCast(id >> 32);
+}
+pub fn clientTabId(id: u64) u32 {
+    return @truncate(id);
+}
+/// Members of one tab group; also keeps `key` (id * 4) from overflowing.
+pub const max_members = 64;
+
+/// Where a tab of client `owner` dropped at `index` lands: an index inside a
+/// segment of another client moves to that segment's nearer edge (the end on
+/// a tie), so applications' tabs never interleave. Inside a segment of the
+/// same client, and without segments, `index` stays.
+pub fn snapToBoundary(index: usize, segments: []const Segment, owner: u32) usize {
+    for (segments) |segment| {
+        if (index <= segment.start or index >= segment.start + segment.len) continue;
+        if (segment.owner == owner) return index;
+        const end = segment.start + segment.len;
+        return if (index - segment.start < end - index) segment.start else end;
+    }
+    return index;
+}
+
 pub const Strip = struct {
     rail: ?@import("title_rail.zig").Layout = null,
     tabs: []const Tab = &.{},
@@ -45,6 +80,9 @@ pub const Strip = struct {
     /// Another window's tab is being dragged over this strip: the gap opens
     /// before this tab index (0..tabs.len) and a marker shows it.
     drop_index: ?usize = null,
+    /// Empty for a window holding one application's window: its tabs are one
+    /// segment. Otherwise covers `tabs` in order, one entry per member.
+    segments: []const Segment = &.{},
     spinner_phase: u5 = 0,
 
     pub fn hasSpinner(strip: Strip, layout: Geometry) bool {
@@ -184,6 +222,8 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
     }
     const drop: usize = if (strip.drop_index) |drop_index| drop_index + 1 else 0;
     h.update(std.mem.asBytes(&drop));
+    // Hashed only when present, so a strip without segments hashes as before.
+    for (strip.segments) |segment| h.update(std.mem.asBytes(&segment));
     for (strip.tabs) |entry| {
         h.update(std.mem.asBytes(&entry.id));
         if (include_titles) {

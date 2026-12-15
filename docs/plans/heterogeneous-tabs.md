@@ -231,3 +231,12 @@ integration suites for what changed.
   clients mix.
 * **Open:** should Always on Top and floating be set per group (proposed) or
   stay per member?
+
+## As built
+
+* Toolkit groundwork (`ui/widgets/title_tabs.zig`): `Segment` and
+  `Strip.segments`, hashed only when present; `memberTabId` / `memberSlot` /
+  `clientTabId` (slot 0 is the client's id unchanged, so existing strips keep
+  their ids and hashes); `snapToBoundary`; the painter draws a hairline
+  (`taskbar_border`) between segments. Nothing in the compositor fills
+  `segments` yet: the group model (phase 1) is the first caller.

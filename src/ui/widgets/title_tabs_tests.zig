@@ -285,3 +285,42 @@ test "native drag can leave sideways and return to reorder" {
     try std.testing.expect(d.pointerBounds(20, 40, true));
     try std.testing.expectEqual(@as(?tt.Drag.Move, null), d.release(g));
 }
+
+test "member tab ids round-trip, and slot 0 keeps the client's id" {
+    try std.testing.expectEqual(@as(u64, 7), tt.memberTabId(0, 7));
+    const id = tt.memberTabId(3, 42);
+    try std.testing.expectEqual(@as(u32, 3), tt.memberSlot(id));
+    try std.testing.expectEqual(@as(u32, 42), tt.clientTabId(id));
+    try std.testing.expect(tt.key(.{ .close = tt.memberTabId(tt.max_members - 1, std.math.maxInt(u32)) }) != 0);
+}
+
+test "a drop inside another client's segment snaps to its nearer edge" {
+    // Files A B C D (client 1), then Editor x y (client 2).
+    const segments = [_]tt.Segment{ .{ .start = 0, .len = 4, .owner = 1 }, .{ .start = 4, .len = 2, .owner = 2 } };
+    const terminal: u32 = 3;
+    try std.testing.expectEqual(@as(usize, 0), tt.snapToBoundary(0, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 0), tt.snapToBoundary(1, &segments, terminal));
+    // Exactly in the middle of A B | C D goes to the end.
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToBoundary(2, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToBoundary(3, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToBoundary(4, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 6), tt.snapToBoundary(5, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 6), tt.snapToBoundary(6, &segments, terminal));
+}
+
+test "a drop inside the dragged tab's own client's segment is not snapped" {
+    const segments = [_]tt.Segment{ .{ .start = 0, .len = 4, .owner = 1 }, .{ .start = 4, .len = 2, .owner = 2 } };
+    try std.testing.expectEqual(@as(usize, 2), tt.snapToBoundary(2, &segments, 1));
+    try std.testing.expectEqual(@as(usize, 5), tt.snapToBoundary(5, &segments, 2));
+    try std.testing.expectEqual(@as(usize, 3), tt.snapToBoundary(3, &.{}, 9));
+}
+
+test "segments change the layout hash only when present" {
+    const plain = strip();
+    var split = strip();
+    split.segments = &.{ .{ .start = 0, .len = 2, .owner = 1 }, .{ .start = 2, .len = 1, .owner = 2 } };
+    var moved = split;
+    moved.segments = &.{ .{ .start = 0, .len = 1, .owner = 1 }, .{ .start = 1, .len = 2, .owner = 2 } };
+    try std.testing.expect(tt.layoutHash(plain) != tt.layoutHash(split));
+    try std.testing.expect(tt.layoutHash(split) != tt.layoutHash(moved));
+}
