@@ -243,7 +243,7 @@ pub fn resizeNeedsTree(cc: *const ControlCenter) bool {
     const thresholds: []const f32 = switch (cc.page) {
         .shortcuts => &.{660},
         .desktop => &.{760},
-        .network => &.{1000},
+        .network => &.{cc.network.overview_breakpoint},
         .printers => &.{ 660, 760 },
         .region => &.{900},
         .services => &.{ 660, 752, 928, 1040 },

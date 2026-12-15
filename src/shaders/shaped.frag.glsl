@@ -279,6 +279,9 @@ void main() {
         }
 #endif
         c = texture2D(tex, at);
+#ifdef EXTERNAL
+        if (yuv_coefficients.x > 0.) c = decode_planes(c.r, at);
+#endif
         if (opaque > .5)
             c.a = 1.;
         if (mode < -.5) c.rgb = arctic_fog(c.rgb, at);

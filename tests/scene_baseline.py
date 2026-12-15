@@ -157,7 +157,8 @@ class Session:
         spec = CONFIGS[config]
         wallpaper = tmp / "wallpaper.png"
         make_wallpaper(wallpaper)
-        text = (f'[compositor]\nxwayland = false\nwallpaper = "{wallpaper}"\n'
+        # The workload visits 55% and holds a pinch below the default 60% limit.
+        text = (f'[compositor]\ncamera_zoom_min = 0.25\nxwayland = false\nwallpaper = "{wallpaper}"\n'
                 '[desktop]\nenabled = false\n[animations]\nenabled = false\n' + spec["toml"])
         self.process, self.log = spawn_compositor(
             tmp, scale=spec["scale"], outputs=spec["outputs"], config_content=text, renderer=renderer, binary=binary,
@@ -323,7 +324,10 @@ class Session:
     def capture(self, label):
         """Full-output screenshots with the taskbar (a clock) listed as a mask."""
         self.pointer(self.outputs[0]["x"] + 4, 4)
-        self.settle(0.4)
+        # A 0.6 s settle plus 0.4 s before capture straddles the 1.1 s
+        # zoom overlay timeout on slower frames (especially damage audits).
+        # Let it expire on all outputs. The held pinch keeps its overlay.
+        self.settle(1.0 if label == "zoom70" else 0.4)
         state = self.ipc.get_shell_state()
         for output in self.outputs:
             path = self.tmp / f"{label}-{output['name']}.png"

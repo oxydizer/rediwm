@@ -14,8 +14,10 @@ the plan and its decisions are in `docs/plans/video-player.md`.
   surface. A refusal restarts the pipeline in software at the current time.
 * **One `wl_buffer` per VA surface, kept.** The compositor caches its
   EGLImage on the buffer (`scene_pass_yuv.c`); a buffer per frame would
-  re-import every frame. Count `Created GL FBO` lines in the compositor log:
-  one per surface at start, none during playback. A buffer holds a clone of
+  re-import every frame. Count `Imported tagged video EGLImage` and
+  `Created GL FBO` lines in the compositor log. The import count should
+  settle after warm-up. Cache by the decoder storage because wlroots can
+  replace its client wrapper on every commit. A buffer holds a clone of
   its frame until `release`, so the decoder can't write a surface on screen.
   The decode worker calls `vaSyncSurface` before it queues the frame or
   submits more packets. Waiting on the Wayland thread after decoding ahead
@@ -53,7 +55,14 @@ the plan and its decisions are in `docs/plans/video-player.md`.
   subsurface stays mapped while a cue is active even when the OSD hides.
 * **Idle makes no wakeups.** Play and seek use one-shot timerfd deadlines
   and worker eventfds. Pause and EOF stop audio and disarm the timer.
-  `zig build test-video-integration` measures all player threads.
+  The NVDEC VA driver also wakes worker threads while an unused device
+  is open. After a short grace period on a still frame, retire its decode
+  generation. The video worker must acknowledge codec teardown before
+  the Wayland thread releases cached frames and closes the VA device.
+  The compositor keeps the submitted DMA-BUF. Playback or a seek opens
+  a fresh device unless the player already fell back to software.
+  `zig build test-video-integration` checks the paused image, all player
+  threads, and continued hardware playback after resume.
 * **Timed playback** uses `wp_commit_timer_v1` on the desynchronized video
   surface when presentation feedback names CLOCK_MONOTONIC. The timestamp
   is the picture's media PTS mapped through the current playhead. Queue at

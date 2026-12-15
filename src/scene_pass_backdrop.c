@@ -1,6 +1,7 @@
 // ---- Backdrops (stage 5b) -------------------------------------------------------
 // Part of scene_pass.c.
 #include "scene_pass_internal.h"
+#include "node.h"
 #include <float.h>
 #include <limits.h>
 
@@ -236,11 +237,10 @@ void rediwm_scene_pass_add_backdrop(struct wlr_render_pass *base, const struct r
     }
     struct wlr_gles2_texture_attribs front = {0};
     if (o->front) {
-        if ((!p->vk && !wlr_texture_is_gles2(o->front)) || o->front_box.width <= 0 || o->front_box.height <= 0) {
+        if ((!p->vk && !gles_texture_get(p->renderer->renderer, o->front, &front)) || o->front_box.width <= 0 || o->front_box.height <= 0) {
             p->failed = true;
             return;
         }
-        if (!p->vk) wlr_gles2_texture_get_attribs(o->front, &front);
     }
     const bool has_front = o->front && (p->vk ? scene_vk.supports_front(o->front) : front.target == GL_TEXTURE_2D);
     scene_pass_setup(p, g, box, WLR_RENDER_BLEND_MODE_PREMULTIPLIED);
@@ -251,10 +251,18 @@ void rediwm_scene_pass_add_backdrop(struct wlr_render_pass *base, const struct r
     uniform_1f(g, g->loc.alpha, o->opacity);
     uniform_1f(g, g->loc.saturation, o->saturation);
     uniform_4f(g, g->loc.bmap, shape->box.x - b->x, shape->box.y - b->y, 1.f / b->extent_w, 1.f / b->extent_h);
-    if (p->vk) {
-        if (has_front && !scene_vk.texture(p->vk, 1, o->front, o->front_source, NULL, 0, true)) p->failed = true;
-    } else {
+    GLint previous_front = 0;
+    if (has_front) {
+        const struct rediwm_buffer *source = o->front_source;
+        struct wlr_drm_syncobj_timeline *timeline = source ? source->wait_timeline : NULL;
+        uint64_t point = source ? source->wait_point : 0;
+        bool ready = p->vk ? scene_vk.texture(p->vk, 1, o->front, source, timeline, point, true) :
+            scene_pass_wait_texture(p, o->front, timeline, point);
+        if (!ready) { p->failed = true; return; }
+    }
+    if (!p->vk) {
         glActiveTexture(GL_TEXTURE1);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_front);
         glBindTexture(GL_TEXTURE_2D, has_front ? front.tex : 0);
         if (has_front) {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -271,7 +279,7 @@ void rediwm_scene_pass_add_backdrop(struct wlr_render_pass *base, const struct r
     scene_pass_draw(p, o->clip);
     if (!p->vk) {
         glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindTexture(GL_TEXTURE_2D, previous_front);
         glActiveTexture(GL_TEXTURE0);
     }
 }

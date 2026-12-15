@@ -1,7 +1,7 @@
-// wlroots owns the VkDevice and graphics queue. This backend owns only the
-// resources it creates on them. All queue access is on the compositor thread.
-#include "internal.h"
-#include "../platform/dmabuf_sync.h"
+// RediWM's Vulkan pass runs on the compositor thread with either a device
+// borrowed from wlroots or the device of our own wlr_renderer.
+#include "owned.h"
+#include "../scene_dmabuf.h"
 
 bool vk_ok(struct vk_device *device, VkResult result, const char *operation) {
     if (result == VK_SUCCESS) return true;
@@ -24,7 +24,7 @@ static void device_destroy(struct vk_device *device) {
     if (!wl_list_empty(&device->pending)) vkDeviceWaitIdle(device->dev);
     struct vk_frame *frame, *next;
     wl_list_for_each_safe(frame, next, &device->pending, link) vk_frame_destroy(frame);
-    vk_imports_finish(device);
+    vk_imports_finish(&device->targets);
     if (device->upload_target) wlr_buffer_drop(device->upload_target);
     wlr_color_transform_unref(device->identity);
     vk_image_unref(device->dummy);
@@ -39,12 +39,24 @@ static void device_destroy(struct vk_device *device) {
     vkDestroySampler(device->dev, device->linear, NULL);
     vkDestroyDescriptorSetLayout(device->dev, device->uniforms, NULL);
     vkDestroyPipelineCache(device->dev, device->cache, NULL);
-    free(device);
+    if (device->owned) {
+        // The renderer and its textures can outlive a scene. Leave its queue
+        // available to read_pixels and allow a fresh pass to attach later.
+        device->owned->scene = NULL;
+        device->loop = NULL;
+        device->allocator = NULL;
+        device->dummy = NULL;
+        device->upload_target = NULL;
+        device->nearest = device->linear = VK_NULL_HANDLE;
+        device->uniforms = VK_NULL_HANDLE;
+        device->cache = VK_NULL_HANDLE;
+        device->spare_command_count = device->spare_chunk_count = 0;
+    } else free(device);
 }
 
 // wlroots can fall back to blocking when SYNC_FD is unavailable. Our
 // independent submissions require both directions even with the extension.
-static bool load_interop(struct vk_device *device) {
+bool vk_init_interop(struct vk_device *device) {
     device->fd_properties =
         (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(device->dev, "vkGetMemoryFdPropertiesKHR");
     device->import_sync = (PFN_vkImportSemaphoreFdKHR)vkGetDeviceProcAddr(device->dev, "vkImportSemaphoreFdKHR");
@@ -60,29 +72,33 @@ static bool load_interop(struct vk_device *device) {
     return (props.externalSemaphoreFeatures & required) == required;
 }
 
-static bool exchange_supported(struct wlr_buffer *buffer) {
-    struct wlr_dmabuf_attributes dma;
-    if (!buffer || !wlr_buffer_get_dmabuf(buffer, &dma)) return false;
-    int probe = dmabuf_export_fence(dma.fd[0], true);
-    if (probe < 0) return false;
-    bool importable = dmabuf_import_fence(dma.fd[0], probe, true);
-    close(probe);
-    return importable;
+static bool matches(struct wlr_renderer *renderer) {
+    return vk_owner(renderer) || wlr_renderer_is_vk(renderer);
 }
 
-static struct vk_device *device_create(struct wlr_renderer *renderer, struct wlr_allocator *allocator,
+static bool has_alpha(struct wlr_texture *texture) {
+    struct owned_vk_texture *owned = vk_owned_texture(texture);
+    return owned ? owned->pixels->alpha : wlr_vk_texture_has_alpha(texture);
+}
+
+static struct vk_device *device_create(struct rediwm_scene_renderer *scene, struct wlr_allocator *allocator,
                                        struct wl_event_loop *loop) {
-    if (!allocator || !loop || !wlr_renderer_is_vk(renderer)) return NULL;
-    struct vk_device *device = calloc(1, sizeof(*device));
+    struct wlr_renderer *renderer = scene->renderer;
+    if (!allocator || !loop || !matches(renderer)) return NULL;
+    struct owned_vk *owner = vk_owner(renderer);
+    if (owner && (owner->scene || owner->gpu.lost)) return NULL;
+    struct vk_device *device = owner ? &owner->gpu : calloc(1, sizeof(*device));
     if (!device) return NULL;
-    device->renderer = renderer;
     device->allocator = allocator;
     device->loop = loop;
-    device->physical = wlr_vk_renderer_get_physical_device(renderer);
-    device->dev = wlr_vk_renderer_get_device(renderer);
-    device->family = wlr_vk_renderer_get_queue_family(renderer);
-    vkGetDeviceQueue(device->dev, device->family, 0, &device->queue);
-    vkGetPhysicalDeviceMemoryProperties(device->physical, &device->memory);
+    if (!owner) {
+        device->renderer = renderer;
+        device->physical = wlr_vk_renderer_get_physical_device(renderer);
+        device->dev = wlr_vk_renderer_get_device(renderer);
+        device->family = wlr_vk_renderer_get_queue_family(renderer);
+        vkGetDeviceQueue(device->dev, device->family, 0, &device->queue);
+        vkGetPhysicalDeviceMemoryProperties(device->physical, &device->memory);
+    }
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(device->physical, &props);
     device->ubo_alignment = props.limits.minUniformBufferOffsetAlignment;
@@ -100,11 +116,13 @@ static struct vk_device *device_create(struct wlr_renderer *renderer, struct wlr
     wl_list_init(&device->formats);
     wl_list_init(&device->layouts);
     wl_list_init(&device->pipelines);
-    if (!load_interop(device)) goto fail;
-    device->identity = wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR);
-    if (!device->identity) goto fail;
+    if (!owner) {
+        if (!vk_init_interop(device)) goto fail;
+        device->identity = wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR);
+        if (!device->identity) goto fail;
+    }
     device->upload_target = vk_allocate_buffer(device, DRM_FORMAT_ARGB8888, 1, 1);
-    if (!exchange_supported(device->upload_target)) goto fail;
+    if (!scene_dmabuf_exchange_supported(device->upload_target)) goto fail;
     if (!vk_cache_open(device, &props)) goto fail;
     for (unsigned i = 0; i < 2; i++) {
         const VkFilter filter = i ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -138,6 +156,12 @@ static struct vk_device *device_create(struct wlr_renderer *renderer, struct wlr
     if (!layout || !vk_pipeline(device, vk_output_image(device, device->upload_target)->format, layout,
                                 &(struct program){.family = SHADER_SHAPED}, true))
         goto fail;
+    if (owner) {
+        // Only the wlroots renderer needs a scratch pass to flush its uploads.
+        wlr_buffer_drop(device->upload_target);
+        device->upload_target = NULL;
+        owner->scene = scene;
+    }
     return device;
 fail:
     device_destroy(device);
@@ -163,10 +187,10 @@ static bool probe_device(int fd, struct wlr_allocator *allocator) {
                                   .allocator = allocator,
                                   .dev = wlr_vk_renderer_get_device(renderer),
                                   .physical = wlr_vk_renderer_get_physical_device(renderer)};
-    bool available = load_interop(&candidate);
+    bool available = vk_init_interop(&candidate);
     if (available) {
         struct wlr_buffer *buffer = vk_allocate_buffer(&candidate, DRM_FORMAT_ARGB8888, 1, 1);
-        available = exchange_supported(buffer);
+        available = scene_dmabuf_exchange_supported(buffer);
         if (buffer) wlr_buffer_drop(buffer);
     }
     wlr_renderer_destroy(renderer);
@@ -179,7 +203,7 @@ const struct scene_vk_backend scene_vk = {
     .automatic_candidate = vk_has_automatic_candidate,
     .policy = vk_driver_policy,
     .probe = probe_device,
-    .matches = wlr_renderer_is_vk,
+    .matches = matches,
     .create = device_create,
     .destroy = device_destroy,
     .uploaded = vk_buffer_uploaded,
@@ -196,6 +220,6 @@ const struct scene_vk_backend scene_vk = {
     .sample = vk_sample_target,
     .texture = vk_sample_texture,
     .supports_front = vk_front_supported,
-    .has_alpha = wlr_vk_texture_has_alpha,
+    .has_alpha = has_alpha,
     .draw = vk_draw,
 };

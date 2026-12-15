@@ -6,6 +6,7 @@
 #include <wlr/render/pass.h>
 
 struct wlr_allocator;
+struct rediwm_scene_renderer;
 struct wl_event_loop;
 struct wlr_renderer;
 struct vk_device;
@@ -15,13 +16,13 @@ struct pass;
 struct program;
 struct rediwm_buffer;
 struct rediwm_linear_target;
-struct scene_driver_policy { bool automatic, hdr_cursor; };
+struct scene_driver_policy { bool automatic, hdr_cursor, prefer_xb30; };
 struct scene_vk_backend {
     bool (*automatic_candidate)(void);
     struct scene_driver_policy (*policy)(struct wlr_renderer *);
     bool (*probe)(int drm_fd, struct wlr_allocator *);
     bool (*matches)(struct wlr_renderer *);
-    struct vk_device *(*create)(struct wlr_renderer *, struct wlr_allocator *, struct wl_event_loop *);
+    struct vk_device *(*create)(struct rediwm_scene_renderer *, struct wlr_allocator *, struct wl_event_loop *);
     void (*destroy)(struct vk_device *);
     bool (*uploaded)(void *, struct wlr_buffer *);
     struct wlr_buffer *(*allocate)(struct vk_device *, uint32_t, int, int);

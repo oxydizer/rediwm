@@ -34,6 +34,19 @@ def settings_glide(scale):
                         return image.convert("RGB").crop(tuple(round(v * float(scale)) for v in (
                             nav["x"], nav["y"], nav["x"] + nav["width"], nav["y"] + nav["height"])))
 
+                # The glide uses sidebar row positions, including category
+                # headings. Page enum values stay fixed when the rows move.
+                widgets = ui.widgets()
+                nav_index = next(i for i, widget in enumerate(widgets) if widget["name"] == "nav")
+                rows = [widget for widget in widgets if widget["parent_index"] == nav_index]
+                positions = {widget["name"]: i for i, widget in enumerate(rows)}
+
+                def check_glide(site, start, end):
+                    moving = next(a for a in ipc.action("get_animations") if a["site"] == site)
+                    low, high = sorted((positions[start], positions[end]))
+                    assert moving["target"] == positions[end] and not moving["settled"], moving
+                    assert low < moving["value"] < high, moving
+
                 before_hover = navigation_image("baseline")
                 ui.hover("Input", panel="control_center")
                 ipc.action('set_anim_time', {"ms": 3000})
@@ -43,8 +56,7 @@ def settings_glide(scale):
                 ui.hover("Displays", panel="control_center")
                 ipc.action('set_anim_time', {"ms": 3020})
                 ipc.wait_for_frame()
-                moving = next(a for a in ipc.action('get_animations') if a["site"] == "control_center.hover")
-                assert 1 < moving["value"] < 2 and not moving["settled"], moving
+                check_glide("control_center.hover", "input", "displays")
                 midway = navigation_image("mid-glide")
                 assert ImageChops.difference(first_hover, midway).getbbox()
                 ipc.action('reset_panel_stats')
@@ -58,15 +70,14 @@ def settings_glide(scale):
                 ui.click("Displays", panel="control_center")
                 ipc.action('set_anim_time', {"ms": 4020})
                 ipc.wait_for_frame()
-                moving = next(a for a in ipc.action('get_animations') if a["site"] == "control_center.selection")
-                assert 0 < moving["value"] < 2 and moving["target"] == 2, moving
+                check_glide("control_center.selection", "general", "displays")
                 # Live motion also settles immediately when disabled mid-glide.
                 (tmp / "rediwm-config.toml").write_text("[input]\n[animations]\nenabled = false\n")
                 ipc.reload_config()
                 ipc.wait_for_frame()
                 ui.wait_settled("control_center")
                 moving = next((a for a in ipc.action('get_animations') if a["site"] == "control_center.selection"), None)
-                assert moving is None or (moving["settled"] and moving["value"] == 2), moving
+                assert moving is None or (moving["settled"] and moving["value"] == positions["displays"]), moving
             print(f"PASS: Settings hover and selection glides at scale {scale}")
         finally:
             stop_process(process)
@@ -118,7 +129,17 @@ def settings_resize(ipc, tmp, scale):
 def run(scale):
     with tempfile.TemporaryDirectory(prefix="rediwm-panel-damage-") as directory:
         tmp = Path(directory)
-        process, log = spawn_compositor(tmp, scale=scale, config_content="[input]\n", env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
+        # Use a private strip of tiny wallpapers. Decoding the host's full
+        # collection can change thumbnails between the two resize snapshots.
+        pictures = tmp / "pictures"
+        pictures.mkdir()
+        for index in range(6):
+            Image.new("RGB", (64, 36), (40 * index, 80, 120)).save(pictures / f"{index}.png")
+        config = f'[compositor]\nwallpaper = "{pictures}/0.png"\n[input]\n'
+        # Padding motion is only a no-op without the pointer-following glow.
+        # Keep the controls' ordinary hover and selection states enabled.
+        config += "[theme]\nbutton_hover_glow_enabled = false\n"
+        process, log = spawn_compositor(tmp, scale=scale, config_content=config, env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("catalog_published", timeout_ms=10000)
@@ -132,9 +153,10 @@ def run(scale):
                     box = ipc.get_shell_state()[panel]["box"]
                     padding = (box["x"] + 10, box["y"] + 10)
                     ipc.move_cursor(*padding)
-                    # Allow the real icon worker to finish; animation time is
-                    # frozen independently of wall time.
-                    time.sleep(.8)
+                    # Allow the real icon worker to finish. Start the power
+                    # menu snapshots just after its first one-second uptime
+                    # refresh, which runs independently of the pinned clock.
+                    time.sleep(1.1 if panel == "power_menu" else .8)
 
                     def stats():
                         return ipc.action('get_panel_stats')["paints"]
@@ -165,6 +187,7 @@ def run(scale):
                         time.sleep(.04)
                         ipc.move_cursor(*padding)
                         time.sleep(.04)
+                    ipc.wait_for_frame()
                     restored = capture("restored")
                     assert ImageChops.difference(baseline, restored).getbbox() is None, (panel, "hover left stale pixels")
                     if panel != "control_center":

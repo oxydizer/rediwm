@@ -11,15 +11,34 @@ const Server = @import("../Server.zig");
 
 extern "c" fn setenv([*:0]const u8, [*:0]const u8, c_int) c_int;
 extern "c" fn unsetenv([*:0]const u8) c_int;
+extern fn rediwm_owned_gles_create(backend: *wlr.Backend) ?*wlr.Renderer;
+extern fn rediwm_owned_gles_allocator(renderer: *wlr.Renderer) ?*wlr.Allocator;
+extern fn rediwm_renderer_is_owned_gles(renderer: *wlr.Renderer) bool;
+extern fn rediwm_owned_vulkan_create(backend: *wlr.Backend) ?*wlr.Renderer;
+extern fn rediwm_owned_vulkan_allocator(renderer: *wlr.Renderer) ?*wlr.Allocator;
+extern fn rediwm_renderer_is_owned_vulkan(renderer: *wlr.Renderer) bool;
 extern fn rediwm_renderer_is_vulkan(renderer: *wlr.Renderer) bool;
 extern fn rediwm_vulkan_available(drm_fd: c_int, allocator: *wlr.Allocator) bool;
 extern fn rediwm_vulkan_built() bool;
 extern fn rediwm_vulkan_automatic_candidate() bool;
-const DriverPolicy = extern struct { automatic: bool, hdr_cursor: bool };
+pub const DriverPolicy = extern struct {
+    automatic: bool = false,
+    hdr_cursor: bool = false,
+    prefer_xb30: bool = false,
+};
 extern fn rediwm_driver_policy(renderer: *wlr.Renderer) DriverPolicy;
 
+const owned_gles = "owned-gles2";
+const owned_vulkan = "owned-vulkan";
+
+pub fn usesVulkan(server: *const Server) bool {
+    return rediwm_renderer_is_vulkan(server.renderer);
+}
+
 pub fn name(renderer: *wlr.Renderer) []const u8 {
+    if (rediwm_renderer_is_owned_gles(renderer)) return owned_gles;
     if (renderer.isGles2()) return "gles2";
+    if (rediwm_renderer_is_owned_vulkan(renderer)) return owned_vulkan;
     if (rediwm_renderer_is_vulkan(renderer)) return "vulkan";
     if (renderer.isPixman()) return "pixman";
     return "unknown";
@@ -30,7 +49,13 @@ pub const Selection = struct {
     allocator: *wlr.Allocator,
     output: *OutputRenderer,
     fallback: bool = false,
-    hdr_cursor: bool = false,
+    policy: DriverPolicy = .{},
+
+    pub fn vulkanAvailable(self: Selection, retry_gles: bool) ?bool {
+        if (rediwm_renderer_is_vulkan(self.renderer)) return true;
+        if (self.fallback or retry_gles) return false;
+        return null;
+    }
 
     pub fn deinit(self: Selection) void {
         self.output.destroy();
@@ -61,14 +86,42 @@ fn create(kind: RenderingBackend, backend: *wlr.Backend, loop: *wl.EventLoop, io
     if (!std.mem.eql(u8, name(renderer), @tagName(candidate))) return error.UnexpectedRenderer;
     const policy = rediwm_driver_policy(renderer);
     if (kind == .auto and !policy.automatic) return error.UnqualifiedDriver;
-    const allocator = try wlr.Allocator.autocreate(backend, renderer);
+    return finish(renderer, backend, loop, policy);
+}
+
+fn finish(renderer: *wlr.Renderer, backend: *wlr.Backend, loop: *wl.EventLoop, policy: DriverPolicy) !Selection {
+    const allocator = if (rediwm_renderer_is_owned_gles(renderer))
+        rediwm_owned_gles_allocator(renderer) orelse return error.AllocatorCreateFailed
+    else if (rediwm_renderer_is_owned_vulkan(renderer))
+        rediwm_owned_vulkan_allocator(renderer) orelse return error.AllocatorCreateFailed
+    else
+        try wlr.Allocator.autocreate(backend, renderer);
     errdefer allocator.destroy();
     const output = OutputRenderer.create(renderer, allocator, loop) orelse return error.PassUnavailable;
-    return .{ .renderer = renderer, .allocator = allocator, .output = output, .hdr_cursor = policy.hdr_cursor };
+    return .{ .renderer = renderer, .allocator = allocator, .output = output, .policy = policy };
 }
 
 pub fn select(setting: RenderingBackend, force_gles: bool, backend: *wlr.Backend, loop: *wl.EventLoop, io: std.Io, environ: std.process.Environ, kms: bool) !Selection {
-    const desired: RenderingBackend = if (force_gles) .gles2 else if (environ.getPosix("WLR_RENDERER")) |value|
+    const override = if (force_gles) null else environ.getPosix("WLR_RENDERER");
+    // Owned renderers are explicit overrides. A supervised recovery or the
+    // greeter still forces the normal GLES2 path.
+    if (override != null and std.mem.eql(u8, override.?, owned_vulkan)) {
+        if (!rediwm_vulkan_built()) return error.VulkanUnavailable;
+        activation.reportRenderer(environ, true);
+        const limit = vendor.limitForVulkan(io, backend.getDrmFd(), kms);
+        defer limit.end();
+        const renderer = rediwm_owned_vulkan_create(backend) orelse return error.OwnedVulkanUnavailable;
+        errdefer renderer.destroy();
+        return finish(renderer, backend, loop, rediwm_driver_policy(renderer));
+    }
+    if (override != null and std.mem.eql(u8, override.?, owned_gles)) {
+        const limit = vendor.limitForRenderer(io, backend.getDrmFd(), kms);
+        defer limit.end();
+        const renderer = rediwm_owned_gles_create(backend) orelse return error.OwnedGlesUnavailable;
+        errdefer renderer.destroy();
+        return finish(renderer, backend, loop, .{});
+    }
+    const desired: RenderingBackend = if (force_gles) .gles2 else if (override) |value|
         std.meta.stringToEnum(RenderingBackend, value) orelse return error.UnexpectedRenderer
     else
         setting;

@@ -42,6 +42,7 @@ pub const Section = struct {
     name_data: ?ui.layout.TextInputData = null,
     name_field: ?*W = null,
     list: ?*W = null,
+    overview_breakpoint: f32 = 0,
     focus_name: network.Text(256) = .{},
     focus_requested: bool = false,
     message: []const u8 = "",
@@ -144,7 +145,11 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
     const overview_width = panel.contentWidth(cc) - 2 * panel.metrics.card_padding;
     var description_width: f32 = 0;
     for ([_][]const u8{ internet_detail, eth_detail, wifi_detail }) |value| description_width = @max(description_width, ui.measure.textNaturalAtScale(value, .sans, 400, 12, cc.toplevel.render_scale).w);
-    const stacked = overview_width < 3 * (@min(description_width, 260) + 74);
+    // Reuse this measured breakpoint during retained resizes. A change
+    // of sidebar width already rebuilds the page and remeasures it.
+    const width: f32 = @floatFromInt(cc.panel_box.width);
+    section.overview_breakpoint = width - overview_width + 3 * (@min(description_width, 260) + 74);
+    const stacked = width < section.overview_breakpoint;
     var overview = try card(a, &.{
         try summary(a, .globe, i18n.tr("Internet"), internet_state, internet_detail, online),
         divider(!stacked),

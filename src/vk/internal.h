@@ -33,6 +33,7 @@ struct vk_pipeline {
     VkPipeline pipeline;
 };
 struct vk_device {
+    struct owned_vk *owned;
     struct wlr_renderer *renderer;
     bool lost;
     struct wlr_allocator *allocator;
@@ -66,6 +67,8 @@ struct vk_device {
 };
 struct vk_image {
     struct vk_device *device;
+    struct vk_image *video_copy, *chroma;
+    VkFormat pixel_format;
     size_t refs;
     VkImage image;
     VkImageView view;
@@ -85,7 +88,15 @@ struct vk_frame_image {
     struct vk_image *image;
     bool initialize;
 };
+struct vk_staging {
+    VkBuffer buffer;
+    VkDeviceMemory memory;
+    void *mapped;
+    VkDeviceSize size;
+};
+
 struct vk_sample {
+    struct vk_staging upload;
     struct wl_list link;
     struct wlr_texture *key, *owned;
     struct wlr_drm_syncobj_timeline *wait_timeline;
@@ -138,7 +149,7 @@ struct vk_frame {
     struct vk_commands *commands;
     struct wl_event_source *completion;
     int sync_fd;
-    bool rendering, flush_uploads;
+    bool rendering, flush_uploads, transfer_complete;
     struct wl_list images, samples, chunks;
     struct wl_array waits;
     struct vk_binding bindings[2];
@@ -159,12 +170,19 @@ struct vk_layout *vk_layout(struct vk_device *, VkFormat yuv, enum wlr_color_enc
 VkPipeline vk_pipeline(struct vk_device *, struct vk_render_format *, struct vk_layout *, const struct program *,
                        bool blend);
 void vk_pipelines_finish(struct vk_device *);
+VkFormat vk_drm_format(uint32_t);
+bool vk_format_modifiers(struct vk_device *, VkFormat, VkDrmFormatModifierPropertiesListEXT *);
+uint32_t vk_modifier_planes(const VkDrmFormatModifierPropertiesListEXT *, uint64_t, VkFormatFeatureFlags);
+VkExternalMemoryFeatureFlags vk_external_features(struct vk_device *, VkFormat, uint64_t, VkImageUsageFlags, int, int);
+bool vk_can_copy_video(struct vk_device *, VkFormat, int, int);
 bool vk_attachment_backing(const struct wlr_dmabuf_attributes *);
 struct wlr_buffer *vk_allocate_buffer(struct vk_device *, uint32_t format, int width, int height);
 struct vk_image *vk_make_image(struct vk_device *, VkFormat, int, int, const struct wlr_dmabuf_attributes *);
 struct vk_image *vk_output_image(struct vk_device *, struct wlr_buffer *);
 void vk_image_unref(struct vk_image *);
-void vk_imports_finish(struct vk_device *);
+struct vk_image *vk_upload_image(struct vk_device *, VkFormat, int, int);
+struct vk_image *vk_sample_image(struct vk_device *, struct wlr_buffer *, struct wl_list *, VkImageUsageFlags);
+void vk_imports_finish(struct wl_list *);
 bool vk_target_size(struct vk_device *, struct rediwm_linear_target *, bool, int, int);
 bool vk_keep_image(struct vk_frame *, struct vk_image *);
 bool vk_target(struct vk_frame *, struct vk_image *, int, int);
@@ -177,6 +195,8 @@ bool vk_wait_fd(struct vk_frame *, int fd);
 void vk_barrier(VkCommandBuffer, VkImage, uint32_t from_family, uint32_t to_family, VkImageLayout from,
                 VkImageLayout to, VkAccessFlags before, VkAccessFlags after);
 struct wl_signal *vk_frame_busy(struct vk_device *);
+struct vk_frame *vk_transfer_begin(struct vk_device *);
+bool vk_transfer_finish(struct vk_frame *);
 struct vk_frame *vk_frame_begin(struct vk_device *, struct wlr_buffer *);
 bool vk_frame_submit(struct pass *);
 bool vk_buffer_uploaded(void *, struct wlr_buffer *);

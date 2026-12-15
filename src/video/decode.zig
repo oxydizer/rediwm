@@ -15,6 +15,7 @@ pub fn run(pipe: *pipeline.Pipeline, kind: pipeline.Kind) void {
         pipe.lock();
         while (pipe.active(worker.gen)) pipe.wait();
         const stop = pipe.stop;
+        const parked = pipe.parked;
         const skip = kind == .audio and pipe.preview_only;
         worker.gen = pipe.generation;
         worker.target = pipe.target;
@@ -23,6 +24,18 @@ pub fn run(pipe: *pipeline.Pipeline, kind: pipeline.Kind) void {
         const audio_stream = pipe.audio;
         pipe.unlock();
         if (stop) return;
+        if (parked) {
+            if (kind == .video) {
+                c.avcodec_free_context(&worker.codec);
+                pipe.lock();
+                if (pipe.active(worker.gen)) {
+                    pipe.video_parked = true;
+                    pipeline.signal(pipe.main_fd);
+                }
+                pipe.unlock();
+            }
+            continue;
+        }
         // Another audio track needs its own codec context.
         if (kind == .audio) if (audio_stream) |next| {
             if (next.index != worker.stream.index) c.avcodec_free_context(&worker.codec);

@@ -280,7 +280,7 @@ The build requires **Zig 0.17**, **wlroots 0.20**, Python 3 and the libraries li
 <details>
 <summary><b>📦 Full dependency list</b></summary>
 
-Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp and GNU Readline.
+Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), libdrm, GBM, EGL, GLES, pixman, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp and GNU Readline.
 
 </details>
 
@@ -345,6 +345,15 @@ $XDG_CONFIG_HOME/rediwm/config.toml
 RediWM creates documented defaults on first launch. Changes reload when the file is saved; invalid configurations leave the last successfully loaded settings in effect. Use `REDIWM_CONFIG` to select another configuration path.
 
 To select a renderer, go to **Settings → Displays → Graphics & Rendering**. The experimental Vulkan backend requires a new login session (`renderer = "vulkan"` in `[compositor]`). Automatic selection currently uses OpenGL ES 2.0. See [renderer measurements and qualification status](docs/plans/rendering-backend.md).
+
+To try either RediWM renderer inside an existing Wayland session, run one of these commands from a built checkout. The parent compositor must accept DMA-BUFs.
+
+```sh
+WLR_BACKENDS=wayland WLR_RENDERER=owned-vulkan REDIWM_SCALE=1 ./zig-out/bin/rediwm
+WLR_BACKENDS=wayland WLR_RENDERER=owned-gles2 REDIWM_SCALE=1 ./zig-out/bin/rediwm
+```
+
+Each override lasts for one launch. Check the `renderer` field with `rediwm-msg runtime` inside that session. The saved GLES2 and Vulkan settings continue to use the wlroots renderers. On a hybrid machine, add `WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128` with the desired render node. See the [Vulkan](TESTING.md#rediwm-vulkan-renderer) and [GLES2](TESTING.md#rediwm-gles-renderer) checks for requirements and qualification limits.
 
 <details>
 <summary><b>🗂️ Configuration sections</b></summary>
