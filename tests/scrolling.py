@@ -333,17 +333,21 @@ def floating_border_quarter():
 
             click_upper_left()
             wait_for(lambda: s.window(window)["placement"] == "manual", "Border quarter did not snap outside the strip")
-            s.settled(window)
-            assert not s.workspace(1)["columns"], "the Border quarter joined the strip"
-            x, y, width, height = s.frame(window)
             out = s.ipc.get_outputs()[0]
-            assert 2 * x + width < 2 * out["x"] + out["logical_width"]
-            assert 2 * y + height < 2 * out["y"] + out["logical_height"]
+
+            def in_upper_left():
+                x, y, width, height = s.frame(window)
+                return (x, y, width, height) != original and (
+                    2 * x + width < 2 * out["x"] + out["logical_width"]
+                    and 2 * y + height < 2 * out["y"] + out["logical_height"])
+
+            wait_for(in_upper_left, "window did not reach the upper-left quarter")
+            assert not s.workspace(1)["columns"], "the Border quarter joined the strip"
 
             click_upper_left()
             wait_for(lambda: s.window(window)["placement"] == "floating", "second Border click did not restore")
-            s.settled(window)
-            assert s.frame(window) == original, (s.frame(window), original)
+            # Placement changes before the client commits its restored size.
+            wait_for(lambda: s.frame(window) == original, "second Border click did not restore the original frame")
         except Exception:
             s.dump_log()
             raise
