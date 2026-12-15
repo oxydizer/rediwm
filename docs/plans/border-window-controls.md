@@ -1,11 +1,24 @@
 # Plan: border window controls and the window grid (from the Lattice WM prototype)
 
-Status: plan approved by the owner 2026-12-14, not started. Written from a
-read of master `911e9f1` and the Gemini handoff "Lattice WM — Interaction &
-Engineering Handoff" (a React/TypeScript browser prototype). Nothing here has
-been built or tested. Branch `refactor/chrome-hit-and-commands` (Stage 1)
-carries this plan as its first commit. All owner decisions are settled; see
-"Decisions" at the end.
+Status: built and owner-tested in nested sessions (2026-12-15). Stage 1 is
+PR #300 (`refactor/chrome-hit-and-commands`); Stages 2–5 are one commit on
+`feat/border-controls` on top of it, rebased onto master after its window
+rails and titlebar visibility (`838d3ef`, `7365ed8`). Written from a read of
+master `911e9f1` and the Gemini handoff "Lattice WM — Interaction &
+Engineering Handoff" (a React/TypeScript browser prototype); the "As built"
+notes in each section record what changed from the plan. All owner
+decisions are settled; see "Decisions" at the end.
+
+**With rails and titlebar visibility (after the rebase).** The frame border
+is still global (`chrome.frameBorder()`, which adds the band), so every
+window's `borderWidth()`, `horizontalFrame()` and the rail's own width
+follow it. The band is the frame's outer ring on every side, the rail side
+included: `chromeHitAt` checks it before the rail's own press handling, and
+the title is `onTitle()` (rail and header included). With vertical chrome
+the rail's close, maximize and minimize are hidden in border mode
+(`title_rail.Layout.controls`) and collapse moves to the first row. With a
+hidden titlebar the top segments sit at the frame's real top edge. The
+Settings rows moved to Appearance > Window Chrome.
 
 ## Goal
 
