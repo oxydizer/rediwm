@@ -399,3 +399,10 @@ integration suites for what changed.
 * Phase 3, drag-hover switching was already in place since phase 1 step 2
   (`drag_tab_hover.zig` goes through `selectTab`): a drag resting on
   another member's tab brings that member forward.
+* Phase 3, app icon on the ghost tab (`tab_ghost.zig`): the tile shows the
+  icon of the window that owns the dragged tab (`tabOwner`, so in a group
+  the member's, not the front's), looked up from its app id at the
+  titlebar icon's size like the segment icons, before the title. It is
+  drawn once when the tab leaves the strip; an icon not loaded by then
+  shows the generic glyph for that drag. Every ghost has it, not only in
+  groups.
