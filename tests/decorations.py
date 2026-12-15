@@ -188,8 +188,69 @@ def border_only():
             log.close()
 
 
+def border_picking():
+    """A client buffer that overhangs its XDG geometry cannot cover rim input."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-picking-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = ('[compositor]\nxwayland = false\ndesktop_mode = "classic"\n'
+                  'other_app_chrome = "always"\nwindow_controls = "border"\n[animations]\nenabled = false\n')
+        compositor, log = spawn_compositor(tmp, config_content=config)
+        client = None
+        try:
+            with IPCClient(tmp) as ipc:
+                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
+                                                if not p.name.endswith(".lock")), None), "display")
+                env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
+                           REDIWM_TEST_DECORATION="absent", REDIWM_TEST_EDGE="1")
+                client = subprocess.Popen([str(tmp / "client"), "--app-id", "border-picking.overhang"],
+                                          env=env, stdout=subprocess.DEVNULL)
+                window = wait_for(lambda: next((w for w in ipc.get_windows()
+                                               if w["app_id"] == "border-picking.overhang"), None), "fixture window")
+                wid = window["id"]
+                ipc.focus_window(wid)
+                ipc.key_down_up(9)  # Fixture insets XDG geometry 8 px from the input/buffer edges.
+
+                def inset_frame():
+                    debug = ipc.get_window_debug(wid)
+                    client_box = debug["client_box"]
+                    return debug if (debug["buffer_width"] == client_box["width"] + 16
+                                     and debug["buffer_height"] == client_box["height"] + 16) else None
+
+                debug = wait_for(inset_frame, "client did not publish inset XDG geometry")
+                assert debug["titlebar_height"] == debug["frame_border"] > 3, debug
+                x, y, width, height = (round(debug["chrome_box"][k]) for k in ("x", "y", "width", "height"))
+                points = {
+                    "top": (x + width // 2, y + 2),
+                    "left": (x + 2, y + height // 2),
+                    "right": (x + width - 3, y + height // 2),
+                    "bottom": (x + width // 2, y + height - 3),
+                    "bottom left": (x + width // 8, y + height - 3),
+                    "bottom right": (x + width - width // 8, y + height - 3),
+                }
+                for edge, point in points.items():
+                    hit = ipc.hit_test(*point)
+                    assert hit["target_type"] == "chrome" and hit["window_id"] == wid, (edge, hit)
+                inside = ipc.hit_test(x + width // 2, y + height // 2)
+                assert inside["target_type"] == "window" and inside["window_id"] == wid, inside
+                ipc.click_at(*points["bottom"])
+                wait_for(lambda: any(w["id"] == wid and w["is_minimized"] for w in ipc.get_windows()),
+                         "visible bottom rim did not minimize the window")
+                print("PASS: client overhang leaves the whole Border rim clickable")
+        except Exception:
+            print((tmp / "compositor.log").read_text()[-5000:])
+            raise
+        finally:
+            if client is not None:
+                stop_process(client)
+            stop_process(compositor)
+            log.close()
+
+
 if __name__ == "__main__":
-    if "--border-only" in sys.argv:
+    if "--border-picking" in sys.argv:
+        border_picking()
+    elif "--border-only" in sys.argv:
         border_only()
     else:
         run()
