@@ -73,6 +73,7 @@ pub const Device = struct {
     /// A configured mapping whose output is unavailable. Re-resolved by
     /// every remap; only actionable delivery is suspended, never idle wake.
     suspended: bool = false,
+    applied_mapping: ?MappingSnapshot = null,
     destroy: wl.Listener(*wlr.InputDevice) = .init(handleDestroy),
 
     /// The returned key borrows this live Device, never the configuration
@@ -101,6 +102,31 @@ pub const Device = struct {
 
 pub const MappingKind = enum { configured, backend, builtin, layout, suspended };
 pub const Mapping = struct { kind: MappingKind, output: ?*Output };
+
+/// Value-only snapshot of the effective coordinate space.
+/// Never retain an output pointer across layout changes.
+const MappingSnapshot = struct {
+    output_id: ?usize = null,
+    bounds: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    transform: i32 = 0,
+    scale: f32 = 1,
+    suspended: bool = false,
+
+    fn capture(server: *Server, resolved: Mapping) MappingSnapshot {
+        if (resolved.kind == .suspended) return .{ .suspended = true };
+
+        var snapshot: MappingSnapshot = .{};
+        if (resolved.output) |output| {
+            snapshot.output_id = output.id;
+            snapshot.transform = @intFromEnum(output.wlr_output.transform);
+            snapshot.scale = output.wlr_output.scale;
+            server.output_layout.getBox(output.wlr_output, &snapshot.bounds);
+        } else {
+            server.output_layout.getBox(null, &snapshot.bounds);
+        }
+        return snapshot;
+    }
+};
 
 /// The single mapping policy, read by remapping and by Settings/IPC reports.
 /// Availability is re-resolved on every call; no output pointer is retained.
@@ -195,10 +221,14 @@ pub fn remap(self: *Self) void {
 }
 
 fn mapDevice(self: *Self, tracked: *Device) void {
-    // Active points keep the coordinates of the output they began on.
-    self.cancelDevicePoints(tracked.device);
     const resolved = mapping(tracked);
-    tracked.suspended = resolved.kind == .suspended;
+    const next = MappingSnapshot.capture(self.input.server, resolved);
+    // Routine refreshes must not interrupt an active gesture.
+    if (tracked.applied_mapping) |previous| {
+        if (!std.meta.eql(previous, next)) self.cancelDevicePoints(tracked.device);
+    }
+    tracked.applied_mapping = next;
+    tracked.suspended = next.suspended;
     self.input.cursor.mapInputToOutput(tracked.device, if (resolved.output) |found| found.wlr_output else null);
 }
 
