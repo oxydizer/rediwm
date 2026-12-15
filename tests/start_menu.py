@@ -998,13 +998,33 @@ def run_windows():
                         return all(abs(a - b) <= 8 for a, b in zip(pixel, rgb))
 
                     wait_for(lambda: sees((34, 85, 221)), "Start preview did not show the live client")
-                    before = client.get_perf()["panel_paints"]
-                    live.write_text("ff22cc66 400 260 Fixture A")
-                    wait_for(lambda: sees((34, 204, 102)), "Start preview did not update after a client buffer commit")
-                    after = client.get_perf()["panel_paints"]
-                    assert before == after, (before, after)
-                    assert client.get_shell_state()["start_menu"]["state"] == "open"
-                    live.write_text("ff2255dd 400 260 Fixture A")
+                    # Opening the drill-down or revealing a card can leave a
+                    # pending scroll, hover, or icon paint. Establish a quiet
+                    # baseline with the live client still producing frames.
+                    previous = client.get_perf()["panel_paints"]
+                    quiet_frames = 0
+
+                    def settled():
+                        nonlocal previous, quiet_frames
+                        blue = sees((34, 85, 221))
+                        current = client.get_perf()["panel_paints"]
+                        quiet_frames = quiet_frames + 1 if blue and current == previous else 0
+                        previous = current
+                        return quiet_frames >= 4
+
+                    wait_for(settled, "Start panel kept repainting with the preview open")
+                    before = previous
+                    for color, expected in (("ff22cc66", (34, 204, 102)), ("ffcc9922", (204, 153, 34)), ("ff2255dd", (34, 85, 221))):
+                        replacement = live.with_suffix(".next")
+                        replacement.write_text(f"{color} 400 260 Fixture A")
+                        replacement.replace(live)
+                        wait_for(lambda: sees(expected), f"Start preview did not show {color}")
+                        # Let the output process the frame after the changed
+                        # pixels, too, in case the update queued a repaint.
+                        client.wait_for_frame()
+                        after = client.get_perf()["panel_paints"]
+                        assert before == after, (color, before, after)
+                        assert client.get_shell_state()["start_menu"]["state"] == "open"
                     print("Live Start thumbnail changes pixels without repainting its panel")
 
                 def retitle(title):
