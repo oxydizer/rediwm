@@ -161,9 +161,8 @@ pub fn processAxis(
         const hit = scroll_hit.chrome;
         const window = hit.toplevel;
         if (window.in_world and !window.minimized and !window.fullscreen and !window.rail.parked and
-            hit.sy >= 0 and window.onTitle(hit.sx, hit.sy) and
-            (!window.verticalChrome() or window.railLayout().action(hit.sx, hit.sy) == .none) and
-            window.controlAt(hit.sx, hit.sy) == null and !window.iconAt(hit.sx, hit.sy))
+            hit.sy >= 0 and window.chromeHitAt(hit.sx, hit.sy) == .title and
+            (!window.verticalChrome() or window.railLayout().action(hit.sx, hit.sy) == .none))
         {
             const motion = if (delta_discrete != 0) @as(f64, @floatFromInt(delta_discrete)) else delta;
             // Follow the wheel's physical direction even if client scrolling is inverted.

@@ -351,6 +351,20 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
+    if (keyboard.server.input.window_grid.isOpen() and keyboard.server.screenshot_selector.output == null) {
+        if (state == .pressed) {
+            if (event_keycode < keyboard.menu_consumed.len) keyboard.menu_consumed[event_keycode] = true;
+            // The key that opens the grid (Menu, Super+G) closes it again.
+            const mods = wlr_keyboard.getModifiers();
+            const toggles = for (keyboard.bindingSyms(keycode)) |sym| {
+                if (keyboard.server.config.lookupKeybind(mods, sym)) |action| if (action == .open_window_grid) break true;
+            } else false;
+            if (toggles) {
+                keyboard.server.input.window_grid.close();
+            } else for (xkb_state.keyGetSyms(keycode)) |sym| keyboard.server.input.window_grid.key(@backingInt(sym));
+        }
+        return;
+    }
     if (keyboard.server.input.window_menu.node != null and keyboard.server.screenshot_selector.output == null) {
         if (state == .pressed) {
             if (event_keycode < keyboard.menu_consumed.len) keyboard.menu_consumed[event_keycode] = true;

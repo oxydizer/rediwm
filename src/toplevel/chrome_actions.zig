@@ -4,11 +4,15 @@ const std = @import("std");
 const Toplevel = @import("../Toplevel.zig");
 const Input = @import("../Input.zig");
 const chrome = @import("../chrome.zig");
+const resize = @import("../resize.zig");
+const window_chrome = @import("ui").window_chrome;
+const Slot = window_chrome.Slot;
 const events = @import("../ipc/events.zig");
 const xdg = @import("../xdg.zig");
 const fromSurface = Toplevel.fromSurface;
 
 pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
+    if (chrome.border_controls) return null;
     if (!toplevel.onTitle(sx, sy)) return null;
     if (toplevel.verticalChrome()) return toplevel.railLayout().action(sx, sy).controlKind();
     const width = toplevel.chrome_width - toplevel.controlInsets().right;
@@ -16,6 +20,42 @@ pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
         if (chrome.controlRectFor(width, kind, toplevel.chromeMetrics()).contains(sx, sy)) return kind;
     }
     return null;
+}
+
+/// What a pointer at frame coordinates (`sx`, `sy`) is over. Hover, presses
+/// and input picking all classify chrome through this one rule: titlebar
+/// controls, tabs and the icon win over the resize grab around them.
+pub const ChromeHit = union(enum) {
+    control: chrome.ControlKind,
+    tab,
+    icon,
+    resize: resize.Edges,
+    /// A segment of the control band (border window controls).
+    band: Slot,
+    /// Titlebar space that is none of the above.
+    title,
+    /// The frame's sides and footer, or outside the resize reach.
+    frame,
+};
+
+pub fn chromeHitAt(toplevel: *Toplevel, sx: f64, sy: f64) ChromeHit {
+    if (toplevel.controlAt(sx, sy)) |kind| return .{ .control = kind };
+    if (toplevel.tabAt(sx, sy) != .none) return .tab;
+    if (toplevel.iconAt(sx, sy)) return .icon;
+    const border = chrome.frameBorder();
+    const band = chrome.controlBand();
+    const resizable = band == 0 or !toplevel.isMaximized();
+    if (resizable) if (resize.detectResizeEdges(sx, sy, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), border, border, band > 0)) |edges| {
+        return .{ .resize = edges };
+    };
+    if (band > 0 and toplevel.hasServerDecorations()) {
+        // The whole frame border answers, ring included, as the band is drawn.
+        if (window_chrome.bandSlotAt(toplevel.chrome_width, toplevel.chrome_height, border, sx, sy)) |slot| {
+            if (toplevel.insideFrame(@floatCast(sx + 0.5), @floatCast(sy + 0.5))) return .{ .band = slot };
+        }
+    }
+    if (toplevel.onTitle(sx, sy)) return .title;
+    return .frame;
 }
 
 /// Whether (`sx`, `sy`) is on the app icon of a titlebar without tabs.

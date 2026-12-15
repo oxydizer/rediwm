@@ -153,6 +153,7 @@ titlebar_buffer: *sn.Buffer,
 frame_fills: [3]*sn.Rect,
 corner_accents: @import("toplevel/corner_accents.zig").State = .{},
 inner_border: @import("toplevel/inner_border.zig").State = .{},
+control_band: @import("toplevel/control_band.zig").State = .{},
 // The outline of a window that draws its own decorations.
 border_rects: [4]*sn.Rect,
 content_tree: *sn.Tree,
@@ -258,6 +259,12 @@ closing_link: wl.list.Link = undefined,
 hovered: bool = false,
 hovered_control: ?chrome.ControlKind = null,
 rail: @import("toplevel/rail.zig").State = .{},
+/// The control band segment under the pointer, and the one pressed.
+band_hover: ?@import("ui").window_chrome.Slot = null,
+band_pressed: ?@import("ui").window_chrome.Slot = null,
+/// `band_hover` has no command for this window now (`window_commands.forSlot`):
+/// worked out once per hovered segment, for its look and the cursor.
+band_hover_disabled: bool = false,
 hover_anim: anim.Anim = .{},
 // Window-button hover chip: slot coordinate (chrome.controlSlot) and opacity.
 chip_pos: anim.Anim = .{},
@@ -298,6 +305,15 @@ open_rules: window_rules.OpenRules = .{},
 live_rules: window_rules.LiveRules = .{},
 matched_rules: std.StaticBitSet(window_rules.max_rules) = std.StaticBitSet(window_rules.max_rules).empty,
 maximize_restore: ?RestoreGeometry = null,
+/// The half or quarter tile the window was maximized from: un-maximizing
+/// returns there, and `maximize_restore` then becomes the tile's restore.
+maximize_from: ?tiling.Tile = null,
+/// The half or quarter that snapped this window into a scrolling strip from
+/// the keyboard or a control band segment: that segment restores it. Cleared
+/// whenever the window leaves the strip.
+strip_slot: ?tiling.Tile = null,
+/// The layout the window grid's float toggle left, to toggle back to.
+last_layout: ?tiling.Layout = null,
 fullscreen_restore: ?RestoreGeometry = null,
 maximize_target: ?RestoreGeometry = null,
 fullscreen_target: ?RestoreGeometry = null,
@@ -545,6 +561,9 @@ pub const syncResizeGrab = toplevel_chrome_sync.syncResizeGrab;
 pub const applyShape = toplevel_chrome_sync.applyShape;
 pub const syncCornerAccents = @import("toplevel/corner_accents.zig").syncCornerAccents;
 pub const syncInnerBorder = @import("toplevel/inner_border.zig").syncInnerBorder;
+pub const syncControlBand = @import("toplevel/control_band.zig").syncControlBand;
+pub const setBandHover = @import("toplevel/control_band.zig").setBandHover;
+pub const setBandPressed = @import("toplevel/control_band.zig").setBandPressed;
 pub const tickCornerAccents = @import("toplevel/corner_accents.zig").tickCornerAccents;
 pub const wakeCornerAccents = @import("toplevel/corner_accents.zig").wakeCornerAccents;
 pub const syncBorders = toplevel_chrome_sync.syncBorders;
@@ -575,6 +594,8 @@ pub const chip_slot_px: f32 = 32;
 // toplevel/chrome_actions.zig
 pub const controlAt = toplevel_chrome_actions.controlAt;
 pub const iconAt = toplevel_chrome_actions.iconAt;
+pub const ChromeHit = toplevel_chrome_actions.ChromeHit;
+pub const chromeHitAt = toplevel_chrome_actions.chromeHitAt;
 pub const windowMenuAt = toplevel_chrome_actions.windowMenuAt;
 pub const openWindowMenu = toplevel_chrome_actions.openWindowMenu;
 pub const handleChromeClick = toplevel_chrome_actions.handleChromeClick;

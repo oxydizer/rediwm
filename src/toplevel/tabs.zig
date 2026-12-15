@@ -24,6 +24,8 @@ pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrom
         .hover = toplevel.tab_hover,
         .drag = toplevel.tab_drag,
         .drop_index = toplevel.tab_drop,
+        // With border controls the titlebar has no buttons to keep room for.
+        .controls = !@import("../chrome.zig").border_controls,
     };
     const tabs = storage orelse {
         toplevel.tab_first = 0;

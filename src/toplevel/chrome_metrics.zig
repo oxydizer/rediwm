@@ -178,6 +178,7 @@ pub fn railLayout(top: *const Toplevel) rail_widget.Layout {
         .separate = !top.verticalChrome(),
         .side_tabs = top.sideTabs(),
         .wide = top.sideTabs() and top.rail.extra >= @as(i32, @intFromFloat(rail_widget.label_threshold * top.chromeDensity())),
+        .controls = !chrome.border_controls,
     };
 }
 

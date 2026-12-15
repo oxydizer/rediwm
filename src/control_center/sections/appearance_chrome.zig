@@ -350,6 +350,34 @@ pub fn onDialogButtonOrderChanged(owner: ?*anyopaque, _: usize, index: usize) vo
     @import("../../config_runtime/apply.zig").applyDialogButtonOrder(server);
 }
 
+/// Takes effect at once: windows refit through `applyWindowControls`.
+pub fn onWindowControlsChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const self = section(owner);
+    const server = self.cc.server;
+    const Controls = @TypeOf(server.config.compositor.window_controls);
+    if (index >= std.meta.fieldNames(Controls).len) return;
+    const controls: Controls = @fromBackingInt(@intCast(index));
+    if (controls == server.config.compositor.window_controls) return;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "window_controls", controls) catch |err| {
+        std.log.warn("could not save window controls: {}", .{err});
+        self.window_controls_children[1].kind.segmented.selected = @backingInt(server.config.compositor.window_controls);
+        self.window_controls_children[1].markDirty();
+        return;
+    };
+    server.config.compositor.window_controls = controls;
+    @import("../../config_runtime/apply.zig").applyWindowControls(server);
+}
+
+/// Saved explicitly once touched; unset, the grid follows the controls style.
+pub fn onWindowGridChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const server = section(owner).cc.server;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "window_grid", on) catch |err| {
+        std.log.warn("could not save window_grid: {}", .{err});
+        return;
+    };
+    server.config.compositor.window_grid = on;
+}
+
 pub fn onDragFeedbackChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = section(owner).cc.server;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "drag_feedback", on) catch |err| {

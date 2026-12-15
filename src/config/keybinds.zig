@@ -65,6 +65,8 @@ pub const Action = union(enum) {
     input_source_prev,
     spawn: []const u8,
     close_window,
+    /// The window grid over the window under the pointer, or the focused one.
+    open_window_grid,
     toggle_fullscreen,
     toggle_maximize,
     /// Half/quarter-screen tiles, stepped per `snap.step`.

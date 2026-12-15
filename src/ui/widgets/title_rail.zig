@@ -58,6 +58,9 @@ pub const Layout = struct {
     parked: bool,
     wide: bool,
     density: f32,
+    /// Close, maximize and minimize; off with border window controls, where
+    /// the control band does their work and collapse moves up to the top.
+    controls: bool = true,
 
     fn px(self: Layout, value: i32) i32 {
         return @intFromFloat(@round(number(value) * self.density));
@@ -69,6 +72,7 @@ pub const Layout = struct {
         return .{ .x = self.x, .y = self.y, .w = self.width, .h = @max(0, self.height - self.y) };
     }
     pub fn hasAction(self: Layout, kind: Action) bool {
+        if (kind.controlKind() != null and !self.controls) return false;
         return if (kind == .toggle) self.side_tabs else !self.separate;
     }
     // Wide rails already place the icon beside the controls.
@@ -89,7 +93,7 @@ pub const Layout = struct {
             .close => 0,
             .maximize => 1,
             .minimize => 2,
-            .collapse => 3,
+            .collapse => if (self.controls) 3 else 0,
             .toggle, .resize, .none => unreachable,
         };
         const top = self.iconRow() + @divTrunc(step_px - side, 2) + @min(5, @divTrunc(step_px, 6));
@@ -112,11 +116,12 @@ pub const Layout = struct {
     fn divider(self: Layout) i32 {
         if (self.separate) return self.y;
         if (self.wide) {
-            const last = self.control(.minimize);
+            const last = self.control(if (self.controls) .minimize else .collapse);
             const image = self.icon();
             return @max(last.y + last.h, image.y + image.h) + @min(self.px(8), @divTrunc(self.step(), 3));
         }
-        return self.iconRow() + 4 * self.step() + @min(12, @divTrunc(self.step(), 3));
+        const rows: i32 = if (self.controls) 4 else 1;
+        return self.iconRow() + rows * self.step() + @min(12, @divTrunc(self.step(), 3));
     }
     pub fn icon(self: Layout) Box {
         if (self.wide and !self.separate) {
@@ -194,7 +199,7 @@ fn pip(renderer: *Renderer, box: Rect) void {
 }
 fn controls(renderer: *Renderer, layout: Layout, look: Look) void {
     const tokens = &theme.global;
-    if (!layout.separate and look.chip_alpha > 0) {
+    if (!layout.separate and layout.controls and look.chip_alpha > 0) {
         const chip = chrome.ControlChip.init(layout.control(.minimize), layout.control(.maximize), layout.control(.close), look.chip_pos, layout.density);
         const fill = alpha(chip.fill, chip.fill[3] * std.math.clamp(look.chip_alpha, 0, 1));
         if (chip.bevel > 0) {

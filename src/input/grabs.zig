@@ -16,6 +16,13 @@ const panorama = @import("../world/panorama.zig");
 const TitlePress = Input.TitlePress;
 
 pub fn startMove(input: *Input, toplevel: *Toplevel) void {
+    startMoveFrom(input, toplevel, input.cursor.x, input.cursor.y, false);
+}
+
+/// Starts a move as if the press had been at (`x`, `y`) in layout space: a
+/// control band press becomes a move only after the pointer travels, and the
+/// window must not jump by that travel. `keep_y_fraction`: see `MoveSnap`.
+pub fn startMoveFrom(input: *Input, toplevel: *Toplevel, x: f64, y: f64, keep_y_fraction: bool) void {
     if (!@import("../workspaces.zig").visible(toplevel)) return;
     toplevel.finishZoomAnimation();
     toplevel.finishMoveAnimation();
@@ -29,12 +36,13 @@ pub fn startMove(input: *Input, toplevel: *Toplevel) void {
     input.move_snap.preview.hide();
     input.move_snap = .{
         .preview = input.move_snap.preview,
-        .unsnap_from = if (snapped) .{ .x = input.cursor.x, .y = input.cursor.y } else null,
+        .unsnap_from = if (snapped) .{ .x = x, .y = y } else null,
         .origin = if (toplevel.layout() == .floating) toplevel.rememberGeometry() else null,
+        .keep_y_fraction = keep_y_fraction,
     };
     // Cursor is in layout space; convert to world space to compute the grab
     // offset relative to the window origin (which lives in world space).
-    const point = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
+    const point = panorama.worldFor(toplevel, x, y);
     const origin = geometry.toLocal(point.x, point.y, toplevel.x, toplevel.y);
     input.grabbed_toplevel = toplevel;
     input.cursor_mode = .move;
@@ -93,7 +101,7 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
             if (tiler.prepareStripSnap(toplevel, toplevel.workspace_id, snap_target.tile) catch null) |drop| {
                 var prepared = drop;
                 defer prepared.deinit();
-                tiler.commitStripSnap(toplevel, &prepared, origin);
+                tiler.commitStripSnap(toplevel, &prepared, origin, snap_target.tile);
             }
         } else toplevel.snapTo(out, snap_target, origin);
     };
@@ -121,13 +129,20 @@ pub fn floatGrabbed(input: *Input, toplevel: *Toplevel) void {
     const scale = toplevel.worldScale();
     const old_w = @as(f64, @floatFromInt(@max(1, toplevel.chrome_width))) * scale;
     const fraction = std.math.clamp(input.grab_x / old_w, 0, 1);
+    const old_h = @as(f64, @floatFromInt(@max(1, toplevel.chrome_height))) * scale;
+    const fraction_y = std.math.clamp(input.grab_y / old_h, 0, 1);
     toplevel.leaveLayout();
     const geom = restore orelse return;
     _ = toplevel.requestSize(geom.width, geom.height);
     const new_w = @as(f64, @floatFromInt(geom.width + toplevel.horizontalFrame())) * scale;
     const title_h = @as(f64, @floatFromInt(@max(1, toplevel.titlebarHeight()))) * scale;
     input.grab_x = fraction * new_w;
-    input.grab_y = @min(input.grab_y, title_h - 1);
+    if (input.move_snap.keep_y_fraction and input.grab_y >= title_h) {
+        const new_h = @as(f64, @floatFromInt(geom.height + toplevel.titlebarHeight() + toplevel.borderWidth())) * scale;
+        input.grab_y = fraction_y * new_h;
+    } else {
+        input.grab_y = @min(input.grab_y, title_h - 1);
+    }
 }
 
 pub fn updateSnapTarget(input: *Input, toplevel: *Toplevel) void {
@@ -144,13 +159,7 @@ pub fn updateSnapTarget(input: *Input, toplevel: *Toplevel) void {
             found_drop.output.workspace_id;
         if (found_drop.target == .tile and tiler.snapsIntoStrip(toplevel, workspace)) {
             input.move_snap.preview.hide();
-            var prepared = (tiler.prepareStripSnap(toplevel, workspace, found_drop.target.tile) catch return) orelse return;
-            defer prepared.deinit();
-            const strip = &prepared.strip.?;
-            const view = strip.revealView(tiler.key(toplevel), @import("../scroll_tiling.zig").center(input.server));
-            const shift: i32 = @as(i32, @intFromFloat(@round(strip.view))) - @as(i32, @intFromFloat(@round(view)));
-            var rect = prepared.rect;
-            if (strip.direction == .horizontal) rect.x += shift else rect.y += shift;
+            const rect = tiler.stripSnapPreview(toplevel, workspace, found_drop.target.tile) orelse return;
             input.move_snap.preview.show(input.server.overlay_tree, rect);
         } else {
             const rect = snap.targetRect(found_drop.output.usableBox(), found_drop.target, input.server.config.compositor.windowGap());

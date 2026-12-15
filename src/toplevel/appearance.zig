@@ -108,6 +108,7 @@ pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
 
 pub fn applyHover(toplevel: *Toplevel, hovered: bool, control: ?chrome.ControlKind) void {
     if (!hovered) @import("rail.zig").leave(toplevel);
+    if (!hovered) toplevel.setBandHover(null);
     if (!hovered and toplevel.tab_hover != 0) {
         toplevel.tab_hover = 0;
         toplevel.syncChrome(false, nowMs()) catch {};

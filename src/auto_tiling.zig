@@ -566,7 +566,32 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
     return prepareStripDrop(top, workspace, member, target.column);
 }
 
-pub fn commitStripSnap(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreGeometry) void {
+/// Where `top` would show after snapping into `tile` of the strip, scrolled
+/// into view as the snap leaves it: a drag's drop preview and the window
+/// grid's. Null when the strip cannot take it.
+pub fn stripSnapPreview(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) ?@import("wlroots").Box {
+    var prepared = (prepareStripSnap(top, workspace, tile) catch return null) orelse return null;
+    defer prepared.deinit();
+    const strip = &prepared.strip.?;
+    const view = strip.revealView(key(top), scrolling.center(top.server));
+    const shift: i32 = @as(i32, @intFromFloat(@round(strip.view))) - @as(i32, @intFromFloat(@round(view)));
+    var rect = prepared.rect;
+    if (strip.direction == .horizontal) rect.x += shift else rect.y += shift;
+    return rect;
+}
+
+/// Whether snapping `top` into `tile` of the strip puts it where `tile`
+/// says: the strip takes the snap, and it lands on that side of the
+/// viewport (`snap.landsIn`).
+pub fn stripSnapFits(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) bool {
+    const rect = stripSnapPreview(top, workspace, tile) orelse return false;
+    const viewport = top.server.world.workspaces.tiler.strips[workspace - 1].viewport;
+    return @import("snap.zig").landsIn(rect, .{ .x = viewport.x, .y = viewport.y, .width = viewport.width, .height = viewport.height }, tile);
+}
+
+/// `tile` is the half or quarter asked for: its control band segment, or the
+/// same key, restores the window (`Toplevel.strip_slot`).
+pub fn commitStripSnap(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreGeometry, tile: @import("snap.zig").Tile) void {
     const target = &top.server.world.workspaces.tiler.strips[top.workspace_id - 1];
     target.deinit(gpa);
     target.* = prepared.strip.?;
@@ -574,6 +599,7 @@ pub fn commitStripSnap(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreG
     top.auto_restore = origin;
     setFloating(top, false);
     top.server.world.workspaces.tiler.flushNow(top.server);
+    top.strip_slot = tile;
 }
 
 /// A strip with `value` moved where `place` says, or null when that leaves
@@ -608,6 +634,8 @@ fn prepareStripDrop(top: *Top, workspace: u8, value: layout.Member, place: scrol
 
 pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {
     const server = top.server;
+    // Dragged to another place in the strip: no segment stands for it now.
+    top.strip_slot = null;
     var transaction = @import("layout_undo.zig").Transaction.begin(server, &.{ top.workspace_id, drop.workspace });
     defer transaction.finish();
     if (prepared.tree) |tree| {

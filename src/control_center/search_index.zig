@@ -104,6 +104,8 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Animation speed"), .target = "anim_speed", .keywords = i18n.msg("motion duration") },
     .{ .page = .appearance, .title = i18n.msg("Reduced motion"), .target = "reduced_motion", .keywords = i18n.msg("accessibility animations") },
     .{ .page = .appearance, .title = i18n.msg("Focus zoom"), .target = "focus_zoom", .keywords = i18n.msg("window focus") },
+    .{ .page = .appearance, .title = i18n.msg("Window controls"), .target = "window_controls", .keywords = i18n.msg("border edge band tile quarter half maximize minimize close buttons titlebar") },
+    .{ .page = .appearance, .title = i18n.msg("Window grid"), .target = "window_grid", .keywords = i18n.msg("super click grid tic tac toe tile maximize minimize close") },
     .{ .page = .appearance, .title = i18n.msg("Dialog buttons"), .target = "dialog_button_order", .keywords = i18n.msg("button order cancel ok left right confirmation") },
     .{ .page = .appearance, .title = i18n.msg("Window switcher"), .target = "switcher_style", .keywords = i18n.msg("alt tab linear circular cover flow applications") },
     .{ .page = .appearance, .title = i18n.msg("Drag feedback"), .target = "drag_feedback", .keywords = i18n.msg("window moving") },

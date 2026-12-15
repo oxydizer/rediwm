@@ -151,7 +151,7 @@ test "factory layout actions survive unassignment and keep their Canvas order" {
 
 pub fn group(action: keys.Action) usize {
     return switch (action) {
-        .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating, .toggle_desktop_mode, .close_window, .toggle_fullscreen, .toggle_maximize, .tile_left, .tile_right, .tile_up, .tile_down => 0,
+        .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating, .toggle_desktop_mode, .close_window, .open_window_grid, .toggle_fullscreen, .toggle_maximize, .tile_left, .tile_right, .tile_up, .tile_down => 0,
         .toggle_overview, .toggle_panorama, .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down, .focus_next, .focus_prev, .focus_left, .focus_right, .focus_up, .focus_down, .save_layout, .restore_layout, .undo => 1,
         .toggle_start_menu, .input_source_next, .input_source_prev => 2,
         .screenshot_region, .screenshot_output, .record_screen => 3,
@@ -191,6 +191,7 @@ pub fn description(action: keys.Action, buf: []u8) []const u8 {
         .noop => i18n.tr("Disabled shortcut."),
         .toggle_fullscreen => i18n.tr("Enter or leave fullscreen."),
         .toggle_maximize => i18n.tr("Maximize or restore the focused window."),
+        .open_window_grid => i18n.tr("Open the window grid over the window under the pointer: tile, maximize, minimize or close it."),
         .tile_left => i18n.tr("Snap the focused window to the left half."),
         .tile_right => i18n.tr("Snap the focused window to the right half."),
         .tile_up => i18n.tr("Snap the focused window to a top quarter, or maximize it."),
@@ -291,6 +292,7 @@ pub fn title(action: keys.Action, buf: []u8) []const u8 {
         .close_window => i18n.tr("Close Window"),
         .toggle_fullscreen => i18n.tr("Toggle Fullscreen"),
         .toggle_maximize => i18n.tr("Toggle Maximize"),
+        .open_window_grid => i18n.tr("Window Grid"),
         .tile_left => i18n.tr("Tile Left"),
         .tile_right => i18n.tr("Tile Right"),
         .tile_up => i18n.tr("Tile Up"),

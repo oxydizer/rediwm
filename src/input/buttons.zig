@@ -12,6 +12,8 @@ const Taskbar = @import("../Taskbar.zig");
 const chrome = @import("../chrome.zig");
 const resize = @import("../resize.zig");
 const scene_data = @import("../scene_data.zig");
+const Server = @import("../Server.zig");
+const Toplevel = @import("../Toplevel.zig");
 const btn_left = Input.btn_left;
 const btn_right = Input.btn_right;
 const btn_middle = Input.btn_middle;
@@ -138,6 +140,16 @@ pub fn processButton(
     if (state == .pressed and @import("../volume_popup.zig").routeButton(input, button, state)) return;
     if (state == .pressed and input.hovered_taskbar != null)
         @import("../taskbar/preview.zig").closeAll(input.server);
+    if (input.window_grid.isOpen()) {
+        if (state == .pressed) {
+            input.tray_buttons |= screenshot_bit;
+            input.window_grid.press(input.cursor.x, input.cursor.y, button);
+        } else if (input.active_buttons > 0) {
+            input.active_buttons -= 1;
+            input.pointer_constraints.sync();
+        }
+        return;
+    }
     if (input.window_menu.node != null) {
         if (state == .pressed) {
             input.tray_buttons |= screenshot_bit;
@@ -257,6 +269,37 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
             if (!session.dragging) session.bar.pointerPressChip(session.window_id);
             input.processCursorMotion(time_msec);
             return;
+        }
+    }
+
+    // A Super+press that did not travel opens the window grid.
+    if (state == .released) {
+        if (input.grid_press) |press| {
+            if (button == btn_left) {
+                input.grid_press = null;
+                input.window_grid.open(input.server, press.toplevel, input.cursor.x, input.cursor.y);
+                input.processCursorMotion(time_msec);
+                return;
+            }
+        }
+    }
+
+    // A control band press that did not travel is a click on its segment.
+    if (state == .released) {
+        if (input.band_press) |press| {
+            if (press.button == button) {
+                input.band_press = null;
+                const toplevel = press.toplevel;
+                toplevel.setBandPressed(null);
+                const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
+                const hit = toplevel.chromeHitAt(local.x, local.y);
+                if (hit == .band and hit.band == press.slot) {
+                    const commands = @import("../window_commands.zig");
+                    if (commands.forSlot(toplevel, press.slot)) |command| commands.run(input.server, toplevel, command);
+                }
+                input.processCursorMotion(time_msec);
+                return;
+            }
         }
     }
 
@@ -492,6 +535,20 @@ pub fn processClientButton(
     }
 
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
+    // Super+press on a window: a click opens the window grid on release,
+    // travel moves the window (`passthroughMotion`). The client never sees it.
+    if (state == .pressed and button == btn_left and input.cursor_mode == .passthrough and input.isSuperHeld() and gridEnabled(input.server)) {
+        const target: ?*Toplevel = switch (hit) {
+            .surface => |res| res.toplevel,
+            .chrome => |res| res.toplevel,
+            else => null,
+        };
+        if (target) |toplevel| {
+            input.server.world.focus(toplevel);
+            input.grid_press = .{ .toplevel = toplevel, .x = input.cursor.x, .y = input.cursor.y };
+            return;
+        }
+    }
     // A click on empty space chooses the zone for the next window. A click
     // on a window goes through the normal focus and transient-owner rules.
     const zone_press = button == btn_left and input.active_buttons == 1 and input.cursor_mode == .passthrough and input.seat.drag == null;
@@ -544,20 +601,26 @@ pub fn processClientButton(
         },
         .chrome => |res| {
             if (!res.toplevel.rail.parked) input.server.world.focus(res.toplevel);
+            // The band owns the frame's outer pixels, the rail's outer edge included.
+            const chrome_hit = res.toplevel.chromeHitAt(res.sx, res.sy);
+            if (chrome_hit == .band and (button == btn_left or button == btn_right)) {
+                input.band_press = .{ .toplevel = res.toplevel, .slot = chrome_hit.band, .button = button, .x = input.cursor.x, .y = input.cursor.y };
+                // The cursor stays as it is: a click must not flash the fist;
+                // it closes once the press travels into a drag.
+                res.toplevel.setBandPressed(chrome_hit.band);
+                return;
+            }
             if (button == btn_left and @import("../toplevel/rail.zig").press(res.toplevel, res.sx, res.sy)) return;
             if (button == btn_left) {
-                const local = res.toplevel.frameLocal(input.cursor.x, input.cursor.y);
-                const has_control = res.toplevel.controlAt(res.sx, res.sy) != null or res.toplevel.tabAt(res.sx, res.sy) != .none or res.toplevel.iconAt(res.sx, res.sy);
-                if (resize.detectResizeEdges(local.x, local.y, res.toplevel.chrome_width, res.toplevel.chrome_height, res.toplevel.titlebarHeight(), chrome.frameBorder(), chrome.frameBorder(), has_control)) |edges| {
-                    input.startResize(res.toplevel, edges.toWlr(), device, button);
+                if (chrome_hit == .resize) {
+                    input.startResize(res.toplevel, chrome_hit.resize.toWlr(), device, button);
                     return;
                 }
-                const on_title = !has_control and res.toplevel.onTitle(res.sx, res.sy);
-                if (on_title and input.titleDoubleClick(res.toplevel, time_msec)) {
+                if (chrome_hit == .title and input.titleDoubleClick(res.toplevel, time_msec)) {
                     res.toplevel.toggleMaximize();
                     return;
                 }
-                if (res.toplevel.tabPress(res.sx, res.sy, local.x)) {
+                if (res.toplevel.tabPress(res.sx, res.sy, res.sx)) {
                     input.tab_drag = res.toplevel;
                     return;
                 }
@@ -680,4 +743,10 @@ pub fn processClientButton(
         .xwayland_unmanaged => |res| input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, res.owner.zoneScale() / input.server.xwaylandScale()),
         else => {},
     }
+}
+
+/// `window_grid`, or unset: on with border window controls.
+fn gridEnabled(server: *Server) bool {
+    const compositor = &server.config.compositor;
+    return compositor.window_grid orelse (compositor.window_controls == .border);
 }

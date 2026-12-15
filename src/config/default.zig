@@ -222,6 +222,9 @@ pub const source =
     \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
     \\files_auto_folder_sizes = false # Files: calculate sizes for visible folders on local drives
     \\dialog_button_order   = "trailing" # dialogs: "trailing" puts the main action last (Cancel, OK), "leading" first (OK, Cancel)
+    \\window_controls       = "buttons" # "buttons": minimize, maximize, close in the titlebar; "border": a control band round each window (click an edge to tile, maximize or minimize, drag it to move)
+    \\# window_grid         = true    # Super+click on a window opens a 3x3 grid: tile, maximize, minimize, close (unset: on with window_controls = "border")
+    \\window_grid_flick     = true    # in the window grid, leaving the grid through a cell runs it
     \\switcher_style        = "linear" # linear, circular or cover_flow; circular stacks windows from the same app, cover_flow follows the taskbar in scrolling mode
     \\switcher_opacity      = 1.0   # 0.0-1.0, background only; previews stay opaque
     \\switcher_circle_bg    = false # circular style only: paint a disc behind it, using window chrome's opacity/darkness
@@ -481,6 +484,8 @@ pub const source =
     \\# Window management
     \\"super+q"           = "close_window"
     \\"Alt+F4"            = "close_window"
+    \\"super+g"           = "open_window_grid"
+    \\"Menu"              = "open_window_grid"
     \\"super+f"           = "toggle_fullscreen"
     \\"super+m"           = "toggle_maximize"
     \\# Canvas <-> last tiled mode; the workspace preset keeps this key too
