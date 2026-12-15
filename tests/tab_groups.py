@@ -82,6 +82,9 @@ def run():
                 # The wheel over the front's strip steps into the hidden member's
                 # tab and back: one strip for both clients.
                 def wheel_over_strip(shown):
+                    # Raised first: another test window may cover its titlebar.
+                    ipc.action("focus_window", {"id": window(shown)["id"]})
+                    settled()
                     debug = ipc.get_window_debug(window(shown)["id"])
                     assert debug["decoration_mode"] == "server", f"{shown} has no titlebar: {debug['decoration_mode']}"
                     box = debug["chrome_box"]
