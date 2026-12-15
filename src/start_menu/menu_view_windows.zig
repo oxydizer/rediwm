@@ -54,7 +54,11 @@ pub const Spec = struct {
 };
 
 pub const row_height: f32 = 44;
-pub const card_height: f32 = 148;
+pub fn cardHeight(width: f32) f32 {
+    // Reserve enough height for a 16:9 window to reach both sides. Portrait
+    // windows still letterbox; no preview is stretched or cut to fit.
+    return @max(148, @ceil(width * 9 / 16));
+}
 pub const icon_size: f32 = 28;
 
 pub fn rowCount(spec: Spec) usize {
@@ -62,11 +66,19 @@ pub fn rowCount(spec: Spec) usize {
 }
 
 /// The children of the body's scroll container.
-pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) ![]Widget {
+pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme, available_width: f32) ![]Widget {
     var kids: std.ArrayList(Widget) = .empty;
     try kids.append(a, try backRow(a, owner, spec, theme));
     try kids.append(a, try heading(a, i18n.tr("Open Windows"), theme));
-    for (spec.windows, 0..) |window, i| try kids.append(a, if (spec.preview_cards) try windowCard(a, owner, spec, window, i, theme) else try windowRow(a, owner, spec, window, i, theme));
+    for (spec.windows, 0..) |window, i| {
+        // Scroll placement reuses the measured child height. A spacer
+        // separates cards without a child margin that would be reapplied.
+        if (spec.preview_cards and i != 0) try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 4 } });
+        try kids.append(a, if (spec.preview_cards)
+            try windowCard(a, owner, spec, window, i, theme, cardHeight(available_width))
+        else
+            try windowRow(a, owner, spec, window, i, theme));
+    }
     if (spec.actions.len > 0) {
         try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 6 } });
         try kids.append(a, try heading(a, i18n.tr("Window Manager"), theme));
@@ -137,7 +149,7 @@ fn heading(a: Allocator, label: []const u8, theme: Theme) !Widget {
     };
 }
 
-fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index: usize, theme: Theme) !Widget {
+fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index: usize, theme: Theme, height: f32) !Widget {
     const selected = spec.selected == index;
     const styles = rowStyles(theme, selected);
     var controls: std.ArrayList(Widget) = .empty;
@@ -151,6 +163,7 @@ fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, inde
         spec.callbacks.toggle_float,
     ));
     try controls.append(a, iconButton("window_close", .close, i18n.tr("Close window"), owner, index, spec.callbacks.close));
+    for (controls.items[1..]) |*control| control.kind.button.variant = .secondary;
     return .{
         .name = "drill_window",
         .kind = .{ .row = .{
@@ -164,9 +177,8 @@ fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, inde
         .direction = .column,
         .@"align" = .stretch,
         .padding = .{ .left = 7, .right = 7, .top = 6, .bottom = 6 },
-        .margin = .{ .bottom = 6 },
         .width = .{ .percent = 1 },
-        .height = .{ .fixed = card_height },
+        .height = .{ .fixed = height },
         .children = try a.dupe(Widget, &.{
             .{ .name = "preview_controls", .kind = .container, .direction = .row, .gap = 4, .height = .{ .fixed = 26 }, .children = try controls.toOwnedSlice(a) },
             .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .center, .height = .{ .flex = 1 }, .children = try a.dupe(Widget, &.{

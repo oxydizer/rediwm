@@ -237,28 +237,29 @@ fn paintChrome(slot: *Slot, row: *const Widget, box: wlr.Box, scale: f32, stamp:
     const buf = PanelBuffer.create(box.width, box.height, scale) catch return false;
     defer buf.base.drop();
     var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
-    renderer.palette = ui.theme.shellPalette();
+    renderer.palette = @import("panel.zig").menuPalette();
     for (row.children) |*section| {
         const name = section.name orelse continue;
         if (std.mem.eql(u8, name, "preview_caption")) {
-            renderer.fillRect(0, section.computed_y - @as(f32, @floatFromInt(box.y)) - 3, @floatFromInt(box.width), @floatFromInt(box.height), .{ .color = .{ 0.03, 0.04, 0.05, 0.83 } });
+            var strip = renderer.palette.?.window_bg;
+            strip[3] = 0.92;
+            renderer.fillRect(0, section.computed_y - @as(f32, @floatFromInt(box.y)) - 3, @floatFromInt(box.width), @floatFromInt(box.height), .{ .color = strip });
             for (section.children) |*child| {
-                var node = localWidget(child, box);
+                const node = localWidget(child, box);
                 if (node.kind != .text) continue;
-                node.kind.text.color = .{ 0.96, 0.97, 0.98, 1 };
                 ui.paint.paintTree(&node, &renderer);
             }
         } else if (std.mem.eql(u8, name, "preview_controls")) {
             for (section.children) |*child| {
-                const node = localWidget(child, box);
+                var node = localWidget(child, box);
                 if (node.kind != .button) continue;
-                const state = node.kind.button.state;
-                const alpha: f32 = switch (state) { .press => 1, .hover => 0.94, else => 0.79 };
-                renderer.fillRect(node.computed_x, node.computed_y, node.computed_width, node.computed_height, .{ .color = .{ 0.03, 0.04, 0.05, alpha }, .radius = 5, .border_width = if (focused == child) 1 else 0, .border_color = .{ 0.94, 0.78, 0.45, 1 } });
-                const size: f32 = 12;
-                renderer.drawIcon(node.computed_x + (node.computed_width - size) / 2, node.computed_y + (node.computed_height - size) / 2, size, size, .{
-                    .id = node.kind.button.icon orelse continue, .color = .{ 0.96, 0.97, 0.98, 1 },
-                });
+                // Paint the same widget and its current hover/proximity
+                // state, translated into this transparent card buffer.
+                var dispatcher: ui.input.Dispatcher = .{ .focused = if (focused == child) &node else null };
+                const previous = ui.input.active_dispatcher;
+                ui.input.active_dispatcher = &dispatcher;
+                defer ui.input.active_dispatcher = previous;
+                ui.paint.paintTree(&node, &renderer);
             }
         }
     }

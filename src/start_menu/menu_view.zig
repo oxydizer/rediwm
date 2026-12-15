@@ -186,7 +186,7 @@ fn banner(a: Allocator, msg: []const u8, theme: Theme) !Widget {
 fn body(a: Allocator, spec: Spec, theme: Theme) !Widget {
     var kids: std.ArrayList(Widget) = .empty;
     if (spec.windows) |windows| {
-        try kids.appendSlice(a, try windows_view.build(a, spec.callbacks.owner, windows, theme));
+        try kids.appendSlice(a, try windows_view.build(a, spec.callbacks.owner, windows, theme, spec.width - 2 * body_pad_x));
     } else if (showsList(spec)) {
         if (spec.two_column_rows) {
             var start: usize = 0;

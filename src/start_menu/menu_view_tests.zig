@@ -241,3 +241,54 @@ test "tile retains visual hover across child targets" {
     dispatcher.setHovered(null);
     try std.testing.expect(!tile.kind.row.child_hovered);
 }
+
+test "Start preview cards keep their layout through wheel and scrollbar movement" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const windows = [_]view.windows_view.Window{
+        .{ .title = "First terminal", .detail = "WS 1 · Tiled", .floating = false },
+        .{ .title = "Second terminal", .detail = "WS 2 · Tiled", .floating = false },
+        .{ .title = "Third terminal", .detail = "WS 3 · Floating", .floating = true },
+    };
+    const fixture_width: f32 = 432;
+    const fixture_height: f32 = 490;
+    var s = spec(.home, "");
+    s.width = fixture_width;
+    s.windows = .{
+        .app_index = 1,
+        .app_name = "Terminal",
+        .windows = &windows,
+        .actions = &.{},
+        .preview_cards = true,
+        .callbacks = windows_callbacks,
+    };
+    var root = try view.build(a, s, ui.theme.shellPalette());
+    root.width = .{ .fixed = fixture_width };
+    root.height = .{ .fixed = fixture_height };
+    root.linkParents();
+    ui.measure.measureAtScale(&root, fixture_width, fixture_height, 1.5);
+    ui.arrange.arrange(&root, 0, 0, fixture_width, fixture_height);
+    const results = find(&root, "results").?;
+    const card = find(results, "drill_window").?;
+    const close = find(card, "window_close").?;
+    const initial_y = card.computed_y;
+    const initial_height = card.computed_height;
+    const initial_close_y = close.computed_y - card.computed_y;
+    try std.testing.expect(initial_height >= card.computed_width * 9 / 16);
+    const scroll = ui.widgets.scroll_container;
+    for (0..20) |_| scroll.scrollBy(results, 14);
+    try std.testing.expect(card.computed_y < initial_y);
+    try std.testing.expectEqual(initial_height, card.computed_height);
+    for (0..20) |_| scroll.scrollBy(results, -14);
+    try std.testing.expectEqual(initial_y, card.computed_y);
+    const bar = scroll.geometry(results).?;
+    const start_y = bar.thumb.y + bar.thumb.h / 2;
+    try std.testing.expectEqual(scroll.BarPress.grabbed, scroll.pressBar(results, bar.thumb.x + bar.thumb.w / 2, start_y));
+    for (1..16) |i| scroll.dragTo(results, start_y + @as(f32, @floatFromInt(i)) * 3);
+    scroll.dragTo(results, start_y);
+    scroll.endDrag(results);
+    try std.testing.expectEqual(initial_y, card.computed_y);
+    try std.testing.expectEqual(initial_height, card.computed_height);
+    try std.testing.expectEqual(initial_close_y, close.computed_y - card.computed_y);
+}
