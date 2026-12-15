@@ -64,7 +64,7 @@ def run_session(prefix, config, scenario):
                             ipc.wait_for("window_geometry_settled", timeout_ms=5000, window_id=shown["id"])
                     ipc.wait_for_frame()
 
-                scenario(ipc, window, start, chips, settled, tmp, process)
+                scenario(ipc, window, start, chips, settled, tmp, process, clients)
                 assert process.poll() is None
         except Exception:
             log.flush()
@@ -79,7 +79,7 @@ def run_session(prefix, config, scenario):
             log.close()
 
 
-def canvas(ipc, window, start, chips, settled, tmp, process):
+def canvas(ipc, window, start, chips, settled, tmp, process, clients):
     """Joining, switching, leaving, dragging and closing on a canvas desktop."""
     files, editor, term = start("tabs.files"), start("tabs.editor"), start("tabs.term")
     settled()
@@ -258,16 +258,17 @@ def canvas(ipc, window, start, chips, settled, tmp, process):
     print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves, drag joins and leaves, close closes every member, an answered close stops")
 
 
-def tiled(ipc, window, start, chips, settled, tmp, process):
+def tiled(ipc, window, start, chips, settled, tmp, process, clients):
     """On a tiling desktop the group keeps one tile: the member that comes to
     the front takes the old front's tile, and the other windows stay put."""
-    del chips, tmp, process
+    del chips, tmp, process, clients
 
     def box(name):
         shown = window(name)
         return (shown["x"], shown["y"], shown["width"], shown["height"])
 
-    first, second, third = start("tabs.first"), start("tabs.second"), start("tabs.third")
+    first, second = start("tabs.first"), start("tabs.second")
+    start("tabs.third")
     settled()
     ipc.action("tab_group_join", {"id": second, "into": first})
     settled()
