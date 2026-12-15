@@ -66,8 +66,8 @@ pub const Scan = struct {
 pub fn scan(allocator: std.mem.Allocator, io: std.Io, query: Query) !Scan {
     var directory = try std.Io.Dir.cwd().openDir(io, query.directory, .{ .iterate = true });
     defer directory.close(io);
-    const hidden = if (query.show_hidden) "" else directory.readFileAlloc(io, ".hidden", allocator, .limited(1 << 20)) catch "";
-    defer allocator.free(hidden);
+    const hidden: ?[]u8 = if (query.show_hidden) null else directory.readFileAlloc(io, ".hidden", allocator, .limited(1 << 20)) catch null;
+    defer if (hidden) |contents| allocator.free(contents);
 
     var locale = collation.Locale.init(query.locale) orelse collation.Locale.init("C").?;
     defer locale.deinit();
@@ -76,7 +76,7 @@ pub fn scan(allocator: std.mem.Allocator, io: std.Io, query: Query) !Scan {
     var iterator = directory.iterate();
     while (try iterator.next(io)) |entry| {
         if (!query.show_hidden and (std.mem.startsWith(u8, entry.name, ".") or
-            @import("worker_scan.zig").isHiddenEntry(hidden, entry.name))) continue;
+            @import("worker_scan.zig").isHiddenEntry(hidden orelse "", entry.name))) continue;
         const kind = switch (entry.kind) {
             .sym_link, .unknown => (directory.statFile(io, entry.name, .{}) catch continue).kind,
             else => entry.kind,
