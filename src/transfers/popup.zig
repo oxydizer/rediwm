@@ -71,6 +71,7 @@ pub const Popup = struct {
     /// Pointer position in logical popup coordinates; null once the pointer
     /// has left. Drives the shared proximity glow, never keyboard focus.
     pointer: ?[2]f32 = null,
+    hover_paint: popup_style.HoverPaint = .{},
     /// Glow state for the controls of the last paint, recorded in paint
     /// order beside the hit array. The popup is destroyed on close, so no
     /// stale proximity survives a reopen.
@@ -150,7 +151,7 @@ pub const Popup = struct {
     }
 
     pub fn tick(self: *Popup, now: i64) bool {
-        if (self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
+        if (self.hover_paint.pending or self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
@@ -180,7 +181,7 @@ pub const Popup = struct {
         const glow_moved = interaction_surface.resampleGlow(self.glow[0..self.glow_count], self.pointer);
         if (next == self.hover and !glow_moved) return;
         self.hover = next;
-        self.refresh();
+        self.hover_paint.request(self.output);
     }
 
     pub fn pointerLeave(self: *Popup) void {
@@ -190,7 +191,7 @@ pub const Popup = struct {
         // left the popup; leave clears it like the wheel does.
         const had_hover = self.hover != null;
         self.hover = null;
-        if (glow_cleared or had_hover) self.refresh();
+        if (glow_cleared or had_hover) self.hover_paint.request(self.output);
     }
 
     /// The scrolled list's rows are clipped to this strip.
@@ -372,6 +373,7 @@ pub const Popup = struct {
     }
 
     pub fn refresh(self: *Popup) void {
+        self.hover_paint.pending = false;
         const bar = self.output.taskbar orelse return;
         const anchor = bar.itemBox(.transfers) orelse return;
         const side = bar.position.vertical();

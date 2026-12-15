@@ -8,6 +8,7 @@ const dbus = @import("dbus");
 const wire = dbus.wire;
 const Server = @import("Server.zig");
 const Taskbar = @import("Taskbar.zig");
+const Output = @import("Output.zig");
 const Buffer = @import("panel_buffer.zig").PanelBuffer;
 const text = @import("ui").text;
 const context_menu = @import("ui").context_menu;
@@ -93,7 +94,8 @@ pub const Tray = struct {
     menu_bounds: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     menu_scale: f32 = 1,
     /// Output whose frame samples the highlight. Others leave it alone.
-    menu_wlr: ?*wlr.Output = null,
+    menu_output: ?*Output = null,
+    hover_paint: @import("popup_style.zig").HoverPaint = .{},
     menu_glide: menu_glide.Glide = .{},
     /// Pointer position in buffer-local logical coordinates (the shadow
     /// margin included), refreshed by every motion while the menu is open.
@@ -250,9 +252,8 @@ pub const Tray = struct {
                 self.closeMenu();
                 self.menu_item = item.id;
                 self.menu_scale = bar.wlr_output.scale;
-                self.menu_wlr = bar.wlr_output;
-                self.menu_bounds = bar.box;
-                if (@import("Output.zig").fromWlr(bar.wlr_output)) |out| self.menu_bounds = out.taskbarPopupBounds();
+                self.menu_output = Output.fromWlr(bar.wlr_output);
+                self.menu_bounds = if (self.menu_output) |out| out.taskbarPopupBounds() else bar.box;
                 self.menu_anchor_y = y;
                 self.menu_box.x = x;
                 self.menu_box.y = bar.box.y;
@@ -290,7 +291,7 @@ pub const Tray = struct {
         self.menu_again = false;
         if (self.menu_node) |node| node.node.destroy();
         self.menu_node = null;
-        self.menu_wlr = null;
+        self.menu_output = null;
         self.menu_glide.reset();
         self.menu_pointer = null;
         self.menu_glow_count = 0;
@@ -300,6 +301,7 @@ pub const Tray = struct {
     }
 
     fn clearRows(self: *Tray) void {
+        self.hover_paint.pending = false;
         for (self.rows.items) |row| gpa.free(row.label);
         self.rows.clearRetainingCapacity();
         self.page = .{};
@@ -379,18 +381,15 @@ pub const Tray = struct {
     /// Samples the highlight on the output that owns the menu. A scroll that
     /// clears the row fades it; closing the menu resets it instead.
     pub fn tickMenu(self: *Tray, output: *wlr.Output, now_ms: i64) bool {
-        if (self.menu_node == null or self.menu_wlr != output) {
-            if (self.menu_node == null) self.menu_glide.reset();
-            return false;
-        }
+        const owner = self.menu_output orelse return false;
+        if (self.menu_node == null or owner.wlr_output != output) return false;
         const row: ?usize = if (self.selected) |index| blk: {
             if (index >= self.rows.items.len or !self.rows.items[index].enabled) break :blk null;
             break :blk index;
         } else null;
-        if (self.menu_glide.follow(now_ms, row, context_menu.row_height, self.menu_scale)) {
-            anim.observeNoteChanged();
-            self.paintMenu();
-        }
+        const moved = self.menu_glide.follow(now_ms, row, context_menu.row_height, self.menu_scale);
+        if (moved) anim.observeNoteChanged();
+        if (moved or self.hover_paint.pending) self.paintMenu();
         if (!self.menu_glide.animating(now_ms)) return false;
         anim.observeNoteActive(now_ms, now_ms);
         return true;
@@ -407,7 +406,7 @@ pub const Tray = struct {
         // pointer still requests nothing.
         if (self.selected == selected and !self.menuGlowMoved()) return;
         self.selected = selected;
-        self.paintMenu();
+        if (self.menu_output) |output| self.hover_paint.request(output);
     }
 
     fn menuGlowMoved(self: *Tray) bool {
@@ -498,6 +497,7 @@ pub const Tray = struct {
     }
 
     fn paintMenu(self: *Tray) void {
+        self.hover_paint.pending = false;
         if (self.rows.items.len == 0 or self.menu_item == 0 or self.closing) return;
         const last_page = self.lastPage();
         self.row_offset = @min(self.row_offset, last_page);

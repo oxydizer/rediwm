@@ -44,6 +44,7 @@ pub const Calendar = struct {
     /// Pointer position in logical popup coordinates; null once the pointer
     /// has left. Drives the shared proximity glow.
     pointer: ?[2]f32 = null,
+    hover_paint: popup_style.HoverPaint = .{},
     /// Glow state for the previous-month, next-month and return-to-today
     /// controls, re-derived at each paint against current geometry.
     glow: [3]interaction_surface.GlowEntry = @splat(.{}),
@@ -70,7 +71,7 @@ pub const Calendar = struct {
     }
 
     pub fn tick(self: *Calendar, now_ms: i64) bool {
-        if (self.clear_air != self.clearAir()) self.refresh();
+        if (self.hover_paint.pending or self.clear_air != self.clearAir()) self.refresh();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
@@ -154,12 +155,12 @@ pub const Calendar = struct {
 
     pub fn pointerMotion(self: *Calendar, sx: f64, sy: f64) void {
         self.pointer = .{ @floatCast(sx / self.factor), @floatCast(sy / self.factor) };
-        if (self.glowMoved()) self.refresh();
+        if (self.glowMoved()) self.hover_paint.request(self.output);
     }
 
     pub fn pointerLeave(self: *Calendar) void {
         self.pointer = null;
-        if (self.glowMoved()) self.refresh();
+        if (self.glowMoved()) self.hover_paint.request(self.output);
     }
 
     fn glowMoved(self: *Calendar) bool {
@@ -167,6 +168,7 @@ pub const Calendar = struct {
     }
 
     pub fn refresh(self: *Calendar) void {
+        self.hover_paint.pending = false;
         var box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &box);
         const prefs = self.output.server.config.region;
