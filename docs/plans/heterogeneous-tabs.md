@@ -263,7 +263,22 @@ integration suites for what changed.
   either end of the front's own tabs is taken by the compositor
   (`groupTabCycle` in `keyboard/process.zig`) and steps into the next
   member. A hidden member's commit repaints the front.
+* Phase 1, step 3a (last-tab drag): a tab that is its window's only one
+  (`draggedWholeWindow`: the owner's strip has one tab) goes out of the
+  window like a detachable tab, whether or not the client set
+  `set_detachable`, since the compositor alone moves the window. Over any
+  other window's strip (`tab_drop.target`, `TabGroup.canJoin`) the marker
+  snaps to the nearer edge of the segment under the pointer, whatever its
+  client (`title_tabs.snapToEdge`; a window not in a group is one segment),
+  and `windowDropAt` maps that edge to a member index through
+  `TabGroup.segment_slots`. On release the window joins there and comes to
+  the front. Released anywhere else, a member leaves its group under the
+  pointer (`TabGroup.detachAt`: the group's size, not maximized or
+  fullscreen, grabbed 100 px into its titlebar like a torn-off tab, focused);
+  a window of its own stays where it was. `tests/tab_groups.py` drags a
+  one-tab window into another's strip and back out.
   Still to do in phase 1: segment icons in mixed strips, a tiled front's
-  slot handed over (the new front is laid out afresh), Always on Top per
-  group, close-all from the frame, and the last-tab drag that joins or
-  leaves a group.
+  slot handed over (the new front is laid out afresh, and a window that
+  leaves by drag is placed under the pointer even if tiling then moves it),
+  Always on Top per group, close-all from the frame, and one taskbar entry
+  per group checked against the switcher and cover flow.

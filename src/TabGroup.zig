@@ -21,6 +21,8 @@ members: std.ArrayList(*Toplevel) = .empty,
 front: *Toplevel,
 /// The front's strip, one segment per member with tabs (`toplevel/tabs.zig`).
 segments: [max_members]@import("ui").widgets.title_tabs.Segment = undefined,
+/// The member slot of each of `segments`: members without tabs have none.
+segment_slots: [max_members]usize = undefined,
 
 pub const max_members = @import("ui").widgets.title_tabs.max_members;
 pub const Error = error{ OutOfMemory, NotJoinable, GroupFull };
@@ -35,6 +37,13 @@ pub fn hidden(top: *const Toplevel) bool {
 fn joinable(top: *Toplevel) bool {
     const strip = top.titlebar_tabs orelse return false;
     return top.in_world and !top.closing and !top.backend_gone and strip.active() and top.parentWindow() == null;
+}
+
+/// Whether `member` may join `target`'s tab group (`join` would succeed).
+pub fn canJoin(target: *Toplevel, member: *Toplevel) bool {
+    if (target == member or !joinable(target) or !joinable(member)) return false;
+    const group = target.tab_group orelse return true;
+    return member.tab_group == group or group.members.items.len < max_members;
 }
 
 pub fn indexOf(group: *const TabGroup, top: *const Toplevel) ?usize {
@@ -90,6 +99,24 @@ pub fn detach(member: *Toplevel) void {
         copyPlace(front, member);
         member.restore();
     }
+}
+
+/// Where the pointer holds a window that leaves its group by its tab: this far
+/// into its titlebar, as a torn-off tab's new window opens (`lifecycle.zig`).
+const grab_x = 100;
+
+/// Takes `member` out of its group as a window of its own under the pointer
+/// (`x`, `y`, layout coordinates), at the group's size, neither maximized nor
+/// fullscreen, and focuses it. Nothing for a window not in a group.
+pub fn detachAt(member: *Toplevel, x: f64, y: f64) void {
+    if (member.tab_group == null) return;
+    detach(member);
+    if (!member.in_world) return;
+    if (member.fullscreen) member.setFullscreen(false);
+    if (member.maximized) member.setMaximized(false);
+    const half_title = @as(f64, @floatFromInt(member.titlebarHeight())) / 2;
+    member.setPosition(@intFromFloat(@round(x - grab_x)), @intFromFloat(@round(y - half_title)));
+    member.server.world.focus(member);
 }
 
 /// Removes `member` from its group without showing it: for a member that

@@ -59,10 +59,27 @@ pub fn snapToBoundary(index: usize, segments: []const Segment, owner: u32) usize
     for (segments) |segment| {
         if (index <= segment.start or index >= segment.start + segment.len) continue;
         if (segment.owner == owner) return index;
-        const end = segment.start + segment.len;
-        return if (index - segment.start < end - index) segment.start else end;
+        return nearerEdge(index, segment);
     }
     return index;
+}
+
+/// Where a whole window dropped at `index` joins: always at the nearer edge of
+/// the segment `index` falls inside (the end on a tie), whatever its client,
+/// since a window's tabs never go inside another window's. Without segments
+/// the strip is one window's: `count` is its number of tabs.
+pub fn snapToEdge(index: usize, segments: []const Segment, count: usize) usize {
+    const whole = [1]Segment{.{ .start = 0, .len = count, .owner = 0 }};
+    for (if (segments.len > 0) segments else &whole) |segment| {
+        if (index <= segment.start or index >= segment.start + segment.len) continue;
+        return nearerEdge(index, segment);
+    }
+    return index;
+}
+
+fn nearerEdge(index: usize, segment: Segment) usize {
+    const end = segment.start + segment.len;
+    return if (index - segment.start < end - index) segment.start else end;
 }
 
 pub const Strip = struct {

@@ -1,28 +1,40 @@
-//! A tab dragged out of its window: which strip of the same client it hovers,
-//! the marker that strip shows, and the request sent when the button comes up.
+//! A tab dragged out of its window: which strip it hovers (one of the same
+//! client, or for a window's only tab any window's), the marker that strip
+//! shows, and what happens when the button comes up.
 const Input = @import("../Input.zig");
 const Toplevel = @import("../Toplevel.zig");
 const scene_data = @import("../scene_data.zig");
+const TabGroup = @import("../TabGroup.zig");
+const tabs = @import("../toplevel/tabs.zig");
 
-/// The strip under the pointer that may take the tab, if the drag is out.
+/// The strip under the pointer that may take the tab, if the drag is out. A
+/// window's only tab takes the whole window to any window's strip; other tabs
+/// go only to strips of their own client.
 pub fn target(input: *Input, source: *Toplevel) ?Toplevel.DropTarget {
     if (!source.tab_drag.out) return null;
-    const own = (source.tabOwner(source.tab_drag.id) orelse return null).published;
-    if (!own.detachable) return null;
+    const owner = source.tabOwner(source.tab_drag.id) orelse return null;
+    const own = owner.published;
+    const whole_window = tabs.draggedWholeWindow(owner);
+    if (!own.detachable and !whole_window) return null;
     const res = switch (scene_data.hitTest(input.server, input.cursor.x, input.cursor.y)) {
         .chrome => |chrome| chrome,
         else => return null,
     };
     if (res.toplevel == source) return null;
-    // Strip indices of a tab group mix applications' tabs: dropping into
-    // one is the next step (docs/plans/heterogeneous-tabs.md, phase 2).
+    if (!res.toplevel.onTitle(res.sx, res.sy)) return null;
+    const along = if (res.toplevel.sideTabs()) res.sy else res.sx;
+    if (whole_window) {
+        if (!TabGroup.canJoin(res.toplevel, owner.toplevel)) return null;
+        return res.toplevel.windowDropAt(along);
+    }
+    // Strip indices of a tab group mix applications' tabs: dropping one tab
+    // into one is the next step (docs/plans/heterogeneous-tabs.md, phase 2).
     if (res.toplevel.tab_group != null) return null;
     const other = res.toplevel.titlebar_tabs orelse return null;
     if (!other.active() or !other.detachable) return null;
     // Never another application's strip.
     if (other.resource.getClient() != own.resource.getClient()) return null;
-    if (!res.toplevel.onTitle(res.sx, res.sy)) return null;
-    const index = res.toplevel.tabDropIndex(if (res.toplevel.sideTabs()) res.sy else res.sx) orelse return null;
+    const index = res.toplevel.tabDropIndex(along) orelse return null;
     return .{ .toplevel = res.toplevel, .index = index };
 }
 

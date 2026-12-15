@@ -65,6 +65,7 @@ fn fillGroup(group: *TabGroup, shown: *Toplevel, storage: *[max_tabs]chrome_tabs
         if (filled.count == 0) continue;
         if (member == shown) selected = count + filled.selected;
         group.segments[segments] = .{ .start = count, .len = filled.count, .owner = published.clientKey() };
+        group.segment_slots[segments] = slot;
         segments += 1;
         count += filled.count;
     }
@@ -78,6 +79,13 @@ fn fillGroup(group: *TabGroup, shown: *Toplevel, storage: *[max_tabs]chrome_tabs
 /// (another member of its tab group, or the window itself) and the client's
 /// id for it.
 pub const TabOwner = struct { toplevel: *Toplevel, published: *TitlebarTabs, id: u64 };
+
+/// The tab is its window's only one: dragging it moves the whole window into
+/// another window's tab group, or out of its own (`tabDetach`). The compositor
+/// does that alone, so the client need not be detachable.
+pub fn draggedWholeWindow(owner: TabOwner) bool {
+    return owner.published.items.items.len == 1;
+}
 
 /// Who owns strip tab `id`; null for a tab that is gone.
 pub fn tabOwner(toplevel: *Toplevel, id: u64) ?TabOwner {
@@ -195,7 +203,7 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
     }
     const vertical = toplevel.sideTabs();
     var changed = toplevel.tab_drag.motion(@floatCast(if (vertical) ly else lx), toplevel.chromeDensity());
-    if (owner.?.published.detachable) {
+    if (owner.?.published.detachable or draggedWholeWindow(owner.?)) {
         const band: f32 = @floatFromInt(if (vertical) toplevel.railLayout().width else toplevel.titlebarHeight());
         const width: f64 = @floatFromInt(toplevel.chrome_width);
         const outside_x = if (vertical) ly < 0 or ly >= @as(f64, @floatFromInt(toplevel.chrome_height)) else lx < 0 or lx >= width;
@@ -239,8 +247,18 @@ pub fn activateLeading(toplevel: *Toplevel) void {
     published.sendLeadingActivated(leading.x, leading.y, leading.w, leading.h, toplevel.clientLeft(), toplevel.titlebarHeight());
 }
 
-/// Another strip of the same client that a dragged-out tab would join.
-pub const DropTarget = struct { toplevel: *Toplevel, index: usize };
+/// The strip a dragged-out tab would join: another strip of the same client
+/// (`.tab`, asked for with `drop_on`), or, for a window's only tab, any
+/// window's strip, whose tab group the dragged window joins (`.window`).
+/// `index` is where the marker shows among the strip's tabs.
+pub const DropTarget = struct {
+    toplevel: *Toplevel,
+    index: usize,
+    kind: enum { tab, window } = .tab,
+    /// `.window`: where the joining window goes among the group's members;
+    /// null for the end.
+    member_index: ?usize = null,
+};
 
 /// Where a tab dropped at `sx` (frame coordinates) would go in this window's
 /// strip; null when it has none.
@@ -253,6 +271,21 @@ pub fn tabDropIndex(toplevel: *Toplevel, sx: f64) ?usize {
     return @import("ui").widgets.title_tabs.dropIndex(layout, @floatCast(sx));
 }
 
+/// Where a whole window dropped at `along` (frame coordinates, along the
+/// strip) would join this window's tab group: the nearer edge of the segment
+/// under the pointer, since one window's tabs never go inside another's.
+pub fn windowDropAt(toplevel: *Toplevel, along: f64) ?DropTarget {
+    const index = toplevel.tabDropIndex(along) orelse return null;
+    var storage: [max_tabs]chrome_tabs.Tab = undefined;
+    const strip = toplevel.tabStrip(&storage);
+    const snapped = title_tabs.snapToEdge(index, strip.segments, strip.tabs.len);
+    var member_index: ?usize = if (snapped == 0) 0 else null;
+    if (toplevel.tab_group) |group| for (strip.segments, 0..) |segment, i| {
+        if (segment.start == snapped) member_index = group.segment_slots[i];
+    };
+    return .{ .toplevel = toplevel, .index = snapped, .kind = .window, .member_index = member_index };
+}
+
 /// Shows (or removes) the marker for a tab about to be dropped here.
 pub fn setTabDrop(toplevel: *Toplevel, index: ?usize) void {
     if (toplevel.tab_drop == index) return;
@@ -263,14 +296,30 @@ pub fn setTabDrop(toplevel: *Toplevel, index: ?usize) void {
 /// The button came up after the tab left the window: ask the client to move it
 /// into `target`, or into a new window of its own at the pointer (`x`, `y`,
 /// layout coordinates). Either only asks; the strip changes when the client
-/// commits. A tab that cannot be asked for simply stays.
+/// commits. A tab that cannot be asked for simply stays. A window's only tab
+/// moves the whole window instead (`dropWindow`).
 pub fn tabDetach(toplevel: *Toplevel, target: ?DropTarget, x: f64, y: f64) void {
     if (!toplevel.tab_drag.out) return toplevel.tabRelease();
     if (tabOwner(toplevel, toplevel.tab_drag.id)) |owner| {
-        if (target) |found| {
+        if (draggedWholeWindow(owner)) {
+            dropWindow(owner.toplevel, target, x, y);
+        } else if (target) |found| {
             if (found.toplevel.titlebar_tabs) |destination| _ = owner.published.sendDropOn(owner.id, destination, found.index);
         } else _ = owner.published.sendTearOff(&toplevel.server.shell.titlebar_tabs, owner.id, x, y);
     }
     toplevel.tab_drag.cancel();
     toplevel.syncChrome(false, nowMs()) catch {};
+}
+
+/// A window's only tab came up outside it: over another window's strip the
+/// window joins that window's tab group, in front; anywhere else a member of a
+/// group leaves it, under the pointer. A window of its own stays as it is.
+fn dropWindow(window: *Toplevel, target: ?DropTarget, x: f64, y: f64) void {
+    if (target) |found| {
+        if (found.kind != .window) return;
+        TabGroup.join(found.toplevel, window, found.member_index) catch return;
+        TabGroup.bringToFront(window);
+        return;
+    }
+    TabGroup.detachAt(window, x, y);
 }

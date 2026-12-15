@@ -315,6 +315,18 @@ test "a drop inside the dragged tab's own client's segment is not snapped" {
     try std.testing.expectEqual(@as(usize, 3), tt.snapToBoundary(3, &.{}, 9));
 }
 
+test "a whole window snaps to the nearer edge of any segment, its own client's too" {
+    const segments = [_]tt.Segment{ .{ .start = 0, .len = 4, .owner = 1 }, .{ .start = 4, .len = 2, .owner = 2 } };
+    try std.testing.expectEqual(@as(usize, 0), tt.snapToEdge(1, &segments, 6));
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToEdge(2, &segments, 6));
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToEdge(4, &segments, 6));
+    try std.testing.expectEqual(@as(usize, 6), tt.snapToEdge(5, &segments, 6));
+    // A window not in a group is one segment.
+    try std.testing.expectEqual(@as(usize, 0), tt.snapToEdge(1, &.{}, 3));
+    try std.testing.expectEqual(@as(usize, 3), tt.snapToEdge(2, &.{}, 3));
+    try std.testing.expectEqual(@as(usize, 1), tt.snapToEdge(1, &.{}, 1));
+}
+
 test "segments change the layout hash only when present" {
     const plain = strip();
     var split = strip();

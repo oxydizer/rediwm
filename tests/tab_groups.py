@@ -4,7 +4,9 @@ different clients joined over IPC show as one window with one strip; the
 wheel over it steps across clients. Hidden members are
 minimized and left out of the taskbar; restoring one brings it to the
 front in the front's place; leaving and closing hand the front on, and a
-group of one dissolves."""
+group of one dissolves. Dragging a window's only tab onto another window's
+strip joins it there, in front; dragging it out of a group onto no strip
+takes it out, under the pointer."""
 import os
 from pathlib import Path
 import subprocess
@@ -137,8 +139,50 @@ def run():
                 last = window("tabs.term")
                 assert last.get("tab_group_front") is None and not last["is_minimized"], last
                 wait_for(lambda: term in chips(), "taskbar chips did not follow the group")
+
+                # Drag the terminal's only tab onto the start of the editor's
+                # strip: it joins in front, before the editor.
+                ipc.action("move_window_to", {"id": editor, "x": 40, "y": 40})
+                settled()
+                ipc.action("move_window_to", {"id": term, "x": 240, "y": 200})
+                ipc.action("focus_window", {"id": term})
+                settled()
+                target = ipc.get_window_debug(editor)
+                source = ipc.get_window_debug(term)
+                assert source["chrome_box"]["y"] > target["chrome_box"]["y"] + target["titlebar_height"], (source, target)
+
+                def tab_point(debug):
+                    return debug["chrome_box"]["x"] + 40, debug["chrome_box"]["y"] + debug["titlebar_height"] // 2
+
+                def drag_tab(debug, to_x, to_y):
+                    x, y = tab_point(debug)
+                    ipc.move_cursor(x, y)
+                    ipc.pointer_button(0x110, True)
+                    ipc.move_cursor(x + 12, y)
+                    # Well below the titlebar: the tab is out of its window.
+                    ipc.move_cursor(x + 12, y + 4 * debug["titlebar_height"])
+                    ipc.move_cursor(to_x, to_y)
+                    ipc.pointer_button(0x110, False)
+                    settled()
+
+                drag_tab(source, target["chrome_box"]["x"] + 12, target["chrome_box"]["y"] + target["titlebar_height"] // 2)
+                expect_front("tabs.term", term, "dragging the terminal's only tab onto the editor did not join it in front")
+                assert window("tabs.term")["tab_group_index"] == 0 and window("tabs.editor")["tab_group_index"] == 1
+                assert window("tabs.editor")["is_minimized"] and not window("tabs.term")["is_minimized"]
+                wait_for(lambda: term in chips() and editor not in chips(), "taskbar chips did not follow the drag join")
+
+                # Drag it out again, onto no strip: it leaves under the pointer
+                # and the editor, alone again, shows in the group's place.
+                shown = ipc.get_window_debug(term)
+                drop_x, drop_y = shown["chrome_box"]["x"] + 300, shown["chrome_box"]["y"] + 200
+                drag_tab(shown, drop_x, drop_y)
+                wait_for(lambda: window("tabs.term").get("tab_group_front") is None, "dragging the only tab out did not leave the group")
+                left, rest = window("tabs.term"), window("tabs.editor")
+                assert not left["is_minimized"] and not rest["is_minimized"], (left, rest)
+                assert rest.get("tab_group_front") is None, rest
+                assert abs(left["x"] - (drop_x - 100)) < 40 and abs(left["y"] - drop_y) < 60, (left, drop_x, drop_y)
                 assert process.poll() is None
-            print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves")
+            print("PASS: tab groups: join, hidden members, restore to front, leave, close dissolves, drag joins and leaves")
         except Exception:
             log.flush()
             for path in tmp.glob("tabs.*.log"):
