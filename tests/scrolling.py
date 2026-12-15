@@ -312,6 +312,58 @@ def workspace_entry():
     print("PASS: snapped windows join a scrolling workspace and undo restores their snaps", flush=True)
 
 
+def floating_border_quarter():
+    """An explicitly floating window uses a screen quarter, even with an empty strip."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-scroll-border-quarter-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        s = Session(tmp, BASE.format(mode="scrolling") + 'window_controls = "border"\n' + MOTION_OFF)
+        try:
+            window = s.launch("border-quarter")
+            wait_for(lambda: s.window(window)["placement"] == "automatic", "window joined the strip")
+            s.ipc.action("tiling_action", {"action": "toggle_floating", "id": window})
+            wait_for(lambda: s.window(window)["placement"] == "floating", "window did not float")
+            # Set a known floating size, distinct from both the strip and the quarter.
+            s.ipc.action("set_window_size", {"id": window, "width": 360, "height": 230})
+
+            def client_size():
+                box = s.ipc.get_window_debug(window)["client_box"]
+                return box["width"], box["height"]
+
+            wait_for(lambda: client_size() == (360, 230), "client did not commit the known floating size")
+            s.ipc.wait_for_frame()
+            original = s.frame(window)
+            assert not s.workspace(1)["columns"], "float left a strip column"
+
+            def click_upper_left():
+                x, y, width, _ = s.frame(window)
+                s.ipc.click_at(x + width // 8, y + 2)
+
+            click_upper_left()
+            wait_for(lambda: s.window(window)["placement"] == "manual", "Border quarter did not snap outside the strip")
+            out = s.ipc.get_outputs()[0]
+
+            def in_upper_left():
+                x, y, width, height = s.frame(window)
+                return (x, y, width, height) != original and (
+                    2 * x + width < 2 * out["x"] + out["logical_width"]
+                    and 2 * y + height < 2 * out["y"] + out["logical_height"])
+
+            wait_for(in_upper_left, "window did not reach the upper-left quarter")
+            assert not s.workspace(1)["columns"], "the Border quarter joined the strip"
+
+            click_upper_left()
+            wait_for(lambda: s.window(window)["placement"] == "floating", "second Border click did not restore")
+            # Placement changes before the client commits its restored size.
+            wait_for(lambda: s.frame(window) == original, "second Border click did not restore the original frame")
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: Border quarter snaps an explicitly floating window outside the strip and restores it", flush=True)
+
+
 def floating_snap():
     """Half snaps make columns, and quarter snaps add members to them."""
     with tempfile.TemporaryDirectory(prefix="rediwm-scroll-snap-") as directory:
@@ -941,6 +993,7 @@ if __name__ == "__main__":
     if only in (None, "workspace-entry"): workspace_entry()
     if only in (None, "keyboard"): keyboard_strip()
     if only in (None, "floating-snap"): floating_snap()
+    if only in (None, "floating-border-quarter"): floating_border_quarter()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()
     if only in (None, "cover-flow"): cover_flow_order()

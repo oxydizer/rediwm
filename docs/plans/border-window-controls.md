@@ -392,6 +392,10 @@ for a strip snap that does not land on the tile's side of the viewport
 (`auto_tiling.stripSnapFits`, `snap.landsIn`): a lone window's right half
 becomes the first column, on the left, and its quarters a full column. The grid dims those cells; the band shows a
 hovered or pressed one as a faint neutral tint, never the accent groove.
+A window explicitly set to Float is the exception: its quarter control uses
+the screen quadrant without entering the strip, and a second click on that
+corner restores the original floating frame. Half, keyboard, and drag snaps
+keep their existing routes.
 
 **Grid look (2026-12-15).** Cells are the shared button background
 (`ui.widgets.button.paintBackground`): raised on relief themes, the
