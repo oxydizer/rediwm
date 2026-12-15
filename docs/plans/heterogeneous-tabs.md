@@ -1,0 +1,233 @@
+# Plan: heterogeneous tabs (one window, several apps)
+
+Status: draft, 2026-12-15. Nothing is built. Written from a read of master
+(`51cf8e2`); file references are from reading, not from a build.
+
+Goal: windows of different `rediwm-*` apps share one frame and one titlebar
+strip, for example Files, Editor and Terminal tabs side by side. Tear-off keeps
+working, and a tab can move between apps' windows.
+
+Builds on [titlebar tabs](titlebar-tabs.md) (`rediwm_titlebar_tabs_v1`, now
+version 5) and [editor multi-window](editor-multiwindow.md).
+
+## Decisions
+
+* **Chosen: one flat strip.** The window shows one row of tabs, made of one
+  *segment* per member window, in group order:
+  `[Files: src · Downloads] [Editor: main.zig · notes.md] [Terminal: zsh]`.
+  There is no app-level row.
+* **Chosen: a cross-app drop snaps to the nearest segment boundary.** A tab
+  can't land inside another client's segment. See "Drop placement".
+* **Chosen: whole-window grouping first** (phase 1, compositor only, no
+  protocol change), then single tabs moving between apps (phase 2).
+* **Apps don't learn about each other.** Each member keeps publishing its own
+  strip exactly as today. The compositor combines the strips, decides which
+  member is in front, and sends the existing events (`select`, `move`,
+  `tear_off`, `drop_on`) to the client that owns the tab.
+* **No new protocol requests.** An earlier sketch needed a `step_out` request
+  for Ctrl+Tab at a segment's edge. It isn't needed: the compositor already
+  knows each strip's order and selected tab, and it already sees Ctrl+Tab
+  (`keyboard/process.zig`, `clientWantsTabCycle`). See "Keyboard".
+* **Only windows with a published strip can join** (`titlebar_tabs.active()`).
+  Third-party windows are out of scope. This is not the old `window_tabs`
+  grouping that PR #212 removed: nothing is per app, nothing is listed in
+  Control Center, and nothing about a group is saved to disk.
+* **Name: `TabGroup`, not "stack".** `window_stacking.zig` already means
+  z-order.
+
+## What the code says
+
+* `Toplevel.titlebar_tabs` (`Toplevel.zig:166`) is a strip's only source.
+  `toplevel/tabs.zig` builds the strip (`tabStrip`, `fillTabs`), hit-tests it
+  (`tabAt`), and drives the press, reorder and drag-out
+  (`tabPress`/`tabMotion`/`tabRelease`/`tabDetach`). `stepTab` calls
+  `TitlebarTabs.step` (wraps within one strip).
+* `input/tab_drop.zig` `target` refuses any strip of another client ("Never
+  another application's strip"). That is the gate phase 2 opens.
+* `TitlebarTabs.Manager.tear_off` remembers `{client, x, y, deadline}` for
+  2 s. `lifecycle.zig:171` (`takePlacement`) opens that client's next toplevel
+  under the pointer. Phase 2 adds a *join* variant of this hint.
+* `chrome_tabs.Tab.id` is `u64`, protocol ids are `u32`, so a combined strip
+  can pack the owner into the high bits without changing the toolkit type.
+* `title_tabs.dropIndex` gives the index under the pointer, unaware of
+  segments.
+* Hidden-but-alive windows exist already: minimize keeps a client mapped and
+  sends `suspended` (`chrome_actions.zig`, `setXdgSuspended`, xdg-shell v6+).
+  Anything that picks a window to focus checks `window_visibility.visible`
+  (root `AGENTS.md`).
+* `set_cycle_shortcut` (v4) lets an app take Ctrl+Tab instead of the window
+  switcher. Files, Editor and rediterm all handle it.
+* rediterm already publishes its tabs and handles `tear_off`
+  (`rediterm/controls.zig`), so all three target apps are ready app-side.
+* Side tabs (`sideTabs`, the rail) are the vertical variant of the same strip.
+  Segments must work there too.
+
+## Model: `src/TabGroup.zig`
+
+* `TabGroup { members: ArrayList(*Toplevel), front: usize }`. A member list
+  in strip order. `Toplevel.tab_group: ?*TabGroup`. A group with one member
+  dissolves.
+* **The group owns window state** and the front member carries it: position,
+  size, workspace, output, floating/tiled slot, maximized/fullscreen,
+  Always on Top. Switching the front member copies that state to the new
+  front, and only then hides the old one (one frame, no gap). A joining
+  window takes the group's state. A leaving window keeps the state it had
+  when it left the group.
+* **Hidden members** are a new visibility reason next to minimized: alive,
+  mapped, `suspended`, no frame callbacks, scene nodes off. They are skipped by
+  layout (auto-tiling, scrolling columns), the taskbar, the switcher and
+  focus picking, via `window_visibility.visible`. They are *not* shown as
+  minimized.
+* **Size:** every member is configured to the group's size when it changes,
+  so switching shows no resize. Minimum size is the largest member minimum,
+  maximum the smallest member maximum.
+* **Dialogs:** a dialog of a hidden member brings that member to the front
+  first, so a modal never hides behind another app.
+* **Leaving:** a member that closes or unmaps leaves. If it was in front, the
+  neighbour on the right comes forward, otherwise the one on the left.
+
+## Strip
+
+* `toplevel/tabs.zig` `fillTabs` fills from every member in order when the
+  window is in a group. Each `Tab.id` becomes `(member slot << 32) | client id`.
+  `active` is true only for the front member's selected tab.
+* `Strip` gains `segments: []const Segment` (`{ start, len, icon }`), part of
+  `layoutHash`. The painter (`ui/widgets/title_tabs_paint.zig`) draws a
+  separator between segments and the owner's app icon at the start of each
+  segment, only when the group mixes clients. Icons come from `app_id` via
+  `icon_service`, never from the client, so one app can't pass its tabs off as
+  another's.
+* The leading slot (menu button) belongs to the front member. Middle click,
+  close button, progress and attention work per tab, sent to the owner.
+* Scrolling (`tab_first`) keeps the selected tab in view across the whole
+  strip.
+
+## Switching
+
+* Clicking a tab of another member: bring that member to the front, then
+  `sendSelect` to its client if the tab isn't already its selected one.
+* Wheel on the strip (`input/axis.zig`) and `stepTab` walk the combined strip:
+  inside a segment as today, across a boundary by bringing the next member
+  forward and selecting its first (or last) tab. Wraps at the ends.
+
+## Keyboard
+
+The front app has reserved Ctrl+Tab (`cycle_shortcut`) and handles it itself.
+In a group, `clientWantsTabCycle` checks first whether the front member's
+selected tab is at the edge of its segment in the pressed direction. If it is,
+the compositor takes the key and steps across the boundary as the wheel does.
+Otherwise the key goes to the app as today. The compositor's idea of "selected"
+can be one commit behind the app's. At worst one keypress lands a tab early,
+which is acceptable.
+
+## Gestures
+
+### Phase 1: whole windows
+
+* Dragging the **only tab** of a strip out of its window and releasing over
+  another window's strip (any client, both strips active) joins the dragged
+  window into that window's group at the snapped index. The compositor does
+  this alone: no event is sent. Today `tabDetach` sends nothing for a last
+  tab, so this adds a new path instead of changing one.
+* Dragging a member's only tab out and releasing **anywhere else** takes it
+  out of the group as a window of its own, placed under the pointer.
+* The tab ghost (`tab_ghost.zig`) and the drop marker (`Strip.drop_index`)
+  work as they do for tear-off.
+* Later: dropping a window with several tabs onto a strip through a titlebar
+  move-grab. It needs strip hit-testing during a move, which phase 1 doesn't.
+
+### Phase 2: single tabs between apps
+
+* `input/tab_drop.zig` `target` accepts strips of other clients when both are
+  detachable. The marker index is snapped (below).
+* On release over another client's strip: `sendTearOff`, with the hint
+  extended from `{client, x, y}` to `{client, x, y, join: {group id, index}}`.
+  `takePlacement` returns either a position or a join. In `lifecycle.zig` a
+  join adds the new toplevel to the group *before* the first map, so it never
+  shows as a separate window. If the group has gone by then, it falls back to
+  the pointer position.
+* Same client, in any segment of any group: `drop_on` at the exact index, as
+  today.
+* Inside your own segment: `move`, as today.
+* The last tab of a strip moves the whole window (phase 1 path), because
+  `tear_off` is never sent for a last tab.
+
+### Drop placement
+
+A pure function in `ui/widgets/title_tabs.zig`, with tests:
+`snapToBoundary(index, segments, own_client) -> usize`. An index inside a
+segment of another client goes to that segment's nearer edge, and an exact
+middle goes to the end. The marker jumps there while the pointer moves, so
+the result is visible before release. An index inside a segment of the
+dragged tab's own client is not snapped.
+
+Example, a Terminal tab over `[Files: A · B · C · D] [Editor: x · y]`: over A
+or B the marker sits before A, over C or D it sits after D, between Files and
+Editor.
+
+## Window actions
+
+* **Close button:** asks every member to close, front member first, one at a
+  time, so the Editor's unsaved-work prompt and the Terminal's
+  running-process prompt still run. Ctrl+W stays per tab in the app. A segment
+  whose last tab closes leaves the group.
+* **Taskbar, switcher, cover flow, laser previews:** one entry per group,
+  showing the front member (title, icon, preview).
+* **Window grid, border controls, window menu:** act on the group.
+* **Foreign toplevel list:** keep every member listed. Hidden ones are not
+  `activated`.
+* **Window capture of a hidden member:** keeps its last frame while
+  suspended. Acceptable for v1; note it in the capture notes.
+* **Layout autosave / workspace restore:** groups are not saved. After a
+  restart, members come back as separate windows.
+
+## IPC and tests
+
+* `ipc/handlers_widgets.zig`: add `tab_group` (group id) and `front` to each
+  window node, so tests can check membership without screenshots. Drive the
+  gestures with synthetic pointer input (`[ipc] automation`). No test-only
+  hooks.
+* Unit tests: `snapToBoundary`, combined-id packing, segment-aware
+  `layoutHash`.
+* Integration, kept small: join a one-tab Terminal into a Files window, switch
+  by click and by Ctrl+Tab across the boundary, drag it back out. Phase 2:
+  move an Editor tab into a Files window and back.
+
+## Phases and gates
+
+1. **Group model and hidden members**: `TabGroup.zig`, visibility reason,
+   layout/taskbar/switcher/focus skip, state copy on switch, dialogs bring the
+   owner forward. Gate: windows can be grouped and switched through an IPC
+   test command. No strip changes yet.
+2. **Combined strip**: segments, packed ids, painter separators and segment
+   icons, click/wheel/Ctrl+Tab across segments, side tabs. Gate: the existing
+   tab raster test in `chrome_tests.zig` still passes unchanged for
+   single-client strips.
+3. **Whole-window gestures**: last-tab drag joins and leaves, close-all,
+   taskbar and switcher show one entry per group. End of phase 1 of the
+   feature.
+4. **Single tabs between apps**: cross-client targets, `snapToBoundary`, join
+   hint in `takePlacement`/`lifecycle.zig`.
+5. **Polish**: a drag hovering a tab of another segment brings that member
+   forward (spring-loaded, like drag-taskbar-reveal: drag a file from Files
+   onto the Editor tab and drop it into the document), an app icon on the
+   ghost tab, and a titlebar move-grab that drops whole multi-tab windows.
+
+Before finishing each phase: `zig build`, `zig build test`, and the
+integration suites for what changed.
+
+## Risks and open questions
+
+* **Join timing:** the 2 s hint can match the wrong window if the app opens
+  another one first (a dialog, a second New Window). Accept only a toplevel
+  that has a strip with one tab, and attach it when it maps.
+* **Focus when switching:** keyboard focus moves between clients. Check
+  text-input-v3 `leave` and `enter` with the Editor's find bar and the
+  Terminal's IME open.
+* **Open:** should the close button close the whole group (proposed) or only
+  the front segment?
+* **Open:** should a group whose members are all one client look exactly like
+  today's single window (no segment icons)? Proposed: yes, icons only when
+  clients mix.
+* **Open:** should Always on Top and floating be set per group (proposed) or
+  stay per member?
