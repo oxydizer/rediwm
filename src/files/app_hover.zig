@@ -246,7 +246,7 @@ pub fn updateSidebarSurface(self: *App) void {
 
 /// The pointer's item card, using Files' existing itemAt geometry.
 pub fn updateItemSurface(self: *App) void {
-    if (self.dialog != null or self.menu != null) {
+    if (self.dialog != null or self.menu != null or @import("app_chooser_completion.zig").covers(self, self.mouse_x, self.mouse_y)) {
         _ = self.item_surface.pointerMotion(null);
         return;
     }
@@ -294,7 +294,7 @@ pub fn updateItemSurface(self: *App) void {
 /// The pointer's sidebar row, unless that is the current place, which
 /// paints its own fill. The Surface retains the host's existing row identity.
 pub fn hoveredPlace(self: *App) ?usize {
-    if (self.dialog != null or self.menu != null) return null;
+    if (self.dialog != null or self.menu != null or @import("app_chooser_completion.zig").covers(self, self.mouse_x, self.mouse_y)) return null;
     if (self.sidebar_resize != null or self.overSidebarDivider(self.mouse_x, self.mouse_y)) return null;
     if (self.sidebarScrollbar()) |bar| {
         if (self.mouse_x >= @as(f64, bar.track.x)) return null;

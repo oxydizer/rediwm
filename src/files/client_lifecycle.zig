@@ -217,6 +217,7 @@ pub fn step(self: *Client) !void {
     @import("client_dnd.zig").stepFolderDwell(self);
     self.stepFieldTrace(app_mod.nowMs());
     self.app.stepService();
+    @import("app_chooser_completion.zig").sync(&self.app);
     self.app.syncBookmarkGeneration();
     self.stepArchiveDrag();
     client_tabs.sync(self);

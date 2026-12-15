@@ -105,6 +105,7 @@ pub const ExternalHandle = @import("io_service_external.zig").ExternalHandle;
 pub const RoutedCommand = commands.RoutedCommand;
 pub const Request = io_requests.Request;
 pub const Reply = io_requests.Reply;
+pub const ReplyEvent = struct { tag: u64, reply: ?*Reply };
 const io_requests = @import("io_requests.zig");
 pub const io_job_views = @import("io_job_views.zig");
 pub const ViewSnapshot = io_job_views.Snapshot;
@@ -167,13 +168,13 @@ const WindowSlot = struct {
     control_commands: Ring(Command, control_capacity_per_window) = .{},
     /// Replies waiting for the window, and slots reserved for requests
     /// still in flight. Together at most `reply_slots_per_window`.
-    replies: Ring(*Reply, reply_slots_per_window) = .{},
+    replies: Ring(ReplyEvent, reply_slots_per_window) = .{},
     reserved_replies: usize = 0,
     /// The newest snapshot of each watched view not yet taken.
     views: [io_job_views.slots_per_window]?*ViewSnapshot = @splat(null),
 
     fn freeReplies(self: *WindowSlot) void {
-        while (self.replies.pop()) |reply| reply.destroy();
+        while (self.replies.pop()) |event| if (event.reply) |reply| reply.destroy();
         self.reserved_replies = 0;
         for (&self.views) |*view| if (view.*) |snapshot| {
             snapshot.destroy();
@@ -542,7 +543,7 @@ pub const Service = struct {
 
     const replies = @import("io_service_replies.zig");
     pub const deliverReply = replies.deliverReply;
-    pub const cancelReplyReservation = replies.cancelReplyReservation;
+    pub const failReply = replies.failReply;
     pub const deliverView = replies.deliverView;
     const takeView = replies.takeView;
     const takeReply = replies.takeReply;
@@ -790,7 +791,7 @@ pub const Handle = struct {
 
     /// The next reply to one of this window's requests, or null. The caller
     /// owns it (`Reply.destroy`). Fails fast with `ServiceBusy`.
-    pub fn takeReply(self: Handle) !?*Reply {
+    pub fn takeReply(self: Handle) !?ReplyEvent {
         return self.service.takeReply(self.window_id);
     }
 

@@ -20,6 +20,7 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
     if (self.dialog == null and self.menu == null and self.focus == .terminal) return !(self.ctrl and self.shift and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_v or sym == c.XKB_KEY_V));
     if (self.ctrl or self.alt) return false;
     const vertical = sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down;
+    if (vertical and @import("app_chooser_completion.zig").repeatVertical(self)) return true;
     const typing = shell_key_repeat.editingKey(switch (sym) {
         c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right => true,
         else => false,
@@ -106,12 +107,14 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     self.cancelWheel();
     if (sym == c.XKB_KEY_Escape and self.selection_band != null) {
         for (self.items.items) |*item| item.selected = item.selected_before_band;
+        _ = @import("app_chooser_multiple.zig").rowsChanged(self);
         self.cancelDrag();
         return;
     }
     self.cancelDrag();
     self.edit_revision += 1;
     if (self.dialog != null) {
+        @import("app_chooser_completion.zig").dismiss(self);
         self.handleDialogKey(sym, utf8);
         return;
     }
@@ -342,7 +345,10 @@ pub fn applyBulkSelection(self: *App, operation: enum { all, invert }) void {
         item.selected = selected;
     }
     // Focus and the range anchor are row positions independent of selection.
-    if (changed) self.invalidate();
+    if (changed) {
+        _ = @import("app_chooser_multiple.zig").rowsChanged(self);
+        self.invalidate();
+    }
 }
 
 pub fn selectIndex(self: *App, index: usize) void {
@@ -358,7 +364,9 @@ pub fn selectIndex(self: *App, index: usize) void {
         self.selection_anchor = index;
     }
     self.focused_index = index;
-    if (self.chooser != null and !self.items.items[index].is_dir) self.setChooserName(self.items.items[index].name);
+    if (@import("app_chooser_multiple.zig").enabled(self)) {
+        if (!self.ctrl or self.shift) _ = @import("app_chooser_multiple.zig").rowsChanged(self);
+    } else if (self.chooser != null and !self.items.items[index].is_dir) self.setChooserName(self.items.items[index].name);
     self.revealIndex(index);
 }
 
@@ -446,13 +454,13 @@ pub fn pasteText(self: *App, bytes: []const u8) void {
         return;
     }
     const edit = self.activeEditor() orelse return;
-    if (self.focus == .filename) self.overwrite_pending = false;
     const revision = edit.text_revision;
     edit.paste(self.allocator, bytes) catch {
         self.setStatusNotice(@import("i18n").tr("Clipboard text is invalid or too long"), true);
         return;
     };
     self.edit_revision += 1;
+    if (edit == &self.filename) @import("app_chooser_completion.zig").noteCaret(self);
     if (self.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
     if (self.focus == .search and self.dialog == null) self.rebuildView();
     self.invalidate();
@@ -478,6 +486,7 @@ pub fn handleSearchKey(self: *App, sym: u32, utf8: []const u8) void {
             self.focused_index = 0;
             self.selection_anchor = 0;
             for (self.items.items, 0..) |*item, i| item.selected = i == 0;
+            _ = @import("app_chooser_multiple.zig").rowsChanged(self);
             self.revealIndex(0);
         }
         self.invalidate();
