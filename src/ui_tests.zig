@@ -20,6 +20,7 @@ test {
     _ = @import("scroll_tiling.zig");
     _ = @import("auto_tiling.zig");
     _ = @import("window_stacking.zig");
+    _ = @import("toplevel/control_band.zig");
     _ = @import("app_float.zig");
     _ = @import("desktop/app.zig");
     _ = @import("desktop/config.zig");
