@@ -399,6 +399,8 @@ pub const Popup = struct {
         const buf = PanelBuffer.create(w, h, scale) catch return;
         defer buf.base.drop();
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        var cutouts: @import("ui").paint.ProjectionCutouts = .{};
+        if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         renderer.palette = tokens;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
@@ -424,6 +426,7 @@ pub const Popup = struct {
             scrollbar.paint(&renderer, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, tokens));
         self.paintFooter(&renderer, model);
         self.foreground.publish(self.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
+        self.projector.cutouts = cutouts;
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);

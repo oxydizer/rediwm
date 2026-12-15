@@ -119,6 +119,7 @@ pub fn paintFrame(renderer: *Renderer, box: Rect, opts: Options, state: State) L
         palette.fieldFocusColor()
     else
         palette.field_border;
+    renderer.maskProjection(box.x, box.y, box.w, box.h, sizes.radius);
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = field_bg, .radius = sizes.radius, .border_width = 1, .border_color = border, .relief = if (state.disabled) .flat else palette.field_relief });
     if (state.focused and !state.disabled and !state.invalid) {
         if (state.trace_phase) |phase| paintTrace(renderer, box, sizes.radius, phase);

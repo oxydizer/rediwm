@@ -153,6 +153,12 @@ pub const Material = struct {
         return projection.setRevealClip(&mesh.node, clip);
     }
 
+    pub fn cutOutSmoke(self: *Material, node: *sn.Buffer, cutouts: *const ui.paint.ProjectionCutouts) void {
+        const mesh = self.node orelse return;
+        const no_cutouts: ui.paint.ProjectionCutouts = .{};
+        mesh_scene.setCutouts(mesh, node, if (self.look) |look| if (look.smoke > 0) cutouts else &no_cutouts else &no_cutouts, true);
+    }
+
     pub fn follow(self: *Material, node: *sn.Buffer, reveal: ?wlr.Box) void {
         const output = self.output orelse return;
         var surface = self.surface orelse return;

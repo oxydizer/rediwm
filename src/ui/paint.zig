@@ -147,13 +147,23 @@ pub const InkRoute = struct {
     icon: *const fn (*anyopaque, *Renderer, ClipRect, IconStyle) bool,
 };
 
+// Masks the projector, not the control paint. Coordinates are normalized to
+// the popup buffer so the cutouts follow the opening and closing animation.
+pub const ProjectionCutouts = struct {
+    pub const Face = extern struct { x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32 };
+    count: usize = 0,
+    faces: [128]Face = undefined,
+
+    pub fn slice(self: *const ProjectionCutouts) []const Face {
+        return self.faces[0..self.count];
+    }
+};
+
 pub const Renderer = struct {
+    projection_cutouts: ?*ProjectionCutouts = null,
     ink_route: ?InkRoute = null,
     // Optional palette for a panel without changing the process-wide theme.
     palette: ?theme.Theme = null,
-    /// Optional tint behind filled controls over a moving backdrop.
-    /// The surrounding panel and intentionally clear controls stay transparent.
-    control_backing: ?[3]f32 = null,
     pixels: []u32,
     width: i32, // device px
     height: i32, // device px
@@ -171,20 +181,17 @@ pub const Renderer = struct {
     /// the source — so it can be stored outright. Any draw clears the flag.
     clean: bool = false,
 
-    /// Put a translucent tint under the theme's face. This dims the moving
-    /// light without hiding it or changing the label or icon above it.
-    pub fn controlFace(renderer: *const Renderer, color: [4]f32) [4]f32 {
-        const backing = renderer.control_backing orelse return color;
-        if (color[3] <= 0 or color[3] >= 1) return color;
-        const backing_alpha = 0.4;
-        const alpha = color[3] + backing_alpha * (1 - color[3]);
-        const tint_weight = color[3] / alpha;
-        return .{
-            std.math.lerp(backing[0], color[0], tint_weight),
-            std.math.lerp(backing[1], color[1], tint_weight),
-            std.math.lerp(backing[2], color[2], tint_weight),
-            alpha,
-        };
+    pub fn maskProjection(renderer: *const Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32) void {
+        const mask = renderer.projection_cutouts orelse return;
+        if (mask.count == mask.faces.len or w <= 0 or h <= 0 or renderer.width <= 0 or renderer.height <= 0) return;
+        const sx = renderer.scale / @as(f32, @floatFromInt(renderer.width));
+        const sy = renderer.scale / @as(f32, @floatFromInt(renderer.height));
+        const full: ClipRect = .{ .x = x, .y = y, .w = w, .h = h };
+        const visible = if (renderer.clip) |clip| intersectClip(full, clip) else full;
+        if (visible.w <= 0 or visible.h <= 0) return;
+        const r = if (std.meta.eql(full, visible)) @max(0, @min(radius, @min(w, h) / 2)) else 0;
+        mask.faces[mask.count] = .{ .x = visible.x * sx, .y = visible.y * sy, .w = visible.w * sx, .h = visible.h * sy, .rx = r * sx, .ry = r * sy };
+        mask.count += 1;
     }
 
     pub fn effectiveClip(renderer: *const Renderer) ?ClipRect {

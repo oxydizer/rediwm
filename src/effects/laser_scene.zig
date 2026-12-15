@@ -118,6 +118,7 @@ pub const Projector = struct {
     /// Leaf-local reveal during Scan-in; null for unrestricted drawing.
     reveal: ?wlr.Box = null,
     drawn: ?Drawn = null,
+    cutouts: ui.paint.ProjectionCutouts = .{},
 
     /// What the beam on screen was built from: any change rebuilds it.
     const Drawn = struct { aperture: laser.Aperture, rect: laser.Rect, progress: f32, look: laser.Look };
@@ -232,6 +233,8 @@ pub const Projector = struct {
         // may still be tracing: hover answers as soon as the surface is open.
         if (!self.openAtRest(now_ms)) self.focus.clear();
         self.drawFocus(node, ap, now_ms);
+        if (self.beam) |beam| mesh_scene.setCutouts(beam, node, &self.cutouts, false);
+        if (self.focus_beam) |beam| mesh_scene.setCutouts(beam, node, &self.cutouts, false);
         return !at_rest or !self.focus.settled(now_ms);
     }
 
@@ -515,6 +518,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
         }
         const moving = retired.projector.present(retired.node, retired.projector.final, now_ms);
         retired.material.follow(retired.node, retired.projector.reveal);
+        retired.material.cutOutSmoke(retired.node, &retired.projector.cutouts);
         // The backdrop blur fades with the surface it is behind.
         glass.Effect.configure(retired.effect, ui.theme.global.popup_radius, retired.node.opacity);
         if (moving) {

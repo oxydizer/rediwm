@@ -343,10 +343,11 @@ pub fn paintBackground(renderer: *Renderer, box: Rect, opts: Options, state: Sta
     const border_w: f32 = if (ring) 2 else if (opts.variant == .secondary) 1 else 0;
     const relief: layout.Relief = if (disabled or (opts.variant != .primary and opts.variant != .secondary)) .flat else if (state.pointer == .press or state.selected) palette.button_pressed_relief else palette.button_relief;
     const radius = opts.radius orelse if (opts.variant == .chrome) chrome.cornerRadius(palette.chrome_round_buttons, box.w, box.h, chrome.control_radius) else sizes.radius;
+    if (background[3] > 0) renderer.maskProjection(box.x, box.y, box.w, box.h, radius);
     if (background[3] > 0 or border_w > 0) {
         renderer.fillRect(box.x, box.y, box.w, box.h, .{
             .relief = if (adaptive_hover) .flat else relief,
-            .color = if (opts.variant == .primary or opts.variant == .secondary) renderer.controlFace(background) else background,
+            .color = background,
             .radius = radius,
             .border_width = border_w,
             .border_color = if (ring) palette.controlFocusColor() else if (opts.destructive and !disabled) palette.danger else mixColor(palette.border_soft, palette.border, hover),

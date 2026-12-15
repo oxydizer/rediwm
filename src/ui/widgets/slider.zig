@@ -43,6 +43,8 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Re
     const fraction = if (data.max > data.min) std.math.clamp((data.value - data.min) / (data.max - data.min), 0, 1) else 0;
     const cx = std.math.clamp(fraction * w, radius + 1, w - radius - 1);
     const cy = h / 2;
+    renderer.maskProjection(widget.computed_x, widget.computed_y + cy - track_h / 2, w, track_h, track_h / 2);
+    renderer.maskProjection(widget.computed_x + cx - radius, widget.computed_y + cy - radius, diameter, diameter, radius);
     const highlight = palette.slider_highlight orelse palette.control_thumb;
     const intensity = std.math.clamp(data.feel.accent, 0, 1);
     const fill_radius = @min(cx, track_h) / 2;
@@ -57,7 +59,7 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Re
         const y = (@as(f32, @floatFromInt(py)) + 0.5) / scale - widget.computed_y;
         const dy = y - cy;
         const rail_y = std.math.clamp((dy + track_h / 2) / track_h, 0, 1);
-        const rail_color = shade(renderer.controlFace(palette.slider_track), -0.10 + 0.14 * rail_y);
+        const rail_color = shade(palette.slider_track, -0.10 + 0.14 * rail_y);
         const streak = falloff((dy + track_h * 0.16) / (track_h * 0.38));
         const knob_shade = -0.06 * std.math.clamp(dy / radius, 0, 1);
         const rail_middle = sdf.sdRoundedBox(w / 2, y, 0, cy - track_h / 2, w, track_h, track_h / 2);
@@ -100,7 +102,7 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Re
             knob = shade(knob, knob_shade);
             const rim = 1 - std.math.clamp(-distance / 0.75, 0, 1);
             knob = mix(knob, highlight, rim * 0.85);
-            blend(pixel, renderer.controlFace(knob), coverage);
+            blend(pixel, knob, coverage);
         }
     }
     // Relief goes on last. The groove's shadows skip the disc; the disc's stay

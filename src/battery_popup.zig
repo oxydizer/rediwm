@@ -160,6 +160,8 @@ pub const Popup = struct {
         const buf = PanelBuffer.create(width, height, scale) catch return;
         defer buf.base.drop();
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        var cutouts: @import("ui").paint.ProjectionCutouts = .{};
+        if (self.projector.on()) renderer.projection_cutouts = &cutouts;
         const palette = theme.shellPalette();
         renderer.palette = palette;
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
@@ -246,6 +248,7 @@ pub const Popup = struct {
         } }, .computed_x = 20, .computed_y = 474, .computed_width = 328, .computed_height = 36 };
         paint.paint(&self.settings_button, &renderer);
         self.foreground.publish(self.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
+        self.projector.cutouts = cutouts;
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(width, height);
         self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), width, height, 12) orelse

@@ -238,74 +238,6 @@ test "prototype button states retain neutral premultiplied fills" {
     try std.testing.expectEqual(@as(u32, 0x14141414), pixels[15 * 30 + 15]);
 }
 
-test "popup control faces dim smoke while empty space and ghost buttons stay clear" {
-    const Callback = struct {
-        fn click(_: ?*anyopaque, _: usize) void {}
-        fn slide(_: ?*anyopaque, _: usize, _: f32) void {}
-    };
-    const button = Widget{
-        .kind = .{ .button = .{ .label = "", .on_click = Callback.click } },
-        .computed_x = 4,
-        .computed_y = 4,
-        .computed_width = 30,
-        .computed_height = 28,
-    };
-    const select = Widget{
-        .kind = .{ .select = .{ .labels = &.{}, .placeholder = "" } },
-        .computed_x = 40,
-        .computed_y = 4,
-        .computed_width = 70,
-        .computed_height = 28,
-    };
-    const slider = Widget{
-        .kind = .{ .slider = .{ .value = 0.5, .min = 0, .max = 1, .on_change = Callback.slide } },
-        .computed_x = 4,
-        .computed_y = 40,
-        .computed_width = 100,
-        .computed_height = 24,
-    };
-    var palette: theme.Theme = .{};
-    palette.surface = .{ 1, 1, 1, 0.25 };
-    palette.slider_track = .{ 0, 0, 0, 0.5 };
-    for ([_]bool{ false, true }) |shaded| {
-        palette.slider_shaded = shaded;
-        var pixels: [120 * 68]u32 = @splat(0);
-        var r = Renderer.init(&pixels, 120, 68, 1);
-        r.palette = palette;
-        r.control_backing = .{ 0.2, 0.2, 0.2 };
-        paintButton(&button, button.kind.button, &r);
-        @import("paint_widgets.zig").paintSelect(&select, select.kind.select, &r);
-        @import("paint_widgets.zig").paintSlider(&slider, slider.kind.slider, &r);
-        // The interiors pass some of the projected light, even in shaded mode.
-        for ([_]usize{ 18 * 120 + 19, 18 * 120 + 63, 52 * 120 + 88 }) |pixel| {
-            const alpha = pixels[pixel] >> 24;
-            try std.testing.expect(alpha > 0 and alpha < 255);
-        }
-        const backed_button = pixels[18 * 120 + 19] >> 24;
-        try std.testing.expectEqual(@as(u32, 0), pixels[36 * 120 + 19]);
-        try std.testing.expectEqual(@as(u32, 0), pixels[0]);
-        @memset(&pixels, 0);
-        paintButton(&button, .{ .label = "", .variant = .ghost, .on_click = Callback.click }, &r);
-        try std.testing.expectEqual(@as(u32, 0), pixels[18 * 120 + 19]);
-        r.control_backing = null;
-        paintButton(&button, button.kind.button, &r);
-        try std.testing.expect(pixels[18 * 120 + 19] >> 24 < backed_button);
-    }
-}
-
-test "popup face tint retains most of the theme's backdrop transmission" {
-    var pixels: [1]u32 = @splat(0);
-    var renderer = Renderer.init(&pixels, 1, 1, 1);
-    renderer.control_backing = .{ 0.2, 0.2, 0.2 };
-    const rgba = renderer.controlFace(.{ 1, 1, 1, 0.25 });
-    try std.testing.expectApproxEqAbs(@as(f32, 0.45), 1 - rgba[3], 0.0001);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.31), rgba[0] * rgba[3], 0.0001);
-    for ([_]f32{ 0, 1 }) |alpha| {
-        const face = [4]f32{ 1, 1, 1, alpha };
-        try std.testing.expectEqual(face, renderer.controlFace(face));
-    }
-}
-
 test "translucent interior blend matches the float path within a unit" {
     // The interior fast path and the edge/corner path meet along every fill's
     // border, so their results have to agree to the eye: check the integer
@@ -1124,4 +1056,34 @@ test "fractional widget pen and clip are resolved directly in device pixels" {
         .device_clip = .{ .x = 3, .y = 0, .w = 103, .h = height },
     });
     try std.testing.expectEqualSlices(u32, &expected, &actual);
+}
+
+test "projector cutouts do not change control pixels" {
+    const cb = struct {
+        fn click(_: ?*anyopaque, _: usize) void {}
+    };
+    const widget = Widget{
+        .kind = .{ .button = .{ .label = "", .on_click = cb.click } },
+        .computed_x = 6,
+        .computed_y = 8,
+        .computed_width = 26,
+        .computed_height = 20,
+    };
+    var a_pixels: [60 * 50]u32 = @splat(0);
+    var b_pixels: [60 * 50]u32 = @splat(0);
+    var a = Renderer.init(&a_pixels, 60, 50, 1.5);
+    var b = Renderer.init(&b_pixels, 60, 50, 1.5);
+    var palette: theme.Theme = .{};
+    palette.surface = .{ 1, 1, 1, 0.25 };
+    a.palette = palette;
+    b.palette = palette;
+    var cutouts: @import("paint.zig").ProjectionCutouts = .{};
+    b.projection_cutouts = &cutouts;
+    paintButton(&widget, widget.kind.button, &a);
+    paintButton(&widget, widget.kind.button, &b);
+    try std.testing.expectEqualSlices(u32, &a_pixels, &b_pixels);
+    try std.testing.expectEqual(@as(usize, 1), cutouts.count);
+    try std.testing.expectApproxEqAbs(@as(f32, 6.0 / 40.0), cutouts.faces[0].x, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 26.0 / 40.0), cutouts.faces[0].w, 0.0001);
+    try std.testing.expect(cutouts.faces[0].rx > 0);
 }
