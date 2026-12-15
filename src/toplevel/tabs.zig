@@ -231,6 +231,7 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
         const outside_x = if (vertical) ly < 0 or ly >= @as(f64, @floatFromInt(toplevel.chrome_height)) else lx < 0 or lx >= width;
         if (toplevel.tab_drag.pointerBounds(@floatCast(if (vertical) lx - @as(f64, @floatFromInt(toplevel.railLayout().x)) else ly), band, outside_x)) changed = true;
     }
+    if (snapReorder(toplevel, owner.?)) changed = true;
     if (changed) toplevel.syncChrome(false, nowMs()) catch {};
     return toplevel.tab_drag.dragging();
 }
@@ -251,23 +252,38 @@ pub fn tabRelease(toplevel: *Toplevel) void {
         const from = toplevel.tab_drag.from;
         if (toplevel.tab_drag.release(layout)) |move| {
             const segment = segmentAt(strip, from);
-            if (move.index >= segment.start and move.index < segment.start + segment.len) {
-                owner.published.sendMove(owner.id, move.index - segment.start);
-            } else if (toplevel.tab_group) |group| reorderAcross(toplevel, group, strip, segment, owner, move.index);
+            if (toplevel.tab_group) |group| {
+                reorderAcross(toplevel, group, strip, segment, owner, move.index);
+            } else owner.published.sendMove(owner.id, move.index - segment.start);
         } else if (!dragged) selectTab(toplevel, id);
     }
     toplevel.tab_drag.cancel();
     if (dragged) toplevel.syncChrome(false, nowMs()) catch {};
 }
 
-/// A tab of a group's strip reordered to `to` (its index once moved), outside
-/// its own segment `own`. Placed among the other tabs, it goes where a drop
-/// from outside the window would: a window's only tab moves its whole window
-/// to the nearer segment edge (`TabGroup.move`) and comes to the front;
-/// another tab, touching a segment of its own client, moves into that
-/// window's strip (`move` or `drop_on`), and otherwise its client tears it off
-/// into a window that joins the group at the nearer edge.
-fn reorderAcross(toplevel: *Toplevel, group: *TabGroup, strip: chrome_tabs.Strip, own: title_tabs.Segment, owner: TabOwner, to: usize) void {
+/// Where a tab of a group's strip, reordered to `to` (its index once moved:
+/// counted in the strip without it), lands. Among its own segment `own`'s
+/// tabs it is a reorder of its own strip; outside, it goes where a drop from
+/// outside the window would. A window's only tab moves its
+/// whole window to the nearer segment edge (`.window`, the member index
+/// counted without it, as `TabGroup.move` counts); another tab, touching a
+/// segment of its own client, moves into that window's strip (`.move` within
+/// its own, `.drop_on` into another), and otherwise its client tears it off
+/// into a window that joins the group at the nearer edge (`.join`, a member
+/// index). `index` is where the tab shows (the preview) or lands.
+const Landing = struct {
+    index: usize,
+    action: union(enum) {
+        move: usize,
+        drop_on: struct { into: *Toplevel, index: usize },
+        join: ?usize,
+        window: ?usize,
+    },
+};
+
+fn landing(group: *TabGroup, strip: chrome_tabs.Strip, own: title_tabs.Segment, owner: TabOwner, to: usize) ?Landing {
+    // Among its own tabs it stays a reorder of its own strip.
+    if (to >= own.start and to < own.start + own.len) return .{ .index = to, .action = .{ .move = to - own.start } };
     const whole = draggedWholeWindow(owner);
     // The strip without the dragged tab, which is where `to` counts.
     var rest: [TabGroup.max_members]title_tabs.Segment = undefined;
@@ -286,34 +302,67 @@ fn reorderAcross(toplevel: *Toplevel, group: *TabGroup, strip: chrome_tabs.Strip
     const segments = rest[0..count];
     if (whole) {
         const edge = title_tabs.snapToEdge(to, segments, strip.tabs.len - 1);
-        const own_slot = group.indexOf(owner.toplevel) orelse return;
-        // Counted without the moving member, as `TabGroup.move` counts.
+        const own_slot = group.indexOf(owner.toplevel) orelse return null;
         var index: ?usize = null;
         for (segments, slots[0..count]) |segment, slot| {
             if (segment.start == edge) index = if (slot > own_slot) slot - 1 else slot;
         }
-        TabGroup.move(owner.toplevel, index);
-        TabGroup.bringToFront(owner.toplevel);
-        return;
+        return .{ .index = edge, .action = .{ .window = index } };
     }
     const key = owner.published.clientKey();
     const snapped = title_tabs.snapToBoundary(to, segments, key);
     for (segments, slots[0..count]) |segment, slot| {
         if (segment.owner != key or snapped < segment.start or snapped > segment.start + segment.len) continue;
         const into = group.members.items[slot];
-        if (into == owner.toplevel) return owner.published.sendMove(owner.id, snapped - segment.start);
-        const destination = into.titlebar_tabs orelse return;
-        if (!destination.detachable) return;
-        _ = owner.published.sendDropOn(owner.id, destination, snapped - segment.start);
-        return;
+        if (into == owner.toplevel) return .{ .index = snapped, .action = .{ .move = snapped - segment.start } };
+        const destination = into.titlebar_tabs orelse return null;
+        if (!destination.detachable) return null;
+        return .{ .index = snapped, .action = .{ .drop_on = .{ .into = into, .index = snapped - segment.start } } };
     }
-    if (group.members.items.len >= TabGroup.max_members) return;
+    if (group.members.items.len >= TabGroup.max_members) return null;
     var index: ?usize = null;
     for (segments, slots[0..count]) |segment, slot| {
         if (segment.start == snapped) index = slot;
     }
-    const cursor = toplevel.server.input.cursor;
-    _ = owner.published.sendTearOff(&toplevel.server.shell.titlebar_tabs, owner.id, cursor.x, cursor.y, .{ .into = toplevel.id, .index = index });
+    return .{ .index = snapped, .action = .{ .join = index } };
+}
+
+/// Carries out a reorder in a group's strip (`landing`).
+fn reorderAcross(toplevel: *Toplevel, group: *TabGroup, strip: chrome_tabs.Strip, own: title_tabs.Segment, owner: TabOwner, to: usize) void {
+    const found = landing(group, strip, own, owner, to) orelse return;
+    switch (found.action) {
+        .move => |index| owner.published.sendMove(owner.id, index),
+        .drop_on => |drop| if (drop.into.titlebar_tabs) |destination| {
+            _ = owner.published.sendDropOn(owner.id, destination, drop.index);
+        },
+        .join => |index| {
+            const cursor = toplevel.server.input.cursor;
+            _ = owner.published.sendTearOff(&toplevel.server.shell.titlebar_tabs, owner.id, cursor.x, cursor.y, .{ .into = toplevel.id, .index = index });
+        },
+        .window => |index| {
+            TabGroup.move(owner.toplevel, index);
+            TabGroup.bringToFront(owner.toplevel);
+        },
+    }
+}
+
+/// While a tab of a group's strip is reordered, the preview shows it where
+/// it will land (`landing`), never among another application's tabs.
+fn snapReorder(toplevel: *Toplevel, owner: TabOwner) bool {
+    const group = toplevel.tab_group orelse return false;
+    const before = toplevel.tab_drag.snapped;
+    toplevel.tab_drag.snapped = null;
+    if (toplevel.tab_drag.dragging() and !toplevel.tab_drag.out) {
+        var storage: [max_tabs]chrome_tabs.Tab = undefined;
+        const strip = toplevel.tabStrip(&storage);
+        const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
+        const own = segmentAt(strip, toplevel.tab_drag.from);
+        const to = toplevel.tab_drag.rawTarget(layout);
+        // A landing that cannot happen shows the tab back where it was.
+        const index = if (landing(group, strip, own, owner, to)) |found| found.index else toplevel.tab_drag.from;
+        if (index != to) toplevel.tab_drag.snapped = index;
+    }
+    return toplevel.tab_drag.snapped != before;
 }
 
 /// The leading button was pressed: tell the client where it is, in its

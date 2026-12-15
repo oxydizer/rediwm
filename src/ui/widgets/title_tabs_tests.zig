@@ -150,6 +150,23 @@ test "the preview steps passed tabs aside and follows the pointer" {
     try std.testing.expectApproxEqAbs(g.tab(0).x, back.rect(g, 0).x, 0.01);
 }
 
+test "a snapped landing moves the preview's gap and the release" {
+    const s = strip();
+    const g = tt.geometry(width, 1, s);
+    const pitch = g.width + 4;
+    const x = g.tab(0).x + g.width / 2;
+    var d: tt.Drag = .{};
+    try std.testing.expect(d.press(s, g, 1, x));
+    try std.testing.expect(d.motion(x + pitch, 1));
+    try std.testing.expectEqual(@as(usize, 1), d.rawTarget(g));
+    // The owner keeps it out of the tab under the pointer: it lands last.
+    d.snapped = 2;
+    try std.testing.expectEqual(@as(usize, 2), d.target(g));
+    try std.testing.expectApproxEqAbs(g.tab(1).x, d.rect(g, 2).x, 0.01);
+    try std.testing.expectEqual(@as(usize, 2), (d.release(g) orelse return error.TestExpectedMove).index);
+    try std.testing.expectEqual(@as(?usize, null), d.snapped);
+}
+
 test "the dragged tab never leaves the strip" {
     const s = strip();
     const g = tt.geometry(width, 1, s);

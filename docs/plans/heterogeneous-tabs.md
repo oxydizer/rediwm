@@ -384,7 +384,18 @@ integration suites for what changed.
   also used by `join` within a group) and brings it to the front; another
   tab touching a segment of its own client is moved there (`move`, or
   `drop_on` for another window of that client), and otherwise its client
-  tears it off into a window that joins the group at the nearer edge. The
-  preview while dragging is not snapped yet: the tab lands at the edge on
-  release. `between_apps` reorders a one-tab member past another client's
+  tears it off into a window that joins the group at the nearer edge. 
+  `between_apps` reorders a one-tab member past another client's
   tabs, and a tab of a two-tab member past another client's tab.
+* Phase 3 (polish), snapped reorder preview: `title_tabs.Drag.snapped`, set
+  by the owner as the pointer moves, overrides the slot under the pointer
+  (`rawTarget`) for the preview and `release`. In a group's strip
+  `snapReorder` (from `tabMotion`) sets it from `landing`, the one function
+  that both previews and carries out a reorder (`reorderAcross`, now also
+  used for reorders inside the tab's own segment), so a tab never shows
+  among another application's tabs and lands where it shows. A landing
+  that cannot happen (a full group, a strip that is not detachable) shows
+  the tab back in its place.
+* Phase 3, drag-hover switching was already in place since phase 1 step 2
+  (`drag_tab_hover.zig` goes through `selectTab`): a drag resting on
+  another member's tab brings that member forward.

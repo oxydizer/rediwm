@@ -312,6 +312,11 @@ pub const Drag = struct {
     /// The pointer is far from the strip: the tab is on its way out of the
     /// window, so the strip shows no reorder preview.
     out: bool = false,
+    /// Where the owner will put the tab, when that differs from the slot
+    /// under the pointer (`rawTarget`): a tab group's strip keeps
+    /// applications' tabs apart. The preview and `release` show and return
+    /// this index. The owner sets it as the pointer moves.
+    snapped: ?usize = null,
 
     pub fn pressed(drag: Drag) bool {
         return drag.id != 0;
@@ -361,6 +366,11 @@ pub const Drag = struct {
 
     /// The index, among all tabs, where the dragged tab would land now.
     pub fn target(drag: Drag, layout: Geometry) usize {
+        return drag.snapped orelse drag.rawTarget(layout);
+    }
+
+    /// The slot under the pointer, among all tabs, before any `snapped`.
+    pub fn rawTarget(drag: Drag, layout: Geometry) usize {
         if (layout.count == 0) return drag.from;
         const pitch = layout.pitch();
         const centre = drag.x - drag.grab + (pitch - 4) / 2;
