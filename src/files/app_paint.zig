@@ -506,11 +506,13 @@ pub fn pressNameEditor(self: *App, edit: *Editor, x: f64, y: f64, mode: @import(
     }
     const count = edit.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
     self.text_dragging = editor_field.applyHit(edit, hit, mode, count, self.shift);
+    if (edit == &self.filename) @import("app_chooser_completion.zig").noteCaret(self);
 }
 
 pub fn placeCaret(self: *App, x: f64, extend: bool) void {
     const edit = self.activeEditor() orelse return;
     editor_field.placeCaret(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, extend, self.text_dragging);
+    if (edit == &self.filename) @import("app_chooser_completion.zig").noteCaret(self);
 }
 
 /// The focused field's caret in app coordinates. text-input-v3 anchors the

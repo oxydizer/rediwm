@@ -43,6 +43,7 @@ pub const Pending = union(enum) {
     /// canonicalised.
     drop: struct { paths: [][]u8, move: bool },
     chooser: @import("app_chooser.zig").Submission,
+    chooser_completion: u64,
     /// A transfer's conflict, to show in the dialog.
     conflict,
     /// A free name for a conflict renamed, in `dir`.
@@ -172,6 +173,8 @@ fn retire(self: *App, tag: u64, reply: ?*io_service.Reply) void {
     if (pending == .chooser) {
         var failure: io_requests.ChooserResult = .{ .verdict = .inaccessible };
         self.finishChooser(&pending.chooser, &failure);
+    } else if (pending == .chooser_completion) {
+        @import("app_chooser_completion.zig").finishRemote(self, pending.chooser_completion, null);
     } else self.setStatusNotice(tr("Busy, try again"), true);
 }
 
@@ -222,6 +225,7 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
         .terminal_directory => |args| finishTerminal(self, args.navigation, reply.data.canonical),
         .drop => |args| finishDrop(self, args.paths, args.move, reply.data.canonical),
         .chooser => |*args| self.finishChooser(args, &reply.data.chooser),
+        .chooser_completion => |generation| @import("app_chooser_completion.zig").finishRemote(self, generation, if (reply.data.chooser_completion) |*scan| scan else null),
         .conflict => app_transfers.showConflict(self, reply.data.conflict),
         .conflict_rename => |args| {
             const name = reply.data.unique_name catch return self.setStatusNotice(tr("Could not resolve file conflict"), true);

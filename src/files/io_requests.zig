@@ -15,6 +15,7 @@ const pins = @import("pins.zig");
 const pins_store = @import("pins_store.zig");
 const c = @import("c_gfx");
 const git_ops = @import("git_ops.zig");
+const completion = @import("io_chooser_completion.zig");
 
 pub const Request = union(enum) {
     /// Puts Trash entries back (`trash.restoreMany`): `names`, or every
@@ -41,6 +42,7 @@ pub const Request = union(enum) {
     canonical: struct { paths: []const []const u8 },
     /// File chooser checks on confirm (`app_chooser.collectChooser`).
     chooser: ChooserCheck,
+    chooser_completion: completion.Query,
     /// A free name in `dir` for `name` ("name (1)"), for a conflict renamed.
     unique_name: struct { dir: []const u8, name: []const u8 },
     /// What the conflict dialog shows. Answered by the coordinator from the
@@ -99,7 +101,11 @@ pub fn anyPathMatches(request: *const Request, context: anytype, comptime matche
         .path_kinds => |payload| if (payload.paths.len > 0) payload.paths[0] else null,
         .bookmarks => |payload| payload.file,
         .canonical => |payload| if (payload.paths.len > 0) payload.paths[0] else null,
-        .chooser => |payload| payload.named orelse payload.parent,
+        .chooser => |payload| if (payload.named) |named| {
+            if (matches(context, named)) return true;
+            return if (std.fs.path.dirname(named)) |parent| matches(context, parent) else false;
+        } else payload.parent,
+        .chooser_completion => |query| query.directory,
         .unique_name => |payload| payload.dir,
         .conflict_details, .archive_handoff => null,
         .git => |payload| payload.place(),
@@ -138,6 +144,10 @@ pub const ChooserCheck = struct {
     parent: []const u8 = "/",
     /// Save over an existing entry was confirmed already.
     overwrite_confirmed: bool = false,
+    /// Resolve an explicit path after the kernel traverses its components.
+    resolve_path: bool = false,
+    /// Actual destination verified by a previous Replace prompt.
+    overwrite_destination: ?[]const u8 = null,
     /// Open or folder by selection: the selected items, in order.
     selected: []const []const u8 = &.{},
     /// Folder mode with nothing selected: the folder shown, if loaded.
@@ -161,6 +171,8 @@ pub const ChooserVerdict = enum {
 pub const ChooserResult = struct {
     verdict: ChooserVerdict,
     paths: [][]u8 = &.{},
+    /// Owned canonical destination for explicit navigation or Replace.
+    destination: ?[]u8 = null,
 };
 
 pub const Canonical = struct {
@@ -193,6 +205,7 @@ pub const ReplyData = union(enum) {
     bookmarks: anyerror!pins_store.Result,
     canonical: []Canonical,
     chooser: ChooserResult,
+    chooser_completion: ?completion.Scan,
     unique_name: anyerror![]u8,
     /// Null when the conflict is no longer at the head of the queue.
     conflict: ?ConflictDetails,
@@ -223,7 +236,9 @@ pub const Reply = struct {
             .chooser => |result| {
                 for (result.paths) |path| self.allocator.free(path);
                 self.allocator.free(result.paths);
+                if (result.destination) |path| self.allocator.free(path);
             },
+            .chooser_completion => |*scan| if (scan.*) |*result| result.deinit(),
             else => {},
         }
         self.allocator.destroy(self);
@@ -258,10 +273,13 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
             .named = if (payload.named) |named_path| try a.dupe(u8, named_path) else null,
             .parent = try a.dupe(u8, payload.parent),
             .overwrite_confirmed = payload.overwrite_confirmed,
+            .resolve_path = payload.resolve_path,
+            .overwrite_destination = if (payload.overwrite_destination) |path| try a.dupe(u8, path) else null,
             .selected = try dupeAll(a, payload.selected),
             .fallback = if (payload.fallback) |fallback_path| try a.dupe(u8, fallback_path) else null,
             .files = try dupeAll(a, payload.files),
         } },
+        .chooser_completion => |query| .{ .chooser_completion = try completion.clone(a, query) },
         .unique_name => |payload| .{ .unique_name = .{ .dir = try a.dupe(u8, payload.dir), .name = try a.dupe(u8, payload.name) } },
         .conflict_details => |payload| .{ .conflict_details = payload },
         .archive_handoff => |payload| .{ .archive_handoff = payload },
@@ -312,6 +330,7 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
         .canonical => |payload| .{ .canonical = canonicalAll(allocator, payload.paths) },
         .bookmarks => |payload| .{ .bookmarks = pins_store.run(allocator, io, payload) },
         .chooser => |payload| .{ .chooser = checkChooser(allocator, payload) catch .{ .verdict = .inaccessible } },
+        .chooser_completion => |query| .{ .chooser_completion = completion.scan(allocator, io, query) catch null },
         .unique_name => |payload| .{ .unique_name = ops.generateUniqueName(allocator, payload.dir, payload.name) },
         // Never reaches a worker (`answeredByCoordinator`).
         .conflict_details => .{ .conflict = null },
@@ -361,6 +380,16 @@ fn zPath(buf: *[std.fs.max_path_bytes]u8, path: []const u8) ![:0]u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}", .{path}, 0);
 }
 
+fn resolveChooserPath(allocator: Allocator, path: []const u8, directory: bool) ![]u8 {
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const to_resolve = if (directory) path else std.fs.path.dirname(path) orelse return error.InvalidPath;
+    const resolved = c.realpath(try zPath(&path_buf, to_resolve), &resolved_buf) orelse return error.Inaccessible;
+    const parent = std.mem.span(resolved);
+    return if (directory) allocator.dupe(u8, parent) else
+        std.fs.path.join(allocator, &.{ parent, std.fs.path.basename(path) });
+}
+
 /// The chooser's confirm, as `app_chooser.collectChooser` did it on the
 /// window's thread.
 fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
@@ -372,19 +401,39 @@ fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
     }
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     var stat: c.struct_stat = undefined;
-    if (check.named) |path| {
+    if (check.named) |raw_path| {
+        const leaf = std.fs.path.basename(raw_path);
+        const directory_only = check.mode == .navigate or std.mem.endsWith(u8, raw_path, "/") or
+            std.mem.eql(u8, leaf, ".") or std.mem.eql(u8, leaf, "..");
+        const resolved = if (check.resolve_path) try resolveChooserPath(allocator, raw_path, directory_only) else null;
+        defer if (resolved) |owned| allocator.free(owned);
+        const path = resolved orelse raw_path;
         const path_z = try zPath(&buf, path);
         const exists = c.stat(path_z, &stat) == 0;
-        if (exists and stat.st_mode & c.S_IFMT == c.S_IFDIR) return .{ .verdict = .navigate };
-        if (check.mode == .navigate) return .{ .verdict = .inaccessible };
+        if (exists and stat.st_mode & c.S_IFMT == c.S_IFDIR) return .{
+            .verdict = .navigate,
+            .destination = if (check.resolve_path) try resolveChooserPath(allocator, path, true) else null,
+        };
+        if (directory_only) return .{ .verdict = .inaccessible };
         if (check.mode == .open and (!exists or c.access(path_z, c.R_OK) != 0)) return .{ .verdict = .inaccessible };
         if (check.mode == .save) {
             var parent_buf: [std.fs.max_path_bytes]u8 = undefined;
-            if (c.access(try zPath(&parent_buf, check.parent), c.W_OK | c.X_OK) != 0) return .{ .verdict = .inaccessible };
+            const parent = std.fs.path.dirname(path) orelse return .{ .verdict = .inaccessible };
+            if (c.access(try zPath(&parent_buf, parent), c.W_OK | c.X_OK) != 0) return .{ .verdict = .inaccessible };
             // lstat also detects a dangling symlink, which saving would replace.
-            if (!check.overwrite_confirmed and c.lstat(path_z, &stat) == 0) return .{ .verdict = .confirm_overwrite };
+            const confirmed = check.overwrite_confirmed and (!check.resolve_path or
+                std.mem.eql(u8, check.overwrite_destination orelse "", path));
+            if (!confirmed and c.lstat(path_z, &stat) == 0) return .{
+                .verdict = .confirm_overwrite,
+                .destination = if (check.resolve_path) try allocator.dupe(u8, path) else null,
+            };
+            if (check.overwrite_confirmed and !confirmed) return .{ .verdict = .inaccessible };
         }
-        try paths.append(allocator, try allocator.dupe(u8, path));
+        const chosen = try allocator.dupe(u8, path);
+        paths.append(allocator, chosen) catch |err| {
+            allocator.free(chosen);
+            return err;
+        };
     } else {
         for (check.selected) |path| {
             const path_z = try zPath(&buf, path);

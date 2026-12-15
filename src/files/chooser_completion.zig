@@ -13,6 +13,11 @@ pub const Token = struct {
 };
 pub const Edit = struct { text: []u8, caret: usize };
 
+pub fn splitPath(text: []const u8) struct { prefix: []const u8, basename: []const u8 } {
+    const end = if (std.mem.lastIndexOfScalar(u8, text, '/')) |slash| slash + 1 else 0;
+    return .{ .prefix = text[0..end], .basename = text[end..] };
+}
+
 fn editorText(text: []const u8) bool {
     return std.unicode.utf8ValidateSlice(text) and std.mem.indexOfAny(u8, text, "\x00\r\n") == null;
 }

@@ -26,12 +26,15 @@ pub const Submission = struct {
     revision: usize = 0,
 };
 
-pub const Replace = struct { path: []u8, revision: usize };
+pub const Replace = struct { path: []u8, destination: ?[]u8, revision: usize };
 pub const SubmitIntent = enum { accept, navigate };
 
 pub fn invalidateChooserSubmission(self: *App) void {
     self.chooser_epoch +%= 1;
-    if (self.chooser_replace) |replace| self.allocator.free(replace.path);
+    if (self.chooser_replace) |replace| {
+        self.allocator.free(replace.path);
+        if (replace.destination) |path| self.allocator.free(path);
+    }
     self.chooser_replace = null;
 }
 
@@ -185,6 +188,7 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
     if (self.ctrl and (sym == c.XKB_KEY_l or sym == c.XKB_KEY_L or sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) return false;
     if (self.focus == .filename) {
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) self.acceptChooser(.accept) else self.editKey(&self.filename, sym, utf8);
+        completion.noteCaret(self);
         return true;
     }
     if (self.focus == .chooser_choice) {
@@ -259,14 +263,25 @@ pub fn collectChooser(self: *App, intent: SubmitIntent) !void {
     defer selected.deinit(self.allocator);
     if (opts.mode == .save or (opts.mode == .open and !opts.multiple and self.filename.text.items.len > 0)) {
         const name = self.filename.text.items;
-        if (!chooser_mod.validName(name)) return error.InvalidName;
-        submission.source = if (self.isRecent()) .recent else .named;
-        submission.target = if (self.isRecent())
+        const absolute = std.fs.path.isAbsolute(name);
+        const explicit = @import("chooser_completion.zig").splitPath(name).prefix.len != 0 or
+            std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..");
+        const recent_name = self.isRecent() and !absolute;
+        if (name.len == 0 or std.mem.indexOfScalar(u8, name, 0) != null or
+            ((!explicit or recent_name) and !chooser_mod.validName(name))) return error.InvalidName;
+        check.resolve_path = explicit;
+        submission.source = if (recent_name) .recent else .named;
+        submission.target = if (recent_name)
             try self.allocator.dupe(u8, selectedPath(self, name) orelse return error.NoSelection)
+        else if (absolute)
+            try self.allocator.dupe(u8, name)
         else
             try std.fs.path.join(self.allocator, &.{ self.history.current, name });
         check.named = submission.target;
-        if (hasReplace(self)) check.overwrite_confirmed = std.mem.eql(u8, self.chooser_replace.?.path, check.named.?);
+        if (hasReplace(self) and std.mem.eql(u8, self.chooser_replace.?.path, check.named.?)) {
+            check.overwrite_confirmed = true;
+            check.overwrite_destination = self.chooser_replace.?.destination;
+        }
     } else {
         for (self.items.items) |item| {
             if (!item.selected or item.is_broken or item.is_dir != (opts.mode == .folder)) continue;
@@ -318,14 +333,18 @@ pub fn finishChooser(self: *App, submission: *Submission, result: *io_requests.C
     if (!submissionCurrent(self, submission.*)) return;
     switch (result.verdict) {
         .navigate => if (submission.source == .named or submission.source == .recent) {
-            if (submission.target) |path| self.navigate(path);
+            if (submission.target) |path| self.navigate(result.destination orelse path);
         },
         .confirm_overwrite => if (submission.target) |path| {
             invalidateChooserSubmission(self);
-            self.chooser_replace = .{ .path = path, .revision = submission.revision };
+            self.chooser_replace = .{ .path = path, .destination = result.destination, .revision = submission.revision };
             submission.target = null;
+            result.destination = null;
         },
-        .inaccessible, .no_selection => self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true),
+        .inaccessible, .no_selection => {
+            if (hasReplace(self)) invalidateChooserSubmission(self);
+            self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true);
+        },
         .accept => {
             for (self.chooser_paths.items) |path| self.allocator.free(path);
             self.chooser_paths.clearRetainingCapacity();
