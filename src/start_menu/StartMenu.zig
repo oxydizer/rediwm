@@ -73,7 +73,6 @@ buffer_node: *sn.Buffer,
 glass_effect: ?*glass.Effect = null,
 foreground: @import("../popup_foreground.zig").Surface = .{},
 previews: @import("menu_previews.zig").Previews = .{},
-preview_band_mode: bool = false,
 preview_band_hover: ?@import("menu_preview_band.zig").Target = null,
 preview_band_press: ?@import("menu_preview_band.zig").Target = null,
 /// The chevron joining Start to the start button when it is not projected

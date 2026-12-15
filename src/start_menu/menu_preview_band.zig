@@ -2,7 +2,6 @@
 //! geometry and command policy. The preview never makes its own tiling rules.
 const std = @import("std");
 const ui = @import("ui");
-const chrome = @import("../chrome.zig");
 const commands = @import("../window_commands.zig");
 const StartMenu = @import("StartMenu.zig");
 const Toplevel = @import("../Toplevel.zig");
@@ -14,7 +13,8 @@ pub const Target = struct { id: u64, slot: Slot };
 const Hit = struct { target: Target, available: bool };
 
 pub fn enabled(menu: *const StartMenu) bool {
-    return menu.mode == .start and chrome.controlBand() > 0;
+    // Preview rims are independent of the desktop window control style.
+    return menu.mode == .start;
 }
 
 fn eligible(window: *Toplevel) bool {
@@ -61,11 +61,6 @@ fn markCard(menu: *StartMenu, target: ?Target) void {
 }
 
 pub fn sync(menu: *StartMenu) void {
-    const on = enabled(menu);
-    if (menu.preview_band_mode != on) {
-        menu.preview_band_mode = on;
-        if (menu.drill != null) menu.requestRepaint();
-    }
     const hit = if (menu.pointer_at) |at| hitAt(menu, at[0], at[1]) else null;
     const hover: ?Target = if (hit) |h| if (h.available) h.target else null else null;
     if (menu.preview_band_press) |held| {
