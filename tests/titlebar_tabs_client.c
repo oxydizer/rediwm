@@ -212,7 +212,10 @@ static void command(char *line) {
   } else if (!strncmp(line, "tabs ", 5)) {
     rediwm_titlebar_tabs_v1_set_detachable(first->strip, 1);
     first->count = 0;
-    for (char *title = strtok(line + 5, " "); title; title = strtok(NULL, " ")) {
+    // Split a copy: `line` is echoed whole in the ack.
+    char titles[1024];
+    snprintf(titles, sizeof titles, "%s", line + 5);
+    for (char *title = strtok(titles, " "); title; title = strtok(NULL, " ")) {
       assert(first->count < MAX_TABS);
       struct tab tab = {.id = next_id++};
       snprintf(tab.title, sizeof tab.title, "%s", title);
