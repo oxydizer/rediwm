@@ -215,6 +215,10 @@ int main(void) {
             char line[64];
             if (!fgets(line, sizeof(line), stdin)) break;
             if (!strcmp(line, "quit\n")) break;
+            if (!strcmp(line, "sync\n")) {
+                assert(wl_display_roundtrip(display) >= 0);
+                puts("sync-done");
+            }
         }
     }
     return 0;
