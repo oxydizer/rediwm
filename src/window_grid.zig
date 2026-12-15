@@ -359,7 +359,7 @@ fn runAction(server: *Server, target: *Toplevel, chosen: Action) void {
     switch (chosen) {
         .always_on_top => @import("window_stacking.zig").toggle(target),
         .fullscreen => target.toggleFullscreen(),
-        .close => target.sendClose(),
+        .close => target.closeWindow(),
         .workspace_prev, .workspace_next => if (neighbourWorkspace(server, target, chosen == .workspace_next)) |id| server.world.workspaces.moveTo(target, id),
         .float_toggle => window_commands.toggleFloating(server, target),
         .always_float_app => {

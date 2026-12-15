@@ -161,8 +161,7 @@ pub const Windows = struct {
         var workspaces: std.ArrayList(u8) = .empty;
         var iterator = menu.server.world.toplevels.iterator(.forward);
         while (iterator.next()) |top| {
-            if (!top.in_world or top.closing or top.backend_gone) continue;
-            if (top.live_rules.skip_taskbar orelse false) continue;
+            if (!menu_windows.listed(top)) continue;
             const id = applications.appIdentity(top.appId());
             if (id.len == 0) continue;
             ids.append(a, id) catch break;

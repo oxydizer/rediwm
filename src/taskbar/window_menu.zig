@@ -388,7 +388,7 @@ pub const Menu = struct {
         const top = self.findWindow(self.window_ids[index]);
         // Shell windows can destroy themselves synchronously when closed.
         self.close();
-        if (top) |window| window.sendClose();
+        if (top) |window| window.closeWindow();
     }
 
     pub fn press(self: *Menu, x: f64, y: f64, button: u32) void {
@@ -477,7 +477,7 @@ pub const Menu = struct {
             .always_tile_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_tile),
             .forget_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .forget),
             .always_on_top => if (target) |window| @import("../window_stacking.zig").toggle(window),
-            .close => if (target) |window| window.sendClose(),
+            .close => if (target) |window| window.closeWindow(),
             .force_close => if (target) |window| window.forceClose(),
             .remove => if (dock) |owner| if (shortcut) |entry| owner.removeShortcut(entry),
             .unpin => if (dock) |owner| owner.unpinApp(pin),

@@ -84,6 +84,12 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
         return;
     };
     input.grabbed_toplevel = null;
+    // Released over another window's strip: it joined that tab group, which
+    // places it.
+    if (@import("window_drop.zig").finish(input, toplevel, apply_snap)) {
+        input.server.undo.drop();
+        return;
+    }
     const transferred = apply_snap and panorama.drop(toplevel, .{ .x = input.grab_x, .y = input.grab_y });
     if (apply_snap and !transferred and input.server.world.workspaces.active and
         !(panorama.membership(toplevel) != .none and panorama.overMat(input.server, input.cursor.x, input.cursor.y)))

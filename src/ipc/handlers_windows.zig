@@ -179,6 +179,23 @@ pub fn handleWindowAction(
             }
             return .{ .ok = .handled };
         },
+        .tab_group_join => |args| {
+            const member = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
+            const target = findToplevelById(server, args.into) orelse return .{ .err = "UnknownWindow" };
+            const index: ?usize = if (args.index) |index| @intCast(@min(index, std.math.maxInt(u32))) else null;
+            @import("../TabGroup.zig").join(target, member, index) catch |err| return .{ .err = switch (err) {
+                error.NotJoinable => "NotJoinable",
+                error.GroupFull => "TabGroupFull",
+                error.OutOfMemory => "OutOfMemory",
+            } };
+            return .{ .ok = .handled };
+        },
+        .tab_group_leave => |args| {
+            const member = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
+            if (member.tab_group == null) return .{ .err = "NotInTabGroup" };
+            @import("../TabGroup.zig").detach(member);
+            return .{ .ok = .handled };
+        },
         .fullscreen_window => |args| {
             const toplevel = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
             _ = args.output;

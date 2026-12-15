@@ -531,6 +531,20 @@ pub const specs = [_]CommandSpec{
         .cli = .{ .name = "restore", .synopsis = "<id>" },
     },
     .{
+        .id = .tab_group_join,
+        .kind = .action,
+        .description = "Show a window as a tab of another window's tab group",
+        .params_schema = "{\"id\": number, \"into\": number, \"index\"?: number}",
+        .description_order = 116,
+    },
+    .{
+        .id = .tab_group_leave,
+        .kind = .action,
+        .description = "Take a window out of its tab group",
+        .params_schema = "{\"id\": number}",
+        .description_order = 117,
+    },
+    .{
         .id = .fullscreen_window,
         .kind = .action,
         .description = "Toggle or set window fullscreen",

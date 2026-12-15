@@ -1,7 +1,8 @@
 //! The tab that follows the pointer while it is dragged out of its window: a
-//! small themed tile with the tab's title, on the overlay above everything, so
-//! the drag reads as carrying the tab to another strip or out to a window of
-//! its own. It exists only while `Drag.out` holds; no input ever reaches it.
+//! small themed tile with its application's icon and the tab's title, on the
+//! overlay above everything, so the drag reads as carrying the tab to another
+//! strip (perhaps another application's) or out to a window of its own. It
+//! exists only while `Drag.out` holds; no input ever reaches it.
 const std = @import("std");
 const sn = @import("node.zig");
 const ui = @import("ui");
@@ -40,6 +41,15 @@ fn create(self: *Self, input: *Input, source: *Toplevel) void {
         if (tab.id == source.tab_drag.id) break tab.title;
     } else "";
     const scale = if (source.render_scale > 0) source.render_scale else 1;
+    // The icon of the window that owns the tab (in a tab group, perhaps not
+    // `source`), from its app id like the strip's segment icons; at the
+    // titlebar icon's size, so the lookup shares that cache entry.
+    const owner = if (source.tabOwner(source.tab_drag.id)) |found| found.toplevel else source;
+    const side = source.chromeMetrics().iconSize();
+    const icon: ?ui.paint.Image = switch (input.server.iconLookup(owner.appId(), @import("geometry.zig").devicePixels(side, scale))) {
+        .ready => |entry| .{ .pixels = entry.pixels, .width = entry.size, .height = entry.size },
+        .pending, .missing => null,
+    };
     const buffer = PanelBuffer.create(width, height, scale) catch return;
     defer buffer.base.drop();
     const pal = ui.theme.shellPalette();
@@ -48,7 +58,11 @@ fn create(self: *Self, input: *Input, source: *Toplevel) void {
     var fill = pal.window_bg;
     fill[3] = 0.95;
     renderer.fillRect(0, 0, width, height, .{ .color = fill, .radius = 10, .border_width = 1.5, .border_color = pal.accent });
-    renderer.drawText(14, 0, width - 28, height, .{
+    const icon_side: f32 = @floatFromInt(side);
+    const icon_y = (height - icon_side) / 2;
+    if (icon) |image| renderer.drawImageCover(12, icon_y, icon_side, icon_side, 0, image) else renderer.drawIcon(12, icon_y, icon_side, icon_side, .{ .id = .generic, .color = pal.window_fg });
+    const text_x = 12 + icon_side + 8;
+    renderer.drawText(text_x, 0, width - text_x - 14, height, .{
         .content = title,
         .font_size = ui.theme.global.taskbar_title_size,
         .color = pal.window_fg,

@@ -85,6 +85,12 @@ pub fn set(top: *Toplevel, enabled: bool) void {
     if (server.locker != null or top.backend == .placeholder or top.closing) return;
     const before = alwaysOnTop(top);
     top.always_on_top_override = enabled;
+    // A tab group is one window: its hidden members share the choice, and
+    // `TabGroup.handOver` keeps a new front in step. Their menus follow it.
+    if (top.tab_group) |group| for (group.members.items) |member| if (member != top) {
+        member.always_on_top_override = enabled;
+        publish(member);
+    };
     if (before == enabled) return;
     if (enabled and top.in_world) {
         top.raise();

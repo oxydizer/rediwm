@@ -29,6 +29,7 @@ fn failedReconcile(reconcile: fn (*Taskbar, i64, std.mem.Allocator) bool, fail_i
     var live: Toplevel = undefined;
     live.server = &server;
     live.live_rules = .{};
+    live.tab_group = null;
     server.world.toplevels.append(&live);
     var closed: Toplevel = undefined;
 

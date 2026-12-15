@@ -49,7 +49,7 @@ pub const Drill = struct {
 /// status lines use the same rule).
 pub fn listed(top: *Toplevel) bool {
     return top.in_world and !top.closing and !top.backend_gone and
-        !(top.live_rules.skip_taskbar orelse false);
+        !@import("../TabGroup.zig").hidden(top) and !(top.live_rules.skip_taskbar orelse false);
 }
 
 pub fn belongs(top: *Toplevel, desktop_id: []const u8, wm_class: ?[]const u8) bool {
@@ -248,7 +248,7 @@ pub fn onClose(owner: ?*anyopaque, id: usize) void {
     const window = top.id;
     // Shell windows can go away synchronously: note it before asking.
     if (menu.drill) |*drill| drill.markClosing(window);
-    top.sendClose();
+    top.closeWindow();
     rebuild(menu);
 }
 
@@ -286,7 +286,7 @@ fn run(menu: *StartMenu, action: view.Action) void {
         .close_all => {
             const windows = menu.drill_windows;
             menu.drill = null;
-            for (windows) |window| if (find(server, window)) |top| top.sendClose();
+            for (windows) |window| if (find(server, window)) |top| top.closeWindow();
             rebuild(menu);
         },
     }
@@ -379,4 +379,25 @@ pub fn refreshIfChanged(menu: *StartMenu) void {
     menu.windows_dirty = false;
     if (signature(menu) == menu.windows_signature) return;
     rebuild(menu);
+}
+
+test "Start preview lists the tab group front and ordinary minimized windows" {
+    var front: Toplevel = undefined;
+    var other: Toplevel = undefined;
+    var group: @import("../TabGroup.zig") = .{ .front = &front };
+    for ([_]*Toplevel{ &front, &other }) |window| {
+        window.in_world = true;
+        window.closing = false;
+        window.backend_gone = false;
+        window.live_rules = .{};
+        window.minimized = true;
+        window.tab_group = &group;
+    }
+    try std.testing.expect(listed(&front));
+    try std.testing.expect(!listed(&other));
+    group.front = &other;
+    try std.testing.expect(!listed(&front));
+    try std.testing.expect(listed(&other));
+    front.tab_group = null;
+    try std.testing.expect(listed(&front));
 }

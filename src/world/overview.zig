@@ -50,7 +50,7 @@ pub fn active(self: *const Self) bool {
 
 pub fn eligible(top: *Top) bool {
     return top.in_world and !top.backend_gone and !top.closing and
-        top.chrome_width > 0 and top.chrome_height > 0;
+        !@import("../TabGroup.zig").hidden(top) and top.chrome_width > 0 and top.chrome_height > 0;
 }
 
 pub fn find(world: *World, id: ?u64) ?*Top {

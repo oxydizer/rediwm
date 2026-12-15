@@ -116,13 +116,13 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
     const hit = toplevel.tabAt(sx, sy);
     if (hit != .none) if (toplevel.titlebar_tabs) |published| {
         if (button == Input.btn_middle) {
-            if (hit == .tab) published.sendClose(hit.tab);
+            if (hit == .tab) toplevel.closeTab(hit.tab);
             return;
         }
         if (button != Input.btn_left) return;
         switch (hit) {
-            .tab => |id| published.sendSelect(id),
-            .close => |id| published.sendClose(id),
+            .tab => |id| toplevel.selectTab(id),
+            .close => |id| toplevel.closeTab(id),
             .plus => published.sendNewTab(),
             .previous, .next => revealTab(toplevel, hit == .next),
             .leading => toplevel.activateLeading(),
@@ -132,7 +132,7 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
     };
     if (toplevel.verticalChrome() and button != Input.btn_left) return;
     if (toplevel.controlAt(sx, sy)) |kind| switch (kind) {
-        .close => toplevel.sendClose(),
+        .close => toplevel.closeWindow(),
         .maximize => toplevel.toggleMaximize(),
         .minimize => toplevel.minimize(),
     } else if (button == Input.btn_left) {
@@ -144,12 +144,12 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
 // where there are hidden tabs, so reveal the first one beyond that edge.
 fn revealTab(toplevel: *Toplevel, forward: bool) void {
     if (!toplevel.sideTabs()) return toplevel.stepTab(forward);
-    const published = toplevel.titlebar_tabs orelse return;
+    if (!toplevel.hasTabStrip()) return;
     var storage: [@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
     const layout = strip.rail.?.geometry(strip);
     const index = if (forward) layout.first + layout.count else layout.first -| 1;
-    if (index < strip.tabs.len) published.sendSelect(strip.tabs[index].id);
+    if (index < strip.tabs.len) toplevel.selectTab(strip.tabs[index].id);
 }
 
 // The client stays mapped while minimized. xdg-shell v6 reports suspended
@@ -172,7 +172,8 @@ pub fn minimize(toplevel: *Toplevel) void {
     // hidden by the visual sync in detachInput (window_visibility.visible), so with
     // the flame on the flag is set after the snapshot. Off, it is set first, as
     // it always was.
-    const flame = @import("../effects/window_minimize.zig").wanted(toplevel.server);
+    // Going behind another tab of its group is a tab switch, not a minimize.
+    const flame = !@import("../TabGroup.zig").hidden(toplevel) and @import("../effects/window_minimize.zig").wanted(toplevel.server);
     if (!flame) toplevel.minimized = true;
     toplevel.detachInput();
     toplevel.finishSwitch();
@@ -271,6 +272,8 @@ fn hasDialogs(owner: *Toplevel) bool {
 pub fn restore(toplevel: *Toplevel) void {
     defer if (hasDialogs(toplevel)) @import("../window_visibility.zig").refresh(toplevel.server);
     if (!toplevel.minimized or !toplevel.in_world) return;
+    // A window behind the front of its tab group is shown in the front's place.
+    if (@import("../TabGroup.zig").hidden(toplevel)) return @import("../TabGroup.zig").bringToFront(toplevel);
     @import("../effects/window_minimize.zig").cancelFor(toplevel.server, toplevel.id);
     toplevel.minimized = false;
     toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));

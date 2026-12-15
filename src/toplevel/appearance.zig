@@ -84,7 +84,8 @@ pub fn configureTitlebarGlass(toplevel: *Toplevel, radius: f32) void {
 }
 
 pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
-    var opacity = std.math.clamp(toplevel.effectiveOpacity(now_ms) * toplevel.map_opacity.value(now_ms) * toplevel.switch_fade.value(now_ms), 0, 1);
+    const strip_drop: f32 = if (toplevel.strip_drop_fade) @import("../input/window_drop.zig").faded else 1;
+    var opacity = std.math.clamp(toplevel.effectiveOpacity(now_ms) * toplevel.map_opacity.value(now_ms) * toplevel.switch_fade.value(now_ms) * strip_drop, 0, 1);
     toplevel.frame_tree.setSurfaceOpacity(opacity);
     toplevel.frame_tree.node.forEachBuffer(*f32, struct {
         fn iter(buffer: *sn.Buffer, _: c_int, _: c_int, value: *f32) void {
@@ -235,4 +236,13 @@ pub fn tickHover(toplevel: *Toplevel, now_ms: i64) bool {
 
 pub fn nowMs() i64 {
     return @import("ui").anim.nowMs();
+}
+
+/// Fades the window while a move grab holds it over a strip it would join
+/// (`input/window_drop.zig`), so the drop marker under it shows.
+pub fn setStripDropFade(toplevel: *Toplevel, faded: bool) void {
+    if (toplevel.strip_drop_fade == faded) return;
+    toplevel.strip_drop_fade = faded;
+    toplevel.applyOpacity(Toplevel.nowMs());
+    toplevel.server.scheduleFrames();
 }

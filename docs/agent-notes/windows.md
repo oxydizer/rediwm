@@ -48,6 +48,13 @@ output placement, drags or Xwayland. General rules remain in
   dialog minimizes the owner. A minimized owner's dialogs are hidden, not
   minimized (`window_visibility.visible`): anything picking a window to focus must
   check that, since focusing a hidden dialog restores its owner.
+* **Tab groups** (`TabGroup.zig`, docs/plans/heterogeneous-tabs.md): a
+  member behind the front is minimized and `TabGroup.hidden`, which makes
+  `workspaces.visible` false, so it is in no window list and never focused.
+  `restore` on it brings it to the front instead. A window that unmaps
+  leaves its group first (`handleUnmapped`). Test fixtures that build a
+  `Toplevel` from `undefined` must set `tab_group = null` if they reach
+  `workspaces.visible`.
 * **Desktop keyboard focus is shell focus:** taking it clears seat focus; a
   surface gaining seat focus, or a `.shell` window, takes it back.
 * **Input** details are in `src/input/AGENTS.md`. Cross-cutting: every client

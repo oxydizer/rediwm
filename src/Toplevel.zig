@@ -164,6 +164,9 @@ decoration: ?*Decoration = null,
 kde_decoration: ?*@import("KdeDecoration.zig") = null,
 /// Tabs the client publishes for the titlebar (rediwm_titlebar_tabs_v1).
 titlebar_tabs: ?*@import("TitlebarTabs.zig") = null,
+/// The tab group this window shows in with other applications' windows
+/// (`TabGroup.zig`); null for a window of its own.
+tab_group: ?*@import("TabGroup.zig") = null,
 frame_data: scene_data.SceneData = undefined,
 chrome_data: scene_data.SceneData = undefined,
 
@@ -238,6 +241,9 @@ dodge_y: anim.Anim = .{},
 switch_x: anim.Anim = .{},
 switch_y: anim.Anim = .{},
 switch_fade: anim.Anim = .{ .from = 1, .to = 1, .property = .opacity },
+/// A move grab holds the window over a tab strip it would join
+/// (`input/window_drop.zig`).
+strip_drop_fade: bool = false,
 switch_leaving: bool = false,
 size_w: anim.Anim = .{},
 size_h: anim.Anim = .{},
@@ -411,6 +417,7 @@ pub const raise = toplevel_focus_close.raise;
 pub const syncXwaylandStack = toplevel_focus_close.syncXwaylandStack;
 pub const setActivated = toplevel_focus_close.setActivated;
 pub const syncForeign = toplevel_focus_close.syncForeign;
+pub const closeWindow = toplevel_focus_close.closeWindow;
 pub const sendClose = toplevel_focus_close.sendClose;
 pub const forceClose = toplevel_focus_close.forceClose;
 
@@ -578,6 +585,7 @@ pub const dimTarget = toplevel_appearance.dimTarget;
 pub const applyDim = toplevel_appearance.applyDim;
 pub const dimAnimating = toplevel_appearance.dimAnimating;
 pub const applyOpacity = toplevel_appearance.applyOpacity;
+pub const setStripDropFade = toplevel_appearance.setStripDropFade;
 pub const applyHover = toplevel_appearance.applyHover;
 pub const retargetChip = toplevel_appearance.retargetChip;
 pub const resetChip = toplevel_appearance.resetChip;
@@ -655,11 +663,17 @@ pub const hasTabStrip = toplevel_tabs.hasTabStrip;
 pub const tabAt = toplevel_tabs.tabAt;
 pub const hoverTab = toplevel_tabs.hoverTab;
 pub const stepTab = toplevel_tabs.stepTab;
+pub const selectTab = toplevel_tabs.selectTab;
+pub const closeTab = toplevel_tabs.closeTab;
+pub const tabOwner = toplevel_tabs.tabOwner;
+pub const tabCycleLeavesSegment = toplevel_tabs.tabCycleLeavesSegment;
 pub const tabPress = toplevel_tabs.tabPress;
 pub const tabMotion = toplevel_tabs.tabMotion;
 pub const tabRelease = toplevel_tabs.tabRelease;
 pub const activateLeading = toplevel_tabs.activateLeading;
 pub const DropTarget = toplevel_tabs.DropTarget;
 pub const tabDropIndex = toplevel_tabs.tabDropIndex;
+pub const windowDropAt = toplevel_tabs.windowDropAt;
+pub const tabDropAt = toplevel_tabs.tabDropAt;
 pub const setTabDrop = toplevel_tabs.setTabDrop;
 pub const tabDetach = toplevel_tabs.tabDetach;

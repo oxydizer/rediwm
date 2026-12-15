@@ -762,6 +762,8 @@ pub fn processMove(input: *Input) void {
         if (layout.y < limit) pos.y = @intFromFloat(@round(input.server.world.toWorld(layout.x, limit).y));
     }
     toplevel.setPosition(pos.x, pos.y);
+    // Over another window's strip it would join that window's tab group.
+    @import("window_drop.zig").update(input, toplevel);
 }
 
 /// Layout y a dragged frame's top may not pass: the usable area's top on the

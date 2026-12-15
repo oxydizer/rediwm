@@ -95,6 +95,8 @@ pub fn tiles(self: *const Self, id: u8) bool {
 }
 
 pub fn visible(top: *const Top) bool {
+    // A window behind another tab of its group is not shown or listed anywhere.
+    if (@import("TabGroup.zig").hidden(top)) return false;
     const self = &top.server.world.workspaces;
     const panorama = @import("world/panorama.zig");
     if (!self.active) return true;

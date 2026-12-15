@@ -108,6 +108,10 @@ pub const WindowData = struct {
     is_modal: bool = false,
     /// Kept above other windows (`window_stacking.alwaysOnTop`).
     is_always_on_top: bool = false,
+    /// In a tab group: the id of the group's front window (the same for every
+    /// member) and this window's place in the group's strip.
+    tab_group_front: ?u64 = null,
+    tab_group_index: ?u64 = null,
 
     pub fn jsonStringify(self: WindowData, jws: anytype) !void {
         try jws.beginObject();
@@ -166,6 +170,12 @@ pub const WindowData = struct {
         if (self.is_modal) {
             try jws.objectField("is_modal");
             try jws.write(true);
+        }
+        if (self.tab_group_front) |front| {
+            try jws.objectField("tab_group_front");
+            try jws.write(front);
+            try jws.objectField("tab_group_index");
+            try jws.write(self.tab_group_index);
         }
         if (self.is_always_on_top) {
             try jws.objectField("is_always_on_top");

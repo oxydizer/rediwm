@@ -30,6 +30,76 @@ pub const Tab = struct {
         return h.final();
     }
 };
+/// A run of consecutive tabs published by one window. A window that holds
+/// several applications' windows (a tab group) shows one segment per member;
+/// `owner` tells the clients apart, so tabs of one client are never snapped.
+pub const Segment = struct { start: usize, len: usize, owner: u32 };
+
+/// The application icon at the start of a segment, shown when a strip mixes
+/// applications. The strip's owner looks it up from the window's app id, never
+/// from the client, so one application can't dress its tabs as another's.
+pub const SegmentIcon = union(enum) {
+    /// Not loaded yet: nothing is drawn until it is.
+    none,
+    /// No icon for the app id: the generic application glyph.
+    generic,
+    /// `id` changes when the picture does (the icon service's handle).
+    image: struct { id: u64, image: @import("../paint.zig").Image },
+
+    fn hashInto(icon: SegmentIcon, h: *std.hash.Wyhash) void {
+        const tag: u8 = @backingInt(std.meta.activeTag(icon));
+        h.update(&.{tag});
+        if (icon == .image) h.update(std.mem.asBytes(&icon.image.id));
+    }
+};
+
+/// Packs a member's slot in its tab group and the id its client gave a tab
+/// into one strip id. Slot 0 keeps the client's id unchanged, so a window that
+/// is not in a group has the ids it always had.
+pub fn memberTabId(slot: u32, client_id: u32) u64 {
+    std.debug.assert(slot < max_members);
+    return (@as(u64, slot) << 32) | client_id;
+}
+pub fn memberSlot(id: u64) u32 {
+    return @intCast(id >> 32);
+}
+pub fn clientTabId(id: u64) u32 {
+    return @truncate(id);
+}
+/// Members of one tab group; also keeps `key` (id * 4) from overflowing.
+pub const max_members = 64;
+
+/// Where a tab of client `owner` dropped at `index` lands: an index inside a
+/// segment of another client moves to that segment's nearer edge (the end on
+/// a tie), so applications' tabs never interleave. Inside a segment of the
+/// same client, and without segments, `index` stays.
+pub fn snapToBoundary(index: usize, segments: []const Segment, owner: u32) usize {
+    for (segments) |segment| {
+        if (index <= segment.start or index >= segment.start + segment.len) continue;
+        if (segment.owner == owner) return index;
+        return nearerEdge(index, segment);
+    }
+    return index;
+}
+
+/// Where a whole window dropped at `index` joins: always at the nearer edge of
+/// the segment `index` falls inside (the end on a tie), whatever its client,
+/// since a window's tabs never go inside another window's. Without segments
+/// the strip is one window's: `count` is its number of tabs.
+pub fn snapToEdge(index: usize, segments: []const Segment, count: usize) usize {
+    const whole = [1]Segment{.{ .start = 0, .len = count, .owner = 0 }};
+    for (if (segments.len > 0) segments else &whole) |segment| {
+        if (index <= segment.start or index >= segment.start + segment.len) continue;
+        return nearerEdge(index, segment);
+    }
+    return index;
+}
+
+fn nearerEdge(index: usize, segment: Segment) usize {
+    const end = segment.start + segment.len;
+    return if (index - segment.start < end - index) segment.start else end;
+}
+
 pub const Strip = struct {
     rail: ?@import("title_rail.zig").Layout = null,
     tabs: []const Tab = &.{},
@@ -45,7 +115,24 @@ pub const Strip = struct {
     /// Another window's tab is being dragged over this strip: the gap opens
     /// before this tab index (0..tabs.len) and a marker shows it.
     drop_index: ?usize = null,
+    /// Empty for a window holding one application's window: its tabs are one
+    /// segment. Otherwise covers `tabs` in order, one entry per member.
+    segments: []const Segment = &.{},
+    /// Empty, or one per segment: the icon painted in each segment's first
+    /// tab (and in the first tab shown when the strip is scrolled into it).
+    segment_icons: []const SegmentIcon = &.{},
     spinner_phase: u5 = 0,
+
+    /// The icon to paint in tab `index`, if any; `first` is the first tab shown.
+    pub fn segmentIcon(strip: Strip, index: usize, first: usize) ?SegmentIcon {
+        if (strip.segment_icons.len != strip.segments.len) return null;
+        for (strip.segments, strip.segment_icons) |segment, icon| {
+            if (index < segment.start or index >= segment.start + segment.len) continue;
+            if (index != segment.start and index != first) return null;
+            return if (icon == .none) null else icon;
+        }
+        return null;
+    }
 
     pub fn hasSpinner(strip: Strip, layout: Geometry) bool {
         for (strip.tabs[layout.first..][0..layout.count]) |tab| {
@@ -184,6 +271,9 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
     }
     const drop: usize = if (strip.drop_index) |drop_index| drop_index + 1 else 0;
     h.update(std.mem.asBytes(&drop));
+    // Hashed only when present, so a strip without segments hashes as before.
+    for (strip.segments) |segment| h.update(std.mem.asBytes(&segment));
+    for (strip.segment_icons) |icon| icon.hashInto(&h);
     for (strip.tabs) |entry| {
         h.update(std.mem.asBytes(&entry.id));
         if (include_titles) {
@@ -222,6 +312,11 @@ pub const Drag = struct {
     /// The pointer is far from the strip: the tab is on its way out of the
     /// window, so the strip shows no reorder preview.
     out: bool = false,
+    /// Where the owner will put the tab, when that differs from the slot
+    /// under the pointer (`rawTarget`): a tab group's strip keeps
+    /// applications' tabs apart. The preview and `release` show and return
+    /// this index. The owner sets it as the pointer moves.
+    snapped: ?usize = null,
 
     pub fn pressed(drag: Drag) bool {
         return drag.id != 0;
@@ -271,6 +366,11 @@ pub const Drag = struct {
 
     /// The index, among all tabs, where the dragged tab would land now.
     pub fn target(drag: Drag, layout: Geometry) usize {
+        return drag.snapped orelse drag.rawTarget(layout);
+    }
+
+    /// The slot under the pointer, among all tabs, before any `snapped`.
+    pub fn rawTarget(drag: Drag, layout: Geometry) usize {
         if (layout.count == 0) return drag.from;
         const pitch = layout.pitch();
         const centre = drag.x - drag.grab + (pitch - 4) / 2;

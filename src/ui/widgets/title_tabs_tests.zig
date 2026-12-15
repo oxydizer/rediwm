@@ -150,6 +150,23 @@ test "the preview steps passed tabs aside and follows the pointer" {
     try std.testing.expectApproxEqAbs(g.tab(0).x, back.rect(g, 0).x, 0.01);
 }
 
+test "a snapped landing moves the preview's gap and the release" {
+    const s = strip();
+    const g = tt.geometry(width, 1, s);
+    const pitch = g.width + 4;
+    const x = g.tab(0).x + g.width / 2;
+    var d: tt.Drag = .{};
+    try std.testing.expect(d.press(s, g, 1, x));
+    try std.testing.expect(d.motion(x + pitch, 1));
+    try std.testing.expectEqual(@as(usize, 1), d.rawTarget(g));
+    // The owner keeps it out of the tab under the pointer: it lands last.
+    d.snapped = 2;
+    try std.testing.expectEqual(@as(usize, 2), d.target(g));
+    try std.testing.expectApproxEqAbs(g.tab(1).x, d.rect(g, 2).x, 0.01);
+    try std.testing.expectEqual(@as(usize, 2), (d.release(g) orelse return error.TestExpectedMove).index);
+    try std.testing.expectEqual(@as(?usize, null), d.snapped);
+}
+
 test "the dragged tab never leaves the strip" {
     const s = strip();
     const g = tt.geometry(width, 1, s);
@@ -284,4 +301,78 @@ test "native drag can leave sideways and return to reorder" {
     try std.testing.expect(d.motion(-50, 1));
     try std.testing.expect(d.pointerBounds(20, 40, true));
     try std.testing.expectEqual(@as(?tt.Drag.Move, null), d.release(g));
+}
+
+test "member tab ids round-trip, and slot 0 keeps the client's id" {
+    try std.testing.expectEqual(@as(u64, 7), tt.memberTabId(0, 7));
+    const id = tt.memberTabId(3, 42);
+    try std.testing.expectEqual(@as(u32, 3), tt.memberSlot(id));
+    try std.testing.expectEqual(@as(u32, 42), tt.clientTabId(id));
+    try std.testing.expect(tt.key(.{ .close = tt.memberTabId(tt.max_members - 1, std.math.maxInt(u32)) }) != 0);
+}
+
+test "a drop inside another client's segment snaps to its nearer edge" {
+    // Files A B C D (client 1), then Editor x y (client 2).
+    const segments = [_]tt.Segment{ .{ .start = 0, .len = 4, .owner = 1 }, .{ .start = 4, .len = 2, .owner = 2 } };
+    const terminal: u32 = 3;
+    try std.testing.expectEqual(@as(usize, 0), tt.snapToBoundary(0, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 0), tt.snapToBoundary(1, &segments, terminal));
+    // Exactly in the middle of A B | C D goes to the end.
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToBoundary(2, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToBoundary(3, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToBoundary(4, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 6), tt.snapToBoundary(5, &segments, terminal));
+    try std.testing.expectEqual(@as(usize, 6), tt.snapToBoundary(6, &segments, terminal));
+}
+
+test "a drop inside the dragged tab's own client's segment is not snapped" {
+    const segments = [_]tt.Segment{ .{ .start = 0, .len = 4, .owner = 1 }, .{ .start = 4, .len = 2, .owner = 2 } };
+    try std.testing.expectEqual(@as(usize, 2), tt.snapToBoundary(2, &segments, 1));
+    try std.testing.expectEqual(@as(usize, 5), tt.snapToBoundary(5, &segments, 2));
+    try std.testing.expectEqual(@as(usize, 3), tt.snapToBoundary(3, &.{}, 9));
+}
+
+test "a whole window snaps to the nearer edge of any segment, its own client's too" {
+    const segments = [_]tt.Segment{ .{ .start = 0, .len = 4, .owner = 1 }, .{ .start = 4, .len = 2, .owner = 2 } };
+    try std.testing.expectEqual(@as(usize, 0), tt.snapToEdge(1, &segments, 6));
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToEdge(2, &segments, 6));
+    try std.testing.expectEqual(@as(usize, 4), tt.snapToEdge(4, &segments, 6));
+    try std.testing.expectEqual(@as(usize, 6), tt.snapToEdge(5, &segments, 6));
+    // A window not in a group is one segment.
+    try std.testing.expectEqual(@as(usize, 0), tt.snapToEdge(1, &.{}, 3));
+    try std.testing.expectEqual(@as(usize, 3), tt.snapToEdge(2, &.{}, 3));
+    try std.testing.expectEqual(@as(usize, 1), tt.snapToEdge(1, &.{}, 1));
+}
+
+test "a segment's icon shows in its first tab, and in the first tab shown when scrolled into it" {
+    var split = strip();
+    split.segments = &.{ .{ .start = 0, .len = 2, .owner = 1 }, .{ .start = 2, .len = 1, .owner = 2 } };
+    split.segment_icons = &.{ .generic, .none };
+    try std.testing.expect(split.segmentIcon(0, 0) != null);
+    try std.testing.expect(split.segmentIcon(1, 0) == null);
+    try std.testing.expect(split.segmentIcon(1, 1) != null);
+    // Not loaded yet: nothing.
+    try std.testing.expect(split.segmentIcon(2, 0) == null);
+    // No icons without one per segment.
+    split.segment_icons = &.{.generic};
+    try std.testing.expect(split.segmentIcon(0, 0) == null);
+}
+
+test "segment icons change the layout hash when they load" {
+    var split = strip();
+    split.segments = &.{ .{ .start = 0, .len = 2, .owner = 1 }, .{ .start = 2, .len = 1, .owner = 2 } };
+    split.segment_icons = &.{ .none, .generic };
+    var loaded = split;
+    loaded.segment_icons = &.{ .{ .image = .{ .id = 7, .image = .{ .pixels = &.{}, .width = 0, .height = 0 } } }, .generic };
+    try std.testing.expect(tt.layoutHash(split) != tt.layoutHash(loaded));
+}
+
+test "segments change the layout hash only when present" {
+    const plain = strip();
+    var split = strip();
+    split.segments = &.{ .{ .start = 0, .len = 2, .owner = 1 }, .{ .start = 2, .len = 1, .owner = 2 } };
+    var moved = split;
+    moved.segments = &.{ .{ .start = 0, .len = 1, .owner = 1 }, .{ .start = 1, .len = 2, .owner = 2 } };
+    try std.testing.expect(tt.layoutHash(plain) != tt.layoutHash(split));
+    try std.testing.expect(tt.layoutHash(split) != tt.layoutHash(moved));
 }

@@ -92,6 +92,7 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
             ipc.wait_mgr.checkAll();
         }
     }
+    @import("../TabGroup.zig").selectionCommitted(toplevel);
 }
 
 pub fn handleMapped(toplevel: *Toplevel) void {
@@ -156,6 +157,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     }
 
     const target_out = toplevel.resolveTargetOutput();
+    var join: ?@import("../TitlebarTabs.zig").Join = null;
 
     // Initial client requests already configure the protocol state, but must
     // also apply the corresponding geometry when the window maps. In
@@ -167,10 +169,12 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         if (target_out) |out| toplevel.setMaximizedOn(out);
         toplevel.placed = true;
     } else if (!toplevel.placed) {
-        // A tab torn off another window of this client opens under the pointer.
+        // A tab torn off another window of this client opens under the pointer,
+        // or joins the tab group it was dropped on (below, once in the world).
         if (toplevel.server.shell.titlebar_tabs.takePlacement(toplevel)) |at| {
             toplevel.setPosition(@intFromFloat(@round(at.x - 100)), @intFromFloat(@round(at.y - @as(f64, @floatFromInt(toplevel.titlebarHeight())) / 2)));
             toplevel.placed = true;
+            join = at.join;
         } else if (target_out) |output| {
             const frame_w = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_width)) * toplevel.zoom())));
             const frame_h = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_height)) * toplevel.zoom())));
@@ -274,6 +278,19 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     if (want_focus and toplevel.server.config.compositor.focus_zoom == .camera) {
         if (target_out) |output| toplevel.server.world.navigateTo(toplevel, output);
     }
+    if (join) |wanted| joinTornTab(toplevel, wanted);
+}
+
+/// A tab torn off onto another client's strip: its new window joins that
+/// window's tab group, in front, in the same dispatch as its map, so no frame
+/// shows it on its own. If that window has gone or cannot take it, it stays
+/// where `handleMapped` put it, under the pointer.
+fn joinTornTab(toplevel: *Toplevel, wanted: @import("../TitlebarTabs.zig").Join) void {
+    const TabGroup = @import("../TabGroup.zig");
+    const target = toplevel.server.findToplevelById(wanted.into) orelse return;
+    if (!TabGroup.canJoin(target, toplevel)) return;
+    TabGroup.join(target, toplevel, wanted.index) catch return;
+    TabGroup.bringToFront(toplevel);
 }
 
 /// A game in front keeps the keyboard when another program's window maps, as
@@ -302,6 +319,7 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
     @import("rail.zig").cancelHide(toplevel);
+    @import("../TabGroup.zig").gone(toplevel);
     if (toplevel.closing) return;
     @import("../taskbar/preview.zig").invalidateTarget(toplevel.server, null, toplevel.id);
     toplevel.finishZoomAnimation();
