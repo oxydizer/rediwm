@@ -1073,6 +1073,32 @@ def run_windows(controls="buttons"):
                 wait_for(lambda: len(named("drill_window")) == 1 and titles() == [first], "the closed window stayed listed")
                 assert second not in titles()
 
+                # The single remaining card stays clickable even while its
+                # actual desktop frame is hidden and its live preview pauses.
+                remaining = client.get_windows()[0]["id"]
+
+                def minimized():
+                    return next(w for w in client.get_windows() if w["id"] == remaining)["is_minimized"]
+
+                def bottom_rim():
+                    box = named("drill_window")[0]["global_box"]
+                    viewport = named("results")[0]["global_box"]
+                    x, y = round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] - 2)
+                    if viewport["y"] <= y < viewport["y"] + viewport["height"]:
+                        return x, y
+                    client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
+                    client.scroll(0, 60 if y >= viewport["y"] + viewport["height"] else -60)
+                    return None
+
+                client.click_at(*wait_for(bottom_rim, "Start bottom rim did not scroll into view"))
+                wait_for(minimized, f"Start bottom rim did not minimize its window in {controls} mode")
+                assert client.get_shell_state()["start_menu"]["state"] == "open"
+                wait_for(lambda: titles() == [first], "minimized window lost its Start card")
+                client.click_at(*wait_for(bottom_rim, "minimized card rim did not scroll into view"))
+                wait_for(lambda: not minimized(), f"Start bottom rim did not restore its window in {controls} mode")
+                assert client.get_shell_state()["start_menu"]["state"] == "open"
+                print(f"Start preview bottom rim minimizes and restores in {controls} mode")
+
                 client.key_down_up(1)  # Escape goes back to the list...
                 wait_for(lambda: not named("drill_back"), "Escape did not go back")
                 assert client.get_shell_state()["start_menu"]["state"] == "open"

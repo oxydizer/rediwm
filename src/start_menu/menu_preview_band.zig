@@ -18,7 +18,8 @@ pub fn enabled(menu: *const StartMenu) bool {
 }
 
 fn eligible(window: *Toplevel) bool {
-    return window.in_world and !window.minimized and !window.isFullscreen() and window.hasServerDecorations();
+    // Keep the card's rim after minimizing; the bottom segment restores it.
+    return window.in_world and !window.isFullscreen() and window.hasServerDecorations();
 }
 
 fn slotAt(w: i32, h: i32, radius: f32, x: f32, y: f32) ?Slot {
@@ -158,4 +159,19 @@ test "Start preview band keeps all eight shared zones and excludes its center" {
     for (cases) |c| try std.testing.expectEqual(@as(?Slot, c.slot), slotAt(200, 100, 10, c.x, c.y));
     try std.testing.expect(slotAt(200, 100, 10, 100, 50) == null);
     try std.testing.expect(slotAt(200, 100, 10, 0, 0) == null);
+}
+
+test "Start preview minimized window only enables the bottom restore zone" {
+    var window: Toplevel = undefined;
+    window.minimized = false;
+    try std.testing.expect(commands.forSlot(&window, .bottom).? == .minimize);
+    window.minimized = true;
+    for (std.enums.values(Slot)) |slot| {
+        const command = commands.forSlot(&window, slot);
+        if (slot == .bottom) {
+            try std.testing.expect(command.? == .restore);
+        } else {
+            try std.testing.expect(command == null);
+        }
+    }
 }
