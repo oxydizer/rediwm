@@ -92,7 +92,8 @@ def run():
                     wait_for(lambda: not windows(), "dialog closes")
                     return result[0]
                 def click(window, x, y):
-                    ipc.click_at(round(window["x"] + 1 + x), round(window["y"] + 61 + y))
+                    ipc.wait_for("window_geometry_settled", window_id=window["id"])
+                    ipc.click_at(round(window["x"] + 1 + x), round(window["y"] + 45 + y))
                     time.sleep(.15)
 
                 # The app's exported window (xdg-foreign) parents the chooser,
@@ -151,7 +152,7 @@ def run():
 
                 for multiple in (False, True):
                     request = start("OpenFile", {"filters": filters, "multiple": GLib.Variant("b", multiple)})
-                    click(request[3], 70, 190)  # Recent, below Trash
+                    click(request[3], 70, 162)  # Recent, below Trash
                     if multiple:
                         key(30, ctrl=True)
                     else:
@@ -166,7 +167,7 @@ def run():
                 click(request[3], 650, 490)
                 key(108)
                 key(28)
-                click(request[3], 350, 180)
+                click(request[3], 350, 108)  # First filtered row
                 key(28)
                 code, result = finish(request)
                 assert code == 0 and result["uris"] == [(docs / "image.png").as_uri()], result
@@ -204,6 +205,106 @@ def run():
                 assert code == 0 and result["uris"] == [(docs / "alpha.txt").as_uri()]
                 assert (docs / "alpha.txt").read_text() == "keep this"
                 print("save returns a destination and confirms replacement without writing it", flush=True)
+
+                request = start("SaveFile", {"current_name": GLib.Variant("s", "alpha.txt")})
+                key(28)
+                key(38, ctrl=True)
+                ipc.type_text(str(recent_dir))
+                key(28)
+                key(28)
+                assert request[1].is_alive() and windows(), "replacement authority survived navigation"
+                key(28)
+                assert finish(request)[1]["uris"] == [recent_text.as_uri()]
+
+                request = start("OpenFile", {"filters": filters})
+                key(15)  # File view to filename
+                ipc.type_text("al")
+                time.sleep(.15)
+                if preview := os.environ.get("REDIWM_CHOOSER_COMPLETION_PREVIEW"):
+                    ipc.screenshot(preview)
+                key(28)
+                assert finish(request)[1]["uris"] == [(docs / "alpha.txt").as_uri()]
+
+                request = start("SaveFile")
+                ipc.type_text("al")
+                time.sleep(.15)
+                key(1)  # Dismiss the popup, leaving only the typed text
+                key(28)
+                assert finish(request)[1]["uris"] == [(docs / "al").as_uri()]
+                assert not (docs / "al").exists()
+
+                completion_root = home / "Completion"
+                completion_folder = completion_root / "Nested"
+                completion_folder.mkdir(parents=True)
+                (completion_folder / "leaf.txt").touch()
+                request = start("OpenFile", {"current_folder": GLib.Variant("ay", os.fsencode(completion_root) + b"\0")})
+                key(15)
+                ipc.type_text("Ne")
+                time.sleep(.15)
+                key(28)  # Complete the folder and navigate through chooser validation
+                ipc.type_text("leaf")
+                time.sleep(.3)
+                key(28)
+                assert finish(request)[1]["uris"] == [(completion_folder / "leaf.txt").as_uri()]
+                print("single-file completion submits files and navigates folders, and Escape preserves literal input", flush=True)
+
+                multiple = {"multiple": GLib.Variant("b", True)}
+                # The virtual keyboard's type_text helper types ASCII only.
+                named_file = docs / r'space, quote " and backslash \ name.txt'
+                named_file.touch()
+                quoted = json.dumps(named_file.name)
+                request = start("OpenFile", multiple)
+                key(15)
+                ipc.type_text("al")
+                time.sleep(.3)
+                key(15)  # Accept alpha.txt without leaving the filename field.
+                ipc.type_text(quoted)
+                key(28)
+                code, result = finish(request)
+                assert code == 0 and result["uris"] == [(docs / "alpha.txt").as_uri(), named_file.as_uri()], result
+
+                request = start("OpenFile", multiple)
+                key(15)
+                ipc.type_text("alpha.txt ")
+                key(38, ctrl=True)
+                ipc.type_text(str(completion_folder))
+                key(28)
+                # The queued name was relative before navigation; it must
+                # still point into Documents after another file is added.
+                key(15)
+                ipc.type_text(" leaf.txt")
+                time.sleep(.3)
+                key(28)
+                code, result = finish(request)
+                assert code == 0 and result["uris"] == [(docs / "alpha.txt").as_uri(), (completion_folder / "leaf.txt").as_uri()], result
+
+                request = start("OpenFile", multiple)
+                key(15)
+                ipc.type_text('alpha.txt "unterminated')
+                key(28)
+                assert request[1].is_alive() and windows(), "malformed input produced a result"
+                key(30, ctrl=True)
+                ipc.type_text("alpha.txt missing-member.txt")
+                key(28)
+                assert request[1].is_alive() and windows(), "invalid member produced a partial result"
+                key(1)
+                assert finish(request) == (1, {})
+                print("multiple Open completes tokens, retains queued paths and rejects malformed or missing members", flush=True)
+
+                request = start("SaveFile", {"current_folder": GLib.Variant("ay", os.fsencode(completion_root) + b"\0")})
+                ipc.type_text("Ne")
+                time.sleep(.15)
+                key(28)
+                assert request[1].is_alive() and windows(), "directory completion closed Save"
+                key(30, ctrl=True)  # Replace the filename without refocusing the field.
+                ipc.type_text("new.txt")
+                time.sleep(.15)
+                key(28)
+                code, result = finish(request)
+                destination = completion_folder / "new.txt"
+                assert code == 0 and result["uris"] == [destination.as_uri()], (code, result)
+                assert completion_folder.is_dir() and not destination.exists()
+                print("Save Enter on a directory suggestion navigates and keeps filename focus", flush=True)
 
                 request = start("OpenFile", {"directory": GLib.Variant("b", True)})
                 # Breadcrumb Home goes up without typing.

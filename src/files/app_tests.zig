@@ -725,6 +725,8 @@ test {
     _ = @import("app_pointer_tests.zig");
     _ = @import("app_menu_tests.zig");
     _ = @import("app_selection_tests.zig");
+    _ = @import("app_chooser_confirmation_tests.zig");
+    _ = @import("app_chooser_completion_tests.zig");
 }
 
 test {

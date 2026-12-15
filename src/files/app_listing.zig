@@ -217,8 +217,13 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
     self.paste_folder_requested = null;
     if (self.grouped_folder_selection) |pending| self.allocator.free(pending);
     self.grouped_folder_selection = null;
-    self.overwrite_pending = false;
-    if (self.chooser != null and self.chooser.?.mode == .open) self.setChooserName("");
+    if (self.chooser != null) {
+        self.invalidateChooserSubmission();
+        @import("app_chooser_completion.zig").dismiss(self);
+    }
+    if (@import("app_chooser_multiple.zig").enabled(self)) {
+        @import("app_chooser_multiple.zig").showAfterNavigation(self);
+    } else if (self.chooser != null and self.chooser.?.mode == .open) self.setChooserName("");
     self.cancelWheel();
     self.cancelDrag();
     self.cancelRunningFolderSizes();
@@ -416,6 +421,7 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
         }
         return;
     }
+    @import("app_chooser_completion.zig").invalidateSnapshot(self);
     if (self.snapshot) |old| {
         if (std.mem.eql(u8, old.dir, snap.dir)) app_search.requestRefresh(self);
         old.destroy();
@@ -580,7 +586,7 @@ pub fn matches(self: *App, item: worker_mod.Item) bool {
     if (self.chooser) |opts| {
         if (!item.is_dir) {
             if (opts.mode == .folder) return false;
-            if (opts.filters.len > 0 and !chooser_mod.matches(opts.filters[@min(opts.filter_index, opts.filters.len - 1)], item.name)) return false;
+            if (opts.filters.len > 0 and !chooser_mod.matches(opts.filters[@min(opts.filter_index, opts.filters.len - 1)], item.name, .live)) return false;
         }
     }
     if (self.folders_only and !item.is_dir) return false;
@@ -642,6 +648,7 @@ pub fn rebuildView(self: *App) void {
     const snap_opt = self.snapshot;
     const profile_started = ui_profile.start();
     defer ui_profile.finish(profile_started, "listing_rebuild", self.items.items.len);
+    defer @import("app_chooser_multiple.zig").projectRows(self);
 
     self.torrents.rows_changed = false;
     // Keep old storage alive until names, selection and focus have been copied.

@@ -410,6 +410,11 @@ pub fn isA(mime: []const u8, parent: []const u8) bool {
     return db.isA(mime, parent);
 }
 
+pub fn cachedNameIsA(name: []const u8, parent: []const u8) bool {
+    const db = state.load(.acquire) orelse return std.mem.eql(u8, unknown, parent);
+    return db.isA(db.guess(name) orelse unknown, parent);
+}
+
 /// Same type after resolving aliases (`video/x-matroska` = `video/matroska`).
 pub fn equals(first: []const u8, second: []const u8) bool {
     const db = current() orelse return std.mem.eql(u8, first, second);

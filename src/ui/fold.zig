@@ -8,17 +8,18 @@ pub const Options = struct { turkish: bool = false };
 pub const Match = struct { start: usize, end: usize };
 pub const unicode_version = data.unicode_version;
 
-const Unit = struct { value: u21, start: usize, end: usize };
+pub const Unit = struct { value: u21, start: usize, end: usize };
 const invalid_base = 0x110000;
 
-const Iterator = struct {
+/// Units retain original byte offsets. Folded expansions can repeat a span.
+pub const Iterator = struct {
     text: []const u8,
     options: Options,
     offset: usize = 0,
     pending: ?Unit = null,
     strip_marks: bool = false,
 
-    fn next(self: *Iterator) ?Unit {
+    pub fn next(self: *Iterator) ?Unit {
         if (self.pending) |unit| {
             self.pending = null;
             return unit;

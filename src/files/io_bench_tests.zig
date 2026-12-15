@@ -390,8 +390,8 @@ test "files io responsiveness benchmark" {
                 while (window.takeReply() catch blk: {
                     stats.busy += 1;
                     break :blk null;
-                }) |reply| {
-                    reply.destroy();
+                }) |event| {
+                    if (event.reply) |reply| reply.destroy();
                     if (probe_sent_ns) |sent| try stats.probe_ms.append(allocator, (nowNs() - sent) / std.time.ns_per_ms);
                     probe_sent_ns = null;
                 }

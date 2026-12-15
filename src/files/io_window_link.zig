@@ -17,6 +17,7 @@ pub const Outbox = struct {
     commands: [io_service.outbox_capacity]io_service.Command = undefined,
     head: usize = 0,
     count: usize = 0,
+    rejected_requests: io_service.Ring(u64, io_service.reply_slots_per_window) = .{},
 
     /// Sends now, or queues behind earlier refused commands. On success the
     /// command's payload belongs to the Service or to the outbox, and the
@@ -46,6 +47,7 @@ pub const Outbox = struct {
             handle.trySendOwned(command) catch |err| switch (err) {
                 error.ServiceBusy => return,
                 else => |failure| {
+                    if (command.kind == .request) std.debug.assert(self.rejected_requests.push(command.submit_tag));
                     command.deinitPayload();
                     self.pop();
                     return failure;

@@ -76,6 +76,10 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             if (self.axis_source == .finger) {
                 if (ev.axis == .horizontal_scroll) {
                     self.flushScroll();
+                    if (@import("app_chooser_completion.zig").covers(&self.app, self.app.mouse_x, self.app.mouse_y)) {
+                        self.finger_navigation.reset();
+                        return;
+                    }
                     if (self.finger_navigation.stop(true)) |gesture| {
                         if (gesture.direction) |direction| {
                             switch (direction) {
@@ -165,10 +169,12 @@ pub fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
         const w_f: f64 = @floatFromInt(self.app.w);
         const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
         if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+            @import("app_chooser_completion.zig").dismiss(&self.app);
             if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
             return;
         }
         if (self.pointer_y < tbh_f) {
+            @import("app_chooser_completion.zig").dismiss(&self.app);
             self.handleTitlebarClick(w_f, tbh_f);
             return;
         }
@@ -231,12 +237,14 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
         .enter => |ev| {
             if (ev.surface != self.surface) return;
             self.focused = true;
+            @import("app_chooser_completion.zig").setWindowFocus(&self.app, true);
             self.app.terminal.window_focused = true;
             self.app.refreshPins();
         },
         .leave => |ev| {
             if (ev.surface != self.surface) return;
             self.focused = false;
+            @import("app_chooser_completion.zig").setWindowFocus(&self.app, false);
             self.app.filename.interruptClicks();
             if (self.app.dialog) |*dlg| dlg.edit.interruptClicks();
             self.app.text_dragging = false;
