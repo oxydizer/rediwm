@@ -805,7 +805,7 @@ pub const specs = [_]CommandSpec{
         .kind = .query,
         .description = "List touchscreens with their stable ids, stored display assignment and effective mapping",
         .params_schema = "{}",
-        .description_order = 116,
+        .description_order = 118,
         .cli = .{ .name = "touchscreens", .synopsis = "" },
     },
     .{
@@ -813,7 +813,7 @@ pub const specs = [_]CommandSpec{
         .kind = .action,
         .description = "Assign a touchscreen to a connected display, or restore automatic mapping",
         .params_schema = "{\"id\": string, \"output\": string | \"auto\"}",
-        .description_order = 117,
+        .description_order = 119,
         .cli = .{ .name = "touch-mapping", .synopsis = "<touchscreen-id> <output|auto>" },
     },
     .{
