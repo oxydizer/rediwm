@@ -147,6 +147,14 @@ fn loadStartIcons(menu: *StartMenu) bool {
     var changed = false;
     var first_visible: ?usize = null;
     var last_visible: usize = 0;
+    // Start pins the app identity above the scrolling results. The centred
+    // launcher retains its original back row within the result viewport.
+    for (menu.root.children) |*child| {
+        if (std.mem.eql(u8, child.name orelse "", "drill_header")) {
+            const back = &child.children[0];
+            changed = loadItemIcon(menu, &menu.root, back, &back.children[1], 32, back.kind.row.id) or changed;
+        }
+    }
     for (viewport.children) |*child| {
         if (std.mem.eql(u8, child.name orelse "", "drill_back")) {
             changed = loadItemIcon(menu, viewport, child, &child.children[1], 32, child.kind.row.id) or changed;
@@ -278,6 +286,7 @@ pub fn paintContent(menu: *StartMenu) void {
     menu.buffer_node.setDestSize(menu.panel_box.width, menu.panel_box.height);
     buf.base.drop();
     panel_present.addPaint(elapsed_ns);
+    menu.previews.chrome_stamp +%= 1;
     menu.dirty = false;
 }
 

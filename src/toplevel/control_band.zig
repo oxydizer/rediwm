@@ -72,8 +72,32 @@ const Memo = struct {
 };
 
 pub const State = struct {
+    layer: ?*sn.Tree = null,
     nodes: [4]?*sn.Buffer = @splat(null),
     memos: [4]?Memo = @splat(null),
+
+    fn createStrip(state: *State, frame: *sn.Tree) !*sn.Buffer {
+        // Keep the strips above the titlebar and any existing rail overlays.
+        // Their masks leave the client and the frame's other rings clear.
+        const layer = state.layer orelse blk: {
+            const layer = try frame.createSceneTree();
+            state.layer = layer;
+            break :blk layer;
+        };
+        const node = try layer.createSceneBuffer(null);
+        node.point_accepts_input = struct {
+            fn accepts(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
+                return false;
+            }
+        }.accepts;
+        node.setFilterMode(.bilinear);
+        return node;
+    }
+
+    pub fn placeRailOverlay(state: *const State, node: *sn.Node) void {
+        // A tab strip can appear after its window's control band.
+        if (state.layer) |layer| node.placeBelow(&layer.node);
+    }
 };
 
 pub fn setBandHover(toplevel: *Toplevel, slot: ?Slot) void {
@@ -175,19 +199,7 @@ fn repaint(toplevel: *Toplevel, memo: Memo, stale: std.EnumSet(Edge)) !void {
             if (slot.*) |node| node.node.setEnabled(false);
             continue;
         }
-        if (slot.* == null) {
-            const node = try toplevel.frame_tree.createSceneBuffer(null);
-            node.point_accepts_input = struct {
-                fn accepts(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
-                    return false;
-                }
-            }.accepts;
-            node.setFilterMode(.bilinear);
-            // The band never covers the client, the ring or the inner border;
-            // above the titlebar and the frame fills is all it needs.
-            node.node.placeAbove(&toplevel.content_tree.node);
-            slot.* = node;
-        }
+        if (slot.* == null) slot.* = try state.createStrip(toplevel.frame_tree);
         const node = slot.*.?;
         const buffer = try PanelBuffer.createUnpooled(box.w, box.h, memo.scale);
         defer buffer.base.drop();
@@ -314,4 +326,35 @@ fn paintPixels(pixels: []u32, width: usize, height: usize, memo: Memo, polygon: 
             if (shade < 0) ui.text.blendPixel(pixel, color(dark), @min(1, -shade) * coverage);
         }
     }
+}
+
+
+test "window control band stays above early and late rail overlays without picking input" {
+    const Fixture = struct {
+        extern fn rediwm_node_at(node: *sn.Node, x: f64, y: f64, nx: *f64, ny: *f64) ?*sn.Node;
+    };
+    const fixture = try sn.TestScene.create();
+    defer fixture.destroy();
+    const frame = &fixture.nodes.tree;
+    var state: State = .{};
+    const titlebar = try frame.createSceneBuffer(null);
+    const early_tabs = try frame.createSceneBuffer(null);
+    state.placeRailOverlay(&early_tabs.node);
+    const strip = try state.createStrip(frame);
+    const late_tabs = try frame.createSceneBuffer(null);
+    state.placeRailOverlay(&late_tabs.node);
+
+    var nodes = frame.children.iterator(.forward);
+    try std.testing.expectEqual(&titlebar.node, nodes.next().?);
+    try std.testing.expectEqual(&early_tabs.node, nodes.next().?);
+    try std.testing.expectEqual(&late_tabs.node, nodes.next().?);
+    try std.testing.expectEqual(&state.layer.?.node, nodes.next().?);
+    try std.testing.expect(nodes.next() == null);
+
+    for ([_]*sn.Buffer{ titlebar, early_tabs, strip, late_tabs }) |node| node.setDestSize(100, 10);
+    var sx: f64 = 0;
+    var sy: f64 = 0;
+    try std.testing.expectEqual(&late_tabs.node, Fixture.rediwm_node_at(&frame.node, 50, 3, &sx, &sy).?);
+    late_tabs.node.setEnabled(false);
+    try std.testing.expectEqual(&early_tabs.node, Fixture.rediwm_node_at(&frame.node, 50, 3, &sx, &sy).?);
 }

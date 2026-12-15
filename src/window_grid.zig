@@ -400,7 +400,7 @@ fn actionFace(server: *Server, target: *Toplevel, slot: Slot) Face {
 }
 
 fn layoutFace(slot: Slot, command: ?window_commands.Command) Face {
-    const restore = if (command) |chosen| chosen == .layout and chosen.layout == .floating else false;
+    const restore = if (command) |chosen| chosen == .restore or (chosen == .layout and chosen.layout == .floating) else false;
     const part: [4]f32 = if (restore) .{ 0.3, 0.3, 0.4, 0.4 } else switch (slot) {
         .top => .{ 0, 0, 1, 1 },
         .bottom => .{ 0.15, 0.78, 0.7, 0.22 },

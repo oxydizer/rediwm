@@ -4,6 +4,8 @@ test {
     _ = @import("session/login_manager.zig");
     _ = @import("effects/border.zig");
     _ = @import("effects/laser.zig");
+    _ = @import("start_menu/menu_previews.zig");
+    _ = @import("start_menu/menu_preview_band.zig");
     _ = @import("effects/minimize_mesh.zig");
     _ = @import("effects/resize_mesh.zig");
     _ = @import("effects/resize_follow.zig");
@@ -18,6 +20,7 @@ test {
     _ = @import("scroll_tiling.zig");
     _ = @import("auto_tiling.zig");
     _ = @import("window_stacking.zig");
+    _ = @import("toplevel/control_band.zig");
     _ = @import("app_float.zig");
     _ = @import("desktop/app.zig");
     _ = @import("desktop/config.zig");

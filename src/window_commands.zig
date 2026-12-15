@@ -18,15 +18,18 @@ const panorama = @import("world/panorama.zig");
 pub const Command = union(enum) {
     layout: snap.Layout,
     minimize,
+    restore,
 };
 
 /// What `slot` does to `toplevel` now: its tile or maximize, or Restore
-/// (`.floating`) when the window is already there. `.bottom` minimizes.
+/// (`.floating`) when the window is already there. `.bottom` toggles minimize.
+/// A minimized window only accepts Restore from that same bottom segment.
 /// Null when the slot does nothing for this window: a dialog or a
 /// fixed-size window cannot tile or maximize, and a scrolling strip snap
 /// that would not land on the tile's side (a lone window becomes the first
 /// column, on the left; a quarter with no neighbour stays a full column).
 pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
+    if (toplevel.minimized) return if (slot == .bottom) .restore else null;
     const wanted: snap.Layout = switch (slot) {
         .bottom => return .minimize,
         .center => return null,
@@ -59,6 +62,7 @@ pub fn run(server: *Server, toplevel: *Toplevel, command: Command) void {
     switch (command) {
         .layout => |target| setLayout(server, toplevel, target),
         .minimize => toplevel.minimize(),
+        .restore => toplevel.restore(),
     }
 }
 
@@ -69,7 +73,7 @@ pub fn run(server: *Server, toplevel: *Toplevel, command: Command) void {
 pub fn landing(server: *Server, toplevel: *Toplevel, command: Command) ?wlr.Box {
     if (!toplevel.in_world or toplevel.minimized or toplevel.isFullscreen()) return null;
     const target = switch (command) {
-        .minimize => return null,
+        .minimize, .restore => return null,
         .layout => |layout| layout,
     };
     return switch (target) {

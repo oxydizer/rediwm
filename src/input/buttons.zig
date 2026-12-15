@@ -413,7 +413,7 @@ pub fn processClientButton(
         // A drag onto the dock ends here; the menu must not see it as a click.
         if (!input.dock_drag.release(input, button)) if (input.open_start_menu) |menu| {
             const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
-            menu.pointerButtonUp(local.x, local.y);
+            menu.pointerButtonUp(local.x, local.y, button == btn_left);
         };
         if (input.open_power_menu) |menu| {
             const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
@@ -663,7 +663,7 @@ pub fn processClientButton(
             return;
         },
         .start_menu => |res| {
-            res.menu.pointerButtonDown(res.sx, res.sy, @import("targets.zig").isShiftHeld(input));
+            res.menu.pointerButtonDown(res.sx, res.sy, @import("targets.zig").isShiftHeld(input), button == btn_left);
             if (button == btn_left) if (res.menu.pressedApp()) |app| input.dock_drag.arm(input, app.id, app.icon, res.menu.wlr_output.scale);
             return;
         },

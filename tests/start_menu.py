@@ -906,7 +906,7 @@ def check_window_title_refresh(client, retitle):
     print("Window title updates preserve Start scrollbar drags and refresh search after release")
 
 
-def run_windows():
+def run_windows(controls="buttons"):
     """A running app opens to its windows: focus, close one, back, close all."""
     with tempfile.TemporaryDirectory(prefix="rediwm-start-windows-") as directory:
         tmp = Path(directory)
@@ -924,8 +924,8 @@ def run_windows():
         live.write_text("ff2255dd 400 260 Fixture A")
         env = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "empty"),
                "XDG_CACHE_HOME": str(tmp / "cache"), "XDG_STATE_HOME": str(tmp / "state"), "REDIWM_FILES_DEVICES": "0"}
-        process, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
-                                        env_extra=env)
+        config = f'[compositor]\nxwayland = false\nwindow_controls = "{controls}"\n[animations]\nenabled = false\n'
+        process, log = spawn_compositor(tmp, config_content=config, env_extra=env)
         clients = []
         try:
             with IPCClient(tmp) as client:
@@ -936,6 +936,7 @@ def run_windows():
                     window_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
                     if title == "Fixture A":
                         window_env["REDIWM_TEST_LIVE_FILE"] = str(live)
+                        window_env["REDIWM_TEST_NO_CHILD"] = "1"
                     clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", "start.windows", "--title", title],
                                                     env=window_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
                     window = wait_for(lambda: next((w for w in client.get_windows() if w["id"] not in previous), None),
@@ -967,6 +968,65 @@ def run_windows():
                 def titles():
                     return [w["label"] for w in widgets() if w["role"] == "text" and w["label"] in ("Fixture A", "Fixture B")]
 
+                def reveal(find):
+                    """Scroll a card control into its actual hit-test viewport."""
+                    def visible():
+                        viewport = named("results")[0]["global_box"]
+                        x, y = centre(find())
+                        if viewport["y"] + 10 <= y < viewport["y"] + viewport["height"] - 10:
+                            return x, y
+                        client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
+                        client.scroll(0, 60 if y >= viewport["y"] + viewport["height"] - 10 else -60)
+                        return None
+                    return wait_for(visible, "Start card did not scroll into view")
+
+                def check_live_preview():
+                    def a_card():
+                        return named("drill_window")[titles().index("Fixture A")]
+
+                    x, y = reveal(a_card)
+                    # Do not move the pointer during the comparison. Keep the
+                    # title and size identical so only the client buffer changes.
+                    # The zoom fixture reads the new color on its next callback.
+                    def sees(rgb):
+                        path = tmp / "start-live-sample.png"
+                        path.unlink(missing_ok=True)
+                        client.screenshot(path=str(path))
+                        wait_for(path.exists, "Start preview screenshot")
+                        with Image.open(path) as sample:
+                            pixel = sample.convert("RGB").getpixel((x, y))
+                        return all(abs(a - b) <= 8 for a, b in zip(pixel, rgb))
+
+                    wait_for(lambda: sees((34, 85, 221)), "Start preview did not show the live client")
+                    # Opening the drill-down or revealing a card can leave a
+                    # pending scroll, hover, or icon paint. Establish a quiet
+                    # baseline with the live client still producing frames.
+                    previous = client.get_perf()["panel_paints"]
+                    quiet_frames = 0
+
+                    def settled():
+                        nonlocal previous, quiet_frames
+                        blue = sees((34, 85, 221))
+                        current = client.get_perf()["panel_paints"]
+                        quiet_frames = quiet_frames + 1 if blue and current == previous else 0
+                        previous = current
+                        return quiet_frames >= 4
+
+                    wait_for(settled, "Start panel kept repainting with the preview open")
+                    before = previous
+                    for color, expected in (("ff22cc66", (34, 204, 102)), ("ffcc9922", (204, 153, 34)), ("ff2255dd", (34, 85, 221))):
+                        replacement = live.with_suffix(".next")
+                        replacement.write_text(f"{color} 400 260 Fixture A")
+                        replacement.replace(live)
+                        wait_for(lambda: sees(expected), f"Start preview did not show {color}")
+                        # Let the output process the frame after the changed
+                        # pixels, too, in case the update queued a repaint.
+                        client.wait_for_frame()
+                        after = client.get_perf()["panel_paints"]
+                        assert before == after, (color, before, after)
+                        assert client.get_shell_state()["start_menu"]["state"] == "open"
+                    print("Live Start thumbnail changes pixels without repainting its panel")
+
                 def retitle(title):
                     live.write_text(f"ff2255dd 400 260 {title}")
                     wait_for(lambda: any(w["title"] == title for w in client.get_windows()), title)
@@ -976,6 +1036,26 @@ def run_windows():
 
                 open_app()
                 assert len(named("drill_window")) == 2, named("drill_window")
+                title = titles()[0]
+                target = next(w["id"] for w in client.get_windows() if w["title"] == title)
+
+                def maximized():
+                    return next(w for w in client.get_windows() if w["id"] == target)["is_maximized"]
+
+                def top_rim():
+                    box = named("drill_window")[titles().index(title)]["global_box"]
+                    return round(box["x"] + box["width"] / 2), round(box["y"] + 2)
+
+                client.click_at(*top_rim())
+                wait_for(maximized, f"Start top rim did not maximize its window in {controls} mode")
+                assert client.get_shell_state()["start_menu"]["state"] == "open", "rim click fell through to activation"
+                client.wait_for("window_geometry_settled", window_id=target)
+                client.click_at(*top_rim())
+                wait_for(lambda: not maximized(), f"Start top rim did not restore its window in {controls} mode")
+                client.wait_for("window_geometry_settled", window_id=target)
+                assert client.get_shell_state()["start_menu"]["state"] == "open"
+                print(f"Start preview top rim maximizes and restores in {controls} mode without activating the card")
+                check_live_preview()
                 retitle("Fixture Updated")
                 assert any(w.get("label") == "Fixture Updated" for w in widgets()), "window list kept the old title"
                 retitle("Fixture A")
@@ -988,10 +1068,36 @@ def run_windows():
 
                 open_app()
                 second = titles()[1]
-                client.click_at(*centre(named("window_close")[1]))
+                client.click_at(*reveal(lambda: named("window_close")[1]))
                 wait_for(lambda: len(client.get_windows()) == 1, "Close did not close the window")
                 wait_for(lambda: len(named("drill_window")) == 1 and titles() == [first], "the closed window stayed listed")
                 assert second not in titles()
+
+                # The single remaining card stays clickable even while its
+                # actual desktop frame is hidden and its live preview pauses.
+                remaining = client.get_windows()[0]["id"]
+
+                def minimized():
+                    return next(w for w in client.get_windows() if w["id"] == remaining)["is_minimized"]
+
+                def bottom_rim():
+                    box = named("drill_window")[0]["global_box"]
+                    viewport = named("results")[0]["global_box"]
+                    x, y = round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] - 2)
+                    if viewport["y"] <= y < viewport["y"] + viewport["height"]:
+                        return x, y
+                    client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
+                    client.scroll(0, 60 if y >= viewport["y"] + viewport["height"] else -60)
+                    return None
+
+                client.click_at(*wait_for(bottom_rim, "Start bottom rim did not scroll into view"))
+                wait_for(minimized, f"Start bottom rim did not minimize its window in {controls} mode")
+                assert client.get_shell_state()["start_menu"]["state"] == "open"
+                wait_for(lambda: titles() == [first], "minimized window lost its Start card")
+                client.click_at(*wait_for(bottom_rim, "minimized card rim did not scroll into view"))
+                wait_for(lambda: not minimized(), f"Start bottom rim did not restore its window in {controls} mode")
+                assert client.get_shell_state()["start_menu"]["state"] == "open"
+                print(f"Start preview bottom rim minimizes and restores in {controls} mode")
 
                 client.key_down_up(1)  # Escape goes back to the list...
                 wait_for(lambda: not named("drill_back"), "Escape did not go back")
@@ -1000,9 +1106,25 @@ def run_windows():
                 client.wait_for("menu_closed", timeout_ms=5000)
 
                 open_app()
-                close_all = next(w for w in widgets() if w.get("label") == "Close All Windows")
-                row = next(w for w in widgets() if w["role"] == "row" and w["global_box"]["y"] <= centre(close_all)[1] < w["global_box"]["y"] + w["global_box"]["height"])
-                client.click_at(*centre(row))
+                def close_all_button():
+                    return next(w for w in named("drill_window_action") if w.get("label") == "Close All Windows")
+
+                before_scroll = close_all_button()["global_box"]
+                heading = named("drill_open_windows")[0]["global_box"]
+                back = named("drill_back")[0]["global_box"]
+                viewport = named("results")[0]["global_box"]
+                close = named("window_close")[0]["global_box"]
+                assert before_scroll["x"] == close["x"], (before_scroll, close)
+                assert before_scroll["width"] == close["width"], (before_scroll, close)
+                assert back["y"] <= before_scroll["y"] < back["y"] + back["height"], (back, before_scroll)
+                assert before_scroll["y"] + before_scroll["height"] <= heading["y"], (before_scroll, heading)
+                assert heading["y"] + heading["height"] <= viewport["y"], (heading, viewport)
+                client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
+                client.scroll(0, 130)
+                client.wait_for_frame()
+                assert close_all_button()["global_box"] == before_scroll, "window actions moved while previews scrolled"
+                assert named("drill_open_windows")[0]["global_box"] == heading, "Open Windows heading scrolled with the previews"
+                client.click_at(*centre(close_all_button()))
                 wait_for(lambda: not client.get_windows(), "Close All Windows left windows")
                 wait_for(lambda: not named("drill_back"), "the menu stayed on a closed app")
                 print("Running apps open to their windows: focus, close, back and close all")
@@ -1018,6 +1140,13 @@ def run_windows():
 
 if __name__ == "__main__":
     import sys
+    if "--window-band-only" in sys.argv:
+        for controls in ("buttons", "border"):
+            run_windows(controls=controls)
+        sys.exit(0)
+    if "--window-cards-only" in sys.argv:
+        run_windows()
+        sys.exit(0)
     if "--launcher-only" not in sys.argv:
         run()
         run_super_tap()

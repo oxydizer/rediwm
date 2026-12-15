@@ -72,6 +72,9 @@ wlr_output: *wlr.Output,
 buffer_node: *sn.Buffer,
 glass_effect: ?*glass.Effect = null,
 foreground: @import("../popup_foreground.zig").Surface = .{},
+previews: @import("menu_previews.zig").Previews = .{},
+preview_band_hover: ?@import("menu_preview_band.zig").Target = null,
+preview_band_press: ?@import("menu_preview_band.zig").Target = null,
 /// The chevron joining Start to the start button when it is not projected
 /// (`menu_present.syncChevron`); created on first use.
 chevron: ?*sn.Buffer = null,
@@ -202,6 +205,7 @@ pub fn destroy(menu: *StartMenu) void {
     menu.background.deinit(gpa);
     menu.projector.release();
     menu.material.release();
+    menu.previews.deinit();
     menu.foreground.deinit();
     if (menu.chevron) |chevron| chevron.node.destroy();
     menu.buffer_node.node.destroy();
@@ -246,6 +250,8 @@ pub fn requestRepaint(menu: *StartMenu) void {
 pub fn beginClose(menu: *StartMenu) void {
     if (menu.state == .closing) return;
     menu.state = .closing;
+    menu.preview_band_press = null;
+    menu.previews.clear();
     menu.slide.retargetTo(anim.nowMs(), 0, anim.curveFor(.panel_slide));
     menu.syncProjector(anim.nowMs());
     menu.wlr_output.scheduleFrame();

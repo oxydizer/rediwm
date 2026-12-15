@@ -38,11 +38,12 @@ pub fn onPowerButtonClick(owner: ?*anyopaque, _: usize) void {
 /// for the outline to finish tracing. Runs on pointer events and every frame, so a rebuild, scroll or
 /// relayout moves the beams with the control.
 pub fn syncFocus(menu: *StartMenu, now_ms: i64) void {
+    @import("menu_preview_band.zig").sync(menu);
     if (!menu.projector.on()) return;
     const d = &menu.dispatcher;
     const held = d.pressed != null or d.slider_drag != null or d.scroll_drag != null;
     // The projector holds it back until the menu has grown open.
-    const target = if (held or menu.state == .closing) null else if (menu.pointer_at) |at|
+    const target = if (held or menu.state == .closing or menu.preview_band_hover != null) null else if (menu.pointer_at) |at|
         ui.input.projectionTarget(&menu.root, at[0], at[1], panel.menuPalette())
     else
         null;
@@ -87,13 +88,15 @@ pub fn pressedApp(menu: *StartMenu) ?struct { id: []const u8, icon: ?[]const u8 
 /// A press became a drag: rebuild so no row stays pressed and the release
 /// is not a click.
 pub fn cancelPress(menu: *StartMenu) void {
+    menu.preview_band_press = null;
     const scroll = menu.currentScrollOffset();
     menu.buildTree();
     menu.restoreScrollOffset(scroll);
     menu.requestRepaint();
 }
 
-pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64, shift: bool) void {
+pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64, shift: bool, primary: bool) void {
+    if (@import("menu_preview_band.zig").press(menu, @floatCast(sx), @floatCast(sy), primary)) return;
     menu.dispatcher.pointerButtonDownWithMods(&menu.root, @floatCast(sx), @floatCast(sy), .{ .shift = shift });
     syncFocus(menu, anim.nowMs());
     // A click or a drag-select moves the caret, and the next
@@ -107,12 +110,14 @@ pub fn pointerLeave(menu: *StartMenu) void {
     const revision = ui.layout.paint_revision;
     menu.pointer_at = null;
     menu.dispatcher.pointerLeave(&menu.root);
+    @import("menu_view_windows.zig").clearAppHeaderHover(&menu.dispatcher);
     syncFocus(menu, anim.nowMs());
     menu.clearHoverItem();
     if (revision != ui.layout.paint_revision) menu.requestWidgetRepaint();
 }
 
-pub fn pointerButtonUp(menu: *StartMenu, sx: f64, sy: f64) void {
+pub fn pointerButtonUp(menu: *StartMenu, sx: f64, sy: f64, primary: bool) void {
+    if (@import("menu_preview_band.zig").release(menu, @floatCast(sx), @floatCast(sy), primary)) return;
     menu.dispatcher.pointerButtonUp(&menu.root, @floatCast(sx), @floatCast(sy));
     syncFocus(menu, anim.nowMs());
     // A click or a drag-select moves the caret, and the next
@@ -123,6 +128,7 @@ pub fn pointerButtonUp(menu: *StartMenu, sx: f64, sy: f64) void {
 
 /// `notch` is a detented wheel click, which glides; see `Dispatcher.scrollWheel`.
 pub fn scrollWheel(menu: *StartMenu, sx: f64, sy: f64, delta_px: f32, notch: bool) void {
+    menu.preview_band_press = null;
     const revision = ui.layout.paint_revision;
     if (menu.dispatcher.scrollWheel(&menu.root, @floatCast(sx), @floatCast(sy), delta_px, if (notch) anim.nowMs() else null)) {
         menu.scroll_gliding = true;

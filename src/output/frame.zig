@@ -193,6 +193,7 @@ pub fn sendFrameDone(output: *Output) void {
     var preview_time = timestamp();
     output.server.switcher.frameDone(output, &preview_time);
     @import("../taskbar/preview.zig").frameDone(output, &preview_time);
+    if (output.start_menu) |menu| menu.previews.frameDone(&preview_time);
 }
 
 pub fn handleFrame(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
@@ -349,6 +350,7 @@ pub fn runFrame(output: *Output) void {
         var preview_time = timestamp();
         output.server.switcher.frameDone(output, &preview_time);
         @import("../taskbar/preview.zig").frameDone(output, &preview_time);
+        if (output.start_menu) |menu| menu.previews.frameDone(&preview_time);
     }
     if (gpu_active) output.server.gpu_timer.?.end();
     wallpaper.armFog(output, scene_output, now_ms);

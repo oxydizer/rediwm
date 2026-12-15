@@ -192,6 +192,7 @@ pub fn paintContent(cc: *ControlCenter) void {
     buf.base.drop();
     cc.server.switcher.committed(cc.toplevel);
     @import("../taskbar/preview.zig").committed(cc.server, cc.toplevel);
+    if (cc.server.input.open_start_menu) |menu| @import("../start_menu/menu_previews.zig").committed(menu, cc.toplevel);
     panel_present.addPaint(elapsed_ns);
     cc.painted_scale = scale;
     cc.dirty = false;
