@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 
 from desktop_zoom import ROOT, build_client, wait_for
+from ipc_client import IPCClient, spawn_compositor, stop_process
 
 
 def run():
@@ -121,5 +123,73 @@ def run():
                     process.wait(timeout=3)
 
 
+def border_only():
+    """Forced Border chrome wraps a client header without adding a titlebar."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-only-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+
+        def config(controls):
+            return ('[compositor]\nxwayland = false\nother_app_chrome = "always"\n'
+                    f'window_controls = "{controls}"\n[animations]\nenabled = false\n')
+
+        compositor, log = spawn_compositor(tmp, config_content=config("border"))
+        clients = []
+        try:
+            with IPCClient(tmp) as ipc:
+                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
+                                                if not p.name.endswith(".lock")), None), "display")
+                for mode in ("absent", "client", "server"):
+                    client_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
+                                      REDIWM_TEST_DECORATION=mode)
+                    client = subprocess.Popen([str(tmp / "client"), "--app-id", f"border-test.{mode}"],
+                                              env=client_env, stdout=subprocess.DEVNULL)
+                    clients.append(client)
+
+                    def window():
+                        return next((w for w in ipc.get_windows() if w["app_id"] == f"border-test.{mode}"), None)
+
+                    wid = wait_for(window, f"{mode} window did not map")["id"]
+                    ipc.wait_for("window_geometry_settled", window_id=wid)
+
+                    def has_extra_header():
+                        frame = ipc.get_window_debug(wid)
+                        return frame["titlebar_height"] > frame["frame_border"]
+
+                    def has_border_only():
+                        frame = ipc.get_window_debug(wid)
+                        return frame["frame_border"] > 0 and frame["titlebar_height"] == frame["frame_border"]
+
+                    wait_for(has_extra_header if mode == "server" else has_border_only,
+                             f"wrong frame for {mode} in Border mode")
+                    if mode != "server":
+                        # Hit the compositor strip, not a client title button.
+                        frame = ipc.get_window_debug(wid)["chrome_box"]
+                        ipc.click_at(round(frame["x"] + frame["width"] / 2), round(frame["y"] + 2))
+                        wait_for(lambda: window()["is_maximized"], "rim did not maximize the window")
+                        ipc.wait_for("window_geometry_settled", window_id=wid)
+                        (tmp / "rediwm-config.toml").write_text(config("buttons"))
+                        ipc.action("reload_config")
+                        wait_for(has_extra_header, "Buttons did not restore the server titlebar")
+                        (tmp / "rediwm-config.toml").write_text(config("border"))
+                        ipc.action("reload_config")
+                        wait_for(has_border_only, "Border did not remove the duplicate titlebar")
+                    ipc.action("close_window", {"id": wid})
+                    wait_for(lambda: window() is None, f"{mode} window did not close")
+                    client.wait(timeout=3)
+                    print(f"PASS: Border chrome on {mode} decorations")
+        except Exception:
+            print((tmp / "compositor.log").read_text()[-5000:])
+            raise
+        finally:
+            for client in clients:
+                stop_process(client)
+            stop_process(compositor)
+            log.close()
+
+
 if __name__ == "__main__":
-    run()
+    if "--border-only" in sys.argv:
+        border_only()
+    else:
+        run()

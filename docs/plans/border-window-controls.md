@@ -397,6 +397,11 @@ the screen quadrant without entering the strip, and a second click on that
 corner restores the original floating frame. Half, keyboard, and drag snaps
 keep their existing routes.
 
+**Client-drawn titlebars.** With Border controls and Other applications set
+to Always, a forced frame around a client-drawn window keeps only the rim.
+Clients that request a server frame, explicitly framed window rules, and
+compositor titlebar tabs keep their usual titlebar. Buttons mode is unchanged.
+
 **Grid look (2026-12-15).** Cells are the shared button background
 (`ui.widgets.button.paintBackground`): raised on relief themes, the
 selected treatment (pressed relief, accent) while hovered, the theme's
