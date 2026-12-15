@@ -293,16 +293,18 @@ test "Start preview cards keep their layout through wheel and scrollbar movement
     try std.testing.expectEqual(initial_close_y, close.computed_y - card.computed_y);
 }
 
-test "Start preview heading and action bar stay pinned while cards scroll" {
+test "Start preview controls align with a compact pinned app header" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const windows = [_]view.windows_view.Window{
-        .{ .title = "First", .detail = "WS 1 · Tiled" },
+        .{ .title = "First", .detail = "WS 1 · Tiled", .floating = false },
         .{ .title = "Second", .detail = "WS 2 · Tiled" },
     };
     const actions = [_]view.windows_view.ActionRow{
         .{ .action = .new_window, .label = "Open New Window" },
+        .{ .action = .move_here, .label = "Move to Workspace 1" },
+        .{ .action = .toggle_split, .label = "Toggle Split" },
         .{ .action = .close_all, .label = "Close All Windows" },
     };
     var s = spec(.home, "");
@@ -315,9 +317,26 @@ test "Start preview heading and action bar stay pinned while cards scroll" {
     ui.arrange.arrange(&root, 0, 0, 432, 430);
     const bar = find(&root, "drill_actions").?;
     const results = find(&root, "results").?;
-    try std.testing.expect(bar.parent == &root);
+    const header = find(&root, "drill_header").?;
+    const back = find(header, "drill_back").?;
+    const open_new = &bar.children[2];
+    const close_all = &bar.children[3];
+    const tile = find(results, "window_float").?;
+    const close = find(results, "window_close").?;
+    try std.testing.expect(bar.parent == header and back.parent == header);
+    try std.testing.expectEqual(back.computed_y + back.computed_height / 2, bar.computed_y + bar.computed_height / 2);
+    try std.testing.expectEqual(tile.computed_x, open_new.computed_x);
+    try std.testing.expectEqual(close.computed_x, close_all.computed_x);
+    try std.testing.expectEqual(close.computed_height, close_all.computed_height);
+    try std.testing.expectEqual(tile.computed_width, open_new.computed_width);
+    try std.testing.expectEqual(@as(usize, 0), open_new.kind.button.id);
+    try std.testing.expectEqual(@as(usize, 3), close_all.kind.button.id);
+    try std.testing.expect(ui.input.hitTest(&root, back.computed_x + 3, back.computed_y + 4) == back);
+    try std.testing.expect(ui.input.hitTest(&root, close_all.computed_x + 3, close_all.computed_y + 4) == close_all);
     const heading = find(&root, "drill_open_windows").?;
     try std.testing.expect(heading.parent == &root);
+    try std.testing.expectEqualStrings("2 windows", find(heading, "drill_window_count").?.kind.text.content);
+    try std.testing.expect(find(header, "drill_window_count") == null);
     try std.testing.expect(bar.computed_y + bar.computed_height <= heading.computed_y);
     try std.testing.expect(heading.computed_y + heading.computed_height <= results.computed_y);
     try std.testing.expect(find(results, "drill_window_action") == null);
@@ -331,10 +350,12 @@ test "Start preview heading and action bar stay pinned while cards scroll" {
     try std.testing.expect(results.kind.scroll_container.scroll_offset > 0);
     try std.testing.expectEqual(original_y, bar.computed_y);
     try std.testing.expectEqual(heading_y, heading.computed_y);
-    bar.children[2].kind.button.state = .hover;
-    try std.testing.expect(view.windows_view.syncActionHint(&root, null));
-    try std.testing.expectEqualStrings("Close All Windows", bar.children[0].kind.text.content);
-    bar.children[2].kind.button.state = .idle;
-    try std.testing.expect(view.windows_view.syncActionHint(&root, &bar.children[1]));
-    try std.testing.expectEqualStrings("Open New Window", bar.children[0].kind.text.content);
+    const hint = find(heading, "drill_action_hint").?;
+    try std.testing.expectEqualStrings("", hint.kind.text.content);
+    close_all.kind.button.state = .hover;
+    try std.testing.expect(view.windows_view.syncActionHint(&root));
+    try std.testing.expectEqualStrings("Close All Windows", hint.kind.text.content);
+    close_all.kind.button.state = .idle;
+    try std.testing.expect(view.windows_view.syncActionHint(&root));
+    try std.testing.expectEqualStrings("", hint.kind.text.content);
 }

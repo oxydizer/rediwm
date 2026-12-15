@@ -129,9 +129,8 @@ pub fn build(a: Allocator, spec: Spec, theme: Theme) !Widget {
     try kids.append(a, hairline(theme));
     if (spec.error_msg) |msg| try kids.append(a, try banner(a, msg, theme));
     if (spec.windows) |windows| if (windows.preview_cards) {
-        try kids.append(a, try windows_view.backRow(a, spec.callbacks.owner, windows, theme));
-        if (windows.actions.len > 0) try kids.append(a, try windows_view.actionBar(a, spec.callbacks.owner, windows, theme));
-        try kids.append(a, try windows_view.openWindowsHeading(a, theme, body_pad_x));
+        try kids.append(a, try windows_view.appHeader(a, spec.callbacks.owner, windows, theme, body_pad_x));
+        try kids.append(a, try windows_view.openWindowsHeading(a, theme, body_pad_x, windows.windows.len));
     };
     try kids.append(a, try body(a, spec, theme));
     try kids.append(a, hairline(theme));

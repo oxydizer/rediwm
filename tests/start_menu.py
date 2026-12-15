@@ -1066,7 +1066,12 @@ def run_windows():
 
                 before_scroll = close_all_button()["global_box"]
                 heading = named("drill_open_windows")[0]["global_box"]
+                back = named("drill_back")[0]["global_box"]
                 viewport = named("results")[0]["global_box"]
+                close = named("window_close")[0]["global_box"]
+                assert before_scroll["x"] == close["x"], (before_scroll, close)
+                assert before_scroll["width"] == close["width"], (before_scroll, close)
+                assert back["y"] <= before_scroll["y"] < back["y"] + back["height"], (back, before_scroll)
                 assert before_scroll["y"] + before_scroll["height"] <= heading["y"], (before_scroll, heading)
                 assert heading["y"] + heading["height"] <= viewport["y"], (heading, viewport)
                 client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
