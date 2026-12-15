@@ -17,6 +17,7 @@ const panorama = @import("world/panorama.zig");
 /// What a control band segment (or a window grid cell) does.
 pub const Command = union(enum) {
     layout: snap.Layout,
+    screen_tile: snap.Tile,
     minimize,
     restore,
 };
@@ -45,8 +46,14 @@ pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
     if (toplevel.layout().eql(wanted)) return .{ .layout = .floating };
     // Snapped into a scrolling strip by this segment: it reports `.automatic`.
     if (toplevel.layout() == .automatic and wanted == .tiled and toplevel.strip_slot == wanted.tiled) return .{ .layout = .floating };
-    if (wanted == .tiled and snapsWithinStrip(toplevel.server, toplevel) and
-        !auto_tiling.stripSnapFits(toplevel, toplevel.workspace_id, wanted.tiled)) return null;
+    if (wanted == .tiled and snapsWithinStrip(toplevel.server, toplevel)) {
+        const tile = wanted.tiled;
+        // A quarter offered by these controls respects an explicit Float.
+        // Keep the window outside the strip instead of looking for a partner.
+        if (toplevel.layout() == .floating and (toplevel.auto_float_override orelse false) and
+            tile != .left and tile != .right) return .{ .screen_tile = tile };
+        if (!auto_tiling.stripSnapFits(toplevel, toplevel.workspace_id, tile)) return null;
+    }
     return .{ .layout = wanted };
 }
 
@@ -61,6 +68,7 @@ fn snapsWithinStrip(server: *Server, toplevel: *Toplevel) bool {
 pub fn run(server: *Server, toplevel: *Toplevel, command: Command) void {
     switch (command) {
         .layout => |target| setLayout(server, toplevel, target),
+        .screen_tile => |tile| setLayoutRouted(server, toplevel, .{ .tiled = tile }, false),
         .minimize => toplevel.minimize(),
         .restore => toplevel.restore(),
     }
@@ -74,6 +82,7 @@ pub fn landing(server: *Server, toplevel: *Toplevel, command: Command) ?wlr.Box 
     if (!toplevel.in_world or toplevel.minimized or toplevel.isFullscreen()) return null;
     const target = switch (command) {
         .minimize, .restore => return null,
+        .screen_tile => |tile| return tileBox(toplevel, tile),
         .layout => |layout| layout,
     };
     return switch (target) {
@@ -188,6 +197,10 @@ pub fn canTile(toplevel: *Toplevel) bool {
 
 /// Puts `toplevel` in `target` from wherever it is, as one undoable step.
 pub fn setLayout(server: *Server, toplevel: *Toplevel, target: snap.Layout) void {
+    setLayoutRouted(server, toplevel, target, true);
+}
+
+fn setLayoutRouted(server: *Server, toplevel: *Toplevel, target: snap.Layout, allow_strip_snap: bool) void {
     if (!toplevel.in_world or toplevel.minimized) return;
     var transaction: ?layout_undo.Transaction = if (server.world.workspaces.active)
         layout_undo.Transaction.begin(server, &.{toplevel.workspace_id})
@@ -195,7 +208,7 @@ pub fn setLayout(server: *Server, toplevel: *Toplevel, target: snap.Layout) void
         null;
     defer if (transaction) |*change| change.finish();
     const before = toplevel.layout();
-    if (target == .tiled and snapsWithinStrip(server, toplevel)) {
+    if (allow_strip_snap and target == .tiled and snapsWithinStrip(server, toplevel)) {
         var prepared = (auto_tiling.prepareStripSnap(toplevel, toplevel.workspace_id, target.tiled) catch return) orelse return;
         defer prepared.deinit();
         // Where restoring leaves the strip for: the floating geometry, as a
