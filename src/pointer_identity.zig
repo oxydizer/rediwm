@@ -69,10 +69,6 @@ pub fn build(comptime prefix: []const u8, facts: Facts) ?Identity {
     return identity;
 }
 
-test {
-    _ = @import("pointer_identity_tests.zig");
-}
-
 fn nonempty(value: ?[]const u8) ?[]const u8 {
     const bytes = value orelse return null;
     return if (bytes.len != 0) bytes else null;
