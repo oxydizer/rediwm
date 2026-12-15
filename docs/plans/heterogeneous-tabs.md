@@ -324,5 +324,18 @@ integration suites for what changed.
   and the order is reconciled after the switch. A window that leaves keeps
   the state it had. `tests/tab_groups.py` sets it from the front's menu,
   switches, and clears it from the new front's.
-  Still to do in phase 1: one taskbar entry per group checked against the
-  switcher and cover flow.
+* Phase 1, step 3f (one entry per group, audited): the taskbar and its
+  previews, the window menu, the switcher (linear, circular, cover flow),
+  the start menu's window list, the overview, the mini map and game
+  detection all filter with `workspaces.visible`, which is false for a
+  member behind the front, so each shows the group once, as its front. An
+  activation request (an app raising its window) or a dock click on a
+  hidden member restores it, which brings it to the front. The foreign
+  toplevel list keeps every member, hidden ones as minimized. Layout saving
+  (`workspace_persistence.zig`) stores a hidden member as not minimized, so
+  after a restart members come back as windows of their own, all shown.
+* Known gap: layout undo (`layout_undo.zig`) snapshots `workspace_order`.
+  Undoing a tiling change made before the group's front switched gives the
+  orders back to the members that had them, so the shown front gets a new
+  tile and the layout shifts. Fix with phase 2 if it shows up in use.
+* Phase 1 is complete.

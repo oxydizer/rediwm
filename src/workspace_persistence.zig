@@ -76,7 +76,9 @@ pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
             .tile_restore = optional(top.tile_restore),
             .maximized = top.maximized,
             .fullscreen = top.fullscreen,
-            .minimized = top.minimized,
+            // Groups are not saved: a member behind the front comes back as
+            // a window of its own, shown, not as a minimized one.
+            .minimized = top.minimized and !@import("TabGroup.zig").hidden(top),
             .canvas = if (top.canvas_state) |canvas_state| .{ .geometry = geometry(canvas_state.geometry), .zoom_index = canvas_state.zoom_index, .maximized = canvas_state.layout == .maximized, .tile = if (canvas_state.layout == .tiled) @tagName(canvas_state.layout.tiled) else null, .fullscreen = canvas_state.fullscreen, .maximize_restore = optional(canvas_state.maximize_restore), .tile_restore = optional(canvas_state.tile_restore), .fullscreen_restore = optional(canvas_state.fullscreen_restore) } else null,
         });
     }
