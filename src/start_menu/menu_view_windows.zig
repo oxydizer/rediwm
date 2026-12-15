@@ -69,7 +69,7 @@ pub fn rowCount(spec: Spec) usize {
 pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme, available_width: f32) ![]Widget {
     var kids: std.ArrayList(Widget) = .empty;
     if (!spec.preview_cards) try kids.append(a, try backRow(a, owner, spec, theme));
-    try kids.append(a, try heading(a, i18n.tr("Open Windows"), theme));
+    if (!spec.preview_cards) try kids.append(a, try openWindowsHeading(a, theme, 0));
     for (spec.windows, 0..) |window, i| {
         // Scroll placement reuses the measured child height. A spacer
         // separates cards without a child margin that would be reapplied.
@@ -134,6 +134,14 @@ pub fn backRow(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) !Widg
             .{ .kind = .{ .text = .{ .content = count, .font_size = 10.5, .family = .mono, .color = theme.accent } } },
         }),
     };
+}
+
+pub fn openWindowsHeading(a: Allocator, theme: Theme, inset: f32) !Widget {
+    var row = try heading(a, i18n.tr("Open Windows"), theme);
+    row.name = "drill_open_windows";
+    row.padding.left += inset;
+    row.padding.right += inset;
+    return row;
 }
 
 fn heading(a: Allocator, label: []const u8, theme: Theme) !Widget {

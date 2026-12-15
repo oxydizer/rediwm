@@ -293,7 +293,7 @@ test "Start preview cards keep their layout through wheel and scrollbar movement
     try std.testing.expectEqual(initial_close_y, close.computed_y - card.computed_y);
 }
 
-test "Start preview action bar is pinned and identifies an icon on hover" {
+test "Start preview heading and action bar stay pinned while cards scroll" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -316,12 +316,21 @@ test "Start preview action bar is pinned and identifies an icon on hover" {
     const bar = find(&root, "drill_actions").?;
     const results = find(&root, "results").?;
     try std.testing.expect(bar.parent == &root);
-    try std.testing.expect(bar.computed_y + bar.computed_height <= results.computed_y);
+    const heading = find(&root, "drill_open_windows").?;
+    try std.testing.expect(heading.parent == &root);
+    try std.testing.expect(bar.computed_y + bar.computed_height <= heading.computed_y);
+    try std.testing.expect(heading.computed_y + heading.computed_height <= results.computed_y);
     try std.testing.expect(find(results, "drill_window_action") == null);
+    try std.testing.expect(find(results, "drill_open_windows") == null);
+    const scrollbar = ui.widgets.scroll_container.geometry(results).?;
+    try std.testing.expectEqual(results.computed_y, scrollbar.track.y);
+    try std.testing.expectEqual(results.computed_y, find(results, "drill_window").?.computed_y);
     const original_y = bar.computed_y;
+    const heading_y = heading.computed_y;
     ui.widgets.scroll_container.scrollBy(results, 180);
     try std.testing.expect(results.kind.scroll_container.scroll_offset > 0);
     try std.testing.expectEqual(original_y, bar.computed_y);
+    try std.testing.expectEqual(heading_y, heading.computed_y);
     bar.children[2].kind.button.state = .hover;
     try std.testing.expect(view.windows_view.syncActionHint(&root, null));
     try std.testing.expectEqualStrings("Close All Windows", bar.children[0].kind.text.content);
