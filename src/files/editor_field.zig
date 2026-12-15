@@ -16,6 +16,18 @@ const measureText = shell_ui.measureText;
 const fontMetrics = shell_ui.fontMetrics;
 const setSource = shell_ui.setSource;
 
+const TraceTarget = enum { header, filename };
+
+/// The filename field only exists in the Open and Save choosers.
+pub fn traceTarget(focus: @import("app_model.zig").Focus, search_visible: bool, mode: ?@import("chooser.zig").Mode) ?TraceTarget {
+    return switch (focus) {
+        .filename => if (mode) |value| if (value == .folder) null else .filename else null,
+        .location_bar => if (!search_visible) .header else null,
+        .search => if (search_visible) .header else null,
+        else => null,
+    };
+}
+
 pub const Paint = struct {
     font_size: f64,
     focused: bool,
@@ -202,9 +214,22 @@ test "composition hit testing follows painted prefix and suffix" {
     }
 }
 
-test "Files toolbar renders a moving trace only on the focused editor" {
+test "Open and Save trace the filename keyboard focus, not other controls" {
+    const expectEqual = std.testing.expectEqual;
+    try expectEqual(@as(?TraceTarget, .filename), traceTarget(.filename, false, .open));
+    try expectEqual(@as(?TraceTarget, .filename), traceTarget(.filename, false, .save));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.filename, false, .folder));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.filename, false, null));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.chooser_filter, false, .open));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.file_view, false, .save));
+    try expectEqual(@as(?TraceTarget, .header), traceTarget(.location_bar, false, .open));
+    try expectEqual(@as(?TraceTarget, .header), traceTarget(.search, true, .save));
+    try expectEqual(@as(?TraceTarget, null), traceTarget(.search, false, .open));
+}
+
+test "Files toolbar and chooser render a moving trace only on the focused editor" {
     const render = struct {
-        fn hash(focused: bool, phase: ?f32, search: bool) !u64 {
+        fn hash(focused: bool, phase: ?f32, search: bool, compact: bool) !u64 {
             const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 200, 40) orelse return error.TestUnexpectedResult;
             defer c.cairo_surface_destroy(surface);
             const cr = c.cairo_create(surface) orelse return error.TestUnexpectedResult;
@@ -213,7 +238,7 @@ test "Files toolbar renders a moving trace only on the focused editor" {
             draw(cr, &edit, .{ .x = 2, .y = 2, .w = 196, .h = 36 }, .{
                 .font_size = 13,
                 .focused = focused,
-                .compact = true,
+                .compact = compact,
                 .search = search,
                 .trace_phase = phase,
             });
@@ -223,11 +248,19 @@ test "Files toolbar renders a moving trace only on the focused editor" {
             return std.hash.Wyhash.hash(0, pixels[0..bytes]);
         }
     };
-    for ([_]bool{ false, true }) |search| {
-        const plain = try render.hash(true, null, search);
-        const start = try render.hash(true, 0, search);
+    const contexts = [_]struct { search: bool, compact: bool }{
+        .{ .search = false, .compact = true },
+        .{ .search = true, .compact = true },
+        .{ .search = false, .compact = false },
+    };
+    for (contexts) |field| {
+        const plain = try render.hash(true, null, field.search, field.compact);
+        const start = try render.hash(true, 0, field.search, field.compact);
         try std.testing.expect(plain != start);
-        try std.testing.expect(start != try render.hash(true, 0.5, search));
-        try std.testing.expectEqual(try render.hash(false, null, search), try render.hash(false, 0.5, search));
+        try std.testing.expect(start != try render.hash(true, 0.5, field.search, field.compact));
+        try std.testing.expectEqual(
+            try render.hash(false, null, field.search, field.compact),
+            try render.hash(false, 0.5, field.search, field.compact),
+        );
     }
 }

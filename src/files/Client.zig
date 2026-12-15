@@ -142,6 +142,7 @@ locale: []const u8 = "",
 /// Held while the window has keyboard focus. Keys arrive at every window's
 /// keyboard object, since the windows share one connection and seat.
 focused: bool = false,
+field_trace_rect: ?@import("header.zig").Rect = null,
 /// A drag is over this window. The data device of every window of the
 /// connection hears every drag that enters any of them.
 drag_here: bool = false,
@@ -203,20 +204,30 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
     }
 }
 
-/// Only the editable location/Search field in the Files toolbar.
-fn fieldTraceActive(self: *const Client) bool {
+/// Resolve the painted field from keyboard focus. A chooser's suggestion
+/// highlight is not focus and deliberately does not participate here.
+fn fieldTraceRect(self: *Client) ?@import("header.zig").Rect {
     const anim = @import("ui").anim;
     if (!self.configured or !self.focused or self.keyboard == null or self.app.menu != null or self.app.dialog != null or
-        !@import("app_kit").settings.textFieldFocusTrace() or !anim.enabled() or anim.reducedMotion()) return false;
-    return if (self.app.search_visible) self.app.focus == .search else self.app.focus == .location_bar;
+        !@import("app_kit").settings.textFieldFocusTrace() or !anim.enabled() or anim.reducedMotion()) return null;
+    const mode = if (self.app.chooser) |options| options.mode else null;
+    const target = @import("editor_field.zig").traceTarget(self.app.focus, self.app.search_visible, mode) orelse return null;
+    const box = switch (target) {
+        .header => @import("header.zig").field(self.app.w, self.app.trashContext()),
+        .filename => self.app.chooserRect(0),
+    };
+    return if (box.w > 0 and box.h > 0) box else null;
 }
 
 pub fn stepFieldTrace(self: *Client, now: i64) void {
-    const anim = @import("ui").anim;
-    const phase = if (self.fieldTraceActive()) anim.outlinePhase(now) else null;
-    if (phase == self.app.field_trace_phase) return;
+    const target = self.fieldTraceRect();
+    const phase = if (target != null) @import("ui").anim.outlinePhase(now) else null;
+    const moved = !std.meta.eql(self.field_trace_rect, target);
+    if (!moved and phase == self.app.field_trace_phase) return;
+    if (moved) if (self.field_trace_rect) |old| self.app.addDamage(old);
+    self.field_trace_rect = target;
     self.app.field_trace_phase = phase;
-    self.app.addDamage(@import("header.zig").field(self.app.w, self.app.trashContext()));
+    if (target) |box| self.app.addDamage(box);
 }
 
 /// Worker results, the preview helper, clipboard pipes and input all wake
@@ -228,7 +239,7 @@ pub fn pollTimeout(self: *Client) c_int {
     const now = app_mod.nowMs();
     var deadline: ?i64 = self.app.torrents.retry_at;
     if (self.app.hasRunningFolderSize()) deadline = earlier(deadline, now + 33);
-    if (self.fieldTraceActive()) {
+    if (self.fieldTraceRect() != null) {
         const period = @import("ui").anim.outline_tick_ms;
         deadline = earlier(deadline, now + period - @mod(now, period));
     }
