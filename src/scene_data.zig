@@ -250,7 +250,20 @@ pub fn hitTest(server: *@import("Server.zig"), lx: f64, ly: f64) Hit {
         }
         const data = SceneData.fromNodeOrParents(hit.own) orelse return .none;
         return switch (data.role) {
-            .toplevel => |toplevel| .{ .surface = .{ .toplevel = toplevel, .surface = surface, .sx = nx, .sy = ny } },
+            .toplevel => |toplevel| blk: {
+                // A client-drawn header can include a buffer and input
+                // region outside its XDG geometry. The forced rim owns that
+                // strip, not the overhanging client input. Keep popup and
+                // other windows' scene order intact.
+                if (!toplevel.closing and @import("toplevel/chrome_metrics.zig").borderOnlyChrome(toplevel) and
+                    toplevel.ownsSurface(surface))
+                {
+                    const local = toplevel.frameLocal(lx, ly);
+                    if (toplevel.chromeHitAt(local.x, local.y) == .band)
+                        break :blk .{ .chrome = .{ .toplevel = toplevel, .sx = local.x, .sy = local.y } };
+                }
+                break :blk .{ .surface = .{ .toplevel = toplevel, .surface = surface, .sx = nx, .sy = ny } };
+            },
             .layer => |owner| .{ .layer = .{ .owner = owner, .surface = surface, .sx = nx, .sy = ny } },
             .xwayland_unmanaged => |owner| .{ .xwayland_unmanaged = .{ .owner = owner, .surface = surface, .sx = nx, .sy = ny } },
             else => .none,
