@@ -17,6 +17,7 @@ const a = std.heap.c_allocator;
 pub const View = struct {
     id: u64,
     node: *sn.Buffer,
+    trace_phase: ?f32 = null,
 };
 
 fn accepts(node: *sn.Buffer, x: *f64, y: *f64) callconv(.c) bool {
@@ -55,15 +56,32 @@ fn reconcile(self: *Desktop) !void {
     self.app.notes.reordered = false;
 }
 
-pub fn paint(self: *Desktop) !void {
+pub fn fieldTraceActive(self: *const Desktop) bool {
+    return self.ownsFieldTrace() and self.app.edit == .none and
+        self.app.notes.items.items.len > 0 and self.app.notes.focus != null;
+}
+
+fn fieldTracePhase(self: *const Desktop, now: i64) ?f32 {
+    return if (fieldTraceActive(self)) @import("ui").anim.outlinePhase(now) else null;
+}
+
+pub fn fieldTraceNeedsFrame(self: *const Desktop, now: i64) bool {
+    const views = self.note_views.items;
+    return views.len != 0 and views[views.len - 1].trace_phase != fieldTracePhase(self, now);
+}
+
+pub fn paint(self: *Desktop, now: i64) !void {
     const board = &self.app.notes;
-    if (!board.pending) return;
+    if (!board.pending and !fieldTraceNeedsFrame(self, now)) return;
     if (board.reordered) try reconcile(self);
-    for (board.items.items, self.note_views.items) |*note, view| {
+    const phase = fieldTracePhase(self, now);
+    for (board.items.items, self.note_views.items, 1..) |*note, *view, index| {
         const bounds = @import("damage.zig").expand(note.rect, shadow);
         view.node.node.setPosition(bounds.x, bounds.y);
-        if (!note.dirty) continue;
-        const buffer = try self.rasterize(bounds, note.scale, note);
+        const next_phase = if (index == board.items.items.len) phase else null;
+        if (!note.dirty and view.trace_phase == next_phase) continue;
+        const buffer = try self.rasterize(bounds, note.scale, note, next_phase);
+        view.trace_phase = next_phase;
         defer buffer.base.drop();
         view.node.setDestSize(bounds.w, bounds.h);
         _ = self.server.world.projection.presentOwned(view.node, self.server.renderer, &buffer.base, null);
@@ -72,7 +90,7 @@ pub fn paint(self: *Desktop) !void {
     board.pending = false;
 }
 
-pub fn draw(self: *Desktop, cr: *c.cairo_t, note: *Note) void {
+pub fn draw(self: *Desktop, cr: *c.cairo_t, note: *Note, trace_phase: ?f32) void {
     const board = &self.app.notes;
     const front = note == board.front();
     const pressed: card.Hit = if (front and board.grab != null) switch (board.grab.?.kind) {
@@ -81,7 +99,7 @@ pub fn draw(self: *Desktop, cr: *c.cairo_t, note: *Note) void {
         else => .none,
     } else .none;
     c.cairo_translate(cr, @floatFromInt(note.rect.x), @floatFromInt(note.rect.y));
-    note.card.paint(cr, note.rect.w, note.rect.h, note.scale, if (front) board.focus else null, note.hover, pressed, board.save_failed);
+    note.card.paint(cr, note.rect.w, note.rect.h, note.scale, if (front) board.focus else null, note.hover, pressed, board.save_failed, trace_phase);
 }
 
 pub fn screen(ctx: ?*anyopaque, target: host.ScreenTarget) ?host.Screen {

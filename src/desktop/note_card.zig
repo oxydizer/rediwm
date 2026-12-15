@@ -191,7 +191,7 @@ pub const Card = struct {
         self.goal_x = null;
     }
 
-    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit, save_failed: bool) void {
+    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit, save_failed: bool, trace_phase: ?f32) void {
         const cr: *c.cairo_t = @ptrCast(cr_any);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
@@ -210,6 +210,15 @@ pub const Card = struct {
         } else self.clampScroll(geo.body, face.pitch());
         self.reveal_cursor = false;
         area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.body, face, palette, focus == .body, self.body.scroll));
+        if (trace_phase) |phase| if (focus) |active| {
+            const box: cairo.Rect = switch (active) {
+                .title => toBox(geo.title),
+                .body => .{ .x = @floatCast(geo.body.x), .y = @floatCast(geo.body.y), .w = @floatCast(geo.body.w), .h = @floatCast(geo.body.h) },
+            };
+            var layer = cairo.Layer.begin(cr, box) orelse return;
+            defer layer.finish();
+            ui.widgets.field.paintTrace(&layer.renderer, layer.local(), palette.field_radius, phase);
+        };
     }
 
     fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme, save_failed: bool) void {

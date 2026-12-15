@@ -142,6 +142,7 @@ locale: []const u8 = "",
 /// Held while the window has keyboard focus. Keys arrive at every window's
 /// keyboard object, since the windows share one connection and seat.
 focused: bool = false,
+field_trace_rect: ?@import("header.zig").Rect = null,
 /// A drag is over this window. The data device of every window of the
 /// connection hears every drag that enters any of them.
 drag_here: bool = false,
@@ -203,19 +204,50 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
     }
 }
 
+/// Resolve the painted field from keyboard focus. A chooser's suggestion
+/// highlight is not focus and deliberately does not participate here.
+fn fieldTraceRect(self: *Client) ?@import("header.zig").Rect {
+    const anim = @import("ui").anim;
+    if (!self.configured or !self.focused or self.keyboard == null or self.app.menu != null or
+        !@import("app_kit").settings.textFieldFocusTrace() or !anim.enabled() or anim.reducedMotion()) return null;
+    if (self.app.dialog != null) return @import("app_paint.zig").dialogFieldTraceRect(&self.app);
+    const mode = if (self.app.chooser) |options| options.mode else null;
+    const target = @import("editor_field.zig").traceTarget(self.app.focus, self.app.search_visible, mode) orelse return null;
+    const box = switch (target) {
+        .header => @import("header.zig").field(self.app.w, self.app.trashContext()),
+        .filename => self.app.chooserRect(0),
+    };
+    return if (box.w > 0 and box.h > 0) box else null;
+}
+
+pub fn stepFieldTrace(self: *Client, now: i64) void {
+    const target = self.fieldTraceRect();
+    const phase = if (target != null) @import("ui").anim.outlinePhase(now) else null;
+    const moved = !std.meta.eql(self.field_trace_rect, target);
+    if (!moved and phase == self.app.field_trace_phase) return;
+    if (moved) if (self.field_trace_rect) |old| self.app.addDamage(old);
+    self.field_trace_rect = target;
+    self.app.field_trace_phase = phase;
+    if (target) |box| self.app.addDamage(box);
+}
+
 /// Worker results, the preview helper, clipboard pipes and input all wake
 /// the poll, including file-operation state changes. Only animation and
 /// known deadlines need a timeout; an idle window sleeps.
 pub fn pollTimeout(self: *Client) c_int {
     if (self.app.folder_dwell.progress != null) return @import("ui").folder_dwell.frame_ms;
     if (self.app.wheel_glide.active() or self.app.selectionNeedsScroll() or self.app.hover_active or self.app.layout_active or self.app.scroll_appearance.active or self.app.sidebar_scroll_appearance.active or self.app.horizontal_appearance.active or self.app.terminal.active or self.app.terminal.bar.active) return 16;
-    if (self.app.hasRunningFolderSize()) return 33;
+    const now = app_mod.nowMs();
     var deadline: ?i64 = self.app.torrents.retry_at;
+    if (self.app.hasRunningFolderSize()) deadline = earlier(deadline, now + 33);
+    if (self.fieldTraceRect() != null) {
+        const period = @import("ui").anim.outline_tick_ms;
+        deadline = earlier(deadline, now + period - @mod(now, period));
+    }
     // Folder-size notifications can arrive while all other UI work is idle.
     if (self.app.size_owner != null) deadline = earlier(deadline, app_mod.nowMs() + 250);
     if (self.app.terminal.close_at) |at| deadline = earlier(deadline, at);
     if (self.app.terminal.selection_drag.deadline) |at| deadline = earlier(deadline, at);
-    const now = app_mod.nowMs();
     if (self.primary.timeoutMs(now)) |wait| deadline = earlier(deadline, now + wait);
     if (self.app.terminal.visible) if (self.app.terminal.bar.deadline) |at| {
         deadline = earlier(deadline, at);

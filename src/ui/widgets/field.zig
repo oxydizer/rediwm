@@ -146,7 +146,7 @@ pub fn paintFrame(renderer: *Renderer, box: Rect, opts: Options, state: State) L
     return out;
 }
 
-fn paintTrace(renderer: *Renderer, box: Rect, radius: f32, phase: f32) void {
+pub fn paintTrace(renderer: *Renderer, box: Rect, radius: f32, phase: f32) void {
     const inset = 0.85;
     if (box.w <= 2 * inset or box.h <= 2 * inset) return;
     const p = @import("field_trace.zig").point(box.w - 2 * inset, box.h - 2 * inset, @max(0, radius - inset), phase);

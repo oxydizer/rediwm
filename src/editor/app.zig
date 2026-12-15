@@ -147,6 +147,8 @@ pub const App = struct {
     /// Only proximity glow changed: a full repaint, but paced by the frame
     /// callback instead of following every pointer motion.
     glow_dirty: bool = false,
+    search_trace_phase: ?f32 = null,
+    search_trace_dirty: bool = false,
     caret_activity: usize = 0,
     /// Lines an edit moved, gliding to their new places (see `reflow.zig`).
     reflow: reflow_mod.Reflow = .{},
@@ -394,6 +396,8 @@ pub const App = struct {
     pub const findNext = app_search.findNext;
     pub const openSearch = app_search.openSearch;
     pub const searchEditor = app_search.searchEditor;
+    pub const searchTraceActive = app_search.searchTraceActive;
+    pub const stepSearchTrace = app_search.stepSearchTrace;
     pub const searchBox = app_search.searchBox;
     pub const searchHit = app_search.searchHit;
     pub const searchKey = app_search.searchKey;

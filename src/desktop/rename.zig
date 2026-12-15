@@ -39,6 +39,7 @@ pub const Editor = struct {
     scroll: f64 = 0,
     raster_scale: f32 = 1,
     selecting: bool = false,
+    trace_phase: ?f32 = null,
     clicks: selection.ClickRun = .{},
 
     fn changed(_: ?*anyopaque, _: usize, _: []const u8) void {}
@@ -119,7 +120,7 @@ pub const Editor = struct {
             var layer = begun;
             const r = &layer.renderer;
             r.fillRect(0, 0, @floatFromInt(panel.w), @floatFromInt(panel.h), .{ .color = .{ palette.window_bg[0], palette.window_bg[1], palette.window_bg[2], 1 }, .radius = 12, .border_width = 1, .border_color = palette.border_hover });
-            _ = ui_field.paintFrame(r, local(g.field, panel), .{}, .{ .focused = true });
+            _ = ui_field.paintFrame(r, local(g.field, panel), .{}, .{ .focused = true, .trace_phase = self.trace_phase });
             for ([_]grid.Rect{ g.confirm, g.cancel }, 0..) |b, i| ui_button.paint(r, local(b, panel), .{
                 .variant = .ghost,
                 .icon = if (i == 0) .checkmark else .close,

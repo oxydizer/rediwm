@@ -501,7 +501,13 @@ pub const App = struct {
         const gutter = scrollbar.gutter(theme.global.scrollbar_width);
         return scrollbar.Geometry.compute(.vertical, .{ .x = list.x + list.w - gutter, .y = list.y, .w = gutter, .h = list.h }, list.h, @as(f32, @floatFromInt(self.model.rows.items.len)) * @as(f32, @floatCast(row_h)), @floatCast(self.model.scroll));
     }
+    fn searchTraceAllowed(self: *App) bool {
+        return self.initialized and self.focused and !self.suspended and !self.closed and
+            self.confirmation == null and self.dispatcher.focused == &self.toolbar[0] and
+            @import("app_kit").settings.textFieldFocusTrace() and ui.anim.enabled() and !ui.anim.reducedMotion();
+    }
     pub fn stepAnimations(self: *App, now: i64) void {
+        if (self.dispatcher.stepFieldTrace(now, self.searchTraceAllowed()).changed) self.dirty = true;
         const progress = if (self.card_anim.settled(now)) self.card_anim.to else self.card_anim.value(now);
         if (progress != self.card_t) {
             self.card_t = progress;
@@ -560,6 +566,11 @@ pub const App = struct {
                 const expiry = caret.last_edit_ms + @as(i64, ui.input.caret_config.blink_timeout_s) * 1000;
                 wait = @min(wait, @as(u32, @intCast(@max(1, expiry - now))));
             }
+            timeout = if (timeout) |existing| @min(existing, wait) else wait;
+        }
+        if (self.searchTraceAllowed()) {
+            const period = ui.anim.outline_tick_ms;
+            const wait: u32 = @intCast(period - @mod(now, period));
             timeout = if (timeout) |existing| @min(existing, wait) else wait;
         }
         return timeout;

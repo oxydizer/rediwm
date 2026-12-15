@@ -26,6 +26,19 @@ pub fn fieldRect(self: *App) header.Rect {
     return @import("archive_create_dialog.zig").geometry(self.w, self.h, state.placement).name;
 }
 
+pub fn traceRect(self: *App) ?header.Rect {
+    const dlg = self.dialog orelse return null;
+    const state = dlg.archive_create orelse return null;
+    if (state.open_dropdown != null) return null;
+    const geo = @import("archive_create_dialog.zig").geometry(self.w, self.h, state.placement);
+    const rect = switch (state.input_focus) {
+        .name => geo.name,
+        .password => if (state.format == .zip) geo.password else return null,
+        .password_confirm => if (state.format == .zip) geo.password_confirm else return null,
+    };
+    return if (rect.w > 0 and rect.h > 0) rect else null;
+}
+
 pub fn eligible(self: *App) bool {
     if (self.chooser != null or self.loading or self.isRecent() or
         self.trashReadOnly() or self.history.archive_len != 0 or
@@ -385,6 +398,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
                     secret_options,
                     .{
                         .focused = state.input_focus == password_focus,
+                        .trace_phase = if (state.input_focus == password_focus and state.open_dropdown == null) self.field_trace_phase else null,
                         .disabled = state.format != .zip,
                         .revealed = if (is_confirmation) state.password_confirm_revealed else state.password_revealed,
                         .trailing_focused = if (is_confirmation)

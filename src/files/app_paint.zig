@@ -459,6 +459,20 @@ pub fn renderRenameCard(self: *App, cr: *c.cairo_t, card: RenameCard) void {
     }
 }
 
+/// Use the same target and rectangles as keyboard editing and the painters.
+pub fn dialogFieldTraceRect(self: *App) ?header.Rect {
+    const dlg = self.dialog orelse return null;
+    switch (dlg.kind) {
+        .archive_password => return @import("archive_password_dialog.zig").traceRect(self),
+        .create_archive => return @import("app_archive_create.zig").traceRect(self),
+        .git_commit => return @import("app_git.zig").traceRect(self),
+        else => {},
+    }
+    if (self.activeEditor() == null) return null;
+    const rect = self.editorRect();
+    return if (rect.w > 0 and rect.h > 0) rect else null;
+}
+
 pub fn editorRect(self: *App) header.Rect {
     if (self.renameCard()) |card| return card.field;
     if (self.dialog) |dlg| if (dlg.kind == .create_archive)
@@ -539,6 +553,7 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
     editor_field.draw(cr, edit, rect, .{
         .font_size = self.fieldFontSize(edit),
         .focused = focused,
+        .trace_phase = if (focused and self.activeEditor() == edit) self.field_trace_phase else null,
         .search = search,
         .compact = isHeaderEditor(self, edit),
         .hint = hint,
@@ -673,6 +688,7 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     }
     if (dlg.kind == .open_with) {
         const picker = &self.dialog.?.applications.?;
+        picker.search_trace_phase = self.field_trace_phase;
         const preedit = if (self.preedit_editor == &picker.search_edit) self.preedit.items else "";
         picker.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, self.theme_cfg, self.io, preedit);
         return;

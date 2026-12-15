@@ -485,6 +485,13 @@ pub fn renderToolbar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_stroke(cr);
 
     shell_ui.setSource(cr, ui_theme.global.window_fg);
+    if (self.tracePhaseFor(.page_number)) |phase| {
+        if (shell_ui.Layer.beginVisible(cr, app_mod.shellRect(self.traceRect(.page_number).?))) |value| {
+            var layer = value;
+            ui_field.paintTrace(&layer.renderer, layer.local(), 0, phase);
+            layer.finish();
+        }
+    }
     if (self.focus == .page_number) paintActiveField(self, cr, &self.editor, 26.0) else {
         c.api.cairo_save(cr);
         defer c.api.cairo_restore(cr);
@@ -571,6 +578,15 @@ pub fn renderSearchBar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_rectangle(cr, search_bar.x, search_bar.y, search_bar.w, search_bar.h);
     c.api.cairo_stroke(cr);
 
+    if (self.tracePhaseFor(.search)) |phase| {
+        const query = self.traceRect(.search).?;
+        if (shell_ui.Layer.beginVisible(cr, app_mod.shellRect(query))) |value| {
+            var layer = value;
+            ui_field.paintTrace(&layer.renderer, layer.local(), 0, phase);
+            layer.finish();
+        }
+    }
+
     // Search input text
     const qtxt = self.search_editor.text.items;
     // Half-strength white, not the shell's blue-grey `faint`.
@@ -644,9 +660,9 @@ pub fn renderDialog(self: *App, cr: *c.api.cairo_t) void {
     }
 
     if (self.dialog == .password) {
-        if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(dx + 24), .y = @floatCast(dy + 80), .w = @floatCast(dw - 48), .h = 44 })) |value| {
+        if (shell_ui.Layer.beginVisible(cr, app_mod.shellRect(self.traceRect(.password).?))) |value| {
             var field = value;
-            _ = ui_field.paintSecret(&field.renderer, field.local(), .{}, .{ .focused = true, .external_caret = true }, &self.password_input, tr("Password"));
+            _ = ui_field.paintSecret(&field.renderer, field.local(), .{}, .{ .focused = true, .trace_phase = self.tracePhaseFor(.password), .external_caret = true }, &self.password_input, tr("Password"));
             field.finish();
         }
         // Paint over the completed field layer so its opaque frame cannot

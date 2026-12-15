@@ -96,11 +96,14 @@ test "desktop Open With search supports keyboard focus and pointer selection" {
     };
     defer app.closePicker();
     const state = &app.applications.?;
+    try std.testing.expect(state.hasSearchFocus(app.geometry.w, app.geometry.h));
+    try std.testing.expect(!state.hasSearchFocus(app.geometry.w, picker.minimumContentHeight() - 1));
     app.key(c.XKB_KEY_a, "a");
     app.key(c.XKB_KEY_b, "b");
     try std.testing.expectEqualStrings("ab", state.search_edit.text.items);
     app.key(c.XKB_KEY_Down, "");
     try std.testing.expectEqual(.list, state.focus);
+    try std.testing.expect(!state.hasSearchFocus(app.geometry.w, app.geometry.h));
     app.shift = true;
     app.key(c.XKB_KEY_ISO_Left_Tab, "");
     app.shift = false;
