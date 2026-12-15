@@ -297,7 +297,7 @@ integration suites for what changed.
   break clients built against the XML, so the order stays, a comment in the
   XML says so, and the test helper (`tests/always_on_top_protocol.py`)
   hides only that warning. A clean order needs a new interface name
-  (`rediwm_titlebar_tabs_v2`); do it only together with another change that
+  (`rediwm_titlebar_tabs_v2`, proposed in #308); do it only together with another change that
   breaks the protocol anyway.
   Still to do in phase 1: segment icons in mixed strips, a tiled front's
   slot handed over (the new front is laid out afresh, and a window that
