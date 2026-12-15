@@ -377,6 +377,35 @@ Any window can be kept on top from its window menu (taskbar button, dock or titl
 </details>
 
 <a name="ipc"></a>
+### Touchscreen display assignment
+
+In Settings → Input, select a connected touchscreen and its display. Automatic
+mapping uses the backend association, then the built-in panel when applicable,
+otherwise the desktop layout. An explicit assignment persists across restarts.
+If its display is unavailable, touch delivery pauses until it returns.
+
+To inspect or change an assignment from the command line:
+
+```sh
+rediwm-msg touchscreens
+rediwm-msg touch-mapping <touchscreen-id> DP-1
+rediwm-msg touch-mapping <touchscreen-id> auto
+```
+
+Replace the placeholder with the stable id reported by `touchscreens` and use
+an available display name from `rediwm-msg outputs`. Devices without an
+unambiguous stable identity cannot store assignments. The equivalent TOML
+record is:
+
+```toml
+[[input_device]]
+id = "<touchscreen-id>"
+output = "DP-1"
+```
+
+Omit `output` to restore automatic mapping. The Settings and IPC commands save
+changes to the configuration automatically.
+
 ## 🔌 Scriptable desktop
 
 Inspect and automate the desktop using the JSON IPC and `rediwm-msg`:
