@@ -451,6 +451,13 @@ const EntryFake = struct {
     };
 };
 
+test "unreadable inherited scheduling prevents startup" {
+    EntryFake.reset(.normal);
+    EntryFake.state = null;
+    try std.testing.expectError(error.Unprotected, scheduling.protectInheritedScheduling(EntryFake.ops));
+    try std.testing.expect(!EntryFake.guarded);
+}
+
 test "inherited real time at entry is dropped, else guarded, else startup is refused" {
     EntryFake.reset(.normal);
     try std.testing.expectEqual(scheduling.Inherited.normal, try scheduling.protectInheritedScheduling(EntryFake.ops));
