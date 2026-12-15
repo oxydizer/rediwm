@@ -87,8 +87,17 @@
   or anything else that would cancel the drag.
 * **Touch/tablet** use their own protocol only when
   `directInputReachesClients()`; otherwise they emulate the pointer (send your
-  own `pointerNotifyFrame`). Touchscreens map to `output_name` or the built-in
-  panel.
+  own `pointerNotifyFrame`). Touchscreens resolve a stored `[[input_device]]`
+  output first, then backend `output_name`, then the built-in panel or full
+  layout. An unavailable explicit target suspends delivery, not idle wake.
+  Use live tokens for Settings callbacks and reject ambiguous persistent ids.
+  A collision remaps all peers; ambiguity lasts until disconnection.
+  `touch.remap()` compares value-only coordinate snapshots (live output id,
+  bounds, transform, scale and suspension); unchanged mappings preserve active
+  points. Never retain an output pointer across events. Raw touch ids are
+  device-scoped; client ids are seat-wide. Settings and IPC share the atomic
+  persistence path. `tests/touch_mapping.py` uses a noninstalled fake backend;
+  physical touchscreen qualification remains separate.
 * **Wheel debounce** (`wheel_debounce.zig`) runs in `cursorAxis`, before
   `processAxis`, on detented `.wheel` events only. IPC `scroll` and
   automation sequences (`virtual.zig`) enter `processAxis` as `.continuous`
