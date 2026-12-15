@@ -238,6 +238,59 @@ test "prototype button states retain neutral premultiplied fills" {
     try std.testing.expectEqual(@as(u32, 0x14141414), pixels[15 * 30 + 15]);
 }
 
+test "popup control faces hide smoke while empty space and ghost buttons stay clear" {
+    const Callback = struct {
+        fn click(_: ?*anyopaque, _: usize) void {}
+        fn slide(_: ?*anyopaque, _: usize, _: f32) void {}
+    };
+    const button = Widget{
+        .kind = .{ .button = .{ .label = "", .on_click = Callback.click } },
+        .computed_x = 4,
+        .computed_y = 4,
+        .computed_width = 30,
+        .computed_height = 28,
+    };
+    const select = Widget{
+        .kind = .{ .select = .{ .labels = &.{}, .placeholder = "" } },
+        .computed_x = 40,
+        .computed_y = 4,
+        .computed_width = 70,
+        .computed_height = 28,
+    };
+    const slider = Widget{
+        .kind = .{ .slider = .{ .value = 0.5, .min = 0, .max = 1, .on_change = Callback.slide } },
+        .computed_x = 4,
+        .computed_y = 40,
+        .computed_width = 100,
+        .computed_height = 24,
+    };
+    var palette: theme.Theme = .{};
+    palette.surface = .{ 1, 1, 1, 0.25 };
+    palette.slider_track = .{ 0, 0, 0, 0.5 };
+    for ([_]bool{ false, true }) |shaded| {
+        palette.slider_shaded = shaded;
+        var pixels: [120 * 68]u32 = @splat(0);
+        var r = Renderer.init(&pixels, 120, 68, 1);
+        r.palette = palette;
+        r.control_backing = .{ 0.2, 0.2, 0.2 };
+        paintButton(&button, button.kind.button, &r);
+        @import("paint_widgets.zig").paintSelect(&select, select.kind.select, &r);
+        @import("paint_widgets.zig").paintSlider(&slider, slider.kind.slider, &r);
+        // Solid interiors are independent of the smoke behind this buffer.
+        for ([_]usize{ 18 * 120 + 19, 18 * 120 + 63, 52 * 120 + 88 }) |pixel| {
+            try std.testing.expectEqual(@as(u32, 255), pixels[pixel] >> 24);
+        }
+        try std.testing.expectEqual(@as(u32, 0), pixels[36 * 120 + 19]);
+        try std.testing.expectEqual(@as(u32, 0), pixels[0]);
+        @memset(&pixels, 0);
+        paintButton(&button, .{ .label = "", .variant = .ghost, .on_click = Callback.click }, &r);
+        try std.testing.expectEqual(@as(u32, 0), pixels[18 * 120 + 19]);
+        r.control_backing = null;
+        paintButton(&button, button.kind.button, &r);
+        try std.testing.expect(pixels[18 * 120 + 19] >> 24 < 255);
+    }
+}
+
 test "translucent interior blend matches the float path within a unit" {
     // The interior fast path and the edge/corner path meet along every fill's
     // border, so their results have to agree to the eye: check the integer

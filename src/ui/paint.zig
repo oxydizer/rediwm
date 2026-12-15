@@ -151,6 +151,9 @@ pub const Renderer = struct {
     ink_route: ?InkRoute = null,
     // Optional palette for a panel without changing the process-wide theme.
     palette: ?theme.Theme = null,
+    /// Optional opaque base for filled controls over a moving backdrop.
+    /// The surrounding panel and intentionally clear controls stay transparent.
+    control_backing: ?[3]f32 = null,
     pixels: []u32,
     width: i32, // device px
     height: i32, // device px
@@ -167,6 +170,19 @@ pub const Renderer = struct {
     /// first fill over it needs no blending — source-over onto transparent is
     /// the source — so it can be stored outright. Any draw clears the flag.
     clean: bool = false,
+
+    /// Precompose a translucent control face against its solid local base.
+    /// Keep the theme's tint strength, without sampling smoke behind it.
+    pub fn controlFace(renderer: *const Renderer, color: [4]f32) [4]f32 {
+        const backing = renderer.control_backing orelse return color;
+        if (color[3] <= 0 or color[3] >= 1) return color;
+        return .{
+            std.math.lerp(backing[0], color[0], color[3]),
+            std.math.lerp(backing[1], color[1], color[3]),
+            std.math.lerp(backing[2], color[2], color[3]),
+            1,
+        };
+    }
 
     pub fn effectiveClip(renderer: *const Renderer) ?ClipRect {
         if (renderer.damage_clip) |damage| return intersectClip(renderer.clip, damage);

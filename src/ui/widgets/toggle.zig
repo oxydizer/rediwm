@@ -43,7 +43,7 @@ pub fn paint(renderer: *Renderer, box: Rect, opts: Options) void {
     }
     renderer.fillRect(box.x, box.y, box.w, box.h, .{
         .relief = if (opts.disabled) .flat else palette.toggle_track_relief,
-        .color = track,
+        .color = renderer.controlFace(track),
         .radius = radius,
         .border_width = if (opts.focused and !opts.disabled) 2 else 0,
         .border_color = palette.controlFocusColor(),
@@ -51,7 +51,7 @@ pub fn paint(renderer: *Renderer, box: Rect, opts: Options) void {
     const inset: f32 = 2;
     const side = @max(0, box.h - inset * 2);
     const x = box.x + inset + (box.w - 2 * inset - side) * restPosition(opts);
-    renderer.fillRect(x, box.y + inset, side, side, .{ .relief = if (opts.disabled) .flat else palette.toggle_thumb_relief, .color = thumb, .radius = if (opts.style == .settings) palette.toggle_thumb_radius else side / 2 });
+    renderer.fillRect(x, box.y + inset, side, side, .{ .relief = if (opts.disabled) .flat else palette.toggle_thumb_relief, .color = renderer.controlFace(thumb), .radius = if (opts.style == .settings) palette.toggle_thumb_radius else side / 2 });
 }
 
 /// Recessed track and raised knob, contained in the control's damage bounds.
@@ -117,11 +117,14 @@ fn paintShaded(renderer: *Renderer, box: Rect, opts: Options, tokens: theme.Them
             const alpha = knob[3] * knob_coverage;
             const out_alpha = alpha + color[3] * (1 - alpha);
             if (out_alpha <= 0) continue;
+            const face = renderer.controlFace(.{
+                (knob[0] * alpha + color[0] * color[3] * (1 - alpha)) / out_alpha,
+                (knob[1] * alpha + color[1] * color[3] * (1 - alpha)) / out_alpha,
+                (knob[2] * alpha + color[2] * color[3] * (1 - alpha)) / out_alpha,
+                out_alpha * opacity,
+            });
             text.blendPixel(&renderer.pixels[@intCast(py * renderer.width + px)], .{
-                .r = (knob[0] * alpha + color[0] * color[3] * (1 - alpha)) / out_alpha,
-                .g = (knob[1] * alpha + color[1] * color[3] * (1 - alpha)) / out_alpha,
-                .b = (knob[2] * alpha + color[2] * color[3] * (1 - alpha)) / out_alpha,
-                .a = out_alpha * opacity,
+                .r = face[0], .g = face[1], .b = face[2], .a = face[3],
             }, coverage);
         }
     }

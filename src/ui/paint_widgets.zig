@@ -314,7 +314,7 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
     // faint hold after a change (`widgets/slider.zig`).
     const tint = data.feel.accent;
     const track_color = lerp4(palette.slider_track, .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.slider_track_tint_alpha * palette.accent[3] }, tint);
-    renderer.fillRect(widget.computed_x, track_y, w, track_h, .{ .relief = palette.slider_track_relief, .color = track_color, .radius = track_h / 2 });
+    renderer.fillRect(widget.computed_x, track_y, w, track_h, .{ .relief = palette.slider_track_relief, .color = renderer.controlFace(track_color), .radius = track_h / 2 });
 
     const frac = if (data.max > data.min) std.math.clamp((data.value - data.min) / (data.max - data.min), 0, 1) else 0;
     const fill_w = frac * w;
@@ -324,7 +324,7 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
 
     const thumb_offset = fill_w - thumb_w / 2;
     const thumb_x = widget.computed_x + if (settings) std.math.clamp(thumb_offset, 0, @max(0, w - thumb_w)) else thumb_offset;
-    renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) @min(palette.slider_thumb_radius, thumb_h / 2) else palette.slider_thumb_size / 2 });
+    renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = renderer.controlFace(palette.control_thumb), .radius = if (settings) @min(palette.slider_thumb_radius, thumb_h / 2) else palette.slider_thumb_size / 2 });
 }
 
 fn disabledSliderPalette(palette: theme.Theme) theme.Theme {
@@ -352,7 +352,7 @@ pub fn paintPill(widget: *const Widget, style: TextStyle, renderer: *Renderer) v
     const glow = std.math.clamp(style.glow, 0, 1);
     const wash = lerp4(palette.pill_bg, .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.pill_active_alpha * palette.accent[3] }, glow);
     renderer.fillRect(x, y, w, h, .{
-        .color = wash,
+        .color = renderer.controlFace(wash),
         .radius = h / 2,
         .relief = palette.pill_relief,
         .border_width = 1,
@@ -523,7 +523,7 @@ pub fn paintSelect(widget: *const Widget, data: layout.SelectData, renderer: *Re
     const y = widget.computed_y;
     const w = widget.computed_width;
     const h = widget.computed_height;
-    renderer.fillRect(x, y, w, h, .{ .relief = if (data.disabled) .flat else if (data.open) palette.button_pressed_relief else palette.select_relief, .color = if (hovered and !data.disabled) palette.surface_hover else palette.surface, .radius = palette.radius, .border_width = 1, .border_color = if (focused or data.open) palette.accent else if (hovered and !data.disabled) palette.border_hover else palette.border });
+    renderer.fillRect(x, y, w, h, .{ .relief = if (data.disabled) .flat else if (data.open) palette.button_pressed_relief else palette.select_relief, .color = renderer.controlFace(if (hovered and !data.disabled) palette.surface_hover else palette.surface), .radius = palette.radius, .border_width = 1, .border_color = if (focused or data.open) palette.accent else if (hovered and !data.disabled) palette.border_hover else palette.border });
     const valid = if (data.selected) |i| i < data.labels.len else false;
     const icon_width: f32 = if (valid and data.selected.? < data.icons.len) 24 else 0;
     if (icon_width > 0) renderer.drawIcon(x + 12, y + (h - 16) / 2, 16, 16, .{ .id = data.icons[data.selected.?], .color = if (data.disabled) palette.faint else palette.dim });

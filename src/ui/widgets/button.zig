@@ -346,7 +346,7 @@ pub fn paintBackground(renderer: *Renderer, box: Rect, opts: Options, state: Sta
     if (background[3] > 0 or border_w > 0) {
         renderer.fillRect(box.x, box.y, box.w, box.h, .{
             .relief = if (adaptive_hover) .flat else relief,
-            .color = background,
+            .color = if (opts.variant == .primary or opts.variant == .secondary) renderer.controlFace(background) else background,
             .radius = radius,
             .border_width = border_w,
             .border_color = if (ring) palette.controlFocusColor() else if (opts.destructive and !disabled) palette.danger else mixColor(palette.border_soft, palette.border, hover),

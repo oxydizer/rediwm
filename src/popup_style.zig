@@ -23,13 +23,22 @@ pub const Surface = struct {
     /// A background material replaces the root fill.
     material: bool = false,
     clear_air: bool = false,
+    /// Smoke is drawn under the panel buffer but can show through a translucent control.
+    smoke_behind_controls: bool = false,
 };
 
 /// The surface of a popup whose projector is `on`.
 pub fn surfaceFor(server: *const Server, on: bool) Surface {
     const laser_scene = @import("effects/laser_scene.zig");
     var surface: Surface = if (on) .{ .projected = true, .alpha = laser_scene.popupSurfaceAlpha(server) orelse 1, .blur = laser_scene.blur(server) } else .{};
+    const config = server.config.compositor;
+    const haze = @import("effects/popup_material.zig").beamHaze(config);
+    if (on and server.ribbons_ready) {
+        surface.smoke_behind_controls = (config.projection_beams and haze > 0) or
+            (config.projection_widget_focus and config.projection_haze > 0);
+    }
     if (material_scene.current(server)) |look| {
+        surface.smoke_behind_controls = surface.smoke_behind_controls or (on and look.smoke > 0);
         surface.material = true;
         surface.clear_air = look.preset == .clear;
         surface.blur = @max(surface.blur, look.blur);
@@ -79,6 +88,7 @@ pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn
 pub fn background(renderer: *ui.paint.Renderer, buf: *PanelBuffer, width: f32, height: f32, tail: f32, tip: f32, top: bool, surface: Surface) void {
     const palette = renderer.palette.?;
     var popup_bg = palette.popup_bg orelse palette.window_bg;
+    renderer.control_backing = if (surface.smoke_behind_controls) popup_bg[0..3].* else null;
     if (palette.popup_bg == null) popup_bg[3] = 1;
     const border = palette.popup_border orelse palette.border_hover;
     if (surface.material) {
@@ -154,7 +164,7 @@ pub fn cardPalette(theme: ui.theme.Theme) ui.theme.Theme {
 pub fn card(renderer: *ui.paint.Renderer, x: f32, y: f32, w: f32, h: f32) void {
     const palette = renderer.palette.?;
     renderer.fillRect(x, y, w, h, .{
-        .color = palette.popup_card_bg orelse palette.surface_hover,
+        .color = renderer.controlFace(palette.popup_card_bg orelse palette.surface_hover),
         .radius = palette.popup_card_radius,
         .border_width = if (palette.popup_card_border != null) 1 else 0,
         .border_color = palette.popup_card_border orelse palette.border_soft,
