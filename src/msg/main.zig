@@ -313,6 +313,7 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
             .shell_state => try printUnwrappedJson(ok_val, "ShellState"),
             .keyboard_layouts => try printUnwrappedJson(ok_val, "KeyboardLayouts"),
             .input_sources => try printUnwrappedJson(ok_val, "InputSources"),
+            .touchscreens => try printUnwrappedJson(ok_val, "Touchscreens"),
             .text_input => try printUnwrappedJson(ok_val, "TextInput"),
             .input_state => try printUnwrappedJson(ok_val, "InputState"),
             .hit_test => try printUnwrappedJson(ok_val, "HitTest"),

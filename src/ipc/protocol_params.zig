@@ -209,6 +209,11 @@ pub fn requiredText(allocator: std.mem.Allocator, fields: std.json.ObjectMap, ke
     if (value != .string or value.string.len == 0 or value.string.len > max or std.mem.indexOfScalar(u8, value.string, 0) != null) return error.InvalidRequest;
     return allocator.dupe(u8, value.string);
 }
+
+/// `requiredText`'s check, without the copy.
+fn validText(value: std.json.Value, max: usize) bool {
+    return value == .string and value.string.len != 0 and value.string.len <= max and std.mem.indexOfScalar(u8, value.string, 0) == null;
+}
 pub fn persistParam(fields: std.json.ObjectMap) ParseError!bool {
     const value = fields.get("persist") orelse return true;
     if (value != .bool) return error.InvalidRequest;
@@ -234,6 +239,18 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
         .switch_input_source => {
             const fields = params orelse return error.InvalidRequest;
             return .{ .switch_input_source = try layoutTarget(fields.get("source") orelse return error.InvalidRequest) };
+        },
+        .set_touch_mapping => {
+            const fields = params orelse return error.InvalidRequest;
+            const id_v = fields.get("id") orelse return error.InvalidRequest;
+            const output_v = fields.get("output") orelse return error.InvalidRequest;
+            // Validate both before allocating either, so a rejected request
+            // cannot leak its peer's copy.
+            if (!validText(id_v, 1024) or !validText(output_v, 256)) return error.InvalidRequest;
+            return .{ .set_touch_mapping = .{
+                .id = try requiredText(allocator, fields, "id", 1024),
+                .output = try requiredText(allocator, fields, "output", 256),
+            } };
         },
         .focus_window => {
             const fields = params orelse return error.InvalidRequest;

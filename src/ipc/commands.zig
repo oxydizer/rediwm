@@ -787,6 +787,22 @@ pub const specs = [_]CommandSpec{
         .cli = .{ .name = "panels", .aliases = &.{"list-panels"}, .synopsis = "" },
     },
     .{
+        .id = .get_touchscreens,
+        .kind = .query,
+        .description = "List touchscreens with their stable ids, stored display assignment and effective mapping",
+        .params_schema = "{}",
+        .description_order = 116,
+        .cli = .{ .name = "touchscreens", .synopsis = "" },
+    },
+    .{
+        .id = .set_touch_mapping,
+        .kind = .action,
+        .description = "Assign a touchscreen to a connected display, or restore automatic mapping",
+        .params_schema = "{\"id\": string, \"output\": string | \"auto\"}",
+        .description_order = 117,
+        .cli = .{ .name = "touch-mapping", .synopsis = "<touchscreen-id> <output|auto>" },
+    },
+    .{
         .id = .click_widget,
         .automation = true,
         .kind = .action,

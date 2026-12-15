@@ -112,6 +112,10 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
             try writer.writeAll("}}\n");
         },
         .input_sources => try writer.writeAll("{\"version\":1,\"command\":\"get_input_sources\"}\n"),
+        .touchscreens => try writer.writeAll("{\"version\":1,\"command\":\"get_touchscreens\"}\n"),
+        .touch_mapping => |args| {
+            try writer.print("{{\"version\":1,\"command\":\"set_touch_mapping\",\"params\":{{\"id\":{f},\"output\":{f}}}}}\n", .{ std.json.fmt(args.id, .{}), std.json.fmt(args.output, .{}) });
+        },
         .switch_input_source => |target| {
             try writer.writeAll("{\"version\":1,\"command\":\"switch_input_source\",\"params\":{\"source\":");
             switch (target) {
