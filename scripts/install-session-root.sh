@@ -139,6 +139,18 @@ for pack in "$release_dir"/share/rediwm/themes/*/; do
     rm -rf "${datadir}/rediwm/themes/$name"
     mv -T "${datadir}/rediwm/themes/.$name-new" "${datadir}/rediwm/themes/$name"
 done
+# Plymouth splash themes (rediwm-<theme>). Plymouth looks only in its own
+# datadir, whatever rediwm's prefix; select one with plymouth-set-default-theme.
+for splash in "$release_dir"/share/plymouth/themes/rediwm-*/; do
+    [ -d "$splash" ] || continue
+    name=$(basename "$splash")
+    install -d "${system_data}/plymouth/themes"
+    rm -rf "${system_data}/plymouth/themes/.$name-new"
+    cp -R "$splash" "${system_data}/plymouth/themes/.$name-new"
+    chmod -R u=rwX,go=rX "${system_data}/plymouth/themes/.$name-new"
+    rm -rf "${system_data}/plymouth/themes/$name"
+    mv -T "${system_data}/plymouth/themes/.$name-new" "${system_data}/plymouth/themes/$name"
+done
 for binary in $programs; do
     mv -fT "$stage/$binary" "${bindir}/$binary"
 done

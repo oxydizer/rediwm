@@ -1,4 +1,5 @@
-//! Installed data: portals, sessions, polkit policy, wallpapers and cursors.
+//! Installed data: portals, sessions, polkit policy, wallpapers, cursors and
+//! the Plymouth splash themes.
 
 const std = @import("std");
 const Context = @import("context.zig").Context;
@@ -75,4 +76,34 @@ pub fn add(ctx: Context) void {
     install_cursors.addFileArg(b.path("assets/neumorph/themes.tar.xz"));
     install_cursors.addDirectoryArg(support.installed(.prefix, "share/icons"));
     b.getInstallStep().dependOn(&install_cursors.step);
+
+    // Plymouth splash themes, one per shipped theme with relief, rendered
+    // from its colours (plans/greeter-handover.md, "After stage 5").
+    const splashgen = b.addExecutable(.{
+        .name = "rediwm-splashgen",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/splash_theme_gen.zig"),
+            .target = b.graph.host,
+            .optimize = .safe,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    splashgen.root_module.linkSystemLibrary("librsvg-2.0", .{});
+    splashgen.root_module.linkSystemLibrary("cairo", .{});
+    splashgen.root_module.addImport("c_gfx", support.cHeader(b, b.graph.host, .safe, b.path("src/c/gfx.h"), &support.gfx_libs));
+    const splashgen_run = b.addRunArtifact(splashgen);
+    splashgen_run.addDirectoryArg(b.path("assets/themes"));
+    splashgen_run.addFileArg(b.path("assets/redi-logo.svg"));
+    splashgen_run.addFileArg(b.path("data/plymouth/rediwm.script.in"));
+    const splash_themes = splashgen_run.addOutputDirectoryArg("plymouth-themes");
+    // Plymouth's datadir, not rediwm's prefix: scripts/install-session-root.sh
+    // installs them there.
+    splashgen_run.addArg("/usr/share/plymouth/themes");
+    b.installDirectory(.{
+        .source_dir = splash_themes,
+        .install_dir = .prefix,
+        .install_subdir = "share/plymouth/themes",
+    });
 }
