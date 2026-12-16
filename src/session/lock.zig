@@ -90,6 +90,9 @@ pub const Lock = struct {
     /// it (one layout, or the greeter). Copied, so painting needs no server.
     layout_label: [24]u8 = undefined,
     layout_label_len: u8 = 0,
+    /// Greeter only: the fade to the quiet frame after the session was
+    /// accepted (`greeter_leave.zig`).
+    leave: @import("greeter_leave.zig").State = .{},
 
     pub fn start(server: *Server) void {
         if (server.locker != null) return;
@@ -264,6 +267,7 @@ pub const Lock = struct {
     pub fn destroy(self: *Lock) void {
         if (self.client) |client| client.end();
         self.timer.remove();
+        @import("greeter_leave.zig").deinit(self);
         if (self.power_child) |child| child.detach();
         if (self.auth_source) |source| source.remove();
         if (self.auth) |auth| rediwm_auth_destroy(auth);

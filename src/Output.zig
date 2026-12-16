@@ -67,6 +67,9 @@ lock_view: @import("session/lock.zig").View,
 greeter_commit_seq: ?u32 = null,
 greeter_presented: bool = false,
 greeter_unveiled: bool = true,
+/// The greeter's quiet frame on this output (`session/greeter_leave.zig`).
+greeter_quiet: @import("session/greeter_leave.zig").Quiet = .none,
+greeter_quiet_seq: u32 = 0,
 server: *Server,
 id: usize = 0, // Live outputs are assigned a nonzero ID in create.
 wlr_output: *wlr.Output,

@@ -178,7 +178,7 @@ fn showResolved(input: *Input, name: [*:0]const u8) void {
     input.cursor.setXcursor(input.cursor_mgr, name);
 }
 
-pub const Hold = enum { startup, edge_chevrons };
+pub const Hold = enum { startup, edge_chevrons, greeter_leave };
 
 pub fn cursorImageHidden(input: *const Input) bool {
     return input.cursor_holds.count() != 0 or input.cursor_source == .hidden or

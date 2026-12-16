@@ -53,6 +53,15 @@ ext-session-lock) are in the root `AGENTS.md`.
   surface inhibitor only on a window with pointer or keyboard focus and never
   retries, so the bus path is what keeps videos awake.
 
+* **The greeter leaves on a quiet frame** (`greeter_leave.zig`): after
+  rediwm-dm accepts a session, the login UI fades out over the account
+  wallpaper (raised to full strength), the cursor is held hidden, and the
+  greeter exits once every lit output presented that frame (a timer bounds
+  it). Nothing on the way out may commit a disabled output or draw black:
+  that frame stays on screen for the session to rise out of
+  (`plans/greeter-handover.md`). `Reveal.cover` (fade to black) is only for
+  a greeter that is replaced (`.disconnected`).
+
 * `Lock.covered()` releases the lock-before-sleep inhibitor; the builtin lock
   also sets `Output.lock_commit_pending`.
 

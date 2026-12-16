@@ -93,6 +93,8 @@ pub const View = struct {
     controls_key: ?ControlsKey = null,
     revision: u64 = 0,
     content_ready: bool = false,
+    /// The greeter is leaving: `greeter_leave.apply` owns the opacities.
+    leaving: bool = false,
     width: i32 = 0,
     height: i32 = 0,
     scale: f32 = 0,
@@ -121,7 +123,8 @@ pub const View = struct {
         self.tree.node.setPosition(box.x, box.y);
         self.guard.setSize(box.width, box.height);
         col.setRect(self.guard, col.Straight.fromRgba(lockBackground()).premultiply());
-        self.wallpaper.setOpacity(ui.theme.global.lock_wallpaper_opacity);
+        // The greeter's way out raises the wallpaper (`greeter_leave.apply`).
+        if (!self.leaving) self.wallpaper.setOpacity(ui.theme.global.lock_wallpaper_opacity);
         self.tree.node.setEnabled(true);
         out.server.lock_tree.node.raiseToTop();
     }
@@ -166,8 +169,16 @@ pub const View = struct {
         self.controls_key = key;
     }
 
-    /// Returns whether the field's caret still wants frames.
+    /// Returns whether the field's caret, or the greeter's way out, still
+    /// wants frames.
     pub fn sync(self: *View, out: *Output) bool {
+        const animating = self.syncContent(out);
+        const lock = out.server.locker orelse return animating;
+        if (lock.leave.active and lock.client == null) return @import("greeter_leave.zig").apply(self, out, lock);
+        return animating;
+    }
+
+    fn syncContent(self: *View, out: *Output) bool {
         const lock = out.server.locker orelse return false;
         self.cover(out);
         // A lock client's surface replaces the built-in screen, which stays

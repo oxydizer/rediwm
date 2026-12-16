@@ -433,6 +433,7 @@ fn presentScene(output: *Output, scene_output: *SceneOutput, timing: *trace.Fram
             }
         }
     }
+    @import("../session/greeter_leave.zig").framed(output, should_commit, committed);
     const commit_duration = stats.nowNs() -% started;
     stats.global_stats.scene_commit_cpu.record(commit_duration);
     if (!committed) {
@@ -509,6 +510,7 @@ pub fn handlePresent(listener: *wl.Listener(*wlr.Output.event.Present), event: *
     trace.presented(event);
     if (vrr.active(output)) output.commit_refresh = .{} else output.commit_refresh.presented(event);
     late.notePresent(output, event);
+    @import("../session/greeter_leave.zig").presented(output, event.commit_seq);
     if (event.presented and output.greeter_commit_seq == event.commit_seq) {
         output.greeter_presented = true;
         @import("../session/greeter_ready.zig").check(output.server);
