@@ -19,24 +19,16 @@ pub const windows_view = @import("menu_view_windows.zig");
 
 pub const View = enum { home, all, search };
 
-/// What the menu knows of an application's open windows.
-pub const Running = struct {
-    windows: u32 = 0,
-    /// The workspace all of them are on, when workspaces are in use and
-    /// they share one.
-    workspace: ?u8 = null,
-};
-
 pub const Item = struct {
     /// Index into the model's results: what clicks, pins and drags act on.
     index: usize,
     name: []const u8,
-    /// A tile's second line is its status; a row's is this.
+    /// Secondary text for list rows, such as the application category.
     detail: []const u8 = "",
     pinned: bool = false,
     /// Settings and the loading placeholder cannot be pinned or forgotten.
     pinnable: bool = true,
-    running: Running = .{},
+    window_count_label: []const u8 = "",
     fallback_icon: layout.IconId = .generic,
     /// A keyboard shortcut (commands), drawn faint on the right of a row.
     hint: []const u8 = "",
@@ -47,6 +39,7 @@ pub const Callback = *const fn (owner: ?*anyopaque, id: usize) void;
 pub const Callbacks = struct {
     owner: ?*anyopaque,
     open_tile: Callback,
+    launch_tile: Callback,
     open_row: Callback,
     toggle_pin: Callback,
     forget: Callback,
@@ -88,7 +81,7 @@ pub const Spec = struct {
 
 pub const tile_icon: f32 = 28;
 pub const row_icon: f32 = 28;
-pub const tile_height: f32 = 80;
+pub const tile_height: f32 = 86;
 pub const row_height: f32 = 46;
 pub const tile_gap: f32 = 6;
 pub const body_pad_x: f32 = 12;
@@ -103,24 +96,6 @@ pub fn showsList(spec: Spec) bool {
 pub fn tileWidth(width: f32, columns: usize) f32 {
     const count: f32 = @floatFromInt(@max(columns, 1));
     return @floor((width - 2 * body_pad_x - bar_room - (count - 1) * tile_gap) / count);
-}
-
-/// "WS 2", "3 open" or "Launch": a tile's status line.
-pub fn status(buf: []u8, running: Running) []const u8 {
-    if (running.windows == 0) return i18n.tr("Launch");
-    if (running.windows == 1) if (running.workspace) |workspace| return workspaceLabel(buf, workspace);
-    return i18n.fmt(buf, i18n.tr("{count} open"), .{ .count = running.windows }) catch "";
-}
-
-/// "WS 2" or "3 win": a row's running badge.
-pub fn badge(buf: []u8, running: Running) []const u8 {
-    if (running.windows == 1) if (running.workspace) |workspace| return workspaceLabel(buf, workspace);
-    return i18n.fmt(buf, i18n.tr("{count} win"), .{ .count = running.windows }) catch "";
-}
-
-fn workspaceLabel(buf: []u8, number: u8) []const u8 {
-    // i18n: short for workspace, as in "WS 2".
-    return i18n.fmt(buf, i18n.tr("WS {number}"), .{ .number = number }) catch "";
 }
 
 pub fn build(a: Allocator, spec: Spec, theme: Theme) !Widget {
@@ -296,8 +271,6 @@ fn tileStyle(theme: Theme, selected: bool) layout.RectStyle {
 }
 
 fn tile(a: Allocator, item: Item, width: f32, selected: bool, callbacks: Callbacks, theme: Theme) !Widget {
-    var status_buf: [32]u8 = undefined;
-    const running = item.running.windows > 0;
     const kids = try a.dupe(Widget, &.{
         // Pin (recent) top-left, Remove top-right; empty until hovered.
         .{
@@ -306,8 +279,10 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, callbacks: Callbac
             .direction = .row,
             .justify = .space_between,
             .width = .{ .percent = 1 },
-            .height = .{ .fixed = slot },
-            .margin = .{ .bottom = -14 },
+            // The corner buttons use a full slot but share vertical space
+            // with the centered app icon.
+            .height = .{ .fixed = 8 },
+            .margin = .{ .bottom = 8 - slot },
             .children = try a.dupe(Widget, &.{ emptySlot("slot_left"), emptySlot("slot_right") }),
         },
         .{
@@ -321,14 +296,16 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, callbacks: Callbac
             .height = .{ .fixed = 17 },
         },
         .{
-            .kind = .{ .text = .{
-                .content = try a.dupe(u8, status(&status_buf, item.running)),
-                .font_size = 10,
-                .family = .mono,
-                .color = if (running) theme.accent else theme.faint,
-                .contrast_faint = !running,
-            } },
-            .height = .{ .fixed = 13 },
+            .name = "tile_window_actions",
+            .kind = .container,
+            .direction = .row,
+            .justify = .space_between,
+            .width = .{ .percent = 1 },
+            .height = .{ .fixed = slot },
+            .children = try a.dupe(Widget, &.{
+                emptySlot("tile_launch"),
+                countSlot(item.window_count_label),
+            }),
         },
     });
     return .{
@@ -344,8 +321,8 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, callbacks: Callbac
         } },
         .direction = .column,
         .@"align" = .center,
-        .gap = 3,
-        .padding = .{ .top = 4, .left = 4, .right = 4, .bottom = 6 },
+        .gap = 2,
+        .padding = .{ .top = 4, .left = 4, .right = 4, .bottom = 3 },
         .width = .{ .fixed = width },
         .height = .{ .fixed = tile_height },
         .children = kids,
@@ -372,11 +349,7 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, theme
         .width = .{ .flex = 1 },
         .children = try text_kids.toOwnedSlice(a),
     });
-    if (item.running.windows > 0) {
-        var buf: [32]u8 = undefined;
-        try kids.append(a, .{ .kind = .{ .icon = .{ .id = .layers, .color = theme.accent } }, .width = .{ .fixed = 13 }, .height = .{ .fixed = 13 } });
-        try kids.append(a, .{ .kind = .{ .text = .{ .content = try a.dupe(u8, badge(&buf, item.running)), .font_size = 10.5, .family = .mono, .color = theme.accent } } });
-    }
+    if (item.window_count_label.len > 0) try kids.append(a, countSlot(item.window_count_label));
     if (item.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = item.hint, .font_size = 10.5, .family = .mono, .color = theme.faint } } });
     try kids.append(a, emptySlot("slot_right"));
     return .{
@@ -401,6 +374,38 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, theme
     };
 }
 
+fn launchButton(index: usize, callbacks: Callbacks) layout.WidgetKind {
+    return .{ .button = .{
+        .label = i18n.tr("Open New Window"),
+        .icon = .plus,
+        .icon_scale = 0.65,
+        .variant = .ghost,
+        .size = .sm,
+        .owner = callbacks.owner,
+        .id = index,
+        .on_click = callbacks.launch_tile,
+    } };
+}
+
+fn countSlot(label: []const u8) Widget {
+    if (label.len == 0) return emptySlot("count_placeholder");
+    var widget = emptySlot("window_count");
+    widget.width = .{ .fixed = @max(slot, 6 + 9 * @as(f32, @floatFromInt(label.len))) };
+    return widget;
+}
+
+fn countButton(label: []const u8, id: usize, callbacks: Callbacks, on_click: Callback) ?layout.WidgetKind {
+    if (label.len == 0) return null;
+    return .{ .button = .{
+        .label = label,
+        .variant = .ghost,
+        .size = .sm,
+        .owner = callbacks.owner,
+        .id = id,
+        .on_click = on_click,
+    } };
+}
+
 fn emptySlot(name: []const u8) Widget {
     return .{ .name = name, .kind = .container, .width = .{ .fixed = slot }, .height = .{ .fixed = slot } };
 }
@@ -411,34 +416,48 @@ pub const Actions = struct {
     pinned: bool,
     /// A recent tile can be forgotten; a pinned tile is unpinned instead.
     forgettable: bool,
+    window_count_label: []const u8 = "",
 };
 
-/// Shows or hides the Pin / Remove buttons of a tile or row in place.
+const ActionSlots = struct {
+    left: ?*Widget = null,
+    right: ?*Widget = null,
+    launch: ?*Widget = null,
+    count: ?*Widget = null,
+};
+
+/// Shows or hides the app's controls without moving its icon or name.
 pub fn revealActions(item: *Widget, actions: ?Actions, callbacks: Callbacks) void {
     const is_tile = item.kind == .row and std.mem.eql(u8, item.name orelse "", "app_tile");
-    var left: ?*Widget = null;
-    var right: ?*Widget = null;
-    findSlots(item, &left, &right);
+    var slots: ActionSlots = .{};
+    findSlots(item, &slots);
+    setSlot(slots.count, if (actions) |act|
+        countButton(act.window_count_label, item.kind.row.id, callbacks, if (is_tile) callbacks.open_tile else callbacks.open_row)
+    else
+        null);
     if (is_tile) {
+        setSlot(slots.launch, if (actions) |act| launchButton(act.index, callbacks) else null);
         // Pinned tiles: × unpins. Recent tiles: pin on the left, × forgets.
-        setSlot(left, if (actions) |act| if (!act.pinned) pinButton(act, callbacks, false) else null else null);
-        setSlot(right, if (actions) |act| if (act.pinned)
+        setSlot(slots.left, if (actions) |act| if (!act.pinned) pinButton(act, callbacks, false) else null else null);
+        setSlot(slots.right, if (actions) |act| if (act.pinned)
             closeButton(act, callbacks, i18n.tr("Remove from Pinned"), callbacks.toggle_pin)
         else if (act.forgettable)
             closeButton(act, callbacks, i18n.tr("Remove from Recent"), callbacks.forget)
         else
             null else null);
     } else {
-        setSlot(right, if (actions) |act| pinButton(act, callbacks, true) else null);
+        setSlot(slots.right, if (actions) |act| pinButton(act, callbacks, true) else null);
     }
 }
 
-fn findSlots(widget: *Widget, left: *?*Widget, right: *?*Widget) void {
+fn findSlots(widget: *Widget, slots: *ActionSlots) void {
     for (widget.children) |*child| {
         const name = child.name orelse "";
-        if (std.mem.eql(u8, name, "slot_left")) left.* = child;
-        if (std.mem.eql(u8, name, "slot_right")) right.* = child;
-        if (child.kind == .container) findSlots(child, left, right);
+        if (std.mem.eql(u8, name, "slot_left")) slots.left = child;
+        if (std.mem.eql(u8, name, "slot_right")) slots.right = child;
+        if (std.mem.eql(u8, name, "tile_launch")) slots.launch = child;
+        if (std.mem.eql(u8, name, "window_count")) slots.count = child;
+        if (child.kind == .container) findSlots(child, slots);
     }
 }
 
@@ -644,13 +663,4 @@ test "grid movement keeps the column and crosses between pinned and recent" {
     // No pins: recent alone.
     try std.testing.expectEqual(@as(?usize, 1), gridMove(0, 3, 4, 1, .up));
     try std.testing.expectEqual(@as(?usize, null), gridMove(0, 0, 4, null, .down));
-}
-
-test "status lines" {
-    var buf: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("Launch", status(&buf, .{}));
-    try std.testing.expectEqualStrings("WS 2", status(&buf, .{ .windows = 1, .workspace = 2 }));
-    try std.testing.expectEqualStrings("1 open", status(&buf, .{ .windows = 1 }));
-    try std.testing.expectEqualStrings("3 open", status(&buf, .{ .windows = 3, .workspace = 1 }));
-    try std.testing.expectEqualStrings("3 win", badge(&buf, .{ .windows = 3 }));
 }

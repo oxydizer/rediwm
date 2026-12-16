@@ -12,6 +12,7 @@ fn noQuery(_: ?*anyopaque, _: usize, _: []const u8) void {}
 const callbacks: view.Callbacks = .{
     .owner = null,
     .open_tile = noop,
+    .launch_tile = noop,
     .open_row = noop,
     .toggle_pin = noop,
     .forget = noop,
@@ -23,29 +24,29 @@ const callbacks: view.Callbacks = .{
 };
 
 const pinned = [_]view.Item{
-    .{ .index = 0, .name = "Firefox", .pinned = true, .running = .{ .windows = 1, .workspace = 1 }, .fallback_icon = .browser },
-    .{ .index = 1, .name = "Files", .pinned = true, .running = .{ .windows = 2, .workspace = 1 }, .fallback_icon = .folder },
+    .{ .index = 0, .name = "Firefox", .pinned = true, .window_count_label = "1", .fallback_icon = .browser },
+    .{ .index = 1, .name = "Files", .pinned = true, .window_count_label = "2", .fallback_icon = .folder },
     .{ .index = 2, .name = "RediTerm", .pinned = true, .fallback_icon = .terminal },
     .{ .index = 3, .name = "Text Editor", .pinned = true, .fallback_icon = .edit },
-    .{ .index = 4, .name = "Visual Studio Code", .pinned = true, .running = .{ .windows = 1, .workspace = 3 }, .fallback_icon = .edit },
+    .{ .index = 4, .name = "Visual Studio Code", .pinned = true, .window_count_label = "1", .fallback_icon = .edit },
     .{ .index = 5, .name = "Signal", .pinned = true, .fallback_icon = .notification },
 };
 const recent = [_]view.Item{
     .{ .index = 6, .name = "Calculator", .fallback_icon = .divide },
-    .{ .index = 7, .name = "System Monitor", .running = .{ .windows = 1, .workspace = 2 }, .fallback_icon = .cpu },
+    .{ .index = 7, .name = "System Monitor", .window_count_label = "1", .fallback_icon = .cpu },
     .{ .index = 8, .name = "Image Viewer", .fallback_icon = .crop },
     .{ .index = 9, .name = "Thunderbird Mail", .fallback_icon = .globe },
-    .{ .index = 10, .name = "Steam", .running = .{ .windows = 3 }, .fallback_icon = .generic },
+    .{ .index = 10, .name = "Steam", .window_count_label = "3", .fallback_icon = .generic },
 };
 const rows = [_]view.Item{
     .{ .index = 0, .name = "Calculator", .detail = "· Utility", .fallback_icon = .divide },
-    .{ .index = 1, .name = "Files", .detail = "· System", .pinned = true, .running = .{ .windows = 2, .workspace = 1 }, .fallback_icon = .folder },
-    .{ .index = 2, .name = "Firefox", .detail = "· Network", .pinned = true, .running = .{ .windows = 1, .workspace = 1 }, .fallback_icon = .browser },
+    .{ .index = 1, .name = "Files", .detail = "· System", .pinned = true, .window_count_label = "2", .fallback_icon = .folder },
+    .{ .index = 2, .name = "Firefox", .detail = "· Network", .pinned = true, .window_count_label = "1", .fallback_icon = .browser },
     .{ .index = 3, .name = "GIMP", .detail = "· Graphics", .fallback_icon = .crop },
     .{ .index = 4, .name = "Image Viewer", .detail = "· Graphics", .fallback_icon = .crop },
     .{ .index = 5, .name = "RediTerm", .detail = "· System", .fallback_icon = .terminal },
     .{ .index = 6, .name = "Signal", .detail = "· Network", .fallback_icon = .notification },
-    .{ .index = 7, .name = "Steam", .detail = "· Game", .running = .{ .windows = 3 }, .fallback_icon = .generic },
+    .{ .index = 7, .name = "Steam", .detail = "· Game", .window_count_label = "3", .fallback_icon = .generic },
     .{ .index = 8, .name = "System Monitor", .detail = "· System", .fallback_icon = .cpu },
 };
 
@@ -110,7 +111,11 @@ fn find(widget: *Widget, name: []const u8) ?*Widget {
 fn reveal(widget: *Widget, index: usize) void {
     if (widget.kind == .row and widget.kind.row.id == index) {
         widget.kind.row.state = .hover;
-        view.revealActions(widget, .{ .index = index, .pinned = index < pinned.len, .forgettable = true }, callbacks);
+        const is_tile = std.mem.eql(u8, widget.name orelse "", "app_tile");
+        const label = if (is_tile)
+            (if (index < pinned.len) pinned[index].window_count_label else recent[index - pinned.len].window_count_label)
+        else if (index < rows.len) rows[index].window_count_label else "";
+        view.revealActions(widget, .{ .index = index, .pinned = index < pinned.len, .forgettable = true, .window_count_label = label }, callbacks);
         return;
     }
     for (widget.children) |*child| reveal(child, index);
@@ -192,7 +197,7 @@ test "the centred launcher lays out and paints" {
     all.selected_row = 3;
     try renderAt("launcher-all", all, "amber-dusk", 4, 768, 540);
     const mixed = [_]view.Item{
-        .{ .index = 0, .name = "Files", .detail = "Browse the file system", .running = .{ .windows = 2, .workspace = 1 }, .fallback_icon = .folder },
+        .{ .index = 0, .name = "Files", .detail = "Browse the file system", .window_count_label = "2", .fallback_icon = .folder },
         .{ .index = 1, .name = "Firefox — Pull requests", .detail = "Window · Firefox · WS 1", .pinnable = false, .fallback_icon = .maximize },
         .{ .index = 2, .name = "Toggle Floating", .detail = "Toggle the focused window between floating and automatic tiling.", .hint = "Super+F", .pinnable = false, .fallback_icon = .keyboard },
     };
@@ -366,4 +371,70 @@ test "Start preview controls align with a compact pinned app header" {
     try std.testing.expect(!back.kind.row.child_hovered);
     try std.testing.expect(view.windows_view.syncActionHint(&root));
     try std.testing.expectEqualStrings("", hint.kind.text.content);
+}
+
+test "start menu views: app tiles fit launch and window controls in opposite bottom corners" {
+    const palette = ui.theme.shellPalette();
+    const items = [_]view.Item{
+        .{ .index = 0, .name = "Terminal", .window_count_label = "12" },
+        .{ .index = 1, .name = "Editor" },
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_]usize{ 4, 6 }, [_]f32{ 432, 768 }) |columns, panel_width| {
+        var s = spec(.home, "");
+        s.width = panel_width;
+        s.columns = columns;
+        s.pinned = &items;
+        s.recent = &.{};
+        var root = try view.build(arena.allocator(), s, palette);
+        root.width = .{ .fixed = panel_width };
+        root.height = .{ .fixed = 500 };
+        root.linkParents();
+        ui.measure.measureAtScale(&root, panel_width, 500, 1.5);
+        ui.arrange.arrange(&root, 0, 0, panel_width, 500);
+        const tile = find(&root, "app_tile").?;
+        const row = find(tile, "tile_window_actions").?;
+        const launch = &row.children[0];
+        const count = &row.children[1];
+        try std.testing.expectEqualStrings("Terminal", tile.children[2].kind.text.content);
+        try std.testing.expect(launch.kind == .container and count.kind == .container);
+        const launch_x = launch.computed_x + 5;
+        const count_x = count.computed_x + 5;
+        const y = launch.computed_y + 5;
+        try std.testing.expect(ui.input.findInteractive(ui.input.hitTest(&root, launch_x, y)) == tile);
+        try std.testing.expect(ui.input.findInteractive(ui.input.hitTest(&root, count_x, y)) == tile);
+        view.revealActions(tile, .{ .index = 0, .pinned = true, .forgettable = false, .window_count_label = "12" }, callbacks);
+        try std.testing.expectEqual(layout.IconId.plus, launch.kind.button.icon.?);
+        try std.testing.expectEqualStrings("12", count.kind.button.label);
+        try std.testing.expectEqual(launch.computed_y, count.computed_y);
+        try std.testing.expect(launch.computed_y >= tile.children[2].computed_y + tile.children[2].computed_height);
+        try std.testing.expect(launch.computed_y + launch.computed_height <= tile.computed_y + tile.computed_height);
+        try std.testing.expect(launch.computed_x + launch.computed_width <= count.computed_x);
+        try std.testing.expectEqual(tile.computed_x + tile.computed_width - 4, count.computed_x + count.computed_width);
+        try std.testing.expect(ui.input.hitTest(&root, launch.computed_x + 5, launch.computed_y + 5) == launch);
+        try std.testing.expect(ui.input.hitTest(&root, count.computed_x + 5, count.computed_y + 5) == count);
+        try std.testing.expect(find(&root, "count_placeholder") != null);
+        view.revealActions(tile, null, callbacks);
+        try std.testing.expect(launch.kind == .container and count.kind == .container);
+        try std.testing.expect(ui.input.findInteractive(ui.input.hitTest(&root, launch_x, y)) == tile);
+        try std.testing.expect(ui.input.findInteractive(ui.input.hitTest(&root, count_x, y)) == tile);
+    }
+}
+
+test "start menu views: an app list count uses the row position and disappears on hover leave" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var s = spec(.all, "");
+    s.rows = rows[1..2];
+    var root = try view.build(arena.allocator(), s, ui.theme.shellPalette());
+    root.linkParents();
+    const row = find(&root, "app_row").?;
+    const count = find(row, "window_count").?;
+    try std.testing.expect(count.kind == .container);
+    view.revealActions(row, .{ .index = 49, .pinned = true, .forgettable = false, .window_count_label = "2" }, callbacks);
+    try std.testing.expectEqualStrings("2", count.kind.button.label);
+    try std.testing.expectEqual(row.kind.row.id, count.kind.button.id);
+    view.revealActions(row, null, callbacks);
+    try std.testing.expect(count.kind == .container);
 }

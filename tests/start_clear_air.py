@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that Start adapts app names and Launch captions without recoloring the search field."""
+"""Check that Start adapts tile and row labels without recoloring the search field."""
 import argparse
 from pathlib import Path
 import tempfile
@@ -71,14 +71,14 @@ def run(binary, scale):
                 ipc.wait_for("menu_opened", timeout_ms=5000)
                 ipc.wait_for_panel_settled("start_menu", timeout_ms=5000)
                 widgets = ipc.get_widget_tree("start_menu")["widgets"]
-                caption = next((w for w in widgets if w["role"] == "text" and w.get("label") == "Launch" and w["visible"]), None)
-                assert caption is not None, widgets
-                caption_box = crop(caption)
+                tile_label = next(w for w in widgets if w["role"] == "text" and w.get("label") == label and w["visible"])
+                assert not any(w.get("name") == "tile_launch" and w["role"] == "button" and w["visible"] for w in widgets)
+                tile_label_box = crop(tile_label)
                 tile_dark = snapshot("tile-dark")
                 backdrop(235)
                 tile_light = snapshot("tile-light")
-                caption_matches = switched(tile_dark, tile_light, caption_box)
-                assert caption_matches >= 8, f"only {caption_matches} Launch caption pixels switched from light to dark"
+                tile_matches = switched(tile_dark, tile_light, tile_label_box)
+                assert tile_matches >= 8, f"only {tile_matches} tile label pixels switched from light to dark"
                 backdrop(24)
                 # A controlled single match gives the same row on every host.
                 ipc.key_down_up(44)

@@ -5120,10 +5120,6 @@ msgstr ""
 msgid "Last reported signal: {signal} dBm"
 msgstr ""
 
-#: src/start_menu/menu_view.zig
-msgid "Launch"
-msgstr ""
-
 #: src/start_menu/menu_keys.zig
 msgid "Launch failed. The application may have been removed."
 msgstr ""
@@ -6557,7 +6553,7 @@ msgstr ""
 msgid "Open Firefox"
 msgstr ""
 
-#: src/start_menu/menu_windows.zig
+#: src/start_menu/menu_view.zig
 msgid "Open New Window"
 msgstr ""
 
@@ -11901,10 +11897,6 @@ msgid_plural "{count} of {total} files ticked · {done} of {size} · into {path}
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/start_menu/menu_view.zig
-msgid "{count} open"
-msgstr ""
-
 #: src/transfers/popup_rows.zig
 msgid "{count} peers"
 msgstr ""
@@ -11939,10 +11931,6 @@ msgstr[1] ""
 
 #: src/files/app_archive_create.zig
 msgid "{count} selected items"
-msgstr ""
-
-#: src/start_menu/menu_view.zig
-msgid "{count} win"
 msgstr ""
 
 #: src/start_menu/menu_view_windows.zig

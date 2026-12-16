@@ -50,6 +50,8 @@ mode: Mode = .start,
 view: menu_start.View = .home,
 /// Result indices of the tiles shown, pinned first (tree arena).
 tile_indices: []usize = &.{},
+/// Current app items by tile position or list position, kept in the tree arena.
+view_items: []const @import("menu_view.zig").Item = &.{},
 pinned_count: usize = 0,
 /// The result whose tile or row shows its hover buttons.
 hover_item: ?usize = null,
