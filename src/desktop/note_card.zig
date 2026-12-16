@@ -212,7 +212,7 @@ pub const Card = struct {
         self.reveal_cursor = false;
         area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.body, face, palette, focus == .body, self.body.scroll));
         if (focus != null) {
-            if (trace_phase) |phase| paintFocusRail(cr, geo.panel, phase);
+            if (trace_phase) |phase| paintFocusRail(cr, geo.panel, phase, palette.accent);
         }
     }
 
@@ -331,7 +331,7 @@ fn paintPanel(cr: *c.cairo_t, geo: Geometry, opacity: u8, palette: ui.theme.Them
     c.cairo_fill(cr);
 }
 
-fn paintFocusRail(cr: *c.cairo_t, panel: Rect, phase: f32) void {
+fn paintFocusRail(cr: *c.cairo_t, panel: Rect, phase: f32, accent: [4]f32) void {
     const field = ui.widgets.field;
     const box = toBox(panel);
     const radius = @min(panel_corner_radius, box.w / 2, box.h / 2);
@@ -341,14 +341,14 @@ fn paintFocusRail(cr: *c.cairo_t, panel: Rect, phase: f32) void {
     // existing note raster instead of allocating another card-sized layer.
     const inset = field.trace_inset;
     cairo.roundedPath(cr, box.x + inset, box.y + inset, box.w - 2 * inset, box.h - 2 * inset, @max(0, radius - inset));
-    cairo.setSource(cr, .{ 1, 0.72, 0.24, 0.56 });
+    cairo.setSource(cr, field.traceColor(accent, 0, 0.56));
     c.cairo_set_line_width(cr, 1.2);
     c.cairo_stroke(cr);
 
-    cairo.setSource(cr, .{ 1, 0.72, 0.24, 0.42 });
+    cairo.setSource(cr, field.traceColor(accent, 0, 0.42));
     c.cairo_arc(cr, center.x, center.y, 1.85, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
-    cairo.setSource(cr, .{ 1, 0.93, 0.72, 0.95 });
+    cairo.setSource(cr, field.traceColor(accent, 0.55, 0.95));
     c.cairo_arc(cr, center.x, center.y, 0.95, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
 }

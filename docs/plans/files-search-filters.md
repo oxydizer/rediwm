@@ -10,7 +10,7 @@ Find files by name, modified time, location, or size without slowing ordinary na
 
 In search mode, lay out the controls inside the field from left to right:
 
-1. **Magnifier and chevron.** Keep the current search scope behavior. Use the same inset for drawing and hit testing. Keep the hover background inside the field so it cannot paint over the golden focus rim.
+1. **Magnifier and chevron.** Keep the current search scope behavior. Use the same inset for drawing and hit testing. Keep the hover background inside the field so it cannot paint over the themed focus rim.
 2. **Name field.** Give it the flexible space and protect a usable text area at narrow widths.
 3. **Active filter chips.** Use icons at all widths: a calendar for Modified, a folder for Location, and a scale for Size. When a new filter is applied, insert its chip immediately to the left of the funnel. Older chips move left. Editing an existing chip does not reorder it.
 4. **Funnel.** Keep it anchored on the right with the tooltip **Add search filter**. It opens the type picker. The separate toolbar plus keeps its existing action and position.
