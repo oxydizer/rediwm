@@ -108,7 +108,7 @@ pub fn pumpStagingCleanups(self: *Coordinator, now_ms: i64) ?i64 {
 
     while (iterator.next()) |entry| {
         const record = entry.value_ptr;
-        if (record.in_flight) continue;
+        if (record.in_flight or record.consuming_job != null) continue;
 
         if (record.retry_at_ms > now_ms) {
             next_deadline = if (next_deadline) |current|

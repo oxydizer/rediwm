@@ -28,6 +28,7 @@ pub const Offer = struct {
     proxy: *wl.DataOffer,
     uri: bool = false,
     files: bool = false,
+    archive: bool = false,
     gnome: bool = false,
     text: bool = false,
     utf8: bool = false,

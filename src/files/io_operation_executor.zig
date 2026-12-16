@@ -1115,8 +1115,10 @@ fn executeArchive(
 ) io_executor.WorkCompletion {
     const item = item_arg;
     const input = parseArchiveInput(&item.input) catch return failWork(item);
-    const stage = archive.temporary(allocator, input.staging_parent) catch
+    const stage = archive.temporary(allocator, input.staging_parent) catch |err| {
+        std.log.warn("Archive staging setup failed: {s}", .{@errorName(err)});
         return failWork(item);
+    };
 
     var selected_members: std.ArrayList([]const u8) = .empty;
     defer selected_members.deinit(allocator);

@@ -315,12 +315,14 @@ pub fn dropMotion(self: *App, x: f64, y: f64) bool {
 /// Content drops use the folder under the pointer, or the displayed folder
 /// on empty space. Archives, dialogs, and file choosers are not targets.
 pub fn dropDirectoryAt(self: *App, x: f64, y: f64) ?[]const u8 {
-    if (self.chooser != null or self.dialog != null or self.menu != null or self.history.archive_len > 0) return null;
+    if (self.chooser != null or self.dialog != null or self.menu != null) return null;
     // The queue replaced the bookmarks: their rows are not drop targets,
     // but the file view keeps its folder drops.
     if (!@import("app_audio_playlist.zig").mode(self)) {
         if (self.bookmarkDropAt(x, y)) |index| return self.bookmarkDirectory(index);
     }
+    // Sidebar destinations are real folders, but the archive itself is read-only.
+    if (self.history.archive_len > 0) return null;
     if (x < @as(f64, @floatFromInt(self.sidebarWidth())) or x >= @as(f64, @floatFromInt(self.w - self.scrollbarGutter())) or
         y < @as(f64, @floatFromInt(self.viewTop())) or y >= @as(f64, @floatFromInt(self.contentBottom()))) return null;
     if (self.itemAt(x, y)) |idx| {

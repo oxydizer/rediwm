@@ -173,6 +173,11 @@ pub fn retireReadyJobs(self: *Coordinator) void {
         if (!self.runtime.retireJobIfReady(job_id)) return;
         if (self.published.fetchRemove(job_id)) |removed| {
             var gone = removed;
+            if (gone.value.staged_source) |id| {
+                const staging = self.staging_cleanups.getPtr(id).?;
+                std.debug.assert(staging.consuming_job == job_id);
+                staging.consuming_job = null;
+            }
             gone.value.freePaths(self.allocator);
             self.service.retireJobRecord(job_id) catch |err| {
                 std.log.err("Files job record retirement for job {d} failed: {s}", .{ job_id, @errorName(err) });

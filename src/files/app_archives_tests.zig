@@ -493,3 +493,49 @@ test "password-protected ZIP creation keeps the passphrase out of user-facing st
     defer allocator.free(restored);
     try expectContents(restored, "service encrypted payload");
 }
+
+
+test "a ZIP folder without an explicit directory entry can prepare a drag" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+    const archive = try support.join(allocator, temp, "sample.zip");
+    defer allocator.free(archive);
+    try writeArchive(archive, 1);
+
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+
+    try showArchive(&s.app, archive, "nested", true);
+    _ = try s.app.startArchiveDragExport();
+    try s.until(idle);
+    var drag = s.app.takeArchiveDragExport() orelse return error.DragNotReady;
+    defer drag.deinit();
+    try std.testing.expectEqual(@as(usize, 1), drag.paths.items.len);
+    try std.testing.expectEqualStrings("nested", std.fs.path.basename(drag.paths.items[0]));
+    const payload = try support.join(allocator, drag.paths.items[0], "payload.txt");
+    defer allocator.free(payload);
+    try expectContents(payload, "payload");
+
+    const dest = try support.join(allocator, temp, "destination");
+    defer allocator.free(dest);
+    try support.makeDirectory(dest);
+    const staging = try allocator.dupe(u8, drag.staging_lease.?.path);
+    defer allocator.free(staging);
+    try std.testing.expect(@import("app_transfers.zig").submitStagedCopy(&s.app, drag.paths.items, dest, drag.staging_lease.?.resource_id));
+    // Drop completion can release the producer immediately after submit.
+    // The transfer must still copy the folder and then clean up staging.
+    drag.staging_lease.?.deinit();
+    drag.staging_lease = null;
+    try s.until(struct {
+        fn transferDone(app: *App) bool {
+            return app.service.transfers.len == 0;
+        }
+    }.transferDone);
+    try std.testing.expectEqualStrings("Item copied", s.app.status_notice.?);
+    const copied = try support.join(allocator, dest, "nested/payload.txt");
+    defer allocator.free(copied);
+    try expectContents(copied, "payload");
+    try support.waitForRemoval(staging);
+}

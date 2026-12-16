@@ -68,6 +68,8 @@ pub const TransferRequest = struct {
     create_destination: bool = false,
     resolve_destination: bool = false,
     conflict_policy: ConflictPolicy = .ask,
+    /// Internal: the submitting window's archive staging lease.
+    staging_resource_id: ?u64 = null,
 
     fn deinit(self: *TransferRequest, allocator: std.mem.Allocator) void {
         allocator.free(self.destination_path);

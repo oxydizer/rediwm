@@ -43,6 +43,8 @@ pub const StagingCleanup = struct {
     retry_at_ms: i64 = 0,
     last_error: ?anyerror = null,
     in_flight: bool = false,
+    /// A consuming copy can outlive the window that supplied the staging.
+    consuming_job: ?JobId = null,
 };
 
 /// A submit whose plan is being prepared on a worker.
@@ -58,6 +60,7 @@ pub const Published = struct {
     last_progress_ms: i64 = 0,
     last_sample_ms: i64 = 0,
     retirement_requested: bool = false,
+    staged_source: ?u64 = null,
     terminal_decided: bool = false,
     terminal_publication_failures: u8 = 0,
     terminal_publication_abandoned: bool = false,
@@ -310,8 +313,6 @@ pub const Coordinator = struct {
 
             self.sweepClosedWindows();
             self.pumpTasks();
-            const staging_cleanup_deadline =
-                self.pumpStagingCleanups(monotonicMs());
             self.pumpDeletions();
             self.pumpExecutors();
             // Archive steps can give the executors work: dispatch it now.
@@ -331,12 +332,11 @@ pub const Coordinator = struct {
 
             const now = monotonicMs();
             var deadline = self.publishRecords(now);
-            if (staging_cleanup_deadline) |at|
-                deadline = earliest(deadline, at);
             if (self.publishDeletions(now)) |at| deadline = earliest(deadline, at);
             if (self.publishViews(now)) |at| deadline = earliest(deadline, at);
             if (self.watchStalls(now)) |at| deadline = earliest(deadline, at);
             self.retireReadyJobs();
+            if (self.pumpStagingCleanups(now)) |at| deadline = earliest(deadline, at);
             self.service.setWorkIdle(self.isIdle());
             // A hold set or lifted: dispatch again before sleeping.
             if (self.stalls.changed) {
@@ -524,7 +524,14 @@ pub const Coordinator = struct {
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
         };
+        if (request.staging_resource_id) |resource_id| {
+            resources.adoptStagedCopy(self, routed.window_id, job_id, request, resource_id) catch |err| {
+                std.debug.assert(manager.discardPlanningJob(job_id));
+                return self.failSubmit(&record, err);
+            };
+        }
         self.service.createJobRecord(record, true) catch |err| {
+            if (request.staging_resource_id) |resource_id| self.staging_cleanups.getPtr(resource_id).?.consuming_job = null;
             std.log.err("Files job record for job {d} failed: {s}", .{ job_id, @errorName(err) });
             std.debug.assert(manager.discardPlanningJob(job_id));
             record.state = .failed;
@@ -537,6 +544,7 @@ pub const Coordinator = struct {
             .record = record,
             .conflict_policy = request.conflict_policy,
             .report_results = payload.report_results,
+            .staged_source = request.staging_resource_id,
         });
         self.published.getPtr(job_id).?.setPaths(self.allocator, if (request.sources.len > 0) request.sources[0].path else null, request.destination_path);
         self.preparing.putAssumeCapacity(job_id, .{ .mode = request.mode });
