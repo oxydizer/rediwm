@@ -100,7 +100,8 @@ focus = false
             assert top_at() == a
             for state in ("on", "on", "off", "off"):
                 subprocess.run([*cli, state], check=True, capture_output=True, text=True, timeout=5)
-                assert s.window(pip)["is_always_on_top"] == (state == "on"), state
+                # The IPC response omits this field when the window is not pinned.
+                assert s.window(pip).get("is_always_on_top", False) == (state == "on"), state
                 assert focused() == a and s.window(pip)["placement"] == "floating", state
                 assert top_at() == (pip if state == "on" else a), state
         except Exception:
