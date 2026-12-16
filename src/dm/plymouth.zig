@@ -6,6 +6,9 @@
 //! next owner has drawn:
 //!
 //! 1. `plymouth --ping`: is it running at all? If not, nothing changes.
+//!    Running without a graphical splash (no `splash` on the kernel command
+//!    line, so details mode over the console): `plymouth quit`, then the old
+//!    order. The console's framebuffer must never be inherited.
 //! 2. `plymouth deactivate`: it stops drawing and drops DRM master; its frame
 //!    stays on screen and its VT stays in graphics mode. The first greeter
 //!    (or autologin session) starts with `REDIWM_DM_SPLASH` and fades out of
@@ -69,6 +72,9 @@ pub const Plymouth = struct {
     /// Bounds the current wait; -1 until `start` finds Plymouth.
     timer_fd: i32 = -1,
     deactivate_started_ms: i64 = 0,
+    /// The kernel command line to judge the splash by; null reads
+    /// `/proc/cmdline` (tests set it).
+    cmdline: ?[]const u8 = null,
 
     /// Before the first greeter or autologin. True: wait for `exited` or
     /// `expired` to return `Settled`. False: no Plymouth, go on at once.
@@ -113,6 +119,15 @@ pub const Plymouth = struct {
                 if (!ok) {
                     self.phase = .absent;
                     self.arm(0);
+                    return .absent;
+                }
+                // Running without a graphical splash (details mode): its
+                // renderers were never loaded, so the console's framebuffer
+                // is on screen, and nobody else quits it (the unit conflicts
+                // with plymouth-quit.service).
+                if (!self.graphical()) {
+                    log.info("plymouth runs without a graphical splash; it quits and the VT is blanked", .{});
+                    self.quit(children, gpa, .restore_console);
                     return .absent;
                 }
                 self.pending = self.spawn(children, gpa, &.{"deactivate"}) orelse {
@@ -172,6 +187,17 @@ pub const Plymouth = struct {
         _ = self.spawn(children, gpa, args);
     }
 
+    fn graphical(self: *const Plymouth) bool {
+        if (self.cmdline) |text| return graphicalSplash(text);
+        var buf: [4096]u8 = undefined;
+        const fd = linux.open("/proc/cmdline", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        if (linux.errno(fd) != .SUCCESS) return true;
+        defer _ = linux.close(@intCast(fd));
+        const len = linux.read(@intCast(fd), &buf, buf.len);
+        if (linux.errno(len) != .SUCCESS) return true;
+        return graphicalSplash(buf[0..len]);
+    }
+
     fn spawn(self: *Plymouth, children: *platform.child.Set, gpa: std.mem.Allocator, args: []const [*:0]const u8) ?linux.pid_t {
         const path = self.path orelse return null;
         var argv: [4:null]?[*:0]const u8 = @splat(null);
@@ -206,3 +232,32 @@ pub const Plymouth = struct {
         _ = linux.timerfd_settime(self.timer_fd, .{}, &spec, null);
     }
 };
+
+/// Whether Plymouth shows its graphical splash for this kernel command line,
+/// as its `plymouth_should_show_default_splash` decides: single-user and
+/// `splash=verbose` mean details; `rhgb`, `splash`, `splash=silent` or
+/// `plymouth.graphical` mean the theme. Without one, Plymouth skips its
+/// renderers and the console stays on screen.
+pub fn graphicalSplash(cmdline: []const u8) bool {
+    const has = struct {
+        fn arg(text: []const u8, name: []const u8) bool {
+            var words = std.mem.tokenizeAny(u8, text, " \t\n");
+            while (words.next()) |word| if (std.mem.eql(u8, word, name)) return true;
+            return false;
+        }
+    }.arg;
+    for ([_][]const u8{ "single", "1", "s", "S", "-S", "splash=verbose" }) |name|
+        if (has(cmdline, name)) return false;
+    for ([_][]const u8{ "rhgb", "splash", "splash=silent", "plymouth.graphical" }) |name|
+        if (has(cmdline, name)) return true;
+    return false;
+}
+
+test graphicalSplash {
+    try std.testing.expect(graphicalSplash("initrd=x quiet splash amdgpu.seamless=1 plymouth.hdr\n"));
+    try std.testing.expect(graphicalSplash("rhgb quiet"));
+    try std.testing.expect(!graphicalSplash("quiet amdgpu.seamless=1\n"));
+    try std.testing.expect(!graphicalSplash("quiet splash single"));
+    try std.testing.expect(!graphicalSplash("quiet splash=verbose"));
+    try std.testing.expect(!graphicalSplash("quiet nosplash"));
+}
