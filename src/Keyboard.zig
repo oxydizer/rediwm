@@ -227,11 +227,13 @@ pub fn enter(server: *Server, surface: *wlr.Surface) void {
 /// The seat keyboard wlroots clears when its device was destroyed — an input
 /// method tears its own virtual keyboard down on deactivate (Fcitx5 does), so
 /// a focus change before any other key event would otherwise be dropped.
-/// Any surviving keyboard keeps focus changes deliverable; physical devices
-/// come first, and the IM's own echo keyboards last (#339).
+/// Any surviving keyboard keeps focus changes deliverable: physical devices
+/// first, then other virtual keyboards, and the IM's echo keyboards last —
+/// they only reflect state the compositor forwarded (#339).
 fn seatKeyboard(server: *Server) ?*wlr.Keyboard {
     const seat = server.input.seat;
     if (seat.getKeyboard()) |keyboard| return keyboard;
+    var echo: ?*wlr.Keyboard = null;
     var keyboards = server.input.keyboards.iterator(.forward);
     while (keyboards.next()) |keyboard| {
         if (@import("input/text_input.zig").isVirtual(keyboard.device)) continue;
@@ -240,8 +242,19 @@ fn seatKeyboard(server: *Server) ?*wlr.Keyboard {
     }
     keyboards = server.input.keyboards.iterator(.forward);
     while (keyboards.next()) |keyboard| {
-        seat.setKeyboard(keyboard.device.toKeyboard());
-        return keyboard.device.toKeyboard();
+        const wlr_keyboard = keyboard.device.toKeyboard();
+        if (server.text_input) |relay| {
+            if (relay.isMethodEcho(keyboard.device)) {
+                if (echo == null) echo = wlr_keyboard;
+                continue;
+            }
+        }
+        seat.setKeyboard(wlr_keyboard);
+        return wlr_keyboard;
+    }
+    if (echo) |keyboard| {
+        seat.setKeyboard(keyboard);
+        return keyboard;
     }
     return null;
 }
