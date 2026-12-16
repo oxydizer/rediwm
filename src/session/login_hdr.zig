@@ -1,4 +1,4 @@
-//! Publishes the desktop session's HDR evidence (`output/hdr_login.zig`) to
+//! Publishes the desktop session's display modes and HDR evidence (`output/hdr_login.zig`) to
 //! its login appearance snapshot, where the greeter reads it. Only a real
 //! desktop session with a provisioned snapshot directory publishes.
 
@@ -13,7 +13,7 @@ const log = std.log.scoped(.compositor);
 /// until this session has evidence for it.
 pub fn start(server: *Server) void {
     const dir = server.login_appearance_dir orelse return;
-    server.login_hdr_published = login_appearance.loadHdr(gpa, dir);
+    server.login_hdr_published = login_appearance.loadOutputs(gpa, dir);
 }
 
 pub fn deinit(server: *Server) void {
@@ -28,14 +28,14 @@ pub fn deinit(server: *Server) void {
 pub fn queue(server: *Server) void {
     if (server.greeter_mode or server.login_appearance_dir == null or server.login_hdr_idle != null) return;
     server.login_hdr_idle = server.wl_server.getEventLoop().addIdle(*Server, flush, server) catch |err| {
-        log.warn("could not queue login HDR settings: {s}", .{@errorName(err)});
+        log.warn("could not queue login display settings: {s}", .{@errorName(err)});
         return;
     };
 }
 
 fn flush(server: *Server) void {
     server.login_hdr_idle = null;
-    publish(server) catch |err| log.warn("could not save login HDR settings: {s}", .{@errorName(err)});
+    publish(server) catch |err| log.warn("could not save login display settings: {s}", .{@errorName(err)});
 }
 
 fn publish(server: *Server) !void {
@@ -44,16 +44,16 @@ fn publish(server: *Server) !void {
     defer present.deinit(gpa);
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| try present.append(gpa, .{ .name = std.mem.span(output.wlr_output.name), .evidence = output.hdr.evidence });
-    const carried: []const hdr_login.OutputHdr = if (server.login_hdr_published) |list| list.entries else &.{};
+    const carried: []const hdr_login.LoginOutput = if (server.login_hdr_published) |list| list.entries else &.{};
     const entries = try hdr_login.collect(gpa, present.items, carried, server.config.outputs);
     defer gpa.free(entries);
-    try login_appearance.saveHdr(gpa, dir, entries);
+    try login_appearance.saveOutputs(gpa, dir, entries);
 
     // What was just written is the previous publication from now on: an
     // output unplugged later keeps this session's evidence, not an older one.
     var arena = std.heap.ArenaAllocator.init(gpa);
     errdefer arena.deinit();
-    const copy = try arena.allocator().alloc(hdr_login.OutputHdr, entries.len);
+    const copy = try arena.allocator().alloc(hdr_login.LoginOutput, entries.len);
     for (copy, entries) |*kept, entry| {
         kept.* = entry;
         kept.name = try arena.allocator().dupe(u8, entry.name);

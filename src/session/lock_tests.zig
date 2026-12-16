@@ -424,6 +424,69 @@ test "greeter signs in through rediwm-dm and exits only once the session starts"
     try std.testing.expectEqual(greeter_mod.Phase.done, greeter.phase);
 }
 
+test "greeter fades at display cadence and reports quiet only after both outputs present" {
+    const leave = @import("greeter_leave.zig");
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const backend = try wlr.Backend.createHeadless(display.getEventLoop());
+    defer backend.destroy();
+    var fixture = try sn.TestScene.create();
+    defer fixture.destroy();
+    var server: Server = undefined;
+    server.wl_server = display;
+    server.outputs.init();
+    server.input.cursor_holds = .{};
+    server.input.cursor_holds.insert(.greeter_leave);
+    var outputs: [2]Output = undefined;
+    for (&outputs) |*output| {
+        const out = try backend.headlessAddOutput(1280, 720);
+        var state = wlr.Output.State.init();
+        defer state.finish();
+        state.setEnabled(true);
+        try std.testing.expect(out.commitState(&state));
+        output.* = .{ .server = &server, .wlr_output = out, .lock_view = try View.create(&fixture.nodes.tree) };
+        server.outputs.append(output);
+    }
+    const sock = @import("c");
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), sock.socketpair(sock.AF_UNIX, sock.SOCK_STREAM | sock.SOCK_CLOEXEC, 0, &fds));
+    defer _ = sock.close(fds[0]);
+    var daemon = @import("dm_ipc.zig").Client.fromFd(fds[1]);
+    defer daemon.close();
+    var greeter = Greeter{ .arena = .init(gpa), .io = std.testing.io, .loop = display.getEventLoop(), .phase = .done, .client = .fromFd(fds[0]) };
+    defer greeter.arena.deinit();
+    var lock = Lock{ .server = &server, .timer = undefined, .greeter = &greeter };
+    server.locker = &lock;
+    const clock = anim.override_ms;
+    defer anim.override_ms = clock;
+    anim.override_ms = 1000;
+    leave.begin(&lock, Server.terminate);
+    defer leave.deinit(&lock);
+    // Even a delayed first draw starts at full opacity. Sample 60 Hz ticks.
+    const first_ms = 1050;
+    var previous: f32 = 1;
+    for (0..21) |tick| {
+        anim.override_ms = first_ms + @as(i64, @intCast(tick * 1000 / 60));
+        for (&outputs) |*output| _ = leave.apply(&output.lock_view, output, &lock);
+        const opacity = outputs[0].lock_view.ui_node.opacity;
+        if (tick == 0) try std.testing.expectEqual(@as(f32, 1), opacity);
+        try std.testing.expect(opacity <= previous and previous - opacity < 0.1);
+        try std.testing.expectEqual(opacity, outputs[1].lock_view.ui_node.opacity);
+        previous = opacity;
+    }
+    try std.testing.expectEqual(@as(f32, 0), previous);
+    for (&outputs) |*output| leave.framed(output, true, true);
+    leave.presented(&outputs[0], outputs[0].greeter_quiet_seq);
+    leave.presented(&outputs[1], outputs[1].greeter_quiet_seq -% 1);
+    try daemon.fill();
+    try std.testing.expect(try daemon.frame() == null);
+    leave.presented(&outputs[1], outputs[1].greeter_quiet_seq);
+    try daemon.fill();
+    var notice = try @import("dm_ipc.zig").parseRequest(std.testing.allocator, (try daemon.frame()).?);
+    defer notice.deinit();
+    try std.testing.expect(notice.request == .quiet and lock.leave.shown and !lock.leave.released);
+}
+
 test "greeter reports a lost login service and exits to be replaced" {
     const sock = @import("c");
     const display = try wl.Server.create();
@@ -547,8 +610,8 @@ test "greeter appearance follows account selection and resets missing or broken 
     try login_appearance.saveWallpaper(a, path, .{ .width = 1, .height = 1, .pixels = &pixels, .has_alpha = false });
     const monitor = hdr_login.identity("Dell Inc.", "AW3225QF", "ABC123");
     const dp1: hdr_login.Facts = .{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991 };
-    const published = [_]hdr_login.OutputHdr{.{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991, .sdr_white = 250 }};
-    try login_appearance.saveHdr(a, path, &published);
+    const published = [_]hdr_login.LoginOutput{.{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991, .hdr = true, .scale = 1.5, .sdr_white = 250 }};
+    try login_appearance.saveOutputs(a, path, &published);
     for (@import("ui").theme_presets.bundled) |preset| {
         var arena = std.heap.ArenaAllocator.init(a);
         defer arena.deinit();
@@ -560,12 +623,12 @@ test "greeter appearance follows account selection and resets missing or broken 
         for (tokens.lock_bg, ui.theme.global.lock_bg) |want, got| try std.testing.expectApproxEqAbs(want, got, 1.0 / 255.0);
         for (tokens.lock_fg, ui.theme.global.lock_fg) |want, got| try std.testing.expectApproxEqAbs(want, got, 1.0 / 255.0);
         try std.testing.expectEqualSlices(u32, &pixels, lock.greeter_wallpaper.?.pixels);
-        try std.testing.expectEqualStrings("DP-1", server.greeter_hdr.?[0].name);
+        try std.testing.expectEqualStrings("DP-1", server.greeter_outputs.?[0].name);
         greeter.user = 1;
         lock.applyAccountAppearance(greeter.selectedUser().?.uid);
         try std.testing.expectEqual(lock.greeter_default_theme.lock_bg, ui.theme.global.lock_bg);
         try std.testing.expect(lock.greeter_wallpaper == null and lock.greeter_appearance == null);
-        try std.testing.expect(server.greeter_hdr == null);
+        try std.testing.expect(server.greeter_outputs == null);
     }
     const file = try std.fs.path.join(a, &.{ path, "theme.toml" });
     defer a.free(file);
@@ -573,7 +636,7 @@ test "greeter appearance follows account selection and resets missing or broken 
     lock.applyAccountAppearance(uid);
     try std.testing.expect(lock.greeter_appearance == null);
     try std.testing.expectEqual(lock.greeter_default_theme.lock_bg, ui.theme.global.lock_bg);
-    try std.testing.expect(server.greeter_hdr == null);
+    try std.testing.expect(server.greeter_outputs == null);
 
     // The HDR the greeter applies, over repeated account changes: on, no
     // snapshot (own config), empty list (off), malformed (own config).
@@ -581,21 +644,58 @@ test "greeter appearance follows account selection and resets missing or broken 
     const hdr_file = try std.fs.path.join(a, &.{ path, "hdr" });
     defer a.free(hdr_file);
     for (0..3) |_| {
-        try login_appearance.saveHdr(a, path, &published);
+        try login_appearance.saveOutputs(a, path, &published);
         lock.applyAccountAppearance(uid);
-        const on = hdr_login.greeterSetting(server.greeter_hdr.?, dp1);
+        const on = hdr_login.greeterSetting(server.greeter_outputs.?, dp1);
         try std.testing.expectEqual(@import("config").output_config.Hdr.on, on.mode);
         try std.testing.expectEqual(@as(f32, 250), on.sdr_white);
         lock.applyAccountAppearance(uid + 1);
-        try std.testing.expect(server.greeter_hdr == null);
-        try login_appearance.saveHdr(a, path, &.{});
+        try std.testing.expect(server.greeter_outputs == null);
+        try login_appearance.saveOutputs(a, path, &.{});
         lock.applyAccountAppearance(uid);
-        try std.testing.expectEqual(hdr_login.Setting{}, hdr_login.greeterSetting(server.greeter_hdr.?, dp1));
-        try std.testing.expectEqual(@as(usize, 0), server.greeter_hdr.?.len);
+        try std.testing.expectEqual(hdr_login.Setting{}, hdr_login.greeterSetting(server.greeter_outputs.?, dp1));
+        try std.testing.expectEqual(@as(usize, 0), server.greeter_outputs.?.len);
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = hdr_file, .data = "rediwm-hdr 2\nnot an entry\n" });
         lock.applyAccountAppearance(uid);
-        try std.testing.expect(lock.greeter_appearance != null and server.greeter_hdr == null);
+        try std.testing.expect(lock.greeter_appearance != null and server.greeter_outputs == null);
     }
+}
+
+test "greeter uses the selected monitor's SDR refresh and scale only while supported" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const backend = try wlr.Backend.createHeadless(display.getEventLoop());
+    defer backend.destroy();
+    const out = try backend.headlessAddOutput(2560, 1600);
+    const name = std.mem.span(out.name);
+    const monitor = @import("../output/hdr.zig").identity(out);
+    var preferred = wlr.Output.Mode{ .width = 2560, .height = 1600, .refresh = 165000, .preferred = true, .picture_aspect_ratio = .none, .link = undefined };
+    var desktop = preferred;
+    desktop.preferred = false;
+    desktop.refresh = 60000;
+    out.modes.append(&preferred);
+    defer preferred.link.remove();
+    out.modes.append(&desktop);
+    defer desktop.link.remove();
+
+    var server: Server = undefined;
+    server.greeter_mode = true;
+    server.scale_override = null;
+    var defaults = [_]@import("config").loader.OutputConfig{.{ .name = name, .width = 2560, .height = 1600, .refresh_mhz = 165000, .scale = 1.5 }};
+    server.config.outputs = &defaults;
+    var saved = [_]hdr_login.LoginOutput{.{ .name = name, .identity = monitor, .width = 2560, .height = 1600, .refresh_mhz = 60000, .scale = 1.55, .sdr_white = 203 }};
+    server.greeter_outputs = &saved;
+    try std.testing.expect(Output.configuredMode(&server, out).?.advertised == &desktop);
+    try std.testing.expectEqual(@as(f32, 1.55), Output.scaleForMode(&server, out, &desktop));
+    try std.testing.expectEqual(@as(f32, 1.5), Output.scaleForMode(&server, out, &preferred));
+    saved[0].refresh_mhz = 59999;
+    try std.testing.expect(Output.configuredMode(&server, out).?.advertised == &preferred);
+    try std.testing.expectEqual(@as(f32, 1.5), Output.scaleForMode(&server, out, &preferred));
+    saved[0].refresh_mhz = 60000;
+    saved[0].identity ^= 1;
+    try std.testing.expect(Output.configuredMode(&server, out).?.advertised == &preferred);
+    server.greeter_outputs = null;
+    try std.testing.expect(Output.configuredMode(&server, out).?.advertised == &preferred);
 }
 
 test "the lock shows the active keyboard layout only while there are several" {

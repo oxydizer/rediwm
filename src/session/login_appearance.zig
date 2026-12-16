@@ -11,11 +11,12 @@ pub const root = @import("../dm/appearance.zig").root;
 const max_theme_bytes = 64 * 1024;
 const max_edge = 1920;
 const max_wallpaper_bytes = 12 + max_edge * max_edge * 4;
-const hdr_header = "rediwm-hdr 2\n";
+const legacy_hdr_header = "rediwm-hdr 2\n";
+const hdr_header = "rediwm-hdr 3\n";
 const max_hdr_outputs = 16;
 const max_connector_bytes = 64;
-// Connector, 16 hex digits, three integers and the white level per line.
-const max_hdr_bytes = hdr_header.len + max_hdr_outputs * (max_connector_bytes + 64);
+// Connector, monitor hash, mode, white level, HDR flag and scale per line.
+const max_hdr_bytes = hdr_header.len + max_hdr_outputs * (max_connector_bytes + 80);
 var serial: std.atomic.Value(u64) = .init(0);
 
 pub fn directory(a: std.mem.Allocator, base: []const u8, uid: u32) ![]u8 {
@@ -72,13 +73,11 @@ pub fn saveWallpaper(a: std.mem.Allocator, path: []const u8, image: png.Image) !
     try writeAtomic(path, "wallpaper.argb", &.{ &header, std.mem.sliceAsBytes(pixels) });
 }
 
-pub const OutputHdr = hdr_login.OutputHdr;
+pub const LoginOutput = hdr_login.LoginOutput;
 
-/// The outputs on which the desktop session committed the HDR10 signal
-/// (`hdr_login.collect`), so the greeter can send the same signal in the same
-/// mode and logging in switches nothing. Written even when empty: no HDR is
-/// an answer too, unlike no file.
-pub fn saveHdr(a: std.mem.Allocator, path: []const u8, outputs: []const OutputHdr) !void {
+/// Publish mode and signal together so the greeter never combines evidence
+/// from different monitors. Keep the original filename across upgrades.
+pub fn saveOutputs(a: std.mem.Allocator, path: []const u8, outputs: []const LoginOutput) !void {
     var bytes: std.ArrayList(u8) = .empty;
     defer bytes.deinit(a);
     try bytes.appendSlice(a, hdr_header);
@@ -87,7 +86,8 @@ pub fn saveHdr(a: std.mem.Allocator, path: []const u8, outputs: []const OutputHd
         if (!validEntry(output)) continue;
         if (count == max_hdr_outputs) break;
         count += 1;
-        try bytes.print(a, "{s} {x:0>16} {d} {d} {d} {d:.0}\n", .{ output.name, output.identity, output.width, output.height, output.refresh_mhz, @round(output.sdr_white) });
+        try bytes.print(a, "{s} {x:0>16} {d} {d} {d} {d:.0} {s} ", .{ output.name, output.identity, output.width, output.height, output.refresh_mhz, @round(output.sdr_white), if (output.hdr) "on" else "off" });
+        if (output.scale) |scale| try bytes.print(a, "{d}\n", .{scale}) else try bytes.appendSlice(a, "-\n");
     }
     try writeAtomic(path, "hdr", &.{bytes.items});
 }
@@ -101,7 +101,11 @@ fn validConnector(name: []const u8) bool {
     return true;
 }
 
-fn validEntry(entry: OutputHdr) bool {
+fn validEntry(entry: LoginOutput) bool {
+    if (entry.scale) |scale| {
+        if (entry.refresh_mhz <= 0) return false;
+        (output_config.Patch{ .scale = scale }).validate() catch return false;
+    }
     const white = entry.sdr_white;
     return validConnector(entry.name) and entry.width > 0 and entry.width <= 32768 and
         entry.height > 0 and entry.height <= 32768 and entry.refresh_mhz >= 0 and entry.refresh_mhz <= 1_000_000 and
@@ -110,9 +114,10 @@ fn validEntry(entry: OutputHdr) bool {
 
 /// Strict: anything unexpected rejects the whole file, and the greeter then
 /// keeps its own output settings.
-fn parseHdr(a: std.mem.Allocator, bytes: []const u8) ![]OutputHdr {
-    if (!std.mem.startsWith(u8, bytes, hdr_header)) return error.InvalidHdr;
-    var list: std.ArrayList(OutputHdr) = .empty;
+fn parseOutputs(a: std.mem.Allocator, bytes: []const u8) ![]LoginOutput {
+    const legacy = std.mem.startsWith(u8, bytes, legacy_hdr_header);
+    if (!legacy and !std.mem.startsWith(u8, bytes, hdr_header)) return error.InvalidHdr;
+    var list: std.ArrayList(LoginOutput) = .empty;
     var lines = std.mem.splitScalar(u8, bytes[hdr_header.len..], '\n');
     while (lines.next()) |line| {
         if (line.len == 0) {
@@ -122,13 +127,17 @@ fn parseHdr(a: std.mem.Allocator, bytes: []const u8) ![]OutputHdr {
         var fields = std.mem.splitScalar(u8, line, ' ');
         var parts: [6][]const u8 = undefined;
         for (&parts) |*part| part.* = fields.next() orelse return error.InvalidHdr;
+        const signal = if (legacy) "on" else fields.next() orelse return error.InvalidHdr;
+        const scale = if (legacy) "-" else fields.next() orelse return error.InvalidHdr;
         if (fields.next() != null or parts[1].len != 16) return error.InvalidHdr;
-        const entry: OutputHdr = .{
+        const entry: LoginOutput = .{
             .name = parts[0],
             .identity = std.fmt.parseUnsigned(u64, parts[1], 16) catch return error.InvalidHdr,
             .width = std.fmt.parseInt(i32, parts[2], 10) catch return error.InvalidHdr,
             .height = std.fmt.parseInt(i32, parts[3], 10) catch return error.InvalidHdr,
             .refresh_mhz = std.fmt.parseInt(i32, parts[4], 10) catch return error.InvalidHdr,
+            .hdr = (std.meta.stringToEnum(output_config.Hdr, signal) orelse return error.InvalidHdr) == .on,
+            .scale = if (std.mem.eql(u8, scale, "-")) null else std.fmt.parseFloat(f32, scale) catch return error.InvalidHdr,
             .sdr_white = std.fmt.parseFloat(f32, parts[5]) catch return error.InvalidHdr,
         };
         if (!validEntry(entry) or list.items.len == max_hdr_outputs) return error.InvalidHdr;
@@ -138,30 +147,30 @@ fn parseHdr(a: std.mem.Allocator, bytes: []const u8) ![]OutputHdr {
     return list.toOwnedSlice(a);
 }
 
-fn readHdr(a: std.mem.Allocator, dir: c_int, uid: u32) ?[]OutputHdr {
+fn readOutputs(a: std.mem.Allocator, dir: c_int, uid: u32) ?[]LoginOutput {
     const raw = readFile(a, dir, uid, "hdr", max_hdr_bytes) catch return null;
-    return parseHdr(a, raw) catch null;
+    return parseOutputs(a, raw) catch null;
 }
 
 /// The session's own previous publication, carried for connectors it has
 /// no evidence for yet. Null when there is none (or it is invalid).
-pub const HdrList = struct {
+pub const OutputList = struct {
     arena: std.heap.ArenaAllocator,
-    entries: []const OutputHdr,
+    entries: []const LoginOutput,
 
-    pub fn deinit(self: *HdrList) void {
+    pub fn deinit(self: *OutputList) void {
         self.arena.deinit();
     }
 };
 
-pub fn loadHdr(a: std.mem.Allocator, path: []const u8) ?HdrList {
+pub fn loadOutputs(a: std.mem.Allocator, path: []const u8) ?OutputList {
     var arena = std.heap.ArenaAllocator.init(a);
     const dir = openDirectory(path, c.getuid()) catch {
         arena.deinit();
         return null;
     };
     defer _ = c.close(dir);
-    const entries = readHdr(arena.allocator(), dir, c.getuid()) orelse {
+    const entries = readOutputs(arena.allocator(), dir, c.getuid()) orelse {
         arena.deinit();
         return null;
     };
@@ -215,9 +224,9 @@ pub const Saved = struct {
     arena: std.heap.ArenaAllocator,
     tokens: theme.Theme,
     wallpaper: ?png.Image,
-    /// Null when the account's session published no HDR settings (or a bad
+    /// Null when the account's session published no output settings (or a bad
     /// file): the greeter then follows its own configuration.
-    hdr: ?[]const OutputHdr = null,
+    outputs: ?[]const LoginOutput = null,
 
     pub fn deinit(self: *Saved, a: std.mem.Allocator) void {
         if (self.wallpaper) |image| image.deinit(a);
@@ -242,8 +251,8 @@ pub fn load(a: std.mem.Allocator, base: []const u8, uid: u32) !Saved {
         defer a.free(raster);
         break :blk decodeWallpaper(a, raster) catch null;
     };
-    const hdr = readHdr(temporary, dir, uid);
-    return .{ .arena = arena, .tokens = tokens, .wallpaper = image, .hdr = hdr };
+    const outputs = readOutputs(temporary, dir, uid);
+    return .{ .arena = arena, .tokens = tokens, .wallpaper = image, .outputs = outputs };
 }
 
 fn decodeWallpaper(a: std.mem.Allocator, bytes: []const u8) !png.Image {
@@ -320,7 +329,7 @@ test "greeter appearance round trip, replacement and hostile files" {
     try std.testing.expectError(error.InvalidWallpaper, decodeWallpaper(a, "RWA1\x01\x00\x00\x00\x01\x00\x00\x00"));
 }
 
-test "greeter HDR settings round trip; old, empty or broken snapshots fall back" {
+test "greeter display settings round trip and accept legacy HDR evidence" {
     const a = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -336,33 +345,44 @@ test "greeter HDR settings round trip; old, empty or broken snapshots fall back"
     // A session from before this file: the greeter keeps its own settings.
     var old = try load(a, base, uid);
     defer old.deinit(a);
-    try std.testing.expect(old.hdr == null);
-    try std.testing.expect(loadHdr(a, path) == null);
+    try std.testing.expect(old.outputs == null);
+    try std.testing.expect(loadOutputs(a, path) == null);
 
     const monitor = hdr_login.identity("Dell Inc.", "AW3225QF", "ABC123");
-    const outputs = [_]OutputHdr{
-        .{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991, .sdr_white = 240 },
+    const outputs = [_]LoginOutput{
+        .{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991, .hdr = true, .scale = 1.5, .sdr_white = 240 },
+        .{ .name = "eDP-1", .identity = 17, .width = 2560, .height = 1600, .refresh_mhz = 60000, .scale = 1.55, .sdr_white = 203 },
         .{ .name = "bad name", .identity = 1, .width = 1, .height = 1, .refresh_mhz = 1, .sdr_white = 203 },
         .{ .name = "DP-2", .identity = 1, .width = 0, .height = 1, .refresh_mhz = 1, .sdr_white = 203 },
     };
-    try saveHdr(a, path, &outputs);
+    try saveOutputs(a, path, &outputs);
     var saved = try load(a, base, uid);
     defer saved.deinit(a);
-    try std.testing.expectEqual(@as(usize, 1), saved.hdr.?.len);
-    try std.testing.expectEqualDeep(outputs[0], saved.hdr.?[0]);
-    var own = loadHdr(a, path).?;
+    try std.testing.expectEqualDeep(outputs[0..2], saved.outputs.?);
+    var own = loadOutputs(a, path).?;
     defer own.deinit();
-    try std.testing.expectEqualDeep(outputs[0], own.entries[0]);
+    try std.testing.expectEqualDeep(outputs[0..2], own.entries);
+
+    try writeAtomic(path, "hdr", &.{"rediwm-hdr 2\nDP-1 00000000000000ff 3840 2160 60000 203\n"});
+    var legacy = try load(a, base, uid);
+    defer legacy.deinit(a);
+    try std.testing.expect(legacy.outputs.?[0].hdr);
+    try std.testing.expect(legacy.outputs.?[0].scale == null);
 
     // All off is published too, and differs from no file.
-    try saveHdr(a, path, &.{});
+    try saveOutputs(a, path, &.{});
     var none = try load(a, base, uid);
     defer none.deinit(a);
-    try std.testing.expectEqual(@as(usize, 0), none.hdr.?.len);
+    try std.testing.expectEqual(@as(usize, 0), none.outputs.?.len);
 
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     for ([_][]const u8{
+        "rediwm-hdr 3\neDP-1 00000000000000ff 2560 1600 60000 203\n",
+        "rediwm-hdr 3\neDP-1 00000000000000ff 2560 1600 60000 203 none 1.55\n",
+        "rediwm-hdr 3\neDP-1 00000000000000ff 2560 1600 60000 203 off nan\n",
+        "rediwm-hdr 3\neDP-1 00000000000000ff 2560 1600 60000 203 off 4\n",
+        "rediwm-hdr 3\neDP-1 00000000000000ff 2560 1600 0 203 off 1\n",
         "rediwm-hdr 1\nDP-1 203\n", // the unreleased first format
         "rediwm-hdr 2\nDP-1\n",
         "rediwm-hdr 2\nDP-1 00000000000000ff 3840 2160 60000\n",
@@ -374,10 +394,10 @@ test "greeter HDR settings round trip; old, empty or broken snapshots fall back"
         "rediwm-hdr 2\nDP-1 00000000000000ff 3840 2160 60000 203\nDP-1 00000000000000ff 3840 2160 60000 203\n",
         "rediwm-hdr 2\nDP/1 00000000000000ff 3840 2160 60000 203\n",
         "rediwm-hdr 2\nDP-1 00000000000000ff 3840 2160 60000 203\n\nDP-2 00000000000000ff 3840 2160 60000 203\n",
-    }) |hostile| try std.testing.expectError(error.InvalidHdr, parseHdr(arena.allocator(), hostile));
+    }) |hostile| try std.testing.expectError(error.InvalidHdr, parseOutputs(arena.allocator(), hostile));
     try writeAtomic(path, "hdr", &.{"rediwm-hdr 2\nDP-1 00000000000000ff 3840 2160 60000 99999\n"});
     var broken = try load(a, base, uid);
     defer broken.deinit(a);
-    try std.testing.expect(broken.hdr == null);
-    try std.testing.expect(loadHdr(a, path) == null);
+    try std.testing.expect(broken.outputs == null);
+    try std.testing.expect(loadOutputs(a, path) == null);
 }

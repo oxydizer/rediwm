@@ -255,13 +255,13 @@ wallpaper_source: ?[]u8 = null,
 wallpaper_thumb: ?wallpaper_load.Thumb = null,
 /// User-owned public snapshot directory, provisioned by rediwm-dm.
 login_appearance_dir: ?[]u8 = null,
-/// Greeter: the shown account's published HDR outputs, which then decide
-/// over `[[outputs]] hdr` (`output/hdr_login.zig`). Owned by the lock's
+/// Greeter: the shown account's committed modes, scales and HDR settings
+/// (`output/hdr_login.zig`). Owned by the lock's
 /// `greeter_appearance`; null without one.
-greeter_hdr: ?[]const @import("session/login_appearance.zig").OutputHdr = null,
-/// Desktop session: the HDR list last published to the snapshot
+greeter_outputs: ?[]const @import("session/login_appearance.zig").LoginOutput = null,
+/// Desktop session: the output list last published to the snapshot
 /// (`session/login_hdr.zig`), and the idle source of a pending write.
-login_hdr_published: ?@import("session/login_appearance.zig").HdrList = null,
+login_hdr_published: ?@import("session/login_appearance.zig").OutputList = null,
 login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,

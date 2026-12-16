@@ -102,7 +102,7 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
         const scale = if (patch.auto_scale)
             automaticScale(server, out, width, height)
         else
-            patch.scale orelse scaleForDimensions(server, out, width, height);
+            patch.scale orelse scaleForDimensions(server, out, width, height, patch.refresh_mhz orelse out.refresh);
         state.setScale(scale);
         if (!mode_changed and !out.isDrm() and out.modes.empty() and scale != out.scale) {
             const logical_width: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(out.width)) / out.scale));
@@ -299,7 +299,13 @@ pub fn applyConfig(output: *Output) void {
                 defer mode_state.finish();
                 mode.setState(&mode_state);
                 if (transform_changed) mode_state.setTransform(wlTransform(configuredTransform(output.server, out)));
-                if (!out.testState(&mode_state) or !out.commitState(&mode_state)) {
+                // A different greeter account can change both timing and HDR.
+                // Negotiate the signal for the target mode in the same commit.
+                const accepted = if (output.server.greeter_mode)
+                    @import("hdr.zig").commitEnablingOutput(output, &mode_state)
+                else
+                    out.testState(&mode_state) and out.commitState(&mode_state);
+                if (!accepted) {
                     log.warn("output {s}: saved display mode rejected", .{out.name});
                 } else {
                     @import("gamma.zig").refresh(output);

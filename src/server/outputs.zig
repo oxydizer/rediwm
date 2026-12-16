@@ -51,7 +51,7 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
     const saved = Output.configuredMode(server, wlr_output);
     const preferred = if (saved) |mode| mode.advertised else wlr_output.preferredMode() orelse wlr_output.modes.first();
     const output_scale = if (saved) |mode|
-        Output.scaleForDimensions(server, wlr_output, mode.width, mode.height)
+        Output.scaleForDimensions(server, wlr_output, mode.width, mode.height, mode.refresh)
     else
         Output.scaleForMode(server, wlr_output, preferred);
     state.setScale(output_scale);

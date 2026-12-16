@@ -229,10 +229,33 @@ test "relay: start resolves the installed session, quotes and all" {
     try std.testing.expect(h.relay.session == null and h.relay.phase == .idle);
 }
 
+test "login VT activation waits for the session request and final greeter frame in either order" {
+    const start_ms = 10_000;
+    var fast = state.LoginSwitch{ .started_ms = start_ms };
+    const wait = fast.receive(.request, start_ms + 142);
+    try std.testing.expect(wait == .wait and wait.wait > 200);
+    try std.testing.expect(fast.receive(.request, start_ms + 180) == .none);
+    try std.testing.expect(fast.receive(.quiet, start_ms + 350) == .activate);
+    try std.testing.expect(fast.receive(.quiet, start_ms + 351) == .none);
+    try std.testing.expect(fast.receive(.request, start_ms + 352) == .none);
+
+    var slow = state.LoginSwitch{ .started_ms = start_ms };
+    try std.testing.expect(slow.receive(.quiet, start_ms + 350) == .none);
+    try std.testing.expect(slow.receive(.request, start_ms + 450) == .activate);
+
+    var stalled = state.LoginSwitch{ .started_ms = start_ms };
+    try std.testing.expect(stalled.receive(.request, start_ms + 142) == .wait);
+    try std.testing.expect(stalled.receive(.timeout, start_ms + 142 + wait.wait) == .activate);
+    try std.testing.expect(stalled.receive(.quiet, start_ms + 800) == .none);
+    var late = state.LoginSwitch{ .started_ms = start_ms };
+    try std.testing.expect(late.receive(.request, start_ms + 1000) == .activate);
+}
+
 test "relay: out-of-order requests drop the greeter" {
     var h: Harness = undefined;
     try h.init();
     defer h.deinit();
+    try std.testing.expectEqual(state.Action.drop_greeter, try h.request(.quiet));
     try std.testing.expectEqual(state.Action.drop_greeter, try h.request(.{ .start = "rediwm" }));
     try std.testing.expectEqual(state.Action.drop_greeter, try h.request(.{ .answer = "pw" }));
     _ = try h.request(.{ .login = "alice" });

@@ -34,7 +34,8 @@ prefix: `files/app.zig`, `pdf/app.zig`, `desktop/app.zig`, `images/app.zig`,
 `embedded_properties.zig`, `embedded_notes.zig`), its worker
 (`desktop/watcher.zig` and `desktop/watcher_commands.zig`);
 `control_center/ControlCenter.zig` (`tree`, `keys`, `relayout`, `paint.zig`);
-`start_menu/StartMenu.zig` (`menu_*.zig`); `session/lock.zig`, `power.zig`
+`start_menu/StartMenu.zig` (`menu_*.zig`); `dm/daemon.zig` (`daemon_workers.zig`);
+`session/lock.zig`, `power.zig`
 (`lock_*`, `power_*.zig`); `systemd.zig` (`systemd/`); `network/manager.zig`,
 `dbus/connection.zig`, `ipc/wait.zig`, `ui/input.zig` (`<name>_*.zig`).
 `ipc/protocol_*.zig`, `ipc/handlers_*.zig`,

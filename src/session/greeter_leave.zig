@@ -31,8 +31,9 @@ const View = @import("lock_view.zig").View;
 
 const log = std.log.scoped(.greeter);
 
-/// As long as the fade to black it replaces (`reveal.zig` `cover_ms`).
-const fade_ms = 200;
+/// About 19 refresh intervals at 60 Hz for the login controls to disappear.
+const login_fade_ms = 320;
+const logout_fade_ms = 200;
 /// Past the fade: a display that stops presenting must not keep the greeter
 /// from exiting.
 const slack_ms = 500;
@@ -47,6 +48,7 @@ pub const State = struct {
     /// A session logging out: the wallpaper fades in over the desktop
     /// instead of the login UI fading off it.
     from_desktop: bool = false,
+    started: bool = false,
     fade: anim.Anim = .{},
     timer: ?*wl.EventSource = null,
     done: ?*const fn (*Server) void = null,
@@ -68,7 +70,8 @@ pub fn begin(lock: *Lock, done: *const fn (*Server) void) void {
     const server = lock.server;
     state.active = true;
     state.done = done;
-    state.fade = .initCurve(0, 1, anim.nowMs(), .{ .duration = .{ .ms = fade_ms, .ease = .in_out_sine } });
+    const fade_ms: i64 = if (state.from_desktop) logout_fade_ms else login_fade_ms;
+    state.fade = .initDuration(0, 1, anim.nowMs(), fade_ms, .in_out_sine);
     state.fade.property = .opacity;
     var any = false;
     var outputs = server.outputs.iterator(.forward);
@@ -80,7 +83,7 @@ pub fn begin(lock: *Lock, done: *const fn (*Server) void) void {
     }
     if (!any) return done(server);
     server.input.setCursorHeld(.greeter_leave, true);
-    const length: f32 = @as(f32, fade_ms) / @max(anim.speed(), 0.25);
+    const length: f32 = @as(f32, @floatFromInt(fade_ms)) / @max(anim.speed(), 0.25);
     const bound = @as(c_int, @intFromFloat(length)) + slack_ms;
     state.timer = server.wl_server.getEventLoop().addTimer(*Lock, expired, lock) catch null;
     const timer = state.timer orelse return;
@@ -103,8 +106,14 @@ pub fn deinit(lock: *Lock) void {
 
 /// From `View.sync`, after the screen's content is current: fades the UI
 /// out and the wallpaper to full strength. True while frames are wanted.
-pub fn apply(view: *View, output: *Output, lock: *const Lock) bool {
+pub fn apply(view: *View, output: *Output, lock: *Lock) bool {
     const now = anim.nowMs();
+    // The final status raster can take a frame on a high-density panel.
+    // Start the shared login fade only when the first output can draw it.
+    if (!lock.leave.from_desktop and !lock.leave.started) {
+        lock.leave.fade.start_ms = now;
+        lock.leave.started = true;
+    }
     const progress = lock.leave.fade.value(now);
     view.leaving = true;
     view.caret.hide();
@@ -151,12 +160,13 @@ pub fn presented(output: *Output, commit_seq: u32) void {
 
 fn check(server: *Server) void {
     const lock = server.locker orelse return;
-    if (!lock.leave.active) return;
+    if (!lock.leave.active or lock.leave.shown) return;
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| {
         if (lit(output) and output.greeter_quiet != .shown) return;
     }
     log.info("the quiet frame is on screen", .{});
+    if (lock.greeter) |greeter| greeter.reportQuiet();
     shown(lock);
 }
 

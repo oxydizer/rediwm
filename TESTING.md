@@ -631,20 +631,20 @@ picture mode alongside the results.
    display. Lock and unlock during a share, then unplug and reconnect the
    HDR monitor. Check capture denial while locked, correct preferred colours
    after reconnect, and the greeter's signal as in step 5.
-5. Login transition (rediwm-dm). Give `greeter.toml` the same `[[outputs]]`
-   mode as the desktop, or none if both use the display's preferred mode.
-   Log in with HDR on, log out, and read
-   `/var/lib/rediwm-appearance/<uid>/hdr`: one line per HDR output with the
-   connector, a monitor hash, the mode and SDR white. The greeter's journal
-   shows `HDR10 on` for that output, the monitor shows its HDR indicator
-   from the first greeter frame, and logging in neither blanks the display
-   nor logs another switch. Then check each fallback, which must keep the
-   greeter SDR (or on its own `greeter.toml` setting) without errors: HDR
-   turned off in Settings (the file lists nothing), a different refresh rate
-   in `greeter.toml` (mode mismatch: SDR greeter, one modeset at login), a
-   different monitor on the same connector, an account that never logged in
-   since the change (no file), and a hand-corrupted file. With two accounts,
-   one with HDR on and one off, move between them several times: the signal
-   follows the shown account each time. Turn the HDR output off by idling
-   until it blanks, then log out: the file still lists it. On a mode the
-   driver refuses HDR in (`hdr_refused`), the file must not list it.
+5. Login transition (rediwm-dm). Leave the greeter at its defaults. In
+   Settings, select a nonpreferred refresh rate and fractional scale on an
+   SDR output, then log out. Check the `rediwm-hdr 3` snapshot at
+   `/var/lib/rediwm-appearance/<uid>/hdr`. Each row contains the connector,
+   monitor hash, width, height, refresh in mHz, SDR white, HDR flag and scale.
+   Check the greeter’s first output log for that mode and scale. Log in twice,
+   including a quick login after logout. Check the journal for `the quiet
+   frame is on screen` before the DM brings the session VT forward. Check
+   that the session inherits the frame without a black flash. Change
+   only the scale, then only the refresh rate, and repeat.
+   With HDR enabled, verify `HDR10 on` on the first greeter frame and no
+   signal change at login. Turning HDR off or a driver refusal should leave
+   the mode listed with `off`. Idle blanking must preserve the last lit state.
+   Cycle between accounts with different settings and an account without a
+   snapshot. Try an unavailable refresh, a different monitor on the same
+   connector, and a malformed file. Check the fallback to `greeter.toml` or
+   the preferred mode and ensure that every account can still sign in.

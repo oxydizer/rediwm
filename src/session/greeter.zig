@@ -203,6 +203,13 @@ pub const Greeter = struct {
         self.ready_pending = true;
     }
 
+    /// One-way after sign-in. A non-overlapping session may already have
+    /// closed the connection, and the daemon bounds its wait independently.
+    pub fn reportQuiet(self: *Greeter) void {
+        if (self.phase != .done or self.client == null) return;
+        self.send(.quiet) catch |err| log.debug("cannot report the final greeter frame: {}", .{err});
+    }
+
     fn send(self: *Greeter, request: dm_ipc.Request) !void {
         try (if (self.client) |*client| client else return error.NoService).send(request);
     }

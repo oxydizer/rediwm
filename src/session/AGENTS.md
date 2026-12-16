@@ -33,17 +33,18 @@ ext-session-lock) are in the root `AGENTS.md`.
   bounded regular files with matching ownership and no symlinks. Never load
   a user's config or discover packs in the greeter. Account changes reset
   the palette and wallpaper before loading the next snapshot.
-* The snapshot's `hdr` file is evidence, not intent (`output/hdr_login.zig`):
-  an output is listed only after the session committed HDR10 on it while
-  lit, with its monitor hash and mode; blanking and client power-off are not
-  evidence, a refusal or SDR commit while lit is. `login_hdr.zig` writes it
-  from an idle source (never in a commit), carries the last publication for
-  connectors without evidence, and drops connectors no longer set
-  `hdr = "on"`. The greeter (`Server.greeter_hdr`, pointing into the shown
-  account's snapshot) sends HDR only on a matching connector, monitor and
-  mode, and an unlisted connector is off. No file (older session) or a bad
-  one is null: fall back to `greeter.toml`. Clear the pointer before
-  freeing the snapshot. The greeter's mode still comes from `greeter.toml`.
+* The snapshot's `hdr` file (v3) records the last successful lit mode,
+  scale and HDR state for both SDR and HDR displays (`output/hdr_login.zig`).
+  Blanking, disabling and client power-off leave that evidence untouched.
+  `login_hdr.zig` publishes at idle, carries unobserved connectors and clears
+  HDR if the account no longer requests it. Version 2 remains HDR-only.
+* The greeter borrows `Server.greeter_outputs` from the shown account.
+  Clear the pointer before freeing the snapshot. Match both connector and
+  monitor, resolve the mode through Settings' supported choices before the
+  first commit and on account changes, and use the scale and HDR evidence
+  only at the matching resolution and refresh. Fall back to `greeter.toml`
+  or the preferred mode. A valid list turns HDR off for missing or mismatched
+  entries. A missing or invalid file leaves the greeter's HDR policy intact.
 
 * **Idle inhibitors** come from two places: idle-inhibit-v1 surfaces count
   only while visible (re-checked on map, move, minimize, camera and output
@@ -55,9 +56,11 @@ ext-session-lock) are in the root `AGENTS.md`.
 
 * **The greeter leaves on a quiet frame** (`greeter_leave.zig`): after
   rediwm-dm accepts a session, the login UI fades out over the account
-  wallpaper (raised to full strength), the cursor is held hidden, and the
-  greeter exits once every lit output presented that frame (a timer bounds
-  it). Nothing on the way out may commit a disabled output or draw black:
+  wallpaper (raised to full strength) over 320 ms from the first draw.
+  Reuse the final status raster and keep the cursor hidden. Report `quiet`
+  once all lit outputs present the wallpaper, then wait for the daemon to
+  release the greeter. A timeout allows exit without reporting presentation.
+  Nothing on the way out may commit a disabled output or draw black:
   that frame stays on screen for the session to rise out of
   (`plans/greeter-handover.md`). `Reveal.cover` (fade to black) is only for
   a greeter that is replaced (`.disconnected`).
