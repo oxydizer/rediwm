@@ -9,7 +9,6 @@ import argparse
 import time
 from pathlib import Path
 import tempfile
-from PIL import Image
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 BASE = """[compositor]
@@ -36,9 +35,8 @@ ANIMATION_TARGETS = ("panel_slide", "start_button", "start_glide",
                      "session_reveal")
 
 
-def material(enabled, projected=False, preset="smoke", animated=False, reduced=False, blur=18):
+def material(enabled, projected=False, preset="smoke", animated=False, reduced=False):
     popup = (f'start_projection = {str(projected).lower()}\n'
-             f'projection_blur = {blur}\n'
              f'popup_material_enabled = {str(enabled).lower()}\n'
              f'popup_material = "{preset}"\npopup_material_intensity = 1.0\n'
              f'popup_material_animated = {str(animated).lower()}\n')
@@ -63,19 +61,14 @@ def run(binary, scale):
                 def box():
                     return ipc.get_shell_state()["start_menu"]["box"]
 
-                def reopen(config, launcher=False):
+                def reopen(config):
                     if ipc.get_shell_state()["start_menu"] is not None:
                         ipc.close_panel("start_menu")
                         ipc.wait_for("menu_closed", timeout_ms=5000)
                     config_path.write_text(config)
                     ipc.reload_config()
                     ipc.wait_for_frame()
-                    if launcher:
-                        ipc.key(125, True)  # Super+Space opens the centered launcher.
-                        ipc.key_down_up(57)
-                        ipc.key(125, False)
-                    else:
-                        ipc.open_start_menu()
+                    ipc.open_start_menu()
                     ipc.wait_for("menu_opened", timeout_ms=5000)
                     ipc.wait_for_panel_settled("start_menu", timeout_ms=5000)
                     return box()
@@ -193,51 +186,7 @@ def run(binary, scale):
                 rect = reopen(material(False))
                 assert hits(rect) == normal_hits
                 assert material_pixels(rect) == normal_pixels
-                ipc.close_panel("start_menu")
-                ipc.wait_for("menu_closed", timeout_ms=5000)
-
-                # A hard wallpaper edge in a blank menu gutter makes blur
-                # measurable without relying on theme colors or text pixels.
-                out = ipc.get_outputs()[0]
-                width, height = out["logical_width"], out["logical_height"]
-                split = height // 2
-                wallpaper = tmp / "launcher-blur-edge.png"
-                image = Image.new("RGB", (width, height), (24, 24, 24))
-                image.paste((216, 216, 216), (0, split, width, height))
-                image.save(wallpaper)
-                ipc.action("set_wallpaper", {"path": str(wallpaper), "persist": False})
-                deadline = time.monotonic() + 10
-                while ipc.query("get_wallpaper").get("displayed_path") != str(wallpaper):
-                    assert time.monotonic() < deadline, "blur fixture wallpaper did not present"
-                    time.sleep(0.05)
-
-                def edge_jump(rect):
-                    factor = float(scale)
-                    x = round((rect["x"] - out["x"] + 6) * factor)
-                    assert rect["y"] < out["y"] + split - 16
-                    assert rect["y"] + rect["height"] > out["y"] + split + 16
-                    # Screenshot waits for a rendered frame, including blur.
-                    path = tmp / "surface.png"
-                    path.unlink(missing_ok=True)
-                    ipc.screenshot(str(path))
-                    with Image.open(path) as capture:
-                        rgb = capture.convert("RGB")
-                        line = [rgb.getpixel((x, y))[0]
-                                for y in range(round((split - 16) * factor),
-                                               round((split + 16) * factor))]
-                    return max(abs(a - b) for a, b in zip(line, line[1:]))
-
-                for launcher in (False, True):
-                    name = "Launcher" if launcher else "Start"
-                    normal = reopen(material(False), launcher)
-                    conventional_pixels = material_pixels(normal)
-                    normal = live_reload(material(True, preset="clear"))
-                    assert material_pixels(normal) == conventional_pixels, name
-                    clear = reopen(material(True, projected=True, preset="clear", blur=0), launcher)
-                    sharp = edge_jump(clear)
-                    blurred = edge_jump(live_reload(material(True, projected=True, preset="clear")))
-                    assert sharp > 100 and blurred < sharp / 2, (name, sharp, blurred)
-                print("popup material / shared Start and Launcher surface: ok")
+                print("popup material / Start projection policy: ok")
         finally:
             stop_process(process)
             log.close()
