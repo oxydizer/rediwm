@@ -32,7 +32,8 @@ from files_browser import wait_for
 ROOT = Path(__file__).resolve().parents[1]
 ISSUE = "https://github.com/oxydizer/rediwm/issues/287"
 
-LIST_NAME_X, LIST_SONG_Y = 287, 180  # song.wav's row in list view
+GRID_PLAY_X, GRID_PLAY_Y = 503, 98  # audio play overlay in grid view
+LIST_NAME_X, LIST_SONG_Y = 287, 140  # song.wav's row in list view
 
 
 def write_tone(path, seconds):
@@ -142,7 +143,7 @@ def run():
                 # queue), switch to list view, then close with the player
                 # running and stop it — the exact state the defect needs.
                 win = launch()
-                click_at(box_for(win), 263, 138)  # song.wav is the only card (column 0)
+                click_at(box_for(win), GRID_PLAY_X, GRID_PLAY_Y)
                 wait_for(lambda: status() == 's "Playing"', "the first window did not start playback")
                 click_at(box_for(win), 924, 20)   # list view: the Details toggle
                 time.sleep(.4)
