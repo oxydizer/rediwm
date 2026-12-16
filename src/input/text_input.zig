@@ -20,6 +20,9 @@ method: ?*wlr.InputMethodV2 = null,
 active: ?Endpoint = null,
 done_serial: u32 = 0,
 grab_generation: u64 = 0,
+/// Order of the latest enable transition per text-input; recovery picks
+/// the most recently enabled endpoint, matching the enable-signal path.
+enable_generation: u64 = 0,
 new_input: wl.Listener(*wlr.TextInputV3) = .init(newInput),
 new_method: wl.Listener(*wlr.InputMethodV2) = .init(newMethod),
 new_keyboard: wl.Listener(*wlr.VirtualKeyboardV1) = .init(newKeyboard),
@@ -212,17 +215,19 @@ pub fn syncFocus(self: *Self) void {
     // false->true transition, so wlroots emits commit, never enable; an enable
     // committed while unfocused is consumed the same way. With nothing active,
     // derive the endpoint from focused+enabled state instead of waiting for a
-    // transition that never comes (#339). An already-active endpoint keeps the
-    // enable-signal path, and a v1 field above keeps its explicit priority.
+    // transition that never comes (#339). The most recently enabled one wins,
+    // like the enable-signal path: registration order is not activation
+    // order. An already-active endpoint keeps the enable-signal path, and a
+    // v1 field above keeps its explicit priority.
     if (self.active == null) {
         if (surface) |focused| {
+            var choice: ?*TextInput = null;
             var entered = self.inputs.iterator(.forward);
             while (entered.next()) |input| {
-                if (input.input.focused_surface == focused and input.input.current_enabled) {
-                    self.activate(.{ .v3 = input });
-                    break;
-                }
+                if (input.input.focused_surface != focused or !input.input.current_enabled) continue;
+                if (choice == null or input.enable_generation > choice.?.enable_generation) choice = input;
             }
+            if (choice) |input| self.activate(.{ .v3 = input });
         }
     }
     self.updatePopups();
@@ -278,6 +283,8 @@ const TextInput = struct {
     /// the enabling commit, and clients such as Chromium send the rectangle in
     /// a later one.
     cursor_rectangle_seen: bool = false,
+    /// The relay's enable_generation at this input's last enable transition.
+    enable_generation: u64 = 0,
     enable: wl.Listener(void) = .init(enabled),
     disable: wl.Listener(void) = .init(disabled),
     commit: wl.Listener(void) = .init(committed),
@@ -285,6 +292,11 @@ const TextInput = struct {
 
     fn enabled(listener: *wl.Listener(void)) void {
         const self: *TextInput = @fieldParentPtr("enable", listener);
+        // Stamp before activating: a client with several text-input objects
+        // keeps at most one field current, the one enabled last.
+        self.relay.enable_generation +%= 1;
+        if (self.relay.enable_generation == 0) self.relay.enable_generation = 1;
+        self.enable_generation = self.relay.enable_generation;
         self.relay.activate(.{ .v3 = self });
     }
 

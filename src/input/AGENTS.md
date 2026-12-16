@@ -18,7 +18,9 @@
   `enable` on a false→true `current_enabled` transition and leave never
   resets enabled state, so a still-enabled input re-entering a focus
   change yields no transition — `syncFocus` activates the focused,
-  enabled v3 endpoint itself when nothing is active (#339).
+  enabled v3 endpoint itself when nothing is active, and a client with
+  several enabled inputs recovers its most recently enabled one (an
+  enable-order stamp; registration order is not activation order) (#339).
   IM grabs replace client delivery only (bindings, hardware keys and
   shell/lock UI win); an IM's own virtual keyboard bypasses its grab.
   While an overlay owns new input, modifier updates and the release of keys
