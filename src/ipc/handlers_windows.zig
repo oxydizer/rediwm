@@ -221,6 +221,14 @@ pub fn handleWindowAction(
             _ = toplevel.requestSizeAnimated(args.width, args.height);
             return .{ .ok = .handled };
         },
+        .set_always_on_top => |args| {
+            const target = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
+            if (target.backend == .placeholder or target.closing) return .{ .err = "UnknownWindow" };
+            const top = if (target.tab_group) |group| group.front else target;
+            if (top.backend == .placeholder or top.closing) return .{ .err = "UnknownWindow" };
+            @import("../window_stacking.zig").set(top, args.enabled);
+            return .{ .ok = .handled };
+        },
         .set_window_zoom => |args| {
             const toplevel = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
             for (@import("../camera.zig").zoom_levels, 0..) |pct, idx| {

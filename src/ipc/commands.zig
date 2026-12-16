@@ -576,6 +576,14 @@ pub const specs = [_]CommandSpec{
         .description_order = 27,
     },
     .{
+        .id = .set_always_on_top,
+        .kind = .action,
+        .description = "Set Always on Top for a window",
+        .params_schema = "{\"id\": number, \"enabled\": boolean}",
+        .description_order = 121,
+        .cli = .{ .name = "set-always-on-top", .synopsis = "<id> <on|off>" },
+    },
+    .{
         .id = .set_window_zoom,
         .kind = .action,
         .description = "Set individual window zoom percentage",

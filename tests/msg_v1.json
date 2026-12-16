@@ -1609,5 +1609,78 @@
       "code": 1,
       "saved": null
     }
+  },
+  {
+    "args": [
+      "set-always-on-top",
+      "7",
+      "on"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "set_always_on_top",
+        "params": {
+          "id": 7,
+          "enabled": true
+        }
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "set-always-on-top",
+      "7",
+      "off"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "set_always_on_top",
+        "params": {
+          "id": 7,
+          "enabled": false
+        }
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "set-always-on-top",
+      "7"
+    ],
+    "expected": {
+      "request": null,
+      "code": 1,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "set-always-on-top",
+      "7",
+      "toggle"
+    ],
+    "expected": {
+      "request": null,
+      "code": 1,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "set-always-on-top",
+      "invalid",
+      "on"
+    ],
+    "expected": {
+      "request": null,
+      "code": 1,
+      "saved": null
+    }
   }
 ]

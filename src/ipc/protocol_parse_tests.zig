@@ -385,3 +385,26 @@ test "parse touchscreen mapping commands" {
         "{\"version\":1,\"command\":\"set_touch_mapping\",\"params\":{\"id\":\"touch-v1:abc\",\"output\":\"\"}}",
     }) |bytes| try std.testing.expectError(error.InvalidRequest, protocol.parseRequest(allocator, bytes));
 }
+
+test "parse explicit Always on Top state" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ true, false }) |enabled| {
+        const body = if (enabled)
+            "{\"version\":1,\"command\":\"set_always_on_top\",\"params\":{\"id\":7,\"enabled\":true}}"
+        else
+            "{\"version\":1,\"command\":\"set_always_on_top\",\"params\":{\"id\":7,\"enabled\":false}}";
+        const req = try protocol.parseRequest(allocator, body);
+        try std.testing.expectEqual(@as(u64, 7), req.action.set_always_on_top.id);
+        try std.testing.expectEqual(enabled, req.action.set_always_on_top.enabled);
+    }
+    for ([_][]const u8{
+        "{\"id\":7}",
+        "{\"id\":7,\"enabled\":\"false\"}",
+        "{\"id\":-1,\"enabled\":true}",
+        "{\"enabled\":true}",
+    }) |params| {
+        const body = try std.fmt.allocPrint(allocator, "{{\"version\":1,\"command\":\"set_always_on_top\",\"params\":{s}}}", .{params});
+        defer allocator.free(body);
+        try std.testing.expectError(error.InvalidRequest, protocol.parseRequest(allocator, body));
+    }
+}

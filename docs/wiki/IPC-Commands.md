@@ -40,6 +40,7 @@ Names are the wire names (`"command": "..."`). The CLI column is the
 | `tab_group_leave` | none | `id`: take it out of its tab group, shown where the group is |
 | `fullscreen_window` | `fullscreen <id> [--output]` | |
 | `set_window_size` | none | `id`, `width`, `height`, requests a client resize |
+| `set_always_on_top` | `set-always-on-top <id> <on\|off>` | Changes stacking without focusing or changing the window's layout. |
 | `set_window_zoom` | `set-zoom <id> <pct>` | |
 | `undo` | none | undo the last move, resize, zoom, pan or focus change |
 | `spawn` | Action `spawn [--] CMD ARGS...` | argument vector, no shell |
