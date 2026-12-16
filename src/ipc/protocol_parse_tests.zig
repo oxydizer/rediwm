@@ -351,6 +351,15 @@ test "parse audio actions" {
     }
 }
 
+test "open_launcher is an ordinary parameterless shell action" {
+    const r = try protocol.parseRequest(std.testing.allocator, "{\"version\":1,\"command\":\"open_launcher\"}");
+    switch (r) {
+        .action => |act| try std.testing.expectEqual(protocol.Action.open_launcher, act),
+        else => return error.TestFailed,
+    }
+    try std.testing.expect(!protocol.commands.requiresAutomation(r));
+}
+
 test "parse touchscreen mapping commands" {
     const allocator = std.testing.allocator;
     const query = try protocol.parseRequest(allocator, "{\"version\":1,\"command\":\"get_touchscreens\"}");

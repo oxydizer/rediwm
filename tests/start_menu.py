@@ -729,9 +729,18 @@ def run_launcher():
                         client.pointer_button(272, True)
                         client.pointer_button(272, False)
 
-                    toggle()
+                    # Open the taskbar Start menu, then replace it with
+                    # Launcher through the actual CLI on the cursor's output.
+                    client.open_start_menu()
+                    client.wait_for("menu_opened", timeout_ms=5000)
+                    subprocess.run([str(ROOT / "zig-out/bin/rediwm-msg"),
+                                    "--socket", str(client.socket_path), "open-launcher"], check=True)
                     client.wait_for("menu_opened", timeout_ms=5000)
                     panel = menu()["box"]
+                    # A second open must not act like the keyboard toggle.
+                    client.action("open_launcher")
+                    client.wait_for("menu_opened", timeout_ms=5000)
+                    assert menu()["box"] == panel
                     assert abs(2 * panel["x"] + panel["width"] - (2 * out["x"] + out["logical_width"])) <= 1, (panel, out)
                     assert abs(2 * panel["y"] + panel["height"] - (2 * out["y"] + out["logical_height"])) <= 1, (panel, out)
                     assert panel["width"] <= out["logical_width"] and panel["height"] <= out["logical_height"], (panel, out)

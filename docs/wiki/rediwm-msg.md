@@ -101,12 +101,17 @@ rediwm-msg sample-pixels 100 100 1 1
 **Poke at the UI**
 
 ```sh
+rediwm-msg open-launcher
 rediwm-msg action open-start-menu
 rediwm-msg panels
 rediwm-msg widget-tree start_menu
 rediwm-msg dump-buffer taskbar
 rediwm-msg close-panel start_menu
 ```
+
+`open-launcher` opens the centered launcher on the output under the pointer,
+using the default output if needed. It leaves an already open launcher open
+and does not need IPC automation.
 
 **Audio and keyboard**
 

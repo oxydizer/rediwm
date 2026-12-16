@@ -431,6 +431,14 @@ pub const specs = [_]CommandSpec{
         .action_cli = .{ .name = "set-anim-time", .synopsis = "--ms <N|null>" },
     },
     .{
+        .id = .open_launcher,
+        .kind = .action,
+        .description = "Open the centered application launcher",
+        .description_order = 120,
+        .cli = .{ .name = "open-launcher" },
+        .action_cli = .{ .name = "open-launcher" },
+    },
+    .{
         .id = .open_start_menu,
         .kind = .action,
         .description = "Open the start menu",

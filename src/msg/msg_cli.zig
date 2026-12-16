@@ -80,6 +80,7 @@ pub const Command = union(enum) {
     get_panel_stats,
     reset_panel_stats,
     set_anim_time: struct { ms: ?i64 },
+    open_launcher,
     open_start_menu,
     open_control_center,
     open_power_menu,

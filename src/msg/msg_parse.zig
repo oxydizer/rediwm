@@ -50,6 +50,10 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                 opts.command = .{ .raw = stdin_buf.items };
             }
         },
+        .open_launcher => {
+            opts.command = .open_launcher;
+            arg_idx.* += 1;
+        },
         .get_state => {
             opts.command = .state;
             arg_idx.* += 1;
@@ -536,6 +540,9 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                 .set_anim_time => {
                     opts.command = cli.command(.set_anim_time, .{.{ .field = "ms", .parse = parseAnimMs }}, .{}) orelse
                         usageError("set-anim-time requires --ms <N|null>");
+                },
+                .open_launcher => {
+                    opts.command = .open_launcher;
                 },
                 .open_start_menu => {
                     opts.command = .open_start_menu;
