@@ -14,6 +14,7 @@ const ClipboardSource = main.ClipboardSource;
 const DragIcon = main.DragIcon;
 const Client = @import("Client.zig");
 const clipboardEvent = Client.clipboardEvent;
+const archive_mime = "application/x-rediwm-archive-export";
 
 pub fn offerEvent(_: *wl.DataOffer, event: wl.DataOffer.Event, offer: *Offer) void {
     if (event == .action) offer.action = event.action.dnd_action;
@@ -21,6 +22,7 @@ pub fn offerEvent(_: *wl.DataOffer, event: wl.DataOffer.Event, offer: *Offer) vo
         if (std.mem.eql(u8, std.mem.span(event.offer.mime_type), "text/plain")) offer.text = true;
         if (std.mem.eql(u8, std.mem.span(event.offer.mime_type), "text/plain;charset=utf-8")) offer.utf8 = true;
         if (std.mem.eql(u8, std.mem.span(event.offer.mime_type), "text/uri-list")) offer.uri = true;
+        if (std.mem.eql(u8, std.mem.span(event.offer.mime_type), archive_mime)) offer.archive = true;
         if (std.mem.eql(u8, std.mem.span(event.offer.mime_type), "application/x-rediwm-file-transfer")) offer.files = true;
         if (std.mem.eql(u8, std.mem.span(event.offer.mime_type), "x-special/gnome-copied-files")) offer.gnome = true;
     }
@@ -105,12 +107,12 @@ pub fn dragOver(self: *Client, x: f64, y: f64, entered: bool) void {
     const available = offer.uri and self.drop_receiving == null;
     // The Trash row takes moves only, like the dock's Trash: a source that
     // can only copy (Files' own Trash view among them) is refused.
-    const trash = available and offer.proxy.getVersion() >= 3 and self.app.trashDropAt(x, self.drag_y);
+    const trash = available and !offer.archive and offer.proxy.getVersion() >= 3 and self.app.trashDropAt(x, self.drag_y);
     const trash_changed = trash != self.app.trash_drop;
     self.app.setTrashDrop(trash);
-    const pin = available and !trash and self.app.dropMotion(x, self.drag_y);
+    const pin = available and !offer.archive and !trash and self.app.dropMotion(x, self.drag_y);
     if (!pin) self.app.setPinDrop(null);
-    const terminal = available and !pin and !trash and self.app.terminalDropAt(x, self.drag_y);
+    const terminal = available and !offer.archive and !pin and !trash and self.app.terminalDropAt(x, self.drag_y);
     const folder = available and !pin and !terminal and !trash and self.app.dropDirectoryAt(x, self.drag_y) != null;
     self.app.highlightDrop(x, self.drag_y, folder and self.spring_landed == null);
     if (self.spring_navigation != self.app.navigation_count) self.app.folder_dwell.clear(self.app.allocator);
@@ -177,7 +179,7 @@ pub fn dragDropped(self: *Client) void {
     self.drag_accepting = false;
     const trash = self.app.takeTrashDrop();
     const slot = self.app.takePinDrop();
-    const terminal = !trash and slot == null and self.app.terminalDropAt(self.drag_x, self.drag_y);
+    const terminal = !offer.archive and !trash and slot == null and self.app.terminalDropAt(self.drag_x, self.drag_y);
     const landed = self.spring_landed == self.app.navigation_count and self.app.dialog == null and self.app.menu == null;
     self.spring_landed = null;
     const directory = if (slot) |gap| self.app.pinBefore(gap) orelse "" else if (trash or terminal) "" else if (landed) self.app.history.current else self.app.dropDirectoryAt(self.drag_x, self.drag_y) orelse {
@@ -234,7 +236,20 @@ pub fn receiveDrop(self: *Client) void {
         return;
     };
     defer decoded.deinit(a);
-    if (self.drop_trash) {
+    if (self.drop_offer.?.archive) {
+        // Only a live source in this Files process can supply a staging
+        // lease. The source submits the copy so adoption and disposal share
+        // its command queue, even when the drop went to another window.
+        for (main.open_windows.items) |source| {
+            const clip = source.drag_source orelse continue;
+            const lease = clip.staging_lease orelse continue;
+            if (!std.mem.eql(u8, clip.uris, receive.bytes.items)) continue;
+            if (!@import("app_transfers.zig").submitStagedCopy(&source.app, decoded.paths, receive.directory, lease.resource_id))
+                self.app.setStatusNotice(@import("i18n").tr("Failed to start transfer job"), true);
+            return;
+        }
+        self.app.setStatusNotice(@import("i18n").tr("Could not read the dropped items"), true);
+    } else if (self.drop_trash) {
         self.app.trashDropped(decoded.paths);
     } else if (self.drop_terminal) {
         // Like clipboard paste, an asynchronous drop must not type into a
@@ -310,10 +325,10 @@ fn startFileDragPaths(
     owned_lease = null;
     source.setListener(*ClipboardSource, clipboardEvent, clip);
     source.offer("text/uri-list");
-    source.offer("application/x-rediwm-file-transfer");
+    source.offer(if (staging_lease == null) "application/x-rediwm-file-transfer" else archive_mime);
     // The receiving file manager performs moves; upload targets choose copy.
     // A move out of the Trash would leave the entry's metadata behind: Restore does it properly.
-    if (source.getVersion() >= 3) source.setActions(.{ .copy = true, .move = !self.app.inTrash() });
+    if (source.getVersion() >= 3) source.setActions(.{ .copy = true, .move = staging_lease == null and !self.app.inTrash() });
     self.drag_source = clip;
     self.app.cancelWheel();
     self.app.cancelDrag();

@@ -454,7 +454,10 @@ pub fn finishHandoff(self: *App, tag: u64, handoff_value: ?io_requests.Handoff) 
         return;
     };
     defer list.remove(archive, self.allocator);
-    const handoff = handoff_value orelse return finishNotice(self, archive.use, .failed);
+    const handoff = handoff_value orelse {
+        std.log.warn("Files archive job {d} completed without a staging handoff", .{archive.job_id});
+        return finishNotice(self, archive.use, .failed);
+    };
     var staged = lease(self, handoff);
     if (archive.abandoned) return staged.deinit();
 

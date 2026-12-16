@@ -466,6 +466,12 @@ test "bookmarks migrate, reorder, rename, paste and remove through the sidebar" 
     try std.testing.expectEqualStrings(app.pins.items.items[0].path, app.dropDirectoryAt(70, first).?);
     try std.testing.expect(!app.beginBookmarkPress(App.pin_base, 70, first));
 
+    // An archive is a read-only content view, not a read-only sidebar.
+    app.history.archive_len = app.history.current.len;
+    try std.testing.expectEqualStrings(app.pins.items.items[0].path, app.dropDirectoryAt(70, first).?);
+    try std.testing.expect(app.dropDirectoryAt(@floatFromInt(app.sidebarWidth() + 5), @floatFromInt(app.viewTop() + 5)) == null);
+    app.history.archive_len = 0;
+
     const lock = app.bookmarkLockRect().?;
     app.handleMotion(lock.x + 10, lock.y + 10);
     app.handleButton(0x110, true);

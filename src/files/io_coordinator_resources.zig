@@ -25,6 +25,31 @@ pub fn handResourceToWindow(
     self.window_held.putAssumeCapacity(handle.id, .{ .path = path });
 }
 
+/// Adopts staging from the submitting window before the copy can be planned.
+pub fn adoptStagedCopy(self: *Coordinator, window_id: io_service.WindowId, job_id: io_service.JobId, request: *const io_service.TransferRequest, id: u64) !void {
+    const handle: io_resource_ledger.Handle = .{ .id = id };
+    const ledger = &self.runtime.resource_ledger;
+    if (window_id == 0 or ledger.holderOf(handle) != window_id or ledger.kindOf(handle) != .archive_staging)
+        return error.ResourceHolderMismatch;
+    const held = self.window_held.get(id) orelse return error.UnknownResource;
+    if (request.mode != .copy or request.sources.len == 0) return error.InvalidArchiveSourcePath;
+    for (request.sources) |source| {
+        if (source.path.len <= held.path.len + 1 or !std.mem.startsWith(u8, source.path, held.path) or source.path[held.path.len] != '/')
+            return error.InvalidArchiveSourcePath;
+        var parts = std.mem.splitScalar(u8, source.path[held.path.len + 1 ..], '/');
+        while (parts.next()) |part| {
+            if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, ".."))
+                return error.InvalidArchiveSourcePath;
+        }
+    }
+    try self.retainStagingCleanup(handle, held.path);
+    errdefer _ = self.forgetStagingCleanup(handle);
+    try ledger.takeFromWindow(handle, window_id, .coordinator);
+    std.debug.assert(self.window_held.remove(id));
+    self.allocator.free(held.path);
+    self.staging_cleanups.getPtr(id).?.consuming_job = job_id;
+}
+
 /// Disposes a window-owned resource at its holder's request or when the
 /// holder closes: ownership goes back to an executor and a worker
 /// destroys it. Only the holder can ask (no origin check).

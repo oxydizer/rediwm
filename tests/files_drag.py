@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 from PIL import Image, ImageChops
 
@@ -679,7 +680,88 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
             log.close()
 
 
+def run_archive_sidebar():
+    """Copy an implicit ZIP folder to Home in the same Files window."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-archive-drag-") as directory:
+        tmp = Path(directory)
+        home = tmp / "home"
+        home.mkdir()
+        archive = home / "sample.zip"
+        output = home / "nested" / "payload.txt"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("nested/payload.txt", "archive drag payload")
+        original = archive.read_bytes()
+        comp, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n",
+                                     renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+                                     env_extra={"HOME": str(home)})
+        peer = None
+        path = tmp / "files.log"
+        try:
+            with IPCClient(tmp).connect() as ipc:
+                ipc.require_renderer()
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
+                           XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"),
+                           XDG_CONFIG_HOME=str(tmp / "config"), WAYLAND_DISPLAY=display,
+                           REDIWM_CONFIG=str(tmp / "rediwm-config.toml"),
+                           DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
+                           REDIWM_FILES_DEVICES="0", WAYLAND_DEBUG="client")
+                env.pop("DISPLAY", None)
+                env.pop("REDIWM_SOCKET", None)
+                with path.open("w") as out:
+                    peer = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(home)],
+                                            env=env, stdout=out, stderr=out)
+                win = wait_for(lambda: next((w for w in ipc.get_windows()
+                                            if w["app_id"] == "rediwm-files"), None), "Files did not map")
+                ipc.action("set_window_size", {"id": win["id"], "width": 960, "height": 540})
+                ipc.action("move_window_to", {"id": win["id"], "x": 10, "y": 30})
+                ipc.action("focus_window", {"id": win["id"]})
+                time.sleep(.6)
+                box = ipc.get_window_debug(win["id"])["client_box"]
+
+                def move(x, y):
+                    ipc.action("move_cursor", {"x": round(box["x"] + x), "y": round(box["y"] + y)})
+
+                def button(pressed):
+                    ipc.action("pointer_button", {"button": 272, "pressed": pressed})
+
+                # First grid icon, then first locked Places row (Home).
+                move(250, 88)
+                button(True)
+                button(False)
+                wait_for(lambda: any(w["id"] == win["id"] and "sample.zip" in w["title"]
+                                     for w in ipc.get_windows()), "ZIP view did not open")
+                time.sleep(.25)
+                move(250, 88)
+                button(True)
+                time.sleep(.1)
+                move(230, 88)
+                wait_for(lambda: ".start_drag(" in path.read_text(errors="replace"),
+                         "archive staging did not become a Wayland drag")
+                move(70, 97)
+                time.sleep(.15)
+                button(False)
+                wait_for(output.is_file, "ZIP folder was not copied to Home")
+                assert output.read_text() == "archive drag payload"
+                assert archive.read_bytes() == original, "archive changed during a copy"
+                assert any(w["id"] == win["id"] and "sample.zip" in w["title"]
+                           for w in ipc.get_windows()), "source window left its archive view"
+        except Exception:
+            if path.exists():
+                print(path.read_text(errors="replace")[-8000:], file=sys.stderr)
+            raise
+        finally:
+            if peer is not None:
+                stop_process(peer)
+            stop_process(comp)
+            log.close()
+    print("PASS: ZIP folder copied onto Home from the same Files window")
+
+
 if __name__ == "__main__":
+    if "--archive-sidebar" in sys.argv:
+        run_archive_sidebar()
+        sys.exit(0)
     if "--spring-desktop" in sys.argv:
         run_transfer(copy=True, spring=True, from_desktop=True)
         sys.exit(0)
