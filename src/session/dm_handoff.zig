@@ -24,6 +24,14 @@ const log = std.log.scoped(.session);
 
 /// The ready pipe's write end, until `ready` has written to it.
 var ready_fd: i32 = -1;
+/// Started by rediwm-dm beside a live greeter, whose last frame is on screen.
+var beside_greeter = false;
+
+/// This session started beside the greeter: its outputs show the greeter's
+/// last frame when they come up (`output/inherit.zig`).
+pub fn active() bool {
+    return beside_greeter;
+}
 
 /// Before `wlr_backend_autocreate`: takes the pipe and queues the switch
 /// request on `loop`.
@@ -34,6 +42,7 @@ pub fn requestVt(loop: *wl.EventLoop, environ: std.process.Environ) void {
     if (fd < 3 or std.posix.system.fcntl(fd, std.posix.F.SETFD, @as(c_int, std.posix.FD_CLOEXEC)) != 0)
         return log.warn("the ready pipe (fd {d}) is not open; rediwm-dm will wait for its deadline", .{fd});
     ready_fd = fd;
+    beside_greeter = true;
     _ = loop.addIdle(?*anyopaque, askForVt, null) catch {
         log.warn("cannot queue the VT switch; rediwm-dm will switch after its deadline", .{});
     };

@@ -74,7 +74,10 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
     }
     // The first commit carries the HDR10 signal when it is wanted, so the
     // output is not lit SDR and switched a frame later (a second modeset).
-    var enabling: hdr.Enabling = .{};
+    // The frame the greeter left on screen, for a session started beside it.
+    const inherited = @import("../output/inherit.zig").capture(wlr_output);
+    defer if (inherited) |buffer| buffer.drop();
+    var enabling: hdr.Enabling = .{ .inherited = inherited };
     if (!hdr.commitEnabling(server, wlr_output, &state, &enabling)) {
         // A preferred mode can exceed available link bandwidth. Try only
         // modes advertised by this connector before giving up on the display.
@@ -105,6 +108,13 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
         return;
     };
     created = true;
-    if (Output.fromWlr(wlr_output)) |output| hdr.adopt(output, enabling, false);
+    if (Output.fromWlr(wlr_output)) |output| {
+        hdr.adopt(output, enabling, false);
+        // The session's reveal fades from that frame instead of from black.
+        if (inherited) |buffer| if (server.reveal.phase == .held) {
+            @import("../output/inherit.zig").attach(output, buffer);
+            server.reveal.outputCreated(output);
+        };
+    }
     if (server.xwayland) |xwayland| xwayland.refreshScale();
 }

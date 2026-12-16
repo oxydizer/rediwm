@@ -160,9 +160,11 @@ pub fn tick(self: *Reveal, output: *Output, now_ms: i64) bool {
     return false;
 }
 
-fn setVeil(self: *Reveal, output: *Output, alpha: f32) void {
+fn setVeil(self: *Reveal, output: *Output, requested: f32) void {
     const server = self.server orelse return;
     const scene_output = server.scene_outputs.get(output.wlr_output) orelse return;
+    // A frame inherited from the greeter takes the black veil's place.
+    const alpha = if (@import("output/inherit.zig").setOpacity(output, requested)) 0 else requested;
     // A presented black/fading frame is not an operational greeter.
     if (alpha != 0) {
         output.greeter_unveiled = false;
