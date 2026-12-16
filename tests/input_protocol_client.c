@@ -69,6 +69,43 @@ static const struct zwp_text_input_v3_listener text_listener = {
   .enter=text_enter, .leave=text_leave, .preedit_string=text_preedit,
   .commit_string=text_commit, .delete_surrounding_text=text_delete, .done=text_done
 };
+// A second text-input object on the same client: several objects may be
+// enabled at once, and the relay must follow the most recently enabled one.
+static struct zwp_text_input_v3 *text_input2;
+static void enable_second(void) {
+  zwp_text_input_v3_enable(text_input2);
+  zwp_text_input_v3_set_surrounding_text(text_input2, "second", 3, 1);
+  zwp_text_input_v3_set_content_type(text_input2, 1, 0);
+  zwp_text_input_v3_commit(text_input2);
+}
+static void text2_enter(void *d, struct zwp_text_input_v3 *t, struct wl_surface *s) {
+  (void)d; (void)t; (void)s;
+  puts("text2-enter");
+}
+static void text2_leave(void *d, struct zwp_text_input_v3 *t, struct wl_surface *s) {
+  (void)d; (void)s;
+  puts("text2-leave");
+  if (!keep_enabled) {
+    zwp_text_input_v3_disable(t);
+    zwp_text_input_v3_commit(t);
+  }
+}
+static void text2_preedit(void *d, struct zwp_text_input_v3 *t, const char *s, int32_t a, int32_t b) {
+  (void)d; (void)t; printf("preedit2 %s %d %d\n", s ? s : "", a, b);
+}
+static void text2_commit(void *d, struct zwp_text_input_v3 *t, const char *s) {
+  (void)d; (void)t; printf("commit2 %s\n", s ? s : "");
+}
+static void text2_delete(void *d, struct zwp_text_input_v3 *t, uint32_t a, uint32_t b) {
+  (void)d; (void)t; printf("delete2 %u %u\n", a, b);
+}
+static void text2_done(void *d, struct zwp_text_input_v3 *t, uint32_t serial) {
+  (void)d; (void)t; printf("text2-done %u\n", serial);
+}
+static const struct zwp_text_input_v3_listener text2_listener = {
+  .enter=text2_enter, .leave=text2_leave, .preedit_string=text2_preedit,
+  .commit_string=text2_commit, .delete_surrounding_text=text2_delete, .done=text2_done
+};
 static void im_activate(void *d, struct zwp_input_method_v2 *m) { (void)d; (void)m; puts("activate"); }
 static void im_deactivate(void *d, struct zwp_input_method_v2 *m) { (void)d; (void)m; puts("deactivate"); }
 static void im_surround(void *d, struct zwp_input_method_v2 *m, const char *s, uint32_t a, uint32_t b) {
@@ -192,6 +229,16 @@ static void command(char *line) {
   else if(!strcmp(line,"layout-us")) zwp_virtual_keyboard_v1_modifiers(virtual_keyboard,0,0,0,0);
   else if(!strcmp(line,"enable")) enable_input();
   else if(!strcmp(line,"sticky")) keep_enabled=1;
+  else if(!strcmp(line,"create-second")) {
+    if(!text_input2) {
+      text_input2=zwp_text_input_manager_v3_get_text_input(text_manager,seat);
+      zwp_text_input_v3_add_listener(text_input2,&text2_listener,NULL);
+    }
+  }
+  else if(!strcmp(line,"enable-second")) { if(text_input2) enable_second(); }
+  else if(!strcmp(line,"destroy-second")) {
+    if(text_input2) { zwp_text_input_v3_destroy(text_input2); text_input2=NULL; }
+  }
   else if(!strcmp(line,"disable")) { zwp_text_input_v3_disable(text_input); zwp_text_input_v3_commit(text_input); }
   else if(!strcmp(line,"update")) {
     zwp_text_input_v3_set_surrounding_text(text_input,"updated",7,7);

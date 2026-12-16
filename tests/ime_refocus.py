@@ -11,7 +11,9 @@ until the method's own trigger key restores its input context.
 
 A second, related gap: an enable committed while the client is unfocused is
 consumed without activation, so the relay must also recover it once that
-client is focused again.
+client is focused again. When a client owns several enabled text-input
+objects, recovery follows the most recently enabled one, like the
+enable-signal path.
 """
 import tempfile
 from functools import partial
@@ -57,8 +59,15 @@ def run():
             a.expect("text-leave\n")
             wait_for(lambda: ime_events("deactivate") == 1, "focus loss did not deactivate the IME")
 
-            # Focus returns by mouse. The still-enabled input must activate again.
-            ipc.action("focus_window", {"id": session.window(A_ID)["id"]})
+            # Focus returns through a real mouse click on the window: pointer
+            # input takes the hit-test and focusSurface path a user's click
+            # does. Move the other window aside so both stay exposed.
+            ipc.action("move_window_to", {"id": session.window(B_ID)["id"], "x": 560, "y": 80})
+            ipc.wait_for("window_geometry_settled", window_id=session.window(B_ID)["id"])
+            box_a = session.window(A_ID)
+            ipc.move_cursor(box_a["x"] + box_a["width"] // 2, box_a["y"] + box_a["height"] // 2)
+            ipc.click()
+            wait_for(focused_a, "the click did not focus the enabled input")
             wait_for(lambda: ime_events("activate") == 2,
                      lambda: "the IME was not re-activated for the focused enabled input: "
                              f"{ime.text()[-1200:]}")
@@ -92,7 +101,9 @@ def run():
             # An enable committed while unfocused is consumed without
             # activation; focusing that window must still activate the IME,
             # and a rapid switch away must leave the edit with the window
-            # that is focused when it arrives.
+            # that is focused when it arrives. The fixture prints its ack
+            # after a roundtrip, so the compositor has already processed the
+            # enable+commit when send() returns — no sleep needed.
             b.send("enable")
             activations = ime_events("activate")
             ipc.action("focus_window", {"id": session.window(B_ID)["id"]})
@@ -124,7 +135,9 @@ def run():
             # (Fcitx5 does on deactivate, after its echoed keys made that
             # keyboard the seat's). wlroots clears the seat keyboard then, so
             # focus changes must not be dropped until another key event
-            # re-establishes one (#339).
+            # re-establishes one (#339). The destroy is processed before the
+            # fixture prints its ack (roundtrip), so the focus change below
+            # races nothing.
             replacement.send("layout-keyboard")
             replacement.send("layout-key")
             a.expect("app-key 20 1\n")
@@ -138,6 +151,32 @@ def run():
             a.expect("commit after-teardown\n")
             assert "commit after-teardown\n" not in b.text()
             print("PASS: focus changes survive an input method keyboard teardown")
+
+            # A client with several enabled text-input objects: recovery
+            # follows the most recently enabled one, like the enable-signal
+            # path. Registration order is not activation order.
+            a.send("create-second")
+            a.expect("text2-enter\n")
+            a.send("enable-second")
+            wait_for(lambda: "surround second" in replacement.text(),
+                     "the second enabled input did not take over the IME")
+            acts = sum(1 for line in replacement.text().splitlines() if line == "activate")
+            deacts = sum(1 for line in replacement.text().splitlines() if line == "deactivate")
+            ipc.action("focus_window", {"id": session.window(B_ID)["id"]})
+            wait_for(lambda: sum(1 for line in replacement.text().splitlines() if line == "deactivate") > deacts,
+                     "focus away did not deactivate the second input")
+            ipc.action("focus_window", {"id": session.window(A_ID)["id"]})
+            wait_for(lambda: sum(1 for line in replacement.text().splitlines() if line == "activate") > acts,
+                     lambda: "recovery did not re-activate the most recently enabled input: "
+                             f"{replacement.text()[-1200:]}")
+            state = ipc.query("get_text_input")
+            assert state["focused"]["surrounding_bytes"] == len("second"), state
+            replacement.send("commit-text second-field")
+            a.expect("commit2 second-field\n")
+            assert "commit second-field\n" not in a.text(), \
+                "the commit reached the earlier-registered input instead"
+            a.send("destroy-second")
+            print("PASS: recovery follows the most recently enabled input of a client")
         except BaseException:
             for path in sorted(tmp.glob("*.log")):
                 print(path.name, path.read_text(errors="replace")[-2500:])
