@@ -284,7 +284,7 @@ pub fn applyConfig(output: *Output) void {
         if (out.current_mode) |mode| enable.setMode(mode) else enable.setCustomMode(out.width, out.height, out.refresh);
         enable.setScale(configuredScale(output.server, out));
         enable.setTransform(wlTransform(configuredTransform(output.server, out)));
-        if (!out.testState(&enable) or !out.commitState(&enable)) {
+        if (!out.testState(&enable) or !@import("hdr.zig").commitEnablingOutput(output, &enable)) {
             output.user_disabled = true;
             log.warn("output {s}: saved enabled state rejected", .{out.name});
             syncLayout(output.server);

@@ -487,7 +487,8 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
         } else {
             state.setCustomMode(output.wlr_output.width, output.wlr_output.height, output.wlr_output.refresh);
         }
-        const ok = output.wlr_output.commitState(&state);
+        // With the HDR10 signal when it is wanted: one modeset, not two.
+        const ok = @import("output/hdr.zig").commitEnablingOutput(output, &state);
         if (ok) {
             output.frame_retry.reset();
             output.applyConfig();
