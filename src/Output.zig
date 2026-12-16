@@ -70,8 +70,9 @@ greeter_unveiled: bool = true,
 /// The greeter's quiet frame on this output (`session/greeter_leave.zig`).
 greeter_quiet: @import("session/greeter_leave.zig").Quiet = .none,
 greeter_quiet_seq: u32 = 0,
-/// The frame the greeter left on screen, shown over the desktop until the
-/// session's reveal clears it (`output/inherit.zig`).
+/// The frame the previous owner left on screen (the greeter's, or the boot
+/// splash), shown over everything until the reveal clears it
+/// (`output/inherit.zig`).
 inherited: ?*sn.Buffer = null,
 server: *Server,
 id: usize = 0, // Live outputs are assigned a nonzero ID in create.

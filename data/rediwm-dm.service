@@ -1,7 +1,11 @@
 [Unit]
 Description=RediWM Display Manager
-After=systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service
-Conflicts=getty@tty1.service
+# As gdm.service: take over from Plymouth instead of waiting for it to quit.
+# rediwm-dm deactivates Plymouth, starts the greeter over its splash and
+# quits it with --retain-splash once the greeter is on screen. Plymouth's own
+# quit would turn the display off (RMFB) before anything else is drawn.
+Conflicts=getty@tty1.service plymouth-quit.service
+After=systemd-user-sessions.service getty@tty1.service plymouth-quit.service plymouth-start.service
 OnFailure=plymouth-quit.service
 
 [Service]

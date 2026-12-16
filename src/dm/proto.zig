@@ -121,6 +121,9 @@ pub const Start = struct {
     /// Give the session a pipe (`REDIWM_DM_READY_FD`) and report what it
     /// writes there: `V` as `session_vt`, `R` as `session_ready`.
     ready: bool = false,
+    /// Plymouth's deactivated splash is on screen (`plymouth.zig`): the
+    /// session gets `REDIWM_DM_SPLASH=1` and may start from that frame.
+    splash: bool = false,
 };
 
 /// At most `max` bytes of `text`, cut on a UTF-8 boundary, with invalid

@@ -1,7 +1,10 @@
-//! The frame on screen when an output comes up, kept as the session's start
-//! veil instead of black (`plans/greeter-handover.md`, stage 4). Only for a
-//! session that rediwm-dm started beside the greeter (`dm_handoff.active`):
-//! the greeter's last frame (its account wallpaper) is still on the CRTC.
+//! The frame on screen when an output comes up, kept as the start veil
+//! instead of black (`plans/greeter-handover.md`, stages 4 and 5). Only when
+//! rediwm-dm says another owner's frame is up (`dm_handoff.active`): for a
+//! session beside the greeter, the greeter's last frame (its account
+//! wallpaper); for the first greeter or an autologin session at boot,
+//! Plymouth's deactivated splash (XR24, so it is not the enabling buffer of
+//! an HDR commit, but the veil still fades from it).
 //!
 //! * `capture`, before the commit that enables the output: that frame as a
 //!   dmabuf buffer (`output_inherit.c`). `hdr.commitEnabling` commits it as
@@ -41,10 +44,10 @@ fn tenBit(code: u32) bool {
 pub fn capture(wlr_output: *wlr.Output) ?*wlr.Buffer {
     if (!@import("../session/dm_handoff.zig").active()) return null;
     const buffer = rediwm_output_inherit_frame(wlr_output) orelse {
-        log.info("output {s}: no frame to inherit; the session starts from black", .{wlr_output.name});
+        log.info("output {s}: no frame to inherit; starting from black", .{wlr_output.name});
         return null;
     };
-    log.info("output {s}: inherited the greeter's frame ({d}x{d})", .{ wlr_output.name, buffer.width, buffer.height });
+    log.info("output {s}: inherited the frame on screen ({d}x{d})", .{ wlr_output.name, buffer.width, buffer.height });
     return buffer;
 }
 
@@ -57,7 +60,8 @@ pub fn attach(output: *Output, buffer: *wlr.Buffer) void {
     node.node.setPosition(box.x, box.y);
     node.setDestSize(box.width, box.height);
     node.setFilterMode(.bilinear);
-    // A 10-bit frame is the greeter's HDR10 signal: PQ on BT.2020.
+    // A 10-bit frame is the greeter's HDR10 signal: PQ on BT.2020. Anything
+    // else (Plymouth's XR24 splash, an SDR greeter) is sRGB.
     const hdr = tenBit(format(buffer));
     node.transfer_function = @intCast(@backingInt(if (hdr) wlr.color.TransferFunction.st2084_pq else wlr.color.TransferFunction.gamma22));
     node.primaries = @intCast(@backingInt(if (hdr) wlr.color.NamedPrimaries.bt2020 else wlr.color.NamedPrimaries.srgb));

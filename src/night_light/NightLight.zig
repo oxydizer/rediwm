@@ -177,7 +177,7 @@ pub const NightLight = struct {
         return easedForStart(output, self.current_temperature);
     }
 
-    /// While a session still shows the greeter's frame (`output/inherit.zig`),
+    /// While a session still shows an inherited frame (`output/inherit.zig`),
     /// night light comes in as that frame fades out. The greeter has none,
     /// and the adjustment (HDR encode or gamma table) applies to that frame
     /// too, so at full strength it would step at the hand-over.

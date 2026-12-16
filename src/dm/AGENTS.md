@@ -28,3 +28,16 @@ Runs as root. The greeter (`rediwm --greeter`) is untrusted input.
   greeter. Other sessions, and `--test`, keep the old order (greeter exits,
   then the session starts on `config.vt`). Never make a VT foreground while it
   is in text mode.
+* **Plymouth at boot** (`plymouth.zig`; the unit conflicts with
+  `plymouth-quit.service` like `gdm.service`): before the first greeter or
+  autologin, the daemon runs `plymouth --ping`, then `plymouth deactivate`
+  (Plymouth drops master, its frame stays up), then starts that owner with
+  `Start.splash` (`REDIWM_DM_SPLASH=1`) and without `blankVt`. It runs
+  `plymouth quit --retain-splash` on `greeter_ready`, an autologin
+  session's `session_ready` (that session gets the ready pipe on
+  `config.vt`), the owner's exit (then blanks), or `owner_timeout_ms`.
+  Plymouth's own quit frees its FB with RMFB and turns the display off, so it
+  must never quit while its frame is the one on a plane. Each command is a
+  child reaped through `children`, bounded by its own timerfd; without
+  Plymouth, or in `--test`, nothing changes. Only a greeter started while the
+  splash is held gets the flag: never one that would inherit a console FB.
