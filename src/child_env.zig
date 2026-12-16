@@ -60,7 +60,7 @@ pub fn apply(map: *Map, spec: Spec) !void {
         if (spec.qt_plugin_path) |ours| try prependPluginPath(map, ours);
     }
     // Private supervisor authority must never escape to descendant launches.
-    inline for (.{ "REDIWM_SESSION_FD", "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD" }) |key| _ = map.swapRemove(key);
+    inline for (.{ "REDIWM_SESSION_FD", "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD", "REDIWM_DM_SPLASH" }) |key| _ = map.swapRemove(key);
     if (spec.app_scopes) |enabled| try map.put("REDIWM_APP_SCOPES", if (enabled) "1" else "0");
     switch (spec.input_method) {
         .none => {},
@@ -243,9 +243,9 @@ test "input methods configure new children and preserve inherited settings for n
 test "private session authority and stale activation tokens never reach children" {
     var map = Map.init(std.testing.allocator);
     defer map.deinit();
-    inline for (.{ "REDIWM_SESSION_FD", "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" }) |key| try map.put(key, "inherited");
+    inline for (.{ "REDIWM_SESSION_FD", "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD", "REDIWM_DM_SPLASH", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" }) |key| try map.put(key, "inherited");
     try apply(&map, .{});
-    inline for (.{ "REDIWM_SESSION_FD", "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" }) |key| try std.testing.expect(map.get(key) == null);
+    inline for (.{ "REDIWM_SESSION_FD", "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD", "REDIWM_DM_SPLASH", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID" }) |key| try std.testing.expect(map.get(key) == null);
     try map.put("REDIWM_APP_SCOPES", "1");
     try apply(&map, .{ .app_scopes = false });
     try std.testing.expectEqualStrings("0", map.get("REDIWM_APP_SCOPES").?);

@@ -163,16 +163,18 @@ pub fn tick(self: *Reveal, output: *Output, now_ms: i64) bool {
 fn setVeil(self: *Reveal, output: *Output, requested: f32) void {
     const server = self.server orelse return;
     const scene_output = server.scene_outputs.get(output.wlr_output) orelse return;
-    // A frame inherited from the greeter takes the black veil's place.
+    // An inherited frame (the greeter's, or the boot splash under a greeter)
+    // takes the black veil's place.
     const alpha = if (@import("output/inherit.zig").setOpacity(output, requested)) 0 else requested;
-    // A presented black/fading frame is not an operational greeter.
-    if (alpha != 0) {
+    // A presented black/fading frame is not an operational greeter, nor is
+    // one still partly covered by an inherited frame: go by `requested`.
+    if (requested != 0) {
         output.greeter_unveiled = false;
         output.greeter_presented = false;
         output.greeter_commit_seq = null;
     }
     if (server.output_renderer.setVeil(scene_output, alpha)) {
-        output.greeter_unveiled = alpha == 0;
+        output.greeter_unveiled = requested == 0;
     } else {
         std.log.scoped(.reveal).warn("could not veil {s}", .{output.wlr_output.name});
     }

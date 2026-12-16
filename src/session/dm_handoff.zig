@@ -16,6 +16,11 @@
 //!
 //! rediwm-dm only ever activates the VT it gave this session. Without the
 //! variable (direct starts, other display managers) nothing happens.
+//!
+//! `REDIWM_DM_SPLASH` (stage 5) says that Plymouth's deactivated splash is on
+//! screen: rediwm-dm sets it only for the first greeter, or an autologin
+//! session, started over that splash. Its outputs then start from that frame
+//! too. Never set over a console, whose framebuffer must not be inherited.
 
 const std = @import("std");
 const wl = @import("wayland").server.wl;
@@ -26,16 +31,21 @@ const log = std.log.scoped(.session);
 var ready_fd: i32 = -1;
 /// Started by rediwm-dm beside a live greeter, whose last frame is on screen.
 var beside_greeter = false;
+/// Started by rediwm-dm over Plymouth's deactivated splash.
+var over_splash = false;
 
-/// This session started beside the greeter: its outputs show the greeter's
-/// last frame when they come up (`output/inherit.zig`).
+/// Another owner's last frame is on screen (the greeter's, or Plymouth's
+/// splash): this process's outputs show it when they come up
+/// (`output/inherit.zig`).
 pub fn active() bool {
-    return beside_greeter;
+    return beside_greeter or over_splash;
 }
 
-/// Before `wlr_backend_autocreate`: takes the pipe and queues the switch
-/// request on `loop`.
+/// Before `wlr_backend_autocreate`: notes the splash, takes the pipe and
+/// queues the switch request on `loop`.
 pub fn requestVt(loop: *wl.EventLoop, environ: std.process.Environ) void {
+    over_splash = environ.getPosix("REDIWM_DM_SPLASH") != null;
+    if (over_splash) log.info("rediwm-dm kept the boot splash on screen; starting from it", .{});
     const text = environ.getPosix("REDIWM_DM_READY_FD") orelse return;
     const fd = std.fmt.parseInt(i32, text, 10) catch return log.warn("REDIWM_DM_READY_FD is not a descriptor: {s}", .{text});
     // Apps and helpers must not inherit it.

@@ -13,6 +13,69 @@ test {
     _ = @import("appearance.zig");
 }
 
+/// The next exit in `set`, waiting up to 5 s for it.
+fn nextExit(set: *@import("platform").child.Set) !@import("platform").child.Set.Exit {
+    var fds = [_]std.os.linux.pollfd{.{ .fd = set.fd, .events = std.os.linux.POLL.IN, .revents = 0 }};
+    _ = std.os.linux.poll(&fds, 1, 5000);
+    return set.next() orelse error.NoExit;
+}
+
+test "plymouth: probe, deactivate, then quit --retain-splash; absent means no commands" {
+    const plymouth = @import("plymouth.zig");
+    const linux = std.os.linux;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var dir_buf: [64]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dir_buf, "/tmp/rediwm-dm-plymouth-{d}", .{linux.getpid()});
+    const cwd = std.Io.Dir.cwd();
+    defer cwd.deleteTree(io, dir) catch {};
+    try cwd.createDirPath(io, dir);
+    var log_buf: [128]u8 = undefined;
+    const log_path = try std.fmt.bufPrint(&log_buf, "{s}/log", .{dir});
+    // Two fakes: one whose --ping finds Plymouth running, one that does not.
+    var running_buf: [128]u8 = undefined;
+    var stopped_buf: [128]u8 = undefined;
+    const running = try std.fmt.bufPrintSentinel(&running_buf, "{s}/running", .{dir}, 0);
+    const stopped = try std.fmt.bufPrintSentinel(&stopped_buf, "{s}/stopped", .{dir}, 0);
+    var script_buf: [256]u8 = undefined;
+    for ([_][:0]const u8{ running, stopped }, [_]u8{ '0', '1' }) |path, ping_status| {
+        try cwd.writeFile(io, .{
+            .sub_path = path,
+            .data = try std.fmt.bufPrint(&script_buf, "#!/bin/sh\necho \"$*\" >> {s}\n[ \"$1\" = --ping ] && exit {c}\nexit 0\n", .{ log_path, ping_status }),
+        });
+        try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.chmod(path.ptr, 0o755)));
+    }
+
+    var children: @import("platform").child.Set = .{};
+    defer children.deinit(a);
+
+    var up: plymouth.Plymouth = .{};
+    defer up.deinit();
+    try std.testing.expect(up.startWith(running.ptr, &children, a));
+    try std.testing.expectEqual(plymouth.Phase.probing, up.phase);
+    try std.testing.expectEqual(@as(?plymouth.Settled, null), up.exited(&children, a, try nextExit(&children)));
+    try std.testing.expectEqual(plymouth.Phase.deactivating, up.phase);
+    try std.testing.expectEqual(@as(?plymouth.Settled, .held), up.exited(&children, a, try nextExit(&children)));
+    try std.testing.expect(up.held());
+    up.quit(&children, a, .retain_splash);
+    try std.testing.expectEqual(plymouth.Phase.gone, up.phase);
+    _ = try nextExit(&children);
+    // Only once.
+    up.quit(&children, a, .restore_console);
+    try std.testing.expectEqual(@as(usize, 0), children.entries.items.len);
+    const log_text = try cwd.readFileAlloc(io, log_path, a, .limited(1024));
+    defer a.free(log_text);
+    try std.testing.expectEqualStrings("--ping\ndeactivate\nquit --retain-splash\n", log_text);
+
+    var down: plymouth.Plymouth = .{};
+    defer down.deinit();
+    try std.testing.expect(down.startWith(stopped.ptr, &children, a));
+    try std.testing.expectEqual(@as(?plymouth.Settled, .absent), down.exited(&children, a, try nextExit(&children)));
+    try std.testing.expect(!down.held());
+    down.quit(&children, a, .restore_console);
+    try std.testing.expectEqual(@as(usize, 0), children.entries.items.len);
+}
+
 test "config: load defaults and custom dm.conf" {
     const a = std.testing.allocator;
     const def = config.Config{};

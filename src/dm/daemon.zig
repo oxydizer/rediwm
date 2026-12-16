@@ -11,6 +11,7 @@ const config_mod = @import("config.zig");
 const vt_mod = @import("vt.zig");
 const state_mod = @import("state.zig");
 const proto = @import("proto.zig");
+const plymouth_mod = @import("plymouth.zig");
 const dm_ipc = @import("dm_ipc");
 const ws = @import("wayland_sessions");
 const platform = @import("platform");
@@ -92,6 +93,9 @@ pub const Daemon = struct {
     overlap_vt: ?u32 = null,
     login_started_ns: u64 = 0,
     stopping: bool = false,
+    /// The boot splash, kept on screen until the first greeter or autologin
+    /// session has drawn over it.
+    plymouth: plymouth_mod.Plymouth = .{},
 
     pub fn init(config: config_mod.Config, io: std.Io, is_test: bool, confdir: ?[]const u8) Daemon {
         return .{
@@ -110,11 +114,11 @@ pub const Daemon = struct {
     pub fn run(self: *Daemon) !void {
         if (!self.is_test) {
             vt_mod.activate(self.config.vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ self.config.vt, err });
-            self.blankVt();
             self.range = ws.readLoginDefs(self.io);
         }
 
         defer self.children.deinit(self.gpa);
+        defer self.plymouth.deinit();
         var mask = linux.sigemptyset();
         for ([_]linux.SIG{ .TERM, .INT }) |sig| linux.sigaddset(&mask, sig);
         _ = linux.sigprocmask(linux.SIG.BLOCK, &mask, null);
@@ -132,10 +136,13 @@ pub const Daemon = struct {
         defer self.relay.deinit();
         defer self.autologin_arena.deinit();
 
-        if (!self.tryAutologin()) self.startGreeter();
+        // With Plymouth, the first owner starts once the splash is
+        // deactivated (`startFirstOwner` from
+        // `plymouth.exited` or `plymouth.expired`).
+        if (self.is_test or !self.plymouth.start(&self.children, self.gpa)) self.startFirstOwner(.absent);
 
         while (true) {
-            var fds: [6]linux.pollfd = undefined;
+            var fds: [7]linux.pollfd = undefined;
             var count: usize = 0;
             for ([_]c_int{
                 self.signal_fd,
@@ -144,6 +151,7 @@ pub const Daemon = struct {
                 if (self.greeter) |greeter| greeter.ctrl else -1,
                 if (self.user) |user| user.ctrl else -1,
                 self.children.fd,
+                self.plymouth.timer_fd,
             }) |fd| {
                 fds[count] = .{ .fd = fd, .events = linux.POLL.IN, .revents = 0 };
                 count += 1;
@@ -157,6 +165,7 @@ pub const Daemon = struct {
                 return;
             }
             if (fds[1].revents != 0) self.handleTimer();
+            if (fds[6].revents != 0) if (self.plymouth.expired(&self.children, self.gpa)) |settled| self.startFirstOwner(settled);
             if (fds[5].revents != 0) self.handleExits();
             // Earlier handlers may have closed or replaced these; only act
             // on the fd that was polled.
@@ -164,6 +173,26 @@ pub const Daemon = struct {
             if (fds[3].revents != 0) if (self.greeter) |greeter| if (greeter.ctrl == fds[3].fd) self.pumpGreeterWorker();
             if (fds[4].revents != 0) if (self.user) |user| if (user.ctrl == fds[4].fd) self.pumpUserWorker();
         }
+    }
+
+    /// The first greeter or autologin session. With the splash `held`, the
+    /// VT is not blanked: the owner draws over Plymouth's frame.
+    fn startFirstOwner(self: *Daemon, splash: plymouth_mod.Settled) void {
+        if (splash == .absent) self.blankVt();
+        if (!self.tryAutologin()) self.startGreeter();
+    }
+
+    /// Whatever was to draw over the splash is gone before it did: Plymouth
+    /// quits, and the VT is blanked for the owner that comes next.
+    fn dropSplash(self: *Daemon) void {
+        if (!self.plymouth.held()) return;
+        self.plymouth.quit(&self.children, self.gpa, .retain_splash);
+        self.blankVt();
+    }
+
+    /// The splash's owner has its first frame on screen.
+    fn splashCovered(self: *Daemon) void {
+        if (self.plymouth.held()) self.plymouth.quit(&self.children, self.gpa, .retain_splash);
     }
 
     // ---- autologin -------------------------------------------------------
@@ -332,9 +361,12 @@ pub const Daemon = struct {
         };
         switch (action) {
             .none => {},
-            .greeter_ready => @import("notify.zig").greeterReady() catch |err| {
-                log.err("cannot publish greeter readiness: {}", .{err});
-                self.dropGreeter("readiness notification failed");
+            .greeter_ready => {
+                self.splashCovered();
+                @import("notify.zig").greeterReady() catch |err| {
+                    log.err("cannot publish greeter readiness: {}", .{err});
+                    self.dropGreeter("readiness notification failed");
+                };
             },
             .spawn_login => self.beginLogin(parsed.request.login),
             .kill_worker => self.killLogin(),
@@ -430,7 +462,7 @@ pub const Daemon = struct {
             log.warn("no free VT for the session ({}); it replaces the greeter on VT {d}", .{ err, self.config.vt });
             return false;
         };
-        self.sendStartOn(worker, session.exec, session.id, session.desktops, vt, true) catch |err| {
+        self.sendStartOn(worker, session.exec, session.id, session.desktops, vt, true, false) catch |err| {
             log.err("cannot start the session: {}", .{err});
             self.killLogin();
             self.relay.reset();
@@ -472,10 +504,10 @@ pub const Daemon = struct {
     }
 
     fn sendStart(self: *Daemon, worker: Worker, exec: []const u8, desktop: []const u8, desktops: []const u8) !void {
-        return self.sendStartOn(worker, exec, desktop, desktops, 0, false);
+        return self.sendStartOn(worker, exec, desktop, desktops, 0, false, false);
     }
 
-    fn sendStartOn(self: *Daemon, worker: Worker, exec: []const u8, desktop: []const u8, desktops: []const u8, vt: u32, ready: bool) !void {
+    fn sendStartOn(self: *Daemon, worker: Worker, exec: []const u8, desktop: []const u8, desktops: []const u8, vt: u32, ready: bool, splash: bool) !void {
         var buf: [proto.max_frame]u8 = undefined;
         defer self.login_started_ns = 0;
         try proto.writeJson(worker.ctrl, &buf, proto.Start{
@@ -488,6 +520,7 @@ pub const Daemon = struct {
                 @as(u64, @intCast(monotonicMs())) * std.time.ns_per_ms,
             .vt = vt,
             .ready = ready,
+            .splash = splash,
         });
     }
 
@@ -505,7 +538,8 @@ pub const Daemon = struct {
         if (payload.len == 0) return;
         const text = payload[1..];
         switch (@as(proto.Report, @fromBackingInt(@intCast(payload[0])))) {
-            .auth_ok => self.sendStart(worker, self.config.greeter_command, "", "") catch |err|
+            // Only a greeter started while the splash is held inherits it.
+            .auth_ok => self.sendStartOn(worker, self.config.greeter_command, "", "", 0, false, self.plymouth.held()) catch |err|
                 log.err("cannot start the greeter: {}", .{err}),
             .denied, .failed => log.err("cannot open the greeter account '{s}': {s}", .{ self.config.greeter_user, text }),
             .session_failed => log.err("cannot open the greeter session: {s}", .{text}),
@@ -538,13 +572,17 @@ pub const Daemon = struct {
             .session_ready => if (self.overlap_vt) |vt| {
                 log.info("the session on VT {d} is on screen; stopping the greeter", .{vt});
                 self.endOverlap();
-            },
+            } else self.splashCovered(),
             .session_failed => log.err("cannot open the session: {s}", .{text}),
             .session_ended => log.info("session ended (wait status {s})", .{text}),
             else => if (self.user_autologin) {
                 if (payload[0] == @backingInt(proto.Report.auth_ok)) {
                     const session = self.autologin_session.?;
-                    self.sendStart(worker, session.exec, session.id, session.desktops) catch |err|
+                    // Over the splash, the session rises out of it and
+                    // reports its first frame (`session_ready`) so Plymouth
+                    // can quit; it stays on `config.vt`, already in front.
+                    const splash = self.plymouth.held();
+                    self.sendStartOn(worker, session.exec, session.id, session.desktops, 0, splash, splash) catch |err|
                         log.err("cannot start the autologin session: {}", .{err});
                 } else log.err("autologin refused: {s}", .{text});
             } else self.relay.handleWorkerMessage(payload) catch |err| {
@@ -570,6 +608,7 @@ pub const Daemon = struct {
 
     fn handleExits(self: *Daemon) void {
         while (self.children.next()) |exit| {
+            if (self.plymouth.exited(&self.children, self.gpa, exit)) |settled| self.startFirstOwner(settled);
             if (self.greeter) |greeter| if (greeter.pid == exit.pid) self.greeterExited();
             if (self.user) |user| if (user.pid == exit.pid) self.userExited();
         }
@@ -581,6 +620,7 @@ pub const Daemon = struct {
         self.closeGreeterConn();
         if (self.timer == .greeter_kill) self.arm(.none, 0);
         if (self.stopping) return;
+        self.dropSplash();
         if (self.handoff) return self.finishHandoff();
         // Gone before the session drew: nothing is left under it, so its VT
         // has to come forward now.
@@ -618,6 +658,7 @@ pub const Daemon = struct {
         self.session_running = false;
         self.user_autologin = false;
         if (self.stopping or self.handoff) return;
+        if (was_autologin) self.dropSplash();
         if (self.overlap_vt != null) {
             // The session failed before its first frame. The greeter's VT
             // still shows the greeter's last frame: bring it back, and
@@ -689,6 +730,9 @@ pub const Daemon = struct {
         self.stopping = true;
         self.closeGreeterConn();
         self.children.signalAll(.TERM);
+        // After the signal, so the quit itself is not stopped; it is reaped
+        // below with the rest.
+        self.plymouth.quit(&self.children, self.gpa, .restore_console);
         const deadline = monotonicMs() + greeter_kill_ms;
         while (self.children.entries.items.len > 0) {
             self.handleExits();

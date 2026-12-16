@@ -107,7 +107,7 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
     // The session writes one byte here once its first frame is on screen.
     var ready = [2]i32{ -1, -1 };
     if (start.ready and linux.errno(linux.pipe2(&ready, .{ .CLOEXEC = true })) != .SUCCESS) ready = .{ -1, -1 };
-    const env = try sessionEnv(a, pamh, init.user, start.desktops, greeter_fd >= 0, start.login_started_ns, ready[1] >= 0);
+    const env = try sessionEnv(a, pamh, init.user, start.desktops, greeter_fd >= 0, start.login_started_ns, ready[1] >= 0, start.splash);
     const fork_rc = linux.fork();
     if (linux.errno(fork_rc) != .SUCCESS) {
         report(ctrl_fd, .session_failed, "fork failed");
@@ -215,10 +215,10 @@ fn account(a: std.mem.Allocator, user_z: [:0]const u8) Account {
 
 /// The child's environment: PAM's (XDG_RUNTIME_DIR, XDG_SESSION_ID...) plus
 /// the account's identity. Keys we set ourselves are never taken from PAM.
-fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, desktops: []const u8, greeter: bool, login_started_ns: u64, ready: bool) ![:null]?[*:0]const u8 {
+fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, desktops: []const u8, greeter: bool, login_started_ns: u64, ready: bool, splash: bool) ![:null]?[*:0]const u8 {
     const user_z = try a.dupeSentinel(u8, user, 0);
     const acct = account(a, user_z);
-    const owned = [_][]const u8{ "HOME", "USER", "LOGNAME", "SHELL", "XDG_CURRENT_DESKTOP", "REDIWM_GREETER_FD", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD" };
+    const owned = [_][]const u8{ "HOME", "USER", "LOGNAME", "SHELL", "XDG_CURRENT_DESKTOP", "REDIWM_GREETER_FD", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD", "REDIWM_DM_SPLASH" };
     var list: std.ArrayList(?[*:0]const u8) = .empty;
     var has_path = false;
     if (rediwm_pam_getenvlist(pamh)) |pam_env| {
@@ -241,6 +241,7 @@ fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, deskt
     if (desktops.len > 0) try list.append(a, try std.fmt.allocPrintSentinel(a, "XDG_CURRENT_DESKTOP={s}", .{desktops}, 0));
     if (greeter) try list.append(a, "REDIWM_GREETER_FD=3");
     if (ready) try list.append(a, "REDIWM_DM_READY_FD=3");
+    if (splash) try list.append(a, "REDIWM_DM_SPLASH=1");
     if (!greeter and login_started_ns != 0) try list.append(a, try std.fmt.allocPrintSentinel(a, "REDIWM_LOGIN_STARTED_NS={d}", .{login_started_ns}, 0));
     return list.toOwnedSliceSentinel(a, null);
 }
