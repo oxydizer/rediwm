@@ -21,6 +21,9 @@ static struct zwp_input_popup_surface_v2 *input_popup;
 static struct wl_surface *ime_surface;
 static uint32_t input_serial, done_serial;
 static int forward_keys;
+// "sticky": leave keeps the enable state. "plain": enter does not enable.
+// Both are protocol-legal client behaviors the relay must handle (#339).
+static int keep_enabled, plain;
 static struct xkb_state *app_xkb;
 #include "text_input_v1_client.c"
 
@@ -38,13 +41,17 @@ static void enable_input(void) {
 static void text_enter(void *d, struct zwp_text_input_v3 *t, struct wl_surface *s) {
   (void)d; (void)t; (void)s;
   puts("text-enter");
-  enable_input();
+  if (!plain) enable_input();
 }
 static void text_leave(void *d, struct zwp_text_input_v3 *t, struct wl_surface *s) {
   (void)d; (void)s;
   puts("text-leave");
-  zwp_text_input_v3_disable(t);
-  zwp_text_input_v3_commit(t);
+  // enable/disable are not expected to be paired: the compositor must cope
+  // with a client that stays enabled across a leave/enter cycle.
+  if (!keep_enabled) {
+    zwp_text_input_v3_disable(t);
+    zwp_text_input_v3_commit(t);
+  }
 }
 static void text_preedit(void *d, struct zwp_text_input_v3 *t, const char *s, int32_t a, int32_t b) {
   (void)d; (void)t; printf("preedit %s %d %d\n", s ? s : "", a, b);
@@ -184,6 +191,7 @@ static void command(char *line) {
   }
   else if(!strcmp(line,"layout-us")) zwp_virtual_keyboard_v1_modifiers(virtual_keyboard,0,0,0,0);
   else if(!strcmp(line,"enable")) enable_input();
+  else if(!strcmp(line,"sticky")) keep_enabled=1;
   else if(!strcmp(line,"disable")) { zwp_text_input_v3_disable(text_input); zwp_text_input_v3_commit(text_input); }
   else if(!strcmp(line,"update")) {
     zwp_text_input_v3_set_surrounding_text(text_input,"updated",7,7);
@@ -253,6 +261,7 @@ int main(int argc,char **argv) {
   setbuf(stdout,NULL);
   legacy_only = argc > 2 && !strcmp(argv[2], "v1");
   mixed_inputs = argc > 2 && !strcmp(argv[2], "both");
+  plain = argc > 2 && !strcmp(argv[2], "plain");
   display=wl_display_connect(NULL); assert(display);
   wl_registry_add_listener(wl_display_get_registry(display),&protocol_registry,NULL);
   assert(wl_display_roundtrip(display)>=0);
