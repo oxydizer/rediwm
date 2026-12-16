@@ -28,7 +28,7 @@ pub const Item = struct {
     pinned: bool = false,
     /// Settings and the loading placeholder cannot be pinned or forgotten.
     pinnable: bool = true,
-    window_count: u32 = 0,
+    window_count_label: []const u8 = "",
     fallback_icon: layout.IconId = .generic,
     /// A keyboard shortcut (commands), drawn faint on the right of a row.
     hint: []const u8 = "",
@@ -303,8 +303,8 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, callbacks: Callbac
             .width = .{ .percent = 1 },
             .height = .{ .fixed = slot },
             .children = try a.dupe(Widget, &.{
-                if (item.pinnable) launchButton(item.index, callbacks) else emptySlot("launch_placeholder"),
-                try windowCount(a, item, callbacks.owner, callbacks.open_tile),
+                emptySlot("tile_launch"),
+                countSlot(item.window_count_label),
             }),
         },
     });
@@ -349,9 +349,7 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, theme
         .width = .{ .flex = 1 },
         .children = try text_kids.toOwnedSlice(a),
     });
-    if (item.window_count > 0) {
-        try kids.append(a, try windowCount(a, item, spec.callbacks.owner, spec.callbacks.open_row));
-    }
+    if (item.window_count_label.len > 0) try kids.append(a, countSlot(item.window_count_label));
     if (item.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = item.hint, .font_size = 10.5, .family = .mono, .color = theme.faint } } });
     try kids.append(a, emptySlot("slot_right"));
     return .{
@@ -376,9 +374,8 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, theme
     };
 }
 
-fn launchButton(index: usize, callbacks: Callbacks) Widget {
-    var button = emptySlot("tile_launch");
-    button.kind = .{ .button = .{
+fn launchButton(index: usize, callbacks: Callbacks) layout.WidgetKind {
+    return .{ .button = .{
         .label = i18n.tr("Open New Window"),
         .icon = .plus,
         .icon_scale = 0.65,
@@ -388,23 +385,25 @@ fn launchButton(index: usize, callbacks: Callbacks) Widget {
         .id = index,
         .on_click = callbacks.launch_tile,
     } };
-    return button;
 }
 
-fn windowCount(a: Allocator, item: Item, owner: ?*anyopaque, on_click: Callback) !Widget {
-    if (item.window_count == 0) return emptySlot("count_placeholder");
-    const label = try std.fmt.allocPrint(a, "{d}", .{item.window_count});
-    var button = emptySlot("window_count");
-    button.width = .{ .fixed = @max(slot, 6 + 9 * @as(f32, @floatFromInt(label.len))) };
-    button.kind = .{ .button = .{
+fn countSlot(label: []const u8) Widget {
+    if (label.len == 0) return emptySlot("count_placeholder");
+    var widget = emptySlot("window_count");
+    widget.width = .{ .fixed = @max(slot, 6 + 9 * @as(f32, @floatFromInt(label.len))) };
+    return widget;
+}
+
+fn countButton(label: []const u8, id: usize, callbacks: Callbacks, on_click: Callback) ?layout.WidgetKind {
+    if (label.len == 0) return null;
+    return .{ .button = .{
         .label = label,
         .variant = .ghost,
         .size = .sm,
-        .owner = owner,
-        .id = item.index,
+        .owner = callbacks.owner,
+        .id = id,
         .on_click = on_click,
     } };
-    return button;
 }
 
 fn emptySlot(name: []const u8) Widget {
@@ -417,34 +416,48 @@ pub const Actions = struct {
     pinned: bool,
     /// A recent tile can be forgotten; a pinned tile is unpinned instead.
     forgettable: bool,
+    window_count_label: []const u8 = "",
 };
 
-/// Shows or hides the Pin / Remove buttons of a tile or row in place.
+const ActionSlots = struct {
+    left: ?*Widget = null,
+    right: ?*Widget = null,
+    launch: ?*Widget = null,
+    count: ?*Widget = null,
+};
+
+/// Shows or hides the app's controls without moving its icon or name.
 pub fn revealActions(item: *Widget, actions: ?Actions, callbacks: Callbacks) void {
     const is_tile = item.kind == .row and std.mem.eql(u8, item.name orelse "", "app_tile");
-    var left: ?*Widget = null;
-    var right: ?*Widget = null;
-    findSlots(item, &left, &right);
+    var slots: ActionSlots = .{};
+    findSlots(item, &slots);
+    setSlot(slots.count, if (actions) |act|
+        countButton(act.window_count_label, item.kind.row.id, callbacks, if (is_tile) callbacks.open_tile else callbacks.open_row)
+    else
+        null);
     if (is_tile) {
+        setSlot(slots.launch, if (actions) |act| launchButton(act.index, callbacks) else null);
         // Pinned tiles: × unpins. Recent tiles: pin on the left, × forgets.
-        setSlot(left, if (actions) |act| if (!act.pinned) pinButton(act, callbacks, false) else null else null);
-        setSlot(right, if (actions) |act| if (act.pinned)
+        setSlot(slots.left, if (actions) |act| if (!act.pinned) pinButton(act, callbacks, false) else null else null);
+        setSlot(slots.right, if (actions) |act| if (act.pinned)
             closeButton(act, callbacks, i18n.tr("Remove from Pinned"), callbacks.toggle_pin)
         else if (act.forgettable)
             closeButton(act, callbacks, i18n.tr("Remove from Recent"), callbacks.forget)
         else
             null else null);
     } else {
-        setSlot(right, if (actions) |act| pinButton(act, callbacks, true) else null);
+        setSlot(slots.right, if (actions) |act| pinButton(act, callbacks, true) else null);
     }
 }
 
-fn findSlots(widget: *Widget, left: *?*Widget, right: *?*Widget) void {
+fn findSlots(widget: *Widget, slots: *ActionSlots) void {
     for (widget.children) |*child| {
         const name = child.name orelse "";
-        if (std.mem.eql(u8, name, "slot_left")) left.* = child;
-        if (std.mem.eql(u8, name, "slot_right")) right.* = child;
-        if (child.kind == .container) findSlots(child, left, right);
+        if (std.mem.eql(u8, name, "slot_left")) slots.left = child;
+        if (std.mem.eql(u8, name, "slot_right")) slots.right = child;
+        if (std.mem.eql(u8, name, "tile_launch")) slots.launch = child;
+        if (std.mem.eql(u8, name, "window_count")) slots.count = child;
+        if (child.kind == .container) findSlots(child, slots);
     }
 }
 

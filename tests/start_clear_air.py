@@ -72,7 +72,7 @@ def run(binary, scale):
                 ipc.wait_for_panel_settled("start_menu", timeout_ms=5000)
                 widgets = ipc.get_widget_tree("start_menu")["widgets"]
                 tile_label = next(w for w in widgets if w["role"] == "text" and w.get("label") == label and w["visible"])
-                assert any(w.get("name") == "tile_launch" and w["visible"] for w in widgets)
+                assert not any(w.get("name") == "tile_launch" and w["role"] == "button" and w["visible"] for w in widgets)
                 tile_label_box = crop(tile_label)
                 tile_dark = snapshot("tile-dark")
                 backdrop(235)

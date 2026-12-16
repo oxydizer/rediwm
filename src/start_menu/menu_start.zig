@@ -49,6 +49,7 @@ pub fn build(menu: *StartMenu) void {
     menu.list = &.{};
     menu.list_icons = &.{};
     menu.tile_indices = &.{};
+    menu.view_items = &.{};
     menu.pinned_count = 0;
     menu.drill_windows = &.{};
     menu.drill_actions = &.{};
@@ -72,6 +73,7 @@ pub fn build(menu: *StartMenu) void {
         menu.tile_indices = indices[0 .. menu.pinned_count + recent_count];
         const items = a.alloc(view.Item, menu.tile_indices.len) catch return;
         for (menu.tile_indices, items) |index, *item| item.* = itemFor(menu, &windows, index, false);
+        menu.view_items = items;
         spec.pinned = items[0..menu.pinned_count];
         spec.recent = items[menu.pinned_count..];
         if (menu.card_selection) |selected| {
@@ -81,6 +83,7 @@ pub fn build(menu: *StartMenu) void {
     } else {
         menu.card_selection = null;
         spec.rows = menu_list.items(menu, a, &windows);
+        menu.view_items = spec.rows;
         spec.selected_row = if (spec.rows.len > 0) menu.model.selected_index else null;
         spec.two_column_rows = menu_list.twoColumns(menu);
     }
@@ -130,6 +133,7 @@ fn callbacks(menu: *StartMenu) view.Callbacks {
 pub fn itemFor(menu: *StartMenu, windows: *const Windows, index: usize, in_list: bool) view.Item {
     const result = menu.model.results[index];
     const entry = result.app_entry;
+    const count = if (entry) |found| windows.count(found.id, found.startup_wm_class) else 0;
     return .{
         .index = index,
         .name = result.name,
@@ -140,7 +144,7 @@ pub fn itemFor(menu: *StartMenu, windows: *const Windows, index: usize, in_list:
             result.description,
         .pinned = menu.server.launcher_history.pinned(result.id),
         .pinnable = entry != null,
-        .window_count = if (entry) |found| windows.count(found.id, found.startup_wm_class) else 0,
+        .window_count_label = if (count == 0) "" else std.fmt.allocPrint(menu.tree_arena.allocator(), "{d}", .{count}) catch "",
         .fallback_icon = if (result.is_settings) .settings else .generic,
     };
 }
@@ -192,14 +196,18 @@ pub fn findRow(widget: *Widget, name: []const u8, id: usize) ?*Widget {
 
 /// A tile's id is its result index; a row's is its position in the list.
 fn actionsFor(menu: *StartMenu, item_id: usize) ?view.Actions {
-    const index = if (showingHome(menu)) item_id else menu_list.appAt(menu, item_id) orelse return null;
+    const home = showingHome(menu);
+    const position = if (home) std.mem.indexOfScalar(usize, menu.tile_indices, item_id) orelse return null else item_id;
+    const index = if (home) item_id else menu_list.appAt(menu, item_id) orelse return null;
+    if (position >= menu.view_items.len) return null;
     if (index >= menu.model.results.len) return null;
     const result = menu.model.results[index];
     if (result.app_entry == null) return null;
     return .{
         .index = index,
         .pinned = menu.server.launcher_history.pinned(result.id),
-        .forgettable = showingHome(menu),
+        .forgettable = home,
+        .window_count_label = menu.view_items[position].window_count_label,
     };
 }
 
