@@ -308,7 +308,7 @@ def run():
 
                 request = start("OpenFile", {"directory": GLib.Variant("b", True)})
                 # Breadcrumb Home goes up without typing.
-                click(request[3], 144, 28)
+                click(request[3], 192, 28)
                 key(28)
                 code, result = finish(request)
                 assert code == 0 and result["uris"] == [home.as_uri()], result

@@ -322,8 +322,8 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
 /// asked.
 fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
     const filter_ui = @import("app_search_filter_ui.zig");
-    if (filter_ui.actionHit(self, x, y)) |action| {
-        if (action == .search and filter_ui.scopeChevron(self, x, y) and self.toolbarButtonEnabled(.search)) {
+    if (header.hit(self.w, self.trashContext(), x, y)) |action| {
+        if (action == .search and header.searchChevronHit(self.w, self.trashContext(), x, y) and self.toolbarButtonEnabled(.search)) {
             self.openSearchScopeMenu();
         } else if (action == .list and header.chevronHit(self.w, self.trashContext(), x, y) and self.toolbarButtonEnabled(.list)) {
             self.openDetailsMenu();

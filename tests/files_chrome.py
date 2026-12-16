@@ -359,7 +359,7 @@ def run(binaries, screenshots, vertical=False):
                 assert bar["height"] == 46, bar
                 shot("wide-single-grid")
 
-                ipc.click_at(*local(141, 21))
+                ipc.click_at(*local(189, 21))
                 title("Home")
                 ipc.click_at(*local(26, 21))
                 title("Documents")

@@ -55,7 +55,7 @@ pub fn openDetailsMenu(self: *App) void {
 
 /// Opens the scope menu from the Search split button.
 pub fn openSearchScopeMenu(self: *App) void {
-    const area = @import("app_search_filter_ui.zig").actionRect(self, .search);
+    const area = header.rect(self.w, self.trashContext(), .search);
     self.focus = .file_view;
     self.openMenu(.search_scope, area.x, area.y + area.h + 4);
     self.invalidate();

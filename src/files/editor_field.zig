@@ -41,24 +41,21 @@ pub const Paint = struct {
     text_area: ?header.Rect = null,
 };
 
-/// Header fields reserve the trailing slot for the search split button.
+/// Header fields share their text area with the breadcrumb layout.
 pub fn fieldOptions(search: bool, compact: bool) ui_field.Options {
     return .{
         // Dialog search fields keep their leading icon; the header's search
-        // control is now the button embedded at the right end of the bar.
+        // control is embedded at the left end of the bar.
         .leading_icon = if (search and !compact) .search else null,
-        .trailing = if (compact) .accessory else .none,
         .horizontal_padding = if (compact) header.field_pad_x else null,
     };
 }
 
 /// Where an editor's text runs inside its field.
 pub fn textArea(rect: header.Rect, search: bool, compact: bool) header.Rect {
+    if (compact) return header.fieldContent(rect);
     const area = ui_field.arrange(.{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) }, fieldOptions(search, compact), ui_theme.shellPalette()).text;
-    // The widget's accessory slot is 30 px wide; the split button is 48 px.
-    // Keep a 4 px gap between the text and the embedded button.
-    const extra: f32 = if (compact) @floatFromInt(header.search_w_split - header.field_height) else 0;
-    return .{ .x = area.x, .y = area.y, .w = @max(0, area.w - extra), .h = area.h };
+    return .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h };
 }
 
 /// A whole text field: the shared frame (ui/widgets/field.zig), then the

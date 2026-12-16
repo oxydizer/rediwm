@@ -144,9 +144,9 @@ pub const Header = struct {
 };
 
 fn headerGeometry(box: Rect, kinds: []const Kind) Header {
-    const scope: Rect = .{ .x = box.x + inset, .y = box.y + 3, .w = header.search_w_split, .h = 24 };
+    const scope = header.searchControl(box);
     const funnel: Rect = .{ .x = box.x + box.w - inset - 24, .y = scope.y, .w = 24, .h = 24 };
-    const start = scope.x + scope.w + 6;
+    const start = header.fieldContent(box).x;
     const finish = funnel.x - gap;
     const count: f64 = @floatFromInt(kinds.len);
     const available = finish - start - name_min;
@@ -178,29 +178,11 @@ pub fn geometry(self: *const App) ?Header {
     return headerGeometry(header.field(self.w, self.trashRelation() == .root), self.search_filters.kinds());
 }
 
-pub fn actionRect(self: *App, action: header.Action) Rect {
-    if (action == .search) if (geometry(self)) |geo| return geo.scope;
-    return header.rect(self.w, self.trashContext(), action);
-}
-pub fn actionHit(self: *App, x: f64, y: f64) ?header.Action {
-    if (geometry(self)) |geo| {
-        if (geo.scope.contains(x, y)) return .search;
-        const other = header.hit(self.w, self.trashContext(), x, y);
-        return if (other == .search) null else other;
-    }
-    return header.hit(self.w, self.trashContext(), x, y);
-}
-
 fn controlHit(geo: *const Header, x: f64, y: f64) ?Control {
     if (geo.scope.contains(x, y)) return .scope;
     if (geo.funnel.contains(x, y)) return .funnel;
     for (geo.rows()) |row| if (row.box.contains(x, y)) return control(row.kind);
     return null;
-}
-
-pub fn scopeChevron(self: *App, x: f64, y: f64) bool {
-    const area = actionRect(self, .search);
-    return area.contains(x, y) and x >= area.x + area.w / 2;
 }
 
 fn clearPreedit(self: *App) void {
@@ -893,4 +875,26 @@ test "search filter chips remain reachable when wrapped and preserve other filte
     try std.testing.expect(!button(&window, left_button, true));
     try std.testing.expect(window.search_filter_ui.popup == null);
     window.chooser = null;
+}
+
+test "search split button stays under the pointer when entering and leaving search" {
+    var window = try @import("app_tests.zig").testApp();
+    defer window.deinit();
+    window.w = 630;
+    window.h = 460;
+    const search_button = header.rect(window.w, window.trashContext(), .search);
+    const magnifier: Rect = .{ .x = search_button.x, .y = search_button.y, .w = search_button.w / 2, .h = search_button.h };
+    const chevron: Rect = .{ .x = search_button.x + magnifier.w, .y = search_button.y, .w = magnifier.w, .h = search_button.h };
+
+    testPress(&window, chevron, left_button);
+    try std.testing.expectEqual(@as(?@import("app_model.zig").MenuKind, .search_scope), window.menu);
+    try std.testing.expect(!window.search_visible);
+    window.dismissMenu();
+    testPress(&window, magnifier, left_button);
+    try std.testing.expect(window.search_visible);
+    const active = geometry(&window).?;
+    try std.testing.expectEqual(search_button, active.scope);
+    try std.testing.expect(active.name.x > search_button.x + search_button.w);
+    testPress(&window, magnifier, left_button);
+    try std.testing.expect(!window.search_visible);
 }
