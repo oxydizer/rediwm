@@ -138,7 +138,9 @@ IPC: `notifications`, `set_dnd`, `dismiss_notification`,
   `rediwm-dm` decides. It runs as an unprivileged user on its own VT. To use
   it: install with `--dm`, disable your current display manager,
   `sudo systemctl enable rediwm-dm`, reboot. Options in `/etc/rediwm/dm.conf`.
-  It does no Xwayland, autostart, IPC, tray, portal or services.
+  It does no Xwayland, autostart, IPC, tray, portal or services. With
+  Plymouth, boot, login and logout hand over without a black frame; see
+  [Boot Splash](Boot-Splash.md) for the splash themes and HDR.
 - **Polkit:** RediWM is a polkit agent (`[polkit] enable`). Capture and screen
   sharing are refused during a prompt.
 - **Accounts:** account management goes through `rediwm-accounts-helper` under
