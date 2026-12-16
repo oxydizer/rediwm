@@ -147,7 +147,6 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
     if (splitTarget(server, focused_top orelse first_top.?) != null) actions.append(a, .{
         .action = .toggle_split,
         .label = i18n.tr("Toggle Split"),
-        .hint = shortcutLabel(server, a, .toggle_split),
     }) catch return null;
     actions.append(a, .{ .action = .close_all, .label = i18n.tr("Close All Windows") }) catch return null;
 
@@ -161,9 +160,8 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
         .windows = windows.items,
         .actions = actions.items,
         .selected = drill.selected,
-        .action_columns = if (menu.mode == .launcher) 2 else 1,
-        .preview_cards = menu.mode == .start,
-        .preview_band = if (menu.mode == .start) .{ .owner = menu, .paint = @import("menu_preview_band.zig").paint } else null,
+        .preview_columns = if (menu.mode == .launcher) 2 else 1,
+        .preview_band = .{ .owner = menu, .paint = @import("menu_preview_band.zig").paint },
         .callbacks = callbacks,
     };
 }
@@ -186,14 +184,6 @@ fn splitTarget(server: *Server, top: *Toplevel) ?*Toplevel {
     const spaces = &server.world.workspaces;
     if (!canFloat(server, top) or spaces.layoutOf(top.workspace_id) != .split or auto_tiling.isFloating(top)) return null;
     return top;
-}
-
-fn shortcutLabel(server: *Server, a: std.mem.Allocator, action: std.meta.Tag(@import("config").keybinds.Action)) []const u8 {
-    for (server.config.activeKeybinds()) |bind| {
-        if (std.meta.activeTag(bind.action) != action) continue;
-        return @import("config").shortcut_save.format(a, bind) catch "";
-    }
-    return "";
 }
 
 pub fn find(server: *Server, id: u64) ?*Toplevel {
@@ -329,11 +319,15 @@ fn activate(menu: *StartMenu) void {
 fn ensureSelectedVisible(menu: *StartMenu) void {
     const list = menu.resultsScroll() orelse return;
     const selected = (menu.drill orelse return).selected;
-    const in_windows = selected < menu.drill_windows.len;
-    const name = if (in_windows) "drill_window" else "drill_action";
-    const id = if (in_windows) selected else selected - menu.drill_windows.len;
-    if (@import("menu_start.zig").findRow(list, name, id)) |row| {
-        ui.widgets.scroll_container.ensureVisibleChild(list, if (row.parent != list) row.parent.? else row);
+    // Header actions are pinned. A selected card can be inside a paired
+    // line; the scroll widget needs that line, not the nested card.
+    if (selected >= menu.drill_windows.len) return;
+    var cards: view.CardIterator = .{ .lines = list.children };
+    while (cards.next()) |card| {
+        if (view.cardIndex(card) != selected) continue;
+        const parent = card.parent orelse return;
+        ui.widgets.scroll_container.ensureVisibleChild(list, if (parent == list) card else parent);
+        return;
     }
 }
 

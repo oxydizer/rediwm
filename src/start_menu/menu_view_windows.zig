@@ -1,4 +1,4 @@
-//! The start menu's view of one running application (`menu_view.Spec.windows`):
+//! Start and Launcher share this view of one running application (`menu_view.Spec.windows`):
 //! a back row, its open windows with Float/Tile and Close buttons, and window
 //! manager actions. Pure, like `menu_view.zig`; `menu_windows.zig` feeds it.
 
@@ -24,8 +24,6 @@ pub const Action = enum { new_window, move_here, toggle_split, close_all };
 pub const ActionRow = struct {
     action: Action,
     label: []const u8,
-    /// A keyboard shortcut, drawn faint on the right.
-    hint: []const u8 = "",
 };
 
 pub const Callback = *const fn (owner: ?*anyopaque, id: usize) void;
@@ -47,14 +45,14 @@ pub const Spec = struct {
     actions: []const ActionRow,
     /// Keyboard selection over the windows, then the actions.
     selected: ?usize = 0,
-    /// Actions per line: the centred launcher lays them out two by two.
-    action_columns: usize = 1,
-    preview_cards: bool = false,
+    /// Maximum number of preview cards across, subject to available width.
+    preview_columns: usize = 1,
     preview_band: ?layout.Underlay = null,
     callbacks: Callbacks,
 };
 
-pub const row_height: f32 = 44;
+const card_gap: f32 = 8;
+const min_card_width: f32 = 260;
 const control_size: f32 = 26;
 const control_gap: f32 = 4;
 const card_control_inset: f32 = 7;
@@ -63,43 +61,70 @@ pub fn cardHeight(width: f32) f32 {
     // windows still letterbox; no preview is stretched or cut to fit.
     return @max(148, @ceil(width * 9 / 16));
 }
-pub const icon_size: f32 = 28;
-
 pub fn rowCount(spec: Spec) usize {
     return spec.windows.len + spec.actions.len;
 }
 
-/// The children of the body's scroll container.
+/// The children of the body's scroll container. Keep an unpaired card at
+/// the same width as a paired one so closing a window does not resize it.
 pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme, available_width: f32) ![]Widget {
     var kids: std.ArrayList(Widget) = .empty;
-    if (!spec.preview_cards) try kids.append(a, try backRow(a, owner, spec, theme));
-    if (!spec.preview_cards) try kids.append(a, try openWindowsHeading(a, theme, 0, null));
-    for (spec.windows, 0..) |window, i| {
-        // Scroll placement reuses the measured child height. A spacer
-        // separates cards without a child margin that would be reapplied.
-        if (spec.preview_cards and i != 0) try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 4 } });
-        try kids.append(a, if (spec.preview_cards)
-            try windowCard(a, owner, spec, window, i, theme, cardHeight(available_width))
-        else
-            try windowRow(a, owner, spec, window, i, theme));
-    }
-    if (!spec.preview_cards and spec.actions.len > 0) {
-        try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 6 } });
-        try kids.append(a, try heading(a, i18n.tr("Window Manager"), theme));
-        if (spec.action_columns > 1) {
-            var start: usize = 0;
-            while (start < spec.actions.len) : (start += spec.action_columns) {
-                const line = try a.alloc(Widget, @min(spec.action_columns, spec.actions.len - start));
-                for (line, 0..) |*cell, i| {
-                    cell.* = try actionRow(a, owner, spec, spec.actions[start + i], start + i, theme);
-                    cell.width = .{ .flex = 1 };
-                }
-                try kids.append(a, .{ .name = "action_line", .kind = .container, .direction = .row, .gap = 6, .width = .{ .percent = 1 }, .children = line });
-            }
-        } else for (spec.actions, 0..) |action, i| try kids.append(a, try actionRow(a, owner, spec, action, i, theme));
+    const pairs = spec.preview_columns > 1 and available_width >= 2 * min_card_width + card_gap;
+    const width = if (pairs) @floor((available_width - card_gap) / 2) else available_width;
+    const height = cardHeight(width);
+    const columns: usize = if (pairs) 2 else 1;
+    var start: usize = 0;
+    while (start < spec.windows.len) : (start += columns) {
+        // A spacer keeps the measured child height stable during scrolling.
+        if (start != 0) try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 4 } });
+        if (!pairs) {
+            try kids.append(a, try windowCard(a, owner, spec, spec.windows[start], start, theme, height));
+            continue;
+        }
+        const cards = try a.alloc(Widget, @min(columns, spec.windows.len - start));
+        for (cards, 0..) |*card, offset| {
+            const i = start + offset;
+            card.* = try windowCard(a, owner, spec, spec.windows[i], i, theme, height);
+            card.width = .{ .fixed = width };
+        }
+        try kids.append(a, .{
+            .name = "drill_preview_pair",
+            .kind = .container,
+            .direction = .row,
+            .gap = card_gap,
+            .width = .{ .percent = 1 },
+            .height = .{ .fixed = height },
+            .children = cards,
+        });
     }
     return kids.toOwnedSlice(a);
 }
+
+pub fn cardIndex(widget: *const Widget) ?usize {
+    if (widget.kind != .row or !std.mem.eql(u8, widget.name orelse "", "drill_window")) return null;
+    return widget.kind.row.id;
+}
+
+/// Visit the same cards for a single-column list and a paired grid.
+pub const CardIterator = struct {
+    lines: []Widget,
+    pair: []Widget = &.{},
+
+    pub fn next(self: *CardIterator) ?*Widget {
+        while (true) {
+            if (self.pair.len > 0) {
+                const card = &self.pair[0];
+                self.pair = self.pair[1..];
+                return card;
+            }
+            if (self.lines.len == 0) return null;
+            const line = &self.lines[0];
+            self.lines = self.lines[1..];
+            if (cardIndex(line) != null) return line;
+            if (std.mem.eql(u8, line.name orelse "", "drill_preview_pair")) self.pair = line.children;
+        }
+    }
+};
 
 fn rowStyles(theme: Theme, selected: bool) struct { base: layout.RectStyle, hover: layout.RectStyle } {
     return .{
@@ -115,13 +140,11 @@ fn rowStyles(theme: Theme, selected: bool) struct { base: layout.RectStyle, hove
 
 pub fn backRow(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) !Widget {
     const styles = rowStyles(theme, false);
-    var children: std.ArrayList(Widget) = .empty;
-    try children.appendSlice(a, &.{
+    const children = try a.dupe(Widget, &.{
         .{ .kind = .{ .icon = .{ .id = .chevron_left, .color = theme.dim } }, .width = .{ .fixed = 14 }, .height = .{ .fixed = 14 } },
         .{ .kind = .{ .image = .{ .radius = 7, .fallback_icon = spec.fallback_icon } }, .width = .{ .fixed = 32 }, .height = .{ .fixed = 32 } },
         .{ .kind = .{ .text = .{ .content = spec.app_name, .font_size = 14, .weight = 600, .color = theme.fg } }, .width = .{ .flex = 1 } },
     });
-    if (!spec.preview_cards) try children.append(a, try countLabel(a, spec.windows.len, theme));
     return .{
         .name = "drill_back",
         .kind = .{ .row = .{
@@ -137,7 +160,7 @@ pub fn backRow(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) !Widg
         .padding = .{ .left = 6, .right = 10 },
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 48 },
-        .children = try children.toOwnedSlice(a),
+        .children = children,
     };
 }
 
@@ -262,51 +285,6 @@ fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, inde
     };
 }
 
-fn windowRow(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index: usize, theme: Theme) !Widget {
-    const selected = spec.selected == index;
-    const styles = rowStyles(theme, selected);
-    var kids: std.ArrayList(Widget) = .empty;
-    try kids.append(a, try leadingIcon(a, .maximize, if (window.focused) theme.accent else theme.dim, 12));
-    try kids.append(a, .{
-        .kind = .container,
-        .direction = .column,
-        .gap = 1,
-        .@"align" = .stretch,
-        .width = .{ .flex = 1 },
-        .children = try a.dupe(Widget, &.{
-            .{ .kind = .{ .text = .{ .content = window.title, .font_size = 13, .color = theme.fg } } },
-            .{ .kind = .{ .text = .{ .content = window.detail, .font_size = 10.5, .family = .mono, .color = if (window.focused) theme.accent else theme.dim } } },
-        }),
-    });
-    if (window.floating) |floating| try kids.append(a, iconButton(
-        "window_float",
-        if (floating) .desktop_tiles else .desktop_canvas,
-        if (floating) i18n.tr("Tile window") else i18n.tr("Float window"),
-        owner,
-        index,
-        spec.callbacks.toggle_float,
-    ));
-    try kids.append(a, iconButton("window_close", .close, i18n.tr("Close window"), owner, index, spec.callbacks.close));
-    return .{
-        .name = "drill_window",
-        .kind = .{ .row = .{
-            .owner = owner,
-            .id = index,
-            .on_click = spec.callbacks.focus,
-            .selected = selected,
-            .background = styles.base,
-            .hover_background = styles.hover,
-        } },
-        .direction = .row,
-        .@"align" = .center,
-        .gap = 6,
-        .padding = .{ .left = 4, .right = 6 },
-        .width = .{ .percent = 1 },
-        .height = .{ .fixed = row_height },
-        .children = try kids.toOwnedSlice(a),
-    };
-}
-
 fn actionIcon(action: Action) layout.IconId {
     return switch (action) {
         .new_window => .plus,
@@ -376,48 +354,6 @@ pub fn syncActionHint(root: *Widget) bool {
     label_widget.kind.text.content = label;
     label_widget.markPaintDirty();
     return true;
-}
-
-fn actionRow(a: Allocator, owner: ?*anyopaque, spec: Spec, row: ActionRow, index: usize, theme: Theme) !Widget {
-    const selected = spec.selected == spec.windows.len + index;
-    const styles = rowStyles(theme, selected);
-    const danger = row.action == .close_all;
-    const icon = actionIcon(row.action);
-    var kids: std.ArrayList(Widget) = .empty;
-    try kids.append(a, try leadingIcon(a, icon, if (danger) theme.danger else theme.dim, 14));
-    try kids.append(a, .{ .kind = .{ .text = .{ .content = row.label, .font_size = 13, .color = if (danger) theme.danger else theme.fg } }, .width = .{ .flex = 1 } });
-    if (row.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = row.hint, .font_size = 10.5, .family = .mono, .color = theme.faint } } });
-    return .{
-        .name = "drill_action",
-        .kind = .{ .row = .{
-            .owner = owner,
-            .id = index,
-            .on_click = spec.callbacks.action,
-            .selected = selected,
-            .background = styles.base,
-            .hover_background = styles.hover,
-        } },
-        .direction = .row,
-        .@"align" = .center,
-        .gap = 6,
-        .padding = .{ .left = 4, .right = 12 },
-        .width = .{ .percent = 1 },
-        .height = .{ .fixed = 38 },
-        .children = try kids.toOwnedSlice(a),
-    };
-}
-
-/// An icon centred in a fixed column, so rows line their text up.
-fn leadingIcon(a: Allocator, icon: layout.IconId, color: [4]f32, size: f32) !Widget {
-    return .{
-        .kind = .container,
-        .direction = .row,
-        .@"align" = .center,
-        .justify = .center,
-        .width = .{ .fixed = 26 },
-        .height = .{ .fixed = 26 },
-        .children = try a.dupe(Widget, &.{.{ .kind = .{ .icon = .{ .id = icon, .color = color } }, .width = .{ .fixed = size }, .height = .{ .fixed = size } }}),
-    };
 }
 
 fn iconButton(name: []const u8, icon: layout.IconId, label: []const u8, owner: ?*anyopaque, id: usize, on_click: Callback) Widget {

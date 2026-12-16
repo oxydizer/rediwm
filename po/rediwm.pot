@@ -10681,10 +10681,6 @@ msgstr ""
 msgid "Window Management"
 msgstr ""
 
-#: src/start_menu/menu_view_windows.zig
-msgid "Window Manager"
-msgstr ""
-
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Window Overview"
 msgstr ""

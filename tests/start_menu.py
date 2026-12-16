@@ -906,10 +906,11 @@ def check_window_title_refresh(client, retitle):
     print("Window title updates preserve Start scrollbar drags and refresh search after release")
 
 
-def run_windows(controls="buttons"):
+def run_windows(controls="buttons", launcher=False):
     """A running app opens to its windows: focus, close one, back, close all."""
     with tempfile.TemporaryDirectory(prefix="rediwm-start-windows-") as directory:
         tmp = Path(directory)
+        mode = "Launcher" if launcher else "Start"
         build_client(tmp)
         applications = tmp / "data" / "applications"
         applications.mkdir(parents=True)
@@ -955,7 +956,12 @@ def run_windows(controls="buttons"):
 
                 def open_app():
                     if not client.get_shell_state()["start_menu"]:
-                        client.open_start_menu()
+                        if launcher:
+                            client.key(125, True)
+                            client.key_down_up(57)
+                            client.key(125, False)
+                        else:
+                            client.open_start_menu()
                     client.wait_for_panel_settled("start_menu")
                     tree = widgets()
                     text = next(w for w in tree if w["role"] == "text" and w["label"] == "Window Fixture")
@@ -1025,18 +1031,22 @@ def run_windows(controls="buttons"):
                         after = client.get_perf()["panel_paints"]
                         assert before == after, (color, before, after)
                         assert client.get_shell_state()["start_menu"]["state"] == "open"
-                    print("Live Start thumbnail changes pixels without repainting its panel")
+                    print(f"Live {mode} thumbnail changes pixels without repainting its panel")
 
                 def retitle(title):
                     live.write_text(f"ff2255dd 400 260 {title}")
                     wait_for(lambda: any(w["title"] == title for w in client.get_windows()), title)
                     client.wait_for_frame()
 
-                check_window_title_refresh(client, retitle)
+                if not launcher:
+                    check_window_title_refresh(client, retitle)
 
                 open_app()
                 assert len(named("drill_window")) == 2, named("drill_window")
-                title = titles()[0]
+                if launcher:
+                    left, right = (w["global_box"] for w in named("drill_window"))
+                    assert left["y"] == right["y"] and left["x"] + left["width"] < right["x"], (left, right)
+                title = titles()[int(launcher)]  # Exercise the right-hand rim in Launcher.
                 target = next(w["id"] for w in client.get_windows() if w["title"] == title)
 
                 def maximized():
@@ -1047,14 +1057,14 @@ def run_windows(controls="buttons"):
                     return round(box["x"] + box["width"] / 2), round(box["y"] + 2)
 
                 client.click_at(*top_rim())
-                wait_for(maximized, f"Start top rim did not maximize its window in {controls} mode")
+                wait_for(maximized, f"{mode} top rim did not maximize its window in {controls} mode")
                 assert client.get_shell_state()["start_menu"]["state"] == "open", "rim click fell through to activation"
                 client.wait_for("window_geometry_settled", window_id=target)
                 client.click_at(*top_rim())
-                wait_for(lambda: not maximized(), f"Start top rim did not restore its window in {controls} mode")
+                wait_for(lambda: not maximized(), f"{mode} top rim did not restore its window in {controls} mode")
                 client.wait_for("window_geometry_settled", window_id=target)
                 assert client.get_shell_state()["start_menu"]["state"] == "open"
-                print(f"Start preview top rim maximizes and restores in {controls} mode without activating the card")
+                print(f"{mode} preview top rim maximizes and restores in {controls} mode without activating the card")
                 check_live_preview()
                 retitle("Fixture Updated")
                 assert any(w.get("label") == "Fixture Updated" for w in widgets()), "window list kept the old title"
@@ -1091,13 +1101,13 @@ def run_windows(controls="buttons"):
                     return None
 
                 client.click_at(*wait_for(bottom_rim, "Start bottom rim did not scroll into view"))
-                wait_for(minimized, f"Start bottom rim did not minimize its window in {controls} mode")
+                wait_for(minimized, f"{mode} bottom rim did not minimize its window in {controls} mode")
                 assert client.get_shell_state()["start_menu"]["state"] == "open"
                 wait_for(lambda: titles() == [first], "minimized window lost its Start card")
                 client.click_at(*wait_for(bottom_rim, "minimized card rim did not scroll into view"))
-                wait_for(lambda: not minimized(), f"Start bottom rim did not restore its window in {controls} mode")
+                wait_for(lambda: not minimized(), f"{mode} bottom rim did not restore its window in {controls} mode")
                 assert client.get_shell_state()["start_menu"]["state"] == "open"
-                print(f"Start preview bottom rim minimizes and restores in {controls} mode")
+                print(f"{mode} preview bottom rim minimizes and restores in {controls} mode")
 
                 client.key_down_up(1)  # Escape goes back to the list...
                 wait_for(lambda: not named("drill_back"), "Escape did not go back")
@@ -1114,7 +1124,8 @@ def run_windows(controls="buttons"):
                 back = named("drill_back")[0]["global_box"]
                 viewport = named("results")[0]["global_box"]
                 close = named("window_close")[0]["global_box"]
-                assert before_scroll["x"] == close["x"], (before_scroll, close)
+                if not launcher:
+                    assert before_scroll["x"] == close["x"], (before_scroll, close)
                 assert before_scroll["width"] == close["width"], (before_scroll, close)
                 assert back["y"] <= before_scroll["y"] < back["y"] + back["height"], (back, before_scroll)
                 assert before_scroll["y"] + before_scroll["height"] <= heading["y"], (before_scroll, heading)
@@ -1140,6 +1151,10 @@ def run_windows(controls="buttons"):
 
 if __name__ == "__main__":
     import sys
+    if "--launcher-window-cards-only" in sys.argv:
+        for controls in ("buttons", "border"):
+            run_windows(controls=controls, launcher=True)
+        sys.exit(0)
     if "--window-band-only" in sys.argv:
         for controls in ("buttons", "border"):
             run_windows(controls=controls)
@@ -1155,3 +1170,4 @@ if __name__ == "__main__":
         run_highlight_reload()
         run_windows()
     run_launcher()
+    run_windows(launcher=True)
