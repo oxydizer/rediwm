@@ -158,6 +158,7 @@ pub fn runHeader(self: *App, action: header.Action) void {
                 self.focus = .search;
                 self.search.select_all = true;
             } else {
+                @import("app_search_filter_ui.zig").clear(self);
                 self.restored_search_scope = null;
                 self.search.text.clearRetainingCapacity();
                 self.search.cursor = 0;

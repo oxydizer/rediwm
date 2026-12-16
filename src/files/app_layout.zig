@@ -149,31 +149,24 @@ pub fn statusMediaRect(self: *App) ?header.Rect {
     return .{ .x = 2, .y = top - bar_h + 3, .w = 22, .h = bar_h - 6 };
 }
 
-/// The status bar's playlist-source segment, shown while the queue is the
-/// sidebar's content: a note icon and the source folder's basename after
-/// the filesystem status, which keeps priority — the basename ellipsizes
-/// first and the segment hides when less than a stub fits. The tooltip
-/// carries the full path. `source` is the queue's folder ("" hides).
-pub fn playlistStatusGeometry(self: *App, source: []const u8, status_x: f64, status_w: f64, sep_w: f64) ?struct {
-    x: f64,
+/// Fit the queue's source folder after any left-hand track information.
+/// The count on the right keeps priority and the full path rides a tooltip.
+pub fn playlistStatusGeometry(self: *App, source: []const u8, x: f64, end: f64) ?struct {
     icon_x: f64,
     text_x: f64,
     text_w: f64,
 } {
     if (!@import("app_audio_playlist.zig").mode(self) or source.len == 0) return null;
-    const end: f64 = @floatFromInt(self.w - 52);
-    const x = status_x + status_w + sep_w;
-    const icon: f64 = 16;
-    const gap: f64 = 6;
-    const text_x = x + sep_w + icon + gap;
+    const text_x = x + 16 + 6;
     if (text_x + 24 > end) return null;
-    return .{ .x = x, .icon_x = x + sep_w, .text_x = text_x, .text_w = end - text_x };
+    return .{ .icon_x = x, .text_x = text_x, .text_w = end - text_x };
 }
 
 /// The header's height and nothing else: playback never moves the file
 /// viewport (the player lives in the sidebar, the plan's Batch B).
 pub fn contentTop(self: *App) i32 {
-    return header.height(self.w);
+    const extra = if (@import("app_search_filter_ui.zig").geometry(self)) |geo| geo.extra else 0;
+    return header.height(self.w) + extra;
 }
 
 pub fn viewTop(self: *App) i32 {

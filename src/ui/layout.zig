@@ -139,6 +139,8 @@ pub const IconId = enum {
     view_list,
     sort,
     filter,
+    file_modified,
+    file_size,
     // Images' toolbar.
     zoom_in,
     zoom_out,

@@ -325,11 +325,11 @@ fn runTask(input: Task) Result {
         return result;
     }
 
-    result.batch = result.cursor.?.nextSearchBatch(
-        allocator,
-        batch_size,
-        result.lease.cancellationFlag(),
-    ) catch {
+    const batch = if (result.lease.filterRequest()) |request|
+        result.cursor.?.nextFilteredSearchBatch(allocator, batch_size, result.lease.cancellationFlag(), result.lease.showHidden(), request)
+    else
+        result.cursor.?.nextSearchBatch(allocator, batch_size, result.lease.cancellationFlag());
+    result.batch = batch catch {
         result.cursor.?.deinit();
         allocator.destroy(result.cursor.?);
         result.cursor = null;

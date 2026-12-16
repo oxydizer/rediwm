@@ -140,6 +140,8 @@ pub fn hoverKey(self: *App) usize {
         if (area.contains(x, y)) return 951;
     }
     if (self.terminalHit(x, y)) |index| return 900 + index;
+    // The floating tooltip is larger than its icon, so use unbounded hover damage.
+    if (@import("app_search_footer.zig").hoverKey(self, x, y)) |key| return key;
     if (self.sidebar_resize != null or self.overSidebarDivider(x, y)) return 0;
     // The queue replaced the section headers: they take no hover.
     if (!@import("app_audio_playlist.zig").mode(self)) {
@@ -333,6 +335,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.mouse_x = x;
     self.mouse_y = y;
     @import("app_chooser_completion.zig").motion(self, old_x, old_y);
+    @import("app_search_filter_ui.zig").motion(self, old_x, old_y);
     self.bookmarkMotion(x, y);
     self.updateToolbarSurface();
     self.updateSidebarSurface();

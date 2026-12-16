@@ -4,6 +4,7 @@ const io_thread_guard = @import("io_thread_guard.zig");
 const Allocator = std.mem.Allocator;
 const c = @import("c_gfx");
 const tree = @import("io_tree.zig");
+const search_filter = @import("search_filter_predicate.zig");
 
 pub const Record = struct {
     name: []u8,
@@ -37,6 +38,9 @@ pub const SearchEntry = struct {
     kind: SearchEntryKind,
     metadata: tree.Metadata = .{},
     is_symlink: bool = false,
+    /// Rejected entries remain in the raw batch for the scan budget and
+    /// possible recursion. The engine drops them before publishing results.
+    publish: bool = true,
 
     pub fn deinit(self: *SearchEntry, allocator: Allocator) void {
         allocator.free(self.name);
@@ -53,6 +57,19 @@ pub const SearchBatch = struct {
     allocator: Allocator,
     entries: std.ArrayList(SearchEntry) = .empty,
     complete: bool = false,
+
+    pub fn dropUnpublished(self: *SearchBatch) void {
+        var kept: usize = 0;
+        for (self.entries.items) |*entry| {
+            if (entry.publish) {
+                self.entries.items[kept] = entry.*;
+                kept += 1;
+            } else {
+                entry.deinit(self.allocator);
+            }
+        }
+        self.entries.items.len = kept;
+    }
 
     pub fn deinit(self: *SearchBatch) void {
         for (self.entries.items) |*entry| entry.deinit(self.allocator);
@@ -428,6 +445,76 @@ pub const Cursor = struct {
                     .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
                 } else .{},
                 .is_symlink = inspected and file_type == c.S_IFLNK,
+            });
+        }
+
+        return batch;
+    }
+
+    /// The opt-in path matches names first. Read row identity and predicate
+    /// metadata only for possible matches, or to classify an unknown d_type
+    /// that could hide a traversable directory. Keep each entry for budgeting
+    /// even if it neither matches nor contributes child work.
+    pub fn nextFilteredSearchBatch(
+        self: *Cursor,
+        allocator: Allocator,
+        max_entries: usize,
+        cancelled: *const std.atomic.Value(bool),
+        show_hidden: bool,
+        request: search_filter.Request,
+    ) !SearchBatch {
+        io_thread_guard.blocking("Cursor.nextFilteredSearchBatch");
+        if (max_entries == 0) return error.InvalidBatchSize;
+
+        var batch: SearchBatch = .{ .allocator = allocator, .complete = self.complete };
+        errdefer batch.deinit();
+        if (self.complete) return batch;
+
+        const fold = @import("ui").fold;
+        while (batch.entries.items.len < max_entries) {
+            if (cancelled.load(.acquire)) break;
+
+            std.c._errno().* = 0;
+            const entry = c.readdir(self.dir) orelse {
+                if (std.c._errno().* != 0) return error.DirectoryReadFailed;
+                self.complete = true;
+                batch.complete = true;
+                break;
+            };
+
+            const name_z: [*:0]const u8 = @ptrCast(&entry.*.d_name);
+            const name = std.mem.span(name_z);
+            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+
+            const visible = show_hidden or !std.mem.startsWith(u8, name, ".");
+            const dtype = entry.*.d_type;
+            const unknown = dtype == c.DT_UNKNOWN;
+            const name_matches = visible and fold.contains(name, request.query, .{ .turkish = request.turkish });
+            const candidate = name_matches and (!request.criteria.hasSize() or dtype == c.DT_REG or unknown);
+            const inspect = candidate or (visible and request.recursive and unknown);
+            var stat: c.struct_stat = undefined;
+            const inspected = inspect and c.fstatat(self.fd, name_z, &stat, c.AT_SYMLINK_NOFOLLOW) == 0;
+            const unavailable = inspect and !inspected;
+            const file_type = if (inspected) stat.st_mode & c.S_IFMT else 0;
+            const metadata: tree.Metadata = if (inspected) .{
+                .size = @intCast(@max(stat.st_size, 0)),
+                .mode = @intCast(stat.st_mode),
+                .device_id = @intCast(stat.st_dev),
+                .inode_id = @intCast(stat.st_ino),
+                .mtime_sec = @intCast(stat.st_mtim.tv_sec),
+                .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
+                .ctime_sec = @intCast(stat.st_ctim.tv_sec),
+                .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
+            } else .{};
+            const is_dir = if (inspected) file_type == c.S_IFDIR else dtype == c.DT_DIR;
+            try batch.entries.ensureUnusedCapacity(allocator, 1);
+            batch.entries.appendAssumeCapacity(.{
+                .name = try allocator.dupe(u8, name),
+                .kind = if (unavailable) .unavailable else if (is_dir) .directory else .other,
+                .metadata = metadata,
+                .is_symlink = if (inspected) file_type == c.S_IFLNK else dtype == c.DT_LNK,
+                // Failed required stats must reach the UI as partial search.
+                .publish = unavailable or (candidate and request.criteria.matches(metadata, file_type == c.S_IFREG)),
             });
         }
 
