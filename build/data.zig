@@ -78,8 +78,7 @@ pub fn add(ctx: Context) void {
     b.getInstallStep().dependOn(&install_cursors.step);
 
     // Plymouth splash themes, one per shipped theme with relief, rendered
-    // from its colours (plans/greeter-handover.md, "After stage 5"). Plymouth
-    // looks only in its own datadir, so they are useful with an /usr prefix.
+    // from its colours (plans/greeter-handover.md, "After stage 5").
     const splashgen = b.addExecutable(.{
         .name = "rediwm-splashgen",
         .root_module = b.createModule(.{
@@ -99,7 +98,9 @@ pub fn add(ctx: Context) void {
     splashgen_run.addFileArg(b.path("assets/redi-logo.svg"));
     splashgen_run.addFileArg(b.path("data/plymouth/rediwm.script.in"));
     const splash_themes = splashgen_run.addOutputDirectoryArg("plymouth-themes");
-    splashgen_run.addArg(b.fmt("{s}/share/plymouth/themes", .{ctx.layout.prefix}));
+    // Plymouth's datadir, not rediwm's prefix: scripts/install-session-root.sh
+    // installs them there.
+    splashgen_run.addArg("/usr/share/plymouth/themes");
     b.installDirectory(.{
         .source_dir = splash_themes,
         .install_dir = .prefix,
