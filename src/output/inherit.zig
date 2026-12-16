@@ -11,6 +11,8 @@
 //!   that buffer, tagged PQ/BT.2020 for a 10-bit (HDR) frame, so the output
 //!   pass converts it like HDR client content. `Reveal` fades this node out
 //!   where it would fade a black veil (`setVeil`), then `release` drops it.
+//!   Night light follows that fade from neutral (the greeter has none) to its
+//!   temperature, so the hand-over has no colour step.
 //!
 //! Anything that fails leaves the black veil, as before.
 
@@ -70,6 +72,9 @@ pub fn setOpacity(output: *Output, alpha: f32) bool {
     const node = output.inherited orelse return false;
     node.setOpacity(alpha);
     if (alpha == 0) release(output);
+    // Night light eases in as the frame fades (`NightLight.outputTemperature`);
+    // the HDR encode reads it each frame, the gamma table needs a retarget.
+    output.server.night_light.retargetOutput(output);
     return true;
 }
 
