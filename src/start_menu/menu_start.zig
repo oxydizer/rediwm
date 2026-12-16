@@ -88,10 +88,9 @@ pub fn build(menu: *StartMenu) void {
     @memset(menu.visible_icon_ids, null);
 
     var palette = panel.menuPalette();
-    // Projected out of the start button, the panel takes the projection's
-    // one background opacity, as popups do, so the beam shows through; a
-    // background material replaces the fill altogether.
-    const projected = menu.mode == .start and @import("../effects/laser_scene.zig").enabled(menu.server, .start);
+    // Both entry points use Start's background opacity. A material replaces
+    // the fill altogether, independently of the taskbar emitter.
+    const projected = menu.usesStartSurfaceEffects();
     const popup_style = @import("../popup_style.zig");
     var surface: popup_style.Surface = if (projected) .{ .projected = true, .alpha = @import("../effects/laser_scene.zig").surfaceAlpha(menu.server) } else .{};
     surface.material = menu.wantsMaterial();

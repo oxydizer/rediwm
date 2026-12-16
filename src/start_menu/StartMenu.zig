@@ -213,10 +213,14 @@ pub fn destroy(menu: *StartMenu) void {
     gpa.destroy(menu);
 }
 
-/// Start's popup background effect is subordinate to its projection switch.
-/// The centred launcher is a separate mode and keeps its existing material.
+/// Both entry points share Start's surface look. Only the taskbar entry point
+/// has an emitter; the centred launcher still uses its own slide.
+pub fn usesStartSurfaceEffects(menu: *const StartMenu) bool {
+    return @import("../effects/laser_scene.zig").enabled(menu.server, .start);
+}
+
 pub fn wantsMaterial(menu: *const StartMenu) bool {
-    return (menu.mode == .launcher or menu.server.config.compositor.start_projection) and
+    return menu.usesStartSurfaceEffects() and
         @import("../effects/material_scene.zig").current(menu.server) != null;
 }
 

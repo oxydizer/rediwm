@@ -251,6 +251,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
 
     const start_projection_changed = old.compositor.start_projection != new.compositor.start_projection;
     const start_presentation_changed = start_projection_changed or
+        old.compositor.projection_blur != new.compositor.projection_blur or
+        old.compositor.projection_surface_opacity != new.compositor.projection_surface_opacity or
         old.compositor.popup_material_enabled != new.compositor.popup_material_enabled or
         old.compositor.popup_material != new.compositor.popup_material or
         old.compositor.popup_material_animated != new.compositor.popup_material_animated or
