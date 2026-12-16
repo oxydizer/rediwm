@@ -759,6 +759,47 @@ test "Recent sidebar clear action is available outside Recent" {
     try std.testing.expect(app.menuSeparatorBefore(2));
 }
 
+test "middle-clicking an active mounted drive opens its root in a background tab" {
+    var app = try testApp();
+    defer app.deinit();
+    app.h = 1000;
+    app.tabs_visible = true;
+    const mount = "/run/media/user/STICK";
+    const current = mount ++ "/subdir";
+    try app.history.navigate(current);
+    app.ensureTabs();
+
+    const volumes = [_]volumes_mod.Volume{
+        .{ .id = "/b/sdb1", .label = "STICK", .mount = mount, .size = 1 << 30, .kind = .stick },
+        .{ .id = "/b/sda1", .label = "OFFLINE", .mount = null, .size = 2 << 30, .kind = .drive },
+    };
+    app.device_list.items = &volumes;
+    app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
+    const disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
+    const offset = disks.y + disks.header_height - app.pinRowY(app.pins.items.items.len) - 12;
+    const mounted = app.deviceBase();
+
+    try std.testing.expect(app.placeActive(mounted));
+    app.handleMotion(70, @floatFromInt(app.placeY(mounted) + 10 + offset));
+    app.handleButton(0x112, true);
+    app.handleButton(0x112, false);
+    try std.testing.expectEqual(@as(usize, 2), app.tabs.items.len);
+    try std.testing.expectEqual(@as(usize, 0), app.tab_selected);
+    try std.testing.expectEqualStrings(current, app.history.current);
+    try std.testing.expectEqualStrings(mount, app.tabs.items[1].history.?.current);
+
+    app.handleMotion(70, @floatFromInt(app.placeY(mounted + 1) + 10 + offset));
+    app.handleButton(0x112, true);
+    app.handleButton(0x112, false);
+    try std.testing.expectEqual(@as(usize, 2), app.tabs.items.len);
+
+    const eject = app.ejectRect(mounted);
+    app.handleMotion(eject.x + 5, eject.y + offset + 5);
+    app.handleButton(0x112, true);
+    app.handleButton(0x112, false);
+    try std.testing.expectEqual(@as(usize, 2), app.tabs.items.len);
+}
+
 test "sidebar rows sit where files_controls.py clicks them" {
     // tests/files_controls.py drives Files by pixel at the default 960 px
     // width and scale 1. When this fails, the layout moved: update the

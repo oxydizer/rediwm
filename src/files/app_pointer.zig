@@ -494,9 +494,12 @@ pub fn openFolderTab(self: *App) void {
         if (item.is_dir and !item.missing and !item.transfer_ghost) self.openTab(item.path, false);
         return;
     }
-    if (self.hoveredPlace()) |place| {
+    // The active sidebar row has no hover fill, but is still clickable.
+    if (self.sidebar_resize != null or self.overSidebarDivider(self.mouse_x, self.mouse_y)) return;
+    if (self.placeAt(self.mouse_x, self.mouse_y)) |place| {
         var buf: [4096]u8 = undefined;
         if (self.deviceAt(place)) |volume| {
+            if (self.ejectAt(self.mouse_x, self.mouse_y) != null) return;
             if (volume.mount) |mount| self.openTab(mount, false);
         } else if (self.placePath(place, &buf)) |path| {
             // Only a folder opens; the service looks.
