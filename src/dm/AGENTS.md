@@ -23,14 +23,18 @@ Runs as root. The greeter (`rediwm --greeter`) is untrusted input.
   (a session cannot `SwitchTo` while inactive). On its first presented frame
   it writes `R`, reported as `session_ready`. Only then
   does the daemon close the greeter's connection and stop it. A session that
-  ends before that brings `config.vt` back and replaces the greeter; no
+  ends before that brings `config.vt` back, blanks it, and replaces the
+  greeter; no
   report within `overlap_timeout_ms` activates the session's VT and stops the
   greeter. Other sessions, and `--test`, keep the old order (greeter exits,
   then the session starts on `config.vt`). Never make a VT foreground while it
   is in text mode.
 * **Plymouth at boot** (`plymouth.zig`; the unit conflicts with
   `plymouth-quit.service` like `gdm.service`): before the first greeter or
-  autologin, the daemon runs `plymouth --ping`, then `plymouth deactivate`
+  autologin, the daemon runs `plymouth --ping`; if Plymouth runs without a
+  graphical splash (`graphicalSplash` of the kernel command line: details
+  mode over the console), a plain `plymouth quit` and the old order; else
+  `plymouth deactivate`
   (Plymouth drops master, its frame stays up), then starts that owner with
   `Start.splash` (`REDIWM_DM_SPLASH=1`) and without `blankVt`. It runs
   `plymouth quit --retain-splash` on `greeter_ready`, an autologin

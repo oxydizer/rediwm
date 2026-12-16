@@ -668,6 +668,11 @@ pub const Daemon = struct {
             if (self.timer == .handoff_deadline) self.arm(.none, 0);
             vt_mod.request(self.config.vt) catch {};
             if (self.greeter != null) {
+                // Blank while the greeter still covers the VT: once it
+                // exits, logind puts the VT in text mode until the next
+                // greeter draws, and its text was never cleared when the
+                // greeter started over the splash.
+                self.blankVt();
                 self.closeGreeterConn();
                 self.stopGreeter();
                 return;

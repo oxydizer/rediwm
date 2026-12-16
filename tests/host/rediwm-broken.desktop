@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=RediWM (broken, test)
+Comment=Host test fixture: a rediwm session that fails before its first frame
+Exec=/nonexistent/rediwm-session
+Type=Application
+DesktopNames=rediwm

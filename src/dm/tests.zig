@@ -11,6 +11,7 @@ const c = @import("c");
 test {
     _ = proto;
     _ = @import("appearance.zig");
+    _ = @import("plymouth.zig");
 }
 
 /// The next exit in `set`, waiting up to 5 s for it.
@@ -49,7 +50,7 @@ test "plymouth: probe, deactivate, then quit --retain-splash; absent means no co
     var children: @import("platform").child.Set = .{};
     defer children.deinit(a);
 
-    var up: plymouth.Plymouth = .{};
+    var up: plymouth.Plymouth = .{ .cmdline = "quiet splash" };
     defer up.deinit();
     try std.testing.expect(up.startWith(running.ptr, &children, a));
     try std.testing.expectEqual(plymouth.Phase.probing, up.phase);
@@ -67,13 +68,28 @@ test "plymouth: probe, deactivate, then quit --retain-splash; absent means no co
     defer a.free(log_text);
     try std.testing.expectEqualStrings("--ping\ndeactivate\nquit --retain-splash\n", log_text);
 
-    var down: plymouth.Plymouth = .{};
+    var down: plymouth.Plymouth = .{ .cmdline = "quiet splash" };
     defer down.deinit();
     try std.testing.expect(down.startWith(stopped.ptr, &children, a));
     try std.testing.expectEqual(@as(?plymouth.Settled, .absent), down.exited(&children, a, try nextExit(&children)));
     try std.testing.expect(!down.held());
     down.quit(&children, a, .restore_console);
     try std.testing.expectEqual(@as(usize, 0), children.entries.items.len);
+
+    // Running, but in details mode over the console: a plain quit, and the
+    // owner starts as without Plymouth.
+    try cwd.deleteFile(io, log_path);
+    var details: plymouth.Plymouth = .{ .cmdline = "quiet" };
+    defer details.deinit();
+    try std.testing.expect(details.startWith(running.ptr, &children, a));
+    try std.testing.expectEqual(@as(?plymouth.Settled, .absent), details.exited(&children, a, try nextExit(&children)));
+    try std.testing.expectEqual(plymouth.Phase.gone, details.phase);
+    try std.testing.expect(!details.held());
+    _ = try nextExit(&children);
+    try std.testing.expectEqual(@as(usize, 0), children.entries.items.len);
+    const details_log = try cwd.readFileAlloc(io, log_path, a, .limited(1024));
+    defer a.free(details_log);
+    try std.testing.expectEqualStrings("--ping\nquit\n", details_log);
 }
 
 test "config: load defaults and custom dm.conf" {
