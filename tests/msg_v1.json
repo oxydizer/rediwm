@@ -1057,6 +1057,33 @@
   },
   {
     "args": [
+      "open-launcher"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "open_launcher"
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
+      "action",
+      "open-launcher"
+    ],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "open_launcher"
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": [
       "action",
       "open-start-menu"
     ],

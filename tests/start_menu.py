@@ -703,7 +703,12 @@ def run_launcher():
                     f"Exec=/usr/bin/touch {tmp}/launched-{number}\nIcon=system-file-manager\n")
             env = {"XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "empty"), "XDG_CACHE_HOME": str(tmp / "cache"),
                    "DBUS_SESSION_BUS_ADDRESS": "", "REDIWM_FILES_DEVICES": "0"}
-            config = ('[compositor]\ndesktop_mode = "tiling"\n' if scale == '1.5' else '') + '[animations]\nenabled = false\n[theme]\nstart_menu_bg = "#102030"\n'
+            # This fixture samples an exact theme color, not its blend
+            # with the wallpaper. Projection/materials have separate tests.
+            config = '[compositor]\nstart_projection = false\n'
+            if scale == "1.5":
+                config += 'desktop_mode = "tiling"\n'
+            config += '[animations]\nenabled = false\n[theme]\nstart_menu_bg = "#102030"\n'
             process, log = spawn_compositor(tmp, scale=scale, outputs="2", config_content=config, env_extra=env)
             try:
                 with IPCClient(tmp) as client:
@@ -729,9 +734,18 @@ def run_launcher():
                         client.pointer_button(272, True)
                         client.pointer_button(272, False)
 
-                    toggle()
+                    # Open the taskbar Start menu, then replace it with
+                    # Launcher through the actual CLI on the cursor's output.
+                    client.open_start_menu()
+                    client.wait_for("menu_opened", timeout_ms=5000)
+                    subprocess.run([str(ROOT / "zig-out/bin/rediwm-msg"),
+                                    "--socket", str(client.socket_path), "open-launcher"], check=True)
                     client.wait_for("menu_opened", timeout_ms=5000)
                     panel = menu()["box"]
+                    # A second open must not act like the keyboard toggle.
+                    client.action("open_launcher")
+                    client.wait_for("menu_opened", timeout_ms=5000)
+                    assert menu()["box"] == panel
                     assert abs(2 * panel["x"] + panel["width"] - (2 * out["x"] + out["logical_width"])) <= 1, (panel, out)
                     assert abs(2 * panel["y"] + panel["height"] - (2 * out["y"] + out["logical_height"])) <= 1, (panel, out)
                     assert panel["width"] <= out["logical_width"] and panel["height"] <= out["logical_height"], (panel, out)

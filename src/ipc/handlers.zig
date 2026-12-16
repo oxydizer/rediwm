@@ -339,6 +339,12 @@ pub fn handleAction(
             server.scheduleFrames();
             return .{ .ok = .handled };
         },
+        .open_launcher => {
+            const output = server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
+            output.openMenu(.launcher);
+            server.scheduleFrames();
+            return .{ .ok = .handled };
+        },
         .open_start_menu => {
             const output = server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
             // Handles the already-open and mid-close cases itself, including
