@@ -78,6 +78,7 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
                 try writer.writeAll("{\"version\":1,\"command\":\"set_anim_time\",\"params\":{\"ms\":null}}\n");
             }
         },
+        .open_launcher => try writer.writeAll("{\"version\":1,\"command\":\"open_launcher\"}\n"),
         .open_start_menu => try writer.writeAll("{\"version\":1,\"command\":\"open_start_menu\"}\n"),
         .open_control_center => try writer.writeAll("{\"version\":1,\"command\":\"open_control_center\"}\n"),
         .open_power_menu => try writer.writeAll("{\"version\":1,\"command\":\"open_power_menu\"}\n"),
@@ -190,6 +191,7 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
                 try writer.print("{{\"version\":1,\"command\":\"fullscreen_window\",\"params\":{{\"id\":{d}}}}}\n", .{args.id});
             }
         },
+        .set_always_on_top => |args| try writer.print("{{\"version\":1,\"command\":\"set_always_on_top\",\"params\":{{\"id\":{d},\"enabled\":{s}}}}}\n", .{ args.id, if (args.enabled) "true" else "false" }),
         .set_zoom => |args| try writer.print("{{\"version\":1,\"command\":\"set_window_zoom\",\"params\":{{\"id\":{d},\"percent\":{d}}}}}\n", .{ args.id, args.percent }),
         .close_panel => |args| try writer.print("{{\"version\":1,\"command\":\"close_panel\",\"params\":{{\"panel\":{f}}}}}\n", .{std.json.fmt(args.panel, .{})}),
         .reload => try writer.writeAll("{\"version\":1,\"command\":\"reload_config\"}\n"),

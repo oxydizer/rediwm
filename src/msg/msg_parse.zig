@@ -50,6 +50,10 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                 opts.command = .{ .raw = stdin_buf.items };
             }
         },
+        .open_launcher => {
+            opts.command = .open_launcher;
+            arg_idx.* += 1;
+        },
         .get_state => {
             opts.command = .state;
             arg_idx.* += 1;
@@ -345,6 +349,21 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
             arg_idx.* += 1;
             opts.command = .{ .fullscreen = .{ .id = id } };
         },
+        .set_always_on_top => {
+            arg_idx.* += 1;
+            if (arg_idx.* + 1 >= raw_args.len) return error.InvalidArguments;
+            const id = std.fmt.parseInt(u64, std.mem.span(raw_args[arg_idx.*]), 10) catch return error.InvalidArguments;
+            if (id == 0) return error.InvalidArguments;
+            const state = std.mem.span(raw_args[arg_idx.* + 1]);
+            const enabled = if (std.mem.eql(u8, state, "on"))
+                true
+            else if (std.mem.eql(u8, state, "off"))
+                false
+            else
+                return error.InvalidArguments;
+            arg_idx.* += 2;
+            opts.command = .{ .set_always_on_top = .{ .id = id, .enabled = enabled } };
+        },
         .set_window_zoom => {
             arg_idx.* += 1;
             if (arg_idx.* + 1 >= raw_args.len) {
@@ -536,6 +555,9 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                 .set_anim_time => {
                     opts.command = cli.command(.set_anim_time, .{.{ .field = "ms", .parse = parseAnimMs }}, .{}) orelse
                         usageError("set-anim-time requires --ms <N|null>");
+                },
+                .open_launcher => {
+                    opts.command = .open_launcher;
                 },
                 .open_start_menu => {
                     opts.command = .open_start_menu;

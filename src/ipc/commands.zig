@@ -431,6 +431,14 @@ pub const specs = [_]CommandSpec{
         .action_cli = .{ .name = "set-anim-time", .synopsis = "--ms <N|null>" },
     },
     .{
+        .id = .open_launcher,
+        .kind = .action,
+        .description = "Open the centered application launcher",
+        .description_order = 120,
+        .cli = .{ .name = "open-launcher" },
+        .action_cli = .{ .name = "open-launcher" },
+    },
+    .{
         .id = .open_start_menu,
         .kind = .action,
         .description = "Open the start menu",
@@ -566,6 +574,14 @@ pub const specs = [_]CommandSpec{
         .params_schema = "{\"id\": number, \"width\": number, \"height\": number}",
         .units = "px",
         .description_order = 27,
+    },
+    .{
+        .id = .set_always_on_top,
+        .kind = .action,
+        .description = "Set Always on Top for a window",
+        .params_schema = "{\"id\": number, \"enabled\": boolean}",
+        .description_order = 121,
+        .cli = .{ .name = "set-always-on-top", .synopsis = "<id> <on|off>" },
     },
     .{
         .id = .set_window_zoom,
