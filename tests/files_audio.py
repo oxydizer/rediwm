@@ -395,6 +395,13 @@ def run():
                     win = open_files()
                     time.sleep(.5)
                     shot("relaunched")
+                    if "--check-relaunch-input" in sys.argv:
+                        print(f"Original Files process exit status: {files.poll()}", flush=True)
+                        click(LIST_NAME_X, LIST_SONG_Y, times=2)
+                        wait_for(lambda: status() == 's "Playing"',
+                                 "relaunched Files did not start playback")
+                        assert "song.wav" in mpris("Metadata"), mpris("Metadata")
+                        print("PASS: relaunched Files accepts content button input", flush=True)
         finally:
             for p in reversed(processes):
                 p.terminate()
