@@ -678,7 +678,7 @@ test "sticky notes focus dot runs on the outer rail for title and body" {
             c.cairo_surface_flush(surface);
             const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
             const data = c.cairo_image_surface_get_data(surface);
-            const points = [_][2]usize{ .{ 14, 1 }, .{ 100, 1 }, .{ 199, 80 }, .{ 100, 119 }, .{ 0, 80 }, .{ 100, 80 } };
+            const points = [_][2]usize{ .{ @intFromFloat(@import("ui").theme.global.radius_lg), 1 }, .{ 100, 1 }, .{ 199, 80 }, .{ 100, 119 }, .{ 0, 80 }, .{ 100, 80 } };
             var result: std.EnumArray(Sample, u32) = undefined;
             for (points, &result.values) |point, *pixel| {
                 pixel.* = std.mem.readInt(u32, data[point[1] * stride + point[0] * 4 ..][0..4], .little);

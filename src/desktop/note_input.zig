@@ -72,6 +72,7 @@ fn focus(app: *App, field: ?card.Field) void {
         if (app.host.vtable.cancelPaste) |cancel| cancel(app.host.ctx);
         notes.flush(app);
     }
+    board.front().card.glide = .{};
     board.focus = field;
     board.damageFront();
 }
@@ -203,16 +204,16 @@ pub fn button(app: *App, code: u32, pressed: bool) bool {
         board.restack();
     }
     app.last_icon = null;
-    if (code == right_button) {
+    const note = board.front();
+    const part = hit(note, app.x, app.y);
+    const edge = edgeAt(note, app.x, app.y);
+    if (code == right_button or (part == .dot and edge == null)) {
         blur(app);
         clearHover(board);
         app.menu_icon = null;
         @import("app_actions.zig").openMenu(app, .note);
         return true;
     }
-    const note = board.front();
-    const part = hit(note, app.x, app.y);
-    const edge = edgeAt(note, app.x, app.y);
     var grab = Grab{ .kind = .move, .x = app.x, .y = app.y, .start = note.rect };
     const now = nowMs();
     const edit_title = (part == .title or part == .header) and

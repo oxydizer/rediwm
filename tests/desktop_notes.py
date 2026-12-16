@@ -129,7 +129,7 @@ def edit_and_move(tmp, path):
         ipc.key_press("Escape")
         ipc.pointer_button(LEFT, False)
         assert not changed(before, frame(tmp, ipc, PRIMARY)), "cancel left stale pixels"
-        ipc.click_at(150, 200, RIGHT, PRIMARY)
+        ipc.click_at(122, 118, LEFT, PRIMARY)  # Accent dot opens the note menu.
         ipc.key_press("Right")
         ipc.key_press("Down")
         ipc.key_press("Return")
@@ -148,7 +148,7 @@ def edit_and_move(tmp, path):
         assert not changed(clean, frame(tmp, ipc, PRIMARY)), "moving left a ghost behind"
         ipc.drag(558, 328, 608, 368, output=SECONDARY)
         saved(path, w=410, h=220)
-        ipc.click_at(544, 174, output=SECONDARY)
+        ipc.click_at(559, 165, output=SECONDARY)
         saved(path, pinned=True)
         ipc.drag(300, 174, 420, 206, output=SECONDARY)
         ipc.drag(608, 368, 680, 410, output=SECONDARY)
@@ -182,7 +182,7 @@ def run(tmp):
         ipc.move_cursor(80, 80, PRIMARY)
         primary = frame(tmp, ipc, PRIMARY)
         before = frame(tmp, ipc, SECONDARY)
-        ipc.click_at(582, 174, output=SECONDARY)
+        ipc.click_at(589, 165, output=SECONDARY)
         ipc.move_cursor(80, 80, PRIMARY)
         assert changed(primary, frame(tmp, ipc, PRIMARY)) or changed(before, frame(tmp, ipc, SECONDARY)), \
             "closing a nonempty note skipped confirmation"
@@ -208,7 +208,7 @@ def run(tmp):
         ipc.click_at(right - 26, bottom - 66, RIGHT, SECONDARY)
         ipc.click_at(right - 90, bottom - 196, output=SECONDARY)  # New Sticky Note
         empty = saved(path, output=SECONDARY, x=right - 360, y=bottom - 180, title="", body="")
-        ipc.click_at(right - 28, empty["y"] + 24, output=SECONDARY)
+        ipc.click_at(right - 21, empty["y"] + 15, output=SECONDARY)
         wait_for(lambda: notes(path) == [], "empty note required confirmation")
     assert notes(path) == []
 

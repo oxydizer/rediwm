@@ -11,7 +11,7 @@ const volume_properties = @import("volume_properties.zig");
 const a = std.heap.c_allocator;
 const notes = @import("notes.zig");
 const Menu = @import("menu.zig").Menu;
-const accents = [_]@import("note_store.zig").Accent{ .theme, .red, .orange, .purple, .green };
+const accents = [_]@import("note_store.zig").Accent{ .theme, .red, .orange, .purple, .green, .yellow, .blue, .pink };
 const opacities = [_]u8{ 40, 60, 80, 100 };
 
 /// Keep the original press even when the menu shifts to fit the output.
@@ -69,7 +69,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
         return self.menu_labels[0..3];
     }
     const note_labels = [_]i18n.Message{ i18n.msg("Accent colour"), i18n.msg("Background opacity"), i18n.msg("Delete Note") };
-    const accent_labels = [_]i18n.Message{ i18n.msg("Theme"), i18n.msg("Red"), i18n.msg("Orange"), i18n.msg("Purple"), i18n.msg("Green") };
+    const accent_labels = [_]i18n.Message{ i18n.msg("Theme"), i18n.msg("Red"), i18n.msg("Orange"), i18n.msg("Purple"), i18n.msg("Green"), i18n.msg("Yellow"), i18n.msg("Blue"), i18n.msg("Pink") };
     const opacity_labels = [_]i18n.Message{ i18n.msg("40%"), i18n.msg("60%"), i18n.msg("80%"), i18n.msg("100%") };
     const messages: []const i18n.Message = switch (self.menu_page) {
         .note => &note_labels,
@@ -99,7 +99,7 @@ pub fn menuIcon(self: *App, row: usize) ?@import("ui").layout.IconId {
     return if (self.menu_icon != null)
         ([_]IconId{ .chevron_right, .grid, .cut, .copy, .edit, .trash, .view_list, .checkmark })[row]
     else
-        ([_]IconId{ .plus, .edit, .document, .grid, .paste, .refresh, .display, .settings })[row];
+        ([_]IconId{ .plus, .edit, .sticky_note, .grid, .paste, .refresh, .display, .settings })[row];
 }
 
 pub fn menuHint(self: *App, row: usize) ?[]const u8 {

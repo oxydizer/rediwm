@@ -177,6 +177,7 @@ pub const IconId = enum {
     layers,
     hourglass,
     stopwatch,
+    sticky_note,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };
