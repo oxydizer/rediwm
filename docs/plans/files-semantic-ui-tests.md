@@ -1,6 +1,8 @@
 # Files semantic UI integration tests
 
-Status: proposed; initial architecture audit complete.
+Status: Stage 0 complete. The [inventory, transport selection and inspection
+contract](files-semantic-ui-inventory.md) are audited and committed; the
+baseline qualification record lives there. No production code has changed.
 Tracking: #338. First regression qualification: #287.
 
 ## Objective
