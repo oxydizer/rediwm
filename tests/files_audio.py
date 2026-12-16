@@ -411,8 +411,30 @@ def run():
                             for pressed in (True, False):
                                 action("key", {"keycode": 106, "pressed": pressed})
                             print("After click and Right:", request({"version": 1, "command": "get_input_state"}), flush=True)
-                        wait_for(lambda: status() == 's "Playing"',
-                                 "relaunched Files did not start playback")
+                        try:
+                            wait_for(lambda: status() == 's "Playing"',
+                                     "relaunched Files did not start playback")
+                        except TimeoutError:
+                            if trace_relaunch:
+                                shot("relaunched-after-click")
+                                title_before = next(iter(windows()))["title"]
+                                print("Relaunch title before keyboard navigation:", title_before, flush=True)
+                                # Alt+Up navigates independently of the
+                                # file-row hit target and audio player.
+                                action("key", {"keycode": 56, "pressed": True})
+                                for pressed in (True, False):
+                                    action("key", {"keycode": 103, "pressed": pressed})
+                                action("key", {"keycode": 56, "pressed": False})
+                                try:
+                                    wait_for(lambda: next(iter(windows()), {}).get("title") != title_before,
+                                             "Alt+Up did not navigate", timeout=3)
+                                    print("Relaunch keyboard navigation PASS:",
+                                          next(iter(windows()))["title"], flush=True)
+                                except TimeoutError:
+                                    print("Relaunch keyboard navigation FAIL", flush=True)
+                                shot("relaunched-after-key")
+                                print("Relaunch MPRIS status:", status(), flush=True)
+                            raise
                         assert "song.wav" in mpris("Metadata"), mpris("Metadata")
                         print("PASS: relaunched Files accepts content button input", flush=True)
         finally:
