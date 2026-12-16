@@ -6,6 +6,7 @@ const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const Output = @import("../Output.zig");
 const geometry = @import("../geometry.zig");
+const hdr = @import("../output/hdr.zig");
 const log = std.log.scoped(.compositor);
 
 pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) void {
@@ -71,16 +72,20 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
             0,
         );
     }
-    if (!wlr_output.commitState(&state)) {
+    // The first commit carries the HDR10 signal when it is wanted, so the
+    // output is not lit SDR and switched a frame later (a second modeset).
+    var enabling: hdr.Enabling = .{};
+    if (!hdr.commitEnabling(server, wlr_output, &state, &enabling)) {
         // A preferred mode can exceed available link bandwidth. Try only
         // modes advertised by this connector before giving up on the display.
+        // HDR is decided again for each mode.
         var modes = wlr_output.modes.iterator(.forward);
         var recovered = false;
         while (modes.next()) |mode| {
             if (mode == preferred) continue;
             state.setMode(mode);
             state.setScale(Output.scaleForMode(server, wlr_output, mode));
-            if (wlr_output.commitState(&state)) {
+            if (hdr.commitEnabling(server, wlr_output, &state, &enabling)) {
                 recovered = true;
                 log.warn("output {s}: preferred mode rejected; using {d}x{d}@{d} mHz", .{ wlr_output.name, mode.width, mode.height, mode.refresh });
                 break;
@@ -100,5 +105,6 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
         return;
     };
     created = true;
+    if (Output.fromWlr(wlr_output)) |output| hdr.adopt(output, enabling, false);
     if (server.xwayland) |xwayland| xwayland.refreshScale();
 }
