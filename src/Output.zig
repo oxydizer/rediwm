@@ -70,6 +70,9 @@ greeter_unveiled: bool = true,
 /// The greeter's quiet frame on this output (`session/greeter_leave.zig`).
 greeter_quiet: @import("session/greeter_leave.zig").Quiet = .none,
 greeter_quiet_seq: u32 = 0,
+/// The frame the greeter left on screen, shown over the desktop until the
+/// session's reveal clears it (`output/inherit.zig`).
+inherited: ?*sn.Buffer = null,
 server: *Server,
 id: usize = 0, // Live outputs are assigned a nonzero ID in create.
 wlr_output: *wlr.Output,
@@ -591,6 +594,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     output.server.world.overview.cancel(&output.server.world);
     output_tearing.deinit(output);
     output_vrr.deinit(output);
+    @import("output/inherit.zig").release(output);
     if (output.server.screenshot_selector.output == output) output.server.screenshot_selector.cancel();
     if (output.server.screenshot_mgr) |mgr| mgr.cancelForOutput(output);
     const server = output.server;

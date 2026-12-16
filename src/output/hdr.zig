@@ -216,6 +216,10 @@ pub const Enabling = struct {
     on: bool = false,
     edid: ?edid_hdr.Static = null,
     edid_read: bool = false,
+    /// The frame left on screen (`inherit.capture`): committed as the
+    /// enabling commit's buffer when its format and size fit, so turning the
+    /// output on shows no black buffer.
+    inherited: ?*wlr.Buffer = null,
 };
 
 /// Width, height and refresh (mHz) of the mode `state` commits.
@@ -252,7 +256,7 @@ pub fn commitEnabling(server: *Server, out: *wlr.Output, base: *wlr.Output.State
         }
         const description = describe(result.edid);
         if (attempt.copy(base) and enableFormat(out, &attempt, &description, base)) {
-            if (out.commitState(&attempt)) {
+            if (commitWith(out, &attempt, result.inherited)) {
                 result.on = out.image_description != null;
                 // Accepted but not shown: refused, as `policy.committed` would.
                 result.tried = !result.on;
@@ -264,10 +268,31 @@ pub fn commitEnabling(server: *Server, out: *wlr.Output, base: *wlr.Output.State
         if (attempt.copy(base)) {
             attempt.allow_reconfiguration = true;
             attempt.setRenderFormat(format_sdr);
-            if (attempt.setImageDescription(null) and out.commitState(&attempt)) return true;
+            if (attempt.setImageDescription(null) and commitWith(out, &attempt, result.inherited)) return true;
         }
     }
-    return out.commitState(base);
+    return commitWith(out, base, result.inherited);
+}
+
+/// Commits `state`, with `inherited` as its buffer when that buffer has the
+/// state's mode size and render format; if that commit fails, or the buffer
+/// does not fit, without it (wlroots then allocates a black one).
+fn commitWith(out: *wlr.Output, state: *const wlr.Output.State, inherited: ?*wlr.Buffer) bool {
+    const buffer = inherited orelse return out.commitState(state);
+    const display_mode = pendingMode(out, state);
+    const render_format = if (state.committed.render_format) state.render_format else out.render_format;
+    if (buffer.width == display_mode[0] and buffer.height == display_mode[1] and
+        @import("inherit.zig").format(buffer) == render_format)
+    {
+        var with = wlr.Output.State.init();
+        defer with.finish();
+        if (with.copy(state)) {
+            with.setBuffer(buffer);
+            if (out.commitState(&with)) return true;
+            log.info("output '{s}': the inherited frame did not commit; enabling with a black frame", .{out.name});
+        }
+    }
+    return out.commitState(state);
 }
 
 /// After a successful `commitEnabling`: the `Output` looks as though

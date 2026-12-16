@@ -174,7 +174,20 @@ pub const NightLight = struct {
                 break;
             }
         }
-        return self.current_temperature;
+        return easedForStart(output, self.current_temperature);
+    }
+
+    /// While a session still shows the greeter's frame (`output/inherit.zig`),
+    /// night light comes in as that frame fades out. The greeter has none,
+    /// and the adjustment (HDR encode or gamma table) applies to that frame
+    /// too, so at full strength it would step at the hand-over.
+    fn easedForStart(output: *Output, temperature: u16) u16 {
+        const node = output.inherited orelse return temperature;
+        if (temperature == 6500) return temperature;
+        const strength: f64 = 1 - std.math.clamp(node.opacity, 0, 1);
+        const neutral = 1_000_000.0 / 6500.0;
+        const target = 1_000_000.0 / @as(f64, @floatFromInt(temperature));
+        return @intFromFloat(@round(1_000_000.0 / (neutral + strength * (target - neutral))));
     }
 
     pub fn queryInfo(self: *NightLight) struct {
