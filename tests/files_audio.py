@@ -385,8 +385,13 @@ def run():
                     # a relaunch is input-dead. The defaults machinery itself
                     # stays covered by tests/files_associations.py.
 
+                    trace_relaunch = "--trace-relaunch-input" in sys.argv
+
                     def open_files():
-                        start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
+                        launch_env = {"WAYLAND_DISPLAY": display}
+                        if trace_relaunch:
+                            launch_env["WAYLAND_DEBUG"] = "client"
+                        start("rediwm-files", str(music), **launch_env)
                         new = wait_for(lambda: next(iter(windows()), None), "file manager did not map")
                         action("focus_window", {"id": new["id"]})
                         time.sleep(.5)
@@ -397,7 +402,15 @@ def run():
                     shot("relaunched")
                     if "--check-relaunch-input" in sys.argv:
                         print(f"Original Files process exit status: {files.poll()}", flush=True)
+                        if trace_relaunch:
+                            print("Before click:", request({"version": 1, "command": "get_input_state"}), flush=True)
                         click(LIST_NAME_X, LIST_SONG_Y, times=2)
+                        if trace_relaunch:
+                            # A harmless navigation key distinguishes a lost
+                            # wl_keyboard event from a hit-target-only issue.
+                            for pressed in (True, False):
+                                action("key", {"keycode": 106, "pressed": pressed})
+                            print("After click and Right:", request({"version": 1, "command": "get_input_state"}), flush=True)
                         wait_for(lambda: status() == 's "Playing"',
                                  "relaunched Files did not start playback")
                         assert "song.wav" in mpris("Metadata"), mpris("Metadata")
@@ -412,6 +425,17 @@ def run():
                     p.kill()
             for log in sorted(tmp.glob("*.log")):
                 text = log.read_text()
+                if "--trace-relaunch-input" in sys.argv and log.name == "rediwm-files.log":
+                    incoming = ("wl_pointer#", "wl_keyboard#")
+                    events = [
+                        line for line in text.splitlines()
+                        if any(name in line and any(
+                            event in line for event in (".enter(", ".leave(", ".motion(", ".button(", ".key(", ".keymap("))
+                            for name in incoming)
+                    ]
+                    print("== Relaunched Files Wayland input events:", len(events), flush=True)
+                    for line in events[-70:]:
+                        print(line[:400], flush=True)
                 if "--verbose" in sys.argv or sys.exc_info()[0] is not None:
                     print("==", log.name, "\n", text[-2000:])
     print("ok")
