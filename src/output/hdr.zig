@@ -4,7 +4,8 @@
 //! 10-bit render format and a PQ/BT.2020 image description committed with a
 //! frame encoded for them, night light moved from the gamma table into the
 //! encode, software cursors, and client gamma ramps refused. Decided per
-//! frame (`hdr_policy.zig`); a refusal is remembered for the mode.
+//! frame (`hdr_policy.zig`); a refusal is remembered for the mode. A commit
+//! that turns an output on carries the signal already (`commitEnabling`).
 
 const std = @import("std");
 const wlr = @import("wlroots");
@@ -45,14 +46,24 @@ const formats_10bit = [_]u32{ fourcc("XR30"), fourcc("XB30") }; // XRGB2101010, 
 /// monitor in the same mode (`hdr_login.greeterSetting`); otherwise it
 /// follows its own config.
 fn setting(output: *Output) hdr_login.Setting {
-    if (output.server.greeter_hdr) |published| return hdr_login.greeterSetting(published, facts(output));
-    const config = Output.configured(output.server, output.wlr_output) orelse return .{};
+    return settingFor(output.server, output.wlr_output, facts(output));
+}
+
+/// `setting` for an output that has no `Output` yet, in the mode `now` gives.
+fn settingFor(server: *Server, out: *wlr.Output, now: hdr_login.Facts) hdr_login.Setting {
+    if (server.greeter_hdr) |published| return hdr_login.greeterSetting(published, now);
+    const config = Output.configured(server, out) orelse return .{};
     return .{ .mode = config.hdr, .sdr_white = config.sdr_white };
 }
 
 fn facts(output: *Output) hdr_login.Facts {
     const out = output.wlr_output;
-    return .{ .name = std.mem.span(out.name), .identity = identity(out), .width = out.width, .height = out.height, .refresh_mhz = out.refresh };
+    return factsAt(out, .{ out.width, out.height, out.refresh });
+}
+
+/// The output in a display mode: width, height and refresh (mHz).
+fn factsAt(out: *wlr.Output, display_mode: [3]i32) hdr_login.Facts {
+    return .{ .name = std.mem.span(out.name), .identity = identity(out), .width = display_mode[0], .height = display_mode[1], .refresh_mhz = display_mode[2] };
 }
 
 fn identity(out: *wlr.Output) u64 {
@@ -98,7 +109,10 @@ pub fn sdrWhiteSent(output: *Output) f32 {
 /// fills these bits from the EDID and the connector's `Colorspace` and
 /// `HDR_OUTPUT_METADATA` properties; other backends leave them empty.
 pub fn supported(output: *Output) bool {
-    const out = output.wlr_output;
+    return supportedBy(output.wlr_output);
+}
+
+fn supportedBy(out: *wlr.Output) bool {
     const pq_value: u32 = @intCast(@backingInt(wlr.color.TransferFunction.st2084_pq));
     const bt2020: u32 = @intCast(@backingInt(wlr.color.NamedPrimaries.bt2020));
     return out.supported_transfer_functions & pq_value != 0 and out.supported_primaries & bt2020 != 0;
@@ -124,13 +138,25 @@ pub fn refused(output: *Output) bool {
 /// pass, encoded back to sRGB, is how phase 2 is checked without a test hook.
 /// A DRM display that cannot take HDR stays as it was.
 pub fn linearWanted(output: *Output) bool {
-    if (mode(output) != .on) return false;
-    return !output.wlr_output.isDrm() or supported(output);
+    return linearFor(mode(output), output.wlr_output);
+}
+
+fn linearFor(setting_mode: Mode, out: *wlr.Output) bool {
+    if (setting_mode != .on) return false;
+    return !out.isDrm() or supportedBy(out);
 }
 
 fn inputs(output: *Output) policy.Inputs {
     const out = output.wlr_output;
-    return .{ .linear = linearWanted(output), .drm = out.isDrm(), .supported = supported(output), .lit = out.enabled and !output.power_off };
+    return inputsFor(mode(output), out, out.enabled and !output.power_off);
+}
+
+fn inputsFor(setting_mode: Mode, out: *wlr.Output, lit: bool) policy.Inputs {
+    return .{ .linear = linearFor(setting_mode, out), .drm = out.isDrm(), .supported = supportedBy(out), .lit = lit };
+}
+
+fn keyFor(setting_mode: Mode, display_mode: [3]i32) policy.Key {
+    return .{ .width = display_mode[0], .height = display_mode[1], .refresh = display_mode[2], .on = setting_mode == .on };
 }
 
 /// Before a frame: puts a switch of the signal on its state, after a test
@@ -138,12 +164,13 @@ fn inputs(output: *Output) policy.Inputs {
 /// True when the frame must commit for it.
 pub fn prepare(output: *Output, state: *wlr.Output.State) bool {
     const out = output.wlr_output;
-    const key: policy.Key = .{ .width = out.width, .height = out.height, .refresh = out.refresh, .on = mode(output) == .on };
+    const key = keyFor(mode(output), .{ out.width, out.height, out.refresh });
     var changes = false;
     if (policy.step(&output.hdr.policy, key, inputs(output), active(output))) |on| {
         if (on) {
             readEdid(output);
-            if (enable(output, state)) {
+            const description = imageDescription(output);
+            if (enableFormat(out, state, &description, null)) {
                 changes = true;
             } else {
                 policy.refuse(&output.hdr.policy);
@@ -173,20 +200,130 @@ fn handOverGamma(output: *Output) void {
     output.server.night_light.retargetOutput(output);
 }
 
+/// What a commit that turned an output on did about the signal. Fed by
+/// `commitEnabling`, kept across its calls for one output (the EDID is read
+/// once), and handed to the `Output` by `adopt`.
+pub const Enabling = struct {
+    /// The mode the commit asked for, with the setting.
+    key: policy.Key = .{},
+    /// The settings and the display want the signal in that mode.
+    wanted: bool = false,
+    /// A refusal for `key` is already known: the signal is not tried.
+    refused: bool = false,
+    /// The signal was tested and committed, and did not take.
+    tried: bool = false,
+    /// The commit carried the signal.
+    on: bool = false,
+    edid: ?edid_hdr.Static = null,
+    edid_read: bool = false,
+};
+
+/// Width, height and refresh (mHz) of the mode `state` commits.
+fn pendingMode(out: *wlr.Output, state: *const wlr.Output.State) [3]i32 {
+    if (!state.committed.mode) return .{ out.width, out.height, out.refresh };
+    return switch (state.mode_type) {
+        .fixed => if (state.mode) |m| .{ m.width, m.height, m.refresh } else .{ out.width, out.height, out.refresh },
+        .custom => .{ state.custom_mode.width, state.custom_mode.height, state.custom_mode.refresh },
+    };
+}
+
+/// Commits `base`, a state that turns `out` on, carrying the HDR10 signal
+/// when the settings and display want it in that mode (the rules `prepare`
+/// follows, for a lit output), so the output is not lit SDR and switched a
+/// frame later: each switch is a full modeset on some drivers. Without a
+/// 10-bit format the driver takes, or when that commit fails, `base` is
+/// committed SDR. An output that still carries the signal and should not is
+/// switched off in the same commit. Otherwise `base` is committed as it is.
+pub fn commitEnabling(server: *Server, out: *wlr.Output, base: *wlr.Output.State, result: *Enabling) bool {
+    const display_mode = pendingMode(out, base);
+    const setting_mode = settingFor(server, out, factsAt(out, display_mode)).mode;
+    const key = keyFor(setting_mode, display_mode);
+    if (!std.meta.eql(key, result.key)) result.refused = false;
+    result.key = key;
+    result.wanted = policy.wanted(inputsFor(setting_mode, out, true));
+    result.tried = false;
+    result.on = false;
+    var attempt = wlr.Output.State.init();
+    defer attempt.finish();
+    if (result.wanted and !result.refused) {
+        if (!result.edid_read) {
+            result.edid = readEdidFor(server, out);
+            result.edid_read = true;
+        }
+        const description = describe(result.edid);
+        if (attempt.copy(base) and enableFormat(out, &attempt, &description, base)) {
+            if (out.commitState(&attempt)) {
+                result.on = out.image_description != null;
+                // Accepted but not shown: refused, as `policy.committed` would.
+                result.tried = !result.on;
+                return true;
+            }
+        }
+        result.tried = true;
+    } else if (!result.wanted and (out.image_description != null or out.render_format != format_sdr)) {
+        if (attempt.copy(base)) {
+            attempt.allow_reconfiguration = true;
+            attempt.setRenderFormat(format_sdr);
+            if (attempt.setImageDescription(null) and out.commitState(&attempt)) return true;
+        }
+    }
+    return out.commitState(base);
+}
+
+/// After a successful `commitEnabling`: the `Output` looks as though
+/// `prepare` had made the switch. The policy will not switch again on the
+/// first frame, the frame is encoded for the signal, the gamma table changes
+/// hands, the switch is logged, and a refusal is remembered for the mode.
+/// `was_active`: the output carried the signal before the commit.
+pub fn adopt(output: *Output, result: Enabling, was_active: bool) void {
+    if (result.edid_read and !output.hdr.edid_read) {
+        output.hdr.edid = result.edid;
+        output.hdr.edid_read = true;
+    }
+    output.hdr.policy = .{ .key = result.key };
+    if (result.wanted and !result.on) policy.refuse(&output.hdr.policy);
+    const name = output.wlr_output.name;
+    const now = active(output);
+    if (result.tried) log.warn("output '{s}': the driver refused an HDR10 signal in this mode; it stays SDR", .{name});
+    if (now != was_active) {
+        if (now) {
+            log.info("output '{s}': HDR10 on, SDR white at {d} cd/m²", .{ name, sdrWhiteSent(output) });
+        } else {
+            log.info("output '{s}': HDR10 off", .{name});
+        }
+        handOverGamma(output);
+        record(output);
+    }
+    sync(output);
+}
+
+/// `commitEnabling` for an `Output` that is turned back on (idle wake, a
+/// re-enabled display), then `adopt`.
+pub fn commitEnablingOutput(output: *Output, state: *wlr.Output.State) bool {
+    const held = output.hdr.policy;
+    var result: Enabling = .{ .key = held.key, .refused = held.refused, .edid = output.hdr.edid, .edid_read = output.hdr.edid_read };
+    const was_active = active(output);
+    if (!commitEnabling(output.server, output.wlr_output, state, &result)) return false;
+    adopt(output, result, was_active);
+    return true;
+}
+
 // The first 10-bit format the driver takes with the description, tested
-// without a buffer (wlroots allocates one for a render format change).
-fn enable(output: *Output, state: *wlr.Output.State) bool {
-    const description = imageDescription(output);
+// without a buffer (wlroots allocates one for a render format change). The
+// test carries only the switch, or with `base` also what `base` commits (the
+// mode and enable of a commit that turns the output on).
+fn enableFormat(out: *wlr.Output, state: *wlr.Output.State, description: *const wlr.Output.ImageDescription, base: ?*const wlr.Output.State) bool {
     for (formats_10bit) |format| {
         var copy = wlr.Output.State.init();
         defer copy.finish();
+        if (base) |whole| if (!copy.copy(whole)) return false;
         copy.allow_reconfiguration = true;
         copy.setRenderFormat(format);
-        if (!copy.setImageDescription(&description)) return false;
-        if (!output.wlr_output.testState(&copy)) continue;
+        if (!copy.setImageDescription(description)) return false;
+        if (!out.testState(&copy)) continue;
         state.allow_reconfiguration = true;
         state.setRenderFormat(format);
-        return state.setImageDescription(&description);
+        return state.setImageDescription(description);
     }
     return false;
 }
@@ -194,9 +331,13 @@ fn enable(output: *Output, state: *wlr.Output.State) bool {
 /// PQ on BT.2020, with the display's own suggested range as mastering
 /// metadata when its EDID gives one (zero is unknown).
 fn imageDescription(output: *Output) wlr.Output.ImageDescription {
+    return describe(output.hdr.edid);
+}
+
+fn describe(static: ?edid_hdr.Static) wlr.Output.ImageDescription {
     var description: wlr.Output.ImageDescription = .{ .primaries = .bt2020, .transfer_function = .st2084_pq };
     wlr.color.primariesFromNamed(&description.mastering_display_primaries, .bt2020);
-    if (output.hdr.edid) |edid| {
+    if (static) |edid| {
         if (edid.max_nits) |nits| {
             description.mastering_luminance.max = nits;
             description.max_cll = nits;
@@ -307,12 +448,16 @@ pub fn linear(output: *Output) bool {
 fn readEdid(output: *Output) void {
     if (output.hdr.edid_read) return;
     output.hdr.edid_read = true;
-    const io = output.server.io;
-    var dir = std.Io.Dir.cwd().openDir(io, "/sys/class/drm", .{ .iterate = true }) catch return;
+    output.hdr.edid = readEdidFor(output.server, output.wlr_output);
+}
+
+fn readEdidFor(server: *Server, out: *wlr.Output) ?edid_hdr.Static {
+    const io = server.io;
+    var dir = std.Io.Dir.cwd().openDir(io, "/sys/class/drm", .{ .iterate = true }) catch return null;
     defer dir.close(io);
-    const name = std.mem.span(output.wlr_output.name);
+    const name = std.mem.span(out.name);
     var entries = dir.iterate();
-    while (entries.next(io) catch return) |entry| {
+    while (entries.next(io) catch return null) |entry| {
         const dash = std.mem.indexOfScalar(u8, entry.name, '-') orelse continue;
         if (!std.mem.startsWith(u8, entry.name, "card") or !std.mem.eql(u8, entry.name[dash + 1 ..], name)) continue;
         var path_buf: [300]u8 = undefined;
@@ -323,10 +468,11 @@ fn readEdid(output: *Output) void {
         var edid_buf: [4096]u8 = undefined;
         const edid_path = std.fmt.bufPrint(&path_buf, "{s}/edid", .{entry.name}) catch continue;
         const edid = dir.readFile(io, edid_path, &edid_buf) catch continue;
-        output.hdr.edid = edid_hdr.parse(edid);
-        if (output.hdr.edid) |found| {
+        const parsed = edid_hdr.parse(edid);
+        if (parsed) |found| {
             log.info("output '{s}': EDID HDR metadata: PQ {}, peak {?d:.0}, frame average {?d:.0}, min {?d:.3} cd/m²", .{ name, found.pq, found.max_nits, found.max_fall_nits, found.min_nits });
         }
-        return;
+        return parsed;
     }
+    return null;
 }
