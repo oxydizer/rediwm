@@ -19,6 +19,7 @@ const search = @import("app_search.zig");
 
 const Control = enum { scope, funnel, modified, location, size };
 const left_button = 0x110;
+const right_button = 0x111;
 const middle_button = 0x112;
 const popup_gap = 4;
 const strip_h = 30;
@@ -373,7 +374,9 @@ fn dateNumber(date: filters.CivilDate) i32 {
     return date.year * 10_000 + @as(i32, date.month) * 100 + date.day;
 }
 
-fn activate(self: *App, key: Key) void {
+const UnitStep = enum { up, down };
+
+fn activate(self: *App, key: Key, unit_step: UnitStep) void {
     if (self.search_filter_ui.popup == null) return;
     const state = &self.search_filter_ui.popup.?;
     state.invalid = false;
@@ -392,7 +395,9 @@ fn activate(self: *App, key: Key) void {
         },
         .min_unit, .max_unit => {
             const i: usize = if (key == .min_unit) 0 else 1;
-            state.units[i] = std.meta.tags(Unit)[(@intFromEnum(state.units[i]) + @as(usize, 1)) % std.meta.tags(Unit).len];
+            const units = std.meta.tags(Unit);
+            const offset: usize = if (unit_step == .up) 1 else units.len - 1;
+            state.units[i] = units[(@intFromEnum(state.units[i]) + offset) % units.len];
         },
         .cancel => close(self),
         .remove => if (editingKind(state.kind)) |kind| {
@@ -529,14 +534,15 @@ pub fn button(self: *App, code: u32, pressed: bool) bool {
             close(self);
             return true;
         }
-        if (code != left_button) return true;
         if (popupHit(&layout, x, y)) |widget| {
+            const reverse_unit = code == right_button and (widget.key == .min_unit or widget.key == .max_unit);
+            if (code != left_button and !reverse_unit) return true;
             if (popup.focus != widget.key) clearPreedit(self);
             self.search_filter_ui.popup.?.focus = widget.key;
             if (index(widget.key) != null) {
                 @import("app_paint.zig").pressDialogEditor(self, x, y);
                 self.invalidate();
-            } else activate(self, widget.key);
+            } else activate(self, widget.key, if (reverse_unit) .down else .up);
         }
         return true;
     }
@@ -589,12 +595,12 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) bool {
             };
             self.invalidate();
         } else if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) {
-            activate(self, if (index(popup.focus) == null) popup.focus else .apply);
+            activate(self, if (index(popup.focus) == null) popup.focus else .apply, .up);
         } else if (activeEditor(self)) |edit| {
             self.search_filter_ui.popup.?.invalid = false;
             self.editKey(edit, sym, utf8);
         } else if (sym == c.XKB_KEY_space) {
-            activate(self, popup.focus);
+            activate(self, popup.focus, .up);
         }
         return true;
     }
@@ -897,4 +903,33 @@ test "search split button stays under the pointer when entering and leaving sear
     try std.testing.expect(active.name.x > search_button.x + search_button.w);
     testPress(&window, magnifier, left_button);
     try std.testing.expect(!window.search_visible);
+}
+
+test "search filter Size units step up with left click and down with right click" {
+    var window = try @import("app_tests.zig").testApp();
+    defer window.deinit();
+    window.w = 630;
+    window.h = 460;
+    window.search_visible = true;
+    window.focus = .search;
+    openEditor(&window, .size, .funnel);
+    setDraft(&window, 0, "12");
+    const min_unit = testWidget(&window, .min_unit).?;
+    const max_unit = testWidget(&window, .max_unit).?;
+    try std.testing.expectEqual([2]Unit{ .mib, .mib }, window.search_filter_ui.popup.?.units);
+    testPress(&window, min_unit, left_button);
+    testPress(&window, max_unit, right_button);
+    try std.testing.expectEqual([2]Unit{ .gib, .kib }, window.search_filter_ui.popup.?.units);
+    testPress(&window, min_unit, right_button);
+    testPress(&window, min_unit, right_button);
+    try std.testing.expectEqual([2]Unit{ .kib, .kib }, window.search_filter_ui.popup.?.units);
+    testPress(&window, max_unit, right_button);
+    testPress(&window, max_unit, right_button);
+    try std.testing.expectEqual([2]Unit{ .kib, .tib }, window.search_filter_ui.popup.?.units);
+    testPress(&window, max_unit, left_button);
+    try std.testing.expectEqual([2]Unit{ .kib, .bytes }, window.search_filter_ui.popup.?.units);
+    testPress(&window, testWidget(&window, .apply).?, right_button);
+    try std.testing.expect(window.search_filter_ui.popup != null);
+    try std.testing.expectEqualStrings("12", window.search_filter_ui.edit[0].text.items);
+    try std.testing.expect(!window.search_filters.hasAny());
 }
