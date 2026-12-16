@@ -123,38 +123,46 @@ Extend `tests/input_protocol_client.c` with a mode that keeps the v3
 text-input enabled across `leave` (no `disable`+`commit` on leave),
 matching the protocol's non-paired enable/disable allowance. Use the
 `input_protocols.py` Session harness with two app peers plus the fake
-IME peer; switch focus by mouse (`focus_window`/`move_cursor`), Alt+Tab
-(`focus_next` keybind, like `switcher_ime.py`) and workspace switch;
-include a rapid switch (switch back before the first peer's replies
-settle) and IM disconnect/reconnect. Record the transition table from
-`GetTextInput` and the IM peer's activate/deactivate log at each step.
-No production code changes.
+IME peer; switch focus by a real mouse click (`move_cursor` +
+`click` through the hit-test path), Alt+Tab (`focus_next` keybind, like
+`switcher_ime.py`) and the `focus_window` IPC action; include a rapid
+switch (switch back before the first peer's replies settle) and IM
+disconnect/reconnect. Record the transition table from `GetTextInput`
+and the IM peer's activate/deactivate log at each step. Peer command
+acks are printed after a roundtrip, so they are deterministic barriers
+for the compositor having processed a command's requests.
 
 ### Stage 2 — regression test
 
 `tests/ime_refocus.py`: the focused peer enables text input; focus
 moves to a second peer and back; the test asserts the IM peer receives
 a final `activate` for the re-focused peer and that a subsequent
-`commit-text` reaches it. Segments cover mouse switching, Alt+Tab, a
-rapid switch through an enabled input with a cross-app delivery guard,
-method reconnect, and — for defect 2 — an IM virtual-keyboard teardown
-followed by focus changes. Each segment fails with its fix reverted.
+`commit-text` reaches it. Segments cover a mouse-click refocus (real
+pointer input through the hit-test path; `focus_window` covers the IPC
+focus action elsewhere), Alt+Tab, a rapid switch through an enabled
+input with a cross-app delivery guard, method reconnect, an IM
+virtual-keyboard teardown followed by focus changes, and a client with
+two enabled text-input objects recovering its most recently enabled
+one. Each segment fails with its fix reverted.
 
 ### Stage 3 — fix
 
 Two changes, one per defect:
 
 * Defect 1, mirroring labwc's derivation in the existing relay: in
-  `syncFocus()`, after sending enter, when `self.active == null`,
-  select a v3 endpoint of the focused client with
+  `syncFocus()`, after sending enter, when `self.active == null`, select
+  a v3 endpoint of the focused client with
   `focused_surface == surface and current_enabled` and activate it.
-  Selection prefers the endpoint already active (same surface), then
-  the first enabled one of the focused client. `activate()`
-  already re-checks `blocked()`, the focused surface and the method,
-  so lock/auth isolation and stale-reply rejection are unchanged.
+  Selection follows the most recently enabled endpoint (each enable
+  transition stamps a generation), matching the enable-signal path
+  where the last enable wins — registration order is not activation
+  order. `activate()` already re-checks `blocked()`, the focused surface
+  and the method, so lock/auth isolation and stale-reply rejection are
+  unchanged.
 * Defect 2, at the use site: `Keyboard.enter` restores a surviving
-  keyboard (physical first, IM echo keyboards last) when wlroots
-  cleared the seat keyboard, instead of dropping the focus change.
+  keyboard (physical first, other virtual next, the IM's echo keyboards
+  last) when wlroots cleared the seat keyboard, instead of dropping the
+  focus change.
 
 No re-activation when an endpoint is already active (the relay stays
 the single authority; no unconditional activation on focus changes,
