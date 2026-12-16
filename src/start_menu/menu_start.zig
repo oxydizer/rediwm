@@ -16,6 +16,7 @@ const search = @import("search.zig");
 const StartMenu = @import("StartMenu.zig");
 const menu_windows = @import("menu_windows.zig");
 const menu_list = @import("menu_list.zig");
+const menu_cards = @import("menu_cards.zig");
 
 pub const View = enum { home, all };
 
@@ -113,6 +114,7 @@ fn callbacks(menu: *StartMenu) view.Callbacks {
     return .{
         .owner = menu,
         .open_tile = StartMenu.onCardClick,
+        .launch_tile = menu_cards.onLaunchClick,
         .open_row = StartMenu.onRowClick,
         .toggle_pin = StartMenu.onPinClick,
         .forget = onForgetClick,
@@ -138,7 +140,7 @@ pub fn itemFor(menu: *StartMenu, windows: *const Windows, index: usize, in_list:
             result.description,
         .pinned = menu.server.launcher_history.pinned(result.id),
         .pinnable = entry != null,
-        .running = if (entry) |found| windows.of(found.id, found.startup_wm_class) else .{},
+        .window_count = if (entry) |found| windows.count(found.id, found.startup_wm_class) else 0,
         .fallback_icon = if (result.is_settings) .settings else .generic,
     };
 }
@@ -149,41 +151,29 @@ fn categoryDetail(menu: *StartMenu, categories: []const u8) []const u8 {
     return std.fmt.allocPrint(menu.tree_arena.allocator(), "· {s}", .{label}) catch "";
 }
 
-/// The open windows' app ids and workspaces, gathered once per build.
+/// Gather app identities once for a build. Only windows that can appear in
+/// the app's open-window view count toward its badge.
 pub const Windows = struct {
     ids: []const []const u8 = &.{},
-    workspaces: []const u8 = &.{},
-    use_workspaces: bool = false,
 
     fn collect(menu: *StartMenu, a: std.mem.Allocator) Windows {
         var ids: std.ArrayList([]const u8) = .empty;
-        var workspaces: std.ArrayList(u8) = .empty;
         var iterator = menu.server.world.toplevels.iterator(.forward);
         while (iterator.next()) |top| {
             if (!menu_windows.listed(top)) continue;
             const id = applications.appIdentity(top.appId());
             if (id.len == 0) continue;
             ids.append(a, id) catch break;
-            workspaces.append(a, @import("../hybrid_zones.zig").owner(top.workspace_id)) catch break;
         }
-        return .{ .ids = ids.items, .workspaces = workspaces.items, .use_workspaces = menu.server.world.workspaces.active };
+        return .{ .ids = ids.items };
     }
 
-    fn of(self: *const Windows, desktop_id: []const u8, wm_class: ?[]const u8) view.Running {
-        var running: view.Running = .{};
-        var workspace: ?u8 = null;
-        var shared = true;
-        for (self.ids, self.workspaces) |id, shown_on| {
-            if (!placeholder_match.matchesAppId(id, wm_class, desktop_id)) continue;
-            running.windows += 1;
-            if (workspace) |w| {
-                if (w != shown_on) shared = false;
-            } else workspace = shown_on;
+    fn count(self: *const Windows, desktop_id: []const u8, wm_class: ?[]const u8) u32 {
+        var total: u32 = 0;
+        for (self.ids) |id| {
+            if (placeholder_match.matchesAppId(id, wm_class, desktop_id)) total += 1;
         }
-        if (self.use_workspaces and shared) if (workspace) |w| {
-            if (w != 0) running.workspace = w;
-        };
-        return running;
+        return total;
     }
 };
 

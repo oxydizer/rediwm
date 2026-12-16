@@ -7,6 +7,11 @@ pub fn onCardClick(owner: ?*anyopaque, id: usize) void {
     menu.activateResult(id);
 }
 
+pub fn onLaunchClick(owner: ?*anyopaque, id: usize) void {
+    const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
+    menu.launchResult(id);
+}
+
 pub fn onPinClick(owner: ?*anyopaque, id: usize) void {
     const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
     if (id >= menu.model.results.len) return;
