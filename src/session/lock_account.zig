@@ -100,14 +100,16 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
         },
         .started => {
             self.status = i18n.tr("Starting session…");
-            std.log.info("greeter: rediwm-dm accepted the session; exiting", .{});
-            // Out to black, as the session comes in from it.
-            self.server.reveal.cover(self.server, Server.terminate);
+            std.log.info("greeter: rediwm-dm accepted the session; leaving on a quiet frame", .{});
+            // The account wallpaper alone stays on screen when the greeter
+            // exits, so the session can rise out of it, not out of black.
+            @import("greeter_leave.zig").begin(self, Server.terminate);
         },
         .disconnected => {
             self.status = i18n.tr("Lost contact with login service. Try again.");
             std.log.info("greeter: lost the rediwm-dm connection; exiting so it starts a new greeter", .{});
-            self.server.terminate();
+            // Out to black: the new greeter comes in from it.
+            self.server.reveal.cover(self.server, Server.terminate);
         },
     }
     self.changed();
