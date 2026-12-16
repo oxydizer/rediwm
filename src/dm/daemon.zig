@@ -21,6 +21,9 @@ const log = std.log.scoped(.rediwm_dm);
 
 /// How long the greeter gets to exit after its session was accepted.
 const handoff_timeout_ms = 5000;
+/// How long a session on its own VT gets to put its first frame on screen
+/// while the greeter's last frame waits under it.
+const overlap_timeout_ms = 10_000;
 /// After SIGTERM, how long before the greeter's worker is killed outright.
 /// Longer than the worker's own escalation, so the worker can clean up.
 const greeter_kill_ms = 10_000;
@@ -83,6 +86,10 @@ pub const Daemon = struct {
 
     /// `start` accepted: waiting for the greeter to exit before the session.
     handoff: bool = false,
+    /// A rediwm session on its own VT is starting beside the greeter, which
+    /// keeps its last frame up until the session reports its first one
+    /// (`session_ready`). Its VT, or null.
+    overlap_vt: ?u32 = null,
     login_started_ns: u64 = 0,
     stopping: bool = false,
 
@@ -377,7 +384,8 @@ pub const Daemon = struct {
     fn dropGreeter(self: *Daemon, reason: ?[]const u8) void {
         if (reason) |why| log.warn("dropping the greeter: {s}", .{why});
         self.closeGreeterConn();
-        if (self.handoff) return;
+        // A session already on its way does not depend on the greeter.
+        if (self.handoff or self.overlap_vt != null) return;
         self.killLogin();
         self.relay.reset();
         self.stopGreeter();
@@ -398,6 +406,7 @@ pub const Daemon = struct {
 
     fn beginHandoff(self: *Daemon) void {
         self.login_started_ns = @as(u64, @intCast(monotonicMs())) * std.time.ns_per_ms;
+        if (self.beginOverlap()) return;
         // Blank while the greeter still covers the VT, so logind's switch
         // back to text mode shows nothing.
         self.blankVt();
@@ -405,6 +414,43 @@ pub const Daemon = struct {
         self.handoff = true;
         if (self.greeter == null) return self.finishHandoff();
         self.arm(.handoff_deadline, handoff_timeout_ms);
+    }
+
+    /// A rediwm session starts on a VT of its own while the greeter stays
+    /// alive on `config.vt` with its last frame on screen. The session asks
+    /// for its VT (`session_vt`) once it holds it in graphics mode, so no
+    /// text-mode VT is ever in front, and reports its first frame
+    /// (`session_ready`); only then does the greeter go. False: use the hand-off that waits for the greeter's exit.
+    fn beginOverlap(self: *Daemon) bool {
+        if (self.is_test or self.greeter == null) return false;
+        const worker = self.user orelse return false;
+        const session = self.relay.session orelse return false;
+        if (!rediwmSession(session.desktops)) return false;
+        const vt = vt_mod.allocate() catch |err| {
+            log.warn("no free VT for the session ({}); it replaces the greeter on VT {d}", .{ err, self.config.vt });
+            return false;
+        };
+        self.sendStartOn(worker, session.exec, session.id, session.desktops, vt, true) catch |err| {
+            log.err("cannot start the session: {}", .{err});
+            self.killLogin();
+            self.relay.reset();
+            self.dropGreeter("the session could not start");
+            return true;
+        };
+        log.info("starting the session on VT {d} beside the greeter", .{vt});
+        self.overlap_vt = vt;
+        self.relay.reset();
+        self.arm(.handoff_deadline, overlap_timeout_ms);
+        return true;
+    }
+
+    /// The session has its first frame on screen (or the wait ran out): the
+    /// greeter, now on a background VT, can go.
+    fn endOverlap(self: *Daemon) void {
+        self.overlap_vt = null;
+        if (self.timer == .handoff_deadline) self.arm(.none, 0);
+        self.closeGreeterConn();
+        self.stopGreeter();
     }
 
     fn finishHandoff(self: *Daemon) void {
@@ -426,6 +472,10 @@ pub const Daemon = struct {
     }
 
     fn sendStart(self: *Daemon, worker: Worker, exec: []const u8, desktop: []const u8, desktops: []const u8) !void {
+        return self.sendStartOn(worker, exec, desktop, desktops, 0, false);
+    }
+
+    fn sendStartOn(self: *Daemon, worker: Worker, exec: []const u8, desktop: []const u8, desktops: []const u8, vt: u32, ready: bool) !void {
         var buf: [proto.max_frame]u8 = undefined;
         defer self.login_started_ns = 0;
         try proto.writeJson(worker.ctrl, &buf, proto.Start{
@@ -436,6 +486,8 @@ pub const Daemon = struct {
                 self.login_started_ns
             else
                 @as(u64, @intCast(monotonicMs())) * std.time.ns_per_ms,
+            .vt = vt,
+            .ready = ready,
         });
     }
 
@@ -477,6 +529,15 @@ pub const Daemon = struct {
             .session_started => {
                 self.session_running = true;
                 self.session_started_at = monotonicMs();
+            },
+            // Only ever the VT this daemon gave the session.
+            .session_vt => if (self.overlap_vt) |vt| {
+                log.info("the session took control of VT {d}; bringing it to the front", .{vt});
+                vt_mod.request(vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ vt, err });
+            },
+            .session_ready => if (self.overlap_vt) |vt| {
+                log.info("the session on VT {d} is on screen; stopping the greeter", .{vt});
+                self.endOverlap();
             },
             .session_failed => log.err("cannot open the session: {s}", .{text}),
             .session_ended => log.info("session ended (wait status {s})", .{text}),
@@ -521,6 +582,15 @@ pub const Daemon = struct {
         if (self.timer == .greeter_kill) self.arm(.none, 0);
         if (self.stopping) return;
         if (self.handoff) return self.finishHandoff();
+        // Gone before the session drew: nothing is left under it, so its VT
+        // has to come forward now.
+        if (self.overlap_vt) |vt| {
+            log.warn("the greeter exited before the session on VT {d} was ready", .{vt});
+            self.overlap_vt = null;
+            if (self.timer == .handoff_deadline) self.arm(.none, 0);
+            vt_mod.request(vt) catch {};
+            return;
+        }
 
         // Unrequested exit: a crash, or a greeter we dropped.
         self.killLogin();
@@ -548,6 +618,20 @@ pub const Daemon = struct {
         self.session_running = false;
         self.user_autologin = false;
         if (self.stopping or self.handoff) return;
+        if (self.overlap_vt != null) {
+            // The session failed before its first frame. The greeter's VT
+            // still shows the greeter's last frame: bring it back, and
+            // replace that greeter (it has already left its login UI).
+            log.err("the session ended before it was ready; back to the greeter", .{});
+            self.overlap_vt = null;
+            if (self.timer == .handoff_deadline) self.arm(.none, 0);
+            vt_mod.request(self.config.vt) catch {};
+            if (self.greeter != null) {
+                self.closeGreeterConn();
+                self.stopGreeter();
+                return;
+            }
+        }
 
         if (was_session and was_autologin and monotonicMs() - self.session_started_at < autologin_crash_ms)
             log.err("autologin session ended within {d} ms; showing the greeter", .{autologin_crash_ms});
@@ -574,7 +658,11 @@ pub const Daemon = struct {
         self.timer = .none;
         switch (fired) {
             .none => {},
-            .handoff_deadline => {
+            .handoff_deadline => if (self.overlap_vt) |vt| {
+                log.warn("the session on VT {d} did not report its first frame; switching to it", .{vt});
+                vt_mod.request(vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ vt, err });
+                self.endOverlap();
+            } else {
                 log.warn("the greeter did not exit after sign-in; stopping it", .{});
                 self.stopGreeter();
             },
@@ -615,6 +703,14 @@ pub const Daemon = struct {
         }
     }
 };
+
+/// Sessions that switch to their own VT and report their first frame
+/// (`REDIWM_DM_READY_FD`): rediwm's. Others replace the greeter on its VT.
+fn rediwmSession(desktops: []const u8) bool {
+    var names = std.mem.tokenizeAny(u8, desktops, ":;");
+    const first = names.next() orelse return false;
+    return std.mem.eql(u8, first, "rediwm");
+}
 
 fn check(result: usize) !usize {
     return switch (linux.errno(result)) {

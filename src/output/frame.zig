@@ -530,4 +530,5 @@ pub fn startupVisible(output: *Output) void {
     output.server.session_startup.onPresented();
     output.server.startup_tasks.onVisible();
     output.server.reveal.onVisible();
+    @import("../session/dm_handoff.zig").ready();
 }

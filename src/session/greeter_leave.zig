@@ -3,9 +3,11 @@
 //! the desktop draws it, with the cursor hidden. That quiet frame stays on
 //! screen when the greeter exits, because nothing on the way out commits a
 //! black or disabled output (the DRM backend leaves CRTCs on at destroy).
-//! The greeter exits once every lit output has presented the frame; a bound
-//! timer covers a display that stops presenting. Stage 1 of
-//! `plans/greeter-handover.md`.
+//! The greeter exits once every lit output has presented the frame (a bound
+//! timer covers a display that stops presenting) and rediwm-dm has released
+//! it by closing the connection, or on SIGTERM. A rediwm session starting on
+//! its own VT keeps the greeter, and so its frame, until the session's
+//! first frame is on screen (`plans/greeter-handover.md`, stages 1 and 2).
 //!
 //! Each output steps through `Quiet`: `.settled` once a frame is built with
 //! the fade finished, `.flipping` once that frame is committed, `.shown`
@@ -31,6 +33,10 @@ const slack_ms = 500;
 
 pub const State = struct {
     active: bool = false,
+    /// Every lit output shows the quiet frame (or the bound timer ran out).
+    shown: bool = false,
+    /// rediwm-dm closed the connection after accepting the session.
+    released: bool = false,
     fade: anim.Anim = .{},
     timer: ?*wl.EventSource = null,
     done: ?*const fn (*Server) void = null,
@@ -43,7 +49,9 @@ fn lit(output: *const Output) bool {
 }
 
 /// Fades the login UI out over the account wallpaper, then calls `done` (the
-/// greeter's exit) once every lit output shows the result.
+/// greeter's exit) once every lit output shows the result and rediwm-dm has
+/// released the greeter. With no lit output there is no frame to keep: `done`
+/// runs at once.
 pub fn begin(lock: *Lock, done: *const fn (*Server) void) void {
     const state = &lock.leave;
     if (state.active) return;
@@ -60,7 +68,7 @@ pub fn begin(lock: *Lock, done: *const fn (*Server) void) void {
         any = true;
         output.wlr_output.scheduleFrame();
     }
-    if (!any) return finish(lock);
+    if (!any) return done(server);
     server.input.setCursorHeld(.greeter_leave, true);
     const length: f32 = @as(f32, fade_ms) / @max(anim.speed(), 0.25);
     const bound = @as(c_int, @intFromFloat(length)) + slack_ms;
@@ -120,19 +128,33 @@ fn check(server: *Server) void {
     while (outputs.next()) |output| {
         if (lit(output) and output.greeter_quiet != .shown) return;
     }
-    log.info("the quiet frame is on screen; exiting", .{});
-    finish(lock);
+    log.info("the quiet frame is on screen", .{});
+    shown(lock);
 }
 
 fn expired(lock: *Lock) c_int {
-    log.warn("an output did not present the quiet frame in time; exiting", .{});
-    finish(lock);
+    log.warn("an output did not present the quiet frame in time", .{});
+    shown(lock);
     return 0;
 }
 
-fn finish(lock: *Lock) void {
+fn shown(lock: *Lock) void {
+    if (lock.leave.shown) return;
+    lock.leave.shown = true;
     if (lock.leave.timer) |timer| timer.timerUpdate(0) catch {};
+    finish(lock);
+}
+
+/// rediwm-dm closed the connection: from `.released`.
+pub fn release(lock: *Lock) void {
+    lock.leave.released = true;
+    finish(lock);
+}
+
+fn finish(lock: *Lock) void {
+    if (!lock.leave.shown or !lock.leave.released) return;
     const done = lock.leave.done orelse return;
     lock.leave.done = null;
+    log.info("released by rediwm-dm; exiting", .{});
     done(lock.server);
 }
