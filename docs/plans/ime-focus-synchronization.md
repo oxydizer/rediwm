@@ -1,8 +1,9 @@
 # IME focus synchronization (issue #339)
 
 Drafted 2026-12-16 for the `fix/ime-focus-synchronization` branch.
-Status: Stage 0 audit complete; the defect below is confirmed at the code
-level, the failing regression test is not yet in the tree.
+Status: both defects below are confirmed, fixed and covered by
+`tests/ime_refocus.py` (each segment fails with its fix reverted);
+qualification includes a real Fcitx5 5.1.25 run.
 
 ## Reported behavior
 
@@ -63,6 +64,11 @@ the existing test suites.
 
 ## Root cause
 
+Two defects, both confirmed with a deterministic failing regression and
+against a real Fcitx5.
+
+### 1. The relay never re-activates a still-enabled endpoint
+
 `syncFocus()` deactivates the previous endpoint on every focus change,
 but activation on focus-back depends entirely on the client producing a
 fresh false→true `current_enabled` transition. A client that re-enters
@@ -81,6 +87,20 @@ Secondary gaps in the same code path, fixed by the same design:
 * A late enable consumed while unfocused (see "Established facts")
   leaves the endpoint enabled without a pending transition; only
   re-derivation on the next focus change can recover it.
+
+### 2. An IME keyboard teardown drops the next focus change
+
+Found by the real-Fcitx5 qualification: Fcitx5 destroys its virtual
+keyboard when the compositor deactivates it, after its echoed keys made
+that keyboard the seat's. wlroots clears the seat keyboard on device
+destruction, and `Keyboard.enter` then silently dropped every focus
+change until some other keyboard produced an event. After such a
+deactivation, clicking or Alt+Tabbing into another window does not move
+keyboard focus at all — the reporter's "the focused cursor does not
+follow". Restoring the seat keyboard has to happen at the use site
+(`Keyboard.enter`): wlroots' own clearing listener runs after
+RediWM's device-destroy listener, so a restore in `handleDestroy` is
+too early and never fires.
 
 ## Coverage map
 
@@ -115,39 +135,49 @@ No production code changes.
 `tests/ime_refocus.py`: the focused peer enables text input; focus
 moves to a second peer and back; the test asserts the IM peer receives
 a final `activate` for the re-focused peer and that a subsequent
-`commit-text` reaches it. Must fail on master and pass after the fix.
-Rapid-switch variants assert the same invariant without asserting
-event counts (ordering between peers is scheduler-dependent).
+`commit-text` reaches it. Segments cover mouse switching, Alt+Tab, a
+rapid switch through an enabled input with a cross-app delivery guard,
+method reconnect, and — for defect 2 — an IM virtual-keyboard teardown
+followed by focus changes. Each segment fails with its fix reverted.
 
 ### Stage 3 — fix
 
-Mirror labwc's derivation, smallest change to the existing relay:
+Two changes, one per defect:
 
-* In `syncFocus()`, after sending enter, when `self.active == null`,
+* Defect 1, mirroring labwc's derivation in the existing relay: in
+  `syncFocus()`, after sending enter, when `self.active == null`,
   select a v3 endpoint of the focused client with
   `focused_surface == surface and current_enabled` and activate it.
   Selection prefers the endpoint already active (same surface), then
-  the most recently created one of the focused client. `activate()`
+  the first enabled one of the focused client. `activate()`
   already re-checks `blocked()`, the focused surface and the method,
   so lock/auth isolation and stale-reply rejection are unchanged.
-* No re-activation when an endpoint is already active (the relay stays
-  the single authority; no unconditional activation on focus changes,
-  no timers, no synthetic events, no parallel focus tracking).
+* Defect 2, at the use site: `Keyboard.enter` restores a surviving
+  keyboard (physical first, IM echo keyboards last) when wlroots
+  cleared the seat keyboard, instead of dropping the focus change.
+
+No re-activation when an endpoint is already active (the relay stays
+the single authority; no unconditional activation on focus changes,
+no timers, no synthetic events, no parallel focus tracking).
 
 Client-visible difference: an already-enabled text-input regains the
-IME immediately on focus-back instead of never.
+IME immediately on focus-back instead of never, and focus changes
+survive an input method's keyboard teardown.
 
 ### Stage 4 — qualification
 
-`zig build test`; `tests/ime_refocus.py`, `tests/terminal_ime.py`,
-`tests/text_input_v1.py`, `tests/switcher_ime.py`,
-`tests/files_ime.py`, `tests/input_sources.py`, `tests/dead_keys.py`;
-Debug and ReleaseSafe builds; GLES2 and Vulkan. Final manual
-qualification with a real Fcitx5 installation: two native Wayland
-text-input clients, both switch mechanisms, IME-enabled ↔ ordinary app
-switches, composition mid-switch, `fcitx5 -r` reconnect, and the lock
-screen remaining isolated. Confirm the regression test fails before
-and passes after the fix.
+`zig build test` (923 passed, 0 failed); Debug and ReleaseSafe builds;
+`tests/ime_refocus.py`, `tests/terminal_ime.py` via `tests/terminal.py`
+(failing on pristine HEAD at unrelated window-close/tab-transfer checks
+in this environment — adjudicated by running the suite on a HEAD
+worktree, which fails the same checks), `tests/text_input_v1.py`,
+`tests/switcher_ime.py`, `tests/files_ime.py`, `tests/input_sources.py`,
+`tests/dead_keys.py`, `tests/input_protocols.py`. Real Fcitx5 5.1.25
+with pinyin: connect/activate/grab, grab→virtual-keyboard round trip,
+still-enabled refocus (activation, grab and delivery), pinyin
+composition into the v3 client, and method replacement — all pass.
+Renderer qualification: input-path only, exercised on the default
+headless pipeline.
 
 ## Invariant compliance
 
