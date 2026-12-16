@@ -14,6 +14,7 @@ no waybar/greeter/launcher/notification daemon to wire up.
 - [IPC Commands](IPC-Commands.md): every command, grouped
 - [rediwm-msg](rediwm-msg.md): the CLI, with copy-paste recipes
 - [Apps and Services](Apps-and-Services.md): Files, Images, PDF, Editor, desktop, notifications, lock/login
+- [Boot Splash](Boot-Splash.md): Plymouth splash themes, the seamless boot and logout, HDR from the first frame
 - [Protocols and Sandboxing](Protocols-and-Sandboxing.md): which Wayland protocols we speak and who gets what
 
 ## The binaries
