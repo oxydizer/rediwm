@@ -11,14 +11,14 @@ const openFolderTab = @import("app_pointer.zig").openFolderTab;
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (self.chooser != null and @import("app_chooser_completion.zig").button(self, button, pressed)) return;
     if (!pressed and button == 0x110) self.text_dragging = false;
-    // Preserve a chooser click run only for another press in its live field.
+    // Preserve click runs only for another press in the same live field.
     if (pressed) {
         const same_filename = button == 0x110 and self.dialog == null and self.menu == null and
             self.chooser != null and self.chooser.?.mode != .folder and self.focus == .filename and
             self.chooserRect(0).contains(self.mouse_x, self.mouse_y);
         if (!same_filename) self.filename.interruptClicks();
         const same_header = button == 0x110 and self.dialog == null and self.menu == null and
-            self.chooser == null and header.field(self.w, self.trashContext()).contains(self.mouse_x, self.mouse_y);
+            header.field(self.w, self.trashContext()).contains(self.mouse_x, self.mouse_y);
         if (!same_header or self.focus != .search) self.search.interruptClicks();
         if (!same_header or self.focus != .location_bar) self.location.interruptClicks();
         if (self.dialog) |*dlg| {
