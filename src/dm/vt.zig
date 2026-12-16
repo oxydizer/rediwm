@@ -19,6 +19,16 @@ pub fn allocate() !u32 {
     return @intCast(vtnr);
 }
 
+/// Asks the kernel to bring `vtnr` to the front, without waiting for the
+/// switch (the daemon never blocks).
+pub fn request(vtnr: u32) !void {
+    const result = linux.open("/dev/tty0", .{ .ACCMODE = .RDWR, .NOCTTY = true, .CLOEXEC = true }, 0);
+    if (linux.errno(result) != .SUCCESS) return error.OpenTtyFailed;
+    const fd: i32 = @intCast(result);
+    defer _ = linux.close(fd);
+    if (linux.errno(linux.ioctl(fd, VT_ACTIVATE, vtnr)) != .SUCCESS) return error.VtActivateFailed;
+}
+
 pub fn activate(vtnr: u32) !void {
     const paths = [_][*:0]const u8{ "/dev/tty0", "/dev/console" };
     var fd: i32 = -1;

@@ -16,9 +16,12 @@ Runs as root. The greeter (`rediwm --greeter`) is untrusted input.
   whose `DesktopNames` starts with `rediwm` gets the first free VT
   (`vt.allocate`) and a ready pipe (`Start.vt`, `Start.ready`; the worker
   passes it as fd 3, `REDIWM_DM_READY_FD`). The greeter keeps its
-  connection and its last frame on `config.vt`; the session switches to its
-  own VT itself (`session/dm_handoff.zig`) and writes one byte on its first
-  presented frame, which the worker reports as `session_ready`. Only then
+  connection and its last frame on `config.vt`; the session gets its
+  VT through the daemon: from inside wlroots' wait for an active seat (after
+  TakeControl put its VT in graphics mode) it writes `V` on the pipe, the
+  worker reports `session_vt`, and the daemon activates the VT it allocated
+  (a session cannot `SwitchTo` while inactive). On its first presented frame
+  it writes `R`, reported as `session_ready`. Only then
   does the daemon close the greeter's connection and stop it. A session that
   ends before that brings `config.vt` back and replaces the greeter; no
   report within `overlap_timeout_ms` activates the session's VT and stops the

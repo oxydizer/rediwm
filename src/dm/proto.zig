@@ -21,6 +21,9 @@ pub const Report = enum(u8) {
     session_started = 'S',
     /// The session (started with `Start.ready`) has its first frame on screen.
     session_ready = 'R',
+    /// That session took control of its VT and asks for it to be brought
+    /// to the front.
+    session_vt = 'V',
     /// setcred/open_session/fork failed; then its text. The worker exits next.
     session_failed = 'X',
     session_ended = 'E',
@@ -115,8 +118,8 @@ pub const Start = struct {
     login_started_ns: u64 = 0,
     /// The session's own VT when it starts beside a live greeter; 0: `Init.vt`.
     vt: u32 = 0,
-    /// Give the session a ready pipe (`REDIWM_DM_READY_FD`) and report
-    /// `session_ready` when it writes to it.
+    /// Give the session a pipe (`REDIWM_DM_READY_FD`) and report what it
+    /// writes there: `V` as `session_vt`, `R` as `session_ready`.
     ready: bool = false,
 };
 

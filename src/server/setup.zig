@@ -55,6 +55,9 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     errdefer loaded.deinit();
 
     var session: ?*wlr.Session = null;
+    // A session rediwm-dm starts beside the greeter asks for its VT from
+    // inside the wait for an active seat below.
+    @import("../session/dm_handoff.zig").requestVt(wl_server.getEventLoop(), environ);
     const backend = wlr.Backend.autocreate(wl_server.getEventLoop(), &session) catch return error.BackendCreateFailed;
     errdefer backend.destroy();
 

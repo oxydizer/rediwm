@@ -126,8 +126,8 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
 
 /// Waits for the session child. A termination signal ends its process group
 /// (SIGTERM, then SIGKILL after `stop_grace_ms`); returns the wait status.
-/// Waits for the session, forwarding a stop signal, and reports its first
-/// byte on `ready_fd` (or -1) as `session_ready`.
+/// Waits for the session, forwarding a stop signal, and reports the bytes it
+/// writes on `ready_fd` (or -1): `V` as `session_vt`, `R` as `session_ready`.
 fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u32 {
     var ready = ready_fd;
     defer if (ready >= 0) {
@@ -149,12 +149,22 @@ fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u3
             if (linux.errno(result) != .SUCCESS) break;
             if (fds[0].revents != 0) break;
             if (fds[2].revents != 0) {
-                var byte: [1]u8 = undefined;
-                const got = linux.read(ready, &byte, 1);
-                if (linux.errno(got) == .SUCCESS and got == 1) report(ctrl_fd, .session_ready, "");
-                // One byte is the whole message; EOF means it never came.
-                _ = linux.close(ready);
-                ready = -1;
+                var bytes: [8]u8 = undefined;
+                const got = linux.read(ready, &bytes, bytes.len);
+                var done = linux.errno(got) != .SUCCESS or got == 0;
+                if (!done) for (bytes[0..got]) |byte| switch (byte) {
+                    'V' => report(ctrl_fd, .session_vt, ""),
+                    'R' => {
+                        report(ctrl_fd, .session_ready, "");
+                        done = true;
+                    },
+                    else => done = true,
+                };
+                // After `R` (or EOF, or anything else) nothing more is read.
+                if (done) {
+                    _ = linux.close(ready);
+                    ready = -1;
+                }
                 continue;
             }
             if (fds[1].revents != 0) {

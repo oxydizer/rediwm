@@ -417,10 +417,10 @@ pub const Daemon = struct {
     }
 
     /// A rediwm session starts on a VT of its own while the greeter stays
-    /// alive on `config.vt` with its last frame on screen. The session switches
-    /// to its VT itself once it can draw (no text-mode VT is ever in front),
-    /// and reports its first frame on the ready pipe; only then does the
-    /// greeter go. False: use the hand-off that waits for the greeter's exit.
+    /// alive on `config.vt` with its last frame on screen. The session asks
+    /// for its VT (`session_vt`) once it holds it in graphics mode, so no
+    /// text-mode VT is ever in front, and reports its first frame
+    /// (`session_ready`); only then does the greeter go. False: use the hand-off that waits for the greeter's exit.
     fn beginOverlap(self: *Daemon) bool {
         if (self.is_test or self.greeter == null) return false;
         const worker = self.user orelse return false;
@@ -530,6 +530,11 @@ pub const Daemon = struct {
                 self.session_running = true;
                 self.session_started_at = monotonicMs();
             },
+            // Only ever the VT this daemon gave the session.
+            .session_vt => if (self.overlap_vt) |vt| {
+                log.info("the session took control of VT {d}; bringing it to the front", .{vt});
+                vt_mod.request(vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ vt, err });
+            },
             .session_ready => if (self.overlap_vt) |vt| {
                 log.info("the session on VT {d} is on screen; stopping the greeter", .{vt});
                 self.endOverlap();
@@ -583,7 +588,7 @@ pub const Daemon = struct {
             log.warn("the greeter exited before the session on VT {d} was ready", .{vt});
             self.overlap_vt = null;
             if (self.timer == .handoff_deadline) self.arm(.none, 0);
-            vt_mod.activate(vt) catch {};
+            vt_mod.request(vt) catch {};
             return;
         }
 
@@ -620,7 +625,7 @@ pub const Daemon = struct {
             log.err("the session ended before it was ready; back to the greeter", .{});
             self.overlap_vt = null;
             if (self.timer == .handoff_deadline) self.arm(.none, 0);
-            vt_mod.activate(self.config.vt) catch {};
+            vt_mod.request(self.config.vt) catch {};
             if (self.greeter != null) {
                 self.closeGreeterConn();
                 self.stopGreeter();
@@ -655,7 +660,7 @@ pub const Daemon = struct {
             .none => {},
             .handoff_deadline => if (self.overlap_vt) |vt| {
                 log.warn("the session on VT {d} did not report its first frame; switching to it", .{vt});
-                vt_mod.activate(vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ vt, err });
+                vt_mod.request(vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ vt, err });
                 self.endOverlap();
             } else {
                 log.warn("the greeter did not exit after sign-in; stopping it", .{});
