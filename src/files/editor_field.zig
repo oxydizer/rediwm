@@ -38,6 +38,7 @@ pub const Paint = struct {
     preedit: []const u8 = "",
     ghost_suffix: []const u8 = "",
     ghost_slash: bool = false,
+    text_area: ?header.Rect = null,
 };
 
 /// Header fields reserve the trailing slot for the search split button.
@@ -74,7 +75,7 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
         _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(options.search, compact), .{ .focused = focused, .trace_phase = options.trace_phase });
         layer.finish();
     }
-    const area = textArea(rect, options.search, compact);
+    const area = options.text_area orelse textArea(rect, options.search, compact);
     const text = edit.text.items;
     const sel = edit.selection();
     const metrics = fontMetrics(cr, font_size);

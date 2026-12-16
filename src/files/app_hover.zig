@@ -379,7 +379,12 @@ pub fn updateToolbarSurface(self: *App) void {
     const action = if (self.dialog != null or self.menu != null)
         null
     else
-        header.hit(self.w, self.trashContext(), self.mouse_x, self.mouse_y);
+        @import("app_search_filter_ui.zig").actionHit(self, self.mouse_x, self.mouse_y);
+    const filter_scope = action == .search and @import("app_search_filter_ui.zig").visible(self);
+    if (filter_scope) {
+        _ = self.toolbar_surface.pointerMotion(null);
+        return;
+    }
     if (action) |value| {
         const value_rect = header.rect(self.w, self.trashContext(), value);
         _ = self.toolbar_surface.pointerMotion(.{

@@ -20,6 +20,7 @@ pub fn effectiveScope(self: *const App) Scope {
 
 fn matchesIntent(self: *const App, intent: history.Search) bool {
     return self.search_visible and effectiveScope(self) == intent.scope and
+        self.search_filters.eql(intent.filters) and
         std.mem.eql(u8, self.search.text.items, intent.query);
 }
 
@@ -34,11 +35,14 @@ pub fn captureView(self: *App) !void {
     const allocator = self.allocator;
     var view: history.View = .{ .scroll = self.scroll_y };
     errdefer view.deinit(allocator);
-    if (self.search_visible) view.search = .{
-        .query = try allocator.dupe(u8, self.search.text.items),
-        .scope = effectiveScope(self),
-        .field_focused = self.focus == .search,
-    };
+    if (self.search_visible) {
+        view.search = .{
+            .query = try allocator.dupe(u8, self.search.text.items),
+            .scope = effectiveScope(self),
+            .field_focused = self.focus == .search,
+        };
+        view.search.?.filters = try self.search_filters.clone(allocator);
+    }
     for (self.items.items, 0..) |item, i| {
         if (item.selected) {
             try view.selected.ensureUnusedCapacity(allocator, 1);
@@ -56,6 +60,8 @@ pub fn captureView(self: *App) !void {
 }
 
 pub fn restoreField(self: *App) void {
+    @import("app_search_filter_ui.zig").dismiss(self);
+    self.search_filters.deinit(self.allocator);
     self.search.set(self.allocator, "") catch unreachable;
     self.search_visible = false;
     self.restored_search_scope = null;
@@ -63,6 +69,12 @@ pub fn restoreField(self: *App) void {
     if (self.history.view.search) |intent| {
         self.search.set(self.allocator, intent.query) catch {
             self.restore_view = false;
+            return;
+        };
+        if (supportsFilters(self)) self.search_filters = intent.filters.clone(self.allocator) catch {
+            self.search.set(self.allocator, "") catch unreachable;
+            self.restore_view = false;
+            self.setStatusNotice(tr("Could not start recursive search"), true);
             return;
         };
         self.search_visible = true;
@@ -125,18 +137,70 @@ pub fn reset(self: *App) void {
     self.recursive_search_paused = false;
 }
 
-pub fn sync(self: *App) void {
-    if (!self.search_visible) self.restored_search_scope = null;
-    const recursive_scope = effectiveScope(self) == .recursive;
-    const trimmed_root = std.mem.trimEnd(u8, self.history.current, "/");
-    const root = if (trimmed_root.len == 0 and self.history.current.len != 0) "/" else trimmed_root;
-    const eligible = recursive_scope and self.search_visible and
-        self.search.text.items.len != 0 and self.chooser == null and
-        !self.isRecent() and self.history.archive_len == 0 and
+/// V1 filters apply to ordinary filesystem browsing, not virtual listings
+/// or the chooser. The original recursive search uses the same domain.
+pub fn supportsFilters(self: *const App) bool {
+    return self.chooser == null and !self.isRecent() and self.history.archive_len == 0 and
         !self.history.torrent and self.transfer_browse_root == null and
         !@import("app_torrent_browse.zig").active(self) and
-        std.fs.path.isAbsolute(root) and self.search_engine != null and
-        self.search_session_id != 0;
+        std.fs.path.isAbsolute(self.history.current);
+}
+
+/// Only committed editor changes call this; draft edits never start a scan.
+pub fn filtersChanged(self: *App) void {
+    self.restore_view = false;
+    self.dismissMenu();
+    reset(self);
+    sync(self);
+    if (!self.recursive_search_active) rebuildCurrentListing(self);
+    self.invalidate();
+}
+
+fn startRequest(
+    self: *App,
+    engine: *@import("search_engine.zig").Engine,
+    root: []const u8,
+    query: []const u8,
+    criteria: ?@import("search_filter_predicate.zig").Criteria,
+    recursive: bool,
+) !u64 {
+    if (criteria) |value|
+        return engine.startFiltered(self.search_session_id, root, self.show_hidden, recursive, query, value, @import("i18n").isTurkish());
+    return engine.startWithHidden(self.search_session_id, root, self.show_hidden);
+}
+
+fn startFailed(self: *App, filtered: bool) void {
+    self.loading = false;
+    self.recursive_search_running = false;
+    self.setStatusNotice(tr("Could not start recursive search"), true);
+    if (filtered) {
+        // A failed filter request must never display the full unfiltered
+        // current folder as if those entries matched.
+        self.recursive_search_active = true;
+        self.recursive_search_failed = true;
+        self.rebuildView();
+    } else rebuildCurrentListing(self);
+}
+
+pub fn sync(self: *App) void {
+    if (!self.search_visible) {
+        self.restored_search_scope = null;
+        if (self.search_filters.hasAny()) self.search_filters.deinit(self.allocator);
+    }
+    const recursive_scope = effectiveScope(self) == .recursive;
+    const supported = supportsFilters(self);
+    const filtered = supported and self.search_visible and self.search_filters.hasAny();
+    const search_root = if (filtered) self.search_filters.location orelse self.history.current else self.history.current;
+    const trimmed_root = std.mem.trimEnd(u8, search_root, "/");
+    const root = if (trimmed_root.len == 0 and search_root.len != 0) "/" else trimmed_root;
+    const eligible = supported and self.search_visible and
+        (filtered or (recursive_scope and self.search.text.items.len != 0)) and
+        self.search_engine != null and self.search_session_id != 0;
+    if (filtered and !eligible) {
+        reset(self);
+        startFailed(self, true);
+        return;
+    }
 
     if (!eligible) {
         if (self.recursive_search_active or self.recursive_results.items.len != 0) {
@@ -157,7 +221,9 @@ pub fn sync(self: *App) void {
         self.recursive_query != null and self.recursive_root != null and
         std.mem.eql(u8, self.recursive_query.?, self.search.text.items) and
         std.mem.eql(u8, self.recursive_root.?, root) and
-        self.recursive_show_hidden == self.show_hidden)
+        self.recursive_show_hidden == self.show_hidden and
+        self.recursive_filter_recursive == recursive_scope and
+        (self.recursive_filter_criteria != null) == filtered)
     {
         if (self.recursive_refresh_pending and self.recursive_previous_results == null and
             @import("app_draw.zig").nowMs() >= self.recursive_refresh_due_ms) startRefresh(self);
@@ -176,24 +242,32 @@ pub fn sync(self: *App) void {
     self.loading = false;
     self.scan_notice_shown = false;
 
+    const criteria = if (filtered) self.search_filters.criteria() catch {
+        startFailed(self, true);
+        return;
+    } else null;
     const query = self.allocator.dupe(u8, self.search.text.items) catch {
-        self.setStatusNotice(tr("Could not start recursive search"), true);
-        rebuildCurrentListing(self);
+        startFailed(self, filtered);
         return;
     };
     const owned_root = self.allocator.dupe(u8, root) catch {
         self.allocator.free(query);
-        self.setStatusNotice(tr("Could not start recursive search"), true);
-        rebuildCurrentListing(self);
+        startFailed(self, filtered);
         return;
     };
 
-    const generation = engine.startWithHidden(self.search_session_id, root, self.show_hidden) catch {
-        self.allocator.free(query);
-        self.allocator.free(owned_root);
-        self.loading = false;
-        self.setStatusNotice(tr("Could not start recursive search"), true);
-        rebuildCurrentListing(self);
+    self.recursive_filter_criteria = criteria;
+    self.recursive_filter_recursive = recursive_scope;
+    const generation = startRequest(self, engine, root, query, criteria, recursive_scope) catch {
+        if (filtered) {
+            self.recursive_query = query;
+            self.recursive_root = owned_root;
+            self.recursive_show_hidden = self.show_hidden;
+        } else {
+            self.allocator.free(query);
+            self.allocator.free(owned_root);
+        }
+        startFailed(self, filtered);
         return;
     };
 
@@ -226,8 +300,9 @@ fn startRefresh(self: *App) void {
     self.recursive_refresh_pending = false;
     const engine = self.search_engine orelse return;
     const root = self.recursive_root orelse return;
+    const query = self.recursive_query orelse return;
     var previous_watch = engine.retainWatchLease(self.search_session_id);
-    const generation = engine.startWithHidden(self.search_session_id, root, self.show_hidden) catch {
+    const generation = startRequest(self, engine, root, query, self.recursive_filter_criteria, self.recursive_filter_recursive) catch {
         if (previous_watch) |*lease| lease.release();
         self.recursive_search_running = false;
         self.recursive_search_paused = false;
@@ -320,7 +395,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         else
             continue;
 
-        if (!fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() }))
+        if (query.len != 0 and !fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() }))
             continue;
 
         const label = if (relative_dir.len == 0)
@@ -516,6 +591,8 @@ fn clearIdentity(self: *App) void {
     if (self.recursive_root) |root| self.allocator.free(root);
     self.recursive_query = null;
     self.recursive_root = null;
+    self.recursive_filter_criteria = null;
+    self.recursive_filter_recursive = true;
     self.recursive_generation = 0;
 }
 
@@ -759,4 +836,56 @@ test "recursive history waits for full paths and ignores a superseded generation
     try app.search.set(allocator, "different");
     restoreView(&app);
     try std.testing.expect(!app.restore_view);
+}
+
+test "filter-only search replaces queued work and projects the pinned folder without navigating" {
+    const c = @import("c_gfx");
+    const allocator = std.testing.allocator;
+    var folder = std.testing.tmpDir(.{});
+    defer folder.cleanup();
+    const root = try folder.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+    try folder.dir.writeFile(std.testing.io, .{ .sub_path = "small.txt", .data = "x" });
+    try folder.dir.writeFile(std.testing.io, .{ .sub_path = "large.txt", .data = "size" });
+
+    var engine = try @import("search_engine.zig").Engine.init(allocator);
+    defer engine.deinit();
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.search_engine = &engine;
+    app.search_session_id = try engine.createSession();
+    app.search_visible = true;
+    try app.search_filters.putLocation(allocator, root);
+
+    app.search_filters.putSize(.{ .max_bytes = 1 });
+    filtersChanged(&app);
+    const old_generation = app.recursive_generation;
+    app.search_filters.putSize(.{ .min_bytes = 4 });
+    filtersChanged(&app);
+    try std.testing.expect(app.recursive_generation != old_generation);
+
+    const receive = struct {
+        fn call(context: ?*anyopaque, result: search_worker.Result) void {
+            acceptResult(@ptrCast(@alignCast(context.?)), result);
+        }
+    }.call;
+    const started = @import("app_draw.zig").nowMs();
+    while (true) {
+        _ = engine.drainResults(32, &app, receive);
+        if (engine.isIdle()) break;
+        if (@import("app_draw.zig").nowMs() - started > 5000) return error.SearchTimedOut;
+        const delay: c.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c.nanosleep(&delay, null);
+    }
+    finish(&app);
+    app.rebuildView();
+    try std.testing.expect(!app.recursive_search_failed);
+    try std.testing.expectEqualStrings("/tmp", app.history.current);
+    try std.testing.expectEqual(@as(usize, 1), app.items.items.len);
+    try std.testing.expectEqualStrings("large.txt", app.items.items[0].name);
+
+    app.search_filters.deinit(allocator);
+    filtersChanged(&app);
+    try std.testing.expect(!app.recursive_search_active);
+    try std.testing.expectEqual(@as(usize, 0), app.items.items.len);
 }

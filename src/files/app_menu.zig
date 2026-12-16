@@ -55,7 +55,7 @@ pub fn openDetailsMenu(self: *App) void {
 
 /// Opens the scope menu from the Search split button.
 pub fn openSearchScopeMenu(self: *App) void {
-    const area = header.rect(self.w, self.trashContext(), .search);
+    const area = @import("app_search_filter_ui.zig").actionRect(self, .search);
     self.focus = .file_view;
     self.openMenu(.search_scope, area.x, area.y + area.h + 4);
     self.invalidate();
@@ -158,6 +158,7 @@ pub fn runHeader(self: *App, action: header.Action) void {
                 self.focus = .search;
                 self.search.select_all = true;
             } else {
+                @import("app_search_filter_ui.zig").clear(self);
                 self.restored_search_scope = null;
                 self.search.text.clearRetainingCapacity();
                 self.search.cursor = 0;

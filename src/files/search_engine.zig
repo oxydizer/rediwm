@@ -3,6 +3,7 @@
 //! The UI thread owns this engine. Filesystem work is performed exclusively
 //! by search_worker.Pool. Results are returned to the UI in bounded batches.
 const std = @import("std");
+const filter = @import("search_filter_predicate.zig");
 const sessions = @import("search_sessions.zig");
 const scheduler_mod = @import("search_scheduler.zig");
 const worker = @import("search_worker.zig");
@@ -132,6 +133,28 @@ pub const Engine = struct {
     }
 
     pub fn startWithHidden(self: *Engine, session_id: u64, root: []const u8, show_hidden: bool) !u64 {
+        return self.startGeneration(session_id, root, show_hidden, null);
+    }
+
+    pub fn startFiltered(
+        self: *Engine,
+        session_id: u64,
+        root: []const u8,
+        show_hidden: bool,
+        recursive: bool,
+        query: []const u8,
+        criteria: filter.Criteria,
+        turkish: bool,
+    ) !u64 {
+        return self.startGeneration(session_id, root, show_hidden, .{
+            .query = query,
+            .criteria = criteria,
+            .recursive = recursive,
+            .turkish = turkish,
+        });
+    }
+
+    fn startGeneration(self: *Engine, session_id: u64, root: []const u8, show_hidden: bool, filtered: ?filter.Request) !u64 {
         var lease = try self.sessions.begin(session_id);
         lease.setShowHidden(show_hidden);
         defer lease.release();
@@ -147,6 +170,7 @@ pub const Engine = struct {
         const trimmed_root = std.mem.trimEnd(u8, root, "/");
         const normalized_root = if (trimmed_root.len == 0) "/" else trimmed_root;
         try lease.setRootPath(normalized_root);
+        if (filtered) |request| try lease.setFiltered(request);
         lease.enableWatch();
 
         _ = self.session_paused_started_ns.fetchRemove(session_id);
@@ -401,7 +425,9 @@ pub const Engine = struct {
             // the UI. Directory count, depth and path limits are enforced by
             // the scheduler. Any limit failure terminates this generation:
             // partially enqueued work must never masquerade as a full search.
-            if (!result.truncated) {
+            const filtered = result.lease.filterRequest();
+            const recursive = if (filtered) |request| request.recursive else true;
+            if (!result.truncated and recursive) {
                 if (result.directory_path) |directory_path| {
                     _ = self.scheduler.enqueueChildren(
                         result.lease,
@@ -421,6 +447,10 @@ pub const Engine = struct {
                     };
                 }
             }
+
+            // Rejected entries counted toward the scan budget, and rejected
+            // directories still fed the scheduler. Do not publish either.
+            if (filtered != null) result.batch.dropUnpublished();
 
             // Detach the current directory cursor before transferring the
             // result to the UI. The callback may pause or cancel this session,
@@ -1086,4 +1116,55 @@ test "search engine pauses queued work and resumes it on demand" {
     try std.testing.expectEqual(child_count, context.collected.entries);
     try std.testing.expectEqual(@as(usize, 0), context.collected.failures);
     try std.testing.expect(engine.isIdle());
+}
+
+test "filtered search visits rejected directories without publishing them or following links" {
+    const allocator = std.testing.allocator;
+    const c = @import("c_gfx");
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const fd = c.open(root, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    if (fd < 0) return error.OpenFailed;
+    defer _ = c.close(fd);
+    if (c.symlinkat("root.txt", fd, "alias.txt") != 0) return error.LinkFailed;
+    defer _ = c.unlinkat(fd, "alias.txt", 0);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const id = try engine.createSession();
+    const criteria: filter.Criteria = .{ .min_bytes = 0, .max_bytes = 0 };
+
+    _ = try engine.startFiltered(id, root, true, false, ".TXT", criteria, false);
+    var shallow: TestContext = .{};
+    try drainUntilIdle(&engine, &shallow);
+    try std.testing.expectEqual(@as(usize, 0), shallow.failures);
+    try std.testing.expectEqual(@as(usize, 1), shallow.entries);
+    try std.testing.expectEqual(@as(usize, 0), shallow.directories);
+
+    var query = [_]u8{ '.', 'T', 'X', 'T' };
+    _ = try engine.startFiltered(id, root, true, true, &query, criteria, false);
+    // The generation owns its query even after the application replaces it.
+    @memset(&query, 'z');
+    var recursive: TestContext = .{};
+    try drainUntilIdle(&engine, &recursive);
+    try std.testing.expectEqual(@as(usize, 0), recursive.failures);
+    try std.testing.expectEqual(@as(usize, 2), recursive.entries);
+    try std.testing.expectEqual(@as(usize, 0), recursive.directories);
+}
+
+test "unmatched entries still consume the filtered generation scan budget" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const id = try engine.createSession();
+    engine.entry_limit = 1;
+
+    _ = try engine.startFiltered(id, root, true, true, "no-match", .{}, false);
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+    try std.testing.expectEqual(@as(usize, 0), context.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(context.truncated);
 }

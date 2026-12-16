@@ -211,6 +211,9 @@ fn fieldTraceRect(self: *Client) ?@import("header.zig").Rect {
     if (!self.configured or !self.focused or self.keyboard == null or self.app.menu != null or
         !@import("app_kit").settings.textFieldFocusTrace() or !anim.enabled() or anim.reducedMotion()) return null;
     if (self.app.dialog != null) return @import("app_paint.zig").dialogFieldTraceRect(&self.app);
+    const filter_ui = @import("app_search_filter_ui.zig");
+    if (filter_ui.popupOpen(&self.app)) return filter_ui.editorRect(&self.app);
+    if (filter_ui.hasControlFocus(&self.app)) return null;
     const mode = if (self.app.chooser) |options| options.mode else null;
     const target = @import("editor_field.zig").traceTarget(self.app.focus, self.app.search_visible, mode) orelse return null;
     const box = switch (target) {

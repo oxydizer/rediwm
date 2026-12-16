@@ -35,6 +35,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         }
         self.text_dragging = false;
     }
+    if (@import("app_search_filter_ui.zig").button(self, button, pressed)) return;
     if (@import("app_audio_playlist.zig").button(self, button, pressed)) return;
     if (button == 0x110 and !pressed and @import("app_audio_bar.zig").release(self)) return;
     if (self.terminalButton(button, pressed)) return;
@@ -320,8 +321,9 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
 /// press landed there (or anywhere in the sidebar), so the file view is not
 /// asked.
 fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
-    if (header.hit(self.w, self.trashContext(), x, y)) |action| {
-        if (action == .search and header.searchChevronHit(self.w, self.trashContext(), x, y) and self.toolbarButtonEnabled(.search)) {
+    const filter_ui = @import("app_search_filter_ui.zig");
+    if (filter_ui.actionHit(self, x, y)) |action| {
+        if (action == .search and filter_ui.scopeChevron(self, x, y) and self.toolbarButtonEnabled(.search)) {
             self.openSearchScopeMenu();
         } else if (action == .list and header.chevronHit(self.w, self.trashContext(), x, y) and self.toolbarButtonEnabled(.list)) {
             self.openDetailsMenu();
@@ -341,6 +343,7 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
             self.location.interruptClicks();
         }
         self.focus = next_focus;
+        if (next_focus == .search) filter_ui.focusName(self);
         @import("app_paint.zig").pressDialogEditor(self, x, y);
         self.invalidate();
         return true;

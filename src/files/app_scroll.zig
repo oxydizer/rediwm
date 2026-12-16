@@ -134,6 +134,7 @@ pub fn stepWheel(self: *App, now: i64) void {
 }
 
 pub fn handleScroll(self: *App, delta_px: f64) void {
+    if (@import("app_search_filter_ui.zig").popupOpen(self)) return;
     if (@import("app_chooser_completion.zig").scroll(self, delta_px)) return;
     if (delta_px != 0 and self.terminalWheel(delta_px)) return;
     if (self.shift and self.dialog == null and self.mouse_x >= @as(f64, @floatFromInt(self.sidebarWidth()))) {

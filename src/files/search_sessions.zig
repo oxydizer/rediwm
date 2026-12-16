@@ -6,12 +6,14 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const watch = @import("platform").watch;
+const filter = @import("search_filter_predicate.zig");
 
 const Cancellation = struct {
     references: std.atomic.Value(usize) = .init(1),
     cancelled: std.atomic.Value(bool) = .init(false),
     root_path: ?[:0]u8 = null,
     show_hidden: bool = true,
+    filter_request: ?filter.Request = null,
     watcher: watch.Watcher = .{},
     watch_incomplete: std.atomic.Value(bool) = .init(false),
     root_device: std.atomic.Value(u64) = .init(0),
@@ -36,6 +38,7 @@ const Cancellation = struct {
         if (previous == 1) {
             self.watcher.deinit();
             if (self.root_path) |path| std.heap.c_allocator.free(path);
+            if (self.filter_request) |request| std.heap.c_allocator.free(request.query);
             std.heap.c_allocator.destroy(self);
         }
     }
@@ -84,6 +87,18 @@ pub const SessionLease = struct {
         self.token.root_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
     }
 
+    /// The token owns the query until its last worker or watch lease ends.
+    pub fn setFiltered(self: SessionLease, request: filter.Request) !void {
+        std.debug.assert(self.token.filter_request == null);
+        var owned = request;
+        owned.query = try std.heap.c_allocator.dupe(u8, request.query);
+        self.token.filter_request = owned;
+    }
+
+    pub fn filterRequest(self: SessionLease) ?filter.Request {
+        return self.token.filter_request;
+    }
+
     /// Initialized before workers receive this generation.
     pub fn enableWatch(self: SessionLease) void {
         self.token.watcher = watch.Watcher.init() catch {
@@ -95,7 +110,9 @@ pub const SessionLease = struct {
     /// Workers install watches before reading directory entries.
     pub fn watchDirectory(self: SessionLease, path: []const u8) void {
         if (self.token.watcher.fd < 0) return;
-        if (self.token.watcher.add(path, .{ .created = true, .deleted = true, .moved_from = true, .moved_to = true }) == null)
+        const names_only: watch.Flags = .{ .created = true, .deleted = true, .moved_from = true, .moved_to = true };
+        const metadata = if (self.filterRequest()) |request| request.criteria.needsMetadata() else false;
+        if (self.token.watcher.add(path, if (metadata) .listing else names_only) == null)
             self.token.watch_incomplete.store(true, .release);
     }
 
@@ -109,6 +126,10 @@ pub const SessionLease = struct {
 
     pub fn setShowHidden(self: SessionLease, value: bool) void {
         self.token.show_hidden = value;
+    }
+
+    pub fn showHidden(self: SessionLease) bool {
+        return self.token.show_hidden;
     }
 
     pub fn includesName(self: SessionLease, name: []const u8) bool {
