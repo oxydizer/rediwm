@@ -626,6 +626,43 @@ test "type select cycles repeated letters and resets after timeout" {
     try std.testing.expectEqual(@as(?usize, 3), app.focused_index);
 }
 
+test "Open and Save chooser location fields select the path with repeated clicks" {
+    const path = "/tmp/chooser/path";
+    inline for (.{ .open, .save }) |mode| {
+        var app = try testApp();
+        defer app.deinit();
+        app.chooser = .{ .mode = mode };
+        app.focus = if (mode == .save) .filename else .file_view;
+        try app.location.set(app.allocator, path);
+        app.ctrl = true;
+        app.handleKey(c.XKB_KEY_l, "");
+        app.ctrl = false;
+        try std.testing.expectEqual(.location_bar, app.focus);
+
+        const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) orelse return error.Cairo;
+        defer c.cairo_surface_destroy(surface);
+        const cr = c.cairo_create(surface) orelse return error.Cairo;
+        defer c.cairo_destroy(cr);
+        const scale: f64 = @floatFromInt(app.scale);
+        c.cairo_scale(cr, scale, scale);
+        const size = app.fieldFontSize(&app.location);
+        const before = measureText(cr, "/tmp/cho", size, false);
+        const after = measureText(cr, "/tmp/choo", size, false);
+        const area = app.editorTextArea();
+        app.mouse_x = area.x + (before + after) / 2;
+        app.mouse_y = area.y + area.h / 2;
+        app.handleButton(0x110, true);
+        app.handleButton(0x110, false);
+        const single = app.location.selection();
+        try std.testing.expectEqual(single[0], single[1]);
+        for ([_][2]usize{ .{ 5, 12 }, .{ 0, path.len } }) |want| {
+            app.handleButton(0x110, true);
+            app.handleButton(0x110, false);
+            try std.testing.expectEqual(want, app.location.selection());
+        }
+    }
+}
+
 test "type select works in open chooser and updates filename" {
     var app = try testApp();
     defer app.deinit();
