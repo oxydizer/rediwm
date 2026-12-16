@@ -93,7 +93,7 @@ void projection_beam() {
         float density = smoothstep(.23, .75, beam_fbm(vec2(u * 3.2, v * 2.4) + swirl));
         float illumination = 1. - .10 * shimmer * (.5 + .5 * cos(fade.y + v * 2.));
         alpha = .14 * bcolor.a * density * feather * taper * illumination;
-        rgb = mix(color.rgb, bcolor.rgb, .32);
+        rgb = bcolor.rgb;
     } else {
         float s = ribbon.x;
         bool outer = ribbon.y >= 7.5;
@@ -108,8 +108,8 @@ void projection_beam() {
                 dot_light = motion.w * (.80 * ridge(around, .005) * ridge(t, .17)
                     + .12 * exp(-90. * behind) * line);
             }
-            vec3 gold = vec3(1., .72, .24);
-            rgb = mix(gold, vec3(1., .96, .83), clamp(dot_light, 0., 1.));
+            vec3 highlight = mix(color.rgb, vec3(1.), .55);
+            rgb = mix(color.rgb, highlight, clamp(dot_light, 0., 1.));
             alpha = min(.85, color.a * (.70 * line + halo + dot_light));
         } else {
             float line = filament(t, .11);

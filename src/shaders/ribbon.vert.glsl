@@ -13,7 +13,7 @@ void main() {
         w = 1. / max(.0001, remain * remain + .015 * pull * (1. - fade.x));
     }
     vec2 attr = position.zw;
-    // Smoke rows use w 0-1; the hover rim uses w 2-3 and outer gold uses w 8-9.
+    // Smoke rows use w 0-1; the hover rim uses w 2-3 and the outer rim uses w 8-9.
     if (mode == 5 && position.w < 1.5) {
         // A projection curtain row carries its length in z (u + 1 + 4 *
         // length): weighting by it keeps u straight across each trapezoid.

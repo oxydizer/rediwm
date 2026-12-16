@@ -199,8 +199,9 @@ pub const Look = struct {
     outline_phase: ?f32 = null,
     /// Enable the emitter smoke; the rim remains independent.
     beams: bool = true,
-    /// Straight RGB of the beam.
+    /// Straight RGB of the smoke and, unless set separately, the rim.
     color: [3]f32,
+    rim_color: ?[3]f32 = null,
     intensity: f32 = 1,
     haze: f32 = 1,
     sheen: bool = true,
@@ -227,7 +228,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     if (rect.w <= 0 or rect.h <= 0 or progress <= 0) return null;
     var g: ribbon.Geometry = .{};
     const m = &g.mesh;
-    setLight(m, look.color, look.intensity, if (look.beams) look.haze else 0, progress, look.drift);
+    setLight(m, look.color, look.rim_color orelse look.color, look.intensity, if (look.beams) look.haze else 0, progress, look.drift);
     if (look.sheen) m.fade[0] += 2;
     const corners = cornersOf(rect);
     const radius = std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2);
@@ -242,7 +243,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         m.motion[3] = 0.65;
     }
 
-    // Outer gold rim has its own rows; hover keeps the theme-colored rim.
+    // The outer rim has its own rows; its color is independent of smoke.
     const width = rim_width;
     const start = rimPointWidth(corners, inward_dirs, radius, 0, 0, width);
     if (m.count > 0) {
@@ -267,18 +268,24 @@ pub fn midpoint(ap: Aperture) Point {
 pub fn smoke(ap: Aperture, rect: Rect, radius: f32, color: [3]f32, density: f32, drift: f32) ?ribbon.Geometry {
     if (rect.w <= 0 or rect.h <= 0 or density <= 0) return null;
     var g: ribbon.Geometry = .{};
-    setLight(&g.mesh, color, 0, density, 1, drift);
+    setLight(&g.mesh, color, color, 0, density, 1, drift);
     curtains(&g.mesh, ap, rect, cornersOf(rect), std.math.clamp(radius, 0, @min(rect.w, rect.h) / 2));
     if (g.mesh.count == 0) return null;
     g.enclose();
     return g;
 }
 
-fn setLight(m: *ribbon.Mesh, color: [3]f32, intensity: f32, haze: f32, progress: f32, drift: f32) void {
+fn setLight(m: *ribbon.Mesh, color: [3]f32, rim: [3]f32, intensity: f32, haze: f32, progress: f32, drift: f32) void {
     m.edge = beam_mode;
-    m.color = .{ color[0], color[1], color[2], std.math.clamp(intensity, 0, 1) };
+    m.color = .{ rim[0], rim[1], rim[2], std.math.clamp(intensity, 0, 1) };
+    // Keep the smoke's original tint when its rim uses a different color.
     const core = coreColor(color);
-    m.core_color = .{ core[0], core[1], core[2], std.math.clamp(haze, 0, 1) };
+    m.core_color = .{
+        std.math.lerp(color[0], core[0], 0.32),
+        std.math.lerp(color[1], core[1], 0.32),
+        std.math.lerp(color[2], core[2], 0.32),
+        std.math.clamp(haze, 0, 1),
+    };
     m.fade = .{ std.math.clamp(progress, 0, 1), drift };
 }
 

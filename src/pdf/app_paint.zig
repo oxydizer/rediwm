@@ -488,6 +488,7 @@ pub fn renderToolbar(self: *App, cr: *c.api.cairo_t) void {
     if (self.tracePhaseFor(.page_number)) |phase| {
         if (shell_ui.Layer.beginVisible(cr, app_mod.shellRect(self.traceRect(.page_number).?))) |value| {
             var layer = value;
+            layer.renderer.palette = ui_theme.shellPalette();
             ui_field.paintTrace(&layer.renderer, layer.local(), 0, phase);
             layer.finish();
         }
@@ -582,6 +583,7 @@ pub fn renderSearchBar(self: *App, cr: *c.api.cairo_t) void {
         const query = self.traceRect(.search).?;
         if (shell_ui.Layer.beginVisible(cr, app_mod.shellRect(query))) |value| {
             var layer = value;
+            layer.renderer.palette = ui_theme.shellPalette();
             ui_field.paintTrace(&layer.renderer, layer.local(), 0, phase);
             layer.finish();
         }
