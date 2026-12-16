@@ -7,6 +7,7 @@ const Toplevel = @import("../Toplevel.zig");
 const chrome = @import("../chrome.zig");
 const resize = @import("../resize.zig");
 const scene_data = @import("../scene_data.zig");
+const BandSlot = @import("ui").window_chrome.Slot;
 
 /// The focused window's edge lights up where the pointer nears it, unless
 /// something else (another window, shell UI) is under the pointer.
@@ -40,11 +41,24 @@ pub fn setBorderGlowTarget(input: *Input, target: ?*Toplevel) void {
 }
 
 pub fn setHover(input: *Input, toplevel: ?*Toplevel, control: ?chrome.ControlKind) void {
+    setHoverWithBand(input, toplevel, control, null);
+}
+
+pub fn setBandHover(input: *Input, toplevel: *Toplevel, slot: BandSlot) void {
+    setHoverWithBand(input, toplevel, null, slot);
+}
+
+fn setHoverWithBand(input: *Input, toplevel: ?*Toplevel, control: ?chrome.ControlKind, band_slot: ?BandSlot) void {
     if (input.hovered_toplevel) |previous| {
         if (previous != toplevel) previous.applyHover(false, null);
     }
     input.hovered_toplevel = toplevel;
-    if (toplevel) |hovered| hovered.applyHover(true, control);
+    if (toplevel) |hovered| {
+        hovered.applyHover(true, control);
+        // Client content can still be in the same hovered window without
+        // pointing at its border controls.
+        hovered.setBandHover(band_slot);
+    }
 }
 
 pub fn clearTaskbarHover(input: *Input) void {

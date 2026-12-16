@@ -588,8 +588,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                 },
                 .band => |slot| {
                     input.hovered_resize_edges = null;
-                    input.setHover(toplevel, null);
-                    toplevel.setBandHover(slot);
+                    @import("hover.zig").setBandHover(input, toplevel, slot);
                     // A segment that does something on click points; one that
                     // can only be dragged (no command for this window now)
                     // offers the hand. Only this cursor is set, never the
@@ -602,7 +601,6 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                     railOrDefaultCursor(input, toplevel);
                 },
             }
-            if (chrome_hit != .band) toplevel.setBandHover(null);
             input.seat.pointerClearFocus();
         },
         .wifi_popup => |res| {

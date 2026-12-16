@@ -231,8 +231,25 @@ def border_picking():
                 for edge, point in points.items():
                     hit = ipc.hit_test(*point)
                     assert hit["target_type"] == "chrome" and hit["window_id"] == wid, (edge, hit)
-                inside = ipc.hit_test(x + width // 2, y + height // 2)
+                center = (x + width // 2, y + height // 2)
+                inside = ipc.hit_test(*center)
                 assert inside["target_type"] == "window" and inside["window_id"] == wid, inside
+
+                # Content belongs to the same hovered toplevel as its rim.
+                # Compare the actual painted pixels before and after leaving it.
+                def top_pixels():
+                    ipc.wait_for_frame()
+                    sample = ipc.sample_pixels(center[0] - 12, y, 24, debug["frame_border"])
+                    return sample.get("SamplePixels", sample)["pixels"]
+
+                ipc.move_cursor(*center)
+                rest = top_pixels()
+                ipc.move_cursor(*points["top"])
+                wait_for(lambda: top_pixels() != rest, "top rim did not light on hover")
+                ipc.move_cursor(*center)
+                wait_for(lambda: top_pixels() == rest, "top rim stayed lit over the same window's content")
+                print("PASS: Border hover clears when entering the same client")
+
                 ipc.click_at(*points["bottom"])
                 wait_for(lambda: any(w["id"] == wid and w["is_minimized"] for w in ipc.get_windows()),
                          "visible bottom rim did not minimize the window")
