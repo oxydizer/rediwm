@@ -1,13 +1,14 @@
 <a name="top"></a>
 <div align="center">
-  <img src="https://github.com/user-attachments/assets/0c8ab1b7-32f7-4f7a-b5d5-715cccc6d0b9" alt="RediWM desktop environment" width="100%" />
+  <img src="docs/screenshots/hero.png" alt="RediWM 0.4: the Start menu projected from the taskbar over Files, Editor and Terminal tabs in one window" width="100%" />
   <h3>A complete desktop. A lighter footprint.</h3>
   <p>An independent Wayland desktop environment for Linux and FreeBSD.</p>
   <a href="#installation"><img src="https://img.shields.io/badge/TRY_REDIWM-ED233E?style=for-the-badge&amp;logo=linux&amp;logoColor=white" alt="TRY REDIWM" /></a>
   <a href="https://rediwm.redios.org/"><img src="https://img.shields.io/badge/BROWSER_DEMO-303640?style=for-the-badge" alt="BROWSER DEMO" /></a>
   <a href="https://github.com/oxydizer/rediwm/discussions"><img src="https://img.shields.io/badge/JOIN_THE_DISCUSSION-303640?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="JOIN THE DISCUSSION" /></a>
   <br /><br />
-  <a href="https://github.com/oxydizer/rediwm/stargazers"><img src="https://img.shields.io/github/stars/oxydizer/rediwm?style=flat-square&amp;logo=github&amp;color=ED233E" alt="GitHub stars" /></a>
+  <a href="https://github.com/oxydizer/rediwm/releases/latest"><img src="https://img.shields.io/github/v/release/oxydizer/rediwm?style=flat-square&amp;color=ED233E&amp;labelColor=0B0E12&amp;label=release" alt="Latest release" /></a>
+  <a href="https://github.com/oxydizer/rediwm/stargazers"><img src="https://img.shields.io/github/stars/oxydizer/rediwm?style=flat-square&amp;logo=github&amp;color=303640" alt="GitHub stars" /></a>
   <a href="#building-from-source"><img src="https://img.shields.io/badge/Zig-0.17-F7A41D?style=flat-square&amp;logo=zig&amp;logoColor=white&amp;labelColor=0B0E12" alt="Zig 0.17" /></a>
   <a href="#features"><img src="https://img.shields.io/badge/Desktop-Wayland-ED233E?style=flat-square&amp;logo=wayland&amp;logoColor=white&amp;labelColor=0B0E12" alt="Wayland" /></a>
   <a href="#installation"><img src="https://img.shields.io/badge/Linux-Supported-303640?style=flat-square&amp;logo=linux&amp;logoColor=white&amp;labelColor=0B0E12" alt="Linux" /></a>
@@ -16,6 +17,7 @@
   <a href="https://gitlab.freedesktop.org/wlroots/wlroots"><img src="https://img.shields.io/badge/wlroots-0.20-ED233E?style=flat-square&amp;labelColor=0B0E12" alt="wlroots 0.20" /></a>
   <a href="#license"><img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-303640?style=flat-square&amp;labelColor=0B0E12" alt="MIT or Apache 2.0" /></a>
   <br /><br />
+  <a href="#whats-new"><b>New in 0.4</b></a> &nbsp;·&nbsp;
   <a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
   <a href="#built-in-apps"><b>Applications</b></a> &nbsp;·&nbsp;
   <a href="#themes"><b>Themes</b></a> &nbsp;·&nbsp;
@@ -27,13 +29,13 @@
   <a href="#documentation"><b>Docs</b></a>
 </div>
 
-**RediWM** is an independent, open-source Wayland desktop environment built in Zig and C, with its own compositor, desktop shell, UI toolkit and suite of native applications.
+**RediWM** is an independent, open-source Wayland desktop environment built in Zig and C. It has its own compositor, desktop shell, UI toolkit and native applications.
 
-We're challenging the perception that lightweight desktops need to look dated or offer fewer features. RediWM brings fluid animations, distinctive themes, responsive interfaces and a complete everyday desktop together with a focus on low CPU and memory usage.
+Lightweight desktops don't have to look dated or do less. RediWM combines fluid animations, distinctive themes and a complete everyday desktop with low CPU and memory use.
 
-Use traditional floating windows, dynamic tiling, scrolling layouts or spatial navigation. Mix window management modes on the same monitor with Split Mode. The desktop adapts to how you work, rather than asking you to adapt to it.
+Use floating windows, dynamic tiling, scrolling layouts or spatial navigation, and mix them on one monitor with Split Mode. Snap a window by clicking its frame. Put Files, Editor and Terminal tabs in one window. The desktop adapts to how you work.
 
-What began as a compositor grew into the desktop we wanted to use every day. From logging in to managing files, editing text, working in a terminal or watching a video, RediWM provides a cohesive experience without having to assemble a desktop from separate shell components.
+RediWM covers the whole session, from the boot splash to logout. Logging in, managing files, editing text, using a terminal, playing music or watching a video all feel like one desktop, without assembling it from separate shell components.
 
 **Lightweight doesn't have to mean minimal.**
 
@@ -47,116 +49,138 @@ What began as a compositor grew into the desktop we wanted to use every day. Fro
 </table>
 <p align="center"><sub>Project-reported measurements; results depend on hardware and configuration. Native applications run as separate processes.</sub></p>
 
+<!-- Replace with the 0.4 promo video: edit README.md on github.com and drag the .mp4 here. -->
 https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
 
-<a name="features"></a>
-### Features
+<a name="whats-new"></a>
+## ✨ New in 0.4
 
-- **Stacking:** freely arrange, resize and overlap windows in a traditional desktop layout.
+<table width="100%">
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/start-menu.png" alt="The Start menu opening as a beam of light from the taskbar" width="100%" />
+      <h3>A shell made of light</h3>
+      Start, taskbar popups and live window previews open as a beam of light from the item you clicked. The control under the pointer is projected too. Choose Smoke, Frosted glass or Clear Air; in Clear Air, taskbar text adjusts its contrast to the wallpaper.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/tabs.png" alt="Files, Editor and Terminal as tabs of one window" width="100%" />
+      <h3>Different apps, one window</h3>
+      Files, Editor and Terminal tabs share one titlebar strip. Drag a tab into another window, or tear it off into a window of its own.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/launcher.png" alt="The Super+Space launcher finding apps, open windows and commands" width="100%" />
+      <h3>New Start menu and launcher</h3>
+      Pinned and recent tiles, an A–Z list, and live previews of each app's windows. <kbd>Super</kbd> + <kbd>Space</kbd> searches apps, open windows and window commands in one place.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/window-grid.png" alt="The window grid open over a window" width="100%" />
+      <h3>The frame is the control</h3>
+      Border controls turn the window frame into the controls: click an edge to snap to a half, a corner for a quarter, the top to maximize. <kbd>Super</kbd>+click opens the window grid.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/media.png" alt="The volume popup with a media player card" width="100%" />
+      <h3>Media built in</h3>
+      A native MPRIS controller, working media keys, and a player card with seeking in the volume popup. The audio and video players work with <code>playerctl</code>.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/desktop.png" alt="Desktop with sticky notes, drives and the Clock app kept on top" width="100%" />
+      <h3>No black screens</h3>
+      From the Plymouth splash to the greeter, then to your desktop and back to the greeter at logout, the display never goes black. HDR10 displays start in HDR from the first frame.
+    </td>
+  </tr>
+</table>
+
+Also new: the **Clock** app, **Always on Top** (Firefox Picture-in-Picture stays on top on its own), **sticky notes**, drag and drop on the desktop, hardware video encoding in the recorder, the **Phinger Neumorph** cursors, and real-time scheduling for a more responsive compositor. Read the [full release notes](https://github.com/oxydizer/rediwm/releases/latest).
+
+<a name="features"></a>
+## Features
+
+### Window management
+
+- **Classic and Canvas:** freely arrange, resize and overlap windows. Canvas adds pan, zoom and Panorama Mode.
 - **Tiling:** organise windows automatically for a more structured workflow.
-- **Scrolling:** move through a scrollable arrangement of windows.
+- **Scrolling:** move through a scrollable strip of windows.
 - **Split Mode:** use different window management modes on the same monitor.
-- **Spatial navigation:** pan and zoom the desktop, navigate neighbouring workspaces and explore them in Panorama Mode.
-- **Window interactions:** native window tabs, radial window switching, window zoom and custom animations.
+- **Border controls and the window grid:** snap, maximize and minimize from the window frame, or with <kbd>Super</kbd>+click.
+- **Tabs and stacking:** tabs from different RediWM apps share one window. Any window can stay Always on Top or float.
+- **Window interactions:** linear, circular or cover-flow window switching, window zoom and custom animations.
 
 ### Everyday desktop essentials
 
 <table width="100%">
   <tr>
-    <td width="33%" valign="top"><h3>Desktop shell</h3>Taskbar, dock, launcher, desktop icons, sticky notes and graphical settings, designed together.</td>
-    <td width="34%" valign="top"><h3>Lock / Login</h3>PAM authentication, screen locking and the optional <code>rediwm-dm</code> display manager and greeter.</td>
+    <td width="33%" valign="top"><h3>Desktop shell</h3>Taskbar with live previews, Start menu, launcher, dock, desktop icons, drives and sticky notes, plus graphical settings, all designed together.</td>
+    <td width="34%" valign="top"><h3>Boot, lock and login</h3>Plymouth splash themes, the optional <code>rediwm-dm</code> display manager and greeter, PAM authentication and screen locking, with no black frame between them.</td>
     <td width="33%" valign="top"><h3>Notifications</h3>Notification actions, images and do-not-disturb controls.</td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><h3>Sharp on HiDPI</h3>Native Xwayland scaling for sharp X11 applications on high-density displays.</td>
-    <td width="34%" valign="top"><h3>Night light</h3>Adjust the colour temperature of your display.</td>
-    <td width="33%" valign="top"><h3>Multi-monitor</h3>Use multiple displays within one desktop session.</td>
+    <td width="33%" valign="top"><h3>Media</h3>Media keys, a per-app mixer, device selection and a player card in the volume popup.</td>
+    <td width="34%" valign="top"><h3>Displays</h3>Multiple monitors, HDR10, night light, and sharp X11 apps on HiDPI displays through native Xwayland scaling.</td>
+    <td width="33%" valign="top"><h3>Capture</h3>Screenshots and screen recording with VA-API or NVENC hardware encoding, including from HDR displays.</td>
   </tr>
 </table>
 
-Keep using your favourite Wayland and Xwayland applications. RediWM also supports tools such as `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc` and docks.
+Keep using your favourite Wayland and Xwayland applications. RediWM also supports tools such as `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc`, `playerctl` and docks.
 
 <a name="built-in-apps"></a>
-### Sticky notes
-
-Right-click empty desktop space and choose **New Sticky Note**. Start typing,
-double-click the header for a title, or drag the header to move the note.
-Drag an edge or corner to resize. The pin locks the position and size.
-Right-click a note to change its accent colour or background opacity.
-
-Notes stay below windows and out of the taskbar. They save automatically as plain text in
-`$XDG_DATA_HOME/rediwm/sticky-notes.json` (normally
-`~/.local/share/rediwm/sticky-notes.json`). Disabling the desktop hides them
-until you enable it again. If a write fails, the note headers show **Unsaved**
-and RediWM retries every five seconds. Check disk space and permissions
-before logging out. Closing the session while writes still fail can lose edits.
-
 ## 📦 Native applications
 
-RediWM comes with its own application suite, developed around a shared UI toolkit and visual language. These are standalone applications running in their own processes, not utilities embedded in the compositor.
+RediWM comes with its own applications, built on a shared UI toolkit and visual language. Each one is a standalone application in its own process, not a utility built into the compositor.
 
 | Everyday tools | Media & documents | System & development |
 | :--- | :--- | :--- |
-| File manager | Video player | Git client |
-| Terminal emulator | Image viewer | Torrent client |
-| Text editor | PDF viewer | System monitor |
-| Calculator | | Settings |
-| Clock | | |
+| File manager | Audio player | Git client |
+| Terminal emulator | Video player | Torrent client |
+| Text editor | Image viewer | System monitor |
+| Calculator | PDF viewer | Settings |
+| Clock | Screen recorder | Theme installer |
 
-**Clock** compares local times, schedules alarms, runs a countdown and records
-stopwatch laps. Open it from the application menu or run `rediwm-clock`.
-Press Ctrl+1 through Ctrl+4 to switch pages, Ctrl+F to find a city or Ctrl+N
-to create an alarm on the Alarms page. Timers keep running after the window
-closes until logout. Enabled alarms return at the next RediWM login. Clock
-does not wake a sleeping machine. If the helper crashes while Clock is
-closed, alerts pause until you reopen Clock. An overdue countdown then
-fires once.
-
-After a manual or automatic clock step, alarms move to the next future
-local occurrence. A forward step skips crossed alarms. A backward step
-cannot repeat an alarm already delivered that day. Snoozes keep their
-absolute deadlines and countdowns continue measuring elapsed time.
+The [Apps and Services](docs/wiki/Apps-and-Services.md) page describes each application, including Clock and sticky notes.
 
 <table align="center" width="100%">
   <tr>
-    <th width="50%" align="center">⚙️ Settings</th>
     <th width="50%" align="center">📁 File manager</th>
+    <th width="50%" align="center">⚙️ Settings</th>
   </tr>
   <tr>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/80af0119-b57c-4642-9092-3e4885aab92e"><img src="https://github.com/user-attachments/assets/80af0119-b57c-4642-9092-3e4885aab92e" alt="RediWM Settings" width="440" /></a></td>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/57d244a3-7ae1-4456-8139-f5320caa688c"><img src="https://github.com/user-attachments/assets/57d244a3-7ae1-4456-8139-f5320caa688c" alt="RediWM file manager" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/files.png"><img src="docs/screenshots/files.png" alt="RediWM file manager with search filters" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" alt="RediWM Settings" width="440" /></a></td>
   </tr>
   <tr>
-    <th width="50%" align="center">🖼️ Image / PDF viewer</th>
     <th width="50%" align="center">📝 Text editor</th>
+    <th width="50%" align="center">⏰ Clock</th>
   </tr>
   <tr>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/47c51bdd-2879-4e52-b5e5-0faf2b85ec05"><img src="https://github.com/user-attachments/assets/47c51bdd-2879-4e52-b5e5-0faf2b85ec05" alt="RediWM image and PDF viewer" width="440" /></a></td>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/91b25a5d-140d-43ea-a33f-b8f1921e0288"><img src="https://github.com/user-attachments/assets/91b25a5d-140d-43ea-a33f-b8f1921e0288" alt="RediWM text editor" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/editor.png"><img src="docs/screenshots/editor.png" alt="RediWM text editor" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/clock.png"><img src="docs/screenshots/clock.png" alt="RediWM Clock" width="440" /></a></td>
   </tr>
   <tr>
-    <th width="50%" align="center">System Monitor</th>
-    <th width="50%" align="center">Dock (desktop shell)</th>
+    <th width="50%" align="center">📊 System monitor</th>
+    <th width="50%" align="center">🖼️ Image and PDF viewer</th>
   </tr>
   <tr>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/68664e4d-fd05-481c-af06-3f29740397cc"><img src="https://github.com/user-attachments/assets/68664e4d-fd05-481c-af06-3f29740397cc" alt="RediWM system monitor" width="440" /></a></td>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/e9435010-4c3a-4424-bd56-c8a9e271ba11"><img src="https://github.com/user-attachments/assets/e9435010-4c3a-4424-bd56-c8a9e271ba11" alt="RediWM dock" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/system-monitor.png"><img src="docs/screenshots/system-monitor.png" alt="RediWM system monitor" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/viewer.png"><img src="docs/screenshots/viewer.png" alt="RediWM image and PDF viewer" width="440" /></a></td>
   </tr>
 </table>
 
 <a name="themes"></a>
 ## 🎨 Make it your desktop
 
-Choose from a range of desktop themes, customise window decorations and animations, and adjust your desktop through graphical settings or configuration files. A lightweight desktop can still have personality.
+Choose from twenty themes, from soft relief and glass to retro, and adjust window decorations, materials, cursors and animations in Settings or the configuration file. Each relief theme has a matching boot splash.
 
 <table align="center" width="100%">
   <tr>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/b4cbd48c-ccab-452e-8457-2d1b8c096def"><img src="https://github.com/user-attachments/assets/b4cbd48c-ccab-452e-8457-2d1b8c096def" alt="RediWM desktop theme 1" width="440" height="275" /></a></td>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/a65979e4-17d5-488d-8d0a-fc1a8d2d2c82"><img src="https://github.com/user-attachments/assets/a65979e4-17d5-488d-8d0a-fc1a8d2d2c82" alt="RediWM desktop theme 3" width="440" height="275" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/theme-1.png"><img src="docs/screenshots/theme-1.png" alt="RediWM theme: Amber Dusk" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/theme-2.png"><img src="docs/screenshots/theme-2.png" alt="RediWM theme: Graphite Scarlet" width="440" /></a></td>
   </tr>
   <tr>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/10f9becc-bcd9-4089-872b-4a03d1dba818"><img src="https://github.com/user-attachments/assets/10f9becc-bcd9-4089-872b-4a03d1dba818" alt="RediWM desktop theme 2" width="440" height="275" /></a></td>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/dd0cdae7-4c4d-401c-9624-80895897d0de"><img src="https://github.com/user-attachments/assets/dd0cdae7-4c4d-401c-9624-80895897d0de" alt="RediWM desktop theme 4" width="440" height="275" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/theme-3.png"><img src="docs/screenshots/theme-3.png" alt="RediWM theme: Arctic Blue" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="docs/screenshots/theme-4.png"><img src="docs/screenshots/theme-4.png" alt="RediWM theme: Classic 95" width="440" /></a></td>
   </tr>
 </table>
 <p align="center"><a href="https://rediwm.redios.org/"><b>Explore the themes and drag a window in your browser ↗</b></a></p>
@@ -280,7 +304,7 @@ The build requires **Zig 0.17**, **wlroots 0.20**, Python 3 and the libraries li
 <details>
 <summary><b>📦 Full dependency list</b></summary>
 
-Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp and GNU Readline.
+Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
 
 </details>
 
@@ -317,9 +341,11 @@ For alternative prefixes and distribution packages, refer to [installation layou
 
 | Keys | Action |
 | :--- | :--- |
-| <kbd>Super</kbd> + <kbd>Space</kbd> | Open the centred app launcher |
+| <kbd>Super</kbd> + <kbd>Space</kbd> | Open the centred launcher |
 | <kbd>Super</kbd> + <kbd>T</kbd> / <kbd>E</kbd> / <kbd>B</kbd> | Terminal / Files / browser |
 | <kbd>Super</kbd> + <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>M</kbd> | Close / fullscreen / maximise |
+| <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>arrows</kbd> | Tile to halves and quarters |
+| <kbd>Super</kbd> + click, <kbd>Super</kbd> + <kbd>G</kbd> | Open the window grid |
 | <kbd>Super</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Slide to the neighbouring desktop |
 | <kbd>Super</kbd> + <kbd>Ctrl</kbd> + <kbd>arrows</kbd> | Focus the window in that direction |
 | <kbd>Super</kbd> + <kbd>P</kbd> | Toggle Panorama Mode |
@@ -327,11 +353,12 @@ For alternative prefixes and distribution packages, refer to [installation layou
 | <kbd>Super</kbd> + <kbd>1…5</kbd> or <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom a window |
 | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom the desktop |
 | <kbd>Super</kbd> + <kbd>L</kbd> | Lock the screen |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> / <kbd>Print</kbd> | Region / full-screen screenshot |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> / <kbd>Print</kbd> | Capture picker / full-screen screenshot |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> | Start or stop a screen recording |
 | <kbd>Super</kbd> + <kbd>Z</kbd> | Undo the last window move or resize |
 | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd> | Quit RediWM |
 
-Configure canvas shortcuts in `[keybinds]`. Assign `"noop"` to disable a shortcut.
+The media keys control the active player. Configure shortcuts in `[keybinds]` and assign `"noop"` to disable one. See [Using RediWM](docs/wiki/Using-RediWM.md#keys) for the full list.
 
 <a name="configuration"></a>
 ## 🎛️ Configuration
@@ -342,7 +369,7 @@ Personalise the desktop in Settings or edit its TOML configuration file:
 $XDG_CONFIG_HOME/rediwm/config.toml
 ```
 
-RediWM creates documented defaults on first launch. Changes reload when the file is saved; invalid configurations leave the last successfully loaded settings in effect. Use `REDIWM_CONFIG` to select another configuration path.
+RediWM creates documented defaults on first launch. Changes reload when the file is saved; invalid configurations leave the last successfully loaded settings in effect. Use `REDIWM_CONFIG` to select another configuration path. The [configuration reference](docs/wiki/Configuration.md) describes every key.
 
 To select a renderer, go to **Settings → Displays → Graphics & Rendering**. The experimental Vulkan backend requires a new login session (`renderer = "vulkan"` in `[compositor]`). Automatic selection currently uses OpenGL ES 2.0. See [renderer measurements and qualification status](docs/plans/rendering-backend.md).
 
@@ -358,7 +385,7 @@ To select a renderer, go to **Settings → Displays → Graphics & Rendering**. 
 
 Window rules match using glob patterns. For each property, the last matching rule wins.
 
-Firefox's picture-in-picture windows (also Floorp and Firefox's Flatpak, Wayland or X11) float, stay **Always on Top** and open without taking focus, so a video can play over a fullscreen game. The built-in rule matches Firefox's English title `Picture-in-Picture` (hyphenated, capital P) together with its app ID; a localized Firefox is not matched. Any rule of yours that matches the window wins. Chromium-based browsers title theirs `Picture in picture` (spaces, small p) and give it no app ID on Wayland, so they need a rule of your own, matched on the title alone; check the window first with `rediwm-msg windows`:
+Firefox's Picture-in-Picture window floats, stays **Always on Top** and opens without taking focus, so a video can play over a fullscreen game. This also covers Floorp and the Flatpak, Wayland and X11 builds of Firefox. The built-in rule matches the English title `Picture-in-Picture`, so a localized Firefox is not matched. Chromium-based browsers need a rule of your own, matched on the title alone; check the window first with `rediwm-msg windows`:
 
 ```toml
 [[window_rules]]
@@ -368,7 +395,7 @@ floating = true
 focus = false
 ```
 
-Any window can be kept on top from its window menu (taskbar button, dock or titlebar icon), and rediwm apps offer it in their own menu. That choice lasts until the window closes and wins over the rules, also after a config reload; a newly opened window follows the rules again.
+Any window can be kept on top from its window menu (taskbar button, dock or titlebar icon) or with `rediwm-msg set-always-on-top <id> on`. That choice lasts until the window closes and wins over the rules.
 
 **Matchers:** `app_id`, `title`, `x11_class`, `x11_instance`, `backend`, `dialog` and `exclude_*`.
 
@@ -376,36 +403,9 @@ Any window can be kept on top from its window menu (taskbar button, dock or titl
 
 </details>
 
+Touchscreens are assigned to a display in **Settings → Input** or with `rediwm-msg touch-mapping`; see [Touchscreens](docs/wiki/Using-RediWM.md#touchscreens).
+
 <a name="ipc"></a>
-### Touchscreen display assignment
-
-In Settings → Input, select a connected touchscreen and its display. Automatic
-mapping uses the backend association, then the built-in panel when applicable,
-otherwise the desktop layout. An explicit assignment persists across restarts.
-If its display is unavailable, touch delivery pauses until it returns.
-
-To inspect or change an assignment from the command line:
-
-```sh
-rediwm-msg touchscreens
-rediwm-msg touch-mapping <touchscreen-id> DP-1
-rediwm-msg touch-mapping <touchscreen-id> auto
-```
-
-Replace the placeholder with the stable id reported by `touchscreens` and use
-an available display name from `rediwm-msg outputs`. Devices without an
-unambiguous stable identity cannot store assignments. The equivalent TOML
-record is:
-
-```toml
-[[input_device]]
-id = "<touchscreen-id>"
-output = "DP-1"
-```
-
-Omit `output` to restore automatic mapping. The Settings and IPC commands save
-changes to the configuration automatically.
-
 ## 🔌 Scriptable desktop
 
 Inspect and automate the desktop using the JSON IPC and `rediwm-msg`:
@@ -413,10 +413,12 @@ Inspect and automate the desktop using the JSON IPC and `rediwm-msg`:
 ```sh
 rediwm-msg outputs
 rediwm-msg output-config DP-1 --scale 1.5
-rediwm-msg notifications
+rediwm-msg open-launcher
+rediwm-msg windows
+rediwm-msg set-always-on-top 12 on
 ```
 
-The default socket path is `$XDG_RUNTIME_DIR/rediwm-<WAYLAND_DISPLAY>.sock`. Override it with `REDIWM_SOCKET`; its parent directory must remain private. See the [IPC protocol reference](src/ipc/protocol.zig).
+The default socket path is `$XDG_RUNTIME_DIR/rediwm-<WAYLAND_DISPLAY>.sock`. Override it with `REDIWM_SOCKET`; its parent directory must remain private. See the [`rediwm-msg` guide](docs/wiki/rediwm-msg.md) and the [command reference](docs/wiki/IPC-Commands.md).
 
 <details>
 <summary><b>📡 Wire format and request examples</b></summary>
@@ -437,19 +439,22 @@ Version 1 of the IPC protocol exchanges newline-delimited UTF-8 JSON, with one r
 
 | Explore | What is inside |
 | :--- | :--- |
+| [Getting started](docs/wiki/Getting-Started.md) | First steps after installing |
+| [Using RediWM](docs/wiki/Using-RediWM.md) | Shortcuts, desktop modes, window controls and tabs |
+| [Apps and Services](docs/wiki/Apps-and-Services.md) | The native applications and desktop services |
+| [Boot splash](docs/wiki/Boot-Splash.md) | Plymouth themes and the seamless boot and logout |
+| [Themes](docs/wiki/Theme.md) and [Configuration](docs/wiki/Configuration.md) | Every theme token and configuration key |
+| [IPC](docs/wiki/IPC.md) | Automation with `rediwm-msg` |
 | [Security](SECURITY.md) | Security boundaries and design decisions |
 | [Testing](TESTING.md) | Unit and headless integration tests |
 | [Installation and packaging](docs/installation.md) | Custom prefixes and distribution packages |
 | [NixOS](docs/nix.md) | Flake and NixOS module |
 | [FreeBSD](docs/plans/freebsd.md) | FreeBSD development notes |
 | [Rendering backends](docs/plans/rendering-backend.md) | Renderer qualification and measurements |
-| [D-Bus transport](src/dbus/README.md) | D-Bus integration |
-| [Polkit agent](src/polkit/README.md) | Polkit integration |
-| [IPC protocol](src/ipc/protocol.zig) | Command and message reference |
 
 ### Credits
 
-Fonts: **Manrope** and **JetBrains Mono** (SIL OFL 1.1). Cursor theme: [phinger-cursors](https://github.com/phisch/phinger-cursors) (CC BY-SA 4.0).
+Fonts: **Manrope** and **JetBrains Mono** (SIL OFL 1.1). Cursor themes: **Phinger Neumorph**, based on [phinger-cursors](https://github.com/phisch/phinger-cursors) (CC BY-SA 4.0).
 
 <a name="license"></a>
 ### License

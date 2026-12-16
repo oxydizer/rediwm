@@ -77,6 +77,22 @@ Print (toolbar button or Ctrl+P) opens the print dialog of xdg-desktop-portal
 (GTK's, by default). A helper started before the sandbox hands the portal the
 file you opened; the sandboxed parser can only ask it to print.
 
+## Clock (`rediwm-clock`)
+
+Clock compares local times, schedules alarms, runs a countdown and records
+stopwatch laps. Open it from the application menu or run `rediwm-clock`.
+Press Ctrl+1 through Ctrl+4 to switch pages, Ctrl+F to find a city or Ctrl+N
+to create an alarm on the Alarms page. Timers keep running after the window
+closes until logout. Enabled alarms return at the next RediWM login. Clock
+does not wake a sleeping machine. If the helper crashes while Clock is
+closed, alerts pause until you reopen Clock. An overdue countdown then
+fires once.
+
+After a manual or automatic clock step, alarms move to the next future
+local occurrence. A forward step skips crossed alarms. A backward step
+cannot repeat an alarm already delivered that day. Snoozes keep their
+absolute deadlines and countdowns continue measuring elapsed time.
+
 ## Network settings
 
 Settings → Network talks to NetworkManager over D-Bus; nothing here runs `nmcli`.
@@ -120,6 +136,20 @@ Icons and wallpaper from `~/Desktop`, on by default (`[desktop] enabled`). A
 or an exact copy of an installed entry. Anything else shows as a plain file
 until you pick **Allow Launching** in its menu. The wallpaper comes from
 `wallpaper` in the config, Settings, or `set_wallpaper` over IPC.
+
+### Sticky notes
+
+Right-click empty desktop space and choose **New Sticky Note**. Start typing,
+double-click the header for a title, or drag the header to move the note.
+Drag an edge or corner to resize. The pin locks the position and size.
+Right-click a note to change its accent colour or background opacity.
+
+Notes stay below windows and out of the taskbar. They save automatically as plain text in
+`$XDG_DATA_HOME/rediwm/sticky-notes.json` (normally
+`~/.local/share/rediwm/sticky-notes.json`). Disabling the desktop hides them
+until you enable it again. If a write fails, the note headers show **Unsaved**
+and RediWM retries every five seconds. Check disk space and permissions
+before logging out. Closing the session while writes still fail can lose edits.
 
 ## Notifications
 
