@@ -200,7 +200,7 @@ pub fn handleKey(listener: *wl.Listener(*wlr.Keyboard.event.Key), event: *wlr.Ke
 /// released); their swallowed releases would leave them stuck in Xwayland.
 pub fn enter(server: *Server, surface: *wlr.Surface) void {
     const seat = server.input.seat;
-    const wlr_keyboard = seat.getKeyboard() orelse return;
+    const wlr_keyboard = seatKeyboard(server) orelse return;
     var owner: ?*Keyboard = null;
     var keyboards = server.input.keyboards.iterator(.forward);
     while (keyboards.next()) |keyboard| {
@@ -222,6 +222,28 @@ pub fn enter(server: *Server, surface: *wlr.Surface) void {
         }
     }
     seat.keyboardNotifyEnter(surface, keys[0..count], &wlr_keyboard.modifiers);
+}
+
+/// The seat keyboard wlroots clears when its device was destroyed — an input
+/// method tears its own virtual keyboard down on deactivate (Fcitx5 does), so
+/// a focus change before any other key event would otherwise be dropped.
+/// Any surviving keyboard keeps focus changes deliverable; physical devices
+/// come first, and the IM's own echo keyboards last (#339).
+fn seatKeyboard(server: *Server) ?*wlr.Keyboard {
+    const seat = server.input.seat;
+    if (seat.getKeyboard()) |keyboard| return keyboard;
+    var keyboards = server.input.keyboards.iterator(.forward);
+    while (keyboards.next()) |keyboard| {
+        if (@import("input/text_input.zig").isVirtual(keyboard.device)) continue;
+        seat.setKeyboard(keyboard.device.toKeyboard());
+        return keyboard.device.toKeyboard();
+    }
+    keyboards = server.input.keyboards.iterator(.forward);
+    while (keyboards.next()) |keyboard| {
+        seat.setKeyboard(keyboard.device.toKeyboard());
+        return keyboard.device.toKeyboard();
+    }
+    return null;
 }
 
 const keyboard_process = @import("keyboard/process.zig");

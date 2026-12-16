@@ -28,6 +28,10 @@
   text. Candidate popups follow the client's committed cursor rectangle:
   wlroots' `active_features` only snapshots the enabling commit, so a
   rectangle sent later (Chromium's order) needs `cursor_rectangle_seen`.
+  An IM tears its own virtual keyboard down on deactivate (Fcitx5), and
+  wlroots clears the seat keyboard with it: `Keyboard.enter` restores a
+  surviving keyboard (physical first) instead of dropping the focus
+  change (#339).
 * **Layouts:** layout-zero fallback is for binding lookup only; text uses the
   active XKB state.
 * **Input sources** (`input_sources.zig`, `input_sources/`): the config's
