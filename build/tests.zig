@@ -135,6 +135,12 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const theme_policy_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/theme_helper/syscall_policy.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
     theme_policy_tests.root_module.addImport("platform", ctx.platform_mod);
     test_step.dependOn(&b.addRunArtifact(theme_policy_tests).step);
+    // The Plymouth splash generator (build/data.zig) runs on the build host.
+    const splash_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/splash_theme_gen.zig"), .target = b.graph.host, .optimize = optimize, .link_libc = true }) });
+    splash_tests.root_module.linkSystemLibrary("librsvg-2.0", .{});
+    splash_tests.root_module.linkSystemLibrary("cairo", .{});
+    splash_tests.root_module.addImport("c_gfx", @import("support.zig").cHeader(b, b.graph.host, optimize, b.path("src/c/gfx.h"), &@import("support.zig").gfx_libs));
+    test_step.dependOn(&b.addRunArtifact(splash_tests).step);
     const i18n_tool_tests = b.addTest(.{ .root_module = i18n_tool.root_module });
     const run_i18n_tool_tests = b.addSystemCommand(&.{"env"});
     run_i18n_tool_tests.addArtifactArg(i18n_tool_tests);
