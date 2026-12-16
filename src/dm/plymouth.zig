@@ -24,9 +24,12 @@ const platform = @import("platform");
 const log = std.log.scoped(.rediwm_dm);
 
 const command_paths = [_][*:0]const u8{ "/usr/bin/plymouth", "/bin/plymouth", "/usr/sbin/plymouth", "/sbin/plymouth" };
-/// How long `--ping` and `deactivate` may take before the daemon goes on
-/// without the splash.
-const command_timeout_ms = 3000;
+/// How long `--ping` may take before the daemon goes on without the splash.
+const ping_timeout_ms = 3000;
+/// How long `deactivate` may take. Plymouth first lets the theme go idle
+/// (two-step finishes its animation), which took over 3 s on the owner's
+/// host; GDM waits for it without a bound. The splash stays up meanwhile.
+const deactivate_timeout_ms = 10_000;
 /// How long the splash may wait for its owner's first frame. Greeter start
 /// compiles its shaders uncached, so this is generous.
 const owner_timeout_ms = 20_000;
@@ -65,6 +68,7 @@ pub const Plymouth = struct {
     pending: ?linux.pid_t = null,
     /// Bounds the current wait; -1 until `start` finds Plymouth.
     timer_fd: i32 = -1,
+    deactivate_started_ms: i64 = 0,
 
     /// Before the first greeter or autologin. True: wait for `exited` or
     /// `expired` to return `Settled`. False: no Plymouth, go on at once.
@@ -83,7 +87,7 @@ pub const Plymouth = struct {
         self.timer_fd = @intCast(timer);
         self.pending = self.spawn(children, gpa, &.{"--ping"}) orelse return false;
         self.phase = .probing;
-        self.arm(command_timeout_ms);
+        self.arm(ping_timeout_ms);
         return true;
     }
 
@@ -116,14 +120,15 @@ pub const Plymouth = struct {
                     return .absent;
                 };
                 self.phase = .deactivating;
-                self.arm(command_timeout_ms);
+                self.deactivate_started_ms = platform.clock.monotonicMs();
+                self.arm(deactivate_timeout_ms);
                 return null;
             },
             .deactivating => {
                 // GDM does not check this either: a failed deactivate still
                 // leaves the splash, and the owner takes master or fails.
                 if (!ok) log.warn("plymouth deactivate failed; starting over the splash anyway", .{});
-                log.info("plymouth is deactivated; its frame stays up for the first greeter", .{});
+                log.info("plymouth is deactivated after {d} ms; its frame stays up for the first greeter", .{platform.clock.monotonicMs() - self.deactivate_started_ms});
                 self.phase = .held;
                 self.arm(owner_timeout_ms);
                 return .held;
@@ -138,7 +143,7 @@ pub const Plymouth = struct {
         _ = linux.read(self.timer_fd, std.mem.asBytes(&expirations).ptr, 8);
         switch (self.phase) {
             .probing, .deactivating => {
-                log.warn("plymouth did not answer {t} in {d} ms; going on without the splash", .{ self.phase, command_timeout_ms });
+                log.warn("plymouth did not answer {t} in {d} ms; going on without the splash", .{ self.phase, @as(u32, if (self.phase == .probing) ping_timeout_ms else deactivate_timeout_ms) });
                 self.pending = null;
                 self.quit(children, gpa, .retain_splash);
                 return .absent;
