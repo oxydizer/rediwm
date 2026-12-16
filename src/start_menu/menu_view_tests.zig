@@ -164,16 +164,15 @@ test "a running app's windows and actions lay out and paint" {
     const actions = [_]view.windows_view.ActionRow{
         .{ .action = .new_window, .label = "Open New Window" },
         .{ .action = .move_here, .label = "Move to Workspace 1" },
-        .{ .action = .toggle_split, .label = "Toggle Split", .hint = "Super+J" },
+        .{ .action = .toggle_split, .label = "Toggle Split" },
         .{ .action = .close_all, .label = "Close All Windows" },
     };
     var s = spec(.home, "");
-    s.windows = .{ .app_index = 1, .app_name = "Files", .fallback_icon = .folder, .windows = &windows, .actions = &actions, .selected = 0, .preview_cards = true, .callbacks = windows_callbacks };
+    s.windows = .{ .app_index = 1, .app_name = "Files", .fallback_icon = .folder, .windows = &windows, .actions = &actions, .selected = 0, .callbacks = windows_callbacks };
     try render("windows", s, "amber-dusk", null);
     var wide = launcherSpec(.home, "");
     wide.windows = s.windows;
-    wide.windows.?.action_columns = 2;
-    wide.windows.?.preview_cards = false;
+    wide.windows.?.preview_columns = 2;
     try renderAt("launcher-windows", wide, "amber-dusk", null, 768, 540);
     s.windows.?.selected = 4;
     try render("windows-action", s, "rediwm-light", null);
@@ -265,7 +264,6 @@ test "Start preview cards keep their layout through wheel and scrollbar movement
         .app_name = "Terminal",
         .windows = &windows,
         .actions = &.{},
-        .preview_cards = true,
         .callbacks = windows_callbacks,
     };
     var root = try view.build(a, s, ui.theme.shellPalette());
@@ -313,7 +311,7 @@ test "Start preview controls align with a compact pinned app header" {
         .{ .action = .close_all, .label = "Close All Windows" },
     };
     var s = spec(.home, "");
-    s.windows = .{ .app_index = 1, .app_name = "Files", .windows = &windows, .actions = &actions, .preview_cards = true, .callbacks = windows_callbacks };
+    s.windows = .{ .app_index = 1, .app_name = "Files", .windows = &windows, .actions = &actions, .callbacks = windows_callbacks };
     var root = try view.build(a, s, ui.theme.shellPalette());
     root.width = .{ .fixed = 432 };
     root.height = .{ .fixed = 430 };
@@ -437,4 +435,64 @@ test "start menu views: an app list count uses the row position and disappears o
     try std.testing.expectEqual(row.kind.row.id, count.kind.button.id);
     view.revealActions(row, null, callbacks);
     try std.testing.expect(count.kind == .container);
+}
+
+test "centred launcher preview pairs keep their width while scrolling and fall back on narrow outputs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const windows = [_]view.windows_view.Window{
+        .{ .title = "First", .detail = "WS 1 · Tiled", .floating = false },
+        .{ .title = "Second", .detail = "WS 1 · Floating", .floating = true },
+        .{ .title = "Third", .detail = "WS 2 · Tiled" },
+    };
+    var s = launcherSpec(.home, "");
+    s.windows = .{
+        .app_index = 1,
+        .app_name = "Terminal",
+        .windows = &windows,
+        .actions = &.{},
+        .preview_columns = 2,
+        .callbacks = windows_callbacks,
+    };
+    for ([_]f32{ 955, 480 }) |panel_width| {
+        s.width = panel_width;
+        const panel_height = 420;
+        var root = try view.build(a, s, ui.theme.shellPalette());
+        root.height = .{ .fixed = panel_height };
+        root.linkParents();
+        ui.measure.measureAtScale(&root, panel_width, panel_height, 1.5);
+        ui.arrange.arrange(&root, 0, 0, panel_width, panel_height);
+        const results = find(&root, "results").?;
+        var cards: view.windows_view.CardIterator = .{ .lines = results.children };
+        const first = cards.next().?;
+        const second = cards.next().?;
+        const last = cards.next().?;
+        try std.testing.expect(cards.next() == null);
+        try std.testing.expectEqual(@as(?usize, 0), view.windows_view.cardIndex(first));
+        try std.testing.expectEqual(@as(?usize, 1), view.windows_view.cardIndex(second));
+        try std.testing.expectEqual(@as(?usize, 2), view.windows_view.cardIndex(last));
+        if (panel_width == 480) {
+            try std.testing.expectEqual(first.computed_x, second.computed_x);
+            try std.testing.expect(second.computed_y > first.computed_y);
+            continue;
+        }
+        try std.testing.expectEqual(first.computed_y, second.computed_y);
+        try std.testing.expect(second.computed_x >= first.computed_x + first.computed_width);
+        try std.testing.expectEqual(first.computed_x, last.computed_x);
+        try std.testing.expectEqual(first.computed_width, last.computed_width);
+        const second_close = find(second, "window_close").?;
+        try std.testing.expect(ui.input.hitTest(&root, second_close.computed_x + 4, second_close.computed_y + 4) == second_close);
+        try std.testing.expectEqual(@as(usize, 1), second_close.kind.button.id);
+        try std.testing.expect(ui.input.hitTest(&root, second.computed_x + 40, second.computed_y + 2) == second);
+        const heading_y = find(&root, "drill_open_windows").?.computed_y;
+        const last_y = last.computed_y;
+        const last_height = last.computed_height;
+        ui.widgets.scroll_container.ensureVisibleChild(results, last.parent.?);
+        try std.testing.expect(last.computed_y < last_y);
+        try std.testing.expectEqual(last_height, last.computed_height);
+        try std.testing.expectEqual(heading_y, find(&root, "drill_open_windows").?.computed_y);
+        ui.widgets.scroll_container.scrollBy(results, -1000);
+        try std.testing.expectEqual(last_y, last.computed_y);
+    }
 }

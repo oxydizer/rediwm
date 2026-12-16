@@ -1,4 +1,4 @@
-//! Live window surfaces for the Start app detail view. UI layout and hit testing
+//! Live window surfaces for the Start and Launcher app detail view. UI layout and hit testing
 //! stay in the widget tree; only intersecting cards borrow preview buffers.
 const std = @import("std");
 const gpa = @import("../main.zig").gpa;
@@ -10,6 +10,7 @@ const projection = @import("../projection.zig");
 const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const StartMenu = @import("StartMenu.zig");
 const Widget = ui.layout.Widget;
+const windows_view = @import("menu_view_windows.zig");
 
 const max_visible = 12;
 const Slot = struct {
@@ -81,12 +82,11 @@ pub const Previews = struct {
     pub fn sync(self: *Previews, menu: *StartMenu, now: i64) void {
         // Keep the fallback card during projection/slide; live previews never
         // become another owner of the opening/closing animation.
-        if (menu.mode != .start or menu.drill == null or menu.state != .open or menu.server.locker != null or
+        if (menu.drill == null or menu.state != .open or menu.server.locker != null or
             !menu.slide.settled(now) or menu.projector.progress(now) < 1 or !menu.buffer_node.node.enabled)
             return self.clear();
         const scroll = menu.resultsScroll() orelse return self.clear();
-        const band = @import("menu_preview_band.zig");
-        const inset: i32 = if (band.enabled(menu)) band.width else 2;
+        const inset = @import("menu_preview_band.zig").width;
         var viewport = boxOf(scroll, 0);
         if (ui.widgets.scroll_container.geometry(scroll)) |bar|
             viewport.width = @min(viewport.width, @as(i32, @intFromFloat(@floor(bar.track.x))) - viewport.x);
@@ -104,8 +104,9 @@ pub const Previews = struct {
         const Visible = struct { id: u64, row: *const Widget, box: wlr.Box, clip: wlr.Box };
         var visible: [max_visible]Visible = undefined;
         var visible_count: usize = 0;
-        for (scroll.children) |*row| {
-            const index = rowIndex(row) orelse continue;
+        var cards: windows_view.CardIterator = .{ .lines = scroll.children };
+        while (cards.next()) |row| {
+            const index = windows_view.cardIndex(row) orelse continue;
             if (index >= menu.drill_windows.len) continue;
             const box = boxOf(row, inset);
             const clip = intersection(box, viewport) orelse continue;
@@ -182,11 +183,6 @@ pub fn committed(menu: *StartMenu, window: *@import("../Toplevel.zig")) void {
         if (binding.followWindow(&slot.content, window) == null) slot.clear();
         menu.wlr_output.scheduleFrame();
     }
-}
-
-fn rowIndex(row: *const Widget) ?usize {
-    if (row.kind != .row or !std.mem.eql(u8, row.name orelse return null, "drill_window")) return null;
-    return row.kind.row.id;
 }
 
 fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {

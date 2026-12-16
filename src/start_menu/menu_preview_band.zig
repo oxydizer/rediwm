@@ -1,4 +1,4 @@
-//! The Start thumbnail's control band uses the compositor's real band
+//! Start and Launcher thumbnail control bands uses the compositor's real band
 //! geometry and command policy. The preview never makes its own tiling rules.
 const std = @import("std");
 const ui = @import("ui");
@@ -6,16 +6,12 @@ const commands = @import("../window_commands.zig");
 const StartMenu = @import("StartMenu.zig");
 const Toplevel = @import("../Toplevel.zig");
 const Widget = ui.layout.Widget;
+const windows_view = @import("menu_view_windows.zig");
 const Slot = ui.window_chrome.Slot;
 
 pub const width: i32 = 6;
 pub const Target = struct { id: u64, slot: Slot };
 const Hit = struct { target: Target, available: bool };
-
-pub fn enabled(menu: *const StartMenu) bool {
-    // Preview rims are independent of the desktop window control style.
-    return menu.mode == .start;
-}
 
 fn eligible(window: *Toplevel) bool {
     // Keep the card's rim after minimizing; the bottom segment restores it.
@@ -31,13 +27,12 @@ fn slotAt(w: i32, h: i32, radius: f32, x: f32, y: f32) ?Slot {
 }
 
 fn hitAt(menu: *StartMenu, x: f32, y: f32) ?Hit {
-    if (!enabled(menu) or menu.drill == null or menu.state != .open or
+    if (menu.drill == null or menu.state != .open or
         !menu.slide.settled(ui.anim.nowMs()) or menu.projector.progress(ui.anim.nowMs()) < 1) return null;
     // The ordinary picker already handles viewport clipping, scrollbar
     // ownership and nested Close / Float buttons before their card row.
     const row = ui.input.hitTest(&menu.root, x, y) orelse return null;
-    if (row.kind != .row or !std.mem.eql(u8, row.name orelse "", "drill_window")) return null;
-    const index = row.kind.row.id;
+    const index = windows_view.cardIndex(row) orelse return null;
     if (index >= menu.drill_windows.len) return null;
     const id = menu.drill_windows[index];
     const window = menu.server.findToplevelById(id) orelse return null;
@@ -52,9 +47,9 @@ fn hitAt(menu: *StartMenu, x: f32, y: f32) ?Hit {
 fn markCard(menu: *StartMenu, target: ?Target) void {
     const want = target orelse return;
     const scroll = menu.resultsScroll() orelse return;
-    for (scroll.children) |*row| {
-        if (row.kind != .row or !std.mem.eql(u8, row.name orelse "", "drill_window")) continue;
-        const index = row.kind.row.id;
+    var cards: windows_view.CardIterator = .{ .lines = scroll.children };
+    while (cards.next()) |row| {
+        const index = windows_view.cardIndex(row) orelse continue;
         if (index >= menu.drill_windows.len or menu.drill_windows[index] != want.id) continue;
         row.markPaintDirty();
         return;
@@ -97,7 +92,6 @@ pub fn release(menu: *StartMenu, x: f32, y: f32, primary: bool) bool {
 
 pub fn paint(owner: ?*anyopaque, row: *const Widget, renderer: *ui.paint.Renderer) void {
     const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    if (!enabled(menu)) return;
     const index = row.kind.row.id;
     if (index >= menu.drill_windows.len) return;
     const id = menu.drill_windows[index];

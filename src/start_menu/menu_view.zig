@@ -103,10 +103,10 @@ pub fn build(a: Allocator, spec: Spec, theme: Theme) !Widget {
     try kids.append(a, try header(a, spec, theme));
     try kids.append(a, hairline(theme));
     if (spec.error_msg) |msg| try kids.append(a, try banner(a, msg, theme));
-    if (spec.windows) |windows| if (windows.preview_cards) {
+    if (spec.windows) |windows| {
         try kids.append(a, try windows_view.appHeader(a, spec.callbacks.owner, windows, theme, body_pad_x));
         try kids.append(a, try windows_view.openWindowsHeading(a, theme, body_pad_x, windows.windows.len));
-    };
+    }
     try kids.append(a, try body(a, spec, theme));
     try kids.append(a, hairline(theme));
     try kids.append(a, try footer(a, spec, theme));
@@ -196,7 +196,7 @@ fn body(a: Allocator, spec: Spec, theme: Theme) !Widget {
         .kind = .{ .scroll_container = .{ .underlay = if (spec.windows == null and !spec.two_column_rows and showsList(spec)) if (spec.callbacks.highlights) |paint| .{ .owner = spec.callbacks.owner, .paint = paint } else null else null } },
         .direction = .column,
         .gap = if (spec.windows != null or showsList(spec)) 2 else 0,
-        .padding = .{ .top = if (spec.windows) |windows| if (windows.preview_cards) 0 else 8 else 8, .bottom = 8, .left = body_pad_x, .right = body_pad_x },
+        .padding = .{ .top = if (spec.windows != null) 0 else 8, .bottom = 8, .left = body_pad_x, .right = body_pad_x },
         .width = .{ .percent = 1 },
         .height = .{ .flex = 1 },
         .children = try kids.toOwnedSlice(a),
