@@ -24,6 +24,9 @@ pub const Report = enum(u8) {
     /// That session took control of its VT and asks for it to be brought
     /// to the front.
     session_vt = 'V',
+    /// The session is logging out and shows only its wallpaper: start the
+    /// greeter beside it, then stop it (`plans/greeter-handover.md`, stage 6).
+    session_leaving = 'L',
     /// setcred/open_session/fork failed; then its text. The worker exits next.
     session_failed = 'X',
     session_ended = 'E',
@@ -119,7 +122,8 @@ pub const Start = struct {
     /// The session's own VT when it starts beside a live greeter; 0: `Init.vt`.
     vt: u32 = 0,
     /// Give the session a pipe (`REDIWM_DM_READY_FD`) and report what it
-    /// writes there: `V` as `session_vt`, `R` as `session_ready`.
+    /// writes there: `V` as `session_vt`, `R` as `session_ready`, `L` as
+    /// `session_leaving`. A greeter's pipe only asks for its VT.
     ready: bool = false,
     /// Plymouth's deactivated splash is on screen (`plymouth.zig`): the
     /// session gets `REDIWM_DM_SPLASH=1` and may start from that frame.

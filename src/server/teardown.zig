@@ -29,6 +29,7 @@ pub fn deinit(server: *Server) void {
     @import("../world/panorama.zig").close(server);
     server.startup_tasks.deinit();
     server.reveal.deinit();
+    @import("../session/logout.zig").deinit();
     server.session_startup.deinit();
     server.app_colors.deinit();
     if (!already_terminating) {

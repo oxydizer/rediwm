@@ -92,6 +92,7 @@ pub fn controlsAt(self: *Lock, x: f64, y: f64) ?ControlsAt {
 
 /// The pointer moved: continues a drag, else follows the hover.
 pub fn pointerMoved(self: *Lock, x: f64, y: f64) void {
+    if (self.leave.active) return;
     if (self.controls.drag != null) {
         const before = self.controls.revision;
         self.controls.dragTo(self.server, @floatCast(x));

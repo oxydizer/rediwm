@@ -92,7 +92,7 @@ pub fn executeAction(server: *Server, action: Action) void {
         .focus_up => focusDirection(server, .up),
         .focus_down => focusDirection(server, .down),
         .lock_screen => @import("../session/lock.zig").Lock.start(server),
-        .quit => server.terminate(),
+        .quit => @import("../session/logout.zig").request(server),
         .poweroff => if (server.power) |manager| manager.requestPowerOff(),
         .reboot => if (server.power) |manager| manager.requestReboot(),
         .@"suspend" => if (server.power) |manager| manager.requestSuspend(),

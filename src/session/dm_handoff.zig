@@ -13,6 +13,14 @@
 //!   to the active session (polkit `chvt`).
 //! * `R` (ready), once the first frame reached a screen, after which
 //!   rediwm-dm stops the greeter.
+//! * `L` (leaving), at logout, once the desktop has faded to its wallpaper
+//!   (`session/logout.zig`, stage 6): rediwm-dm starts a greeter beside the
+//!   session, which inherits that frame, and stops the session once the
+//!   greeter is ready.
+//!
+//! A greeter that rediwm-dm starts beside a logging-out session gets the
+//! pipe too, only to ask for its VT with `V`, and inherits the session's
+//! last frame.
 //!
 //! rediwm-dm only ever activates the VT it gave this session. Without the
 //! variable (direct starts, other display managers) nothing happens.
@@ -27,7 +35,7 @@ const wl = @import("wayland").server.wl;
 
 const log = std.log.scoped(.session);
 
-/// The ready pipe's write end, until `ready` has written to it.
+/// The pipe's write end, until `leaving` has written to it.
 var ready_fd: i32 = -1;
 /// Started by rediwm-dm beside a live greeter, whose last frame is on screen.
 var beside_greeter = false;
@@ -63,11 +71,25 @@ fn askForVt(_: ?*anyopaque) void {
     log.info("asked rediwm-dm to bring this session's VT to the front", .{});
 }
 
-/// The first frame is on screen: rediwm-dm may stop the greeter.
+/// The first frame is on screen: rediwm-dm may stop the greeter. The pipe
+/// stays open for `leaving`.
 pub fn ready() void {
-    if (!send("R")) return;
-    _ = std.posix.system.close(ready_fd);
+    _ = send("R");
+}
+
+/// Whether rediwm-dm can take over at logout (`leaving`).
+pub fn canLeave() bool {
+    return ready_fd >= 0;
+}
+
+/// Logout: the desktop has faded to its wallpaper, which stays on screen.
+/// rediwm-dm starts the greeter beside this session and then stops it.
+/// False when rediwm-dm cannot be told: the caller exits at once.
+pub fn leaving() bool {
+    const sent = send("L");
+    if (ready_fd >= 0) _ = std.posix.system.close(ready_fd);
     ready_fd = -1;
+    return sent;
 }
 
 fn send(byte: *const [1]u8) bool {

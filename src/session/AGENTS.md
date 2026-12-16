@@ -61,6 +61,14 @@ ext-session-lock) are in the root `AGENTS.md`.
   that frame stays on screen for the session to rise out of
   (`plans/greeter-handover.md`). `Reveal.cover` (fade to black) is only for
   a greeter that is replaced (`.disconnected`).
+* **Logout from a rediwm-dm session** (`logout.zig`, stage 6) is that way
+  out in reverse: a lock covers the desktop at once (no input to apps, no
+  window in the handed-over frame, which the greeter can read back), its
+  wallpaper fades in with no lock background or UI (`from_desktop`), night
+  light eases off, and `dm_handoff.leaving` tells rediwm-dm, which starts
+  the greeter beside the session and stops it with SIGTERM. The lock takes
+  no input on the way out. Without rediwm-dm's pipe, logout terminates at
+  once.
 
 * `Lock.covered()` releases the lock-before-sleep inhibitor; the builtin lock
   also sets `Output.lock_commit_pending`.

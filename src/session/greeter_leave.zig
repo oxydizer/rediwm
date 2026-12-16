@@ -9,6 +9,12 @@
 //! its own VT keeps the greeter, and so its frame, until the session's
 //! first frame is on screen (`plans/greeter-handover.md`, stages 1 and 2).
 //!
+//! A session logging out takes the same way out in reverse (`logout.zig`,
+//! stage 6): a lock covers the desktop with the account's wallpaper, which
+//! fades in from nothing over the windows and panels (`from_desktop`), the
+//! login UI never shows, and night light eases off. Its `done` tells
+//! rediwm-dm, which starts the greeter beside it.
+//!
 //! Each output steps through `Quiet`: `.settled` once a frame is built with
 //! the fade finished, `.flipping` once that frame is committed, `.shown`
 //! once it is presented (or when the frame had nothing to commit, as the
@@ -35,8 +41,12 @@ pub const State = struct {
     active: bool = false,
     /// Every lit output shows the quiet frame (or the bound timer ran out).
     shown: bool = false,
-    /// rediwm-dm closed the connection after accepting the session.
+    /// rediwm-dm closed the connection after accepting the session. A
+    /// logging-out session starts released: nothing else holds it.
     released: bool = false,
+    /// A session logging out: the wallpaper fades in over the desktop
+    /// instead of the login UI fading off it.
+    from_desktop: bool = false,
     fade: anim.Anim = .{},
     timer: ?*wl.EventSource = null,
     done: ?*const fn (*Server) void = null,
@@ -77,6 +87,15 @@ pub fn begin(lock: *Lock, done: *const fn (*Server) void) void {
     timer.timerUpdate(bound) catch {};
 }
 
+/// How much of night light a logging-out session still shows: it eases off
+/// with the fade, because the greeter has none and its first frame is the
+/// session's last (the HDR encode bakes the adjustment into it).
+pub fn nightLightStrength(server: *Server) f64 {
+    const lock = server.locker orelse return 1;
+    if (!lock.leave.active or !lock.leave.from_desktop) return 1;
+    return 1 - std.math.clamp(@as(f64, lock.leave.fade.value(anim.nowMs())), 0, 1);
+}
+
 pub fn deinit(lock: *Lock) void {
     if (lock.leave.timer) |timer| timer.remove();
     lock.leave.timer = null;
@@ -91,9 +110,18 @@ pub fn apply(view: *View, output: *Output, lock: *const Lock) bool {
     view.caret.hide();
     view.trace.hide();
     view.hideControls();
-    view.ui_node.setOpacity(1 - progress);
-    const base = ui.theme.global.lock_wallpaper_opacity;
-    view.wallpaper.setOpacity(base + (1 - base) * progress);
+    if (lock.leave.from_desktop) {
+        // No lock background and no UI: only the wallpaper, rising over
+        // the desktop, so the screen crossfades to it.
+        view.guard.node.setEnabled(false);
+        view.ui_node.setOpacity(0);
+        view.wallpaper.setOpacity(progress);
+        output.server.night_light.retargetOutput(output);
+    } else {
+        view.ui_node.setOpacity(1 - progress);
+        const base = ui.theme.global.lock_wallpaper_opacity;
+        view.wallpaper.setOpacity(base + (1 - base) * progress);
+    }
     if (!lock.leave.fade.settled(now)) return true;
     if (output.greeter_quiet == .none) output.greeter_quiet = .settled;
     // A settled frame whose commit failed asks for another.
@@ -155,6 +183,6 @@ fn finish(lock: *Lock) void {
     if (!lock.leave.shown or !lock.leave.released) return;
     const done = lock.leave.done orelse return;
     lock.leave.done = null;
-    log.info("released by rediwm-dm; exiting", .{});
+    if (!lock.leave.from_desktop) log.info("released by rediwm-dm; exiting", .{});
     done(lock.server);
 }

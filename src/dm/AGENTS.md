@@ -29,6 +29,15 @@ Runs as root. The greeter (`rediwm --greeter`) is untrusted input.
   greeter. Other sessions, and `--test`, keep the old order (greeter exits,
   then the session starts on `config.vt`). Never make a VT foreground while it
   is in text mode.
+* **Logout beside the greeter** (stage 6, `beginLeave`): the pipe stays open
+  after `R`. At logout the session covers itself with its wallpaper alone
+  and writes `L` (`session_leaving`). If it runs on a VT of its own
+  (`session_vt`), the daemon starts a greeter on `config.vt` with a pipe of
+  its own (fd 4; fd 3 is its connection) on which it asks for that VT (`V`)
+  once in graphics mode; it inherits the session's frame, and on
+  `greeter_ready` the session gets SIGTERM. A greeter that exits, a session
+  that ends first, or `leave_timeout_ms` falls back to the old order. Any
+  other session is stopped at once on `L`.
 * **Plymouth at boot** (`plymouth.zig`; the unit conflicts with
   `plymouth-quit.service` like `gdm.service`): before the first greeter or
   autologin, the daemon runs `plymouth --ping`; if Plymouth runs without a

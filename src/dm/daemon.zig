@@ -25,6 +25,9 @@ const handoff_timeout_ms = 5000;
 /// How long a session on its own VT gets to put its first frame on screen
 /// while the greeter's last frame waits under it.
 const overlap_timeout_ms = 10_000;
+/// How long a logging-out session keeps its last frame up for the greeter
+/// starting beside it, before it is stopped anyway.
+const leave_timeout_ms = 10_000;
 /// After SIGTERM, how long before the greeter's worker is killed outright.
 /// Longer than the worker's own escalation, so the worker can clean up.
 const greeter_kill_ms = 10_000;
@@ -54,7 +57,7 @@ fn testUserValidator(user: []const u8, _: ws.UidRange) bool {
 
 const Worker = struct { pid: linux.pid_t, ctrl: c_int };
 const WorkerKind = enum { greeter, login, autologin };
-const Timer = enum { none, handoff_deadline, greeter_kill, greeter_restart };
+const Timer = enum { none, handoff_deadline, greeter_kill, greeter_restart, leave_deadline };
 
 pub const Daemon = struct {
     config: config_mod.Config,
@@ -91,6 +94,13 @@ pub const Daemon = struct {
     /// keeps its last frame up until the session reports its first one
     /// (`session_ready`). Its VT, or null.
     overlap_vt: ?u32 = null,
+    /// The VT of the running session, when it got one of its own.
+    session_vt: ?u32 = null,
+    /// The session is logging out (`session_leaving`) and keeps its
+    /// wallpaper on screen while a greeter starts beside it, which asks for
+    /// `config.vt` and inherits that frame. The session is stopped once the
+    /// greeter is ready (stage 6).
+    leaving: bool = false,
     login_started_ns: u64 = 0,
     stopping: bool = false,
     /// The boot splash, kept on screen until the first greeter or autologin
@@ -363,6 +373,7 @@ pub const Daemon = struct {
             .none => {},
             .greeter_ready => {
                 self.splashCovered();
+                self.endLeave("the greeter is on screen; stopping the session");
                 @import("notify.zig").greeterReady() catch |err| {
                     log.err("cannot publish greeter readiness: {}", .{err});
                     self.dropGreeter("readiness notification failed");
@@ -471,6 +482,7 @@ pub const Daemon = struct {
         };
         log.info("starting the session on VT {d} beside the greeter", .{vt});
         self.overlap_vt = vt;
+        self.session_vt = vt;
         self.relay.reset();
         self.arm(.handoff_deadline, overlap_timeout_ms);
         return true;
@@ -501,6 +513,37 @@ pub const Daemon = struct {
             self.killLogin();
             self.startGreeter();
         };
+    }
+
+    // ---- logout: session out, greeter in ---------------------------------
+
+    /// The session is logging out with only its wallpaper on screen. A
+    /// session on a VT of its own keeps that frame while a greeter starts on
+    /// `config.vt`; any other is stopped at once, and its exit brings the
+    /// greeter the old way.
+    fn beginLeave(self: *Daemon) void {
+        const worker = self.user orelse return;
+        if (self.stopping or self.leaving) return;
+        const own_vt = if (self.session_vt) |vt| vt != self.config.vt else false;
+        if (self.is_test or !own_vt or self.greeter != null or self.timer == .greeter_restart) {
+            log.info("the session is logging out; stopping it", .{});
+            _ = linux.kill(worker.pid, .TERM);
+            return;
+        }
+        log.info("the session on VT {d} is logging out; starting the greeter beside it", .{self.session_vt.?});
+        self.leaving = true;
+        self.arm(.leave_deadline, leave_timeout_ms);
+        self.startGreeter();
+    }
+
+    /// Ends a logout hand-over, if one runs: the session is stopped.
+    fn endLeave(self: *Daemon, reason: []const u8) void {
+        if (!self.leaving) return;
+        self.leaving = false;
+        if (self.timer == .leave_deadline) self.arm(.none, 0);
+        const worker = self.user orelse return;
+        log.info("{s}", .{reason});
+        _ = linux.kill(worker.pid, .TERM);
     }
 
     fn sendStart(self: *Daemon, worker: Worker, exec: []const u8, desktop: []const u8, desktops: []const u8) !void {
@@ -539,8 +582,13 @@ pub const Daemon = struct {
         const text = payload[1..];
         switch (@as(proto.Report, @fromBackingInt(@intCast(payload[0])))) {
             // Only a greeter started while the splash is held inherits it.
-            .auth_ok => self.sendStartOn(worker, self.config.greeter_command, "", "", 0, false, self.plymouth.held()) catch |err|
+            // Beside a leaving session it gets a pipe to ask for its VT.
+            .auth_ok => self.sendStartOn(worker, self.config.greeter_command, "", "", 0, self.leaving, self.plymouth.held()) catch |err|
                 log.err("cannot start the greeter: {}", .{err}),
+            .session_vt => if (self.leaving) {
+                log.info("the greeter took control of VT {d}; bringing it to the front", .{self.config.vt});
+                vt_mod.request(self.config.vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ self.config.vt, err });
+            },
             .denied, .failed => log.err("cannot open the greeter account '{s}': {s}", .{ self.config.greeter_user, text }),
             .session_failed => log.err("cannot open the greeter session: {s}", .{text}),
             .session_ended => log.info("greeter exited (wait status {s})", .{text}),
@@ -573,6 +621,7 @@ pub const Daemon = struct {
                 log.info("the session on VT {d} is on screen; stopping the greeter", .{vt});
                 self.endOverlap();
             } else self.splashCovered(),
+            .session_leaving => self.beginLeave(),
             .session_failed => log.err("cannot open the session: {s}", .{text}),
             .session_ended => log.info("session ended (wait status {s})", .{text}),
             else => if (self.user_autologin) {
@@ -621,6 +670,9 @@ pub const Daemon = struct {
         if (self.timer == .greeter_kill) self.arm(.none, 0);
         if (self.stopping) return;
         self.dropSplash();
+        // The session's frame has nothing to hand over to any more: stop it,
+        // and its exit brings a greeter the old way (activate, blank).
+        self.endLeave("the greeter exited while the session was logging out; stopping the session");
         if (self.handoff) return self.finishHandoff();
         // Gone before the session drew: nothing is left under it, so its VT
         // has to come forward now.
@@ -657,7 +709,19 @@ pub const Daemon = struct {
         const was_autologin = self.user_autologin;
         self.session_running = false;
         self.user_autologin = false;
+        self.session_vt = null;
         if (self.stopping or self.handoff) return;
+        if (self.leaving) {
+            // Gone before the greeter drew: nothing will repaint the
+            // session's VT, so the greeter's comes forward now.
+            self.leaving = false;
+            if (self.timer == .leave_deadline) self.arm(.none, 0);
+            if (self.greeter != null) {
+                log.warn("the session ended while the greeter was starting; switching to VT {d}", .{self.config.vt});
+                vt_mod.request(self.config.vt) catch {};
+                return;
+            }
+        }
         if (was_autologin) self.dropSplash();
         if (self.overlap_vt != null) {
             // The session failed before its first frame. The greeter's VT
@@ -717,6 +781,11 @@ pub const Daemon = struct {
                 _ = linux.kill(greeter.pid, .KILL);
             },
             .greeter_restart => if (self.greeter == null and !self.handoff) self.startGreeter(),
+            .leave_deadline => if (self.leaving) {
+                log.warn("the greeter did not come up beside the logging-out session; switching to VT {d}", .{self.config.vt});
+                vt_mod.request(self.config.vt) catch {};
+                self.endLeave("stopping the session");
+            },
         }
     }
 

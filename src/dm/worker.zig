@@ -127,7 +127,8 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
 /// Waits for the session child. A termination signal ends its process group
 /// (SIGTERM, then SIGKILL after `stop_grace_ms`); returns the wait status.
 /// Waits for the session, forwarding a stop signal, and reports the bytes it
-/// writes on `ready_fd` (or -1): `V` as `session_vt`, `R` as `session_ready`.
+/// writes on `ready_fd` (or -1): `V` as `session_vt`, `R` as `session_ready`,
+/// `L` as `session_leaving`.
 fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u32 {
     var ready = ready_fd;
     defer if (ready >= 0) {
@@ -154,13 +155,14 @@ fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u3
                 var done = linux.errno(got) != .SUCCESS or got == 0;
                 if (!done) for (bytes[0..got]) |byte| switch (byte) {
                     'V' => report(ctrl_fd, .session_vt, ""),
-                    'R' => {
-                        report(ctrl_fd, .session_ready, "");
+                    'R' => report(ctrl_fd, .session_ready, ""),
+                    'L' => {
+                        report(ctrl_fd, .session_leaving, "");
                         done = true;
                     },
                     else => done = true,
                 };
-                // After `R` (or EOF, or anything else) nothing more is read.
+                // After `L` (or EOF, or anything else) nothing more is read.
                 if (done) {
                     _ = linux.close(ready);
                     ready = -1;
@@ -240,7 +242,8 @@ fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, deskt
     if (!has_path) try list.append(a, "PATH=" ++ default_path);
     if (desktops.len > 0) try list.append(a, try std.fmt.allocPrintSentinel(a, "XDG_CURRENT_DESKTOP={s}", .{desktops}, 0));
     if (greeter) try list.append(a, "REDIWM_GREETER_FD=3");
-    if (ready) try list.append(a, "REDIWM_DM_READY_FD=3");
+    // The greeter's connection holds fd 3.
+    if (ready) try list.append(a, if (greeter) "REDIWM_DM_READY_FD=4" else "REDIWM_DM_READY_FD=3");
     if (splash) try list.append(a, "REDIWM_DM_SPLASH=1");
     if (!greeter and login_started_ns != 0) try list.append(a, try std.fmt.allocPrintSentinel(a, "REDIWM_LOGIN_STARTED_NS={d}", .{login_started_ns}, 0));
     return list.toOwnedSliceSentinel(a, null);
@@ -293,14 +296,25 @@ fn execSession(
     }
     _ = c.chdir(acct.home.ptr);
 
-    // The greeter's daemon socket is the only fd beyond stdio it inherits.
-    // fd 3 is the greeter's connection or a login session's ready pipe.
-    const kept = if (greeter_fd >= 0) greeter_fd else ready_fd;
-    if (kept >= 0) {
-        if (kept != 3) _ = c.dup2(kept, 3);
-        _ = linux.fcntl(3, linux.F.SETFD, 0);
+    // Beyond stdio a session inherits only these, in this order: the
+    // greeter's daemon socket, then the ready pipe (a login session's, or a
+    // greeter's started beside a leaving session).
+    // Both are copied above the slots before either is placed, so placing
+    // one never closes the other.
+    var high = [2]c_int{ -1, -1 };
+    for ([_]c_int{ greeter_fd, ready_fd }, &high) |kept, *copy| {
+        if (kept < 0) continue;
+        copy.* = c.fcntl(kept, c.F_DUPFD, @as(c_int, 16));
+        if (copy.* < 0) linux.exit_group(1);
     }
-    _ = linux.close_range(if (kept >= 0) 4 else 3, std.math.maxInt(linux.fd_t), .{ .UNSHARE = false, .CLOEXEC = false });
+    var next: c_int = 3;
+    for (high) |copy| {
+        if (copy < 0) continue;
+        _ = c.dup2(copy, next);
+        _ = linux.fcntl(next, linux.F.SETFD, 0);
+        next += 1;
+    }
+    _ = linux.close_range(@intCast(next), std.math.maxInt(linux.fd_t), .{ .UNSHARE = false, .CLOEXEC = false });
 
     if (is_greeter) {
         // Nothing the greeter runs needs to gain privileges (power actions

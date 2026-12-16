@@ -156,6 +156,9 @@ pub fn keyRepeats(self: *const Lock, sym: xkb.Keysym, utf8: []const u8) bool {
 }
 
 pub fn key(self: *Lock, sym: xkb.Keysym, utf8: []const u8, mods: wlr.Keyboard.ModifierMask) void {
+    // On the way out (the greeter's, or a session's logout) the screen
+    // shows no UI to answer: nothing may unlock or change it.
+    if (self.leave.active) return;
     self.caps = mods.caps;
     self.caret_edit_ms = anim.nowMs();
     defer self.changed();
@@ -241,6 +244,7 @@ pub fn activate(self: *Lock, focus: u8) void {
 }
 
 pub fn click(self: *Lock, x: f64, y: f64) void {
+    if (self.leave.active) return;
     if (self.controlsAt(x, y)) |at| {
         self.showControls(at.hit.kind);
         switch (at.hit.part) {
