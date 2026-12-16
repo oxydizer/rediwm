@@ -178,6 +178,9 @@ fn start(init: std.process.Init, mode: Next) !Next {
     }
     if (!server.greeter_mode and @import("session/activation.zig").takeRequest(init.minimal.environ, "renderer-fallback"))
         server.renderer_fallback = true;
+    // A session rediwm-dm starts beside the greeter switches to its own VT
+    // now, while the greeter's last frame is still on screen.
+    @import("session/dm_handoff.zig").activate(&server, init.minimal.environ);
     server.reveal.arm(&server);
     try server.startup_tasks.start(&server);
     try server.session_startup.start(&server);

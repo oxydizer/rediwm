@@ -105,6 +105,7 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
             // exits, so the session can rise out of it, not out of black.
             @import("greeter_leave.zig").begin(self, Server.terminate);
         },
+        .released => @import("greeter_leave.zig").release(self),
         .disconnected => {
             self.status = i18n.tr("Lost contact with login service. Try again.");
             std.log.info("greeter: lost the rediwm-dm connection; exiting so it starts a new greeter", .{});

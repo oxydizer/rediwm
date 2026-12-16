@@ -12,3 +12,16 @@ Runs as root. The greeter (`rediwm --greeter`) is untrusted input.
   opened a user session. Root never reads appearance files. The shared parent
   stays root-owned and not writable by users; never follow or chown an existing
   user-controlled entry. Test mode must not provision system directories.
+* **Hand-off beside the greeter** (`daemon.zig` `beginOverlap`): a session
+  whose `DesktopNames` starts with `rediwm` gets the first free VT
+  (`vt.allocate`) and a ready pipe (`Start.vt`, `Start.ready`; the worker
+  passes it as fd 3, `REDIWM_DM_READY_FD`). The greeter keeps its
+  connection and its last frame on `config.vt`; the session switches to its
+  own VT itself (`session/dm_handoff.zig`) and writes one byte on its first
+  presented frame, which the worker reports as `session_ready`. Only then
+  does the daemon close the greeter's connection and stop it. A session that
+  ends before that brings `config.vt` back and replaces the greeter; no
+  report within `overlap_timeout_ms` activates the session's VT and stops the
+  greeter. Other sessions, and `--test`, keep the old order (greeter exits,
+  then the session starts on `config.vt`). Never make a VT foreground while it
+  is in text mode.

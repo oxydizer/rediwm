@@ -33,8 +33,11 @@ pub const Event = union(enum) {
     /// Wrong credentials. The conversation is being cancelled.
     rejected,
     failed: []const u8,
-    /// rediwm-dm accepted the session; the greeter must now exit.
+    /// rediwm-dm accepted the session; the greeter leaves its login UI.
     started,
+    /// After `started`: rediwm-dm closed the connection, so the greeter's
+    /// last frame is no longer needed on screen and it may exit.
+    released,
     /// The daemon connection is gone. It is inherited, never reopened, so
     /// the greeter exits and rediwm-dm starts a fresh one.
     disconnected,
@@ -237,7 +240,7 @@ pub const Greeter = struct {
     fn lost(self: *Greeter) void {
         const done = self.phase == .done;
         self.disconnect();
-        if (!done) self.emit(.disconnected);
+        self.emit(if (done) .released else .disconnected);
     }
 
     fn emit(self: *Greeter, event: Event) void {

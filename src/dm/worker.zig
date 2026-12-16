@@ -71,12 +71,13 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
     // The daemon cancels by closing the socket.
     const start_bytes = proto.readFrame(ctrl_fd, &frame_buf) catch return 0;
     const start = try std.json.parseFromSliceLeaky(proto.Start, a, start_bytes, .{ .allocate = .alloc_always });
+    const vt = if (start.vt != 0) start.vt else init.vt;
 
     // pam_systemd reads these when registering the logind session.
     _ = rediwm_pam_putenv(pamh, "XDG_SESSION_TYPE=wayland");
     _ = rediwm_pam_putenv(pamh, if (is_greeter) "XDG_SESSION_CLASS=greeter" else "XDG_SESSION_CLASS=user");
     _ = rediwm_pam_putenv(pamh, "XDG_SEAT=seat0");
-    _ = rediwm_pam_putenv(pamh, (try std.fmt.allocPrintSentinel(a, "XDG_VTNR={d}", .{init.vt}, 0)).ptr);
+    _ = rediwm_pam_putenv(pamh, (try std.fmt.allocPrintSentinel(a, "XDG_VTNR={d}", .{vt}, 0)).ptr);
     if (start.desktop.len > 0) _ = rediwm_pam_putenv(pamh, (try std.fmt.allocPrintSentinel(a, "XDG_SESSION_DESKTOP={s}", .{start.desktop}, 0)).ptr);
 
     pam_status = rediwm_pam_setcred(pamh, PAM_ESTABLISH_CRED);
@@ -103,17 +104,21 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
         return 1;
     }
 
-    const env = try sessionEnv(a, pamh, init.user, start.desktops, greeter_fd >= 0, start.login_started_ns);
+    // The session writes one byte here once its first frame is on screen.
+    var ready = [2]i32{ -1, -1 };
+    if (start.ready and linux.errno(linux.pipe2(&ready, .{ .CLOEXEC = true })) != .SUCCESS) ready = .{ -1, -1 };
+    const env = try sessionEnv(a, pamh, init.user, start.desktops, greeter_fd >= 0, start.login_started_ns, ready[1] >= 0);
     const fork_rc = linux.fork();
     if (linux.errno(fork_rc) != .SUCCESS) {
         report(ctrl_fd, .session_failed, "fork failed");
         return 1;
     }
     const pid: linux.pid_t = @intCast(fork_rc);
-    if (pid == 0) execSession(a, init, start.exec, user_z, env, greeter_fd, is_test, is_greeter);
+    if (pid == 0) execSession(a, vt, start.exec, user_z, env, greeter_fd, ready[1], is_test, is_greeter);
+    if (ready[1] >= 0) _ = linux.close(ready[1]);
 
     report(ctrl_fd, .session_started, "");
-    const status = supervise(pid, @intCast(signal_fd));
+    const status = supervise(pid, @intCast(signal_fd), ctrl_fd, ready[0]);
     var buf: [32]u8 = undefined;
     report(ctrl_fd, .session_ended, std.fmt.bufPrint(&buf, "{d}", .{status}) catch "");
     return 0;
@@ -121,7 +126,13 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
 
 /// Waits for the session child. A termination signal ends its process group
 /// (SIGTERM, then SIGKILL after `stop_grace_ms`); returns the wait status.
-fn supervise(pid: linux.pid_t, signal_fd: i32) u32 {
+/// Waits for the session, forwarding a stop signal, and reports its first
+/// byte on `ready_fd` (or -1) as `session_ready`.
+fn supervise(pid: linux.pid_t, signal_fd: i32, ctrl_fd: c_int, ready_fd: i32) u32 {
+    var ready = ready_fd;
+    defer if (ready >= 0) {
+        _ = linux.close(ready);
+    };
     if (platform.child.Handle.open(pid)) |process| {
         defer process.close();
         var deadline: ?i64 = null;
@@ -130,12 +141,22 @@ fn supervise(pid: linux.pid_t, signal_fd: i32) u32 {
             var fds = [_]linux.pollfd{
                 .{ .fd = process.fd, .events = linux.POLL.IN, .revents = 0 },
                 .{ .fd = signal_fd, .events = linux.POLL.IN, .revents = 0 },
+                .{ .fd = ready, .events = linux.POLL.IN, .revents = 0 },
             };
             const timeout: i32 = if (deadline) |at| @intCast(@max(0, at - monotonicMs())) else -1;
             const result = linux.poll(&fds, fds.len, timeout);
             if (linux.errno(result) == .INTR) continue;
             if (linux.errno(result) != .SUCCESS) break;
             if (fds[0].revents != 0) break;
+            if (fds[2].revents != 0) {
+                var byte: [1]u8 = undefined;
+                const got = linux.read(ready, &byte, 1);
+                if (linux.errno(got) == .SUCCESS and got == 1) report(ctrl_fd, .session_ready, "");
+                // One byte is the whole message; EOF means it never came.
+                _ = linux.close(ready);
+                ready = -1;
+                continue;
+            }
             if (fds[1].revents != 0) {
                 var info: linux.signalfd_siginfo = undefined;
                 _ = linux.read(signal_fd, std.mem.asBytes(&info).ptr, @sizeOf(linux.signalfd_siginfo));
@@ -184,10 +205,10 @@ fn account(a: std.mem.Allocator, user_z: [:0]const u8) Account {
 
 /// The child's environment: PAM's (XDG_RUNTIME_DIR, XDG_SESSION_ID...) plus
 /// the account's identity. Keys we set ourselves are never taken from PAM.
-fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, desktops: []const u8, greeter: bool, login_started_ns: u64) ![:null]?[*:0]const u8 {
+fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, desktops: []const u8, greeter: bool, login_started_ns: u64, ready: bool) ![:null]?[*:0]const u8 {
     const user_z = try a.dupeSentinel(u8, user, 0);
     const acct = account(a, user_z);
-    const owned = [_][]const u8{ "HOME", "USER", "LOGNAME", "SHELL", "XDG_CURRENT_DESKTOP", "REDIWM_GREETER_FD", "REDIWM_LOGIN_STARTED_NS" };
+    const owned = [_][]const u8{ "HOME", "USER", "LOGNAME", "SHELL", "XDG_CURRENT_DESKTOP", "REDIWM_GREETER_FD", "REDIWM_LOGIN_STARTED_NS", "REDIWM_DM_READY_FD" };
     var list: std.ArrayList(?[*:0]const u8) = .empty;
     var has_path = false;
     if (rediwm_pam_getenvlist(pamh)) |pam_env| {
@@ -209,6 +230,7 @@ fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, deskt
     if (!has_path) try list.append(a, "PATH=" ++ default_path);
     if (desktops.len > 0) try list.append(a, try std.fmt.allocPrintSentinel(a, "XDG_CURRENT_DESKTOP={s}", .{desktops}, 0));
     if (greeter) try list.append(a, "REDIWM_GREETER_FD=3");
+    if (ready) try list.append(a, "REDIWM_DM_READY_FD=3");
     if (!greeter and login_started_ns != 0) try list.append(a, try std.fmt.allocPrintSentinel(a, "REDIWM_LOGIN_STARTED_NS={d}", .{login_started_ns}, 0));
     return list.toOwnedSliceSentinel(a, null);
 }
@@ -217,11 +239,12 @@ fn sessionEnv(a: std.mem.Allocator, pamh: *pam_handle_t, user: []const u8, deskt
 /// needs was allocated before fork.
 fn execSession(
     a: std.mem.Allocator,
-    init: proto.Init,
+    vt: u32,
     exec: []const u8,
     user_z: [:0]const u8,
     env: [:null]?[*:0]const u8,
     greeter_fd: c_int,
+    ready_fd: i32,
     is_test: bool,
     is_greeter: bool,
 ) noreturn {
@@ -239,7 +262,7 @@ fn execSession(
 
     const acct = account(a, user_z);
     if (!is_test) {
-        const tty = std.fmt.allocPrintSentinel(a, "/dev/tty{d}", .{init.vt}, 0) catch linux.exit_group(1);
+        const tty = std.fmt.allocPrintSentinel(a, "/dev/tty{d}", .{vt}, 0) catch linux.exit_group(1);
         const tty_rc = linux.open(tty.ptr, .{ .ACCMODE = .RDWR }, 0);
         const tty_fd: c_int = if (linux.errno(tty_rc) == .SUCCESS) @intCast(tty_rc) else -1;
         if (tty_fd >= 0) {
@@ -260,11 +283,13 @@ fn execSession(
     _ = c.chdir(acct.home.ptr);
 
     // The greeter's daemon socket is the only fd beyond stdio it inherits.
-    if (greeter_fd >= 0) {
-        if (greeter_fd != 3) _ = c.dup2(greeter_fd, 3);
+    // fd 3 is the greeter's connection or a login session's ready pipe.
+    const kept = if (greeter_fd >= 0) greeter_fd else ready_fd;
+    if (kept >= 0) {
+        if (kept != 3) _ = c.dup2(kept, 3);
         _ = linux.fcntl(3, linux.F.SETFD, 0);
     }
-    _ = linux.close_range(if (greeter_fd >= 0) 4 else 3, std.math.maxInt(linux.fd_t), .{ .UNSHARE = false, .CLOEXEC = false });
+    _ = linux.close_range(if (kept >= 0) 4 else 3, std.math.maxInt(linux.fd_t), .{ .UNSHARE = false, .CLOEXEC = false });
 
     if (is_greeter) {
         // Nothing the greeter runs needs to gain privileges (power actions

@@ -3,8 +3,21 @@
 const std = @import("std");
 const linux = std.os.linux;
 
+pub const VT_OPENQRY: usize = 0x5600;
 pub const VT_ACTIVATE: usize = 0x5606;
 pub const VT_WAITACTIVE: usize = 0x5607;
+
+/// The first VT nobody has open, for a session that starts beside the
+/// greeter's (`VT_OPENQRY`).
+pub fn allocate() !u32 {
+    const result = linux.open("/dev/tty0", .{ .ACCMODE = .RDWR, .NOCTTY = true, .CLOEXEC = true }, 0);
+    if (linux.errno(result) != .SUCCESS) return error.OpenTtyFailed;
+    const fd: i32 = @intCast(result);
+    defer _ = linux.close(fd);
+    var vtnr: c_int = -1;
+    if (linux.errno(linux.ioctl(fd, VT_OPENQRY, @intFromPtr(&vtnr))) != .SUCCESS or vtnr <= 0) return error.NoFreeVt;
+    return @intCast(vtnr);
+}
 
 pub fn activate(vtnr: u32) !void {
     const paths = [_][*:0]const u8{ "/dev/tty0", "/dev/console" };
