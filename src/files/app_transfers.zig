@@ -88,7 +88,14 @@ pub fn submitPasteIntoFolder(self: *App, kind: ops_mod.OpKind, paths: []const []
     return submit(self, kind, paths, directory, .{ .resolve_destination = true, .cut_revision = cut_revision });
 }
 
+/// Copies from this window's archive staging. The service takes ownership
+/// before planning, so finishing the Wayland drop cannot remove its files.
+pub fn submitStagedCopy(self: *App, paths: []const []const u8, directory: []const u8, resource_id: u64) bool {
+    return submit(self, .copy, paths, directory, .{ .resolve_destination = true, .staging_resource_id = resource_id });
+}
+
 const SubmitOptions = struct {
+    staging_resource_id: ?u64 = null,
     folder_navigation: ?u32 = null,
     cut_revision: ?usize = null,
     resolve_destination: bool = false,
@@ -121,6 +128,7 @@ fn submit(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory
     defer command.deinitPayload();
     command.payload.?.data.transfer.create_destination = options.folder_navigation != null;
     command.payload.?.data.transfer.resolve_destination = options.resolve_destination;
+    command.payload.?.data.transfer.staging_resource_id = options.staging_resource_id;
     link.outbox.send(handle, &command) catch |err| {
         std.log.warn("Files transfer not submitted: {s}", .{@errorName(err)});
         freeAll(self.allocator, sources);
