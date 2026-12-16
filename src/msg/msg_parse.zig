@@ -349,6 +349,21 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
             arg_idx.* += 1;
             opts.command = .{ .fullscreen = .{ .id = id } };
         },
+        .set_always_on_top => {
+            arg_idx.* += 1;
+            if (arg_idx.* + 1 >= raw_args.len) return error.InvalidArguments;
+            const id = std.fmt.parseInt(u64, std.mem.span(raw_args[arg_idx.*]), 10) catch return error.InvalidArguments;
+            if (id == 0) return error.InvalidArguments;
+            const state = std.mem.span(raw_args[arg_idx.* + 1]);
+            const enabled = if (std.mem.eql(u8, state, "on"))
+                true
+            else if (std.mem.eql(u8, state, "off"))
+                false
+            else
+                return error.InvalidArguments;
+            arg_idx.* += 2;
+            opts.command = .{ .set_always_on_top = .{ .id = id, .enabled = enabled } };
+        },
         .set_window_zoom => {
             arg_idx.* += 1;
             if (arg_idx.* + 1 >= raw_args.len) {

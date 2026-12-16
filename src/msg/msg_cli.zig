@@ -54,6 +54,7 @@ pub const Command = union(enum) {
     minimize: struct { id: u64 },
     restore: struct { id: u64 },
     fullscreen: struct { id: u64, output: ?[]const u8 = null },
+    set_always_on_top: struct { id: u64, enabled: bool },
     set_zoom: struct { id: u64, percent: u8 },
     close_panel: struct { panel: []const u8 },
     reload,

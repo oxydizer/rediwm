@@ -3,6 +3,7 @@ stays above the strip, focused, maximized and fullscreen windows included;
 once unpinned it is an ordinary floating window again (above the strip,
 below a fullscreen window)."""
 from pathlib import Path
+import subprocess
 import tempfile
 
 from desktop_zoom import build_client, wait_for
@@ -89,6 +90,19 @@ focus = false
             wait_for(lambda: s.window(a)["placement"] != "fullscreen", "leave fullscreen after unpin")
             assert top_at() == pip
             assert [w["id"] for w in s.ipc.get_windows() if w.get("is_always_on_top")] == []
+
+            # Control the same window through the public CLI. Repeated "on"
+            # is not a toggle, and "off" overrides the PiP rule again.
+            msg = Path(__file__).resolve().parents[1] / "zig-out/bin/rediwm-msg"
+            cli = [str(msg), "--socket", str(s.ipc.socket_path), "set-always-on-top", str(pip)]
+            s.ipc.fullscreen(a)
+            wait_for(lambda: s.window(a)["placement"] == "fullscreen", "fullscreen before IPC pin")
+            assert top_at() == a
+            for state in ("on", "on", "off", "off"):
+                subprocess.run([*cli, state], check=True, capture_output=True, text=True, timeout=5)
+                assert s.window(pip)["is_always_on_top"] == (state == "on"), state
+                assert focused() == a and s.window(pip)["placement"] == "floating", state
+                assert top_at() == (pip if state == "on" else a), state
         except Exception:
             s.dump_log()
             raise

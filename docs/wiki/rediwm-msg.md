@@ -50,9 +50,13 @@ rediwm-msg action focus-window --id 12
 rediwm-msg action move-window-to --id 12 --x 200 --y 100
 rediwm-msg action move-window-to --id 12 --output DP-2
 rediwm-msg fullscreen 12
+rediwm-msg set-always-on-top 12 on
+rediwm-msg set-always-on-top 12 off
 rediwm-msg set-zoom 12 80
 rediwm-msg action close-window            # focused one
 ```
+
+Find the window ID with `rediwm-msg windows`. The explicit Always on Top setting applies until the window closes. It takes precedence over window rules and does not change focus or placement.
 
 **Launch things**
 

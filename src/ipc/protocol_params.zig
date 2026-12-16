@@ -767,6 +767,13 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
                 .height = try parseI32(h_v),
             } };
         },
+        .set_always_on_top => {
+            const fields = params orelse return error.InvalidRequest;
+            const id = fields.get("id") orelse return error.InvalidRequest;
+            const enabled = fields.get("enabled") orelse return error.InvalidRequest;
+            if (enabled != .bool) return error.InvalidRequest;
+            return .{ .set_always_on_top = .{ .id = try parseU64(id), .enabled = enabled.bool } };
+        },
         .set_window_zoom => {
             const fields = params orelse return error.InvalidRequest;
             const id_v = fields.get("id") orelse fields.get("window_id") orelse return error.InvalidRequest;
