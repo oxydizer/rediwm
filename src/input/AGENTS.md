@@ -14,6 +14,11 @@
   A v1 field names its seat and surface in `activate`. Its setters work
   without `commit_state`; when supplied, its serial belongs on v1 edits.
   The v2 method's done serial independently rejects stale replies.
+  Activation is derived, not event-driven: wlroots only emits
+  `enable` on a false→true `current_enabled` transition and leave never
+  resets enabled state, so a still-enabled input re-entering a focus
+  change yields no transition — `syncFocus` activates the focused,
+  enabled v3 endpoint itself when nothing is active (#339).
   IM grabs replace client delivery only (bindings, hardware keys and
   shell/lock UI win); an IM's own virtual keyboard bypasses its grab.
   While an overlay owns new input, modifier updates and the release of keys

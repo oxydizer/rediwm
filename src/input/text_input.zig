@@ -208,6 +208,23 @@ pub fn syncFocus(self: *Self) void {
         }
         if (self.method != null and (newly_entered or self.active == null)) self.activate(.{ .v1 = input });
     }
+    // A v3 input that stayed enabled across a leave re-enters without a fresh
+    // false->true transition, so wlroots emits commit, never enable; an enable
+    // committed while unfocused is consumed the same way. With nothing active,
+    // derive the endpoint from focused+enabled state instead of waiting for a
+    // transition that never comes (#339). An already-active endpoint keeps the
+    // enable-signal path, and a v1 field above keeps its explicit priority.
+    if (self.active == null) {
+        if (surface) |focused| {
+            var entered = self.inputs.iterator(.forward);
+            while (entered.next()) |input| {
+                if (input.input.focused_surface == focused and input.input.current_enabled) {
+                    self.activate(.{ .v3 = input });
+                    break;
+                }
+            }
+        }
+    }
     self.updatePopups();
 }
 
