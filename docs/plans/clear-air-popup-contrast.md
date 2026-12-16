@@ -30,7 +30,7 @@ On master `4541c304`, taskbar [PR #289](https://github.com/oxydizer/rediwm/pull/
 
 | Surface | Scope and check |
 | --- | --- |
-| Start and centered launcher | App names and neutral shell glyphs; search, keyboard selection and scroll still work. App icons and search field keep their colors. Start with its projection setting off retains its conventional presentation. |
+| Start and centered launcher | App names and neutral shell glyphs; search, keyboard selection and scroll still work. App icons and search field keep their colors. Both use Start's backdrop blur and material policy. With Start projection off, both use the conventional surface; only Start opens from the taskbar emitter. |
 | Clock / Calendar | Date, month, day labels and navigation; selected day keeps its accent. |
 | Volume / Media | Neutral labels and controls on the transparent surface; art, active states and the device dropdown keep their original paint order. |
 | Network / Wi-Fi | Titles, network rows and passive icons; signal status, password field and caret keep their original treatment. |

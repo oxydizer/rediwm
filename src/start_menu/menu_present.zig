@@ -296,7 +296,7 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     // Keep the rounded blur inside a straight corner cut, as on the dock.
     const radius = @max(theme.global.start_menu_radius, theme.global.start_menu_bevel * 1.71);
     const clear = menu.wantsMaterial() and popup_foreground.clearAir(menu.server);
-    const visual_blur = @max(materialBlur(menu), if (menu.projector.on()) @import("../effects/laser_scene.zig").blur(menu.server) else 0);
+    const visual_blur = @max(materialBlur(menu), if (menu.usesStartSurfaceEffects()) @import("../effects/laser_scene.zig").blur(menu.server) else 0);
     if (clear and visual_blur <= 0) {
         glass.Effect.detach(menu.glass_effect);
         menu.glass_effect = null;
@@ -308,16 +308,14 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
         _ = menu.projector.present(menu.buffer_node, menu.panel_box, now_ms);
         if (menu.chevron) |chevron| chevron.node.setEnabled(false);
         glass.Effect.configure(menu.glass_effect, radius, menu.buffer_node.opacity);
-        const blur = @import("../effects/laser_scene.zig").blur(menu.server);
-        glass.Effect.setSigma(menu.glass_effect, @max(blur, materialBlur(menu)));
     } else {
         const position = menu.server.config.compositor.taskbar_position;
         panel_present.applyTaskbarSlide(menu.buffer_node, menu.panel_box, progress, slide_distance, position);
         if (menu.chevron) |chevron| if (chevronWanted(menu)) panel_present.applyTaskbarSlide(chevron, menu.chevron_box, progress, slide_distance, position);
         glass.Effect.configure(menu.glass_effect, radius, progress);
-        // 0: the theme's own blur.
-        glass.Effect.setSigma(menu.glass_effect, materialBlur(menu));
     }
+    // Clear Air with zero blur detached above; otherwise 0 uses the theme.
+    glass.Effect.setSigma(menu.glass_effect, visual_blur);
     if (menu.wantsMaterial()) {
         if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| menu.material.sync(output, menu.buffer_node, .{
             .final = menu.panel_box,
