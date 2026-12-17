@@ -10,7 +10,7 @@ pub const Menu = struct {
     pub fn separatorBefore(page: Page, row: usize) bool {
         return switch (page) {
             .icon => row == 2 or row == 6,
-            .background => row == 4 or row == 6,
+            .background => row == 4 or row == 5,
             .note => row == 2,
             .accent, .opacity => false,
         };
