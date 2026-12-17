@@ -560,25 +560,25 @@ fn buildOpenWithDialog(self: *App, state: *const @import("open_with.zig").State,
             .h = @floatFromInt(metrics.titlebarHeight()),
         },
     });
-    const translated = struct {
-        fn rect(base: @import("ui").Rect, at: @import("ui").Rect) ?@TypeOf(base) {
+    const translateRect = struct {
+        fn rect(base: @import("ui").cairo.Rect, at: @import("ui").cairo.Rect) ?inspection.Rect {
             if (at.w <= 0 or at.h <= 0) return null;
             return .{ .x = base.x + at.x, .y = base.y + at.y, .w = at.w, .h = at.h };
         }
     }.rect;
-    if (translated(box, geo.close)) |rect| {
+    if (translateRect(box, geo.close)) |rect| {
         try buttons.append(allocator, .{ .id = "close", .rect = rect });
     }
-    if (translated(box, geo.cancel)) |rect| {
+    if (translateRect(box, geo.cancel)) |rect| {
         try buttons.append(allocator, .{ .id = "cancel", .rect = rect });
     }
-    if (translated(box, geo.open)) |rect| {
+    if (translateRect(box, geo.open)) |rect| {
         try buttons.append(allocator, .{ .id = "open", .rect = rect });
     }
-    if (translated(box, geo.remember)) |rect| {
+    if (translateRect(box, geo.remember)) |rect| {
         try buttons.append(allocator, .{ .id = "remember", .rect = rect });
     }
-    if (translated(box, geo.more)) |rect| {
+    if (translateRect(box, geo.more)) |rect| {
         try buttons.append(allocator, .{ .id = "more", .rect = rect });
     }
     snapshot.dialog = .{ .kind = "open_with", .buttons = try buttons.toOwnedSlice(allocator) };
