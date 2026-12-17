@@ -165,13 +165,13 @@ pub const Page = struct {
             renderer.palette = base;
         }
         for (page.sections) |*section| {
-            text(renderer, section.title_box, section.title, base.settings_title_size, 600, base.fg);
-            if (section.note.len > 0) text(renderer, section.note_box, section.note, base.settings_description_size, 400, base.dim);
+            text(renderer, section.title_box, section.title, base.settings_title_size, 600, base.window_fg);
+            if (section.note.len > 0) text(renderer, section.note_box, section.note, base.settings_description_size, 400, base.window_dim);
             for (page.columns, 0..) |column, index| {
                 const left = page.origin_x + metrics.label_width + @as(f32, @floatFromInt(index)) * page.column_width + metrics.cell_pad;
-                text(renderer, .{ .x = left, .y = section.header_y, .w = page.column_width - 2 * metrics.cell_pad, .h = metrics.header_height }, column, base.settings_description_size, 600, base.dim);
+                text(renderer, .{ .x = left, .y = section.header_y, .w = page.column_width - 2 * metrics.cell_pad, .h = metrics.header_height }, column, base.settings_description_size, 600, base.window_dim);
             }
-            for (section.rows) |row| text(renderer, row.label_box, row.label, base.app_text_size, 400, base.fg);
+            for (section.rows) |row| text(renderer, row.label_box, row.label, base.app_text_size, 400, base.window_fg);
         }
         // Open popups last, so the next cell does not paint over them, and the
         // live column after the forced ones for the same reason.
