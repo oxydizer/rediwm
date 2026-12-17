@@ -102,8 +102,9 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
 * **The colour picker** (`widgets/color_picker.zig`): the host owns the
   `Picker` (HSV + opacity, the "before" colour, drag and key focus), lays it
   out with `Layout.of`, routes `press`/`drag`/`release`/`key` and paints it
-  with `paint` (Cairo, popup card colours). It takes no text: hosts pair it
-  with their own hex field and call `set` when that changes. There is no
+  with `paint` (Cairo, popup card colours). `Layout.hex` is the box for a hex
+  field: the host puts a shared `text_input` there (never a hand-drawn one),
+  shows `formatHex`, and feeds typed text through `parseHex` and `set`. There is no
   widget-tree kind; the theme editor hosts it as a popup.
 * **The battery badge** (`widgets/battery.zig`: frame, glyph, percentage,
   charging bolt) is the taskbar's artwork. `sample` is the pixel math (per

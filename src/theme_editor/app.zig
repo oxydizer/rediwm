@@ -89,6 +89,11 @@ pub const App = struct {
     paste_requested: bool = false,
     /// The open colour picker (`app_picker.zig`), if any.
     picker: ?app_picker.Pick = null,
+    /// The picker's hex field: a shared text field in `Layout.hex`, its own
+    /// dispatcher, and the arena its text grows in (reset on open).
+    picker_field: W = .{ .kind = .container },
+    picker_input: ui.input.Dispatcher = .{},
+    picker_arena: std.heap.ArenaAllocator = .init(a),
     /// The light dial (Material tab) is being turned.
     dial_drag: bool = false,
     px: f32 = -1,
@@ -177,6 +182,8 @@ pub const App = struct {
         self.session.stop();
         self.chrome.reset();
         self.preview_input.reset();
+        self.picker_input.reset();
+        self.picker_arena.deinit();
         self.panel.deinit();
         self.draft.deinit();
         self.toml.deinit();
@@ -257,7 +264,7 @@ pub const App = struct {
         var active = false;
         if (ui.widgets.scroll_container.stepGlides(&self.panel.root, now, 1)) active = true;
         if (ui.widgets.scroll_container.stepBars(&self.panel.root, now).active) active = true;
-        for ([_]*ui.input.Dispatcher{ &self.chrome, &self.panel.dispatcher }) |dispatcher| {
+        for ([_]*ui.input.Dispatcher{ &self.chrome, &self.panel.dispatcher, &self.picker_input }) |dispatcher| {
             if (dispatcher.focused != null and dispatcher.caret.animating(now)) active = true;
         }
         if (active) self.dirty = true;
@@ -348,6 +355,7 @@ pub const App = struct {
     pub const pickerKey = app_picker.pickerKey;
     pub const pickerFollow = app_picker.pickerFollow;
     pub const paintPicker = app_picker.paintPicker;
+    pub const layoutPicker = app_picker.layoutPicker;
     pub const onDial = app_input.onDial;
     pub const turnDial = app_input.turnDial;
     pub const handleAxis = app_input.handleAxis;

@@ -48,6 +48,7 @@ pub fn pointerLeave(self: *App) void {
 
 pub fn cursorName(self: *App) [*:0]const u8 {
     if (self.tab == .toml and self.toml.contains(self.px, self.py)) return "text";
+    if (self.picker) |pick| if (pick.box.contains(self.px, self.py)) return if (self.picker_input.overText()) "text" else "default";
     for ([_]*ui.input.Dispatcher{ &self.chrome, &self.panel.dispatcher, &self.preview_input }) |dispatcher| {
         if (dispatcher.overText()) return "text";
         if (dispatcher.hovered != null) return "pointer";
@@ -160,7 +161,9 @@ pub fn afterInput(self: *App) void {
 pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     self.ensure();
     defer self.afterInput();
-    if (!self.ctrl and self.pickerKey(sym)) return;
+    if (!self.ctrl and self.pickerKey(sym, text)) return;
+    // Ctrl+A selects the picker's hex text; other shortcuts stay the editor's.
+    if (self.ctrl and sym == c.XKB_KEY_a and self.picker != null and self.picker_input.focused != null and self.pickerKey(sym, text)) return;
     if (self.ctrl) switch (sym) {
         c.XKB_KEY_q, c.XKB_KEY_w => return self.requestClose(),
         c.XKB_KEY_z => return if (self.shift) self.redo() else self.undo(),

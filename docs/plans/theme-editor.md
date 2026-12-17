@@ -263,10 +263,13 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   standalone widget like the clock face (host-owned `Picker` state,
   `Layout.of(box)`, `press`/`drag`/`release`/`key`, Cairo `paint`): a
   saturation/value square, hue and opacity strips, before/after (click
-  "before" to go back) and up to 10 suggested colours; HSV conversions with
-  round-trip tests. In the editor (`app_picker.zig`) a colour row's swatch
+  "before" to go back), a box for the host's hex field (`Layout.hex`,
+  `formatHex`/`parseHex`: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) and a row
+  of up to 10 suggested colours, as many as fit without overlapping; HSV
+  conversions with round-trip tests. Meant for reuse (a future paint app). In the editor (`app_picker.zig`) a colour row's swatch
   opens it beside the swatch; edits reach the draft live (one undo step per
-  gesture), the hex field and the picker follow each other, suggestions are
+  gesture), the picker's own hex field (a shared text field; Enter closes, Escape leaves
+  the field) and the row's hex field follow it and each other, suggestions are
   the draft's own main colours, and a click outside, Escape or Enter closes it.
 - Not yet: the plan's "Later" items (miniature scene, Inspect mode,
   warnings, export, descriptions, translated catalogue labels).

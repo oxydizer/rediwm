@@ -3,8 +3,10 @@
 //! back) and a row of suggested colours. Like the other standalone widgets
 //! the host owns the state (`Picker`), lays it out in a box (`Layout.of`),
 //! routes the pointer (`press`, `drag`, `release`) and keys (`key`), and
-//! paints it with Cairo (`paint`). Exact values are typed in the host's own
-//! hex field; the picker follows through `set`. Colours are straight RGBA.
+//! paints it with Cairo (`paint`). `Layout.hex` is the box for a hex field:
+//! the host puts its shared text field there (no control is hand-drawn),
+//! shows `formatHex` of the colour and feeds typed text through `parseHex`
+//! and `set`. Colours are straight RGBA.
 const std = @import("std");
 const c = @import("c_gfx");
 const cairo = @import("../cairo.zig");
@@ -182,6 +184,9 @@ pub const Layout = struct {
     alpha: Rect,
     before: Rect,
     after: Rect,
+    /// Where the host's hex field goes, beside before/after.
+    hex: Rect,
+    /// A row of its own; as many chips as fit are shown.
     suggestions: Rect,
 
     pub const padding: f32 = 12;
@@ -190,12 +195,12 @@ pub const Layout = struct {
     pub const chip: f32 = 20;
     /// The box a picker is laid out best in, logical px.
     pub const preferred_width: f32 = 264;
-    pub const preferred_height: f32 = 286;
+    pub const preferred_height: f32 = 318;
 
     pub fn of(box: Rect) Layout {
         const inner_w = box.w - 2 * padding;
-        const bottom_h = chip + 6;
-        const square_h = @max(40, box.h - 2 * padding - 2 * (strip_height + gap) - gap - bottom_h);
+        const bottom_h: f32 = 30;
+        const square_h = @max(40, box.h - 2 * padding - 2 * (strip_height + gap) - gap - bottom_h - gap - chip);
         const square: Rect = .{ .x = box.x + padding, .y = box.y + padding, .w = inner_w, .h = square_h };
         const hue: Rect = .{ .x = square.x, .y = square.y + square.h + gap, .w = inner_w, .h = strip_height };
         const alpha: Rect = .{ .x = square.x, .y = hue.y + strip_height + gap, .w = inner_w, .h = strip_height };
@@ -208,21 +213,26 @@ pub const Layout = struct {
             .alpha = alpha,
             .before = .{ .x = square.x, .y = row_y, .w = half, .h = bottom_h },
             .after = .{ .x = square.x + half, .y = row_y, .w = half, .h = bottom_h },
-            .suggestions = .{ .x = square.x + 2 * half + gap, .y = row_y + 3, .w = inner_w - 2 * half - gap, .h = chip },
+            .hex = .{ .x = square.x + 2 * half + gap, .y = row_y, .w = inner_w - 2 * half - gap, .h = bottom_h },
+            .suggestions = .{ .x = square.x, .y = row_y + bottom_h + gap, .w = inner_w, .h = chip },
         };
     }
 
-    fn suggestionRect(self: Layout, index: usize, count: usize) Rect {
-        const space = if (count > 1) @min(chip + 4, (self.suggestions.w - chip) / @as(f32, @floatFromInt(count - 1))) else 0;
-        return .{ .x = self.suggestions.x + @as(f32, @floatFromInt(index)) * space, .y = self.suggestions.y, .w = chip, .h = chip };
+    pub const chip_gap: f32 = 4;
+
+    /// How many of `count` suggestions are shown: never more than fit
+    /// side by side without overlapping.
+    pub fn shown(self: Layout, count: usize) usize {
+        const fit: usize = @intFromFloat(@max(0, @floor((self.suggestions.w + chip_gap) / (chip + chip_gap))));
+        return @min(count, max_suggestions, fit);
+    }
+
+    pub fn suggestionRect(self: Layout, index: usize) Rect {
+        return .{ .x = self.suggestions.x + @as(f32, @floatFromInt(index)) * (chip + chip_gap), .y = self.suggestions.y, .w = chip, .h = chip };
     }
 
     pub fn suggestionAt(self: Layout, x: f32, y: f32, count: usize) ?usize {
-        var index = @min(count, max_suggestions);
-        while (index > 0) {
-            index -= 1;
-            if (self.suggestionRect(index, count).contains(x, y)) return index;
-        }
+        for (0..self.shown(count)) |index| if (self.suggestionRect(index).contains(x, y)) return index;
         return null;
     }
 
@@ -317,9 +327,8 @@ pub fn paint(cr: *c.cairo_t, layout: Layout, picker: Picker, suggestions: []cons
     outline(cr, .{ .x = layout.before.x, .y = layout.before.y, .w = layout.before.w + layout.after.w, .h = layout.before.h }, radius, pal, false);
 
     // Suggestions.
-    const count = @min(suggestions.len, max_suggestions);
-    for (suggestions[0..count], 0..) |suggestion, index| {
-        const rect = layout.suggestionRect(index, count);
+    for (suggestions[0..layout.shown(suggestions.len)], 0..) |suggestion, index| {
+        const rect = layout.suggestionRect(index);
         cairo.roundedPath(cr, rect.x, rect.y, rect.w, rect.h, rect.w / 2);
         cairo.setSource(cr, .{ suggestion[0], suggestion[1], suggestion[2], 1 });
         c.cairo_fill_preserve(cr);
@@ -327,6 +336,39 @@ pub fn paint(cr: *c.cairo_t, layout: Layout, picker: Picker, suggestions: []cons
         c.cairo_set_line_width(cr, 1);
         c.cairo_stroke(cr);
     }
+}
+
+/// `#rrggbb`, or `#rrggbbaa` when not opaque.
+pub fn formatHex(value: Rgba, buf: *[9]u8) []const u8 {
+    const digits = "0123456789abcdef";
+    var opaque_value = true;
+    buf[0] = '#';
+    for (value, 0..) |part, i| {
+        const byte: u8 = @intFromFloat(@round(std.math.clamp(part, 0, 1) * 255));
+        if (i == 3) opaque_value = byte == 255;
+        buf[1 + 2 * i] = digits[byte >> 4];
+        buf[2 + 2 * i] = digits[byte & 15];
+    }
+    return if (opaque_value) buf[0..7] else buf[0..9];
+}
+
+/// A typed hex colour: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, the `#`
+/// optional, spaces around ignored. Null until it is one.
+pub fn parseHex(text: []const u8) ?Rgba {
+    var digits = std.mem.trim(u8, text, " \t");
+    if (digits.len > 0 and digits[0] == '#') digits = digits[1..];
+    const short = digits.len == 3 or digits.len == 4;
+    if (!short and digits.len != 6 and digits.len != 8) return null;
+    var out: Rgba = .{ 0, 0, 0, 1 };
+    const channels = if (short) digits.len else digits.len / 2;
+    for (0..channels) |i| {
+        const byte: u8 = if (short) blk: {
+            const nibble = std.fmt.charToDigit(digits[i], 16) catch return null;
+            break :blk nibble * 17;
+        } else std.fmt.parseInt(u8, digits[2 * i .. 2 * i + 2], 16) catch return null;
+        out[i] = @as(f32, @floatFromInt(byte)) / 255;
+    }
+    return out;
 }
 
 fn gradient(cr: *c.cairo_t, x0: f32, y0: f32, x1: f32, y1: f32, from: Rgba, to: Rgba) void {
@@ -411,7 +453,7 @@ test "pressing and dragging the square, hue and opacity" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), picker.color()[3], 0.01);
     // A suggestion keeps the opacity; "before" restores everything.
     const suggestions = [_]Rgba{ .{ 0, 0, 1, 1 }, .{ 1, 1, 0, 1 } };
-    const chip = layout.suggestionRect(1, suggestions.len);
+    const chip = layout.suggestionRect(1);
     try std.testing.expect(picker.press(layout, chip.x + 4, chip.y + 4, &suggestions));
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), picker.color()[3], 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 1), picker.color()[1], 0.001);
@@ -433,6 +475,32 @@ test "keys nudge the focused part and a typed grey keeps the hue" {
     const hue = picker.hsva.h;
     picker.set(.{ 0.5, 0.5, 0.5, 1 });
     try std.testing.expectEqual(hue, picker.hsva.h);
+}
+
+test "hex text round-trips and short forms expand" {
+    var buf: [9]u8 = undefined;
+    try std.testing.expectEqualStrings("#ff8000", formatHex(.{ 1, 128.0 / 255.0, 0, 1 }, &buf));
+    try std.testing.expectEqualStrings("#ff800080", formatHex(.{ 1, 128.0 / 255.0, 0, 128.0 / 255.0 }, &buf));
+    try std.testing.expect(std.meta.eql(parseHex(" #ff800080 ").?, [4]f32{ 1, 128.0 / 255.0, 0, 128.0 / 255.0 }));
+    try std.testing.expect(std.meta.eql(parseHex("f80").?, [4]f32{ 1, 136.0 / 255.0, 0, 1 }));
+    try std.testing.expectEqual(@as(f32, 0), parseHex("#0000").?[3]);
+    for ([_][]const u8{ "", "#", "#ff00f", "#gg0000", "#ff00000" }) |bad| try std.testing.expect(parseHex(bad) == null);
+}
+
+test "suggestions never overlap, and the hex box is clear of everything else" {
+    const layout = Layout.of(.{ .x = 0, .y = 0, .w = Layout.preferred_width, .h = Layout.preferred_height });
+    try std.testing.expectEqual(@as(usize, max_suggestions), layout.shown(max_suggestions));
+    const narrow = Layout.of(.{ .x = 0, .y = 0, .w = 160, .h = Layout.preferred_height });
+    const shown = narrow.shown(max_suggestions);
+    try std.testing.expect(shown < max_suggestions);
+    const last = narrow.suggestionRect(shown - 1);
+    try std.testing.expect(last.x + last.w <= narrow.suggestions.x + narrow.suggestions.w);
+    for (0..shown - 1) |i| try std.testing.expect(narrow.suggestionRect(i).x + Layout.chip < narrow.suggestionRect(i + 1).x);
+    const hex = layout.hex;
+    try std.testing.expect(hex.x >= layout.after.x + layout.after.w and hex.x + hex.w <= layout.box.x + layout.box.w);
+    try std.testing.expect(layout.suggestions.y >= hex.y + hex.h);
+    try std.testing.expect(layout.suggestions.y + layout.suggestions.h <= layout.box.y + layout.box.h);
+    try std.testing.expectEqual(@as(?Part, null), layout.partAt(hex.x + hex.w / 2, hex.y + hex.h / 2, 0));
 }
 
 test "the picker paints" {

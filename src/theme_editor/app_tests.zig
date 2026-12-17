@@ -244,6 +244,23 @@ test "theme editor: a colour row's swatch opens the picker, which edits the draf
     app.draftChanged(false);
     try std.testing.expectApproxEqAbs(@as(f32, 1.0 / 3.0), app.picker.?.state.hsva.h, 0.001);
 
+    // Its own hex field: click it, select all, type; Escape leaves the field.
+    try renderOnce(&app);
+    try std.testing.expectEqualStrings("#00ff00", app.picker_field.kind.text_input.value);
+    const hex = layout.hex;
+    app.handleMotion(hex.x + hex.w / 2, hex.y + hex.h / 2);
+    app.handleButton(left_button, true);
+    app.handleButton(left_button, false);
+    try std.testing.expect(app.picker_input.focused != null);
+    app.ctrl = true;
+    app.handleKey(c.XKB_KEY_a, "");
+    app.ctrl = false;
+    for ("#ff0000") |char| app.handleKey(char, &.{char});
+    try std.testing.expect(std.meta.eql(app.draft.tokens.accent, [4]f32{ 1, 0, 0, 1 }));
+    try std.testing.expectApproxEqAbs(@as(f32, 0), app.picker.?.state.hsva.h, 0.001);
+    app.handleKey(c.XKB_KEY_Escape, "");
+    try std.testing.expect(app.picker != null and app.picker_input.focused == null);
+
     // A click outside closes it and does nothing else; undo goes back.
     app.handleMotion(2, 2);
     app.handleButton(left_button, true);
