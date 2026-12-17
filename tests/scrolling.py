@@ -312,6 +312,91 @@ def workspace_entry():
     print("PASS: snapped windows join a scrolling workspace and undo restores their snaps", flush=True)
 
 
+
+def lattice_swaps():
+    """Both the numbered grid and the Border rim use the same strip commands."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-lattice-swaps-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling") + 'window_controls = "border"\nwindow_grid_flick = false\n' + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            a, b, c = [s.launch(f"lattice-{name}") for name in "abc"]
+            keys = {wid: s.window(wid)["workspace_order"] for wid in (a, b, c)}
+
+            def expect_columns(expected):
+                wanted = [[keys[wid] for wid in column] for column in expected]
+                return wait_for(lambda: [[m["id"] for m in col["members"]]
+                                         for col in s.workspace(1)["columns"]] == wanted,
+                                f"strip columns did not become {expected}")
+
+            expect_columns([[a], [b], [c]])
+            ipc.action("tiling_action", {"action": "consume_left", "id": c})
+            expect_columns([[a], [b, c]])
+
+            def open_grid(wid):
+                ipc.focus_window(wid)
+                s.settle_all()
+                x, y, w, h = s.frame(wid)
+                origin = (x + w // 2, y + h // 2)
+                assert ipc.hit_test(*origin)["window_id"] == wid
+                ipc.move_cursor(*origin)
+                s.chord("g")
+                return origin
+
+            def undo():
+                s.chord("z")
+                expect_columns([[a], [b, c]])
+
+            open_grid(a)
+            ipc.key_down_up(77)  # Physical KP_6 (or KP_Right with Num Lock off).
+            expect_columns([[b, c], [a]])
+            undo()
+            open_grid(a)
+            ipc.key_press("9")
+            expect_columns([[b], [a, c]])
+            undo()
+            open_grid(a)
+            ipc.key_press("3")
+            expect_columns([[c], [b, a]])
+            undo()
+
+            # Right-click the opening point, which is the grid's centre.
+            # If it toggles to More instead of closing, Super+G below
+            # closes the lingering grid, and the following 6 cannot swap.
+            ipc.click_at(*open_grid(a), button=273)
+            open_grid(a)
+            ipc.key_press("6")
+            expect_columns([[b, c], [a]])
+            undo()
+
+            # An edge hit is a geometry test: derive it from the actual
+            # frame and Border thickness instead of a fixed screen point.
+            ipc.focus_window(a)
+            s.settle_all()
+            x, y, w, h = s.frame(a)
+            border = ipc.get_window_debug(a)["frame_border"]
+            assert border > 0
+            x = x + w - (border + 1) // 2
+            y = y + h // 2
+            assert ipc.hit_test(x, y)["window_id"] == a
+            ipc.click_at(x, y)
+            expect_columns([[b, c], [a]])
+
+            # Mirror the order: while B/C is on the left, 7 exchanges A
+            # with just the upper-left neighbour rather than the column.
+            open_grid(a)
+            ipc.key_press("7")
+            expect_columns([[a, c], [b]])
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: Lattice keys and Border rim swap one member or a whole column", flush=True)
+
+
 def floating_border_quarter():
     """An explicitly floating window uses a screen quarter, even with an empty strip."""
     with tempfile.TemporaryDirectory(prefix="rediwm-scroll-border-quarter-") as directory:
@@ -994,6 +1079,7 @@ if __name__ == "__main__":
     if only in (None, "keyboard"): keyboard_strip()
     if only in (None, "floating-snap"): floating_snap()
     if only in (None, "floating-border-quarter"): floating_border_quarter()
+    if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()
     if only in (None, "cover-flow"): cover_flow_order()
