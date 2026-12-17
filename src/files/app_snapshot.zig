@@ -531,10 +531,14 @@ fn buildPropertiesDialog(self: *App, state: *const @import("properties.zig").Sta
         // A cell scrolled off the card is absent, never invisible — a
         // strict helper must refuse it.
         if (rect.y + rect.h <= 0 or rect.y >= box.h) continue;
+        // A published centre must reach the same cell through the real
+        // modal hit test (which also excludes its header and footer).
+        const hit = state.hit(self.w, self.h, box.x + rect.x + rect.w / 2, box.y + rect.y + rect.h / 2);
+        if (hit != .permission or hit.permission != cell) continue;
         try buttons.append(allocator, .{
             .id = id,
             .rect = .{ .x = box.x + rect.x, .y = box.y + rect.y, .w = rect.w, .h = rect.h },
-            .enabled = state.permissions_allowed,
+            .enabled = state.permissionActionEnabled(),
         });
     }
     snapshot.dialog = .{ .kind = "properties", .buttons = try buttons.toOwnedSlice(allocator) };
