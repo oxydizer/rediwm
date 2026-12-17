@@ -113,7 +113,7 @@ def run():
                         )
                     ]
 
-                def verify_pixels(label, box):
+                def verify_pixels(label, box, expected=(255, 255, 0)):
                     x, y, width, height = box
                     ipc.wait_for_frame()
                     path = tmp / f"{label}.png"
@@ -131,7 +131,7 @@ def run():
                                 else region.getdata()
                             )
                             if max(abs(a - b) for a, b in
-                                   zip(pixel, (255, 255, 0))) > 5
+                                   zip(pixel, expected)) > 5
                         ]
                     if bad:
                         index, pixel = bad[0]
@@ -146,12 +146,35 @@ def run():
                     else:
                         print("PASS:", label, flush=True)
 
+                def capture_region(label, box):
+                    x, y, width, height = box
+                    ipc.wait_for_frame()
+                    path = tmp / f"{label}.png"
+                    ipc.screenshot(path=str(path))
+                    with Image.open(path) as image:
+                        return image.convert("RGB").crop(
+                            (x, y, x + width, y + height)
+                        ).tobytes()
+
                 def check(owner, neighbor, direction):
                     process, path = clients[owner]
                     ipc.focus_window(ids[owner])
                     content = geometry(owner)["client_box"]
                     other = geometry(neighbor)["client_box"]
                     cx, cy = content["x"], content["y"]
+                    ipc.move_cursor(cx + 20, cy + 20)
+                    ipc.wait_for_frame()
+                    baseline_box = (
+                        min(content["x"], other["x"]),
+                        cy,
+                        max(content["x"] + content["width"],
+                            other["x"] + other["width"]) -
+                        min(content["x"], other["x"]),
+                        content["height"],
+                    )
+                    baseline = capture_region(
+                        f"{direction}-baseline", baseline_box
+                    )
                     ipc.click_at(cx + 20, cy + 20, button=273)
                     initial = wait_for(
                         lambda: popup_geometry(path),
@@ -219,6 +242,84 @@ def run():
                     except AssertionError as error:
                         failures.append(str(error))
                         print("FAIL:", error, flush=True)
+
+                    # A submenu overlaps its parent and crosses the same
+                    # tiled boundary. Its distinct color proves paint order.
+                    process.stdin.write(f"nested 0 {height // 2}\n")
+                    process.stdin.flush()
+                    nested = wait_for(
+                        lambda: re.findall(
+                            r"^nested (-?\d+) (-?\d+) (\d+) (\d+)",
+                            path.read_text(), re.M,
+                        ),
+                        f"{direction}: nested configure",
+                    )[-1]
+                    nx, ny, nw, nh = map(int, nested)
+                    nested_box = (box[0] + nx, box[1] + ny, nw, nh)
+                    verify_pixels(
+                        f"{direction}-nested", nested_box, (0, 255, 255)
+                    )
+
+                    ipc.move_cursor(cx + 20, cy + 20)
+                    offset = len(path.read_text())
+                    ipc.move_cursor(
+                        nested_box[0] + nw // 2,
+                        nested_box[1] + nh // 2,
+                    )
+                    wait_for(
+                        lambda: "enter nested " in path.read_text()[offset:],
+                        f"{direction}: nested pointer entry",
+                    )
+                    offset = len(path.read_text())
+                    ipc.click_at(
+                        nested_box[0] + nw // 2,
+                        nested_box[1] + nh // 2,
+                    )
+                    wait_for(
+                        lambda: "button 272 1" in path.read_text()[offset:],
+                        f"{direction}: nested button",
+                    )
+                    print("PASS:", direction, "nested input", flush=True)
+
+                    process.stdin.write("close-nested\n")
+                    process.stdin.flush()
+                    wait_for(
+                        lambda: "nested closed" in path.read_text(),
+                        f"{direction}: nested destruction",
+                    )
+                    verify_pixels(f"{direction}-parent-restored", box)
+
+                    process.stdin.write("close-popup\n")
+                    process.stdin.flush()
+                    wait_for(
+                        lambda: "popup closed" in path.read_text(),
+                        f"{direction}: popup destruction",
+                    )
+                    ipc.move_cursor(cx + 20, cy + 20)
+                    restored = capture_region(
+                        f"{direction}-restored", baseline_box
+                    )
+                    assert restored == baseline, (
+                        f"{direction}: underlying pixels not restored"
+                    )
+                    print("PASS:", direction, "popup dismissal", flush=True)
+
+                    neighbor_path = clients[neighbor][1]
+                    offset = len(neighbor_path.read_text())
+                    ipc.move_cursor(px, py)
+                    wait_for(
+                        lambda: "enter main " in
+                        neighbor_path.read_text()[offset:],
+                        f"{direction}: neighbor pointer restoration",
+                    )
+                    offset = len(neighbor_path.read_text())
+                    ipc.click_at(px, py)
+                    wait_for(
+                        lambda: "button 272 1" in
+                        neighbor_path.read_text()[offset:],
+                        f"{direction}: neighbor button restoration",
+                    )
+                    print("PASS:", direction, "restored input", flush=True)
 
                 check(left, right, "right")
                 check(right, left, "left")
