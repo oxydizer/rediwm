@@ -36,7 +36,7 @@ pub const Group = enum {
     /// What the editor calls the group: what people see on screen.
     pub fn title(group: Group) []const u8 {
         return switch (group) {
-            .palette => "Core colours",
+            .palette => "Core colors",
             .typography => "Fonts and sizes",
             .window_titlebar => "Title bar",
             .window_frame => "Window frame",
@@ -54,14 +54,14 @@ pub const Group = enum {
             .desktop => "Desktop",
             .lock => "Lock screen",
             .screenshot => "Screenshots",
-            .terminal => "Terminal colours",
+            .terminal => "Terminal colors",
         };
     }
 };
 
 pub const Kind = enum {
     color,
-    /// A colour, or "inherit" (null) to follow another token.
+    /// A color, or "inherit" (null) to follow another token.
     optional_color,
     number,
     boolean,
@@ -216,13 +216,13 @@ const prefixes = [_]struct { []const u8, Group }{
     .{ "shell_", .palette },
 };
 
-/// Plain colours without a prefix of their own are the core palette.
+/// Plain colors without a prefix of their own are the core palette.
 fn groupOf(comptime key: []const u8) Group {
     for (exact) |rule| if (std.mem.eql(u8, key, rule[0])) return rule[1];
     for (prefixes) |rule| if (std.mem.startsWith(u8, key, rule[0])) return rule[1];
     const T = @FieldType(Theme, key);
     if (T == [4]f32 or T == ?[4]f32) return .palette;
-    @compileError("theme_catalogue: no group for theme token '" ++ key ++ "'; add a rule");
+    @compileError("theme_catalog: no group for theme token '" ++ key ++ "'; add a rule");
 }
 
 // ---- Kinds, units and ranges
@@ -236,7 +236,7 @@ fn kindOf(comptime T: type) Kind {
         theme.Relief => .relief,
         []const u8 => .text,
         theme.FontRendering => .font_rendering,
-        else => @compileError("theme_catalogue: no kind for " ++ @typeName(T)),
+        else => @compileError("theme_catalog: no kind for " ++ @typeName(T)),
     };
 }
 
@@ -287,7 +287,7 @@ fn stepOf(comptime unit: Unit) f32 {
 
 // ---- Labels
 
-/// Words spelt out or capitalised in labels.
+/// Words spelled out or capitalized in labels.
 const words = [_]struct { []const u8, []const u8 }{
     .{ "bg", "background" },
     .{ "fg", "text" },

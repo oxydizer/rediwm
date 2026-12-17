@@ -169,7 +169,7 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
 
 ### Stage 2 — token catalog (branch `feat/token-catalogue`)
 
-- `ui/theme_catalogue.zig`: `entries`, one `Entry` per `Theme` field, built at
+- `ui/theme_catalog.zig`: `entries`, one `Entry` per `Theme` field, built at
   compile time from the struct: `group` (19 groups named for what people see:
   core colors, fonts and sizes, title bar, window frame, light/relief/glow,
   controls, dialogs, taskbar, start menu, dock, switcher and overview, popups,

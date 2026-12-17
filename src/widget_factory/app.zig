@@ -357,7 +357,7 @@ test "clicking a sidebar entry opens its page" {
     }
 }
 
-/// WCAG contrast ratio of two opaque colours.
+/// WCAG contrast ratio of two opaque colors.
 fn contrast(first: [4]f32, second: [4]f32) f32 {
     const luminance = struct {
         fn of(color: [4]f32) f32 {
@@ -374,7 +374,7 @@ fn contrast(first: [4]f32, second: [4]f32) f32 {
     return (@max(x, y) + 0.05) / (@min(x, y) + 0.05);
 }
 
-test "the sidebar takes its colours from the theme in use, also after a reload" {
+test "the sidebar takes its colors from the theme in use, also after a reload" {
     const saved = theme.global;
     defer theme.global = saved;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

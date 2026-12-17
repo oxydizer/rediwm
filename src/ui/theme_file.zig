@@ -129,7 +129,7 @@ test "stripComment observes escaped quotes and backslashes" {
 }
 
 /// The values a numeric token accepts: `applyKey` rejects anything outside,
-/// and the theme editor's catalogue (`theme_catalogue.zig`) bounds its
+/// and the theme editor's catalog (`theme_catalog.zig`) bounds its
 /// controls with it. Sizes are logical px unless the key says otherwise.
 pub const Range = struct { min: f32 = 0, max: f32 = 4096 };
 
