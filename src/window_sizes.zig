@@ -45,75 +45,93 @@ pub fn parseSavedLine(line: []const u8) ?struct { desktop_id: []const u8, size: 
     };
 }
 
-pub fn load(io: Io, environ: std.process.Environ, desktop_id: []const u8) ?SavedSize {
-    if (desktop_id.len == 0) return null;
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
+/// Startup snapshot plus read-your-writes while the disk worker catches up.
+pub const Cache = struct {
+    const allocator = std.heap.c_allocator;
+    values: std.StringHashMapUnmanaged(SavedSize) = .empty,
 
-    const path = (resolveFilePath(a, environ) catch return null) orelse return null;
-    const content = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(512 * 1024)) catch return null;
-
-    var lines = std.mem.splitScalar(u8, content, '\n');
-    var result: ?SavedSize = null;
-    while (lines.next()) |line| {
-        if (parseSavedLine(line)) |parsed| {
-            if (std.mem.eql(u8, parsed.desktop_id, desktop_id)) {
-                result = parsed.size;
-            }
-        }
+    pub fn preload(self: *Cache, io: Io, env: std.process.Environ) !void {
+        const path = (try resolveFilePath(allocator, env)) orelse return;
+        defer allocator.free(path);
+        const content = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(file_limit)) catch |err| switch (err) {
+            error.FileNotFound => return,
+            else => return err,
+        };
+        defer allocator.free(content);
+        var lines = std.mem.splitScalar(u8, content, '\n');
+        while (lines.next()) |line| if (parseSavedLine(line)) |entry| try self.remember(entry.desktop_id, entry.size);
     }
-    return result;
+
+    pub fn remember(self: *Cache, id: []const u8, size: SavedSize) !void {
+        if (self.values.getPtr(id)) |current| {
+            current.* = size;
+            return;
+        }
+        // Match the disk size bound and cap the number of live keys as well.
+        if (id.len > 4096 or self.values.count() >= 8192) return;
+        const owned = try allocator.dupe(u8, id);
+        errdefer allocator.free(owned);
+        try self.values.put(allocator, owned, size);
+    }
+
+    pub fn get(self: *const Cache, id: []const u8) ?SavedSize {
+        return self.values.get(id);
+    }
+
+    pub fn deinit(self: *Cache) void {
+        var keys = self.values.keyIterator();
+        while (keys.next()) |key| allocator.free(key.*);
+        self.values.deinit(allocator);
+    }
+};
+
+const file_limit = 512 * 1024;
+
+pub fn validSize(id: []const u8, value: SavedSize) bool {
+    return id.len > 0 and id.len <= 4096 and std.mem.indexOfAny(u8, id, "\t\r\n\x00") == null and
+        value.width >= 100 and value.height >= 100 and value.width <= 16384 and value.height <= 16384;
 }
 
-pub fn save(io: Io, environ: std.process.Environ, desktop_id: []const u8, width: i32, height: i32) void {
-    if (desktop_id.len == 0 or width < 100 or height < 100 or width > 16384 or height > 16384) return;
-
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+/// A worker-only read/modify/write. Preserve other applications' records;
+/// even a noncanonical file is left untouched when the effective size agrees.
+pub fn savePath(io: Io, path: []const u8, id: []const u8, value: SavedSize) !void {
+    if (!validSize(id, value)) return;
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const a = arena.allocator();
-
-    const dir_path = (resolveStateDir(a, environ) catch return) orelse return;
-    Io.Dir.cwd().createDirPath(io, dir_path) catch return;
-
-    const file_path = std.fmt.allocPrint(a, "{s}/window_sizes", .{dir_path}) catch return;
-    const existing = Io.Dir.cwd().readFileAlloc(io, file_path, a, .limited(512 * 1024)) catch "";
+    const existing = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(file_limit)) catch |err| switch (err) {
+        error.FileNotFound => "",
+        else => return err,
+    };
+    var current: ?SavedSize = null;
+    var lines = std.mem.splitScalar(u8, existing, '\n');
+    while (lines.next()) |line| if (parseSavedLine(line)) |entry| {
+        if (std.mem.eql(u8, id, entry.desktop_id)) current = entry.size;
+    };
+    if (current) |previous| if (std.meta.eql(previous, value)) return;
 
     var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(a);
-
-    var replaced = false;
-    var lines = std.mem.splitScalar(u8, existing, '\n');
+    lines.reset();
     while (lines.next()) |line| {
-        const trimmed = std.mem.trim(u8, line, " \t\r");
-        if (trimmed.len == 0) continue;
-        if (parseSavedLine(trimmed)) |parsed| {
-            if (std.mem.eql(u8, parsed.desktop_id, desktop_id)) {
-                const entry_text = std.fmt.allocPrint(a, "{s}\t{d}\t{d}\n", .{ desktop_id, width, height }) catch return;
-                out.appendSlice(a, entry_text) catch return;
-                replaced = true;
-                continue;
-            }
+        if (parseSavedLine(line)) |entry| {
+            if (std.mem.eql(u8, id, entry.desktop_id)) continue;
         }
-        const entry_text = std.fmt.allocPrint(a, "{s}\n", .{trimmed}) catch return;
-        out.appendSlice(a, entry_text) catch return;
+        if (line.len == 0) continue;
+        try out.appendSlice(a, line);
+        try out.append(a, '\n');
     }
-    if (!replaced) {
-        const entry_text = std.fmt.allocPrint(a, "{s}\t{d}\t{d}\n", .{ desktop_id, width, height }) catch return;
-        out.appendSlice(a, entry_text) catch return;
-    }
+    try out.appendSlice(a, try std.fmt.allocPrint(a, "{s}\t{d}\t{d}\n", .{ id, value.width, value.height }));
+    if (out.items.len > file_limit) return error.StateFileFull;
+    try replaceFile(io, path, out.items);
+}
 
-    const tmp_path = std.fmt.allocPrint(a, "{s}.tmp", .{file_path}) catch return;
-    const file = Io.Dir.cwd().createFile(io, tmp_path, .{ .truncate = true }) catch return;
-    file.writeStreamingAll(io, out.items) catch {
-        file.close(io);
-        Io.Dir.cwd().deleteFile(io, tmp_path) catch {};
-        return;
-    };
-    file.close(io);
-    Io.Dir.rename(.cwd(), tmp_path, .cwd(), file_path, io) catch {
-        Io.Dir.cwd().deleteFile(io, tmp_path) catch {};
-    };
+pub fn replaceFile(io: Io, path: []const u8, bytes: []const u8) !void {
+    const dir = std.fs.path.dirname(path) orelse ".";
+    _ = try Io.Dir.cwd().createDirPathStatus(io, dir, .fromMode(0o700));
+    var file = try Io.Dir.cwd().createFileAtomic(io, path, .{ .permissions = .fromMode(0o600), .replace = true });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, bytes);
+    try file.replace(io);
 }
 
 test "window_sizes line parser" {
@@ -127,4 +145,27 @@ test "window_sizes line parser" {
     try std.testing.expect(parseSavedLine("# comment") == null);
     try std.testing.expect(parseSavedLine("foot.desktop\t50\t50") == null); // too small
     try std.testing.expect(parseSavedLine("foot.desktop\tnotanumber\t100") == null);
+}
+
+test "saving the same window dimensions preserves the file and its inode" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "# keep this comment\nexample\t800\t600\nother\t1100\t700\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "sizes", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "sizes", a);
+    defer a.free(path);
+    const before = try tmp.dir.statFile(io, "sizes", .{});
+    try savePath(io, path, "example", .{ .width = 800, .height = 600 });
+    const after = try tmp.dir.statFile(io, "sizes", .{});
+    try std.testing.expectEqual(before.inode, after.inode);
+    try std.testing.expectEqual(before.mtime, after.mtime);
+    const same = try tmp.dir.readFileAlloc(io, "sizes", a, .limited(file_limit));
+    defer a.free(same);
+    try std.testing.expectEqualStrings(original, same);
+    try savePath(io, path, "example", .{ .width = 1200, .height = 900 });
+    const changed = try tmp.dir.readFileAlloc(io, "sizes", a, .limited(file_limit));
+    defer a.free(changed);
+    try std.testing.expectEqualStrings("# keep this comment\nother\t1100\t700\nexample\t1200\t900\n", changed);
 }

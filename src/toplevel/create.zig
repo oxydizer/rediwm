@@ -19,7 +19,6 @@ const events = @import("../ipc/events.zig");
 const xdg = @import("../xdg.zig");
 const gpa = @import("../main.zig").gpa;
 const window_rules = @import("config").window_rules;
-const window_sizes = @import("../window_sizes.zig");
 const placeholder_match = @import("../placeholder_match.zig");
 const applications = @import("../start_menu/applications.zig");
 const ChromeNodes = Toplevel.ChromeNodes;
@@ -238,7 +237,7 @@ pub fn createPlaceholder(
 
     var init_w: i32 = 640;
     var init_h: i32 = 480;
-    if (window_sizes.load(server.io, server.environ, entry.id)) |saved| {
+    if (server.window_sizes.get(entry.id)) |saved| {
         init_w = saved.width;
         init_h = saved.height;
     }

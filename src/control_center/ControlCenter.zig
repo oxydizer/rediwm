@@ -205,7 +205,7 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
 
     var width: i32 = if (welcome) 820 else default_width;
     var height: i32 = if (welcome) 800 else default_height;
-    if (!welcome) if (@import("../window_sizes.zig").load(server.io, server.environ, Toplevel.settings_app_id)) |saved| {
+    if (!welcome) if (server.window_sizes.get(Toplevel.settings_app_id)) |saved| {
         width = saved.width;
         height = saved.height;
     };

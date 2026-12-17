@@ -346,12 +346,19 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
         toplevel.rules_resolved = false;
         toplevel.placed = false;
     }
-    if (toplevel.backend != .placeholder) {
+    if (toplevel.backend != .placeholder and !toplevel.server.greeter_mode) {
         const id = toplevel.appId();
         if (id.len > 0) {
             const geom = toplevel.clientGeometry();
             if (geom.width > 0 and geom.height > 0) {
-                window_sizes.save(toplevel.server.io, toplevel.server.environ, id, @intCast(geom.width), @intCast(geom.height));
+                const value: window_sizes.SavedSize = .{ .width = geom.width, .height = geom.height };
+                if (window_sizes.validSize(id, value)) {
+                    const server = toplevel.server;
+                    server.window_sizes.remember(id, value) catch |err|
+                        std.log.warn("cache window size: {s}", .{@errorName(err)});
+                    server.desktop_state_writes.queueSize(server.io, server.environ, id, value) catch |err|
+                        std.log.warn("queue window size: {s}", .{@errorName(err)});
+                }
             }
         }
     }

@@ -114,3 +114,11 @@ ext-session-lock) are in the root `AGENTS.md`.
   worker writes to disk, including output from native libraries. The bounded
   socket can drop or truncate log output under pressure. Do not make the
   producer wait for room. Logout only waits briefly for the worker to drain.
+
+## Desktop state writes
+
+* Load remembered sizes and Launcher history at startup. During the live session,
+  use the in-memory values and enqueue owned data for the desktop-state worker.
+  Keep the latest pending size for each app and the latest complete Launcher
+  snapshot. Do not hold the queue lock during file I/O or wait for queue space.
+  The worker skips unchanged data and drains after client teardown.
