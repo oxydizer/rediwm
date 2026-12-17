@@ -206,7 +206,7 @@ def run(tmp):
         right = output["logical_width"]
         bottom = output["logical_height"] - output["bottom_exclusion"]
         ipc.click_at(right - 26, bottom - 66, RIGHT, SECONDARY)
-        ipc.click_at(right - 90, bottom - 196, output=SECONDARY)  # New Sticky Note
+        ipc.click_at(right - 90, bottom - 164, output=SECONDARY)  # New Sticky Note
         empty = saved(path, output=SECONDARY, x=right - 360, y=bottom - 180, title="", body="")
         ipc.click_at(right - 21, empty["y"] + 15, output=SECONDARY)
         wait_for(lambda: notes(path) == [], "empty note required confirmation")
