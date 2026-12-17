@@ -490,6 +490,7 @@ pub fn deinit(input: *Input) void {
     }
     input.tiling_grab = null;
     input.window_menu.close();
+    input.window_grid.close();
     input.start_drag.link.remove();
     if (input.drag_icon_tree) |tree| tree.node.destroy();
     input.pointer_constraints.deinit();
@@ -599,6 +600,7 @@ pub const beginMiddlePanAfterThreshold = input_pan.beginMiddlePanAfterThreshold;
 
 pub fn detachOutput(input: *Input, output: *Output) void {
     if (input.window_menu.output == output) input.window_menu.close();
+    if (input.window_grid.output == output) input.window_grid.close();
     if (input.tiling_grab != null) input.finishTilingGrab(false);
     if (input.move_snap.output == output) {
         input.move_snap.target = null;

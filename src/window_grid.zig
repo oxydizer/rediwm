@@ -60,6 +60,7 @@ pub const Grid = struct {
     box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     cell: i32 = 64,
     hover: ?Slot = null,
+    hover_paint: popup_style.HoverPaint = .{},
     level: Level = .layout,
     /// The pointer has been inside the center since this grid showed (a
     /// flick must start there).
@@ -164,10 +165,17 @@ pub const Grid = struct {
             @floatCast(y - @as(f64, @floatFromInt(self.box.y))),
         };
         const next = cellAt(dx, dy, @floatFromInt(self.cell), gap);
-        // The glow follows every motion within its reach, not only cell changes.
-        if (next == self.hover and !interaction_surface.resampleGlow(&self.glow, self.pointer)) return;
+        // Flicks and Enter need the latest cell immediately. Once a frame
+        // is pending, paint will sample the latest pointer for all nine cells.
+        const changed = next != self.hover;
         self.hover = next;
-        self.paint();
+        if (self.hover_paint.pending) return;
+        if (!changed and !interaction_surface.resampleGlow(&self.glow, self.pointer)) return;
+        if (self.output) |output| self.hover_paint.request(output);
+    }
+
+    pub fn paintHover(self: *Grid, output: *Output) void {
+        if (self.output == output and self.hover_paint.pending) self.paint();
     }
 
     pub fn press(self: *Grid, x: f64, y: f64, button: u32) void {
@@ -217,6 +225,7 @@ pub const Grid = struct {
     }
 
     fn paint(self: *Grid) void {
+        self.hover_paint.pending = false;
         const output = self.output orelse return;
         const node = self.node orelse return;
         const target = self.target orelse return;
