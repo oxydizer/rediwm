@@ -23,6 +23,44 @@ const addShellUi = support.addShellUi;
 const localizedData = support.localizedData;
 const addCatalogInputs = support.addCatalogInputs;
 
+/// Themes compiled into `ui` (theme_presets.zig `bundled`).
+const embedded_themes = .{ "rediwm-dark", "rediwm-light" };
+/// Themes installed as packs in share/rediwm/themes/<id>/theme.toml.
+/// chamfer-blue is left out until it is ready.
+const installed_themes = .{
+    "amber-dawn",
+    "amber-dusk",
+    "arctic-blue",
+    "blackout",
+    "candy-arcade",
+    "classic-95",
+    "gold",
+    "graphite-amber",
+    "graphite-scarlet",
+    "gruvbox-ember",
+    "lime-dusk",
+    "monolith",
+    "paper-slate",
+    "redi-blue",
+    "redi-mocha",
+    "rose-dusk",
+    "teal-dusk",
+};
+
+/// Test-only module listing every shipped theme, embedded or installed, so
+/// tests can check them all (`ui.theme_presets.every`).
+fn allThemePacks(b: *std.Build) *std.Build.Module {
+    const files = b.addWriteFiles();
+    var source: std.ArrayList(u8) = .empty;
+    source.appendSlice(b.allocator, "pub const packs = .{\n") catch @panic("OOM");
+    inline for (embedded_themes ++ installed_themes) |id| {
+        _ = files.addCopyFile(b.path("assets/themes/" ++ id ++ ".toml"), id ++ ".toml");
+        source.appendSlice(b.allocator, "    .{ \"" ++ id ++ "\", @embedFile(\"" ++ id ++ ".toml\") },\n") catch @panic("OOM");
+    }
+    source.appendSlice(b.allocator, "};\n") catch @panic("OOM");
+    return b.createModule(.{ .root_source_file = files.add("theme_packs_all.zig", source.items) });
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const layout = @import("build/install_paths.zig").Layout.init(b, target.result.os.tag);
@@ -129,38 +167,18 @@ pub fn build(b: *std.Build) void {
     ui_mod.addImport("c_gfx", c_headers.gfx);
     ui_mod.linkSystemLibrary("xkbcommon", .{});
     addShellUi(b, ui_mod);
-    ui_mod.addAnonymousImport("theme-monolith", .{ .root_source_file = b.path("assets/themes/monolith.toml") });
-    ui_mod.addAnonymousImport("theme-rediwm-dark", .{ .root_source_file = b.path("assets/themes/rediwm-dark.toml") });
-    ui_mod.addAnonymousImport("theme-rediwm-light", .{ .root_source_file = b.path("assets/themes/rediwm-light.toml") });
-    ui_mod.addAnonymousImport("theme-redi-blue", .{ .root_source_file = b.path("assets/themes/redi-blue.toml") });
-    ui_mod.addAnonymousImport("theme-redi-mocha", .{ .root_source_file = b.path("assets/themes/redi-mocha.toml") });
-    ui_mod.addAnonymousImport("theme-amber-dawn", .{ .root_source_file = b.path("assets/themes/amber-dawn.toml") });
-    ui_mod.addAnonymousImport("theme-amber-dusk", .{ .root_source_file = b.path("assets/themes/amber-dusk.toml") });
-    ui_mod.addAnonymousImport("theme-arctic-blue", .{ .root_source_file = b.path("assets/themes/arctic-blue.toml") });
-    ui_mod.addAnonymousImport("theme-candy-arcade", .{ .root_source_file = b.path("assets/themes/candy-arcade.toml") });
-    ui_mod.addAnonymousImport("theme-classic-95", .{ .root_source_file = b.path("assets/themes/classic-95.toml") });
-    ui_mod.addAnonymousImport("theme-graphite-amber", .{ .root_source_file = b.path("assets/themes/graphite-amber.toml") });
-    ui_mod.addAnonymousImport("theme-graphite-scarlet", .{ .root_source_file = b.path("assets/themes/graphite-scarlet.toml") });
-    ui_mod.addAnonymousImport("theme-gruvbox-ember", .{ .root_source_file = b.path("assets/themes/gruvbox-ember.toml") });
-    ui_mod.addAnonymousImport("theme-lime-dusk", .{ .root_source_file = b.path("assets/themes/lime-dusk.toml") });
-    ui_mod.addAnonymousImport("theme-paper-slate", .{ .root_source_file = b.path("assets/themes/paper-slate.toml") });
-    ui_mod.addAnonymousImport("theme-rose-dusk", .{ .root_source_file = b.path("assets/themes/rose-dusk.toml") });
-    ui_mod.addAnonymousImport("theme-teal-dusk", .{ .root_source_file = b.path("assets/themes/teal-dusk.toml") });
-    ui_mod.addAnonymousImport("theme-chamfer-blue", .{ .root_source_file = b.path("assets/themes/chamfer-blue.toml") });
-    ui_mod.addAnonymousImport("theme-gold", .{ .root_source_file = b.path("assets/themes/gold.toml") });
-    ui_mod.addAnonymousImport("theme-blackout", .{ .root_source_file = b.path("assets/themes/blackout.toml") });
-    b.getInstallStep().dependOn(&b.addInstallDirectory(.{
-        .source_dir = b.path("assets/themes/blackout"),
+    // RediWM Dark and Light are compiled in as the fallback; every other
+    // theme is an installed pack (theme_pack.zig finds share/rediwm/themes).
+    inline for (embedded_themes) |id| ui_mod.addAnonymousImport("theme-" ++ id, .{ .root_source_file = b.path("assets/themes/" ++ id ++ ".toml") });
+    ui_mod.addImport("theme-packs-all", allThemePacks(b));
+    inline for (installed_themes) |id| {
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/themes/" ++ id ++ ".toml"), .prefix, "share/rediwm/themes/" ++ id ++ "/theme.toml").step);
+    }
+    inline for (.{ "blackout", "gold" }) |id| b.getInstallStep().dependOn(&b.addInstallDirectory(.{
+        .source_dir = b.path("assets/themes/" ++ id),
         .install_dir = .prefix,
-        .install_subdir = "share/rediwm/themes/blackout",
+        .install_subdir = "share/rediwm/themes/" ++ id,
     }).step);
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/themes/blackout.toml"), .prefix, "share/rediwm/themes/blackout/theme.toml").step);
-    b.getInstallStep().dependOn(&b.addInstallDirectory(.{
-        .source_dir = b.path("assets/themes/gold"),
-        .install_dir = .prefix,
-        .install_subdir = "share/rediwm/themes/gold",
-    }).step);
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/themes/gold.toml"), .prefix, "share/rediwm/themes/gold/theme.toml").step);
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/wallpapers/wallpaper-gold.png"), .prefix, "share/rediwm/themes/gold/wallpapers/wallpaper-gold.png").step);
     const dbus_mod = b.createModule(.{ .root_source_file = b.path("src/dbus/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     dbus_mod.addImport("wayland", wayland);

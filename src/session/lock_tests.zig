@@ -612,7 +612,7 @@ test "greeter appearance follows account selection and resets missing or broken 
     const dp1: hdr_login.Facts = .{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991 };
     const published = [_]hdr_login.LoginOutput{.{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991, .hdr = true, .scale = 1.5, .sdr_white = 250 }};
     try login_appearance.saveOutputs(a, path, &published);
-    for (@import("ui").theme_presets.bundled) |preset| {
+    for (@import("ui").theme_presets.every) |preset| {
         var arena = std.heap.ArenaAllocator.init(a);
         defer arena.deinit();
         const tokens = try ui.theme.parse(arena.allocator(), preset.bytes);
