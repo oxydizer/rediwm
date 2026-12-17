@@ -573,13 +573,15 @@ fn buildOpenWithDialog(self: *App, state: *const @import("open_with.zig").State,
         try buttons.append(allocator, .{ .id = "cancel", .rect = rect });
     }
     if (translateRect(box, geo.open)) |rect| {
-        try buttons.append(allocator, .{ .id = "open", .rect = rect });
+        try buttons.append(allocator, .{ .id = "open", .rect = rect, .enabled = state.hasSelection() });
     }
-    if (translateRect(box, geo.remember)) |rect| {
-        try buttons.append(allocator, .{ .id = "remember", .rect = rect });
-    }
-    if (translateRect(box, geo.more)) |rect| {
-        try buttons.append(allocator, .{ .id = "more", .rect = rect });
+    if (state.shortcut_catalog == null and geo.rows > 0) {
+        if (translateRect(box, geo.remember)) |rect| {
+            try buttons.append(allocator, .{ .id = "remember", .rect = rect, .enabled = state.canRemember() });
+        }
+        if (translateRect(box, geo.more)) |rect| {
+            try buttons.append(allocator, .{ .id = "more", .rect = rect });
+        }
     }
     snapshot.dialog = .{ .kind = "open_with", .buttons = try buttons.toOwnedSlice(allocator) };
 }
