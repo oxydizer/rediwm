@@ -406,6 +406,7 @@ pub fn build(b: *std.Build) void {
     const images = app.images;
     const monitor = app.monitor;
     const calculator = app.calculator;
+    const widget_factory = app.widget_factory;
     const clock = app.clock;
     const rediterm = app.rediterm;
     const editor = app.editor;
@@ -418,7 +419,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, clock, rediterm, theme_helper, video.executable, recorder }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, widget_factory, clock, rediterm, theme_helper, video.executable, recorder }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);
@@ -456,7 +457,7 @@ pub fn build(b: *std.Build) void {
 
     const app_modules = .{
         files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module,
-        monitor.root_module, calculator.root_module, clock.root_module, rediterm.root_module,
+        monitor.root_module, calculator.root_module, widget_factory.root_module, clock.root_module, rediterm.root_module,
         files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module, clock_tests.root_module,
     };
     inline for (app_modules) |module| {

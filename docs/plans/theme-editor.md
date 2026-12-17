@@ -127,3 +127,36 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   the shadow follows only when asked).
 - Not done: Appearance has no control for the angle or the shadow switch; the
   editor's Material layer will.
+
+### Stage 1b — widget factory (branch `feat/widget-factory`)
+
+- `rediwm-widget-factory` (`src/widget_factory/`, `build/apps.zig`
+  `utility`), an `app_kit` app like Calculator. Desktop entry with
+  `NoDisplay=true`: a tool for theme authors and the editor's preview session,
+  not a launcher app.
+- **Forced states without touching shared input:** `gallery.zig` gives each
+  cell its own `ui.input.Dispatcher` whose `focused`/`hovered` name that
+  cell's control, set as `active_dispatcher` around its paint. Many controls
+  can look focused at once and each focused field has its own caret, with no
+  hook in `ui/`. The other states are widget data (`ButtonData.state`,
+  `selected`, `disabled`, `SliderData.hovered`/`dragging` with a still
+  `feel`, an open select, `ScrollState.thumb_hover`/`drag`); hover that only
+  shows as the proximity glow is a pointer sample at the cell's centre. Cells
+  hang from a page `frame` sized to the visible content, since a dropdown's
+  list fits itself inside its tree's root.
+- Columns: Try it (live, the host's dispatcher over `Page.live_root`),
+  Default, Hover, Pressed, Focused, Disabled, Selected; a control without a
+  state leaves the cell empty.
+- Pages (`pages.zig`, shared with the editor later; `ui` only): Buttons
+  (secondary, primary, destructive, ghost, with icon), Text (empty, with text,
+  search; Selected = focused with a selection), Choice (checkbox, radio row,
+  switch, settings switch, segmented, dropdown; Pressed = open), Ranges
+  (slider, settings slider, stepper; Pressed = dragging), Lists (list row,
+  scroll area; Selected = just scrolled), Miscellaneous (swatches, battery,
+  avatar), Relief (12 relief-bearing controls raised/inset/flat through a
+  per-cell palette; a theme without relief is shown at depth 2).
+- Checked by rendering every page offscreen into PNGs for rediwm-dark,
+  graphite-scarlet and classic-95 (a throwaway test).
+- Not yet: secret field, multi-line text area, dialogs (card, footer order,
+  badge), title tabs/rail, tooltip, progress ring, clock face; Inspect mode
+  (click a control → token group) waits for Stage 2's catalogue.

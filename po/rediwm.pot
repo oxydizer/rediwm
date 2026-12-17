@@ -1004,6 +1004,10 @@ msgstr ""
 msgid "Available Devices"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Avatar"
+msgstr ""
+
 #: src/transfers/popup_rows.zig
 msgid "Avg {average} · Peak {peak}"
 msgstr ""
@@ -1070,6 +1074,10 @@ msgstr ""
 
 #: src/session/power_policy.zig
 msgid "Battery is critically low. Plug in your charger."
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Battery"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -1242,6 +1250,10 @@ msgstr ""
 
 #: src/files/app_git.zig
 msgid "Busy, try again"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Button"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -1640,6 +1652,10 @@ msgstr ""
 msgid "Check the usblp driver and the queue's device path; node names can change after reconnection."
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Checkbox"
+msgstr ""
+
 #: src/control_center/tree.zig
 msgid "Checking backlight…"
 msgstr ""
@@ -1654,6 +1670,10 @@ msgstr ""
 
 #: src/session/lock_input.zig
 msgid "Checking…"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Choice"
 msgstr ""
 
 #: src/files/app.zig
@@ -1756,6 +1776,10 @@ msgstr ""
 msgid "Choose your window layout"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Choosing"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Circular"
 msgstr ""
@@ -1794,6 +1818,10 @@ msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Clear shortcut search"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Click a swatch to select it."
 msgstr ""
 
 #: src/editor/app_edit.zig
@@ -1882,6 +1910,10 @@ msgstr ""
 
 #: src/system_monitor/app_footer.zig
 msgid "Collecting processes…"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Colour swatches"
 msgstr ""
 
 #: src/printing/options.zig
@@ -3204,6 +3236,10 @@ msgstr ""
 msgid "Desktop wallpaper"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Destructive"
+msgstr ""
+
 #: src/files/app_git_sidebar.zig
 msgid "Detached {count}"
 msgstr ""
@@ -3492,6 +3528,10 @@ msgstr ""
 msgid "Driver"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Dropdown"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Drops a source that opens more than 6 SSH connections a minute."
 msgstr ""
@@ -3526,6 +3566,14 @@ msgstr ""
 
 #: src/control_center/sections/network_proxy.zig
 msgid "Each bypass entry must be at most 64 characters."
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Each control's relief keys set to raised, inset or flat, lit from relief_light_angle."
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Each variant in every state; the first column takes real input."
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -3590,6 +3638,10 @@ msgstr ""
 
 #: src/desktop/app_actions.zig
 msgid "Empty Trash…"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Empty"
 msgstr ""
 
 #: src/files/app_service.zig
@@ -3806,6 +3858,11 @@ msgstr ""
 
 #: src/network/manager_actions.zig
 msgid "Ethernet request failed. Check permissions and try again."
+msgstr ""
+
+#: data/rediwm-widget-factory.desktop
+msgctxt "desktop:Comment"
+msgid "Every RediWM control in every state, for checking themes"
 msgstr ""
 
 #: src/clock/paint.zig
@@ -4432,6 +4489,10 @@ msgstr ""
 msgid "Geometry"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Ghost"
+msgstr ""
+
 #: src/files/app_layout.zig
 msgid "Git"
 msgstr ""
@@ -4610,6 +4671,14 @@ msgstr ""
 
 #: src/clock/paint.zig
 msgid "Hours"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Hover"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Hovered row"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -4812,6 +4881,10 @@ msgstr ""
 msgid "Input · Keyboard, mouse or controller"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Inset"
+msgstr ""
+
 #: src/control_center/sections/appearance_themes.zig
 msgid "Install"
 msgstr ""
@@ -4946,6 +5019,10 @@ msgstr ""
 
 #: src/files/app_transfers.zig
 msgid "Item moved"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Item"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -5228,8 +5305,16 @@ msgstr ""
 msgid "Link-local only"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "List row"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Listening programs"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Lists"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -5600,6 +5685,10 @@ msgstr ""
 msgid "Minutes"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Miscellaneous"
+msgstr ""
+
 #: src/control_center/sections/keys_ssh.zig
 msgid "Missing .pub file"
 msgstr ""
@@ -5625,6 +5714,7 @@ msgid "Monitor"
 msgstr ""
 
 #: src/window_grid.zig
+#: src/widget_factory/pages.zig
 msgid "More"
 msgstr ""
 
@@ -7214,6 +7304,18 @@ msgstr ""
 msgid "Press new shortcut…"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Pressed button"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Pressed is a drag in progress."
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Pressed"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Prevent this device from connecting."
 msgstr ""
@@ -7236,6 +7338,10 @@ msgstr ""
 
 #: src/rediterm/find.zig
 msgid "Previous match"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Primary"
 msgstr ""
 
 #: src/pdf/app_paint.zig
@@ -7546,8 +7652,20 @@ msgstr ""
 msgid "RIGHT"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Radio row"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Radius"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Raised"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Ranges"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -7694,6 +7812,10 @@ msgstr ""
 msgid "Reject"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Relief"
+msgstr ""
+
 #: src/clock/paint.zig
 msgid "Remaining"
 msgstr ""
@@ -7828,6 +7950,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Report copied"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Report"
 msgstr ""
 
 #: src/control_center/sections/printers_details.zig
@@ -8070,6 +8196,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "Round"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Rows and scrolling"
 msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
@@ -8324,6 +8454,10 @@ msgstr ""
 msgid "Screenshots"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Scroll area"
+msgstr ""
+
 #: src/files/app_git.zig
 msgid "Scroll for {count} more"
 msgstr ""
@@ -8424,6 +8558,10 @@ msgstr ""
 msgid "Search this folder"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Search"
+msgstr ""
+
 #: src/files/open_with.zig
 msgid "Search: {query}"
 msgstr ""
@@ -8434,6 +8572,10 @@ msgstr ""
 
 #: src/files/app_paint.zig
 msgid "Searching subfolders…"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Secondary"
 msgstr ""
 
 #: src/clock/paint.zig
@@ -8462,6 +8604,10 @@ msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "Seeding · ratio {ratio} of {limit}"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Segmented"
 msgstr ""
 
 #: src/files/app_chooser.zig
@@ -8500,12 +8646,32 @@ msgstr ""
 msgid "Selected files"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Selected is a focused field with its text selected."
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Selected is checked or on. Pressed opens a dropdown."
+msgstr ""
+
 #: src/delete_dialog.zig
 msgid "Selected items"
 msgstr ""
 
 #: src/system_monitor/app.zig
 msgid "Selected process"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Selected row"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Selected rows carry the accent marker. For the scrollbar, Selected is just after a scroll."
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Selected"
 msgstr ""
 
 #: src/control_center/sections/network_editor.zig
@@ -8560,6 +8726,14 @@ msgstr ""
 msgid "Set your Git name and email first (git config --global user.name / user.email)"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Settings slider"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Settings switch"
+msgstr ""
+
 #: src/dock/items.zig
 msgid "Settings"
 msgstr ""
@@ -8570,6 +8744,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Shadow"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Shapes"
 msgstr ""
 
 #: src/share_picker/app.zig
@@ -8746,6 +8924,14 @@ msgstr ""
 
 #: src/system_monitor/app_table.zig
 msgid "Sleeping"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Slider"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Sliders and steppers"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -8972,6 +9158,10 @@ msgstr ""
 msgid "Steam Remote Play"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Stepper"
+msgstr ""
+
 #: src/delete_dialog.zig
 msgid "Sticky Note"
 msgstr ""
@@ -9122,6 +9312,14 @@ msgstr ""
 
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Swap the focused tile up."
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Swatch"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Swatches"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -9384,6 +9582,14 @@ msgstr ""
 msgid "Text field focus trace"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Text field"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Text fields"
+msgstr ""
+
 #: src/editor/app.zig
 msgid "Text file"
 msgstr ""
@@ -9394,6 +9600,10 @@ msgstr ""
 
 #: src/editor/app_search.zig
 msgid "Text not found"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Text"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -9888,6 +10098,10 @@ msgstr ""
 msgid "This setting is unavailable on this device or in the current mode."
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "This theme has no relief (relief_depth is 0), so it is shown at depth 2."
+msgstr ""
+
 #: src/desktop/watcher.zig
 msgid "This volume is no longer available."
 msgstr ""
@@ -10164,6 +10378,10 @@ msgstr ""
 msgid "Try a setting name, such as volume, wallpaper or scroll."
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Try it"
+msgstr ""
+
 #: src/control_center/sections/printers_tools.zig
 msgid "Try one language sample…"
 msgstr ""
@@ -10214,6 +10432,10 @@ msgstr ""
 
 #: src/printing/options.zig
 msgid "Two-sided, short edge"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Type here"
 msgstr ""
 
 #: src/files/app_layout.zig
@@ -10472,6 +10694,10 @@ msgstr ""
 msgid "Variable refresh rate"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Variants"
+msgstr ""
+
 #: src/control_center/sections/display.zig
 msgid "Vertical"
 msgstr ""
@@ -10669,6 +10895,15 @@ msgstr ""
 msgid "Wi-Fi request failed. Check credentials and permissions."
 msgstr ""
 
+#: src/widget_factory/app.zig
+msgid "Widget Factory"
+msgstr ""
+
+#: data/rediwm-widget-factory.desktop
+msgctxt "desktop:Name"
+msgid "Widget Factory"
+msgstr ""
+
 #: src/switcher/circular.zig
 msgid "Window"
 msgstr ""
@@ -10789,6 +11024,14 @@ msgstr ""
 msgid "Wireless connections"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "With icon"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "With text"
+msgstr ""
+
 #: src/editor/app.zig
 msgid "Word Wrap"
 msgstr ""
@@ -10823,6 +11066,10 @@ msgstr ""
 
 #: src/clock/app.zig
 msgid "World Clock"
+msgstr ""
+
+#: src/widget_factory/pages.zig
+msgid "Wrap"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -11671,6 +11918,11 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "text size accessibility"
+msgstr ""
+
+#: data/rediwm-widget-factory.desktop
+msgctxt "desktop:Keywords"
+msgid "theme;controls;widgets;preview;"
 msgstr ""
 
 #: src/control_center/search_index.zig
