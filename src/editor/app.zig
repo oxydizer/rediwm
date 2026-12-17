@@ -159,6 +159,8 @@ pub const App = struct {
     menu_open: bool = false,
     menu_selected: ?usize = null,
     menu_anchor: f64 = 0,
+    menu_anchor_left: bool = false,
+    menu_preferred_width: f64 = menu.width,
     menu_glide: @import("ui").menu_glide.Glide = .{},
     /// The Open Recent submenu is showing; `sub_selected` is its highlighted row.
     sub_open: bool = false,

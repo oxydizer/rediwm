@@ -187,11 +187,27 @@ pub fn isContextMenu(self: *App) bool {
     return self.menu == .file or self.menu == .background or self.menu == .sidebar or self.menu == .device;
 }
 
-pub fn menuWidth(self: *App) f64 {
+fn minimumMenuWidth(self: *App) f64 {
     if (self.menu == .file and @import("app_folder_selection.zig").eligible(self))
         return 300;
     if (self.menu == .app) return 252;
     return if (self.isContextMenu()) context_menu.width else 220;
+}
+
+pub fn menuWidth(self: *App) f64 {
+    const requested = if (self.menu_preferred_width > 0) self.menu_preferred_width else minimumMenuWidth(self);
+    return @min(requested, @as(f64, @floatFromInt(@max(1, self.w - 8))));
+}
+
+fn preferredMenuWidth(self: *App) f64 {
+    var width = minimumMenuWidth(self);
+    const context = self.isContextMenu();
+    if (context or self.menu == .app) {
+        const scale: f32 = @floatFromInt(@max(1, self.scale));
+        for (self.menuLabels(), 0..) |label, i|
+            width = @max(width, context_menu.preferredRowWidth(label, menuHintFor(self, i, label), false, context, scale));
+    }
+    return width;
 }
 
 pub fn menuPadding(_: *App) usize {
@@ -325,12 +341,15 @@ pub fn menuDisabled(self: *App, row: usize) bool {
 
 // Faint shortcut text shown on the right of a menu row.
 pub fn menuHint(self: *App, row: usize) ?[]const u8 {
+    return menuHintFor(self, row, self.menuLabels()[row]);
+}
+
+fn menuHintFor(self: *App, row: usize, label: []const u8) ?[]const u8 {
     if (self.menu == .app) return switch (@as(AppAction, @fromBackingInt(@intCast(row)))) {
         .select_all => "CTRL+A",
         .invert_selection => "CTRL+SHIFT+I",
         else => null,
     };
-    const label = self.menuLabels()[row];
     if (std.mem.eql(u8, label, tr("Properties"))) return "ALT+ENTER";
     if (self.menu != .file and self.menu != .background) return null;
     const hints = [_][2][]const u8{
@@ -714,6 +733,7 @@ pub fn openMenu(self: *App, kind: MenuKind, x: f64, y: f64) void {
         @memcpy(self.opened_place_actions[0..actions.len], actions);
         self.opened_place_action_count = actions.len;
     }
+    self.menu_preferred_width = preferredMenuWidth(self);
     const height = self.menuHeight();
     self.menu_x = std.math.clamp(x, 4, @max(4, @as(f64, @floatFromInt(self.w)) - self.menuWidth() - 4));
     self.menu_y = std.math.clamp(y, 4, @max(4, @as(f64, @floatFromInt(self.h)) - height - 4));
@@ -727,6 +747,7 @@ pub fn openMenu(self: *App, kind: MenuKind, x: f64, y: f64) void {
 pub fn dismissMenu(self: *App) void {
     if (self.menu == null) return;
     self.menu = null;
+    self.menu_preferred_width = 0;
     self.menu_selected = 0;
     self.opened_file_action_count = null;
     self.opened_place_action_count = null;
@@ -1024,7 +1045,7 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
         context_menu.row(cr, .{ .x = row.x, .y = row.y, .w = row.w, .h = row.h }, .{
             .label = label,
             .icon = self.menuIcon(i) orelse if (checked) @as(?IconId, .checkmark) else null,
-            .hint = if (context or self.menu == .app) self.menuHint(i) else null,
+            .shortcut = if (context or self.menu == .app) menuHintFor(self, i, label) else null,
             .selected = false,
             .separator = self.menuSeparatorBefore(i),
             .disabled = self.menuDisabled(i),
