@@ -397,6 +397,49 @@ def lattice_swaps():
     print("PASS: Lattice keys and Border rim swap one member or a whole column", flush=True)
 
 
+def border_unstack_half():
+    """The leading member can leave a quarter stack for the empty half."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-unstack-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling") + 'window_controls = "border"\n' + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"border-unstack-{name}") for name in "ab"]
+            keys = {window: s.window(window)["workspace_order"] for window in (a, b)}
+
+            def expect_columns(expected):
+                wanted = [[keys[window] for window in col] for col in expected]
+                wait_for(lambda: [[m["id"] for m in col["members"]]
+                                  for col in s.workspace(1)["columns"]] == wanted,
+                         f"expected Border operation to produce {expected}")
+
+            def click_rim(window, edge):
+                ipc.focus_window(window)
+                s.settle_all()
+                x, y, width, height = s.frame(window)
+                rim = ipc.get_window_debug(window)["frame_border"]
+                assert rim > 0
+                inset = max(1, rim // 2)
+                point = (x + width // 8, y + inset) if edge == "upper-left" else (
+                    x + width - 1 - inset, y + height // 2)
+                assert ipc.hit_test(*point)["window_id"] == window
+                ipc.click_at(*point)
+
+            expect_columns([[a], [b]])
+            click_rim(b, "upper-left")
+            expect_columns([[b, a]])
+            click_rim(b, "right")
+            expect_columns([[a], [b]])
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: Border right-half snap takes the leading member out of the quarter stack", flush=True)
+
+
 def floating_border_quarter():
     """An explicitly floating window uses a screen quarter, even with an empty strip."""
     with tempfile.TemporaryDirectory(prefix="rediwm-scroll-border-quarter-") as directory:
@@ -1079,6 +1122,7 @@ if __name__ == "__main__":
     if only in (None, "keyboard"): keyboard_strip()
     if only in (None, "floating-snap"): floating_snap()
     if only in (None, "floating-border-quarter"): floating_border_quarter()
+    if only in (None, "border-unstack-half"): border_unstack_half()
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()

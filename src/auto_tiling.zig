@@ -549,7 +549,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
     if ((member.max_width > 0 and member.min_width > member.max_width) or
         (member.max_height > 0 and member.min_height > member.max_height)) return null;
 
-    const target = scrolling.snapDrop(strip, tile);
+    const target = scrolling.snapDrop(strip, member.key, tile);
     if (target.join) |join| {
         if (try prepareStripDrop(top, workspace, member, join)) |drop| {
             var prepared = drop;
