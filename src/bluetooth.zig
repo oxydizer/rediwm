@@ -385,7 +385,7 @@ pub const Manager = struct {
         }
         if (msg.kind != .method_return) {
             const name = msg.headers.error_name orelse "";
-            manager.message = if (std.mem.endsWith(u8, name, "NotAuthorized") or std.mem.endsWith(u8, name, "AccessDenied")) "Permission denied" else if (std.mem.endsWith(u8, name, "NotReady")) "Bluetooth is off or blocked by the hardware switch" else if (std.mem.endsWith(u8, name, "AuthenticationRejected")) "Pairing was rejected" else if (std.mem.endsWith(u8, name, "AuthenticationCanceled")) "Pairing was cancelled" else "Bluetooth request failed. Check that the device is nearby and ready.";
+            manager.message = if (std.mem.endsWith(u8, name, "NotAuthorized") or std.mem.endsWith(u8, name, "AccessDenied")) "Permission denied" else if (std.mem.endsWith(u8, name, "NotReady")) "Bluetooth is off or blocked by the hardware switch" else if (std.mem.endsWith(u8, name, "AuthenticationRejected")) "Pairing was rejected" else if (std.mem.endsWith(u8, name, "AuthenticationCanceled")) "Pairing was canceled" else "Bluetooth request failed. Check that the device is nearby and ready.";
         } else if (pending.pair and manager.server.locker == null) {
             const body: wire.Writer = .{ .allocator = gpa };
             manager.start(pending.path, "org.bluez.Device1", "Connect", "", &body, false);

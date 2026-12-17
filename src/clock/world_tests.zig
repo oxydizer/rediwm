@@ -81,7 +81,7 @@ test "the reference clocks share one instant and change day relative to the loca
     try testing.expectEqualStrings("12:00 PM", restored.rows()[2].time);
 
     // A second window cannot overwrite work saved while it showed an empty
-    // list. After the conflict it can retry with its own catalogue intact.
+    // list. After the conflict it can retry with its own catalog intact.
     try testing.expectEqual(1, empty.search("UTC", matches[0..1]));
     try testing.expectError(error.PlacesChanged, empty.add(matches[0]));
     try testing.expectEqual(cases.len, empty.rows().len);

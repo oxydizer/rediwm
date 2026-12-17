@@ -334,7 +334,7 @@ pub fn applyConfig(output: *Output) void {
     restoreReconnectedWindows(output);
 }
 
-/// Automatic layout can move existing outputs when a neighbour changes size.
+/// Automatic layout can move existing outputs when a neighbor changes size.
 pub fn syncLayout(server: *Server) void {
     server.session_startup.refreshFrameWait();
     auto_place.arrange(server);

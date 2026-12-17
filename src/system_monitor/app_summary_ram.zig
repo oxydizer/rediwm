@@ -69,7 +69,7 @@ fn paintComposition(cr: *c.cairo_t, box: Rect, mem: ?proc.Memory) void {
     if (used_w > 0) layer.renderer.fillRect(0, 0, used_w, box.h, .{ .color = theme.shellPalette().accent, .radius = @min(used_w, box.h) / 2 });
 }
 
-/// Name over value in three columns; Used and Cached carry the bar's colours.
+/// Name over value in three columns; Used and Cached carry the bar's colors.
 /// The last column is wider for swap's "used / total".
 fn paintDetails(cr: *c.cairo_t, region: Rect, mem: ?proc.Memory) void {
     if (region.w <= 0) return;

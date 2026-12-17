@@ -7,7 +7,7 @@ Companions: [Discovery and lifecycle audit](media-discovery-lifecycle-audit.md),
 
 ## Scheduling and demand
 
-Use one dispatcher in the media client for initial ListNames, reconciliation, GetNameOwner and GetAll. Keep Hello and the two AddMatch calls as bootstrap. Enable enumeration only after both match acknowledgements. Keep processing subscribed owner signals during bootstrap, and preserve their snapshot demand until dispatch is enabled.
+Use one dispatcher in the media client for initial ListNames, reconciliation, GetNameOwner and GetAll. Keep Hello and the two AddMatch calls as bootstrap. Enable enumeration only after both match acknowledgments. Keep processing subscribed owner signals during bootstrap, and preserve their snapshot demand until dispatch is enabled.
 
 Callbacks record demand and release completed slots before invoking the dispatcher. A running guard prevents nested pumping. Publish registry changes independently of request admission. Gate every dispatch on client and connection liveness.
 
@@ -53,7 +53,7 @@ Retain the 256 pending calls, 8 MiB outbound queue, 128 players, 128 owner reque
 
 ### Checkpoint 3.2 scope
 
-The pump runs from bootstrap acknowledgement, media reply and relevant signal handlers. It retains demand on either transport capacity error. An owner slot holds a copied name before submission and stays allocated until the callback after submission. Locally exhausted snapshot storage leaves the token queued. Checkpoint 3.3 adds external capacity wakeups. Checkpoint 3.4 replaces fixed scan order with rotating admission and preserves the blocked candidate and its byte threshold. The saturation regression checks that a newly requested refresh does not overtake the blocked owner lookup. A reverse-order ListNames fixture checks that a second batch reaches names beyond the first 128.
+The pump runs from bootstrap acknowledgment, media reply and relevant signal handlers. It retains demand on either transport capacity error. An owner slot holds a copied name before submission and stays allocated until the callback after submission. Locally exhausted snapshot storage leaves the token queued. Checkpoint 3.3 adds external capacity wakeups. Checkpoint 3.4 replaces fixed scan order with rotating admission and preserves the blocked candidate and its byte threshold. The saturation regression checks that a newly requested refresh does not overtake the blocked owner lookup. A reverse-order ListNames fixture checks that a second batch reaches names beyond the first 128.
 
 ## Debug qualification at `25bd8a05`
 

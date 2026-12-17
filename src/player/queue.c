@@ -76,7 +76,7 @@ static void index_queue(void) {
 
 typedef struct {
     char *folder;
-    char *anchor; /* the current track's path, to centre a capped queue on */
+    char *anchor; /* the current track's path, to center a capped queue on */
 } listing_job;
 
 static void listing_job_free(gpointer data) {
@@ -252,7 +252,7 @@ pl_entry *queue_find_id(const char *id) {
     return by_id && id ? g_hash_table_lookup(by_id, id) : NULL;
 }
 
-pl_entry *queue_neighbour(const pl_entry *from, int step) {
+pl_entry *queue_neighbor(const pl_entry *from, int step) {
     guint at;
     if (!from || !player.queue || !g_ptr_array_find(player.queue, from, &at)) return NULL;
     if (step < 0) return at > 0 ? player.queue->pdata[at - 1] : NULL;

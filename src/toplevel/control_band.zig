@@ -1,6 +1,6 @@
 //! The control band of border window controls (docs/plans/border-window-
 //! controls.md): a second ring inside the window's outline, between the
-//! inner border and the client. At rest it is one continuous bevelled ring;
+//! inner border and the client. At rest it is one continuous beveled ring;
 //! only the segment under the pointer (of the eight `chromeHitAt` reports)
 //! shows, sunk into a groove. Painted as four perimeter strips like
 //! `inner_border.zig`; a strip repaints only when a segment it touches
@@ -278,7 +278,7 @@ fn paintPixels(pixels: []u32, width: usize, height: usize, memo: Memo, polygon: 
     const radians = memo.light_angle * (std.math.pi / 180.0);
     const light_x = @cos(radians);
     const light_y = -@sin(radians);
-    // Theme relief colours are tuned for soft shadows around controls; a
+    // Theme relief colors are tuned for soft shadows around controls; a
     // bevel a few pixels wide needs them stronger to read.
     const dark = withAlpha(memo.relief_dark, 1.3);
     const light = withAlpha(memo.relief_light, 4);

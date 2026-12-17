@@ -26,7 +26,7 @@ objects, surface and `App`. What changes is only that they share one
 
 ## Stages
 
-1. **One window, new structure** (this change): no behaviour change. Gate: the
+1. **One window, new structure** (this change): no behavior change. Gate: the
    editor builds, runs, edits, saves, restores drafts and quits as before.
 2. **Drafts across windows**: the keeper snapshots the tabs of every window, not
    one `App`; ownership moves to the next window when the first closes.

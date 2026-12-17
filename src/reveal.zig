@@ -14,7 +14,7 @@ const startup = @import("startup.zig");
 const Reveal = @This();
 
 /// After the first frame is shown, how long the fade waits for the decoded
-/// wallpaper, so it does not rise on the plain colour and then swap.
+/// wallpaper, so it does not rise on the plain color and then swap.
 const wallpaper_wait_ms = 150;
 /// The fade begins by then even if no frame is ever acknowledged.
 const max_hold_ms = 1000;

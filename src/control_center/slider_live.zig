@@ -98,7 +98,7 @@ pub fn applyPreview(cc: *ControlCenter) void {
 
 fn previewChrome(server: *Server) void {
     text.setFontPreferences(theme.global.font, theme.global.mono_font, theme.global.font_rendering);
-    // The bar picks up colours and metrics. Windows stay where they are.
+    // The bar picks up colors and metrics. Windows stay where they are.
     server.previewTaskbarGeometry();
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |toplevel| toplevel.repaintTheme();

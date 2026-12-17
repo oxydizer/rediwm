@@ -1,5 +1,5 @@
 // Included by wlr_protocols_client.c. Keep the exact same buffer attached
-// while switching colour descriptions. The middle row is probed by hdr_content.py.
+// while switching color descriptions. The middle row is probed by hdr_content.py.
 static int preferred_event(const void *data, void *proxy, uint32_t opcode,
                            const struct wl_message *message, union wl_argument *args) {
   (void)proxy; (void)opcode;

@@ -79,16 +79,16 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
 }
 
 /// Samples the highlight glides; true when what would be painted (the
-/// quantised position or opacity) changed, in which case the results list
+/// quantized position or opacity) changed, in which case the results list
 /// repaints (only it). Edge-triggered on drawn state rather than on
 /// `Anim.sampleChanged`: a jump of a pinned test clock must not repaint an
 /// idle list.
 pub fn stepHighlights(menu: *StartMenu, now_ms: i64) bool {
     const quantum = anim.rasterPixelQuantum(menu.wlr_output.scale) / row_pitch;
     const next: Highlights = .{
-        .sel = quantised(menu.sel_pos, now_ms, quantum),
-        .hover = quantised(menu.hover_pos, now_ms, quantum),
-        .hover_alpha = quantised(menu.hover_alpha, now_ms, anim.rasterAlphaQuantum()),
+        .sel = quantized(menu.sel_pos, now_ms, quantum),
+        .hover = quantized(menu.hover_pos, now_ms, quantum),
+        .hover_alpha = quantized(menu.hover_alpha, now_ms, anim.rasterAlphaQuantum()),
     };
     if (std.meta.eql(next, menu.hl)) return false;
     menu.hl = next;
@@ -97,7 +97,7 @@ pub fn stepHighlights(menu: *StartMenu, now_ms: i64) bool {
 }
 
 /// In flight, snapped to `quantum`; at rest, the exact endpoint.
-pub fn quantised(animation: Anim, now_ms: i64, quantum: f32) f32 {
+pub fn quantized(animation: Anim, now_ms: i64, quantum: f32) f32 {
     const value = animation.value(now_ms);
     return if (animation.settled(now_ms)) value else @round(value / quantum) * quantum;
 }
@@ -183,7 +183,7 @@ pub fn paintHighlights(owner: ?*anyopaque, scroll: *const Widget, renderer: *ui.
 pub const RowBox = struct { x: f32, y: f32, w: f32, h: f32 };
 
 /// Rect of the (possibly fractional) row `pos`, interpolated between the
-/// two neighbouring rows' actual layout so scrolling stays exact.
+/// two neighboring rows' actual layout so scrolling stays exact.
 pub fn rowBox(scroll: *const Widget, pos: f32) RowBox {
     const last: f32 = @floatFromInt(scroll.children.len - 1);
     const clamped = std.math.clamp(pos, 0, last);

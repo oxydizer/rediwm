@@ -563,7 +563,7 @@ def spawn_compositor(
     # REDIWM_TEST_LOG_DIR keeps every compositor log (the temporary directory is
     # removed when a test passes), e.g. for the `-Ddamage-audit` build.
     keep = os.environ.get("REDIWM_TEST_LOG_DIR")
-    # Some catalogue fixtures hide system desktop entries with XDG_DATA_DIRS.
+    # Some catalog fixtures hide system desktop entries with XDG_DATA_DIRS.
     # Keep the host's Vulkan ICD directories discoverable independently.
     if (env.get("WLR_RENDERER") == "vulkan" and env_extra and "XDG_DATA_DIRS" in env_extra
             and not any(env.get(key) for key in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"))):

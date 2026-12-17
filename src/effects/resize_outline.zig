@@ -115,7 +115,7 @@ fn rounded(result: *Outline, width: f32, height: f32, target: Box, radius: f32, 
         for (1..steps) |step| {
             var amount = ratio(step, steps);
             if (!corner_grab) {
-                // Include the exact grab point, even if it is off-centre.
+                // Include the exact grab point, even if it is off-center.
                 const at = switch (corner) {
                     0 => fraction(pull.anchor.y * height, height, corner_radius),
                     1 => 1 - fraction(pull.anchor.x * width, width, corner_radius),

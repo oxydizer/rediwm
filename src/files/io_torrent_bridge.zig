@@ -172,10 +172,10 @@ pub const Bridge = struct {
                 found.retired = true;
             }
         }
-        // Removed from the helper: cancelled, and gone.
+        // Removed from the helper: canceled, and gone.
         for (&self.entries) |*entry| {
             if (!entry.used or entry.seen) continue;
-            if (!entry.retired) self.finish(entry.job, .cancelled);
+            if (!entry.retired) self.finish(entry.job, .canceled);
             entry.used = false;
         }
         self.synced = true;
@@ -205,7 +205,7 @@ pub const Bridge = struct {
     /// The helper went away: its downloads have no outcome here.
     fn retireAll(self: *Bridge) void {
         for (&self.entries) |*entry| {
-            if (entry.used and !entry.retired) self.finish(entry.job, .cancelled);
+            if (entry.used and !entry.retired) self.finish(entry.job, .canceled);
             entry.* = .{};
         }
     }

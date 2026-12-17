@@ -11,9 +11,9 @@ pub const RootOutcome = struct {
     /// The root's own operation (a file's copy, a folder's creation or
     /// move), null when it was never planned.
     own: ?io_manager.OperationState,
-    /// Some operation in the root's subtree failed or was cancelled.
+    /// Some operation in the root's subtree failed or was canceled.
     any_failed: bool = false,
-    any_cancelled: bool = false,
+    any_canceled: bool = false,
 };
 
 /// One outcome per root, in the order the roots were added. One pass over
@@ -38,7 +38,7 @@ pub fn rootOutcomes(self: *const Manager, allocator: std.mem.Allocator, job_id: 
         const outcome = &outcomes[index_of.get(root_id) orelse continue];
         switch (operation.state) {
             .failed => outcome.any_failed = true,
-            .cancelled => outcome.any_cancelled = true,
+            .canceled => outcome.any_canceled = true,
             else => {},
         }
     }

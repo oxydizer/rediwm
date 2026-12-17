@@ -53,10 +53,10 @@ https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
 ### Features
 
 - **Stacking:** freely arrange, resize and overlap windows in a traditional desktop layout.
-- **Tiling:** organise windows automatically for a more structured workflow.
+- **Tiling:** organize windows automatically for a more structured workflow.
 - **Scrolling:** move through a scrollable arrangement of windows.
 - **Split Mode:** use different window management modes on the same monitor.
-- **Spatial navigation:** pan and zoom the desktop, navigate neighbouring workspaces and explore them in Panorama Mode.
+- **Spatial navigation:** pan and zoom the desktop, navigate neighboring workspaces and explore them in Panorama Mode.
 - **Window interactions:** native window tabs, radial window switching, window zoom and custom animations.
 
 ### Everyday desktop essentials
@@ -69,12 +69,12 @@ https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
   </tr>
   <tr>
     <td width="33%" valign="top"><h3>Sharp on HiDPI</h3>Native Xwayland scaling for sharp X11 applications on high-density displays.</td>
-    <td width="34%" valign="top"><h3>Night light</h3>Adjust the colour temperature of your display.</td>
+    <td width="34%" valign="top"><h3>Night light</h3>Adjust the color temperature of your display.</td>
     <td width="33%" valign="top"><h3>Multi-monitor</h3>Use multiple displays within one desktop session.</td>
   </tr>
 </table>
 
-Keep using your favourite Wayland and Xwayland applications. RediWM also supports tools such as `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc` and docks.
+Keep using your favorite Wayland and Xwayland applications. RediWM also supports tools such as `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc` and docks.
 
 <a name="built-in-apps"></a>
 ### Sticky notes
@@ -82,7 +82,7 @@ Keep using your favourite Wayland and Xwayland applications. RediWM also support
 Right-click empty desktop space and choose **New Sticky Note**. Start typing,
 double-click the header for a title, or drag the header to move the note.
 Drag an edge or corner to resize. The pin locks the position and size.
-Right-click a note to change its accent colour or background opacity.
+Right-click a note to change its accent color or background opacity.
 
 Notes stay below windows and out of the taskbar. They save automatically as plain text in
 `$XDG_DATA_HOME/rediwm/sticky-notes.json` (normally
@@ -147,7 +147,7 @@ absolute deadlines and countdowns continue measuring elapsed time.
 <a name="themes"></a>
 ## 🎨 Make it your desktop
 
-Choose from a range of desktop themes, customise window decorations and animations, and adjust your desktop through graphical settings or configuration files. A lightweight desktop can still have personality.
+Choose from a range of desktop themes, customize window decorations and animations, and adjust your desktop through graphical settings or configuration files. A lightweight desktop can still have personality.
 
 <table align="center" width="100%">
   <tr>
@@ -317,10 +317,10 @@ For alternative prefixes and distribution packages, refer to [installation layou
 
 | Keys | Action |
 | :--- | :--- |
-| <kbd>Super</kbd> + <kbd>Space</kbd> | Open the centred app launcher |
+| <kbd>Super</kbd> + <kbd>Space</kbd> | Open the centered app launcher |
 | <kbd>Super</kbd> + <kbd>T</kbd> / <kbd>E</kbd> / <kbd>B</kbd> | Terminal / Files / browser |
-| <kbd>Super</kbd> + <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>M</kbd> | Close / fullscreen / maximise |
-| <kbd>Super</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Slide to the neighbouring desktop |
+| <kbd>Super</kbd> + <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>M</kbd> | Close / fullscreen / maximize |
+| <kbd>Super</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Slide to the neighboring desktop |
 | <kbd>Super</kbd> + <kbd>Ctrl</kbd> + <kbd>arrows</kbd> | Focus the window in that direction |
 | <kbd>Super</kbd> + <kbd>P</kbd> | Toggle Panorama Mode |
 | <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows |
@@ -336,7 +336,7 @@ Configure canvas shortcuts in `[keybinds]`. Assign `"noop"` to disable a shortcu
 <a name="configuration"></a>
 ## 🎛️ Configuration
 
-Personalise the desktop in Settings or edit its TOML configuration file:
+Personalize the desktop in Settings or edit its TOML configuration file:
 
 ```text
 $XDG_CONFIG_HOME/rediwm/config.toml
@@ -454,4 +454,4 @@ Fonts: **Manrope** and **JetBrains Mono** (SIL OFL 1.1). Cursor theme: [phinger-
 <a name="license"></a>
 ### License
 
-Original RediWM code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Bundled fonts (`assets/fonts`) retain their SIL OFL 1.1 licence and bundled cursors (`assets/cursors`) retain CC BY-SA 4.0.
+Original RediWM code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Bundled fonts (`assets/fonts`) retain their SIL OFL 1.1 license and bundled cursors (`assets/cursors`) retain CC BY-SA 4.0.

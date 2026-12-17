@@ -217,7 +217,7 @@ pub const Service = struct {
     closed_windows: Ring(WindowId, max_windows) = .{},
     closed_overflow: bool = false,
     external_ids: [max_external_consumers]u64 = @splat(0),
-    /// Signalled with every table change, for the endpoint thread (S6b).
+    /// Signaled with every table change, for the endpoint thread (S6b).
     external_wake_fd: std.posix.fd_t = -1,
     /// Pause, resume and cancel from external subscribers. Guarded by the
     /// mutex; taken before the windows' queues, being few and small.
@@ -298,7 +298,7 @@ pub const Service = struct {
         return self.command_wake_fd;
     }
 
-    /// Shared process-wide wake descriptor, signalled when any job record changes.
+    /// Shared process-wide wake descriptor, signaled when any job record changes.
     pub fn updateWakeFd(self: *const Service) std.posix.fd_t {
         return self.update_wake_fd;
     }

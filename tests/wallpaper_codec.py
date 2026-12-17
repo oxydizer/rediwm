@@ -2,7 +2,7 @@
 """src/wallpaper_codec.c against independent references: every PNG, JPEG and
 WebP variant a wallpaper can be, checked pixel for pixel against Pillow, or
 against the exact values a hand-written PNG encodes (Pillow cannot write
-interlaced or 16-bit colour PNGs). The codec is built as a shared object and
+interlaced or 16-bit color PNGs). The codec is built as a shared object and
 driven through ctypes, so no compositor runs. `--sanitize` builds it with
 ASan and UBSan and preloads libasan into Python.
 
@@ -167,7 +167,7 @@ def png_cases(lib):
                 label = f'png color={color} depth={depth} interlace={interlace}'
                 check(lib, data, expected_png(w, h, depth, color, plte, None, []), (w, h), 1 if depth == 16 else 0, label)
                 cases += 1
-        # tRNS: a colour key (gray, truecolour) and per-index alpha (palette).
+        # tRNS: a color key (gray, truecolor) and per-index alpha (palette).
         for color, depth in ((0, 8), (0, 16), (0, 2), (2, 8), (2, 16)):
             key = tuple(sample(0, 0, c, depth) for c in range(CHANNELS[color]))
             body = b''.join(struct.pack('>H', v) for v in key)

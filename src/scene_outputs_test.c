@@ -54,7 +54,7 @@ static void commit_hdr(struct wlr_output *output, bool on) {
   assert((output->image_description != NULL) == on);
 }
 
-// The client: two wl_outputs, in global order, and a colour output for each.
+// The client: two wl_outputs, in global order, and a color output for each.
 static struct {
   struct wp_color_manager_v1 *manager;
   struct wl_output *outputs[2];
@@ -156,7 +156,7 @@ int main(void) {
   const int done_a = client.done[0], done_b = client.done[1];
   assert(done_a > 0 && done_b > 0 && client.changed[0] == 0 && client.changed[1] == 0);
 
-  // HDR on for the first output: only its colour output hears it, then done.
+  // HDR on for the first output: only its color output hears it, then done.
   commit_hdr(&a, true);
   exchange(server, display);
   assert(client.changed[0] == 1 && client.changed[1] == 0);

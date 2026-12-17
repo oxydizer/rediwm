@@ -1,7 +1,7 @@
 # Shared widget internals
 
 The rules every caller follows (callback owners, one look per control, app
-text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
+text and colors, secrets) are in the root `AGENTS.md` ("Shared UI").
 
 * **Hover/selection outlines** use `widgets/highlight.zig` in Cairo item and
   sidebar rows and Settings navigation. `app_highlight_bevel` opts into straight
@@ -19,7 +19,7 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   `drawSidebarHover` and `drawSidebarSelected` are the Cairo apps' rows, also
   exported by `ui/cairo.zig`.
 * **Tooltips** (`widgets/tooltip.zig`) are one card: `look` from the host's
-  surface, ink and accent colours (`backed` only when a blur sits behind it),
+  surface, ink and accent colors (`backed` only when a blur sits behind it),
   `width`/`height` to size it, `paint` or `cairo.drawTooltip` to draw it,
   `wrap` for names and `blurRects` for a client's blur region. The host owns the
   delay and the placement. There is no widget-tree kind: nothing puts one in a
@@ -34,7 +34,7 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   highlight out; closing the menu resets it.
 * **The scrollbar** (`widgets/scrollbar.zig`, Files' look): a thumb (track-less
   unless painted track tokens or `scrollbar_track_relief` enable one; flat at `scrollbar_glow = 0`)
-  centred in a `gutter(scrollbar_width)` strip, thin at rest, widening and
+  centered in a `gutter(scrollbar_width)` strip, thin at rest, widening and
   tinting to the accent on hover/drag, holding a faint tint after a scroll.
   `Geometry.compute` gives the thumb for any axis and unit (pixels, or items
   for a strip that scrolls by item), `press` the grab-or-page decision, `Drag`
@@ -81,7 +81,7 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   (`slider.capture`/`restore` + `input.adoptHover`); an unnamed slider starts
   fresh.
 * **Switches slide** (`widgets/toggle.zig`): `ToggleData.knob` eases the
-  knob (and the track's off/on colour) over `slide_ms`, and `paint` takes the
+  knob (and the track's off/on color) over `slide_ms`, and `paint` takes the
   position (`Options.position`; null rests at `on`, which hand-laid panels such
   as the network popup still use). `scroll_container.stepBars` calls
   `toggle.step`, which retargets when `on` changed, repaints only on a changed

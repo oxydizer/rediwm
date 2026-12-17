@@ -45,9 +45,9 @@ def test_picker_dmenu_select_and_cancel():
     assert selected.stdout == "Monitor: HDMI-A-1\n", selected.stdout
     assert selected.stderr == "", selected.stderr
 
-    cancelled = run_picker(["--xdpw-dmenu", "--cancel"], labels)
-    assert cancelled.returncode == 0, cancelled.stderr
-    assert cancelled.stdout == "", cancelled.stdout
+    canceled = run_picker(["--xdpw-dmenu", "--cancel"], labels)
+    assert canceled.returncode == 0, canceled.stderr
+    assert canceled.stdout == "", canceled.stdout
 
     missing = run_picker(["--xdpw-dmenu", "--select-index", "9"], labels)
     assert missing.returncode == 0, missing.stderr
@@ -283,7 +283,7 @@ def test_picker_gui_select_and_escape():
                         assert stdout == "", (stdout, picker_err.read_text())
                     assert picker.returncode != 127, picker_err.read_text()
                 print("screencast: picker GUI {} via the production --xdpw-dmenu path".format(
-                    "selected the first label" if click_first else "cancelled on Escape"))
+                    "selected the first label" if click_first else "canceled on Escape"))
             except Exception:
                 print((tmp / "compositor.log").read_text()[-6000:])
                 if picker_err.exists():

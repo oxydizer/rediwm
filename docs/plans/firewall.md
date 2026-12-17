@@ -135,7 +135,7 @@ in place of the status. Unlocking then reads, so one password covers both
 viewing and editing. A page never prompts without a click.
 
 Lifetime is the Keys pattern: one request in flight, an absolute deadline, a
-child process group, cancelled on hide, close or lock. A read runs when the
+child process group, canceled on hide, close or lock. A read runs when the
 section comes on screen, after each write, on the Refresh button and when an
 ActiveConnection change arrives that the page already receives. Nothing polls.
 Not in greeter mode; IPC returns `SessionLocked` while locked.
@@ -281,7 +281,7 @@ from its source, firewalld's API checked); its FreeBSD items wait for the VM.
    * stability of ufw's output across 0.36
    * `nft -j` inside `unshare -rn` (an unprivileged netns: real kernel
      validation without touching the host)
-   * pf anchor load and persistence, and pkexec/polkit behaviour, on the
+   * pf anchor load and persistence, and pkexec/polkit behavior, on the
      HyprBSD 15.1 VM, including whether `auth_admin_keep` carries across
      separate pkexec runs there as it does on Linux
    * `sockstat` format

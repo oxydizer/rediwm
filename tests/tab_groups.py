@@ -156,7 +156,7 @@ def canvas(ipc, window, start, chips, settled, tmp, process, clients):
     assert [window(n)["tab_group_index"] for n in ("tabs.term", "tabs.files", "tabs.editor")] == [0, 1, 2]
     assert window("tabs.term")["is_minimized"]
 
-    # The front leaves: it stays shown, and its left neighbour takes the group's place.
+    # The front leaves: it stays shown, and its left neighbor takes the group's place.
     ipc.action("tab_group_leave", {"id": editor})
     settled()
     assert window("tabs.editor").get("tab_group_front") is None and not window("tabs.editor")["is_minimized"]

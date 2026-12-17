@@ -153,7 +153,7 @@ pub fn closeTab(self: *App, i: usize) void {
         self.invalidate();
         return;
     }
-    // The active tab goes: its neighbour takes over.
+    // The active tab goes: its neighbor takes over.
     const next = if (i + 1 < self.tabs.items.len) i + 1 else i - 1;
     self.history.deinit();
     self.allocator.destroy(tab);
@@ -210,7 +210,7 @@ pub fn take(self: *App, id: usize) ?*FolderTab {
     }
     park(self);
     _ = self.tabs.orderedRemove(i);
-    // The neighbour takes over, as when the active tab is closed.
+    // The neighbor takes over, as when the active tab is closed.
     const at = if (i < self.tabs.items.len) i else i - 1;
     activate(self, at);
     return tab;

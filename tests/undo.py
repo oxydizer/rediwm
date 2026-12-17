@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Integration tests for global spatial undo (Super + Z).
-Modelled on tests/desktop_zoom.py (headless backend, real zoom_client.c window, IPC socket).
+Modeled on tests/desktop_zoom.py (headless backend, real zoom_client.c window, IPC socket).
 """
 import json
 import os

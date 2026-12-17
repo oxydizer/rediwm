@@ -125,8 +125,8 @@ pub const Popup = struct {
         return interaction_surface.resampleGlow(&self.glow, self.pointer);
     }
 
-    pub fn navigate(self: *Popup, backwards: bool) void {
-        self.focused = if (self.focused) |focused| (focused + (if (backwards) @as(usize, 3) else 1)) % 4 else if (backwards) 3 else 0;
+    pub fn navigate(self: *Popup, backward: bool) void {
+        self.focused = if (self.focused) |focused| (focused + (if (backward) @as(usize, 3) else 1)) % 4 else if (backward) 3 else 0;
         self.refresh();
     }
 

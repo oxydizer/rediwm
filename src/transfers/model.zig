@@ -4,7 +4,7 @@
 //!
 //! * Live jobs: every job Files reports until it retires.
 //! * Done: jobs that retired completed or failed, newest first, kept by the
-//!   panel until "Clear Done" (a cancelled job was the user's choice and is
+//!   panel until "Clear Done" (a canceled job was the user's choice and is
 //!   not kept).
 //! * Speed history: one sample a second for the last minute, per job and in
 //!   total. A snapshot seeds it from Files' own history; afterwards `tick`
@@ -28,13 +28,13 @@ pub const State = enum {
     completed,
     completed_with_errors,
     failed,
-    cancelled,
+    canceled,
     /// A finished download sharing what it has.
     seeding,
 
     pub fn isTerminal(self: State) bool {
         return switch (self) {
-            .completed, .completed_with_errors, .failed, .cancelled => true,
+            .completed, .completed_with_errors, .failed, .canceled => true,
             else => false,
         };
     }
@@ -354,9 +354,9 @@ pub const Model = struct {
         self.live_len += 1;
     }
 
-    /// A retired job joins the done list, unless the user cancelled it.
+    /// A retired job joins the done list, unless the user canceled it.
     fn retire(self: *Model, job: Job) void {
-        if (job.state == .cancelled or !job.state.isTerminal()) return;
+        if (job.state == .canceled or !job.state.isTerminal()) return;
         if (self.done_len == max_done) self.done_len -= 1;
         std.mem.copyBackwards(Job, self.done[1 .. self.done_len + 1], self.done[0..self.done_len]);
         self.done[0] = job;
@@ -411,7 +411,10 @@ pub const Model = struct {
 fn fill(job: *Job, wire: *const WireJob) void {
     job.id = wire.id;
     job.kind = std.meta.stringToEnum(Kind, wire.kind) orelse .other;
-    job.state = std.meta.stringToEnum(State, wire.state) orelse job.state;
+    job.state = if (std.mem.eql(u8, wire.state, "cancelled"))
+        .canceled
+    else
+        std.meta.stringToEnum(State, wire.state) orelse job.state;
     job.label.set(wire.label);
     job.destination.set(if (wire.destination.len <= 256) wire.destination else "");
     job.waiting_for.set(wire.waiting_for);

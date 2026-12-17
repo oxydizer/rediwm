@@ -226,7 +226,7 @@ pub const Preview = struct {
     tree: ?*sn.Tree = null,
     fill: ?*sn.Rect = null,
     outline: [4]?*sn.Rect = .{ null, null, null, null },
-    /// The colour the rectangles were last given: the theme can change
+    /// The color the rectangles were last given: the theme can change
     /// between two showings.
     color: ?col.Premul = null,
 
@@ -281,7 +281,7 @@ pub const Preview = struct {
     fn create(preview: *Preview, parent: *sn.Tree) !*sn.Tree {
         const tree = try parent.createSceneTree();
         errdefer tree.node.destroy();
-        // Coloured by the first showTone.
+        // Colored by the first showTone.
         const clear: col.Premul = toneColor(.accent).scale(0);
         const fill = try col.createRect(tree, 0, 0, clear);
         var outline: [4]?*sn.Rect = undefined;

@@ -60,18 +60,18 @@ theme setting is changed (that saves the change on the fallback), so
 reinstalling the pack brings the theme back.
 
 `start_button_logo_color` optionally tints the bundled R logo (Light uses a dark
-tint); custom start-button icons keep their own colours.
+tint); custom start-button icons keep their own colors.
 
 **Taskbar theme** (Appearance, under Theme) takes the same presets plus "Same as
-theme" and recolours only the taskbar; every other surface stays on the main
+theme" and recolors only the taskbar; every other surface stays on the main
 theme. It is saved as a `[taskbar_theme]` section that reads only these keys:
 `clock_bold`, `clock_italic`, `taskbar_bg`, `taskbar_surface`, `taskbar_hover`,
 `taskbar_border`, `taskbar_outline`, `border_soft`, `surface_hover`,
 `window_fg`, `window_dim`, `danger`, `window_close_hover`,
 `start_button_hover`, `start_button_indicator`, `start_button_logo_color` and
-the `battery_*` colours. Other keys are ignored, so a whole theme file's body can
+the `battery_*` colors. Other keys are ignored, so a whole theme file's body can
 be pasted under the header; keys it omits take the built-in defaults, not the
-main theme's. An empty section is the built-in colours; no section means the
+main theme's. An empty section is the built-in colors; no section means the
 taskbar follows `[theme]`. Sizes, gaps and radii always come from `[theme]`.
 
 **Bold clock text** and **Italic clock text** (Appearance → Taskbar) style both
@@ -110,8 +110,8 @@ only some colors from the toolkit and draw the rest (print preview, dropdown
 lists, settings pages, menu shortcuts) from their own light or dark scheme, so
 toolkit colors of the other darkness gave white-on-white text. They therefore
 get colors matching Dark mode: the palette itself when its darkness agrees,
-otherwise a muted version of it with the same tint and accent (light grey, L*
-80 window and 88 toolbar, with dark text; or dark grey with light text).
+otherwise a muted version of it with the same tint and accent (light gray, L*
+80 window and 88 toolbar, with dark text; or dark gray with light text).
 Chromium's own pages stay its near-white or dark scheme. Its tab strip (its
 frame) is kept 14 L* darker than its toolbar, which is also the active tab
 (Chrome's own themes keep about 10), going no darker than black; beside a
@@ -165,8 +165,8 @@ theme package is patched and the dark-mode preference is never flipped.
 native `colors/rediwm.conf` palettes and the **RediWM** style; other
 preferences are kept. The RediWM style is Fusion except for title bars, which
 Chromium's Qt mode (Brave, Chrome) samples as its whole frame while its toolbar
-and active tab take the Button colour. Fusion fills an active title bar with the
-accent; the RediWM style uses the window colour moved that 14 L* away from
+and active tab take the Button color. Fusion fills an active title bar with the
+accent; the RediWM style uses the window color moved that 14 L* away from
 Button, in both active and inactive bars. Inside a Chromium browser (which loads
 `libqt5_shim.so` or `libqt6_shim.so`) the style replaces the palette with the
 `[Chromium]` group RediWM writes into the scheme while following. It is built
@@ -253,7 +253,7 @@ cuts the corners and steps the top edge down for its last 160 px. Ring, shadow,
 glass and pointer picking follow the outline. An unparseable outline is refused
 at load; one that crosses itself at a window's size (narrower than its notches)
 falls back to the rounded rectangle, as do maximized and fullscreen windows.
-`window_top_band` (colour) and `window_top_band_height` (px, 0 = none) paint a
+`window_top_band` (color) and `window_top_band_height` (px, 0 = none) paint a
 strip along the top of the titlebar, clipped by the shape. Titlebar icon, title,
 controls and the tab strip's right end keep in from slanted or cut ends over the
 rows they occupy. The outline's GL programs are built the first time a theme
@@ -428,12 +428,12 @@ px) in icons-only mode. Both accept 36–400 px. The length percentage runs
 along the chosen screen edge. The bar is flush,
 full-width and square by default. `taskbar_edge_gap` (0–64 px; Appearance's
 **Taskbar gap from edge**) floats it off its screen edge, `taskbar_length`
-shortens it (centred; never narrower than its items need, 420 px) and
+shortens it (centered; never narrower than its items need, 420 px) and
 `taskbar_radius` rounds it (a pill at half the bar's height). Windows and panels
 treat the bar and its gap as reserved space. `taskbar_outline_width` and
 `taskbar_outline` (unset: `border_soft`) style the bar's outline: a flush bar
 draws it only on the side facing the windows, a floating or rounded one all
-round. `taskbar_border` stays the colour of the window buttons' and battery's
+round. `taskbar_border` stays the color of the window buttons' and battery's
 outlines.
 
 ### Component relief
@@ -466,7 +466,7 @@ pill_relief  row_hover_relief  row_selected_relief  scrollbar_track_relief
   shadows past the chip, `inset` is a groove. Main theme only;
   `[taskbar_theme]` does not carry them. Chips also take the button's selected
   tint (`accent` at `button_selected_alpha`) when focused, and its pointer glow
-  (`button_hover_glow_enabled`, `border_glow*`). Their colours stay the
+  (`button_hover_glow_enabled`, `border_glow*`). Their colors stay the
   taskbar's: `taskbar_surface`, `taskbar_hover` and `taskbar_border` play the
   button's `surface`, `surface_hover` and `border_soft`.
 - `scrollbar_track_relief`: `flat` draws no track, `inset` cuts a groove for the

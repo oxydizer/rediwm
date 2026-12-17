@@ -309,7 +309,7 @@ void rediwm_buffer_set_buffer_with_options(struct rediwm_buffer *b, struct wlr_b
   if (!options) options = &none;
 
   // If this is a buffer change, check if it's a single pixel buffer. Cache that so the
-  // pass can still draw it as a colour when the original buffer has been freed after
+  // pass can still draw it as a color when the original buffer has been freed after
   // texture upload.
   if (buffer != b->buffer) {
     b->is_single_pixel_buffer = false;

@@ -1,6 +1,6 @@
 # Files
 
-Text, colour and theme rules shared with Images and PDF are in the root
+Text, color and theme rules shared with Images and PDF are in the root
 `AGENTS.md` ("Shared UI"). Every test that launches Files sets
 `REDIWM_FILES_DEVICES=0` and scratch `XDG_STATE_HOME`/`XDG_DATA_HOME`
 (`TESTING.md`, "Common knobs").
@@ -95,7 +95,7 @@ The same socket serves the shell's Transfers panel (S6b):
   `cancel`; windows always `ask`). The coordinator answers those conflicts
   itself (`io_coordinator_policy.zig`); a rename asks a worker for a free
   name with a `unique_name` request addressed to `policy_window_id`. Such a
-  conflict is never shown to a window and never cancelled for want of one.
+  conflict is never shown to a window and never canceled for want of one.
 * The final record of a transfer a connection submitted carries `results`
   (each source: done, skipped, failed or cancelled, and where it landed),
   built by the coordinator when the job ends (`io_coordinator_results.zig`)
@@ -105,7 +105,7 @@ The same socket serves the shell's Transfers panel (S6b):
   once if a process already serves (sending nothing), stays 10 s for a
   first submitter, then while a connection that submitted is open or work
   remains (`Endpoint.holdsSubmitters`). Submitters close when their jobs end.
-* An endpoint client's `ask` conflict is never cancelled for want of a
+* An endpoint client's `ask` conflict is never canceled for want of a
   window: with none open, the process opens a window that shows only the
   conflict dialog (`App.conflict_host`, `app_conflict_host.zig`,
   `Service.conflictHostWanted`). It adopts the conflict like any window,
@@ -193,7 +193,7 @@ start that drew nothing. Ctrl+Shift+Up/Down (`ft_scroll_to_prompt`) put
 the previous or next mark on the top row and, past the last, return to the
 live screen. Without a mark, or on the alternate screen, the keys go to the
 program (`ft_prompt_jumps`). The fallbacks for sequences libvterm leaves to
-us (colour queries, OSC 7/8/9/52/133, APC, `CSI t`) are in
+us (color queries, OSC 7/8/9/52/133, APC, `CSI t`) are in
 `engine_sequences.c`. A new engine C file goes in both `build/support.zig`
 and `tests/files_terminal.py`, which compiles the engine itself.
 RediTerm's tab keys (Alt+1–9, Ctrl+(Shift+)Tab, Ctrl+(Shift+)Page Up/Down)
@@ -250,10 +250,10 @@ does, with Shift copies it.
   cell width, which every cell shares, so lines join without jogs at
   fractional scales (`glyphs_tests.zig`).
 * Underlines: libvterm keeps single, double and curly styles. `pen.patch`
-  adds dotted and dashed (SGR 4:4 and 4:5) and underline colour (58/59),
+  adds dotted and dashed (SGR 4:4 and 4:5) and underline color (58/59),
   stored in `FT.underline` and saved by DECSC. Putglyph copies these into
   the patched `ScreenPen`, and `ft_cell` reports the style and optional
-  colour. Neovim sends undercurl and 58 only after DECRQSS `m` answers
+  color. Neovim sends undercurl and 58 only after DECRQSS `m` answers
   `4:3`. `paintUnderline` draws in device pixels and anchors each pattern
   to the grid so split runs and partial repaints keep the same phase.
 * Kitty graphics (`graphics.c`) are the same store in Files and RediTerm.
@@ -380,7 +380,7 @@ Git is scanned apart from the listing (`worker_git.zig`): the listing worker
 publishes a folder at once and hands its Git scan to a thread of the window's
 own, one job slot, latest wins. A scan asks between Git processes whether it
 is still wanted and has one time budget for all of them (`git.Limits`); one
-that is cancelled or runs out never reads as `none`. Results reach the window
+that is canceled or runs out never reads as `none`. Results reach the window
 as a `GitResult` (`Worker.takeGit`), merged by name in `rebuildView`: badges
 from `Repository.status`, deleted files as rows unless the listing has the
 name, the flat changed list. Entering a folder in a repository publishes a

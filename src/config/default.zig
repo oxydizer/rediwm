@@ -57,7 +57,7 @@ pub const source =
     \\# taskbar_edge_gap = 0       # floating taskbar: px between it and the screen edge (0–64)
     \\# taskbar_length   = 100     # percent of the screen edge it spans (20–100)
     \\# taskbar_radius   = 0       # corner radius in px; a pill at half the taskbar size
-    \\# taskbar_outline_width = 1  # the bar's outline, px (0–8); colour: taskbar_outline
+    \\# taskbar_outline_width = 1  # the bar's outline, px (0–8); color: taskbar_outline
     \\# taskbar_outline = "rgba(255,255,255,0.06)"   # unset follows border_soft
     \\chip_width  = 220.0        # preferred window item width, 64–400px; shrinks to fit
     \\chip_gap     = 4.0          # gap between taskbar window-item pills; also sets
@@ -82,7 +82,7 @@ pub const source =
     \\# shell_accent = "#ed1b2e"      # unset follows start_menu_selected_marker
     \\# caret        = "#5eead4"   # unset follows whichever accent is in effect
     \\# selection    = "#5eead4"   # likewise, at selection_alpha
-    \\# selection_fg = "#0a0e22"   # unset leaves selected text its normal colour
+    \\# selection_fg = "#0a0e22"   # unset leaves selected text its normal color
     \\
     \\# ───────────────────────────────────────────────
     \\# Input devices
@@ -144,7 +144,7 @@ pub const source =
     \\# touch delivery until it returns. Settings > Input can manage assignments.
     \\
     \\# ───────────────────────────────────────────────
-    \\# Compositor behaviour
+    \\# Compositor behavior
     \\# ───────────────────────────────────────────────
     \\[input_method]
     \\env = "none"                 # none | fcitx | ibus; daemon uses [[autostart]]
@@ -165,7 +165,7 @@ pub const source =
     \\panorama_zoom = 110         # 60 to 125 percent zoom in the center pane; below 100 shows more
     \\panorama_peripheral_zoom = 110 # 60 to 125 percent zoom in both side panes
     \\# Scrolling: the widths Super+W steps a column through (fractions of the
-    \\# screen), a new column's width, and when focus centres a column:
+    \\# screen), a new column's width, and when focus centers a column:
     \\# never, on_overflow (one wider than the screen) or always.
     \\scroll_column_widths = [0.333, 0.5, 0.667, 1.0]
     \\scroll_column_width = 0.5
@@ -257,7 +257,7 @@ pub const source =
     \\popup_material_animated = true # let the material drift; reduced motion keeps it still
     \\inactive_opacity      = 1.0   # 0.0-1.0, 1.0 = no change
     \\# terminal_opacity   = 0.9   # 0.0-1.0 terminal background (RediTerm, Foot, kitty, Alacritty, Ghostty, WezTerm); new windows only. Unset keeps their own
-    \\inactive_dim          = true  # windows that are not the focus lose a little brightness and colour
+    \\inactive_dim          = true  # windows that are not the focus lose a little brightness and color
     \\inactive_dim_amount   = 0.08  # 0.0-0.5, how much they lose (fullscreen windows never dim)
     \\border_radius         = 10    # window corner radius
     \\xwayland              = true  # X11 apps via Xwayland; false keeps native-only
@@ -404,7 +404,7 @@ pub const source =
     \\# y = 0
     \\# primary = false
     \\# transform = "normal"
-    \\# night_light = false         # colour-critical monitor: never tinted
+    \\# night_light = false         # color-critical monitor: never tinted
     \\# gamma = 1.0                 # 0.5–2.0; applies with or without night light
     \\
     \\# ───────────────────────────────────────────────

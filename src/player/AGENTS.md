@@ -22,7 +22,7 @@ and media keys reach it as any MPRIS player. It has no tray item of its own.
   until playback moves on. Exposed as the TrackList interface
   (`CanEditTracks` false); any change is one `TrackListReplaced`. Capped at
   `QUEUE_LIMIT` entries around the playing track.
-* **Capabilities are signalled.** `mpris_changed` diffs every signalled
+* **Capabilities are signaled.** `mpris_changed` diffs every signaled
   property against what it last announced; call `player_changed` after any
   state change, never emit `PropertiesChanged` by hand. Next/Previous keep a
   paused player paused; `SetPosition` with another track ID or outside the

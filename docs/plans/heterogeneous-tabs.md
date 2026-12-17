@@ -84,7 +84,7 @@ version 5) and [editor multi-window](editor-multiwindow.md).
 * **Dialogs:** a dialog of a hidden member brings that member to the front
   first, so a modal never hides behind another app.
 * **Leaving:** a member that closes or unmaps leaves. If it was in front, the
-  neighbour on the right comes forward, otherwise the one on the left.
+  neighbor on the right comes forward, otherwise the one on the left.
 
 ## Strip
 

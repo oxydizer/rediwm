@@ -1,4 +1,4 @@
-//! The start menu and the centred launcher: gathers pins, recents, the list
+//! The start menu and the centered launcher: gathers pins, recents, the list
 //! (`menu_list.zig`) and each app's open windows into a `menu_view.Spec`,
 //! and handles the two views, tile keyboard movement and the hover buttons.
 //! The launcher is the same menu, wider (6 columns, All two by two).

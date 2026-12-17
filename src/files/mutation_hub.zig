@@ -265,7 +265,7 @@ pub const Hub = struct {
         self.registered &= ~consumerBit(consumer.slot);
     }
 
-    /// An acknowledgement after an older gap cannot advance this frontier.
+    /// An acknowledgment after an older gap cannot advance this frontier.
     /// Covered authorization can still prove disjointness across such a gap.
     pub fn deliveredThrough(self: *Hub, consumer: Consumer) !u64 {
         self.lock();
@@ -285,7 +285,7 @@ pub const Hub = struct {
         _ = try self.consumerSlot(consumer);
         const slot = try self.endedSlot(token);
         const bit = consumerBit(consumer.slot);
-        if (slot.required & bit == 0) return error.DuplicateAcknowledgement;
+        if (slot.required & bit == 0) return error.DuplicateAcknowledgment;
         slot.required &= ~bit;
         if (slot.required == 0) _ = self.retire(slot);
     }

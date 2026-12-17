@@ -17,7 +17,7 @@ pub const Job = struct {
     fd: c_int,
     refs: std.atomic.Value(u32) = .init(1),
     done: std.atomic.Value(bool) = .init(false),
-    cancelled: std.atomic.Value(bool) = .init(false),
+    canceled: std.atomic.Value(bool) = .init(false),
     rows: []protocol.ProcessData,
     sample_ms: u32 = 200,
 
@@ -28,7 +28,7 @@ pub const Job = struct {
         gpa.destroy(job);
     }
     pub fn cancel(job: *Job) void {
-        job.cancelled.store(true, .release);
+        job.canceled.store(true, .release);
         if (job.source) |source| source.remove();
         job.source = null;
         job.unref();
@@ -53,7 +53,7 @@ pub const Job = struct {
         const elapsed = nowNs() -| start_ns;
         job.sample_ms = @intCast(@min(elapsed / 1_000_000, std.math.maxInt(u32)));
         for (job.rows, first) |*row, before| {
-            if (job.cancelled.load(.acquire)) return;
+            if (job.canceled.load(.acquire)) return;
             const after = readSample(row.pid) orelse continue;
             const prev = before orelse continue;
             if (prev.start != after.start) continue;

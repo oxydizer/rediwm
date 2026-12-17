@@ -267,7 +267,7 @@ pub const Executor = struct {
             if (kind != .discovery_anchor or key.job_id != job_id)
                 return error.ResourceLedgerMismatch;
             // Workers borrow the anchor's fd to open cursors: never close it
-            // under one, even for a terminal (cancelled) job.
+            // under one, even for a terminal (canceled) job.
             if (self.in_flight_by_job.contains(job_id)) return error.ResourceBusy;
             const removed = self.anchors.fetchRemove(key).?;
             var anchor = removed.value.anchor;
@@ -302,7 +302,7 @@ pub const Executor = struct {
         return self.pool.drainWake();
     }
 
-    /// Releases every resource retained for a cancelled Job. Cursors
+    /// Releases every resource retained for a canceled Job. Cursors
     /// currently owned by workers are closed when their stale completions
     /// return to the main thread.
     pub fn cancelJob(

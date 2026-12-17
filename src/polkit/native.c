@@ -62,7 +62,7 @@ int rediwm_polkit_group_user(uint32_t gid, struct rediwm_polkit_account *out) {
     return -1;
 }
 
-/* A separate mapping prevents munlock from unpinning a neighbour on a shared
+/* A separate mapping prevents munlock from unpinning a neighbor on a shared
  * allocator page. Password bytes never enter an allocator-owned resize buffer. */
 void *rediwm_polkit_secret_new(void) {
     size_t n = (size_t)getpagesize();

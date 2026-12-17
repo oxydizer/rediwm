@@ -41,11 +41,11 @@ Decisions for this workstream:
 
 Appearance (same existing page):
 
-- Themes & colours — theme pack, icon theme, dark mode and colours.
+- Themes & colors — theme pack, icon theme, dark mode and colors.
 - Wallpaper.
 - Windows — window borders, opacity and related chrome.
 - **Materials** — Popup backgrounds; Taskbar background.
-- **Taskbar** — behaviour, geometry, window buttons, item placement,
+- **Taskbar** — behavior, geometry, window buttons, item placement,
   clock, live previews and Start button.
 - Start menu — logo, dimensions and padding.
 - Dock.
@@ -63,9 +63,9 @@ Retain the existing Control Center design language. Place setting labels
 and descriptions on the left and controls on the right. Reuse existing
 setting rows, slider groups, card styling, typography, spacing, alignment
 and disclosure widgets. Do not introduce stacked label/control layouts
-or a new visual vocabulary. Preserve existing responsive behaviour.
+or a new visual vocabulary. Preserve existing responsive behavior.
 The taskbar item editor remains a full-width exception, using its existing
-layout and interactions. Qualify the result visually against neighbouring
+layout and interactions. Qualify the result visually against neighboring
 Control Center sections, including narrow layouts and fractional scaling.
 
 ### Materials card
@@ -75,7 +75,7 @@ Popup backgrounds:
 - Material: None / Smoke / Frosted glass / Clear air.
 - Intensity: shown/enabled only when not None.
 - Animate material: shown/enabled only for eligible popup materials.
-  Existing reduced-motion behaviour remains authoritative.
+  Existing reduced-motion behavior remains authoritative.
 - Preserve popup projection's Smoke/haze/drift dependencies and their
   existing save/reconfigure semantics.
 
@@ -105,7 +105,7 @@ Existing disclosures, collapsed initially:
 
 - Geometry: edge gap, length and radius.
 - Window buttons: icons-only, width and spacing, when applicable.
-- Taskbar items: preserve left/centre/right (or top/centre/bottom)
+- Taskbar items: preserve left/center/right (or top/center/bottom)
   drag-and-drop wells, enable toggles, ordering and capture warning.
 - Clock: bold and italic text.
 - Window previews: preview size and related preview-only controls.
@@ -198,7 +198,7 @@ filesystem guarantees than the writer provides.
 - Trace all material consumers, including scene construction, taskbar
   paint, backdrop and damage decisions, animation scheduling and reload
   comparisons. Map Appearance row ownership, preview controls, search,
-  disclosure layout, input and item editor behaviour.
+  disclosure layout, input and item editor behavior.
 - Record source references and baseline results. Add regression fixtures
   for migration and independence alongside the corresponding changes if
   an intentionally failing intermediate commit cannot compile.

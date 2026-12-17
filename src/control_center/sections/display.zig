@@ -560,7 +560,7 @@ fn buildNightLight(out: *Section) void {
     const temperature = std.fmt.bufPrint(&out.nl_temp_value_buf, "{d}", .{nl_cfg.temperature}) catch "5000";
     out.nl_group_children = .{
         panel.settingRow(&out.nl_toggle_row_children),
-        displaySliderRow(&out.nl_temperature_children, &out.nl_temp_header_children, &out.nl_temp_readout, i18n.tr("Colour temperature"), .{
+        displaySliderRow(&out.nl_temperature_children, &out.nl_temp_header_children, &out.nl_temp_readout, i18n.tr("Color temperature"), .{
             .name = "night_light_temperature",
             .kind = .{ .slider = .{ .style = .settings, .disabled = !nl_cfg.enabled, .value = @floatFromInt(nl_cfg.temperature), .min = nl_temp_min, .max = nl_temp_max, .step = 100, .owner = out, .on_change = &onNightLightTemperatureChanged } },
         }, temperature, "K"),

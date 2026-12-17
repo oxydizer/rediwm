@@ -354,7 +354,7 @@ pub fn openPendingPasswordDialog(self: *App) void {
     }
 }
 
-/// Cancelling a password prompt abandons that failed operation.
+/// Canceling a password prompt abandons that failed operation.
 pub fn cancelPasswordPrompt(self: *App, tag: u64) void {
     const archive = self.service.archives.find(tag) orelse return;
     finishNotice(self, archive.use, .failed);
@@ -419,15 +419,15 @@ pub fn onRecord(self: *App, record: io_service.JobRecord) bool {
 
 fn finishNotice(self: *App, use: Use, state: io_service.JobState) void {
     const failed = state != .completed;
-    const cancelled = state == .cancelled;
+    const canceled = state == .canceled;
     self.setStatusNotice(switch (use) {
-        .create => if (cancelled) tr("Archive creation cancelled") else if (failed) tr("Could not create archive") else tr("Archive created"),
-        .extract => if (cancelled) tr("Archive extraction cancelled") else if (failed) tr("Could not extract archive") else tr("Archive extracted"),
-        .member => if (cancelled) tr("Archive member opening cancelled") else tr("Could not open archive member"),
+        .create => if (canceled) tr("Archive creation canceled") else if (failed) tr("Could not create archive") else tr("Archive created"),
+        .extract => if (canceled) tr("Archive extraction canceled") else if (failed) tr("Could not extract archive") else tr("Archive extracted"),
+        .member => if (canceled) tr("Archive member opening canceled") else tr("Could not open archive member"),
         .@"export" => |purpose| switch (purpose) {
-            .clipboard => if (cancelled) tr("Archive clipboard copy cancelled") else tr("Could not copy archive members"),
-            .drag => if (cancelled) tr("Archive drag cancelled") else tr("Could not prepare archive drag"),
-            .open_with => if (cancelled) tr("Preparing archive members for Open With cancelled") else tr("Could not prepare archive members for Open With"),
+            .clipboard => if (canceled) tr("Archive clipboard copy canceled") else tr("Could not copy archive members"),
+            .drag => if (canceled) tr("Archive drag canceled") else tr("Could not prepare archive drag"),
+            .open_with => if (canceled) tr("Preparing archive members for Open With canceled") else tr("Could not prepare archive members for Open With"),
         },
     }, failed);
 }

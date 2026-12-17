@@ -235,7 +235,7 @@ def scenario_denied(page):
     wait_for(lambda: page.label('firewall_unlock') == 'Unlock', 'locked by the user')
     (page.tmp / 'deny-manage').write_text('1')
     page.click('firewall_unlock')
-    wait_for(lambda: 'cancelled or denied' in page.texts(), 'denied message')
+    wait_for(lambda: 'canceled or denied' in page.texts(), 'denied message')
     assert page.label('firewall_unlock') == 'Unlock'
 
 

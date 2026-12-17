@@ -224,7 +224,7 @@ audio_generation_seen: u32 = 0,
 audio_volume: f32 = 0,
 audio_muted: bool = false,
 // NetworkManager reports no connection: the wifi icon is drawn in the danger
-// colour, like a muted speaker. Pushed by `network.Manager`, never polled.
+// color, like a muted speaker. Pushed by `network.Manager`, never polled.
 network_offline: bool = false,
 // Whether a wireless adapter exists and a cable is connected: decides the
 // automatic Wi-Fi and Ethernet items. Pushed by `network.Manager`; its
@@ -243,7 +243,7 @@ clock_locale: c_time.locale_t = null,
 clock_minute: c_time.time_t = 0,
 // Layout and every tick ask for these; shaping them each time showed up in
 // idle profiles. The clock column only ever grows while its settings stay the
-// same (see `updateClockStrings`), so a ticking clock never moves its neighbours.
+// same (see `updateClockStrings`), so a ticking clock never moves its neighbors.
 clock_width: MeasuredWidth = .{},
 clock_digit: MeasuredWidth = .{},
 clock_style: u8 = 0,
@@ -408,7 +408,7 @@ pub fn applyBattery(bar: *Taskbar, next: battery.State) void {
     bar.wlr_output.scheduleFrame();
 }
 
-/// A flip of `network.Manager.offline` recolours the network icons; nothing
+/// A flip of `network.Manager.offline` recolors the network icons; nothing
 /// else about the tray changes, so only those icons repaint.
 pub fn applyNetwork(bar: *Taskbar, offline: bool) void {
     if (offline == bar.network_offline) return;
@@ -422,7 +422,7 @@ pub fn applyNetwork(bar: *Taskbar, offline: bool) void {
 }
 
 /// An adapter or a cable appearing or going shows or hides the automatic
-/// items, which moves their neighbours like a battery coming or going.
+/// items, which moves their neighbors like a battery coming or going.
 pub fn applyNetworkPresence(bar: *Taskbar, network: taskbar_items.Presence) void {
     var next = network;
     next.input_sources = bar.network_presence.input_sources;
@@ -438,7 +438,7 @@ pub fn applyNetworkPresence(bar: *Taskbar, network: taskbar_items.Presence) void
 }
 
 /// The active input source or the number of sources changed. Only the
-/// indicator repaints unless it appears or goes, which moves its neighbours.
+/// indicator repaints unless it appears or goes, which moves its neighbors.
 pub fn applyInputSource(bar: *Taskbar, presence_changed: bool) void {
     const switchable = if (bar.server.input_sources) |sources| sources.switchable() else false;
     if (presence_changed or switchable != bar.network_presence.input_sources) {
@@ -458,7 +458,7 @@ pub fn applyInputSource(bar: *Taskbar, presence_changed: bool) void {
 }
 
 /// Files' transfers changed (`transfers/hooks.zig`). Only the icon repaints
-/// unless the item appears or goes, which moves its neighbours.
+/// unless the item appears or goes, which moves its neighbors.
 pub fn applyTransfers(bar: *Taskbar, present: bool) void {
     if (present != bar.network_presence.transfers) {
         bar.network_presence.transfers = present;

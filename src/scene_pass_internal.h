@@ -91,7 +91,7 @@ struct rediwm_scene_renderer {
     struct vk_device *vk;
     struct wlr_renderer *renderer;
     // Rounded-rectangle shapes (stage 4b), built with the renderer: one program for
-    // a 2D texture, a solid colour and the shape's shadow (they differ in a mode
+    // a 2D texture, a solid color and the shape's shadow (they differ in a mode
     // uniform, which every fragment of a draw reads the same). The one for external
     // textures is built by enable_external.
     struct program shaped, shaped_external;

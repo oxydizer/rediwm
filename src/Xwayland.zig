@@ -25,7 +25,7 @@ root_x: i32 = 0,
 root_y: i32 = 0,
 root_zoom: f64 = 1,
 /// X11 has one root stack for every display. Its pointer target must be in
-/// the workspace the compositor picked, even under a neighbouring overhang.
+/// the workspace the compositor picked, even under a neighboring overhang.
 pointer_workspace: u8 = 0,
 pointer_queue: @import("xwayland_pointer.zig") = .{},
 input_fence: @import("xwayland_input_fence.zig") = .{},

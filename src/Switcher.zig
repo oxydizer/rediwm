@@ -158,7 +158,7 @@ pub fn close(self: *Self, server: *Server) void {
     server.input.refreshPointer();
 }
 
-/// Left and Right while the switcher is held: the row's neighbour, for the
+/// Left and Right while the switcher is held: the row's neighbor, for the
 /// linear and cover-flow styles.
 pub fn stepRow(self: *Self, server: *Server, reverse: bool) void {
     if (!self.active() or self.circle.enabled or self.cards.items.len == 0) return;

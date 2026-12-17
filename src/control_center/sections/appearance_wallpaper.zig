@@ -150,7 +150,7 @@ pub fn buildWallpaper(out: *Section, arena: std.mem.Allocator) void {
         state.bar = prev.bar;
         state.bar_observed = prev.bar_observed;
     } else if (current_tile) |i| {
-        // Show the current one, with a couple of its neighbours before it.
+        // Show the current one, with a couple of its neighbors before it.
         state.scroll_offset = @max(0, (@as(f32, @floatFromInt(i)) - 2) * (tile_extent + strip_gap));
     }
     const bar = scrollbar.gutter(theme.global.scrollbar_width);

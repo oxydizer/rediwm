@@ -77,7 +77,7 @@ const AppliedWait = struct {
     }
 };
 
-test "parked consumers resume only after mutation delivery acknowledgement" {
+test "parked consumers resume only after mutation delivery acknowledgment" {
     var hub: Hub = undefined;
     try hub.init();
     defer hub.deinit();
@@ -296,7 +296,7 @@ test {
     _ = @import("mutation_history.zig");
 }
 
-test "covered publication retains history after acknowledgement and checks union" {
+test "covered publication retains history after acknowledgment and checks union" {
     var hub: Hub = undefined;
     try hub.init();
     defer hub.deinit();

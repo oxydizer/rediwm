@@ -13,7 +13,7 @@ commit-timing-v1 (not in installed wlroots 0.20; revisit when they land).
 
 "VSync" itself is the client's choice: Vulkan FIFO, MAILBOX or IMMEDIATE, GL
 swap interval. The compositor's part is to pace FIFO clients with frame
-callbacks (it does), let VRR follow their frame rate, and honour the
+callbacks (it does), let VRR follow their frame rate, and honor the
 tearing hint that IMMEDIATE sends.
 
 ## Where we are
@@ -36,7 +36,7 @@ tearing hint that IMMEDIATE sends.
   `output.tearing_rejected`, and nothing clears it until the compositor
   restarts. Atomic async flips may change only the primary plane's
   `FB_ID`, so any frame that also moves the hardware cursor, changes the
-  colour transform (night light), or uses a buffer whose modifier the driver
+  color transform (night light), or uses a buffer whose modifier the driver
   cannot flip asynchronously (i915 restricts these) fails. One cursor move
   in a game menu turns tearing off for the rest of the session, and nothing
   reports it.
@@ -52,7 +52,7 @@ it, `output_config.Patch` has no field, Settings → Display has no row, and
 `wlr-randr --adaptive-sync on` does nothing).
 
 **Direct scanout exists** (`scene_output.c:102`): one opaque surface covering
-the whole output, unclipped, undimmed, at opacity 1, with matching colour
+the whole output, unclipped, undimmed, at opacity 1, with matching color
 description. A fullscreen game is the case it was built for. The plan does not
 change it, but it checks that games actually reach it (P0).
 
@@ -113,7 +113,7 @@ rides a normal page flip.
   they are applied at a modeset anyway. P0 finds out which side i915 and
   nvidia-drm are on.
 * An enabled request that comes back `.disabled` (unsupported panel, or a
-  driver refusal) is remembered per mode, as night light's colour transform
+  driver refusal) is remembered per mode, as night light's color transform
   is, and logged once.
 
 **Plumbing.**
@@ -136,7 +136,7 @@ rides a normal page flip.
   same way. Each failed test costs an extra atomic test commit, which is why
   it should not repeat forever.
 * Classify the cheap cases before testing. If the frame's state has a
-  committed colour transform, a mode change, or a cursor plane change, go
+  committed color transform, a mode change, or a cursor plane change, go
   synchronous without spending a test. Getting the cursor information depends
   on what `wlr_output_state` exposes: check in P0.
 * Optional, if P0 shows cursor moves are the common failure: while tearing
@@ -189,7 +189,7 @@ needed, fix:
 ### Settings → Display
 
 * Per output: a **Variable refresh rate** select (Off / Automatic / Always),
-  disabled and labelled "Not supported by this display" when
+  disabled and labeled "Not supported by this display" when
   `adaptive_sync_supported` is false. When `needs_modeset` is set it adds a
   note that Automatic needs the display to switch modes, so Always or Off is
   recommended. The new row goes through a new `row_*` slot constant and
@@ -211,7 +211,7 @@ plan.
 * What fails while the cursor moves? Can `wlr_output_state` tell us a frame
   carries a cursor change?
 * Is a Proton or Xwayland game (`vblank_mode=0 glxgears` fullscreen, a Steam
-  title) recognised by `tearingAllowed`, and does it get its hint through?
+  title) recognized by `tearingAllowed`, and does it get its hint through?
 * Does a fullscreen native game reach direct scanout (`Direct scan-out
   enabled` in the debug log), and on NVIDIA offload confirm that it doesn't?
 * If an external VRR monitor is at hand: run the same checks on
@@ -272,7 +272,7 @@ with a HEAD worktree.
   in a row pause attempts 2 s, doubling to 30 s; a success resets).
 * `output/tearing.zig`: `wanted` (policy), `allowed` (minus a pause),
   `frameCanTear` (skips the test commit when the frame changes mode, scale,
-  transform, adaptive sync, format, colour transform, image description or
+  transform, adaptive sync, format, color transform, image description or
   the hardware cursor), `refused`/`committed`, and the idle `queue` moved from
   `frame.zig`. `Output.tearing_rejected` is gone.
 * `output/game.zig`: the game-window predicate (D3).
@@ -287,7 +287,7 @@ with a HEAD worktree.
 
 ## P0 findings (2026-11-21, eDP-1 on i915, kernel 7.2)
 
-* A fullscreen `vkcube --present_mode 0 --gpu_number 0` (Mesa) is recognised
+* A fullscreen `vkcube --present_mode 0 --gpu_number 0` (Mesa) is recognized
   and sends the async hint, but every asynchronous flip was refused (90
   refused, 0 taken). Cause: the primary plane's `IN_FORMATS_ASYNC` allows
   XR24/AR24 only as LINEAR, X_TILED, Y_TILED and Y_TILED_GEN12_RC_CCS, while

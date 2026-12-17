@@ -172,7 +172,7 @@ def run():
                 ipc.key_down_up(1)
                 tick()
                 assert camera() == original and geometry() == positions
-                assert sum(map(len, blue_windows(picture("restored")))) == 1, "windows stayed spread after cancelling"
+                assert sum(map(len, blue_windows(picture("restored")))) == 1, "windows stayed spread after canceling"
                 for i, old in enumerate(before):
                     now = (tmp / f"client-{i}.log").read_text()
                     assert "key 45 1" not in now[len(old):]

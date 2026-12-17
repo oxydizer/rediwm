@@ -23,7 +23,7 @@ pub const Motion = struct {
     raw: f64 = 0,
     /// The view moved since the windows were placed.
     pending: bool = false,
-    /// After a release: towards `target`.
+    /// After a release: toward `target`.
     snap: anim.Anim = .{},
     target: f64 = 0,
     velocity: anim.VelocityTracker = .{},
@@ -132,7 +132,7 @@ pub fn begin(server: *Server, id: u8, source: Source) void {
     motion.velocity.push(now, @floatCast(strip.view));
 }
 
-/// Moves the view by `delta` (positive: towards the strip's end).
+/// Moves the view by `delta` (positive: toward the strip's end).
 pub fn scrollBy(server: *Server, id: u8, delta: f64) void {
     const motion = motionOf(server, id);
     if (motion.source == .none or delta == 0) return;
@@ -147,13 +147,13 @@ pub fn scrollBy(server: *Server, id: u8, delta: f64) void {
 }
 
 /// Fingers lifted: settle on a column edge with the release speed (none
-/// when cancelled), and focus a column the view settles on.
-pub fn end(server: *Server, id: u8, cancelled: bool) void {
+/// when canceled), and focus a column the view settles on.
+pub fn end(server: *Server, id: u8, canceled: bool) void {
     const motion = motionOf(server, id);
     if (motion.source == .none) return;
     motion.source = .none;
     const strip = stripOf(server, id);
-    const velocity: f64 = if (cancelled) 0 else motion.velocity.velocity(anim.nowMs());
+    const velocity: f64 = if (canceled) 0 else motion.velocity.velocity(anim.nowMs());
     const snap = strip.snapView(strip.view + velocity * projection_s, scroll_tiling.center(server)) orelse {
         settle(server, id, std.math.clamp(strip.view, 0, strip.maxView()), 0);
         return;
@@ -180,8 +180,8 @@ fn settle(server: *Server, id: u8, target: f64, velocity: f64) void {
 }
 
 /// Keeps focus when its column shows at the settled view; otherwise focuses
-/// the member of the settled column nearest it. Centring always, focus
-/// must be a column the settled view centres, or the next reveal would
+/// the member of the settled column nearest it. Centering always, focus
+/// must be a column the settled view centers, or the next reveal would
 /// move the view again.
 fn focusShown(server: *Server, id: u8, snap: scroll.Snap) void {
     const strip = stripOf(server, id);

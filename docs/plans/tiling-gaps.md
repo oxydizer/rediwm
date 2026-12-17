@@ -86,10 +86,10 @@ Proposal, in this order:
 * **Pin (S).** A floating window shown on every workspace of its output:
   `visible()` returns true for pinned windows regardless of `workspace_id`;
   workspace transfers skip them. Super+P is also free.
-* **Pseudotile (S).** Hyprland keeps a window's preferred size centred in its
+* **Pseudotile (S).** Hyprland keeps a window's preferred size centered in its
   tile. RediWM already leaves a bounded client's unused space in its tile
-  (top-left, not centred); a per-window flag that sets `max_width/height` to the
-  window's floating size, plus centring in `Node.place`, gives the same result
+  (top-left, not centered); a per-window flag that sets `max_width/height` to the
+  window's floating size, plus centering in `Node.place`, gives the same result
   through the existing constraint path.
 * **Open on workspace N (S).** A `workspace` window-rule property beside
   `output` (`config/window_rules.zig`), applied in `workspaces.mapped` before
@@ -107,7 +107,7 @@ Proposal, in this order:
 * **Smart gaps / no border when alone.** No gaps and no outline when a
   workspace has one tile.
 * **Focus outline.** Fixed at 1 logical px in `workspace_active_border`;
-  add a width and an inactive colour. Gradients are not worth the shaped-pass
+  add a width and an inactive color. Gradients are not worth the shaped-pass
   cost.
 * **Binding modes (submaps).** A `[keybinds.workspace.resize]`-style table
   entered by an action and left by Escape; the shortcut resolver already

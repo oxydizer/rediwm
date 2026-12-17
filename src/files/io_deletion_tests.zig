@@ -129,16 +129,16 @@ test "a delete job whose every path fails is failed" {
 
 test "a cancel terminates the running child" {
     var control: io_deletion.Control = .{};
-    const Canceller = struct {
+    const Canceler = struct {
         fn run(target: *io_deletion.Control) void {
             _ = std.posix.system.poll(&.{}, 0, 50);
             target.cancel.store(true, .release);
         }
     };
-    const thread = try std.Thread.spawn(.{}, Canceller.run, .{&control});
+    const thread = try std.Thread.spawn(.{}, Canceler.run, .{&control});
     defer thread.join();
     const outcome = io_deletion.runChild(std.testing.io, &.{ "sleep", "30" }, &control);
-    try std.testing.expectEqual(io_deletion.ChildOutcome.cancelled, outcome);
+    try std.testing.expectEqual(io_deletion.ChildOutcome.canceled, outcome);
 }
 
 test "a missing program is reported as missing" {

@@ -630,7 +630,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     }
 }
 
-/// Steps into the neighbouring member of the focused window's tab group when
+/// Steps into the neighboring member of the focused window's tab group when
 /// Ctrl+Tab would leave the selected tab's application; true when it did.
 fn groupTabCycle(keyboard: *Keyboard, mods: wlr.Keyboard.ModifierMask, sym: xkb.Keysym) bool {
     if (!clientWantsTabCycle(keyboard, mods, sym)) return false;

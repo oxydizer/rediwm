@@ -34,7 +34,7 @@ pub const Grid = struct {
         return @max(1, @divFloor(grid.w - reserve, width));
     }
     /// Column `position.col` counts from the right edge. The columns share the
-    /// whole width, so neighbouring cells differ by at most a pixel.
+    /// whole width, so neighboring cells differ by at most a pixel.
     pub fn rect(grid: Grid, position: Cell) Rect {
         const count = grid.cols();
         const from_left = count - 1 - position.col;
@@ -67,7 +67,7 @@ test "the columns fill the whole width, so both edges get the same gap" {
             try std.testing.expect(r.w >= width);
             // Column col lies immediately left of column col-1: no gaps, no overlap.
             if (col > 0) try std.testing.expectEqual(g.rect(.{ .col = col - 1 }).x, r.x + r.w);
-            // The 56px icon sits centred: the gap to the edge stays modest at any width.
+            // The 56px icon sits centered: the gap to the edge stays modest at any width.
             try std.testing.expect(@divTrunc(r.w - 56, 2) <= 28);
         }
     }

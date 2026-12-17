@@ -35,7 +35,7 @@ pub const TransferEntryState = enum {
     completed,
     skipped,
     failed,
-    cancelled,
+    canceled,
 };
 
 pub fn validateFilename(name: []const u8) !void {
@@ -217,11 +217,11 @@ pub fn generateUniqueName(allocator: Allocator, dest_dir: []const u8, original_n
     return error.TooManyDuplicates;
 }
 
-fn cancelled(cancel: ?*std.atomic.Value(bool)) bool {
+fn canceled(cancel: ?*std.atomic.Value(bool)) bool {
     return cancel != null and cancel.?.load(.acquire);
 }
 
-/// Copies one regular file into a new destination. A failed or cancelled
+/// Copies one regular file into a new destination. A failed or canceled
 /// copy removes the partial destination it created.
 pub fn copyFileContents(allocator: Allocator, src_path: []const u8, dst_path: []const u8, cancel: ?*std.atomic.Value(bool)) !void {
     const src_z = try allocator.dupeSentinel(u8, src_path, 0);
@@ -246,7 +246,7 @@ pub fn copyFileContents(allocator: Allocator, src_path: []const u8, dst_path: []
     const buf = try allocator.alloc(u8, copy_buffer_size);
     defer allocator.free(buf);
     while (true) {
-        if (cancelled(cancel)) return error.Cancelled;
+        if (canceled(cancel)) return error.Canceled;
         const got = c.read(src_fd, buf.ptr, buf.len);
         if (got == 0) break;
         if (got < 0 and std.posix.errno(got) == .INTR) continue;
@@ -279,7 +279,7 @@ pub fn copySymlink(allocator: Allocator, src_path: []const u8, dst_path: []const
 /// Copies a file, symlink or directory tree into a new destination. A failed
 /// directory copy removes only the destination it created.
 pub fn copyRecursive(allocator: Allocator, src: []const u8, dst: []const u8, cancel: ?*std.atomic.Value(bool)) anyerror!void {
-    if (cancelled(cancel)) return error.Cancelled;
+    if (canceled(cancel)) return error.Canceled;
     const src_z = try allocator.dupeSentinel(u8, src, 0);
     defer allocator.free(src_z);
 
@@ -353,9 +353,9 @@ pub fn crossDeviceMove(allocator: Allocator, src: []const u8, dst: []const u8, c
     if (isDescendantOrSame(src, dst)) return error.CannotMoveIntoDescendant;
     // Copy cleans up only destinations it created; a raced existing target is preserved.
     try copyRecursive(allocator, src, dst, cancel);
-    if (cancelled(cancel)) {
+    if (canceled(cancel)) {
         deleteRecursive(allocator, dst) catch {};
-        return error.Cancelled;
+        return error.Canceled;
     }
     try deleteRecursive(allocator, src);
 }

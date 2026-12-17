@@ -67,9 +67,9 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         const pos = self.indexAt(text_x, y - self.viewTop());
         if (self.drag_word) |initial| {
             const range = tab.doc.wordRange(self.port().characterAt(text_x, y - self.viewTop()));
-            const backwards = pos < initial[0];
-            tab.doc.anchor = if (backwards) initial[1] else initial[0];
-            tab.doc.cursor = if (backwards) range[0] else @max(initial[1], range[1]);
+            const backward = pos < initial[0];
+            tab.doc.anchor = if (backward) initial[1] else initial[0];
+            tab.doc.cursor = if (backward) range[0] else @max(initial[1], range[1]);
         } else tab.doc.move(pos, true);
         self.changed();
     }

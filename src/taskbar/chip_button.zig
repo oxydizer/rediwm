@@ -4,7 +4,7 @@
 //! tile and title. The taskbar keeps its rasters, caching and interaction;
 //! this file only says which button a chip is and paints its body.
 //!
-//! Colours come from the taskbar palette (`[taskbar_theme]` may differ from the
+//! Colors come from the taskbar palette (`[taskbar_theme]` may differ from the
 //! main theme): `taskbar_surface`, `taskbar_hover` and `taskbar_border` stand in
 //! for the button's `surface`, `surface_hover` and `border_soft`.
 //! `taskbar_chip_relief` and `taskbar_chip_active_relief` stand in for
@@ -45,7 +45,7 @@ pub fn sampleProximity(box: button.Rect, bar_box: button.Rect, px: f32, py: f32,
 }
 
 /// The button palette a chip paints with: the main theme (relief, glow, accent,
-/// radius) with the taskbar's colour tokens over it.
+/// radius) with the taskbar's color tokens over it.
 pub fn palette() ui_theme.Theme {
     var global = ui_theme.global;
     global.surface = ui_theme.taskbar(.taskbar_surface);
@@ -138,7 +138,7 @@ pub const Look = struct {
 
 /// Logical px a chip raster extends past each side of its chip: room for a
 /// raised chip's shadows (`relief.Spec.reach`) and at least the 2 px edge
-/// feather chips always had. Neighbouring rasters overlap by this much; their
+/// feather chips always had. Neighboring rasters overlap by this much; their
 /// shadows are translucent, so the overlap blends.
 pub fn rasterPad(theme: ui_theme.Theme) i32 {
     const min_pad: i32 = 2;

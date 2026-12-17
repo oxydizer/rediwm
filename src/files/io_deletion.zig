@@ -7,7 +7,7 @@
 //! Each job runs on a worker of this pool, never on the coordinator or a
 //! window. The worker works through the paths in small batches, so the job
 //! reports progress per batch and a cancel takes effect between batches; a
-//! running child is terminated when the job is cancelled.
+//! running child is terminated when the job is canceled.
 //!
 //! Like every worker task, a job carries an immutable, independently owned
 //! payload, reads no Manager state and performs no lifecycle transition. The
@@ -106,7 +106,7 @@ fn run(context: *Context, request: *const io_service.DeletionRequest, control: *
         .delete_from_trash => deleteFromTrash(context, request, control, &tally),
     };
     const total = itemCount(request);
-    if (control.cancel.load(.acquire) and tally.done < total) return .{ .state = .cancelled };
+    if (control.cancel.load(.acquire) and tally.done < total) return .{ .state = .canceled };
     if (err) |failure| if (tally.done == 0) return .{ .state = .failed, .err = failure };
     if (tally.failed == 0) return .{ .state = .completed };
     if (tally.failed >= total) return .{ .state = .failed, .err = err orelse error.DeletionFailed };
@@ -136,7 +136,7 @@ fn runBatches(context: *Context, request: *const io_service.DeletionRequest, con
                 tally.done += batch.len;
                 tally.failed += batch.len;
             },
-            .cancelled => return null,
+            .canceled => return null,
             .missing => return if (request.kind == .trash) error.GioNotAvailable else error.DeletionFailed,
             .spawn_failed => {
                 tally.done += batch.len;
@@ -151,7 +151,7 @@ fn runBatches(context: *Context, request: *const io_service.DeletionRequest, con
 
 extern "c" fn rediwm_trash_empty(root: [*:0]const u8, cancel: ?*const fn (?*anyopaque) callconv(.c) c_int, context: ?*anyopaque) c_int;
 
-fn trashCancelled(raw: ?*anyopaque) callconv(.c) c_int {
+fn trashCanceled(raw: ?*anyopaque) callconv(.c) c_int {
     const control: *Control = @ptrCast(@alignCast(raw.?));
     return @intFromBool(control.cancel.load(.acquire));
 }
@@ -163,7 +163,7 @@ pub fn emptyNative(allocator: Allocator, files_dir: []const u8, control: *Contro
     const root = std.fs.path.dirname(files_dir) orelse return error.MissingTrashDirectory;
     const root_z = try allocator.dupeSentinel(u8, root, 0);
     defer allocator.free(root_z);
-    if (rediwm_trash_empty(root_z, trashCancelled, control) != 0) return error.TrashFailed;
+    if (rediwm_trash_empty(root_z, trashCanceled, control) != 0) return error.TrashFailed;
 }
 
 fn emptyTrash(context: *Context, request: *const io_service.DeletionRequest, control: *Control, tally: *Tally) ?anyerror {
@@ -176,7 +176,7 @@ fn emptyTrash(context: *Context, request: *const io_service.DeletionRequest, con
     }
     switch (runChild(context.io, &.{ "gio", "trash", "--empty" }, control)) {
         .ok => {},
-        .cancelled => return null,
+        .canceled => return null,
         .missing => return error.GioNotAvailable,
         .failed, .spawn_failed => {
             tally.done = 1;
@@ -208,7 +208,7 @@ fn deleteFromTrash(context: *Context, request: *const io_service.DeletionRequest
     return null;
 }
 
-pub const ChildOutcome = enum { ok, failed, cancelled, missing, spawn_failed };
+pub const ChildOutcome = enum { ok, failed, canceled, missing, spawn_failed };
 
 /// Runs `argv` to completion, polling so a cancel can terminate it. Never
 /// blocks in a wait: the child is collected with WNOHANG.
@@ -225,7 +225,7 @@ pub fn runChild(io: std.Io, argv: []const []const u8, control: *Control) ChildOu
     var terminated = false;
     while (true) {
         if (platform.child.reap(pid)) |status| {
-            if (terminated) return .cancelled;
+            if (terminated) return .canceled;
             return if (status == 0) .ok else .failed;
         }
         if (!terminated and control.cancel.load(.acquire)) {

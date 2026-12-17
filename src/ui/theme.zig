@@ -17,7 +17,7 @@ pub const FontRendering = @import("text.zig").FontRendering;
 const log = std.log.scoped(.theme);
 
 // `parseColor` itself (below) is only used at runtime: `std.fmt.parseFloat`
-// blows comptime's default 1000-backwards-branch quota, so these defaults —
+// blows comptime's default 1000-backward-branch quota, so these defaults —
 // sourced from interface3d/styles.css — are spelled as plain
 // comptime-cheap division instead of `parseColor(...) catch unreachable`.
 /// Native Settings metrics in logical pixels. The existing Theme fields for
@@ -59,7 +59,7 @@ pub const Theme = struct {
     // Empty uses the bundled Redi SVG; otherwise an absolute icon path.
     start_button_icon: []const u8 = "",
     start_button_icon_adaptive: bool = false,
-    /// Unset preserves the bundled SVG colours; custom icons keep their colours.
+    /// Unset preserves the bundled SVG colors; custom icons keep their colors.
     start_button_logo_color: ?[4]f32 = null,
     font_size: f32 = 13.0,
     radius: f32 = 5.0, // --r-sm (buttons/taskbar chips)
@@ -83,7 +83,7 @@ pub const Theme = struct {
     /// A polygon outline for server-decorated windows instead of the rounded
     /// rectangle (syntax in `window_shape.zig`); empty keeps `radius_lg`.
     window_shape: []const u8 = "",
-    /// A strip of this colour along the top of the titlebar, `window_top_band_height`
+    /// A strip of this color along the top of the titlebar, `window_top_band_height`
     /// logical px tall (0 draws none), clipped by the window's shape.
     window_top_band: [4]f32 = .{ 0, 0, 0, 0 },
     window_top_band_height: f32 = 0,
@@ -133,7 +133,7 @@ pub const Theme = struct {
     /// Control band inside the frame when `window_controls = "border"`,
     /// logical px (4–12, rounded to whole pixels).
     window_band_width: f32 = 6,
-    /// Band colours. Unset: the ring in `window_fg` at 6 %, the hovered
+    /// Band colors. Unset: the ring in `window_fg` at 6 %, the hovered
     /// segment `accent` at 40 %.
     window_band_fill: ?[4]f32 = null,
     window_band_hover: ?[4]f32 = null,
@@ -197,8 +197,8 @@ pub const Theme = struct {
     dock_item_border: ?[4]f32 = null,
     dock_item_hover_border: ?[4]f32 = null,
     dock_item_bevel: f32 = 0,
-    /// How far dock icons are drained of colour at rest (0 keeps them, 1 is
-    /// grey); a hovered icon, or the highlighted active app, shows its colours.
+    /// How far dock icons are drained of color at rest (0 keeps them, 1 is
+    /// gray); a hovered icon, or the highlighted active app, shows its colors.
     dock_icon_grey: f32 = 0,
     notification_bg: ?[4]f32 = null,
     notification_fg: ?[4]f32 = null,
@@ -239,7 +239,7 @@ pub const Theme = struct {
     scrollbar_track_stripe_width: f32 = 5,
     scrollbar_track_stripe_slope: f32 = 1,
     /// Strength of the light on a hovered/dragged/scrolling thumb (1 = subtle,
-    /// 0 = a flat thumb: no highlight stripe, only the colour feedback).
+    /// 0 = a flat thumb: no highlight stripe, only the color feedback).
     scrollbar_glow: f32 = 1.0,
     taskbar_title_size: f32 = 12.5,
     clock_bold: bool = false,
@@ -248,7 +248,7 @@ pub const Theme = struct {
     taskbar_width: f32 = 220.0,
     taskbar_icon_width: f32 = 44.0,
     // A floating bar: distance from the output edge it sits on (logical px),
-    // its length as a percentage of that edge (centred), and its corner
+    // its length as a percentage of that edge (centered), and its corner
     // radius. The defaults are the flush, full-width, square bar. The strip
     // the bar claims is its height plus the gap (`Taskbar.reservedHeight`).
     taskbar_edge_gap: f32 = 0,
@@ -258,7 +258,7 @@ pub const Theme = struct {
     // syntax of `window_shape` but against the bar's own box; empty keeps
     // `taskbar_radius`. Items keep clear of its slanted ends, nothing else.
     taskbar_shape: []const u8 = "",
-    // Thickness of the bar's own outline (colour: `taskbar_outline`). With a
+    // Thickness of the bar's own outline (color: `taskbar_outline`). With a
     // flush, full-width, square bar only the edge facing the windows is drawn.
     taskbar_outline_width: f32 = 1,
     // Gap between adjacent taskbar window-item pills, logical px. Also
@@ -304,7 +304,7 @@ pub const Theme = struct {
     // pointer. Null means "whatever accent is in effect here", which is what
     // the caret used literally before this token existed — and panels remap
     // `accent` for their own palette (`start_menu.menuPalette`), so a
-    // concrete default would have quietly recoloured the start menu's caret.
+    // concrete default would have quietly recolored the start menu's caret.
     // Setting `caret` in the file overrides that everywhere.
     caret: ?[4]f32 = null,
     caret_width: f32 = 1.5,
@@ -315,7 +315,7 @@ pub const Theme = struct {
     /// it sits in.
     selection: ?[4]f32 = null,
     selection_alpha: f32 = 0.35,
-    /// Colour of the selected text itself. Null leaves it as it was: a
+    /// Color of the selected text itself. Null leaves it as it was: a
     /// translucent highlight reads fine over unchanged text, and inverting
     /// only helps once the highlight is opaque.
     selection_fg: ?[4]f32 = null,
@@ -334,7 +334,7 @@ pub const Theme = struct {
     border_glow_enabled: bool = true,
     /// Shared gate for proximity highlights painted inside interactive
     /// widget surfaces. The legacy key name is retained for theme compatibility.
-    /// Colour and reach/length/depth are shared with the window-edge glow.
+    /// Color and reach/length/depth are shared with the window-edge glow.
     button_hover_glow_enabled: bool = true,
     border_glow: [4]f32 = .{ 237.0 / 255.0, 27.0 / 255.0, 46.0 / 255.0, 0.60 },
     border_glow_length: f32 = 72.0, // along the edge, logical px; fades out smoothly
@@ -452,7 +452,7 @@ pub const Theme = struct {
     switcher_dim: [4]f32 = .{ 0.6, 0.62, 0.66, 1 },
     switcher_icon_bg: [4]f32 = .{ 0.10, 0.11, 0.13, 1 },
     switcher_selected_border: [4]f32 = .{ 1, 0.12, 0.20, 1 },
-    // Taskbar Wi-Fi and battery panels. Unset colours retain the stock look.
+    // Taskbar Wi-Fi and battery panels. Unset colors retain the stock look.
     popup_bg: ?[4]f32 = null,
     popup_border: ?[4]f32 = null,
     popup_radius: f32 = 9,
@@ -482,7 +482,7 @@ pub const Theme = struct {
     desktop_fg: [4]f32 = .{ 238.0 / 255.0, 241.0 / 255.0, 251.0 / 255.0, 1 },
     desktop_text_shadow: [4]f32 = .{ 0, 0, 0, 0.22 },
     desktop_hover: [4]f32 = .{ 1, 1, 1, 0.06 },
-    /// Unset desktop selection colours follow the shell accent.
+    /// Unset desktop selection colors follow the shell accent.
     desktop_selected: ?[4]f32 = null,
     desktop_selection: ?[4]f32 = null,
     desktop_selection_border: ?[4]f32 = null,
@@ -673,7 +673,7 @@ pub const Theme = struct {
     }
 };
 
-/// Neutral window greys with the start menu's marker as accent: the palette
+/// Neutral window grays with the start menu's marker as accent: the palette
 /// of the shell's own surfaces (start menu, lock screen, polkit dialog).
 pub fn shellPalette() Theme {
     var result = global;
@@ -685,7 +685,7 @@ pub fn shellPalette() Theme {
     return result;
 }
 
-/// The colour and clock-style tokens the taskbar draws with. A taskbar theme (Appearance's
+/// The color and clock-style tokens the taskbar draws with. A taskbar theme (Appearance's
 /// "Task Bar theme", `[taskbar_theme]` in the config) replaces just these, and
 /// only on the taskbar: every other surface keeps the main theme. Geometry
 /// (`taskbar_size`, chip and start-button sizes and gaps, radii) stays with the
@@ -734,7 +734,7 @@ pub fn taskbarTokens(theme: Theme) Theme {
     return out;
 }
 
-/// Whether two themes' taskbar tokens look the same once written: colours
+/// Whether two themes' taskbar tokens look the same once written: colors
 /// compare as `writeTaskbarInto` stores them, so a saved and reloaded theme
 /// still equals the preset it came from.
 pub fn taskbarTokensEql(first: Theme, second: Theme) bool {
@@ -782,21 +782,21 @@ pub var global: Theme = .{};
 // of the default theme tint.
 pub const chrome_base: [4]f32 = .{ 38.0 / 255.0, 45.0 / 255.0, 55.0 / 255.0, 1 };
 
-/// Brightness of an sRGB-encoded colour: enough to say which of two
+/// Brightness of an sRGB-encoded color: enough to say which of two
 /// charcoals looks darker, which is all the chrome darkness compares.
 fn luma(color: [4]f32) f32 {
     return 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
 }
 
-/// How far the chrome tint `bg` is darkened from the stock colour, 0...1.
+/// How far the chrome tint `bg` is darkened from the stock color, 0...1.
 /// The tint is what shows at full opacity (a translucent titlebar mixes in
 /// the wallpaper behind it), so darkening it is the way to a chrome that is
-/// both opaque and dark. A custom colour lighter than stock reads 0.
+/// both opaque and dark. A custom color lighter than stock reads 0.
 pub fn chromeDarkness(background: [4]f32) f32 {
     return std.math.clamp(1 - luma(background) / luma(chrome_base), 0.0, 1.0);
 }
 
-/// `bg` at the brightness `darkness` leaves of the stock chrome colour, with
+/// `bg` at the brightness `darkness` leaves of the stock chrome color, with
 /// its own hue and alpha. Near-black keeps no hue to scale, so that borrows
 /// the stock one.
 pub fn withChromeDarkness(background: [4]f32, darkness: f32) [4]f32 {

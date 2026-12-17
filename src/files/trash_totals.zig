@@ -14,7 +14,7 @@ const a = std.heap.c_allocator;
 pub const Summary = struct {
     items: u64 = 0,
     bytes: i64 = 0,
-    /// Something could not be read or the walk was cancelled: `bytes` is a
+    /// Something could not be read or the walk was canceled: `bytes` is a
     /// lower bound.
     partial: bool = false,
 };

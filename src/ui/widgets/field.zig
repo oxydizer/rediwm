@@ -1,4 +1,4 @@
-// The shell's one text-field look, modelled on the start menu's search box:
+// The shell's one text-field look, modeled on the start menu's search box:
 // a rounded frame, an optional leading icon and an optional trailing
 // accessory, all from `theme` tokens. The content is drawn by the caller into
 // `Layout.text` — the widget tree's `.text_input` (paint.zig, with the
@@ -229,7 +229,7 @@ test "natural size adds the frame's chrome to the text" {
     try std.testing.expectEqual(@as(f32, 56), search.h);
 }
 
-test "focus colours the border with the accent in effect unless the theme sets one" {
+test "focus colors the border with the accent in effect unless the theme sets one" {
     var pixels: [64 * 48]u32 = @splat(0);
     var r = Renderer.init(&pixels, 64, 48, 1);
     var t: theme.Theme = .{};

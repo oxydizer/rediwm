@@ -244,17 +244,17 @@ fn select(self: *App, kind: Kind, item: ?Item) void {
     damage(self, kind);
 }
 
-pub fn moveSelection(self: *App, backwards: bool) void {
+pub fn moveSelection(self: *App, backward: bool) void {
     const kind = self.menu.kind orelse return;
     const main = mainPanel(self, kind);
     const panel = if (self.menu.options_open) optionsPanel(self, main).panel else main;
     const selected = if (self.menu.options_open) self.menu.option_selected else self.menu.selected;
-    var index = if (backwards) @as(usize, 0) else panel.items.len - 1;
+    var index = if (backward) @as(usize, 0) else panel.items.len - 1;
     for (panel.items, 0..) |item, i| {
         if (item == selected) index = i;
     }
     for (panel.items) |_| {
-        index = if (backwards) (index + panel.items.len - 1) % panel.items.len else (index + 1) % panel.items.len;
+        index = if (backward) (index + panel.items.len - 1) % panel.items.len else (index + 1) % panel.items.len;
         const item = panel.items[index];
         if (!disabled(self, item)) return select(self, kind, item);
     }

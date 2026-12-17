@@ -21,7 +21,7 @@ pub const Preset = types.PopupMaterial;
 
 /// What a preset draws, by intensity (0 to 1).
 pub const Spec = struct {
-    /// Fill in the theme's popup colour: alpha at intensity 0 and at 1.
+    /// Fill in the theme's popup color: alpha at intensity 0 and at 1.
     tint: [2]f32 = .{ 0, 0 },
     /// Procedural smoke density at intensity 1.
     smoke: f32 = 0,
@@ -61,7 +61,7 @@ pub const Settings = struct {
 /// What a popup's material draws this frame.
 pub const Look = struct {
     preset: Preset,
-    /// Alpha of the fill in the theme's popup colour.
+    /// Alpha of the fill in the theme's popup color.
     tint: f32,
     /// Smoke density.
     smoke: f32,

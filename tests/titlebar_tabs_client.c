@@ -59,7 +59,7 @@ static int tab_index(struct window *win, uint32_t id) {
   return -1;
 }
 
-// Takes tab `at` out of `win`; selects a neighbour if it was selected.
+// Takes tab `at` out of `win`; selects a neighbor if it was selected.
 static struct tab take_tab(struct window *win, int at) {
   struct tab taken = win->tabs[at];
   memmove(&win->tabs[at], &win->tabs[at + 1], (size_t)(win->count - at - 1) * sizeof(struct tab));

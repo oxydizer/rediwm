@@ -44,7 +44,7 @@ test "submit admission reserves a record and an outcome slot" {
     try other.trySend(submit(1));
     try admitQueued(&service, &next_id);
 
-    // The submitting window recognises its jobs by submit_tag.
+    // The submitting window recognizes its jobs by submit_tag.
     var out: [32]service_mod.JobRecord = undefined;
     const result = try window.fetchChanges(&out);
     try std.testing.expectEqual(service_mod.outcome_slots_per_window + 1, result.count);

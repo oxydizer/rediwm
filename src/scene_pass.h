@@ -35,7 +35,7 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *
 void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *);
 // Exactly one pass at a time. Submit even after a draw fails: submit reports
 // the failure and restores the GL/EGL state. Destination and texture lifetimes
-// follow wlr_renderer_begin_buffer_pass. No timers or output colour transforms
+// follow wlr_renderer_begin_buffer_pass. No timers or output color transforms
 // are supported; non-NULL requests fail instead of silently ignoring them.
 struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *,
     struct wlr_buffer *, const struct wlr_buffer_pass_options *);
@@ -54,7 +54,7 @@ enum { REDIWM_PASS_POLY_MAX = 16 };
 struct rediwm_pass_sector {
   float center[2]; // device pixels from the shape box's corner
   float radii[2]; // inner, outer; outer 0 disables the sector
-  float axis[2]; // unit direction of the sector's centre line
+  float axis[2]; // unit direction of the sector's center line
   float half_angle[2]; // cosine, sine of half its span (0 < span <= pi)
 };
 struct rediwm_pass_shape {
@@ -64,7 +64,7 @@ struct rediwm_pass_shape {
   float radii[4];
   // A polygon instead of the rounded rectangle when `poly_count` is 3 or more:
   // its vertices in device pixels from the box's corner, and `radii` is not used.
-  // Simple, no two neighbouring vertices the same, either winding.
+  // Simple, no two neighboring vertices the same, either winding.
   int poly_count;
   float poly[REDIWM_PASS_POLY_MAX][2];
   // A circular annular sector instead of either outline above. Its outer and
@@ -126,7 +126,7 @@ bool rediwm_scene_renderer_enable_polygons(struct rediwm_scene_renderer *);
 // programming error). `box` of the options is the piece to draw; the shape is
 // what clips it, so a piece is usually a part of the shape's box.
 //
-// Edges are anti-aliased by multiplying the piece's premultiplied colour by the
+// Edges are anti-aliased by multiplying the piece's premultiplied color by the
 // shape's pixel coverage, so the blend mode must be PREMULTIPLIED wherever the
 // shape's edge crosses the piece. NONE is only right inside the part of the shape
 // that is fully covered (see rediwm_clip_opaque in scene_graph.h).
@@ -144,11 +144,11 @@ void rediwm_scene_pass_add_wallpaper_fog(struct wlr_render_pass *,
 void rediwm_scene_pass_add_shadow(struct wlr_render_pass *, const struct rediwm_pass_shape *,
     const struct rediwm_pass_shadow *);
 
-// Takes this fraction (0 to 1) of the brightness and of the colour away from every
+// Takes this fraction (0 to 1) of the brightness and of the color away from every
 // rect, texture and backdrop composite that follows, shaped or not, until it is set
 // again; 0 and 0 is how a pass starts, and what the caller restores after the item
 // it was set for, so what is drawn next (the software cursor) is never graded.
-// Colour is pulled toward the pixel's luminance, then everything is scaled, on
+// Color is pulled toward the pixel's luminance, then everything is scaled, on
 // premultiplied values, so a translucent pixel keeps its alpha. A shadow is not
 // graded. A fraction outside 0 to 1 fails the pass at submit.
 void rediwm_scene_pass_set_dim(struct wlr_render_pass *, float brightness, float saturation);
@@ -180,7 +180,7 @@ void rediwm_scene_pass_begin_effect_backdrop(struct wlr_render_pass *, struct wl
 void rediwm_scene_pass_end_backdrop(struct wlr_render_pass *, struct rediwm_backdrop **, float sigma);
 struct rediwm_pass_backdrop {
   const struct rediwm_backdrop *backdrop;
-  float saturation; // 1 leaves colours as they are
+  float saturation; // 1 leaves colors as they are
   float opacity;    // the effect's, times the shape's coverage
   // The surface drawn over the effect, whose alpha the effect makes up to the
   // coverage (its alpha a: the effect draws (coverage - a) / (1 - a)), so the pair
@@ -217,7 +217,7 @@ void rediwm_scene_pass_add_texture_contrast(struct wlr_render_pass *,
 // A linear pass draws
 // into an FP16 image of the buffer (`rediwm_linear_target`, kept by the caller
 // between frames so only damage is redrawn) with programs that decode every
-// colour they read (textures, rects, rings, shadows, ribbons) from sRGB as
+// color they read (textures, rects, rings, shadows, ribbons) from sRGB as
 // displayed (gamma 2.2) to linear BT.2020, 1.0 at SDR white, and blur glass in
 // FP16 too. rediwm_scene_pass_encode then writes chosen parts of that image to
 // the buffer, the last thing the pass does. Draws, backdrops and blurs are the
@@ -281,7 +281,7 @@ struct rediwm_pass_card {
     float radius[2];     // corner radii in card coordinates
     float reflection[3]; // opacity at the floor (0: none), gap and fade depth in card heights
     float opacity;
-    float accent[4];     // hover ring, straight colour; alpha is its strength
+    float accent[4];     // hover ring, straight color; alpha is its strength
 };
 void rediwm_scene_renderer_release_cards(struct rediwm_scene_renderer *);
 bool rediwm_scene_pass_begin_card(struct wlr_render_pass *, int width, int height);

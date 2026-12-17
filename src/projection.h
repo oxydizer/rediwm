@@ -88,7 +88,7 @@ bool rediwm_projection_set_tree_clip(struct rediwm_node *, const struct rediwm_c
 struct rediwm_shadow_spec;
 bool rediwm_projection_set_tree_shadow(struct rediwm_node *, const struct rediwm_shadow_spec *);
 // Every leaf under the tree is drawn with this fraction of its brightness and of
-// its colour taken away (both 0 to 1; 0 and 0 removes the dim): a window that is not
+// its color taken away (both 0 to 1; 0 and 0 removes the dim): a window that is not
 // the focus. It is part of what the leaf shows, so a change damages the leaves
 // under the tree; a shadow is not drawn dimmed. False for a value outside 0 to 1.
 bool rediwm_projection_set_tree_dim(struct rediwm_node *, float brightness, float saturation);

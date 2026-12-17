@@ -4,7 +4,7 @@ struct wlr_color_manager_v1;
 struct wlr_surface;
 struct wlr_output_image_description;
 
-// wlroots initialises each newly requested feedback object to SDR. Keep the
+// wlroots initializes each newly requested feedback object to SDR. Keep the
 // current preferences for HDR surfaces so a late subscriber also gets them.
 struct rediwm_color_feedback {
     struct wl_display *display;

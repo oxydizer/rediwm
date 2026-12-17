@@ -310,7 +310,7 @@ def run_failpoints():
                 # The device failure exercises fallback even on a host without VAAPI.
                 fallthrough_case("av_hwdevice_ctx_create", None)
                 if expected_backend(clean.size).startswith("VAAPI"):
-                    fallthrough_case("av_hwframe_ctx_init", "the NV12 frame pool did not initialise")
+                    fallthrough_case("av_hwframe_ctx_init", "the NV12 frame pool did not initialize")
                     fallthrough_case("avcodec_open2", "the h264_vaapi encoder did not open")
                 else:
                     print("SKIP: deeper VAAPI failures need a working VAAPI encoder")
@@ -403,8 +403,8 @@ def run_dmabuf_vaapi(*, size=(1280, 720), node=None):
 
     `tests/recorder_dmabuf_vaapi.c` imports a GBM DMA-BUF into VAAPI,
     converts RGB to NV12 on the GPU through the video processor, encodes
-    h264_vaapi from the same surfaces and verifies the colour. A node
-    whose VAAPI driver cannot do this skips; a converted colour that is
+    h264_vaapi from the same surfaces and verifies the color. A node
+    whose VAAPI driver cannot do this skips; a converted color that is
     not the source's is a failure on any machine. See
     docs/plans/recording-gpu-resident-capture.md.
     """
@@ -425,7 +425,7 @@ def run_dmabuf_vaapi(*, size=(1280, 720), node=None):
                 result = subprocess.run([str(probe), str(node), str(size[0]), str(size[1]), "120", str(movie), pixel_format],
                                         capture_output=True, text=True, timeout=120)
                 if result.returncode == 4:
-                    raise AssertionError(f"a converted colour was wrong on {node}:\n{result.stdout}{result.stderr}")
+                    raise AssertionError(f"a converted color was wrong on {node}:\n{result.stdout}{result.stderr}")
                 if result.returncode != 0:
                     print(f"dmabuf-vaapi: {node.name} refused the {pixel_format} import "
                           f"({result.stderr.strip().splitlines()[-1] if result.stderr.strip() else result.returncode})")

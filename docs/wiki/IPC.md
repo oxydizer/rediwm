@@ -67,7 +67,7 @@ for actions that don't have a top-level subcommand).
 
 ## Events
 
-`event_stream` turns the connection into a feed. You get an acknowledgement,
+`event_stream` turns the connection into a feed. You get an acknowledgment,
 then newline-delimited tagged events until you disconnect.
 
 ```sh

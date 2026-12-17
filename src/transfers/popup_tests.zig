@@ -149,8 +149,8 @@ test "projected popup surfaces replace the tail; off keeps the theme's look" {
     popup_style.background(&r, projected, width, height, tail, tip, false, .{ .projected = true, .alpha = 0.82, .blur = 18 });
     const alpha = projected.pixels[row * w + 20] >> 24;
     try std.testing.expect(alpha > 190 and alpha < 230);
-    const centre = projected.pixels[@as(usize, @intFromFloat(height / 2)) * w + 100] >> 24;
-    try std.testing.expect(centre > 200 and centre < 215);
+    const center = projected.pixels[@as(usize, @intFromFloat(height / 2)) * w + 100] >> 24;
+    try std.testing.expect(center > 200 and center < 215);
 }
 
 test "rows glow with the pointer beside them and stay dark without it" {

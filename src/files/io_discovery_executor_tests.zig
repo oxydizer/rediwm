@@ -483,7 +483,7 @@ test "discovery executor isolates a failed root from another root in the same Jo
     try std.testing.expectEqual(true, manager.discoveryComplete(job).?);
 }
 
-test "cancelled discovery releases retained cursors and root anchors" {
+test "canceled discovery releases retained cursors and root anchors" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
     const root_path = try makeTempDir(&temp_buffer);
@@ -584,7 +584,7 @@ test "stale discovery completion releases its cursor and root anchor after cance
     try std.testing.expectEqual(true, manager.discoveryComplete(job).?);
 }
 
-test "runtime retirement waits for cancelled discovery completion to drain" {
+test "runtime retirement waits for canceled discovery completion to drain" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
     const root_path = try makeTempDir(&temp_buffer);

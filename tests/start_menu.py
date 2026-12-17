@@ -102,10 +102,10 @@ def run():
                 for _ in repeated:
                     key(14)
 
-                # The menu is sized to the output, so aim at its centre (the result list).
+                # The menu is sized to the output, so aim at its center (the result list).
                 menu = client.get_shell_state()["start_menu"]["box"]
-                centre = (menu["x"] + menu["width"] // 2, menu["y"] + menu["height"] // 2)
-                hit = client.hit_test(*centre)
+                center = (menu["x"] + menu["width"] // 2, menu["y"] + menu["height"] // 2)
+                hit = client.hit_test(*center)
                 assert hit.get("target_type") in ("panel", "widget", "window", "start_menu"), hit
 
                 key(30)  # Search for 'a', rebuilding and laying out the tree.
@@ -120,7 +120,7 @@ def run():
                 assert ImageChops.difference(searched, selected).getbbox(), "selection did not repaint"
 
                 key(14)  # Clear search, then scroll to load a different set of icons.
-                client.move_cursor(*centre)
+                client.move_cursor(*center)
                 client.wait_for_frame(timeout_ms=2000)
                 hovered = capture_now("hovered")
                 client.scroll(0, 180)
@@ -292,7 +292,7 @@ def run_super_tap():
                     client.key(code, True)
                     client.key(code, False)
 
-                def assert_cancelled(label, cancel):
+                def assert_canceled(label, cancel):
                     assert menu_state() == "closed", menu_state()
                     client.key(125, True)
                     cancel()
@@ -310,7 +310,7 @@ def run_super_tap():
                     client.wait_for("menu_closed", timeout_ms=5000)
 
                 # A Super chord is a modifier combination, not a standalone tap.
-                assert_cancelled("Super+A", lambda: (
+                assert_canceled("Super+A", lambda: (
                     client.key(30, True),
                     client.key(30, False),
                 ))
@@ -322,10 +322,10 @@ def run_super_tap():
                     client.pointer_button(272, True)
                     client.pointer_button(272, False)
 
-                assert_cancelled("mouse click", click)
+                assert_canceled("mouse click", click)
 
                 # Wheel input also invalidates the pending tap.
-                assert_cancelled("scroll", lambda: client.scroll(0, 40))
+                assert_canceled("scroll", lambda: client.scroll(0, 40))
 
                 # Gesture begin events must cancel before gesture policy
                 # decides whether to consume or forward the gesture.
@@ -333,24 +333,24 @@ def run_super_tap():
                     client.action("pinch", {"phase": "begin", "fingers": 2})
                     client.action("pinch", {"phase": "end"})
 
-                assert_cancelled("pinch", pinch)
+                assert_canceled("pinch", pinch)
 
                 def swipe():
                     client.action("swipe", {"phase": "begin", "fingers": 3})
                     client.action("swipe", {"phase": "end"})
 
-                assert_cancelled("swipe", swipe)
+                assert_canceled("swipe", swipe)
 
                 def hold():
                     client.action("hold", {"phase": "begin", "fingers": 2})
                     client.action("hold", {"phase": "end"})
 
-                assert_cancelled("hold", hold)
+                assert_canceled("hold", hold)
 
                 # Pointer movement over the taskbar must cancel even though
                 # this location inhibits starting a camera pan.
                 client.move_cursor(640, 700)
-                assert_cancelled(
+                assert_canceled(
                     "pointer movement over taskbar",
                     lambda: client.move_cursor(650, 700),
                 )
@@ -477,7 +477,7 @@ def run_selection():
     """
     with tempfile.TemporaryDirectory(prefix="rediwm-selection-test-") as directory:
         tmp = Path(directory)
-        # An opaque selection in a colour nothing else in the field uses, so a
+        # An opaque selection in a color nothing else in the field uses, so a
         # highlighted pixel is unambiguous. Also proves the [theme] keys parse.
         config = "\n".join(["[theme]",
                             'selection = "rgba(0,255,0,1)"',
@@ -777,7 +777,7 @@ def run_launcher():
                     wait_for(lambda: (tmp / "launched-3").exists(), "selected app did not launch")
                     toggle()
                     client.wait_for("menu_opened", timeout_ms=5000)
-                    # Reload colours and dimensions while open; geometry stays centred.
+                    # Reload colors and dimensions while open; geometry stays centered.
                     (tmp / "rediwm-config.toml").write_text(config.replace('#102030', '#304050') + 'start_menu_width = 600\n')
                     client.reload_config()
                     client.wait_for_frame()
@@ -814,7 +814,7 @@ def run_launcher():
             finally:
                 stop_process(process)
                 log.close()
-            # Pins and recents survive a completely new compositor/catalogue.
+            # Pins and recents survive a completely new compositor/catalog.
             process, log = spawn_compositor(tmp, scale=scale, config_content=config, env_extra=env)
             try:
                 with IPCClient(tmp) as client:
@@ -964,7 +964,7 @@ def run_windows(controls="buttons", launcher=False):
                 def named(name):
                     return [w for w in widgets() if w.get("name") == name]
 
-                def centre(w):
+                def center(w):
                     b = w["global_box"]
                     return round(b["x"] + b["width"] / 2), round(b["y"] + b["height"] / 2)
 
@@ -979,10 +979,10 @@ def run_windows(controls="buttons", launcher=False):
                     client.wait_for_panel_settled("start_menu")
                     tree = widgets()
                     text = next(w for w in tree if w["role"] == "text" and w["label"] == "Window Fixture")
-                    x, y = centre(text)
+                    x, y = center(text)
                     row = next(w for w in tree if w["role"] == "row" and w["global_box"]["x"] <= x < w["global_box"]["x"] + w["global_box"]["width"]
                                and w["global_box"]["y"] <= y < w["global_box"]["y"] + w["global_box"]["height"])
-                    client.click_at(*centre(row))
+                    client.click_at(*center(row))
                     wait_for(lambda: named("drill_back"), "a running app did not open to its windows")
 
                 def titles():
@@ -992,7 +992,7 @@ def run_windows(controls="buttons", launcher=False):
                     """Scroll a card control into its actual hit-test viewport."""
                     def visible():
                         viewport = named("results")[0]["global_box"]
-                        x, y = centre(find())
+                        x, y = center(find())
                         if viewport["y"] + 10 <= y < viewport["y"] + viewport["height"] - 10:
                             return x, y
                         client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
@@ -1149,7 +1149,7 @@ def run_windows(controls="buttons", launcher=False):
                 client.wait_for_frame()
                 assert close_all_button()["global_box"] == before_scroll, "window actions moved while previews scrolled"
                 assert named("drill_open_windows")[0]["global_box"] == heading, "Open Windows heading scrolled with the previews"
-                client.click_at(*centre(close_all_button()))
+                client.click_at(*center(close_all_button()))
                 wait_for(lambda: not client.get_windows(), "Close All Windows left windows")
                 wait_for(lambda: not named("drill_back"), "the menu stayed on a closed app")
                 print("Running apps open to their windows: focus, close, back and close all")

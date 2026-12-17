@@ -73,8 +73,8 @@ struct rediwm_buffer;
 struct rediwm_surface;
 typedef bool (*rediwm_buffer_point_accepts_input)(struct rediwm_buffer *, double *x, double *y);
 
-// A buffer node shows a wlr_buffer, or a colour, or nothing: the content is held here
-// (the lock, the texture the output pass uploads, wait points, a single-pixel colour),
+// A buffer node shows a wlr_buffer, or a color, or nothing: the content is held here
+// (the lock, the texture the output pass uploads, wait points, a single-pixel color),
 // as wlr_scene_buffer keeps it, and the setters keep it in step with the geometry.
 struct rediwm_buffer {
   struct rediwm_node node;

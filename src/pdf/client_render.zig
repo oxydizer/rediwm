@@ -80,7 +80,7 @@ pub fn renderTitlebar(self: *Client, cr: *c.api.cairo_t, w: i32, h: i32) void {
     const w_f: f64 = @floatFromInt(w);
     const h_f: f64 = @floatFromInt(h);
 
-    // Replace, not blend: a translucent colour would build up over the frame
+    // Replace, not blend: a translucent color would build up over the frame
     // this buffer still holds.
     c.api.cairo_set_operator(cr, c.api.CAIRO_OPERATOR_SOURCE);
     shell_ui.setSource(cr, ui_theme.global.window_bg);

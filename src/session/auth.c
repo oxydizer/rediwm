@@ -22,7 +22,7 @@
 struct rediwm_auth {
     pthread_t thread;
     atomic_int result;
-    /* Signalled once, after `result` is set, so the event loop sleeps until
+    /* Signaled once, after `result` is set, so the event loop sleeps until
      * PAM finishes instead of polling. */
     int wake;
     char user[256], password[512];

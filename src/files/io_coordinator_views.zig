@@ -231,7 +231,7 @@ fn rowOf(manager: *const io_manager.Manager, level: Level, entry_id: io_tree.Ent
         .completed => .done,
         .skipped => .skipped,
         .failed => .failed,
-        .cancelled => .cancelled,
+        .canceled => .canceled,
     } else .pending;
     // A folder is done when what is under it is, not when it is created.
     if (entry.kind == .directory and state == .done and progress.completed_bytes < progress.total_bytes) state = .running;

@@ -61,8 +61,8 @@ pub fn cursorHoldEnd(listener: *wl.Listener(*wlr.Pointer.event.HoldEnd), event: 
     input.handleHoldEnd(event.time_msec, event.cancelled);
 }
 
-pub fn handleHoldEnd(input: *Input, time_msec: u32, cancelled: bool) void {
-    input.pointer_gestures.sendHoldEnd(input.seat, time_msec, cancelled);
+pub fn handleHoldEnd(input: *Input, time_msec: u32, canceled: bool) void {
+    input.pointer_gestures.sendHoldEnd(input.seat, time_msec, canceled);
 }
 
 /// Camera changes cannot invalidate an in-flight client or compositor grab.
@@ -117,11 +117,11 @@ pub fn stripSwipe(input: *Input, fingers: u32) ?u8 {
     return scroll_motion.workspaceAt(input.server, input.cursor.x, input.cursor.y);
 }
 
-fn endStripSwipe(input: *Input, cancelled: bool) void {
+fn endStripSwipe(input: *Input, canceled: bool) void {
     const id = input.swipe_strip;
     input.gesture = .none;
     input.swipe_strip = 0;
-    scroll_motion.end(input.server, id, cancelled);
+    scroll_motion.end(input.server, id, canceled);
 }
 
 pub fn handlePinchBegin(input: *Input, time_msec: u32, fingers: u32) void {
@@ -153,15 +153,15 @@ pub fn handlePinchUpdate(input: *Input, time_msec: u32, dx: f64, dy: f64, scale:
     input.pointer_gestures.sendPinchUpdate(input.seat, time_msec, dx, dy, scale, rotation);
 }
 
-pub fn handlePinchEnd(input: *Input, time_msec: u32, cancelled: bool) void {
+pub fn handlePinchEnd(input: *Input, time_msec: u32, canceled: bool) void {
     if (input.gesture == .compositor_pinch) {
-        if (input.zone_gesture != null) zone_gesture.end(input, cancelled) else input.server.world.endPinch(cancelled);
+        if (input.zone_gesture != null) zone_gesture.end(input, canceled) else input.server.world.endPinch(canceled);
         input.gesture = .none;
         input.server.scheduleFrames();
         return;
     }
     if (input.gesture == .client_pinch) {
-        input.pointer_gestures.sendPinchEnd(input.seat, time_msec, cancelled);
+        input.pointer_gestures.sendPinchEnd(input.seat, time_msec, canceled);
     }
     input.gesture = .none;
 }
@@ -215,16 +215,16 @@ pub fn handleSwipeUpdate(input: *Input, time_msec: u32, dx: f64, dy: f64) void {
     if (input.gesture == .client_swipe) input.pointer_gestures.sendSwipeUpdate(input.seat, time_msec, dx, dy);
 }
 
-pub fn handleSwipeEnd(input: *Input, time_msec: u32, cancelled: bool) void {
-    if (input.gesture == .strip_swipe) return endStripSwipe(input, cancelled);
+pub fn handleSwipeEnd(input: *Input, time_msec: u32, canceled: bool) void {
+    if (input.gesture == .strip_swipe) return endStripSwipe(input, canceled);
     if (input.gesture == .compositor_swipe) {
-        if (input.zone_gesture != null) zone_gesture.end(input, cancelled) else if (cancelled) input.server.world.cancelPan() else input.server.world.endPanGesture();
+        if (input.zone_gesture != null) zone_gesture.end(input, canceled) else if (canceled) input.server.world.cancelPan() else input.server.world.endPanGesture();
         input.gesture = .none;
         input.server.scheduleFrames();
         return;
     }
     if (input.gesture == .client_swipe) {
-        input.pointer_gestures.sendSwipeEnd(input.seat, time_msec, cancelled);
+        input.pointer_gestures.sendSwipeEnd(input.seat, time_msec, canceled);
     }
     input.gesture = .none;
 }

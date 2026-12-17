@@ -75,7 +75,7 @@ def run():
                     title_h=46 if csd else debug['titlebar_height']
                     title_w=box['width'] if csd else actual['width']
                     # Exclude the app icon and window controls. Crop glyph bounds
-                    # independently of the centred position of CSD titles.
+                    # independently of the centered position of CSD titles.
                     region=shot.crop(tuple(round(v*factor) for v in (left+40,top+6,left+title_w-180,top+title_h-6)))
                     mask=region.convert('L').point(lambda value:255 if value>155 else 0)
                     bounds=mask.getbbox()

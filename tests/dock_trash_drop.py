@@ -122,7 +122,7 @@ def run(auto_hide):
                 assert 'transfer-finished' not in sender_log.read_text()
                 finish_sender(sender)
 
-                # When gio fails the files stay where they are, and the source is told it was cancelled.
+                # When gio fails the files stay where they are, and the source is told it was canceled.
                 failure.write_text('')
                 sender, sender_log = drag_to([keep], 'failure', lambda: reach('trash'))
                 wait_for(lambda: calls.read_text() != before, 'gio was not run')

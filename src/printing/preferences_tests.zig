@@ -67,7 +67,7 @@ test "preference persistence uses only explicit temporary HOME and survives a re
     try std.testing.expectEqualDeep(prefs.UserState{}, absent);
 }
 
-test "environment default overrides are honoured and explained" {
+test "environment default overrides are honored and explained" {
     const block: [:null]const ?[*:0]const u8 = &.{ "LPDEST=EnvChoice", "PRINTER=Other" };
     const env: std.process.Environ = .{ .block = .{ .slice = block } };
     const selected = (try prefs.defaultPrinter(a, std.testing.io, env)).?;

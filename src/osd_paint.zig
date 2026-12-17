@@ -189,7 +189,7 @@ fn paintUndo(renderer: *ui.paint.Renderer, change: ?UndoKind, w: f32, h: f32, pa
     paintNotice(renderer, label, change != null, w, h, palette);
 }
 
-/// A centred line between corner brackets; dimmer brackets when nothing happened.
+/// A centered line between corner brackets; dimmer brackets when nothing happened.
 fn paintNotice(renderer: *ui.paint.Renderer, label: []const u8, happened: bool, w: f32, h: f32, palette: ui.theme.Theme) void {
     var accent = palette.accent;
     if (!happened) accent[3] *= 0.55;

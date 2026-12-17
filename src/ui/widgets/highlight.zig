@@ -50,7 +50,7 @@ pub fn fillBeveled(renderer: *paint_mod.Renderer, box: paint_mod.ClipRect, style
     const border: Color = .{ .r = style.border_color[0], .g = style.border_color[1], .b = style.border_color[2], .a = style.border_color[3] };
     // Pixels this far inside every edge are the fill alone, at full coverage:
     // one run per row, with no distance to work out. An opaque fill stores one
-    // packed colour there and a clear one (an outline) leaves the run untouched.
+    // packed color there and a clear one (an outline) leaves the run untouched.
     const inner = style.border_width + 0.5 / scale + 1e-3;
     var solid: u32 = 0;
     paint_mod.blendPixel(&solid, fill, 1);
@@ -58,12 +58,12 @@ pub fn fillBeveled(renderer: *paint_mod.Renderer, box: paint_mod.ClipRect, style
     while (py < y1) : (py += 1) {
         const y = @abs((@as(f32, @floatFromInt(py)) + 0.5) / scale - box.y - half_h);
         const row: usize = @intCast(py * renderer.width);
-        // Half the width of the run about the box's centre; negative on a row
+        // Half the width of the run about the box's center; negative on a row
         // with none (within the border of the top or bottom edge).
         const reach = if (y <= half_h - inner) @min(half_w - inner, half_w + half_h - bevel - inner * std.math.sqrt2 - y) else -1;
-        const centre = (box.x + half_w) * scale;
-        const run_x0 = if (reach >= 0) std.math.clamp(@as(i32, @intFromFloat(@ceil(centre - reach * scale - 0.5))), x0, x1) else x1;
-        const run_x1 = if (reach >= 0) std.math.clamp(@as(i32, @intFromFloat(@floor(centre + reach * scale - 0.5))) + 1, run_x0, x1) else x1;
+        const center = (box.x + half_w) * scale;
+        const run_x0 = if (reach >= 0) std.math.clamp(@as(i32, @intFromFloat(@ceil(center - reach * scale - 0.5))), x0, x1) else x1;
+        const run_x1 = if (reach >= 0) std.math.clamp(@as(i32, @intFromFloat(@floor(center + reach * scale - 0.5))) + 1, run_x0, x1) else x1;
         var px = x0;
         while (px < x1) : (px += 1) {
             if (px == run_x0 and run_x1 > run_x0) {

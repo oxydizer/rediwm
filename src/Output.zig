@@ -764,7 +764,7 @@ pub fn recomputeWorldBounds(server: *Server) void {
     } else {
         // Resize/hotplug must not kill a live Super or middle-button pan — the
         // nested backend sends request_state whenever the host window resizes,
-        // and cancelling here left middle-button held with no press to restart.
+        // and canceling here left middle-button held with no press to restart.
         server.input.rebasePan();
         if (server.world.panning) {
             server.world.rebindPan();

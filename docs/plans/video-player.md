@@ -2,7 +2,7 @@
 
 Status: phases 0–3 complete on `feat/video-player`. Phase 2 measured H.264
 playback on the Intel DRM panel on 2026-11-25. The wider phase 0 codec and
-colour checks on nested and physical outputs remain open.
+color checks on nested and physical outputs remain open.
 
 ## What we want
 
@@ -74,7 +74,7 @@ and the code is in `src/video/`, with its own `AGENTS.md`:
 | `hw.zig` | VAAPI device on the feedback render node, DRM PRIME export, fallback |
 | `audio.zig` + `audio_out.c` | swresample to device format; a small miniaudio shim (ring + clock) |
 | `clock.zig` | audio-master / monotonic clock, speed, pause |
-| `present.zig` | surfaces, buffer cache, viewport, colour metadata, frame pacing |
+| `present.zig` | surfaces, buffer cache, viewport, color metadata, frame pacing |
 | `osd.zig`, `subtitles.zig` | controls overlay and subtitle raster |
 | `app.zig` + `app_*.zig`, `client.zig` + `client_*.zig` | state, input, window |
 
@@ -175,7 +175,7 @@ since `AVSubtitleRect` gives an indexed bitmap and a palette, so we do them too,
 unlike Glimpse. Tracks are off by default. Track order puts the user's language
 first.
 
-### Colour and HDR
+### Color and HDR
 
 HDR is phase 5. It needs a 10-bit source (P010 on the hardware path,
 2101010 in software), `wp_color_management_v1` parametric descriptions
@@ -314,7 +314,7 @@ reproduce the workload.
 
 * Clips are generated at test time with the `ffmpeg` CLI (already a test
   dependency, `TESTING.md`). The video is `testsrc2` with a burned-in frame
-  counter or colour-coded time bars. Formats: H.264/AAC in MP4, VP9/Opus in
+  counter or color-coded time bars. Formats: H.264/AAC in MP4, VP9/Opus in
   WebM, 10-bit HEVC in MKV, plus an SRT and a file with no audio.
 * `tests/video.py` runs a headless compositor and uses IPC screenshots. Checks:
   the first frame appears, a seek lands on the right frame (decode the counter
