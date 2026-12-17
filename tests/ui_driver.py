@@ -311,8 +311,10 @@ class UIDriver:
     # A target names a region and an identity: `"back"` is the toolbar
     # control with that id; `{"sidebar": {"kind": "builtin", "id": "Home"}}`
     # is that place row; `{"entry": {"name": "song.wav"}}` is that file;
-    # `{"menu": "rename"}`, `{"dialog": "cancel"}`, `{"player": "play"}`,
-    # `{"playlist": {"path": "..."}}`, `{"crumb": 2}`, `{"chooser": "accept"}`,
+    # `{"audio_button": {"name": "song.wav"}}` is the play overlay on that
+    # file's row; `{"menu": "rename"}`, `{"dialog": "cancel"}`,
+    # `{"player": "play"}`, `{"playlist": {"path": "..."}}`,
+    # `{"playlist_close": "close"}`, `{"crumb": 2}`, `{"chooser": "accept"}`,
     # `{"status": "playlist_media"}`, `{"terminal": "terminal_toggle"}`.
     # Resolution is strict: zero matches, several matches, a disabled,
     # clipped or obscured target, and a window that stops answering are
@@ -577,6 +579,7 @@ class UIDriver:
         "toolbar": "toolbar",
         "sidebar": "sidebar_rows",
         "entry": "entries",
+        "audio_button": "audio_buttons",
         "crumb": "breadcrumbs",
         "player": "player_controls",
         "playlist": "playlist",
@@ -591,13 +594,18 @@ class UIDriver:
             return snapshot.get("dialog", {}).get("buttons") if snapshot.get("dialog") else None
         if region == "chooser":
             return snapshot.get("chooser", {}).get("controls") if snapshot.get("chooser") else None
+        if region == "playlist_close":
+            # The queue's close button is one rect, not a row list; it is a
+            # target like any other once it wears an identity.
+            rect = snapshot.get("playlist_close")
+            return [{"id": "close", "rect": rect}] if rect else None
         key = self._client_region_keys.get(region)
         return snapshot.get(key) if key is not None else None
 
     def _identity_matches(self, region: str, item: Dict[str, Any], identity: Any) -> bool:
         if isinstance(identity, dict):
             return all(item.get(k) == v for k, v in identity.items())
-        if region == "entry":
+        if region in ("entry", "audio_button"):
             return item.get("name") == identity
         if region == "crumb":
             return item.get("index") == identity

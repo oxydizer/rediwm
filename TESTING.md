@@ -321,10 +321,11 @@ inspection transport (#338): a window's application answers the
 automation-gated `get_client_tree` IPC query with a read-only snapshot of
 its actionable regions, and the suite drives Files entirely through
 semantically resolved targets — toolbar controls, sidebar rows, file
-entries by name and path, menu rows by action, dialog footer buttons —
-verifying observable behavior after each interaction. It covers window
-scoping across two windows, close and relaunch, bounded entry windows in
-a 2000-entry folder, malformed requests, and the automation gate. Pass the
+entries by name and path, the play overlay on audio rows, menu rows by
+action, dialog footer buttons — verifying observable behavior after each
+interaction. It covers window scoping across two windows, close and
+relaunch, bounded entry windows in a 2000-entry folder, malformed
+requests, and the automation gate. Pass the
 `rediwm-player-test` fixture (built by `zig build test-files-audio`) as
 the first argument to also qualify the player section controls and
 playlist rows through the paced null-device player; without it those
@@ -340,6 +341,19 @@ learning, semantic drags, transport failures (an application that
 publishes nothing, a frozen client timing out), window destruction during
 interaction, and that the legacy shell-panel helpers keep working beside
 the new ones.
+
+Run `zig build test-files-audio` for [Files audio](tests/files_audio.py):
+the sidebar player section and the queue popover, the play overlay on
+rows, double click, seeking, Previous/Next/Repeat, wide, narrow and
+hidden-sidebar layouts, collapse and Stop — every pointer interaction
+resolved by identity through the strict helpers, playback observed
+through the player's MPRIS interface on a private session bus. Run
+`python3 tests/files_relaunch_input.py <fixture>` (the same
+`rediwm-player-test` fixture) for the relaunch regression (#287): the
+original process must exit after its last window closes, a fresh process
+must map a new window, and mouse selection, keyboard navigation and
+audio activation must all act in it; pass `--width`/`--height` to
+qualify another layout configuration.
 for legacy fields, v3 coexistence, IME reconnect and lock isolation.
 
 Application colors: `python3 tests/app_colors.py` checks snapshot exports and

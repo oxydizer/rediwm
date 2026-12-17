@@ -1,6 +1,6 @@
 # Files semantic UI integration tests
 
-Status: Stages 0, 1 and 2 complete. The [inventory, transport selection and
+Status: Stages 0, 1, 2 and 3 complete. The [inventory, transport selection and
 inspection contract](files-semantic-ui-inventory.md) are audited and
 committed; the baseline qualification record lives there. Stage 1 landed
 the inspection transport: `protocol/rediwm-client-inspection-v1.xml`
@@ -13,11 +13,16 @@ helpers (`tests/ui_driver.py` `client_*` methods): identity resolution in
 a named window, fresh geometry per interaction, no coordinate fallback,
 explicit refusal of missing, ambiguous, disabled, clipped and obscured
 targets, bounded state waits, and unchanged legacy shell-panel methods.
-Qualification: `zig build test`, `tests/files_client_inspection.py`
-(with and without the audio fixture) and `tests/ui_semantic_helpers.py`;
-`tests/settings_layout.py` re-verifies the legacy driver paths. Stage 3
-(audio and relaunch migration) is next. Tracking: #338. First regression
-qualification: #287.
+Stage 3 migrated the audio and relaunch pilots (the inventory's Stage 3
+record has the detail): `tests/files_audio.py` and
+`tests/files_relaunch_input.py` drive every pointer interaction through
+the strict helpers, the pilots exposed and fixed three snapshot bounds
+defects (split-button bodies, the scrolled queue's rows, the missing row
+play overlay — published now as the `audio_buttons` region), and the
+#287 relaunch scenario passes on identity-resolved targets at two layout
+configurations, supplying the evidence for the issue's disposition.
+Stage 4 (remaining Files migration) is next. Tracking: #338. First
+regression qualification: #287.
 
 ## Objective
 

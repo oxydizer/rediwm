@@ -444,14 +444,108 @@ bookmarks are locked by default (a locked Places silently refuses pin
 drops — unlock through the `bookmark_lock` target first). Both were
 handled as real application semantics, not test bugs.
 
+### Stage 3 record (implemented)
+
+The audio and relaunch pilots are migrated: `tests/files_audio.py` and
+`tests/files_relaunch_input.py` drive every pointer interaction through
+UIDriver's strict `client_*` helpers — no fixed window-local coordinates
+remain in either script — with playback, navigation and process state
+observed through MPRIS, fresh snapshots and the compositor's window list.
+
+Qualifying the pilots exposed and fixed three Stage 1 snapshot defects,
+all of the class this migration exists to remove — published bounds that
+did not match what input does:
+
+- **Split-button bodies included their chevron zones.** The `list` and
+  `search` toolbar rects covered the chevron ends that open the View and
+  search-scope menus instead of the body's own action, so a centre click
+  on `list` opened the details menu. The bodies now publish without their
+  chevrons (`header.chevron_w`), the chevrons stay their own targets, and
+  the toolbar hit-agreement test pins the split.
+- **A scrolled queue published the wrong rows.** `buildPlaylist`
+  described queue entries `0..rows` at the visible row positions while
+  `rowAt` resolves a click there to `playlist_first + visible`: a scrolled
+  queue's identity and rect were both wrong. Rows now publish
+  `playlist_first + visible` at `rowRect(area, visible)`, exactly what
+  `rowAt` reads back.
+- **The row play overlay was not published at all.** The overlay
+  (`app_audio.buttonRect`, the only hit function for it) is the pilot's
+  primary activation target, so the snapshot gained an `audio_buttons`
+  region: one `{name, path, rect, visible}` per audio row the entry
+  window already describes, identity the entry's own. `buttonRect` is
+  public (`App.audioButtonRect`) and `app_snapshot_tests.zig` keeps the
+  rects honest against `audioButtonHit` in grid and list.
+
+UIDriver gained two regions: `{"audio_button": {"name": ...}}` (the
+snapshot's `audio_buttons`) and `{"playlist_close": "close"}` (the queue's
+close rect — the cursor-probe search the old script did). The wire change
+(`ui/client_inspection.zig`'s `AudioButton`, `Snapshot.audio_buttons`)
+flows through the shared strict parse; the two `ClientTree` serializer
+baselines in `src/ipc_serializers.jsonl` were updated with it.
+
+Pilot decisions worth keeping:
+
+- The seek slider's release is grab-based (`app_buttons` consults
+  `app_audio_bar.release` first), so the old "drag the thumb outside its
+  gutter" step is now a semantic drag from `{"player": "slider"}` to
+  `{"player": "playlist"}`: the release over the toggle still seeks, which
+  is itself the behaviour under test.
+- Disabled Previous/Next are asserted from the snapshot's `enabled` gate
+  (the same value the hit test consults) plus the strict refusal; the old
+  cursor-shape probes are superseded by target resolution. One
+  deliberate raw probe remains: a real click at the disabled Previous's
+  own resolved rect must not seek — the strict helper refuses disabled
+  targets, so the probe bypasses it on purpose.
+- The queue's status-bar source segment is a tooltip region, not an
+  actionable control; it is deliberately absent from the snapshot, and
+  the old hover/cursor assertion over it belongs to the layout pixel
+  qualification (no semantic target can express "this region is not
+  clickable").
+- The eased sidebar width needs a settle barrier after resizes: the
+  pilots wait for the client's own geometry (the viewport edge) to stop
+  moving, bounded, instead of the old fixed sleeps.
+
+`fix/files-relaunch-input` reconciliation: the coordinate realignments
+(`GRID_PLAY 503,98`, the list-row constants) are superseded by identity
+resolution; the Alt+Up keyboard probe is promoted to a real assertion
+(keyboard navigation with an observed folder change); the
+original-process-exit diagnostic became a hard verification
+(`files.poll()`); the Wayland tracing and the
+`--check/--trace-relaunch-input` flags are dropped now that stronger
+behavioural assertions exist. That branch is untouched and its commits
+remain for the owner to retire.
+
+#287 disposition, on evidence: with targets resolved by identity the
+relaunched window takes mouse-driven selection and navigation (Ctrl+click
+selection, toolbar Up, the Music place row), keyboard navigation (Alt+Up,
+Down+Enter) and audio activation (double click plays `song.wav`), after
+the original process exited and a fresh process mapped a new window. The
+"input-dead relaunch" was stale test coordinates, not a compositor
+defect; `files_relaunch_input.py` is now the passing regression guard for
+exactly that scenario. The issue's closure is the owner's decision — this
+branch supplies the evidence.
+
+Stage 3 qualification (Debug build, headless GLES2, scale 1):
+`zig build test` 924 passed / 2 skipped / 0 failed (including the new
+audio-button and split-body hit-agreement suites and the updated
+serializer baselines); `zig build test-files-audio` passes;
+`python3 tests/files_relaunch_input.py <fixture>` passes at 960×540 and
+at `--width 760 --height 520`, six behavioural PASS lines each;
+`tests/files_client_inspection.py` with the fixture and
+`tests/ui_semantic_helpers.py` re-verified unchanged. The audio suite
+itself spans four layout configurations (960, 1200, 560 and 460 px
+widths) in one run. ReleaseSafe qualification stays deferred to Stage 5
+with the rest of the final gate.
+
 ### Coordination and migration notes
 
-- **Stage 3 pilots** (`files_audio`, `files_relaunch_input`) overlap the
-  active investigation branch `fix/files-relaunch-input` (4 commits:
-  realigned grid targets, `--check-relaunch-input`/`--trace-relaunch-input`
-  diagnostics in `files_audio.py`, relaunch row constants). Reconcile with
-  that branch — do not duplicate or silently drop its diagnostics; remove
-  temporary tracing only when equivalent semantic assertions exist.
+- **Stage 3 pilots** (`files_audio`, `files_relaunch_input`) are migrated
+  (see the Stage 3 record above). The overlapping investigation branch
+  `fix/files-relaunch-input` (4 commits: realigned grid targets,
+  `--check-relaunch-input`/`--trace-relaunch-input` diagnostics, relaunch
+  row constants) is reconciled and untouched: every one of its assertions
+  survives as a stronger semantic equivalent, and the branch itself
+  remains for the owner to retire.
 - **Stage 4 seams**: the seven `files_controls.py` helpers, the
   `(250,130)` first-entry idiom, the `(70, place_y(row))` sidebar idiom, the
   `files_drag.py` drag origins, `files_terminal.py`'s focus-routing clicks,
