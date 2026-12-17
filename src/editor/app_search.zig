@@ -8,6 +8,7 @@ const anim = @import("ui").anim;
 const theme = @import("ui").theme;
 const field = @import("ui").widgets.field;
 const button = @import("ui").widgets.button;
+const tooltip = @import("ui").widgets.tooltip;
 const layout = @import("layout.zig");
 const ui_text = @import("ui").text;
 const Rect = @import("ui").context_menu.Rect;
@@ -89,10 +90,7 @@ pub fn visible(self: *App, control: Control) bool {
 }
 
 /// Resolve the editor's complete client geometry from shared widget metrics.
-/// Text widths use the same Manrope face, button size and output scale as the
-/// shared button painter.
 pub fn editorLayout(self: *App) layout.Layout {
-    const palette = theme.shellPalette();
     const scale: f32 = @floatFromInt(@max(self.scale, 1));
     var gutter_width: f64 = 0;
     if (self.line_numbers and self.tabs.items.len > 0) {
@@ -126,47 +124,17 @@ pub fn editorLayout(self: *App) layout.Layout {
     };
     const field_height = @as(f64, @floatCast(field.metrics(.md, theme.global).height));
 
-    // Viewport queries are frequent while the search bar is closed. Its
-    // button dimensions are irrelevant in that state, so avoid shaping labels.
-    if (input.search == .closed) {
-        return layout.Layout.resolve(input, .{
-            .tab_strip_height = self.topInset(),
-            .field = .{ .w = 0, .h = field_height },
-            .next = .{ .w = 0, .h = 0 },
-            .toggle = .{ .w = 0, .h = 0 },
-            .replace = .{ .w = 0, .h = 0 },
-            .replace_all = .{ .w = 0, .h = 0 },
-            .gutter_width = gutter_width,
-        });
-    }
-
-    const measureButton = struct {
-        fn run(options: button.Options, palette_value: @TypeOf(palette), output_scale: f32) layout.Size {
-            const label_width = ui_text.measureWidthF(
-                options.label,
-                .manrope,
-                palette_value.button_font_size,
-                output_scale,
-            ) catch 0;
-            const size = button.naturalSize(options, palette_value, label_width);
-            return .{
-                .w = @floatCast(size.w),
-                .h = @floatCast(size.h),
-            };
-        }
-    }.run;
-
+    // All actions are icon-only, so their size is independent of translated labels.
+    const icon = button.naturalSize(searchButton(.next), theme.shellPalette(), 0);
+    const action: layout.Size = .{ .w = icon.w, .h = icon.h };
     return layout.Layout.resolve(input, .{
         .tab_strip_height = self.topInset(),
-        .field = .{
-            .w = 0,
-            .h = field_height,
-        },
-        .previous = measureButton(searchButton(.previous), palette, scale),
-        .next = measureButton(searchButton(.next), palette, scale),
-        .toggle = measureButton(searchButton(.toggle), palette, scale),
-        .replace = measureButton(searchButton(.replace), palette, scale),
-        .replace_all = measureButton(searchButton(.replace_all), palette, scale),
+        .field = .{ .w = 0, .h = field_height },
+        .previous = action,
+        .next = action,
+        .toggle = action,
+        .replace = action,
+        .replace_all = action,
         .gutter_width = gutter_width,
     });
 }
@@ -190,7 +158,10 @@ pub fn searchBox(self: *App, control: Control) Rect {
 }
 
 pub fn searchHit(self: *App, x: f64, y: f64) ?Control {
-    const resolved = self.editorLayout();
+    return searchHitInLayout(self, self.editorLayout(), x, y);
+}
+
+fn searchHitInLayout(self: *App, resolved: layout.Layout, x: f64, y: f64) ?Control {
     if (resolved.search_handle.contains(x, y)) return .drawer;
     if (!self.find_open or !resolved.search_panel.contains(x, y)) return null;
     // The pencil sits inside the field, so give it priority over text.
@@ -439,11 +410,41 @@ fn searchButton(control: Control) button.Options {
             .previous => .chevron_up,
             .next => .chevron_down,
             .toggle => .edit,
-            else => null,
+            .replace => .repeat_one,
+            .replace_all => .repeat,
+            else => unreachable,
         },
         .variant = .ghost,
         .size = .sm,
     };
+}
+
+fn tooltipControl(self: *App, resolved: layout.Layout) ?Control {
+    if (!self.find_open or self.menu_open or self.close_tab != null) return null;
+    const control = searchHitInLayout(self, resolved, self.px, self.py) orelse return null;
+    return switch (control) {
+        .previous, .next, .replace, .replace_all => control,
+        else => null,
+    };
+}
+
+pub fn paintTooltip(self: *App, cr: *c.cairo_t, resolved: layout.Layout) void {
+    const control = tooltipControl(self, resolved) orelse return;
+    const label = searchButton(control).label;
+    const anchor = searchBoxInLayout(resolved, control);
+    const inset = 6;
+    const height = tooltip.height(1);
+    const window_width: f32 = @floatFromInt(self.w);
+    const window_height: f32 = @floatFromInt(self.h);
+    if (window_width <= 2 * inset or window_height < height + 2 * inset) return;
+    const width = @min(window_width - 2 * inset, tooltip.width(@floatCast(ui.measureText(cr, label, ui.textSize(), false))));
+    const x = std.math.clamp(@as(f32, @floatCast(anchor.x + anchor.w / 2)) - width / 2, inset, window_width - width - inset);
+    // Keep the card off the search controls. Prefer the document below the grip.
+    const below: f32 = @floatCast(resolved.search_handle.y + resolved.search_handle.h + inset);
+    const above: f32 = @as(f32, @floatCast(resolved.search_panel.y)) - height - inset;
+    const y = if (below + height <= window_height - inset) below else if (above >= inset) above else return;
+    const look = tooltip.look(theme.global.app_toolbar, theme.global.window_fg, theme.shellPalette().accent, false);
+    ui.drawTooltip(cr, .{ .x = x, .y = y, .w = width, .h = height }, &.{label}, look);
 }
 
 fn isReplaceControl(control: Control) bool {
@@ -525,6 +526,21 @@ test "Find and Replace controls hit their painted regions" {
     app.h = 360;
     openSearch(&app, true);
     const resolved = editorLayout(&app);
+    const size = resolved.previous.w;
+    for ([_]Control{ .previous, .next, .toggle, .replace, .replace_all }) |control| {
+        const box = searchBoxInLayout(resolved, control);
+        try std.testing.expectEqual(size, box.w);
+        try std.testing.expectEqual(resolved.previous.h, box.h);
+    }
+    try std.testing.expectEqual(@as(?@import("ui").layout.IconId, .repeat_one), searchButton(.replace).icon);
+    try std.testing.expectEqual(@as(?@import("ui").layout.IconId, .repeat), searchButton(.replace_all).icon);
+    for ([_]Control{ .replace, .replace_all }) |control| {
+        const box = searchBoxInLayout(resolved, control);
+        app.handleMotion(box.x + box.w / 2, box.y + box.h / 2);
+        try std.testing.expectEqual(@as(?Control, control), tooltipControl(&app, resolved));
+    }
+    app.handleMotion(-1, -1);
+    try std.testing.expectEqual(@as(?Control, null), tooltipControl(&app, resolved));
     for (order) |control| {
         const box = searchBoxInLayout(resolved, control);
         try std.testing.expect(box.w > 0 and box.h > 0);

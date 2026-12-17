@@ -393,6 +393,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         ui.statusSize(),
         false,
     );
+    @import("app_search.zig").paintTooltip(self, cr, geometry);
     if (self.menu_open) self.paintMenu(cr);
     if (self.close_tab != null) self.paintClose(cr);
 }
