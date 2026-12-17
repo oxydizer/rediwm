@@ -222,7 +222,13 @@ def run_pin():
                     """A pin slot lies at the next pin's top or the preceding
                     pin/Projects row's bottom. These are the same boundaries
                     used by placeRect and the painted pinBoundary line."""
-                    rows = ui.client_snapshot(win)["sidebar_rows"]
+                    def synchronized_rows():
+                        rows = ui.client_snapshot(win)["sidebar_rows"]
+                        fixture_paths = {str(n) for n in names}
+                        live = [r["id"] for r in rows if r["kind"] == "pin" and r["id"] in fixture_paths]
+                        return rows if live == pins() else None
+
+                    rows = wait_for(synchronized_rows, "live sidebar did not catch up with persisted bookmarks")
                     visible_pins = [r for r in rows if r["kind"] == "pin" and r.get("visible", True)]
                     if before is not None:
                         row = next((r for r in visible_pins if r["id"] == str(before)), None)
@@ -266,7 +272,15 @@ def run_pin():
                         time.sleep(.04)
                     time.sleep(.25)
                     if line is not None:
-                        wait_for(lambda: accent_at(*line), "no insertion line while hovering PLACES")
+                        try:
+                            wait_for(lambda: accent_at(*line), "no insertion line while hovering PLACES")
+                        except TimeoutError:
+                            print(f"drag source={source} origin={(sx, sy)} destination={(tx, ty)} probe={line}", flush=True)
+                            print("live sidebar:", ui.client_snapshot(win)["sidebar_rows"], flush=True)
+                            diagnostic = Path.home() / "rediwm-pin-failure.png"
+                            ipc.screenshot(path=str(diagnostic))
+                            print(f"Failure screenshot: {diagnostic}", flush=True)
+                            raise
                     button(False)
                     time.sleep(.5)
 
