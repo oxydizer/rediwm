@@ -159,6 +159,11 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     if (!renderer.isGles2()) renderer.events.lost.add(&server.renderer_lost);
     errdefer if (!renderer.isGles2()) server.renderer_lost.link.remove();
     try initSession(server, world_tree);
+    if (!greeter) {
+        server.window_sizes.preload(io, environ) catch |err|
+            log.warn("load window sizes: {s}", .{@errorName(err)});
+        server.launcher_history.load(server);
+    }
     @import("../config_runtime/app_colors.zig").sync(server);
     // Qt and GTK 3 apps follow the dialog button order too.
     @import("../config_runtime/app_colors.zig").syncDialogOrder(server);

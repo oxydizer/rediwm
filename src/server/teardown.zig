@@ -8,6 +8,8 @@ const log = std.log.scoped(.compositor);
 const Server = @import("../Server.zig");
 
 pub fn deinit(server: *Server) void {
+    defer server.window_sizes.deinit();
+    defer server.desktop_state_writes.finish(server.io);
     if (!server.renderer.isGles2()) server.renderer_lost.link.remove();
     @import("../effects/window_move.zig").cancel(server);
     @import("../effects/window_minimize.zig").cancelAll(server);

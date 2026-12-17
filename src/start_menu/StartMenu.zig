@@ -161,7 +161,6 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
 
     const snap = server.start_menu_catalog.retainSnapshot();
     defer snap.release();
-    server.launcher_history.load(server);
     menu.model.history = &server.launcher_history;
     try menu.model.bindSnapshot(snap, false);
     // Nothing pinned or launched yet: start on the full list.

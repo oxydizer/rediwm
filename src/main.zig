@@ -148,6 +148,8 @@ fn start(init: std.process.Init, mode: Next) !Next {
     defer @import("chrome_plate.zig").deinit();
     defer @import("app_key.zig").deinit();
     defer server.deinit();
+    if (!greeter) server.desktop_state_writes.start(server.io) catch |err|
+        log.warn("start desktop state writer: {s}", .{@errorName(err)});
     server.initMedia();
 
     var buf: [11]u8 = undefined;

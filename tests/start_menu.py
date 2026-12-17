@@ -767,7 +767,8 @@ def run_launcher():
                     assert not any(w.get("name") == "app_tile" for w in widgets())
                     click(hover_button(client, out, "Launcher App 3", "Pin"))
                     state = tmp / "state" / "rediwm" / "launcher"
-                    assert "P\tlauncher-3.desktop" in state.read_text()
+                    wait_for(lambda: state.is_file() and "P\tlauncher-3.desktop" in state.read_text(),
+                             "Launcher did not persist the pin")
                     assert menu()["search_text"] == "Launcher App 3", "pinning lost search"
                     # A broad query selects the matching pin ahead of App 0.
                     client.key_down_up(14)
@@ -858,7 +859,9 @@ def run_launcher():
                     client.move_cursor(box["x"] + 10, box["y"] + 10)
                     client.pointer_button(272, True)
                     client.pointer_button(272, False)
-                    assert "P\tlauncher-3.desktop" not in (tmp / "state" / "rediwm" / "launcher").read_text()
+                    history = tmp / "state" / "rediwm" / "launcher"
+                    wait_for(lambda: "P\tlauncher-3.desktop" not in history.read_text(),
+                             "Launcher did not persist the unpin")
             finally:
                 stop_process(process)
                 log.close()
