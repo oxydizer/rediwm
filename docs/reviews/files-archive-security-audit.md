@@ -16,7 +16,7 @@ The hardening work is maintained on `fix/files-archive-space-budget`. This repor
 
 ## Changes in this hardening branch
 
-1. Reserve the archive staging ledger handle and map capacity before dispatch. Successful, failed, cancelled, stale and discarded worker results can transfer staging ownership to the coordinator.
+1. Reserve the archive staging ledger handle and map capacity before dispatch. Successful, failed, canceled, stale and discarded worker results can transfer staging ownership to the coordinator.
 2. Keep failed extraction and archive-creation staging paths alive through completion instead of attempting best-effort recursive deletion on the worker and then forgetting the path. The coordinator's existing retryable cleanup queue now owns those trees, including partial plaintext.
 3. Add regression coverage that verifies a failed archive completion retains its staging path and ledger lease for coordinator cleanup.
 4. Enforce the 4096-byte passphrase limit consistently in the archive-create service, manager, worker payload, archive reader and archive writer.
@@ -32,7 +32,7 @@ The hardening work is maintained on `fix/files-archive-space-budget`. This repor
 ## Remaining release checks
 
 - **Expansion/disk-space policy:** implemented on `fix/files-archive-space-budget`. Extraction measures available blocks on the staging filesystem, reserves 10% of available space with a 256 MiB minimum and 1 GiB maximum, and enforces both the cumulative output budget and live free-space headroom before every data write. A separate streaming metadata budget now limits archive headers to 250,000 and aggregate pathnames to 32 MiB. Each selected path component also reserves 16 KiB against the same cumulative budget, so empty-file and directory-heavy archives cannot bypass the byte budget merely by carrying no file payload. `ENOSPC` is mapped to the dedicated space error on data writes, staging creation and symlink creation. No fixed archive-size ceiling is imposed.
-- **Password retry policy:** attempts are counted but not capped. A local retry lockout is not a meaningful defence against offline password guessing, so no security claim should depend on it. Decide whether a modest UI retry cap is desirable for usability.
+- **Password retry policy:** attempts are counted but not capped. A local retry lockout is not a meaningful defense against offline password guessing, so no security claim should depend on it. Decide whether a modest UI retry cap is desirable for usability.
 - **Cancellation semantics:** the worker checks cancellation between archive reads and bounded output writes. The coordinator waits for staging scans before cleanup, and already-published entries are not rolled back if cancellation arrives during publication. This matches the transfer model but should be documented as partial-publication semantics.
 - **External interoperability:** AES-256 ZIP compatibility with 7-Zip or another independent implementation remains unverified. Internal libarchive round-trips are not sufficient evidence.
 - **Crash recovery:** cleanup retries are retained in coordinator memory. A process crash can leave private `.rediwm-extract-*` staging directories behind; startup sweeping is still a separate recovery task. The directories are created privately, but this is not equivalent to crash-proof cleanup.

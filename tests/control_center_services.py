@@ -130,7 +130,7 @@ def method(c, sender, object_path, iface, member, params, invocation):
   invocation.return_value(GLib.Variant('()', ()))
 pending_check = None
 def authority(c, sender, object_path, iface, member, params, invocation):
- # delay-unlock holds the prompt open; deny-unlock models a cancelled dialog.
+ # delay-unlock holds the prompt open; deny-unlock models a canceled dialog.
  global pending_check
  record(member, params.unpack(), int(invocation.get_message().get_flags()))
  root = Path(os.environ['SYSTEMD_TEST_ROOT'])
@@ -141,7 +141,7 @@ def authority(c, sender, object_path, iface, member, params, invocation):
    invocation.return_value(GLib.Variant('((bba{ss}))', ((not (root / 'deny-unlock').exists(), False, {}),)))
  else:
   if pending_check:
-   pending_check.return_dbus_error('org.freedesktop.PolicyKit1.Error.Cancelled', 'cancelled')
+   pending_check.return_dbus_error('org.freedesktop.PolicyKit1.Error.Cancelled', 'canceled')
    pending_check = None
   invocation.return_value(GLib.Variant('()', ()))
 def prop(c, sender, object_path, iface, key):
@@ -415,13 +415,13 @@ def systemd_services(scale):
                     ipc.screenshot(str(Path(dest) / ('services-locked-' + scale + '.png')))
                 (root / 'deny-unlock').touch()
                 click('services_unlock')
-                wait(lambda: 'Authentication was cancelled or denied.' in labels(), 'unlock refusal')
+                wait(lambda: 'Authentication was canceled or denied.' in labels(), 'unlock refusal')
                 assert 'Unlock to make service changes.' in labels()
                 assert ui.find('notify:alpha.service')['is_disabled'] is True
                 (root / 'deny-unlock').unlink()
                 click('services_unlock')
                 wait(lambda: 'Service changes are unlocked for this session.' in labels(), 'unlocked')
-                assert 'Authentication was cancelled or denied.' not in labels()
+                assert 'Authentication was canceled or denied.' not in labels()
                 assert len(checks()) == 2, checks()
                 subject, action, details, flags, cancellation = checks()[0]['args']
                 assert subject[0] == 'system-bus-name' and subject[1]['name'].startswith(':'), subject
@@ -471,7 +471,7 @@ def systemd_services(scale):
                 click('notify:failed.service')
                 ipc.key_press('Down')
                 ipc.key_press('Return')
-                wait(lambda: 'Authentication was cancelled or denied. Notify setting is unchanged.' in labels(), 'type authorization refusal')
+                wait(lambda: 'Authentication was canceled or denied. Notify setting is unchanged.' in labels(), 'type authorization refusal')
                 wait(lambda: not ui.find('notify:failed.service')['is_disabled'], 'refused type finished')
                 assert ui.find('notify:failed.service')['selected_index'] == 2
                 assert not (root / 'etc/systemd/system/failed.service.d/zz-rediwm-notify.conf').exists()
@@ -539,7 +539,7 @@ def systemd_services(scale):
                 wait(lambda: 'failed' in labels(), 'live state update')
                 assert ui.find('services_search')['text_length'] == 5
                 assert count('ListUnits') == lists + 1 and count('ListUnitFiles') == files + 1 and len(reads()) == nreads, \
-                    'a change signalled by name is one coalesced reload, and details already read are not read again'
+                    'a change signaled by name is one coalesced reload, and details already read are not read again'
                 fake.stdin.write('type\n'); fake.stdin.flush()
                 wait(lambda: ui.find('notify:alpha.service')['selected_index'] == 1, 'live type update')
                 assert count('ListUnits') == lists + 2 and count('Property:Type') == types + 1, 'only the unit whose Type changed is read again'
@@ -667,7 +667,7 @@ def systemd_services(scale):
                 window = next(w for w in ipc.get_windows() if w.get('app_id') == 'rediwm-settings')
                 ipc.close_window(window['id'])
                 ui.wait_absent('control_center')
-                wait(lambda: any(r['method'] == 'CancelCheckAuthorization' for r in records()), 'unlock prompt cancelled')
+                wait(lambda: any(r['method'] == 'CancelCheckAuthorization' for r in records()), 'unlock prompt canceled')
                 assert process.poll() is None
                 (root / 'delay-unlock').unlink()
                 # Closing during authorization cancels and reaps the editor.

@@ -12,7 +12,7 @@ pub fn candidate(path: []const u8) bool {
     return false;
 }
 
-test "candidates are recognised by extension, ignoring case" {
+test "candidates are recognized by extension, ignoring case" {
     try std.testing.expect(candidate("/music/Track.MP3"));
     try std.testing.expect(candidate("a.flac"));
     try std.testing.expect(candidate("a.b.wav"));

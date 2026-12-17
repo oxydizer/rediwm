@@ -189,7 +189,7 @@ pub const SidebarLayout = struct {
 
 pub const SelectionFade = @import("ui").hover_glide.Fade;
 
-// Titlebar timing, with a rectangle that also fits labelled toolbar buttons.
+// Titlebar timing, with a rectangle that also fits labeled toolbar buttons.
 pub const ToolbarHover = struct {
     geometry: [4]anim.Anim = @splat(.{}),
     alpha: anim.Anim = .{ .property = .opacity },

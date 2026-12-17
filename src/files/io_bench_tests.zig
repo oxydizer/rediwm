@@ -17,7 +17,7 @@
 //! * `REDIWM_IO_BENCH_SCALE`: multiplies the fixture sizes (default 1: two
 //!   256 MiB files, 10 000 files of 4 KiB, a zip of 5 000 entries).
 //! * `REDIWM_IO_BENCH_LIMIT_S`: when to stop waiting and report (default 600
-//!   per scale step); jobs still running are reported as such and cancelled.
+//!   per scale step); jobs still running are reported as such and canceled.
 //! * `REDIWM_IO_BENCH_STALL` and `REDIWM_IO_BENCH_STALL_PID`: a folder on a
 //!   FUSE mount and the pid of its daemon (an `sshfs`, say). The daemon is
 //!   stopped with SIGSTOP before a copy from that folder is submitted, and

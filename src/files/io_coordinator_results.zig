@@ -30,7 +30,7 @@ fn build(self: *Coordinator, job_id: io_service.JobId, origin: io_service.Window
     for (outcomes, items) |outcome, *item| {
         const status: io_job_results.Status = if (outcome.any_failed)
             .failed
-        else if (outcome.any_cancelled)
+        else if (outcome.any_canceled)
             .cancelled
         else if (outcome.own) |own| switch (own) {
             .completed => .done,

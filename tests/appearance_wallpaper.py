@@ -46,8 +46,8 @@ def run():
         pictures = tmp / "pictures"
         pictures.mkdir()
         colors = [(10 + 20 * i, 240 - 15 * i, 60 + 10 * i) for i in range(12)]
-        for i, colour in enumerate(colors):
-            Image.new("RGB", (64, 36), colour).save(pictures / f"img{i:02d}.png")
+        for i, color in enumerate(colors):
+            Image.new("RGB", (64, 36), color).save(pictures / f"img{i:02d}.png")
         config_path = tmp / "rediwm-config.toml"
         proc, log = spawn_compositor(
             tmp, config_content="[compositor]\nxwayland = false\nwindow_gap = 12\n",
@@ -134,7 +134,7 @@ def run():
                 def ticked():
                     return [w["name"] for w in prefixed("wallpaper_check_") if w["checked"]]
 
-                def centre(widget):
+                def center(widget):
                     widget = ensure_visible(widget)
                     panel = ipc.get_shell_state()["control_center"]["box"]
                     box = widget["box"]
@@ -218,14 +218,14 @@ def run():
                 offset = strip["scroll_offset"]
                 assert offset > 0, strip
                 tile = named("wallpaper_tile_6")
-                x, y = centre(tile)
+                x, y = center(tile)
                 wait_for(lambda: near(pixel_at(x, y), colors[6], 8), "thumbnail decoded")
                 click(tile)
                 assert saved() == f"{pictures}/img06.png", config_path.read_text()
                 wait_color(colors[6], "picture from the strip")
                 wait_for(lambda: ticked() == ["wallpaper_check_6"], "tick moves within the folder")
                 assert abs(named("wallpaper_strip")["scroll_offset"] - offset) < 1, "strip keeps its place"
-                x, y = centre(named("wallpaper_strip"))
+                x, y = center(named("wallpaper_strip"))
                 ipc.move_cursor(x, y)
                 ipc.scroll(0, 200)
                 wait_for(lambda: abs(named("wallpaper_strip")["scroll_offset"] - offset) > 20, "wheel scrolls the strip sideways")
@@ -237,14 +237,14 @@ def run():
                 wait_for(lambda: len(prefixed("wallpaper_tile_")) == total_wallpapers, "wallpaper directories listed again")
 
                 # Below the fold: wheel the page over the wallpaper selector until it shows.
-                x, y = centre(named("wallpaper"))
+                x, y = center(named("wallpaper"))
                 ipc.move_cursor(x, y)
                 for _ in range(20):
                     if not named("wallpaper_folder")["clipped"]:
                         break
                     ipc.scroll(0, -200)  # natural scrolling: negative moves down
                     time.sleep(.3)
-                    x, y = centre(named("wallpaper"))
+                    x, y = center(named("wallpaper"))
                     ipc.move_cursor(x, y)
                 assert not named("wallpaper_folder")["clipped"]
                 click(named("wallpaper_folder"))
@@ -270,7 +270,7 @@ def run():
                 assert not named("wallpaper_folder")["is_disabled"]
                 assert saved() is None, config_path.read_text()
                 assert any(w["label"] == "Images in ~/pictures" for w in widgets()), [w["label"] for w in widgets() if w["label"]]
-                x, y = centre(named("wallpaper_tile_3"))
+                x, y = center(named("wallpaper_tile_3"))
                 wait_for(lambda: near(pixel_at(x, y), colors[3], 8), "chosen folder thumbnails")
                 click(named("wallpaper_tile_3"))
                 assert saved() == f"{pictures}/img03.png", config_path.read_text()

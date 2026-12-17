@@ -312,7 +312,7 @@ def run(tmp):
                 ipc.key_press("XF86AudioMute")
                 wait(lambda: not muted(), "flick unmuted")
                 time.sleep(.6)
-                assert not device_muted(), "a cancelled mute still muted the device"
+                assert not device_muted(), "a canceled mute still muted the device"
                 time.sleep(.4)
                 # Another client unmuting fades the filter back in too.
                 ipc.key_press("XF86AudioMute")
@@ -334,12 +334,12 @@ def run(tmp):
                 _, fade_in = transition(values, offset + marks["unmute"], falling=False)
                 assert 160 <= fade_in <= 280, f"fade in took {fade_in} ms"
                 flick = values[(offset + marks["flick"]) // WINDOW_MS:(offset + marks["flick"] + 600) // WINDOW_MS]
-                assert min(flick) > .05, f"a cancelled mute went silent ({min(flick):.2f})"
-                assert flick[-1] > .9, "a cancelled mute did not fade back in"
+                assert min(flick) > .05, f"a canceled mute went silent ({min(flick):.2f})"
+                assert flick[-1] > .9, "a canceled mute did not fade back in"
                 _, external = transition(values, offset + marks["external unmute"], falling=False)
                 assert 160 <= external <= 280, f"external unmute faded in over {external} ms"
                 print(f"fade out {fade_out} ms, device mute after {device_delay} ms, fade in {fade_in} ms, "
-                      f"cancelled mute dipped to {min(flick):.0%}, external unmute fade {external} ms")
+                      f"canceled mute dipped to {min(flick):.0%}, external unmute fade {external} ms")
 
                 # The daemon dying (a crash, `systemctl restart pipewire`)
                 # takes the filter, pipewire-pulse and WirePlumber with it.

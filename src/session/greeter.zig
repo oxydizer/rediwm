@@ -23,14 +23,14 @@ pub const User = struct {
 pub const Session = ws.Session;
 pub const sessionLess = ws.sessionLess;
 
-pub const Phase = enum { idle, authenticating, prompting, starting, cancelling, done };
+pub const Phase = enum { idle, authenticating, prompting, starting, canceling, done };
 
 pub const Event = union(enum) {
     /// An informational PAM message, or progress.
     status: []const u8,
     /// PAM wants another answer (a second factor, a new password...).
     prompt: struct { text: []const u8, visible: bool },
-    /// Wrong credentials. The conversation is being cancelled.
+    /// Wrong credentials. The conversation is being canceled.
     rejected,
     failed: []const u8,
     /// rediwm-dm accepted the session; the greeter leaves its login UI.
@@ -170,7 +170,7 @@ pub const Greeter = struct {
     /// Abandons a conversation that is waiting on the user.
     pub fn cancel(self: *Greeter) void {
         if (self.phase != .prompting) return;
-        self.phase = .cancelling;
+        self.phase = .canceling;
         self.send(.cancel) catch self.disconnect();
     }
 
@@ -256,12 +256,12 @@ pub const Greeter = struct {
 
     fn handle(self: *Greeter, response: dm_ipc.Response) ?Event {
         if (response == .ready) {
-            if (!self.ready_pending) return self.fail("unsolicited readiness acknowledgement");
+            if (!self.ready_pending) return self.fail("unsolicited readiness acknowledgment");
             self.ready_pending = false;
             return null;
         }
         switch (self.phase) {
-            .cancelling => {
+            .canceling => {
                 self.phase = .idle;
                 return null;
             },
@@ -300,7 +300,7 @@ pub const Greeter = struct {
                 },
                 .denied => {
                     self.clearPending();
-                    self.phase = .cancelling;
+                    self.phase = .canceling;
                     self.send(.cancel) catch return self.failSend();
                     return .rejected;
                 },
@@ -324,7 +324,7 @@ pub const Greeter = struct {
     fn fail(self: *Greeter, text: []const u8) Event {
         const message = i18n.fmt(&self.message, i18n.tr("Sign-in failed: {reason}"), .{ .reason = text }) catch i18n.tr("Sign-in failed");
         self.clearPending();
-        self.phase = .cancelling;
+        self.phase = .canceling;
         self.send(.cancel) catch self.disconnect();
         return .{ .failed = message };
     }

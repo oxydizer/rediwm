@@ -171,7 +171,7 @@ pub fn hoverTab(toplevel: *Toplevel, x: f64, y: f64) void {
     toplevel.syncChrome(false, nowMs()) catch {};
 }
 
-/// Selects the neighbouring tab, wrapping around. In a tab group the step
+/// Selects the neighboring tab, wrapping around. In a tab group the step
 /// crosses into the next member's tabs.
 pub fn stepTab(toplevel: *Toplevel, forward: bool) void {
     if (toplevel.tab_group != null) {
@@ -243,7 +243,7 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
     return toplevel.tab_drag.dragging();
 }
 
-/// The button came up: a press that never travelled selects the tab, a
+/// The button came up: a press that never traveled selects the tab, a
 /// reorder that ended elsewhere asks the client to move it. In a tab group a
 /// reorder that ends among another member's tabs goes where a drop from
 /// outside would (`reorderAcross`). The client commits the result; until

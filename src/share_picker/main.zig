@@ -17,7 +17,7 @@ const usage =
     \\
     \\xdpw dmenu chooser for RediWM screen sharing. Labels on stdin are
     \\opaque selection values; stdout is exactly one of those lines, or
-    \\empty if the request is cancelled.
+    \\empty if the request is canceled.
     \\
     \\Options:
     \\  --xdpw-dmenu           Read source labels from stdin (default)

@@ -19,7 +19,7 @@ const c = @import("c_gfx");
 const theme_pack = @import("config").theme_pack;
 const cairo = ui.cairo;
 const theme = ui.theme;
-const catalogue = ui.theme_catalogue;
+const catalog = ui.theme_catalog;
 const W = ui.layout.Widget;
 const tr = i18n.tr;
 const Draft = @import("draft.zig").Draft;
@@ -87,7 +87,7 @@ pub const App = struct {
     /// The clipboard: Ctrl+C in the TOML tab copies the whole pack text.
     clipboard_revision: u64 = 0,
     paste_requested: bool = false,
-    /// The open colour picker (`app_picker.zig`), if any.
+    /// The open color picker (`app_picker.zig`), if any.
     picker: ?app_picker.Pick = null,
     /// The picker's hex field: a shared text field in `Layout.hex`, its own
     /// dispatcher, and the arena its text grows in (reset on open).
@@ -117,13 +117,13 @@ pub const App = struct {
     saved_revision: u64 = 0,
 
     tab: Tab = .material,
-    item: catalogue.Group = .palette,
+    item: catalog.Group = .palette,
     more: bool = false,
     search: std.ArrayList(u8) = .empty,
     panel: Panel,
     /// What the panel's rows were built for, to keep the scroll across a rebuild.
     panel_tab: ?Tab = null,
-    panel_item: ?catalogue.Group = null,
+    panel_item: ?catalog.Group = null,
     /// Set by callbacks; applied once dispatch returns.
     rebuild_panel: bool = true,
     rebuild_chrome: bool = true,
@@ -346,7 +346,7 @@ pub const App = struct {
     pub const chromeHit = app_input.chromeHit;
     pub const chromeListOpen = app_input.chromeListOpen;
 
-    // The colour picker popup (app_picker.zig).
+    // The color picker popup (app_picker.zig).
     pub const openPicker = app_picker.openPicker;
     pub const closePicker = app_picker.closePicker;
     pub const suggestions = app_picker.suggestions;

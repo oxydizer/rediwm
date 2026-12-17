@@ -17,7 +17,7 @@ pub const State = struct { hover: bool = false, selected: bool = false, focused:
 
 /// A shell list row. Selected is a filled, outlined card with its marker; hover
 /// a quieter fill; keyboard focus takes the focus border over either. Nothing is
-/// painted at rest. `head` is the height the marker centres in, for a selected
+/// painted at rest. `head` is the height the marker centers in, for a selected
 /// row that is open and taller than its title.
 pub fn paint(renderer: *paint_mod.Renderer, box: paint_mod.ClipRect, state: State, head: f32) void {
     if (!state.selected and !state.hover and !state.focused) return;

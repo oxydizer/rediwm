@@ -168,7 +168,7 @@ pub fn key(self: *Lock, sym: xkb.Keysym, utf8: []const u8, mods: wlr.Keyboard.Mo
         self.focus = 0;
         if (self.prompting()) {
             self.greeter.?.cancel();
-            self.status = i18n.tr("Sign-in cancelled");
+            self.status = i18n.tr("Sign-in canceled");
         } else if (!self.busy()) self.status = self.idleStatus();
         return;
     }

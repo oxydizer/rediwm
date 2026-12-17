@@ -45,7 +45,7 @@ test "new columns open after their anchor and leave the others alone" {
     try testing.expectEqual(@as(usize, 4), strip.columns.items.len);
 }
 
-test "reveal scrolls the least, centres wide columns and stays in limits" {
+test "reveal scrolls the least, centers wide columns and stays in limits" {
     var strip: Strip = .{};
     defer strip.deinit(testing.allocator);
     const members = [_]Member{ member(1), member(2), member(3), member(4) };
@@ -59,12 +59,12 @@ test "reveal scrolls the least, centres wide columns and stays in limits" {
     try testing.expectEqual(@as(f64, 990), strip.view);
     strip.reveal(members[1].key, .never);
     try testing.expectEqual(@as(f64, 495), strip.view);
-    // Always centres, clamped at the ends of the strip.
+    // Always centers, clamped at the ends of the strip.
     strip.reveal(members[1].key, .always);
     try testing.expectEqual(@as(f64, 495 + 242.5 - 490), strip.view);
     strip.reveal(members[0].key, .always);
     try testing.expectEqual(@as(f64, 0), strip.view);
-    // A column wider than the view is centred on overflow, flush with never.
+    // A column wider than the view is centered on overflow, flush with never.
     strip.setWidth(members[2].key, 1);
     try strip.sync(testing.allocator, &members, .{ .x = 0, .y = 0, .width = 1000, .height = 600 }, 10, .{});
     strip.columns.items[2].size = 1200;
@@ -102,7 +102,7 @@ test "suspended members keep their place and take no room" {
     try testing.expectEqual(third, strip.rectangle(members[2].key).?);
 }
 
-test "consume joins a neighbour column and expel leaves it" {
+test "consume joins a neighbor column and expel leaves it" {
     var strip: Strip = .{};
     defer strip.deinit(testing.allocator);
     const members = [_]Member{ member(1), member(2), member(3) };
@@ -172,7 +172,7 @@ test "preset widths cycle upward, manual steps and client limits" {
     strip.cycleWidth(key, &presets);
     try testing.expectEqual(presets[2], strip.widthOf(key).?);
     strip.setWidth(key, 0.5);
-    // A column widens to its largest minimum; a smaller maximum is centred.
+    // A column widens to its largest minimum; a smaller maximum is centered.
     members[0].min_width = 600;
     members[1].max_width = 300;
     try strip.sync(testing.allocator, &members, screen, 10, .{});
@@ -241,7 +241,7 @@ test "a transposed strip keeps the same stretch in view" {
     try testing.expectEqual(@as(f64, 990), strip.view);
 }
 
-test "a released gesture snaps to column edges or centres" {
+test "a released gesture snaps to column edges or centers" {
     var strip: Strip = .{};
     defer strip.deinit(testing.allocator);
     const members = [_]Member{ member(1), member(2), member(3), member(4) };
@@ -319,9 +319,9 @@ test "the strip overview fits the whole strip and keeps its order" {
     const d = strip.overviewPoint(@floatFromInt(last.x + last.width), @floatFromInt(last.y));
     try testing.expectApproxEqAbs(@as(f64, 110), a[0], 1e-6);
     try testing.expectApproxEqAbs(@as(f64, 1090), d[0], 1e-6);
-    // Centred across: 580 px tall columns shrink about the middle.
+    // Centered across: 580 px tall columns shrink about the middle.
     try testing.expectApproxEqAbs(@as(f64, 60 + 580 * (1 - strip.overviewScale()) / 2), a[1], 1e-6);
-    // A short strip still zooms out a little, centred.
+    // A short strip still zooms out a little, centered.
     var short: Strip = .{};
     defer short.deinit(testing.allocator);
     try short.sync(testing.allocator, members[0..1], screen, 10, .{});

@@ -10,7 +10,7 @@
 | Super+Q, Super+F, Super+M | close, fullscreen, maximize |
 | Super+Shift+arrows | tile halves and quarters |
 | Super+Shift+W | switch between your last stacking and tiled modes |
-| Super+arrows | slide to the neighbouring desktop |
+| Super+arrows | slide to the neighboring desktop |
 | Super+Ctrl+arrows | focus the window in that direction |
 | Alt+Tab | window switcher |
 | Super+1..5, Super+=/-/0 | window zoom |
@@ -76,7 +76,7 @@ New windows open in a column to the right of the focused column.
 Each display shows its own workspace. Moving focus along one strip
 scrolls that display, and its windows and menus stop at the display edge.
 Floating windows stay in place.
-Settings → Desktop lets you change the initial column width, centring, and
+Settings → Desktop lets you change the initial column width, centering, and
 the layout of individual workspaces.
 
 ### Floating windows
@@ -129,7 +129,7 @@ While a strip moves, a thin bar along the display's edge shows which stretch
 of it is on screen (it follows the mini-map setting). **Super+A** zooms the
 display out over its whole strip: click a window, or pick one with the arrow
 keys and Enter, and the strip goes there; Escape leaves it as it was. Columns
-opening or closing push their neighbours aside smoothly.
+opening or closing push their neighbors aside smoothly.
 
 ## Mouse
 
@@ -164,11 +164,11 @@ each configured zoom step. Both fade after the zoom settles.
 
 Press **Super+A** to spread the canvas windows into separate live previews on
 the monitor under the pointer. Four windows form a 2×2 grid; five form two
-centred above three. Previews preserve aspect ratios and fill the screen with
+centered above three. Previews preserve aspect ratios and fill the screen with
 only narrow gaps between them. Offscreen and minimized windows are included; hidden tabs
 are excluded.
 
-Hovering a preview enlarges it by about 10% and lifts it above its neighbours;
+Hovering a preview enlarges it by about 10% and lifts it above its neighbors;
 scrolling up over it zooms it further around the pointer, and scrolling down
 returns it to the hover size.
 
@@ -179,7 +179,7 @@ The spread changes only presentation: window positions, sizes and saved depths
 stay intact. This overview applies to canvas mode.
 
 With `focus_zoom` enabled, accepting a window applies its normal focus boost or
-camera depth. Cancelling still restores the original view.
+camera depth. Canceling still restores the original view.
 
 The action is `toggle_overview`. Its default Super+A binding is added to existing
 canvas configs unless that key is already assigned. Set `"super+a" = "noop"`
@@ -187,7 +187,7 @@ under `[keybinds]` to disable it, or change it in Settings → Keyboard Shortcut
 
 ## Window switcher
 
-Alt+Tab cycles windows; Alt+Shift+Tab cycles backwards. Release Alt to focus
+Alt+Tab cycles windows; Alt+Shift+Tab cycles backward. Release Alt to focus
 the selected window, or press Escape to cancel.
 
 Choose **Settings → Appearance → Motion & feedback → Window switcher → Circular**,
@@ -199,12 +199,12 @@ switcher_style = "circular"
 ```
 
 Windows from the same app share a stack around the circle, with a badge in the
-centre showing how many; stepping onto that app's stack fans it open. The
-selected window's title appears in the centre. Previews fan around the hub
+center showing how many; stepping onto that app's stack fans it open. The
+selected window's title appears in the center. Previews fan around the hub
 with their top edge at the outer rim; tall windows are cropped at the bottom.
 Up to three cards per app and eight apps per page are visible. Tab and
 Shift+Tab move between apps, so a quick Alt+Tab always returns to the previous
-app; while the switcher is open, the key above Tab (Shift for backwards) or
+app; while the switcher is open, the key above Tab (Shift for backward) or
 Up/Down steps through the selected app's windows, most recently used first.
 With only one app open, Tab steps through its windows. Small outputs and renderers without polygon support
 use the horizontal strip. Set `switcher_style = "linear"` to use the default
@@ -214,7 +214,7 @@ horizontal strip.
 
 Choose **Cover flow** in the same setting, or `switcher_style = "cover_flow"`.
 Windows stand as live cards in a row on a glossy floor: the selected one faces
-you, and its neighbours turn their inner sides away, three to a side, each with
+you, and its neighbors turn their inner sides away, three to a side, each with
 a fading reflection. Card edges are antialiased at every angle. Tab and
 Shift+Tab, or ← and → while Alt is held, move along the row; click a card to
 pick it.

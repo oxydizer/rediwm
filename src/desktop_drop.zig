@@ -3,7 +3,7 @@
 //! wlroots only delivers a drop to a focused client: releasing over no
 //! client surface makes the drag grab destroy (cancel) the source. `take`
 //! runs before that release reaches the grab. Ending the grab runs
-//! `drag_destroy`, which unlinks the source without cancelling it, and the
+//! `drag_destroy`, which unlinks the source without canceling it, and the
 //! target then negotiates with the source directly: accept, action, drop,
 //! send, and finally dnd_finish (or destroy, which cancels). The release
 //! itself then reaches the default grab, so the seat's button count stays

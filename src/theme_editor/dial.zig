@@ -15,16 +15,16 @@ const tr = i18n.tr;
 /// Logical px.
 pub const radius: f32 = 40;
 const dimple_radius: f32 = 9;
-/// The dimple's centre, as a share of the knob's radius.
+/// The dimple's center, as a share of the knob's radius.
 const dimple_at: f32 = 0.64;
 const tick_gap: f32 = 7;
 const tick_length: f32 = 5;
 /// Within this many degrees of a 45° detent, the dial snaps to it.
 pub const snap_degrees: f32 = 3;
 
-/// The angle of a point `dx` right and `dy` down from the centre, as
+/// The angle of a point `dx` right and `dy` down from the center, as
 /// `relief_light_angle` (counter-clockwise from +x, y up): whole degrees,
-/// snapped to a detent within `snap_degrees`. Null at the very centre.
+/// snapped to a detent within `snap_degrees`. Null at the very center.
 pub fn angleAt(dx: f32, dy: f32) ?f32 {
     if (dx * dx + dy * dy < 4) return null;
     var degrees = @round(std.math.radiansToDegrees(std.math.atan2(-dy, dx)));
@@ -45,7 +45,7 @@ pub fn compass(buf: []u8, degrees: f32) []const u8 {
 }
 
 /// The relief the knob is drawn with: the theme's, or for a flat theme the
-/// depth and colours it would get as neumorphic, so the dial still reads.
+/// depth and colors it would get as neumorphic, so the dial still reads.
 pub fn spec(tokens: Theme, scale: f32) relief.Spec {
     var lit = tokens;
     if (!material.neumorphic(lit)) {
@@ -60,13 +60,13 @@ pub fn spec(tokens: Theme, scale: f32) relief.Spec {
     return relief.Spec.from(lit, scale);
 }
 
-/// The dimple's centre for `degrees`, relative to the knob's centre (y down).
+/// The dimple's center for `degrees`, relative to the knob's center (y down).
 pub fn dimpleOffset(degrees: f32) [2]f32 {
     const angle = std.math.degreesToRadians(degrees);
     return .{ radius * dimple_at * @cos(angle), -radius * dimple_at * @sin(angle) };
 }
 
-/// Paints the knob centred on (`cx`, `cy`) (user space of `cr`) for the
+/// Paints the knob centered on (`cx`, `cy`) (user space of `cr`) for the
 /// theme `tokens`, its face in `face`. `active` marks a turn in progress.
 pub fn paint(cr: *c.cairo_t, cx: f32, cy: f32, tokens: Theme, face: [4]f32, active: bool) void {
     const scale = ui.cairo.scaleOf(cr);

@@ -36,7 +36,7 @@ static void resolve_effect_region(struct rediwm_glass_region *region, struct red
   }
 }
 
-// A clip's size, radii, border or colour changed: its views did not move, so
+// A clip's size, radii, border or color changed: its views did not move, so
 // nothing else tells wlroots that the corner arcs and the ring need repainting.
 // The zone is the frame's rim, as wide as the largest radius plus the border and
 // a margin; where the frame is thinner than twice that it is the whole box.

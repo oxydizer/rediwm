@@ -69,7 +69,7 @@ test "prompt jumps follow OSC 133 marks through history, reflow and the alternat
 test "prompt marks need the A marker and are overwritten with their cell" {
     const t = tc.ft_new(3, 20) orelse return error.OutOfMemory;
     defer tc.ft_free(t);
-    // B, C, D and a malformed A start no prompt; a cancelled A marks nothing.
+    // B, C, D and a malformed A start no prompt; a canceled A marks nothing.
     feed(t, "\x1b]133;B\x07b\r\n\x1b]133;AX\x07x\r\n\x1b]133;A\x07\x1b]133;C\x07c\r\n");
     for (0..3) |_| feed(t, "line\r\n");
     try std.testing.expect(tc.ft_prompt_jumps(t));

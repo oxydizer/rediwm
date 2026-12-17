@@ -147,7 +147,7 @@ taskbar_hover = "#303737"
 taskbar_border = "#3B4242"
 taskbar_size = 42
 # Dock: cut corners, dark tiles outlined in yellow on hover, icons drained of
-# colour until hovered.
+# color until hovered.
 dock_bg = "#111516"
 dock_border = "#3B4242"
 dock_bevel = 14

@@ -40,7 +40,7 @@ def run(scale):
                 cases = (
                     ("blackout", (251, 227, 1), .15, (251, 227, 1), ""),
                     ("redi-blue", (81, 153, 217), .15, (81, 153, 217), ""),
-                    # Existing explicit desktop colours still take precedence.
+                    # Existing explicit desktop colors still take precedence.
                     ("rediwm-light", (14, 165, 160), .15, (14, 165, 160), ""),
                     ("gold", (218, 169, 110), .18, (220, 172, 115), ""),
                     ("blackout", (20, 180, 80), .25, (20, 180, 80),
@@ -75,7 +75,7 @@ def run(scale):
                     assert max(abs(a - b * coverage) for a, b in zip(edge, border)) <= 3, (pack, edge, border)
                     image.save(f"/tmp/desktop-selection-{pack}-{scale}.png")
                 ipc.pointer_button(272, False)
-            print(f"PASS: desktop selection accents, explicit colours and live drag reload (scale={scale})")
+            print(f"PASS: desktop selection accents, explicit colors and live drag reload (scale={scale})")
         except Exception:
             print((tmp / "compositor.log").read_text()[-4000:])
             raise

@@ -2,7 +2,7 @@ const std = @import("std");
 const expect = std.testing.expect;
 const layout = @import("overview_layout.zig");
 
-test "four windows use two equal rows; five centre two above three" {
+test "four windows use two equal rows; five center two above three" {
     const area: layout.Rect = .{ .x = 1280, .y = -100, .width = 1280, .height = 720 };
     {
         const top_left = layout.place(4, 0, area, 1000, 800);

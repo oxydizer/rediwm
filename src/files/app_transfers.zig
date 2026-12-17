@@ -232,7 +232,7 @@ fn finish(self: *App, transfer: *Transfer, record: io_service.JobRecord) void {
         .completed => self.setStatusNotice(if (many)
             (if (move) tr("Items moved") else tr("Items copied"))
         else if (move) tr("Item moved") else tr("Item copied"), false),
-        .cancelled => self.setStatusNotice(if (move) tr("Move cancelled") else tr("Copy cancelled"), true),
+        .canceled => self.setStatusNotice(if (move) tr("Move canceled") else tr("Copy canceled"), true),
         else => self.setStatusNotice(rejection(record.error_code) orelse if (many)
             (if (move) tr("Could not move all items") else tr("Could not copy all items"))
         else if (move) tr("Move failed") else tr("Copy failed"), true),

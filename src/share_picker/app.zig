@@ -32,7 +32,7 @@ pub fn run(init: std.process.Init, labels: []const []const u8) !sources.Decision
 
 const App = struct {
     labels: []const []const u8,
-    /// Cancelled unless a row is chosen before the window closes.
+    /// Canceled unless a row is chosen before the window closes.
     decision: sources.Decision = .cancel,
     hover: ?usize = null,
     selected: usize = 0,

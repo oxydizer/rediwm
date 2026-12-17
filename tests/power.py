@@ -853,7 +853,7 @@ def test_prepare_for_sleep_deactivates_and_restores_session(system_bus_address):
                     ipc.wait_for("power_menu_closed", timeout_ms=5000)
                     wait_for(lambda: "PrepareForSleep(true): system is suspending; preparing session" in log_text(tmp),
                              "PrepareForSleep(true) logged")
-                    wait_for(lambda: "deactivating session: cancelling grabs, focus and menus" in log_text(tmp),
+                    wait_for(lambda: "deactivating session: canceling grabs, focus and menus" in log_text(tmp),
                              "deactivating session logged")
 
                     emit_signal(fake, "PrepareForSleep", False)

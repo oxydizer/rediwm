@@ -25,7 +25,7 @@ pub fn iconPattern(cr: *c.cairo_t, desktop_icon: *Icon, key: IconRaster.Key, nam
     }
     const rect = key.rect;
     // Cells stretch to fill the output; the icon and label keep the size they
-    // were designed at (a 96px cell) and stay centred in whatever the cell got.
+    // were designed at (a 96px cell) and stay centered in whatever the cell got.
     const art = iconArtwork(rect);
     const ox = art.x - 20;
     c.cairo_save(cr);

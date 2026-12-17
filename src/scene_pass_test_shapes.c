@@ -37,7 +37,7 @@ static struct wlr_buffer *target_sized(struct wlr_allocator *allocator, int w, i
     assert(b);
     return b;
 }
-// A pass whose buffer starts as one opaque colour.
+// A pass whose buffer starts as one opaque color.
 static struct wlr_render_pass *begin_fill(struct rediwm_scene_renderer *r, struct wlr_buffer *b,
         const float color[4], const pixman_region32_t *clip) {
     struct wlr_render_pass *pass = rediwm_scene_pass_begin(r, b, NULL);
@@ -110,7 +110,7 @@ static void gate_clip_accuracy(struct rediwm_scene_renderer *r, struct wlr_buffe
                 int got = at(img, x, y)[ch];
                 int want = (int)lround(bg[ch] * (1 - c) + body[ch] * c);
                 if (diff(got, want) > worst) worst = diff(got, want);
-                // No fringe: never outside the range of the two colours.
+                // No fringe: never outside the range of the two colors.
                 int lo = body[ch] < bg[ch] ? body[ch] : bg[ch], hi = body[ch] < bg[ch] ? bg[ch] : body[ch];
                 if (got < lo - 1 || got > hi + 1) fringe++;
             }
@@ -165,7 +165,7 @@ static void gate_border_partition(struct rediwm_scene_renderer *r, struct wlr_bu
         struct rediwm_pass_shape ringed = w.shape, plain = w.shape;
         plain.border = 0;
         memcpy(ringed.border_color, BODY, sizeof(BODY));
-        // Ring and body in one colour, in three pieces, must equal one plain body,
+        // Ring and body in one color, in three pieces, must equal one plain body,
         // whatever the split between them, or coverage leaks.
         struct wlr_render_pass *pass = begin_fill(r, buf, BG, NULL);
         piece(pass, &plain, plain.box, BODY, NULL);
@@ -178,8 +178,8 @@ static void gate_border_partition(struct rediwm_scene_renderer *r, struct wlr_bu
         finish(pass);
         read_image(r, buf, img);
         for (int i = 0; i < img->w * img->h * 4; i++) if (diff(img->p[i], ref->p[i]) > worst) worst = diff(img->p[i], ref->p[i]);
-        // And the ring really is the ring: its own colour on the outer row of a
-        // straight edge, the body colour just inside it.
+        // And the ring really is the ring: its own color on the outer row of a
+        // straight edge, the body color just inside it.
         const float red[4] = {1, 0, 0, 1};
         memcpy(ringed.border_color, red, sizeof(red));
         pass = begin_fill(r, buf, BG, NULL);
@@ -188,11 +188,11 @@ static void gate_border_partition(struct rediwm_scene_renderer *r, struct wlr_bu
         read_image(r, buf, img);
         int cx = ringed.box.x + ringed.box.width / 2, bw = (int)ringed.border;
         check(at(img, cx, ringed.box.y)[0] >= 254 && at(img, cx, ringed.box.y)[1] <= 1,
-            "outer row is not the border colour at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
+            "outer row is not the border color at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
         check(diff(at(img, cx, ringed.box.y + bw)[0], 16) <= 1,
             "row inside the border is not the body at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
         check(at(img, ringed.box.x, ringed.box.y + ringed.box.height / 2)[0] >= 254,
-            "left edge is not the border colour at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
+            "left edge is not the border color at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
         // A translucent ring (the default theme's is 9% white) is composited over the
         // body, not in place of it: ring + body * (1 - alpha), per channel.
         const float faint[4] = {.09f, .09f, .09f, .09f};
@@ -238,7 +238,7 @@ static void gate_premultiplied(struct rediwm_scene_renderer *r, struct wlr_buffe
         for (int ch = 0; ch < 3; ch++)
             check(diff(in[ch], want[i][ch]) <= 2, "%s texel gave (%d,%d,%d) inside the shape",
                 cases[i].name, in[0], in[1], in[2]);
-        // At the edge the colour is the premultiplied source times coverage over the backdrop:
+        // At the edge the color is the premultiplied source times coverage over the backdrop:
         // never darker or brighter than the two ends, and within the clip's accuracy of area coverage.
         double src_a = i == 0 ? .50196 : i == 2 ? .5 : 1;
         for (int y = s.box.y - 1; y < s.box.y + s.box.height + 1; y++)
@@ -328,7 +328,7 @@ static void gate_polygon(struct rediwm_scene_renderer *r, struct wlr_buffer *buf
     int moved = 0;
     for (int i = 0; i < img->w * img->h * 4; i++) if (diff(img->p[i], ref->p[i]) > 1) moved++;
     check(moved == 0, "polygon: the reversed outline differs in %d values", moved);
-    // A ring follows the outline: its colour on a straight edge, the body just inside.
+    // A ring follows the outline: its color on a straight edge, the body just inside.
     struct rediwm_pass_shape ringed = s;
     const float red[4] = {1, 0, 0, 1};
     ringed.border = 2;
@@ -337,10 +337,10 @@ static void gate_polygon(struct rediwm_scene_renderer *r, struct wlr_buffer *buf
     piece(pass, &ringed, ringed.box, BODY, NULL);
     finish(pass);
     read_image(r, buf, img);
-    check(at(img, s.box.x + 60, s.box.y)[0] >= 254 && at(img, s.box.x + 60, s.box.y)[1] <= 1, "polygon: the top ring row is not the border colour");
+    check(at(img, s.box.x + 60, s.box.y)[0] >= 254 && at(img, s.box.x + 60, s.box.y)[1] <= 1, "polygon: the top ring row is not the border color");
     check(at(img, s.box.x + 150, s.box.y + 10)[0] >= 254, "polygon: the ring does not follow the step");
     check(diff(at(img, s.box.x + 60, s.box.y + 3)[0], 16) <= 1, "polygon: the row inside the ring is not the body");
-    // Pieces tile it: a titlebar and a client in different colours meet with no seam
+    // Pieces tile it: a titlebar and a client in different colors meet with no seam
     // where the outline does not reach.
     const float green[4] = {0, 1, 0, 1};
     const struct wlr_box title = {s.box.x, s.box.y, s.box.width, 40}, client = {s.box.x, s.box.y + 40, s.box.width, 80};

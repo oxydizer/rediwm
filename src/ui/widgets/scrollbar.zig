@@ -1,4 +1,4 @@
-// The shell's one scrollbar, as Files draws it: a thumb that sits centred in a
+// The shell's one scrollbar, as Files draws it: a thumb that sits centered in a
 // reserved gutter, thin at rest, widening and tinting toward the accent under
 // the pointer, and holding a subtle tint while scrolling. Tracks are opt-in:
 // `scrollbar_track_relief` cuts a groove, `scrollbar_track` paints its floor,
@@ -141,7 +141,7 @@ pub const Drag = struct {
 };
 
 /// What to draw: the groove (when the theme cuts one), then the thumb's
-/// rounded box, colour and illuminated edge.
+/// rounded box, color and illuminated edge.
 pub const Look = struct {
     /// The channel the thumb runs in, inside the gutter. Drawn only when
     /// `track_relief` is not `.flat`; its shading comes from the theme's
@@ -165,7 +165,7 @@ pub const Look = struct {
     glow: f32 = 1,
 };
 
-/// The thumb for `state`: centred in the gutter across its thickness, as wide
+/// The thumb for `state`: centered in the gutter across its thickness, as wide
 /// as `configured` (`scrollbar_width`) makes it right now, tinted toward the
 /// palette's accent.
 pub fn look(geometry: Geometry, state: Appearance, configured: f32, palette: theme.Theme) Look {
@@ -463,7 +463,7 @@ test "a drag keeps the thumb under the pointer, inside or outside the bar" {
     try std.testing.expect(!drag.active);
 }
 
-test "the thumb is centred in its gutter, widens and tints with feedback" {
+test "the thumb is centered in its gutter, widens and tints with feedback" {
     const g = Geometry.compute(.vertical, .{ .x = 86, .y = 0, .w = gutter(8), .h = 100 }, 100, 400, 0).?;
     var palette = theme.shellPalette();
     palette.scrollbar_thumb = .{ 0.2, 0.2, 0.2, 1 };
@@ -532,7 +532,7 @@ test "the groove shades from the theme's relief and a flat thumb carries no stri
     var pixels = @as([14 * 100]u32, @splat(0));
     var r = Renderer.init(&pixels, 14, 100, 1);
     r.palette = palette;
-    // Fully lit state: with a glow of 0 the thumb still paints as one colour.
+    // Fully lit state: with a glow of 0 the thumb still paints as one color.
     paint(&r, look(g, .{ .shine = 1 }, 8, palette));
     const row = 12 * 14;
     for (5..9) |x| {

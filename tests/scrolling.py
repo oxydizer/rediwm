@@ -362,7 +362,7 @@ def lattice_swaps():
             expect_columns([[c], [b, a]])
             undo()
 
-            # Right-click the opening point, which is the grid's centre.
+            # Right-click the opening point, which is the grid's center.
             # If it toggles to More instead of closing, Super+G below
             # closes the lingering grid, and the following 6 cannot swap.
             ipc.click_at(*open_grid(a), button=273)
@@ -385,7 +385,7 @@ def lattice_swaps():
             expect_columns([[b, c], [a]])
 
             # Mirror the order: while B/C is on the left, 7 exchanges A
-            # with just the upper-left neighbour rather than the column.
+            # with just the upper-left neighbor rather than the column.
             open_grid(a)
             ipc.key_press("7")
             expect_columns([[a, c], [b]])

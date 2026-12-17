@@ -94,7 +94,7 @@ around `helper.hpp`, all in `namespace helper`.
 ## Shared modules
 
 The public [key_file module](../key-file.md) in `src/key_file/` handles INI
-edits, desktop entries, localised fields, escaped lists and MIME associations.
+edits, desktop entries, localized fields, escaped lists and MIME associations.
 
 No compositor imports (`build.zig` enforces the direction): `ui` (`src/ui/`:
 widgets, layout, text, theme, animation), `config` (`src/config/`: parsing and
@@ -166,14 +166,14 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
 * **Start menu** (`start_menu/`): `panel.zig` re-exports `StartMenu`
   (`StartMenu.zig` + `menu_*.zig`); the app catalog is `applications.zig`
   with `key_file/desktop.zig` and `scan.zig`; `launch.zig`, `search.zig`.
-  The start menu and the centred launcher (`Mode.launcher`: wider, 6 tile
+  The start menu and the centered launcher (`Mode.launcher`: wider, 6 tile
   columns, All two by two) are one tree, built by `menu_view.zig`, which
   knows nothing of the compositor and is painted off screen by
   `menu_view_tests.zig` (`zig build test-start-menu-view`,
   `REDIWM_START_MENU_PREVIEW=<dir>` keeps the pictures). `menu_start.zig`
   feeds it pins, recents (`history.zig`) and open windows; `menu_list.zig`
   the list, whose rows are apps, windows found by title and WM commands
-  (`menu_commands.zig`, the Shortcuts catalogue; `>` lists only them).
+  (`menu_commands.zig`, the Shortcuts catalog; `>` lists only them).
   Opening a running app shows its windows and actions
   (`menu_view_windows.zig`, fed by `menu_windows.zig`); `refreshTaskbars`
   tells the open menu when windows change.

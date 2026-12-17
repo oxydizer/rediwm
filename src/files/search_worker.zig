@@ -226,7 +226,7 @@ fn runTask(input: Task) Result {
         task.cursor = null;
     }
 
-    if (result.lease.isCancelled()) {
+    if (result.lease.isCanceled()) {
         result.complete = true;
         return result;
     }
@@ -268,7 +268,7 @@ fn runTask(input: Task) Result {
             result.lease.cancellationFlag(),
         ) catch |err| {
             allocator.destroy(cursor);
-            if (err == error.Cancelled) {
+            if (err == error.Canceled) {
                 result.complete = true;
             } else {
                 result.failed = true;
@@ -276,7 +276,7 @@ fn runTask(input: Task) Result {
             }
             return result;
         };
-        if (result.lease.isCancelled()) {
+        if (result.lease.isCanceled()) {
             root_cursor.deinit();
             allocator.destroy(cursor);
             result.complete = true;
@@ -306,7 +306,7 @@ fn runTask(input: Task) Result {
             ) catch |err| {
                 root_cursor.deinit();
                 allocator.destroy(cursor);
-                if (err == error.Cancelled) {
+                if (err == error.Canceled) {
                     result.complete = true;
                 } else {
                     result.failed = true;
@@ -320,7 +320,7 @@ fn runTask(input: Task) Result {
         result.lease.watchDirectory(path);
     }
 
-    if (result.lease.isCancelled()) {
+    if (result.lease.isCanceled()) {
         result.complete = true;
         return result;
     }
@@ -338,7 +338,7 @@ fn runTask(input: Task) Result {
         return result;
     };
 
-    if (result.lease.isCancelled()) {
+    if (result.lease.isCanceled()) {
         result.batch.deinit();
         result.batch = .{ .allocator = allocator };
         result.complete = true;
@@ -491,7 +491,7 @@ test "search worker rejects a replaced search root" {
     try std.testing.expectEqual(@as(usize, 0), second_result.batch.entries.items.len);
 }
 
-test "cancelled search task does not open its directory" {
+test "canceled search task does not open its directory" {
     const allocator = std.testing.allocator;
     var service = sessions.Service.init(allocator);
     defer service.deinit();

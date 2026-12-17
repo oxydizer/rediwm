@@ -168,7 +168,7 @@ fn finishDeletion(self: *App, kind: io_service.DeletionKind, record: io_service.
             .trash => tr("Items moved to Trash"),
             .empty_trash => tr("Trash emptied"),
         }, false),
-        .cancelled => self.setStatusNotice(tr("Cancelled"), false),
+        .canceled => self.setStatusNotice(tr("Canceled"), false),
         else => failNotice(self, kind, record.error_code),
     }
     self.refresh();

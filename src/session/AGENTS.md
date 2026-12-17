@@ -85,7 +85,7 @@ ext-session-lock) are in the root `AGENTS.md`.
   watches only while an attempt runs. Don't add a periodic tick (a 100 ms one
   cost ~10 wakeups/s for as long as the session stayed locked).
 * **Lock volume/brightness** (`lock_controls.zig`): sliders at the bottom
-  centre of the built-in lock, the pointer/touch way to what the hardware keys
+  center of the built-in lock, the pointer/touch way to what the hardware keys
   already do behind it. Never in the greeter (no audio, no external tools) and
   hidden under an ext-session-lock client's surface. They are their own small
   raster (`View.controls_node`), so a drag never re-rasters the clock, avatar

@@ -903,7 +903,7 @@ def run():
 
                     # The Git card (collapsed by default) sits below Places;
                     # Documents was removed from Places above. Scrolled to the
-                    # bottom, its last row is centred at y=496 and rows are
+                    # bottom, its last row is centered at y=496 and rows are
                     # 32 px apart (pinned in src/files/app_sidebar_tests.zig).
                     GIT_HEADER = 410
                     def git_row_y(rows, row):
@@ -930,7 +930,7 @@ def run():
                     details_body()
                     wait_for(changed_badges, "Git M/D/A badges did not appear")
                     click(70, GIT_HEADER)  # Expand the Git card.
-                    # Both line-count colours appear beside M: staged and working
+                    # Both line-count colors appear beside M: staged and working
                     # changes combine into +28 -3, rather than double counting.
                     def count_pixels(image, row=0):
                         return image.crop((image.width - 160, 128 + row * 32,
@@ -963,7 +963,7 @@ def run():
                     (repo / "alpha.txt").write_text("modified\n" * 28)
                     wait_for(lambda: count_pixels(git_shot()) == counts_before, "line counts did not return after editing")
                     # No folder row precedes the files (they would push the badges down), and the
-                    # nested file is the fourth row, labelled with its path from the folder.
+                    # nested file is the fourth row, labeled with its path from the folder.
                     def nested_row():
                         image = git_shot()
                         badge = image.getpixel((image.width - 190, 140 + 3 * 32))

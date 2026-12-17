@@ -32,7 +32,7 @@ static bool cell_at(FT *t, int64_t line, int col, VTermScreenCell *cell) {
     return vterm_screen_get_cell(t->screen, (VTermPos){pos - count, col}, cell);
 }
 
-/* Omitted diacritics continue the placeholder to the left when the colour matches. */
+/* Omitted diacritics continue the placeholder to the left when the color matches. */
 static void placeholder_of(const VTermScreenCell *cell, const FT_PlaceholderPrev *prev, FT_PlaceholderPrev *next) {
     memset(next, 0, sizeof *next);
     if (!cell || cell->chars[0] != 0x10EEEEu) return;

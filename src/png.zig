@@ -1,7 +1,7 @@
 const std = @import("std");
 
 // PNG for wallpapers and cursor images: 8 bits per channel, truecolor with or
-// without alpha, and indexed colour with an optional tRNS alpha table. No
+// without alpha, and indexed color with an optional tRNS alpha table. No
 // interlacing. Anything else is rejected rather than guessed at.
 
 pub const Error = error{ InvalidPng, UnsupportedPng, ImageTooLarge };

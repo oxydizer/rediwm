@@ -178,7 +178,7 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
     return menu;
 }
 
-/// Project out of the start button in start mode; the centred launcher has
+/// Project out of the start button in start mode; the centered launcher has
 /// no trigger and keeps its slide.
 fn syncProjector(menu: *StartMenu, now_ms: i64) void {
     const output = @import("../Output.zig").fromWlr(menu.wlr_output) orelse return menu.projector.release();
@@ -216,7 +216,7 @@ pub fn destroy(menu: *StartMenu) void {
 }
 
 /// Both entry points share Start's surface look. Only the taskbar entry point
-/// has an emitter; the centred launcher still uses its own slide.
+/// has an emitter; the centered launcher still uses its own slide.
 pub fn usesStartSurfaceEffects(menu: *const StartMenu) bool {
     return @import("../effects/laser_scene.zig").enabled(menu.server, .start);
 }

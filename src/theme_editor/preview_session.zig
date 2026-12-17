@@ -13,7 +13,7 @@
 //! through their own settings reloads.
 //!
 //! The session runs in its own process group and is stopped (the group
-//! signalled, the compositor reaped, the directory removed) when the editor
+//! signaled, the compositor reaped, the directory removed) when the editor
 //! stops it or quits.
 const std = @import("std");
 const platform = @import("platform");

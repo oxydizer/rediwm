@@ -230,7 +230,7 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
         renderer.drawTextScrolled(run);
     }
 
-    // Selected text in its own colour, if the theme asks for one: the same run
+    // Selected text in its own color, if the theme asks for one: the same run
     // again, clipped to the highlight, so nothing is reshaped or re-measured
     // and the two passes cannot disagree about where a glyph sits.
     if (palette.selection_fg) |selected_color| {
@@ -341,7 +341,7 @@ fn disabledSliderPalette(palette: theme.Theme) theme.Theme {
     return dimmed;
 }
 
-/// A slider's value readout: the text centred in a rounded label that fades
+/// A slider's value readout: the text centered in a rounded label that fades
 /// toward the accent while the slider is dragged (`style.glow`).
 pub fn paintPill(widget: *const Widget, style: TextStyle, renderer: *Renderer) void {
     const palette = renderer.palette orelse theme.global;

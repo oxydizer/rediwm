@@ -218,7 +218,7 @@ pub const View = struct {
         return x >= self.area.x and x < self.area.x + self.area.w and y >= self.area.y and y < self.area.y + self.area.h;
     }
 
-    /// Paints the text in `area` with the app's colours.
+    /// Paints the text in `area` with the app's colors.
     pub fn paint(self: *View, cr: *anyopaque, area: Rect, palette: ui.theme.Theme) void {
         self.area = area;
         self.scale = ui.cairo.scaleOf(cr);

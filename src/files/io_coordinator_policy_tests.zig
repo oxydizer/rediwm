@@ -174,7 +174,7 @@ test "a skip policy answers an external job's conflict with no window open" {
 }
 
 test "a cancel policy ends an external job at its first conflict" {
-    try runPolicy(.cancel, false, .cancelled, "payload.txt", .cancelled, null);
+    try runPolicy(.cancel, false, .canceled, "payload.txt", .cancelled, null);
 }
 
 test "a rename policy keeps both, and the free-name lookup survives the no-window cancellation" {
@@ -202,7 +202,7 @@ test "an endpoint client's ask waits with no window open, wants a host window, a
     }
 
     const job_id = try submitExternal(f.allocator, handle, .ask, f.destination_dir, f.source, "ask-1");
-    // Held, not cancelled for want of a window: the process is asked for one.
+    // Held, not canceled for want of a window: the process is asked for one.
     var conflict: u64 = 0;
     var out: [16]io_service.JobRecord = undefined;
     for (0..2000) |_| {

@@ -398,7 +398,7 @@ test "archive index, staged extraction and member reads preserve destination bou
         defer mem.free(other);
         try std.testing.expectEqualStrings("payload", try readTestFile(other, &content));
         cancel.store(true, .release);
-        try std.testing.expectError(error.Cancelled, archive.extract(mem, source, stage, null, &cancel));
+        try std.testing.expectError(error.Canceled, archive.extract(mem, source, stage, null, &cancel));
         cancel.store(false, .release);
 
         // An unsafe member fails the whole extraction; the service then

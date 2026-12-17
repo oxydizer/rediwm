@@ -154,7 +154,7 @@ def test_power_profile_osd(system_bus_address):
 
                 def segments(name):
                     """Filled OSD segments, from the red pixels in the OSD's
-                    bottom-centre slot; 0 when no OSD is showing."""
+                    bottom-center slot; 0 when no OSD is showing."""
                     ipc.wait_for_frame(timeout_ms=2000)
                     path = tmp / (name + ".png")
                     ipc.screenshot(path=str(path))

@@ -470,7 +470,7 @@ def run():
                     # Away from the close buttons, which sit at the right of each tab.
                     click(editor(), strip - 60, header + 18)
                     assert "(12/12)" in title("Untitled")["title"], "the newest tab is scrolled into view"
-                    # A wheel turn over the strip selects the neighbouring tab and stops at the ends.
+                    # A wheel turn over the strip selects the neighboring tab and stops at the ends.
                     def wheel(dy):
                         ipc.move_cursor(round(box["x"] + 300), round(box["y"] + header + 18))
                         ipc.scroll(0, dy)
@@ -540,7 +540,7 @@ def run():
                     if ctrl: ipc.key(29, False)
                     time.sleep(.1)
 
-                # A click near the centre of café must select only that word.
+                # A click near the center of café must select only that word.
                 # Use the rendered glyphs to find its extent across fonts/scales.
                 from PIL import Image
                 preview = tmp / "word-selection.png"

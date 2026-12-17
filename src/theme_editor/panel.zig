@@ -1,7 +1,7 @@
 //! A scrolling list of token controls, one row per token, built from the
-//! catalogue (`Entry.kind` picks the control) and editing a `Draft`:
-//!   colour           swatch + hex field
-//!   optional colour  "own colour" switch + swatch + hex field ("inherit" when off)
+//! catalog (`Entry.kind` picks the control) and editing a `Draft`:
+//!   color           swatch + hex field
+//!   optional color  "own color" switch + swatch + hex field ("inherit" when off)
 //!   number           slider (min..slider_max, step) + exact field + unit
 //!   boolean          switch
 //!   relief           segmented raised / inset / flat
@@ -16,7 +16,7 @@ const std = @import("std");
 const ui = @import("ui");
 const i18n = @import("i18n");
 const draft_mod = @import("draft.zig");
-const catalogue = ui.theme_catalogue;
+const catalog = ui.theme_catalog;
 const theme = ui.theme;
 const W = ui.layout.Widget;
 const Draft = draft_mod.Draft;
@@ -61,8 +61,8 @@ pub const Panel = struct {
     content_height: f32 = 0,
     /// Set when a control changed the draft; the host clears it.
     edited: bool = false,
-    /// A colour row's swatch was clicked: the host opens a picker for this
-    /// catalogue entry next to `pick_anchor` (the swatch), then clears it.
+    /// A color row's swatch was clicked: the host opens a picker for this
+    /// catalog entry next to `pick_anchor` (the swatch), then clears it.
     pick_request: ?usize = null,
     pick_anchor: ?*const W = null,
     /// The key last edited, for the host (the preview follows it).
@@ -118,11 +118,11 @@ pub const Panel = struct {
 
     /// A row for the token `key`; unknown keys are skipped.
     pub fn token(self: *Panel, key: []const u8) !void {
-        const index = for (catalogue.entries, 0..) |entry, i| {
+        const index = for (catalog.entries, 0..) |entry, i| {
             if (std.mem.eql(u8, entry.key, key)) break i;
         } else return;
         const a = self.allocator();
-        const entry = catalogue.entries[index];
+        const entry = catalog.entries[index];
         const tokens = self.draft.tokens;
         var children: std.ArrayList(W) = .empty;
         try children.append(a, labelWidget(entry.label));
@@ -189,7 +189,7 @@ pub const Panel = struct {
         const a = self.allocator();
         const tokens = self.draft.tokens;
         for (self.tokens.items) |ref| {
-            const entry = catalogue.entries[ref.index];
+            const entry = catalog.entries[ref.index];
             ref.label.kind.text.content = if (self.draft.modified(entry.key)) (std.fmt.allocPrint(a, "{s}  •", .{entry.label}) catch entry.label) else entry.label;
             ref.label.kind.text.color = theme.global.window_fg;
             var text_buf: [32]u8 = undefined;
@@ -274,7 +274,7 @@ pub const Panel = struct {
 
     fn apply(self: *Panel, index: usize) void {
         self.edited = true;
-        self.last_key = catalogue.entries[index].key;
+        self.last_key = catalog.entries[index].key;
     }
 
     fn onSwatch(owner: ?*anyopaque, id: usize, _: [4]f32) void {
@@ -289,7 +289,7 @@ pub const Panel = struct {
     fn onInherit(owner: ?*anyopaque, id: usize, on: bool) void {
         const self = ofOwner(owner);
         const index = id / 4;
-        const key = catalogue.entries[index].key;
+        const key = catalog.entries[index].key;
         const now = ui.anim.nowMs();
         if (!on) {
             self.draft.inherit(key, now);
@@ -302,20 +302,20 @@ pub const Panel = struct {
 
     fn onSlider(owner: ?*anyopaque, id: usize, value: f32) void {
         const self = ofOwner(owner);
-        self.draft.setNumber(catalogue.entries[id / 4].key, value, ui.anim.nowMs());
+        self.draft.setNumber(catalog.entries[id / 4].key, value, ui.anim.nowMs());
         self.apply(id / 4);
     }
 
     fn onToggle(owner: ?*anyopaque, id: usize, on: bool) void {
         const self = ofOwner(owner);
-        self.draft.setBool(catalogue.entries[id / 4].key, on, ui.anim.nowMs());
+        self.draft.setBool(catalog.entries[id / 4].key, on, ui.anim.nowMs());
         self.apply(id / 4);
     }
 
     fn onRelief(owner: ?*anyopaque, id: usize, index: usize) void {
         const self = ofOwner(owner);
         const shapes = [_]theme.Relief{ .raised, .inset, .flat };
-        self.draft.setRelief(catalogue.entries[id / 4].key, shapes[@min(index, 2)], ui.anim.nowMs());
+        self.draft.setRelief(catalog.entries[id / 4].key, shapes[@min(index, 2)], ui.anim.nowMs());
         self.apply(id / 4);
     }
 
@@ -330,7 +330,7 @@ pub const Panel = struct {
     fn onField(owner: ?*anyopaque, id: usize, value: []const u8) void {
         const self = ofOwner(owner);
         const index = id / 4;
-        const entry = catalogue.entries[index];
+        const entry = catalog.entries[index];
         const now = ui.anim.nowMs();
         switch (entry.kind) {
             .color, .optional_color => {
@@ -382,7 +382,7 @@ fn numberText(buf: *[32]u8, value: f32) []const u8 {
     return std.fmt.bufPrint(buf, "{d}", .{@round(value * 1000) / 1000}) catch "";
 }
 
-fn unitText(unit: catalogue.Unit) []const u8 {
+fn unitText(unit: catalog.Unit) []const u8 {
     return switch (unit) {
         .none, .fraction, .factor => "",
         .px => "px",
@@ -412,7 +412,7 @@ test "rows edit the draft and show its new values without a rebuild" {
     panel.refresh();
     try std.testing.expectEqualStrings("2.5", depth.field.?.kind.text_input.value);
     try std.testing.expect(std.mem.endsWith(u8, depth.label.kind.text.content, "•"));
-    // Typing a colour applies once it parses.
+    // Typing a color applies once it parses.
     const accent = panel.tokens.items[1];
     Panel.onField(&panel, accent.field.?.kind.text_input.id, "#ff00");
     try std.testing.expect(!draft.modified("accent"));
@@ -420,7 +420,7 @@ test "rows edit the draft and show its new values without a rebuild" {
     try std.testing.expect(std.meta.eql(draft.tokens.accent, [4]f32{ 1, 0, 0, 1 }));
     panel.refresh();
     try std.testing.expect(std.meta.eql(accent.swatch.?.kind.swatch.color, [4]f32{ 1, 0, 0, 1 }));
-    // An optional colour switches between inherit and its own colour.
+    // An optional color switches between inherit and its own color.
     const shell = panel.tokens.items[2];
     try std.testing.expect(shell.inherit != null);
     Panel.onInherit(&panel, shell.inherit.?.kind.toggle.id, true);

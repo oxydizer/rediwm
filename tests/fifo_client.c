@@ -374,7 +374,7 @@ static struct wl_buffer *dmabuf_buffer(int width, int height) {
 
 // Commit 1 sets a barrier but its acquire point is not yet materialized, so
 // wlroots caches it; commit 2 waits for that barrier. When the point is
-// signalled, commit 1 applies and commit 2 must still wait one latch.
+// signaled, commit 1 applies and commit 2 must still wait one latch.
 static void explicit_sync_case(void) {
   const char *node = getenv("FIFO_RENDER_NODE");
   drm_fd = open(node ? node : "/dev/dri/renderD128", O_RDWR | O_CLOEXEC);

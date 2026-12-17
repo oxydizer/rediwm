@@ -49,7 +49,7 @@ pub const Geometry = struct {
         return .{ .x = center - 45, .y = geo.h / geo.s - 96, .w = 90, .h = 76 };
     }
 
-    /// The volume/brightness block of `block_h` design units, centred on the
+    /// The volume/brightness block of `block_h` design units, centered on the
     /// power buttons' band and horizontally on the screen, in whole layout
     /// pixels output-local. It never reaches the power buttons: the canvas is
     /// at least 705 design units wide, they start 215 from its right edge.

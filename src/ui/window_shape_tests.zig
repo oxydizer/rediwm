@@ -21,7 +21,7 @@ test "fixed title steps fall back before overtaking the opposite corner" {
         }
         try std.testing.expect(shape.resolveFitting(outline, 800 * density, 32 * density, density) == null);
     }
-    // The old edge-intersection check alone accepts this backwards step.
+    // The old edge-intersection check alone accepts this backward step.
     try std.testing.expect(shape.usable(resolve(outline, 300, 400, 1)));
 }
 

@@ -40,7 +40,7 @@ fn placeLess(_: void, left: Place, right: Place) bool {
     return ui.fold.order(left.city, right.city, .{}) == .lt;
 }
 
-fn catalogue(arena: Allocator, io: std.Io) ![]const Place {
+fn catalog(arena: Allocator, io: std.Io) ![]const Place {
     var countries: std.StringHashMapUnmanaged([]const u8) = .empty;
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, zones.directory ++ "/iso3166.tab", arena, .limited(1 << 20)) catch "";
     var lines = std.mem.splitScalar(u8, bytes, '\n');
@@ -169,7 +169,7 @@ pub const World = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         const path = try kit.state.path(a, env, "clock/places.json");
-        const all = try catalogue(a, io);
+        const all = try catalog(a, io);
         var file_arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
         errdefer file_arena.deinit();
         var failed = false;

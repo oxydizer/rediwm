@@ -196,8 +196,8 @@ Trash restore.
 * Inventory every transfer type and entry type accepted by `JobRunner`.
 * Add Manager operation support for any missing cases, including mixed
   selections and currently unsupported entry types where the old path
-  provides meaningful behaviour.
-* Preserve conflict handling, skip/rename/merge behaviour where applicable,
+  provides meaningful behavior.
+* Preserve conflict handling, skip/rename/merge behavior where applicable,
   cancellation, pause/resume and progress semantics.
 * Make transfer progress and destination-tree UI consume Manager snapshots
   exclusively.
@@ -217,7 +217,7 @@ do not migrate them a second time.
 * Every supported Files copy/move transfer uses the I/O Manager.
 * No production App code constructs, polls or calls `JobRunner`.
 * No JobRunner-specific progress or manifest path remains in the transfer UI.
-* The old implementation can be deleted without losing supported behaviour.
+* The old implementation can be deleted without losing supported behavior.
 * Full Files tests and build pass after removal.
 
 ## Phase 3 — Deterministic Manager simulation
@@ -304,7 +304,7 @@ semantics while removing avoidable work from hot paths.
 
 Candidate improvements from the audit:
 
-* Replace ready-queue scan/shift behaviour with per-priority FIFO queues and
+* Replace ready-queue scan/shift behavior with per-priority FIFO queues and
   head indices if profiling confirms quadratic costs.
 * Avoid rescanning an entire tree to find work affected by each completion.
 * Retire and free completed jobs when no UI or external owner needs them.
@@ -350,7 +350,7 @@ removed with JobRunner in S3b. A Manager benchmark replaces them.
 Keep the resource ledger in its own module. Do not make the Manager own
 resource cleanup merely to reduce line count.
 
-After the ledger and migration work stabilise, split oversized Manager code
+After the ledger and migration work stabilize, split oversized Manager code
 along real responsibilities where this reduces coupling:
 
 * ready queues and scheduler policy;
@@ -382,7 +382,7 @@ the public API unless a concrete caller benefit justifies changing it.
 * Making the Manager responsible for filesystem resource destruction.
 * Introducing a generic resource framework beyond the ownership and teardown
   needs demonstrated by Files.
-* Optimising scheduling based only on theoretical complexity without
+* Optimizing scheduling based only on theoretical complexity without
   measurement.
 * Running benchmarks as part of the normal build.
 * Building an out-of-process service, wire protocol or journal before a trigger

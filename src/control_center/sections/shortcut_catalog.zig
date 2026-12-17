@@ -87,7 +87,7 @@ fn chordLessThan(binds: []const keys.Keybind, x: usize, y: usize) bool {
     return keys.pack(binds[x].modifiers, binds[x].sym) < keys.pack(binds[y].modifiers, binds[y].sym);
 }
 
-test "catalogue order and action identities survive binding removal and reorder" {
+test "catalog order and action identities survive binding removal and reorder" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

@@ -35,7 +35,7 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
 
             toplevel.positionDuringResize();
 
-            // An acknowledgement can carry no pixel damage. Any newer
+            // An acknowledgment can carry no pixel damage. Any newer
             // pointer size waiting behind this configure still needs a frame.
             if (session.dirty and session.outstanding_configure == .none) {
                 if (session.pacing_output) |output| output.wlr_output.scheduleFrame() else toplevel.server.scheduleFrames();
@@ -122,7 +122,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     var ph_had_focus = false;
 
     if (maybe_ph) |ph_top| {
-        if (ph_top.in_world and ph_top.backend == .placeholder and !ph_top.backend.placeholder.cancelled) {
+        if (ph_top.in_world and ph_top.backend == .placeholder and !ph_top.backend.placeholder.canceled) {
             inherited_placeholder = ph_top;
             toplevel.workspace_id = ph_top.workspace_id;
             toplevel.workspace_order = ph_top.workspace_order;

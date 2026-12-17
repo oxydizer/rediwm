@@ -29,7 +29,7 @@ the plan and its decisions are in `docs/plans/video-player.md`.
 * **Hardware frames crop on the left/top only through `crop_left/crop_top`:**
   FFmpeg already subtracts the right/bottom crop from `width/height`. H.264
   surfaces are 16-line aligned (960x544 for 540p); the viewport source crops.
-* **Colour:** matrix and range go through `wp_color_representation_v1`, only
+* **Color:** matrix and range go through `wp_color_representation_v1`, only
   as pairs the compositor advertised. An untagged stream is BT.709 at HD sizes
   and BT.601 below (mpv's convention). Test clips must be tagged *and*
   converted with the matching matrix (`scale=out_color_matrix=bt709`), or the
@@ -87,7 +87,7 @@ the plan and its decisions are in `docs/plans/video-player.md`.
   Keep its types in step with `rediwm-video.desktop`'s `MimeType`. The icon is
   `redi-video-icon` (`assets/icons/`, installed at 256 and 512 px).
 * **Audio tracks:** `Media.tracks` holds every decodable audio stream
-  (immutable after `open`, labelled "title or language · codec channels"), so
+  (immutable after `open`, labeled "title or language · codec channels"), so
   workers can copy an entry without owning it. The strip's music button opens
   the same menu as Subtitles (`subtitle_menu.zig`, `showAudio`). A choice sets
   `Pipeline.audio` under the lock and then seeks to the current position: the

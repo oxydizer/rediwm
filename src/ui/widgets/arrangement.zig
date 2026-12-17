@@ -1,6 +1,6 @@
 // An `.arrangement`: screens drawn to scale in a recessed canvas, dragged
 // into place like the display arrangement in Windows, macOS or Plasma. A drag
-// slides the screen along its neighbours' edges, so a drop never leaves a gap
+// slides the screen along its neighbors' edges, so a drop never leaves a gap
 // or an overlap; a click selects. The model is the caller's (layout.zig's
 // `ArrangementData`): this only maps it to pixels and writes positions and
 // `selected` back.
@@ -20,7 +20,7 @@ pub const natural_height: f32 = 220;
 const padding: f32 = 12;
 /// Pointer travel before a press on a screen becomes a drag, not a click.
 const drag_slop: f32 = 4;
-/// Pixels within which a dragged screen aligns with a neighbour's edges or centre.
+/// Pixels within which a dragged screen aligns with a neighbor's edges or center.
 const align_snap_px: f32 = 10;
 /// Space between touching screens so each reads as its own tile.
 const tile_gap: f32 = 2;
@@ -158,7 +158,7 @@ pub fn endDrag(widget: *Widget) void {
 /// The position nearest `want` where item `index` shares an edge with
 /// another item and overlaps none. Along that edge it slides freely but keeps
 /// a quarter of the shorter side in contact; within `threshold` of the
-/// neighbour's start, end or centre it aligns to it.
+/// neighbor's start, end or center it aligns to it.
 pub fn snap(items: []const Item, index: usize, want: Point, threshold: i32) Point {
     const moving = items[index];
     var best: ?Point = null;
@@ -225,7 +225,7 @@ pub fn paint(widget: *const Widget, data: layout.ArrangementData, renderer: *Ren
     defer renderer.clip = prev_clip;
     renderer.clip = paint_mod.intersectClip(prev_clip, .{ .x = x + 1, .y = y + 1, .w = @max(0, w - 2), .h = @max(0, h - 2) });
     const view = currentView(widget, data);
-    // The dragged screen last, over its neighbours.
+    // The dragged screen last, over its neighbors.
     const lifted = if (data.drag) |drag| (if (drag.moved) drag.index else null) else null;
     for (data.items, 0..) |item, i| {
         if (lifted == i) continue;
@@ -286,7 +286,7 @@ test "display tile borders follow the theme and keep the selection accent" {
     try std.testing.expectEqual(@as(u32, 0xffff0000), pixels[20 * 40 + 4]);
 }
 
-test "snap keeps a dragged screen against its neighbour without overlap" {
+test "snap keeps a dragged screen against its neighbor without overlap" {
     var items = testItems();
     // Dragged into A: pushed back out to the nearest free edge.
     const inside = snap(&items, 1, .{ .x = 1500, .y = 60 }, 50);
@@ -299,12 +299,12 @@ test "snap keeps a dragged screen against its neighbour without overlap" {
     try std.testing.expectEqual(Point{ .x = -1280, .y = 200 }, left);
 }
 
-test "snap aligns to a neighbour's edges and centre within the threshold" {
+test "snap aligns to a neighbor's edges and center within the threshold" {
     var items = testItems();
     try std.testing.expectEqual(@as(i32, 0), snap(&items, 1, .{ .x = 2500, .y = 30 }, 50).y);
     // Bottom edges line up at 1080 - 800.
     try std.testing.expectEqual(@as(i32, 280), snap(&items, 1, .{ .x = 2500, .y = 300 }, 50).y);
-    // Centred: (1080 - 800) / 2.
+    // Centered: (1080 - 800) / 2.
     try std.testing.expectEqual(@as(i32, 140), snap(&items, 1, .{ .x = 2500, .y = 120 }, 50).y);
     // Outside the threshold the position is kept.
     try std.testing.expectEqual(@as(i32, 210), snap(&items, 1, .{ .x = 2500, .y = 210 }, 50).y);

@@ -122,7 +122,7 @@ pub fn Render(comptime Client: type) type {
         }
 
         pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
-            // Replace, not blend: a translucent colour would build up over the
+            // Replace, not blend: a translucent color would build up over the
             // frame this buffer still holds.
             c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
             shell_ui.setSource(cr, ui_theme.global.window_bg);

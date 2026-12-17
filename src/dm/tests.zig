@@ -330,7 +330,7 @@ test "autologin decision table" {
     try std.testing.expectEqual(state.AutologinDecision.skip_marker_exists, state.checkAutologin(io, "/", "valid_user", "session", &.{}, .{}, mockValidator));
 }
 
-test "readiness acknowledgement is separate from an active PAM conversation" {
+test "readiness acknowledgment is separate from an active PAM conversation" {
     var h: Harness = undefined;
     try h.init();
     defer h.deinit();

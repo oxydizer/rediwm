@@ -1666,7 +1666,7 @@ test "cancellation preserves directory permission records and cancels finalizati
     try std.testing.expectEqual(io_manager.JobState.finalizing, manager.jobState(job).?);
 
     try manager.cancelJob(job);
-    try std.testing.expectEqual(io_manager.JobState.cancelled, manager.jobState(job).?);
+    try std.testing.expectEqual(io_manager.JobState.canceled, manager.jobState(job).?);
     try std.testing.expectEqual(
         @as(usize, 1),
         manager.directoryPermissionRecords(job).?.len,
@@ -2142,7 +2142,7 @@ test "renaming a directory conflict redirects descendant destinations" {
     );
 }
 
-test "cancelling a Job prunes all its conflicts and preserves unrelated FIFO entries" {
+test "canceling a Job prunes all its conflicts and preserves unrelated FIFO entries" {
     var manager = io_manager.Manager.init(std.testing.allocator);
     defer manager.deinit();
 
@@ -2257,19 +2257,19 @@ test "cancelling a Job prunes all its conflicts and preserves unrelated FIFO ent
     try manager.cancelConflict(first_conflict);
 
     try std.testing.expectEqual(
-        io_manager.JobState.cancelled,
+        io_manager.JobState.canceled,
         manager.jobState(first_job).?,
     );
     try std.testing.expectEqual(
-        io_manager.OperationState.cancelled,
+        io_manager.OperationState.canceled,
         manager.operationState(first_job, first_operation).?,
     );
     try std.testing.expectEqual(
-        io_manager.OperationState.cancelled,
+        io_manager.OperationState.canceled,
         manager.operationState(first_job, third_operation).?,
     );
     try std.testing.expectEqual(
-        io_manager.OperationState.cancelled,
+        io_manager.OperationState.canceled,
         manager.operationState(first_job, fourth_operation).?,
     );
     try std.testing.expectEqual(
@@ -2376,19 +2376,19 @@ test "cancellation waits for every active operation to return" {
     const second_token = manager.dispatchNext().?;
     try manager.cancelJob(job);
     try std.testing.expectEqual(io_manager.JobState.running, manager.jobState(job).?);
-    try std.testing.expectEqual(io_manager.OperationState.cancelled, manager.operationState(job, pending).?);
+    try std.testing.expectEqual(io_manager.OperationState.canceled, manager.operationState(job, pending).?);
     try std.testing.expect(manager.completeWork(token, .yielded));
     try std.testing.expectEqual(io_manager.JobState.running, manager.jobState(job).?);
-    try std.testing.expectEqual(io_manager.OperationState.cancelled, manager.operationState(job, active).?);
+    try std.testing.expectEqual(io_manager.OperationState.canceled, manager.operationState(job, active).?);
     try std.testing.expectEqual(io_manager.OperationState.running, manager.operationState(job, second_active).?);
     try std.testing.expect(manager.dispatchNext() == null);
     try std.testing.expect(manager.completeWork(second_token, .completed));
-    try std.testing.expectEqual(io_manager.JobState.cancelled, manager.jobState(job).?);
+    try std.testing.expectEqual(io_manager.JobState.canceled, manager.jobState(job).?);
     try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, second_active).?);
     try std.testing.expect(manager.dispatchNext() == null);
 }
 
-test "cancelling a cross-filesystem directory move before source detach preserves the source" {
+test "canceling a cross-filesystem directory move before source detach preserves the source" {
     var manager = io_manager.Manager.init(std.testing.allocator);
     defer manager.deinit();
 
@@ -2448,20 +2448,20 @@ test "cancelling a cross-filesystem directory move before source detach preserve
     // source detach can be dispatched.
     try manager.cancelJob(job);
 
-    try std.testing.expectEqual(io_manager.JobState.cancelled, manager.jobState(job).?);
+    try std.testing.expectEqual(io_manager.JobState.canceled, manager.jobState(job).?);
     try std.testing.expectEqual(
-        io_manager.OperationState.cancelled,
+        io_manager.OperationState.canceled,
         manager.sourceDetachOperationState(job, child).?,
     );
     try std.testing.expectEqual(
-        io_manager.OperationState.cancelled,
+        io_manager.OperationState.canceled,
         manager.operationState(job, root_detach).?,
     );
     try std.testing.expect(manager.dispatchNext() == null);
     try std.testing.expect(manager.dispatchDiscovery() == null);
 }
 
-test "cancelling during cross-filesystem source detach finishes only that bounded operation" {
+test "canceling during cross-filesystem source detach finishes only that bounded operation" {
     var manager = io_manager.Manager.init(std.testing.allocator);
     defer manager.deinit();
 
@@ -2520,13 +2520,13 @@ test "cancelling during cross-filesystem source detach finishes only that bounde
     try std.testing.expectEqual(io_manager.JobState.running, manager.jobState(job).?);
     try std.testing.expect(manager.completeWork(detach_token, .completed));
 
-    try std.testing.expectEqual(io_manager.JobState.cancelled, manager.jobState(job).?);
+    try std.testing.expectEqual(io_manager.JobState.canceled, manager.jobState(job).?);
     try std.testing.expectEqual(
         io_manager.OperationState.completed,
         manager.sourceDetachOperationState(job, child).?,
     );
     try std.testing.expectEqual(
-        io_manager.OperationState.cancelled,
+        io_manager.OperationState.canceled,
         manager.operationState(job, root_detach).?,
     );
     try std.testing.expect(manager.dispatchNext() == null);

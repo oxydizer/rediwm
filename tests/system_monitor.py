@@ -371,7 +371,7 @@ def run(scale, workspace):
                 chord(1)  # Escape cancels
                 time.sleep(.2)
                 assert stubborn.poll() is None
-                assert ImageChops.difference(confirmation, shot("cancelled")).getbbox()
+                assert ImageChops.difference(confirmation, shot("canceled")).getbbox()
                 chord(42, 111)
                 time.sleep(.15)
                 chord(15)  # Cancel is focused first; Tab focuses Force quit

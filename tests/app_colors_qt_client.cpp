@@ -1,5 +1,5 @@
 // Read the platform plugin's real QPalette, including the Qt6 Accent role, and
-// the frame colour Chromium's Qt mode derives from an active title bar.
+// the frame color Chromium's Qt mode derives from an active title bar.
 #include <QApplication>
 #include <QImage>
 #include <QPainter>

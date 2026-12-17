@@ -170,7 +170,7 @@ static void gate_sector_texture(struct rediwm_scene_renderer *r, struct wlr_buff
     // part spans rows .25 to .75, radii 90 down to 50.
     const uint8_t *inside = at(img, 140, 140 - 70), *above = at(img, 140, 140 - 100),
         *below = at(img, 140, 140 - 40), *rim = at(img, 140, 140 - 109);
-    // That pixel's centre is half a pixel right of the axis, at radius 69.5.
+    // That pixel's center is half a pixel right of the axis, at radius 69.5.
     const double part_u = (.5 + atan2(.5, 69.5) / (2 * half) - .25) / .5, part_v = ((110 - hypot(.5, 69.5)) / 80 - .25) / .5;
     check(diff(inside[0], (int)lround(2 * (16 + 96 * part_u - .5))) <= 2 &&
           diff(inside[1], (int)lround(2 * (24 + 80 * part_v - .5))) <= 2, "sector part does not show its source's middle at its own");

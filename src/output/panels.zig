@@ -38,7 +38,7 @@ pub fn openStartMenu(output: *Output) void {
     output.openMenu(.start);
 }
 
-/// The keyboard launcher shares catalogue, focus and lifetime with Start.
+/// The keyboard launcher shares catalog, focus and lifetime with Start.
 pub fn toggleAppLauncher(output: *Output) void {
     if (output.start_menu) |start_menu| {
         if (start_menu.mode == .launcher and start_menu.state != .closing) {

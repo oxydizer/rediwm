@@ -387,7 +387,7 @@ test "editing a profile keeps what the editor does not own" {
     try std.testing.expect(final.v6.method == .manual);
 }
 
-test "an unrecognised method leaves that family untouched" {
+test "an unrecognized method leaves that family untouched" {
     var original: wire.Writer = .{ .allocator = std.testing.allocator };
     defer original.deinit();
     const all = try original.beginArray(8);

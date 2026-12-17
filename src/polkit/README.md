@@ -129,7 +129,7 @@ returns to the current live toplevel without forwarding held authentication keys
 Locking closes the helper, hides the dialog and wipes entered response bytes,
 while retaining the active request ahead of the FIFO. Requests arriving while
 locked are queued. Successful unlock restarts that conversation at the same
-attempt number; a failed unlock leaves it suspended. Cancelling a hidden request
+attempt number; a failed unlock leaves it suspended. Canceling a hidden request
 removes it permanently. No helper is started while suspended. Session deactivation
 outside a lock cancels all requests; deactivation while locked preserves the
 suspension. Removing the visible dialog's output cancels the active request.

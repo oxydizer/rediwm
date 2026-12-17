@@ -85,7 +85,7 @@ pl_entry *queue_enter(const char *path);
 pl_entry *queue_find_id(const char *id);
 /* The entry `step` (1 or -1) places from `from` in queue order; NULL past
  * either end. */
-pl_entry *queue_neighbour(const pl_entry *from, int step);
+pl_entry *queue_neighbor(const pl_entry *from, int step);
 /* Drops an entry whose file left the folder once it is no longer current. */
 void queue_forget_missing(void);
 /* TRUE once after the queue's order or members changed. */

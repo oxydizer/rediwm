@@ -370,7 +370,7 @@ static int putglyph_with_link(VTermGlyphInfo *info, VTermPos pos, void *user) {
     return 1;
 }
 
-/* SGR 58/59 from the patched pen.c. NULL follows the text colour again. */
+/* SGR 58/59 from the patched pen.c. NULL follows the text color again. */
 static FT *pen_terminal(VTermState *state) {
     VTermScreen *screen=state->vt->screen;
     return screen ? screen->cbdata : NULL;

@@ -68,7 +68,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
         self.menu_labels[2] = i18n.tr("Properties");
         return self.menu_labels[0..3];
     }
-    const note_labels = [_]i18n.Message{ i18n.msg("Accent colour"), i18n.msg("Background opacity"), i18n.msg("Delete Note") };
+    const note_labels = [_]i18n.Message{ i18n.msg("Accent color"), i18n.msg("Background opacity"), i18n.msg("Delete Note") };
     const accent_labels = [_]i18n.Message{ i18n.msg("Theme"), i18n.msg("Red"), i18n.msg("Orange"), i18n.msg("Purple"), i18n.msg("Green"), i18n.msg("Yellow"), i18n.msg("Blue"), i18n.msg("Pink") };
     const opacity_labels = [_]i18n.Message{ i18n.msg("40%"), i18n.msg("60%"), i18n.msg("80%"), i18n.msg("100%") };
     const messages: []const i18n.Message = switch (self.menu_page) {

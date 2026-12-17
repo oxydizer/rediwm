@@ -1,5 +1,5 @@
 //! External SubRip tracks. FFmpeg demuxes the file once. Cue times stay on
-//! the movie's relative clock, including while paused or seeking backwards.
+//! the movie's relative clock, including while paused or seeking backward.
 const std = @import("std");
 const c = @import("c_av");
 const a = std.heap.c_allocator;
@@ -8,7 +8,7 @@ const ns_base = @import("media.zig").ns_base;
 const Cue = struct {
     start: i64,
     end: i64,
-    // A seek can stop looking backwards once all earlier cues have ended.
+    // A seek can stop looking backward once all earlier cues have ended.
     latest_end: i64 = 0,
     text: []const u8,
 

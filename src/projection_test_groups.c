@@ -341,7 +341,7 @@ static void test_feedback(struct rediwm_scene_outputs *scene, struct wlr_backend
   assert(outputs_updates == 5);
   report(p, &node->node, seam - 26, 50, 26, 100);
   assert(outputs_updates == 5);
-  // Switching the signal on a stationary output refreshes colour feedback once.
+  // Switching the signal on a stationary output refreshes color feedback once.
   left->color_serial++;
   report(p, &node->node, seam - 26, 50, 26, 100);
   assert(outputs_updates == 6 && update_primary == left);

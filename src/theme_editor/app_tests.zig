@@ -40,7 +40,7 @@ test "theme editor: a built-in pack saves as a copy, saves in place, then delete
     try std.testing.expectEqualStrings("rediwm-light", app.source.?.meta.id);
     try std.testing.expect(!app.source.?.user_installed);
 
-    // Flat to neumorphic fills in the shapes and suits the shadow colours to
+    // Flat to neumorphic fills in the shapes and suits the shadow colors to
     // the light surface.
     app.setStyle(true);
     try std.testing.expect(app.draft.tokens.relief_depth > 0);
@@ -175,7 +175,7 @@ test "theme editor: closing with unsaved changes asks; the dial turns the light"
     const user_theme = ui.theme.global;
     try renderOnce(&app);
 
-    // Up from the centre is 90°; near the upper left snaps to 135°.
+    // Up from the center is 90°; near the upper left snaps to 135°.
     const dial = app.dialGeometry();
     const left_button: u32 = 0x110;
     app.handleMotion(dial.x, dial.y - 20);
@@ -200,7 +200,7 @@ test "theme editor: closing with unsaved changes asks; the dial turns the light"
     try std.testing.expect(app.closed);
 }
 
-test "theme editor: a colour row's swatch opens the picker, which edits the draft live" {
+test "theme editor: a color row's swatch opens the picker, which edits the draft live" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -218,7 +218,7 @@ test "theme editor: a colour row's swatch opens the picker, which edits the draf
     const left_button: u32 = 0x110;
     // The accent row's swatch.
     const row = for (app.panel.tokens.items) |ref| {
-        if (std.mem.eql(u8, ui.theme_catalogue.entries[ref.index].key, "accent")) break ref;
+        if (std.mem.eql(u8, ui.theme_catalog.entries[ref.index].key, "accent")) break ref;
     } else return error.NoAccentRow;
     const swatch = row.swatch.?;
     app.handleMotion(swatch.computed_x + swatch.computed_width / 2, swatch.computed_y + swatch.computed_height / 2);

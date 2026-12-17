@@ -165,7 +165,7 @@ pub fn failureMessage(buf: []u8, result: *const Result, name: []const u8) []cons
     const pattern = if (std.mem.endsWith(u8, code, ".DeviceBusy"))
         tr("{name} is busy")
     else if (std.mem.endsWith(u8, code, ".NotAuthorizedDismissed") or std.mem.endsWith(u8, code, ".Cancelled"))
-        tr("Cancelled")
+        tr("Canceled")
     else if (std.mem.indexOf(u8, code, ".NotAuthorized") != null)
         (if (unmount) tr("Not authorized to eject {name}") else tr("Not authorized to mount {name}"))
     else if (std.mem.endsWith(u8, code, ".Gone"))
@@ -331,7 +331,7 @@ test "volumes: flash media get the stick, everything else the drive" {
     try std.testing.expectEqual(Kind.stick, kindOf(&record));
 }
 
-test "volumes: the list is sorted, labelled and replaced whole" {
+test "volumes: the list is sorted, labeled and replaced whole" {
     var list: List = .{};
     defer list.deinit();
     var b = testRecord("/org/freedesktop/UDisks2/block_devices/sdb1");

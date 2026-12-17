@@ -87,7 +87,7 @@ index a8c5e07..d1dc38c 100644
  	drmModeConnection status;
  	uint32_t id;
  	uint64_t max_bpc_bounds[2];
-+	// Colour depth from the EDID's digital input field, zero if unknown.
++	// Color depth from the EDID's digital input field, zero if unknown.
 +	int sink_bpc;
  	struct wlr_drm_lease *lease;
  

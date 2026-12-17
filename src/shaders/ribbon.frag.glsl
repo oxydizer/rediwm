@@ -1,5 +1,5 @@
 varying vec2 ribbon;
-// Dense coloured sheets with restrained creases and narrow, faint halos.
+// Dense colored sheets with restrained creases and narrow, faint halos.
 // Divide before squaring so the finest widths do not underflow on mediump.
 float ridge(float x, float w) {
     float q = min(abs(x) / w, 8.);
@@ -45,7 +45,7 @@ float beam_fbm(vec2 p) {
     return sum;
 }
 // A popup's background material (`popup_material.zig`, w 12 + v): a fill
-// in the theme's popup colour (color, alpha the tint) under procedural smoke
+// in the theme's popup color (color, alpha the tint) under procedural smoke
 // (bcolor, alpha its density), faded with the popup by fade.x; fade.y drifts.
 void popup_material() {
     vec2 uv = vec2(ribbon.x, ribbon.y - 12.);
@@ -169,7 +169,7 @@ void ribbon_main() {
                 .05 * ridge(x + f * .7, .20);
         opacity = fade.x * smoothstep(-1., -.15, x);
     } else if (mode == 4) {
-        // A low-opacity colour wash, stronger near the window and softly
+        // A low-opacity color wash, stronger near the window and softly
         // feathered into the two flames. No hot creases in the middle.
         core = 0.;
         light = .10 * (.55 + .45 * d * d) * smoothstep(0., 1., t);

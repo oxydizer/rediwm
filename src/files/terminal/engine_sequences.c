@@ -1,4 +1,4 @@
-/* Sequences libvterm leaves to the embedder: colour queries, progress,
+/* Sequences libvterm leaves to the embedder: color queries, progress,
  * working directory, hyperlinks, clipboard, prompt marks, graphics,
  * keyboard-protocol flags (engine_keys.c) and window-size reports
  * (engine.c installs `ft_sequence_fallbacks`). */

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Startup path: IPC and a first presented frame while catalogue scan /
+"""Startup path: IPC and a first presented frame while catalog scan /
 wallpaper decode are still running, then publication updates an open menu.
 Run after zig build.
 """
@@ -90,7 +90,7 @@ def test_responsive_before_publication():
                 after = client.get_shell_state().get("start_menu") or {}
                 # Settings is a separate button in the Apps view.
                 assert after["category"] == "apps" and after["result_count"] == published["catalog_entries"], after
-                print("startup: first presented/IPC before catalogue and wallpaper; open menu refreshed")
+                print("startup: first presented/IPC before catalog and wallpaper; open menu refreshed")
         except Exception:
             print((tmp / "compositor.log").read_text())
             raise

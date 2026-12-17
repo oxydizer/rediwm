@@ -189,7 +189,7 @@ pub const Manager = struct {
     pub fn wantCatalog(self: *Manager) void {
         if (self.catalog != null or self.job != null or self.catalog_failed) return;
         const job = registry.Job.start() catch |err| {
-            log.warn("could not start the layout catalogue: {}", .{err});
+            log.warn("could not start the layout catalog: {}", .{err});
             self.catalog_failed = true;
             return;
         };
@@ -218,7 +218,7 @@ pub const Manager = struct {
         return 0;
     }
 
-    /// A layout's description from the catalogue, or its XKB spelling.
+    /// A layout's description from the catalog, or its XKB spelling.
     pub fn describe(self: *const Manager, a: std.mem.Allocator, layout: config_sources.Layout) []const u8 {
         if (self.catalog) |*catalog| if (catalog.find(layout.layout, layout.variant)) |entry| {
             if (entry.description.len > 0) return entry.description;

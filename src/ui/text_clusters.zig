@@ -1,4 +1,4 @@
-//! Grapheme clusters: codepoints, emoji sequences, marks and whether a cluster wants colour.
+//! Grapheme clusters: codepoints, emoji sequences, marks and whether a cluster wants color.
 
 const std = @import("std");
 const text = @import("text.zig");

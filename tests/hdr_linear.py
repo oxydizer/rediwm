@@ -5,7 +5,7 @@ With `[[outputs]] hdr = "on"` a headless output blends in linear light into a
 kept FP16 image and encodes it back to sRGB. Checks, by IPC screenshots:
 
 * turning it on live reports `hdr_linear`, and opaque content (the wallpaper)
-  comes back as before, within the few levels FP16 costs saturated colours;
+  comes back as before, within the few levels FP16 costs saturated colors;
 * turning it off again gives back exactly the frame from before (off means off);
 * after menus, typing and pointer motion, which redraw only damage into the
   kept image, the screen equals a full linear redraw of the same scene;

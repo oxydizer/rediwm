@@ -144,9 +144,9 @@ pub fn close(self: *App) void {
     self.dirty = true;
 }
 
-fn step(self: *App, backwards: bool) void {
+fn step(self: *App, backward: bool) void {
     if (self.find_query.text.items.len == 0) return;
-    self.find_choice = if (backwards) .previous else .next;
+    self.find_choice = if (backward) .previous else .next;
     self.find_stale = true;
     self.damage = .whole;
     self.dirty = true;

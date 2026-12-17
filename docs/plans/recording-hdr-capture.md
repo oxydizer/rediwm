@@ -7,7 +7,7 @@ branches and are out of scope here; this document records the Batch A root
 cause so the later batches can build on it.
 
 The deliverable is SDR video recorded from an HDR desktop, with the
-existing SDR recording behaviour preserved.
+existing SDR recording behavior preserved.
 
 ## Root cause (established)
 
@@ -61,7 +61,7 @@ The smallest correct fix is recorder-side:
   allocation, the crop/transform view and the encoder input path are
   unchanged.
 * Prefer 8-bit XRGB8888 when it is offered, so SDR outputs keep today's
-  exact behaviour.
+  exact behavior.
 
 Rejected alternative: advertising an extra 8-bit SHM format from the
 compositor. That would require the `capture_sdr.c` wrapper to replace
@@ -110,7 +110,7 @@ publication.
 Headless evidence qualifies the negotiation and encode path; final
 sign-off requires recording on a physical HDR display (SDR video from an
 HDR desktop, tone mapping visually correct, `ffprobe` clean, indicator
-and lock behaviour unchanged).
+and lock behavior unchanged).
 
 ### Qualification record (2026-12-11, headless, Debug and ReleaseSafe)
 
@@ -129,7 +129,7 @@ and lock behaviour unchanged).
 
 The owner verified steps 1–7 on the physical HDR display (RX 6700 XT):
 no errors, HDR video recorded; full-monitor and region recordings saved and
-played back with correct tone-mapped SDR colour; the mid-recording HDR-off
+played back with correct tone-mapped SDR color; the mid-recording HDR-off
 toggle finalized and published the clip; the rotated-output and SDR
 baselines behaved unchanged. Reported by the owner; not independently
 rerun. Batch A is qualified headless and physical.

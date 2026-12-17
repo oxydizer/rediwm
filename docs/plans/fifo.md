@@ -96,7 +96,7 @@ Teardown destroys it after the clients.
   * Minimized, and covered by an opaque window: 10 held updates released in
     0.52 s (20 Hz) with no `late` releases; pacing resumes after.
   * Explicit sync (GBM dmabuf + drm syncobj): commit 1 sets a barrier but its
-    acquire point is unmaterialized; commit 2 waits. Signalling the point
+    acquire point is unmaterialized; commit 2 waits. Signaling the point
     applies 1, and 2 still reaches a later refresh.
   * Destroying the fifo with updates held lets the last one show. Destroying
     the surface with updates held is survived.
@@ -107,7 +107,7 @@ Teardown destroys it after the clients.
 * Mutation checks. The upstream "applied barrier only" hold rule fails the
   explicit-sync case (`es1` discarded). Dropping the subsurface exemption
   fails the sync-subsurface case. Unlocking on surface destroy (the MR's
-  behaviour) did **not** fail anything here: the held states applied to the
+  behavior) did **not** fail anything here: the held states applied to the
   dying surface without a crash or a log line. We still drop them, since the
   role is gone by then.
 * Also passing: `wlr_protocols.py` (global listed, advertised once),

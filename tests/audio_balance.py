@@ -64,7 +64,7 @@ def run(scale):
                         wait(lambda: f"Default Sink: {name}" in pactl("info"), "default sink")
                         wait(lambda: any(w["label"] == sink(name)["description"] for w in ui.widgets()), "output UI")
 
-                    wait(lambda: abs(value()) < .01, "initial centre")
+                    wait(lambda: abs(value()) < .01, "initial center")
                     adjust(0)
                     balanced(-1)
                     volume(.5)
@@ -73,10 +73,10 @@ def run(scale):
                     volume(.5)
                     adjust(.5)
                     balanced(0)
-                    print("PASS: left/right endpoints and centre preserve master level")
+                    print("PASS: left/right endpoints and center preserve master level")
 
                     # Externally set unequal channels, then edit the master
-                    # slider and press volume keys: neither may re-centre them.
+                    # slider and press volume keys: neither may re-center them.
                     pactl("set-sink-volume", "osd_test", "50%", "25%")
                     balanced(-.5)
                     ui.click(ui.find("output_volume", panel="control_center"), fraction=.8)

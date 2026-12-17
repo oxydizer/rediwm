@@ -104,7 +104,7 @@ test "loading a config migrates the legacy [input].invert_scroll key on disk" {
     , saved);
 }
 
-test "[taskbar_theme] holds only taskbar tokens and is rewritten without touching its neighbours" {
+test "[taskbar_theme] holds only taskbar tokens and is rewritten without touching its neighbors" {
     const a = std.testing.allocator;
     var cfg = try parse(a, "[theme]\nwindow_fg = \"#102030\"\n[taskbar_theme]\ntaskbar_bg = \"#112233\"\nwindow_fg = \"#445566\"\naccent = \"#ff0000\"\nchip_gap = 30\n[input]\ntap_drag = false\n", "mem");
     defer cfg.deinit();

@@ -209,7 +209,7 @@ pub fn onThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     };
 }
 
-/// Gives the taskbar the colours and clock style of the picked preset (index 0 hands it back
+/// Gives the taskbar the colors and clock style of the picked preset (index 0 hands it back
 /// to the main theme). Only the bar changes: `theme.global` keeps whatever the
 /// theme row above chose, and so does the saved `[theme]` section.
 pub fn onTaskbarThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
@@ -220,7 +220,7 @@ pub fn onTaskbarThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     } else {
         if (index > self.presets.len) return;
         const preset = self.presets[index - 1];
-        // Only the colour tokens are kept, so nothing outlives this arena.
+        // Only the color tokens are kept, so nothing outlives this arena.
         var scratch: std.heap.ArenaAllocator = .init(main.gpa);
         defer scratch.deinit();
         const parsed = preset.tokens;

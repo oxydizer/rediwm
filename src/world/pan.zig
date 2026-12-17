@@ -104,16 +104,16 @@ pub fn pinchTo(world: *World, scale: f64) void {
     world.showZoom(world.zoom_anchor.x, world.zoom_anchor.y);
 }
 
-pub fn endPinch(world: *World, cancelled: bool) void {
+pub fn endPinch(world: *World, canceled: bool) void {
     if (!world.pinching) return;
     world.pinching = false;
     const now_ms = anim.nowMs();
     const visual = world.camera.zoom_value;
-    const target = if (cancelled) world.pinch_start_target else camera_mod.zoomAtIndex(camera_mod.nearestIndex(visual));
-    const idx: usize = if (cancelled) world.pinch_start_index else camera_mod.nearestIndex(target);
+    const target = if (canceled) world.pinch_start_target else camera_mod.zoomAtIndex(camera_mod.nearestIndex(visual));
+    const idx: usize = if (canceled) world.pinch_start_index else camera_mod.nearestIndex(target);
     world.camera.zoom_index = idx;
     world.camera.focus_zoom = if (target != camera_mod.zoomAtIndex(idx)) target else null;
-    const zoom_velocity = if (cancelled) 0 else world.vel_z.velocity(now_ms);
+    const zoom_velocity = if (canceled) 0 else world.vel_z.velocity(now_ms);
     world.zoom_keeps_anchor = true;
     world.zoom_anim = .{ .from = @floatCast(visual), .to = @floatCast(visual) };
     if (!anim.enabled() or anim.speed() <= 0 or anim.reducedMotion()) {

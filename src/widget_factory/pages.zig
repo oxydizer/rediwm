@@ -409,7 +409,7 @@ fn lists(b: *Builder) !void {
 
 fn misc(b: *Builder) !void {
     b.page.columns = try b.labels(&.{ "", "", "", "" });
-    try b.section(tr("Colour swatches"), tr("Click a swatch to select it."));
+    try b.section(tr("Color swatches"), tr("Click a swatch to select it."));
     var swatches: [4]?Cell = undefined;
     const pal = theme.global;
     for (&swatches, [_][4]f32{ pal.accent, pal.danger, pal.surface_hover, pal.window_fg }, 0..) |*slot, color, i| {

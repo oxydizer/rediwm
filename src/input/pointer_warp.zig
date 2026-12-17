@@ -4,7 +4,7 @@
 //! back to a short pointer lock with a cursor hint, which the compositor
 //! cannot tell from a real lock.
 //!
-//! A warp is honoured only while the target surface's tree has pointer focus
+//! A warp is honored only while the target surface's tree has pointer focus
 //! and motion reaches the client (the same states that keep pointer
 //! constraints off), with a serial this seat sent that client, to a point
 //! inside the surface. A locked pointer stays put (its cursor hint is the

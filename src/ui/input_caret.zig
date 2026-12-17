@@ -5,7 +5,7 @@ const anim = @import("anim.zig");
 const text_mod = @import("text.zig");
 const input = @import("input.zig");
 
-/// Text-caret behaviour. Appearance (width, colour) lives in `theme.Theme`;
+/// Text-caret behavior. Appearance (width, color) lives in `theme.Theme`;
 /// these are the timings, which belong with `key_repeat_delay`/`_rate` in the
 /// compositor's `[input]` section. The engine keeps its own copy rather than
 /// importing `config/loader.zig`, the way `theme.global` does — `ui/` must not

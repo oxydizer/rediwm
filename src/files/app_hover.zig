@@ -638,7 +638,7 @@ pub fn stepHover(self: *App, now: i64) void {
     const dialog_active = @import("app_dialog_buttons.zig").step(self, now);
     self.hover_active = dialog_active or self.nav_hover.animating(now) or self.item_hover.animating(now) or self.toolbar_hover.active(now);
     if (self.sort_feedback.step(now, false) and self.list_view) {
-        // Full rows avoid cutting neighbouring rounded selection outlines.
+        // Full rows avoid cutting neighboring rounded selection outlines.
         self.addDamage(.{ .x = @floatFromInt(self.sidebarWidth()), .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.w - self.sidebarWidth()), .h = @floatFromInt(@max(0, self.h - self.contentTop() - self.footerHeight())) });
     }
     self.hover_active = self.hover_active or !self.sort_feedback.animation.settled(now);
@@ -653,7 +653,7 @@ pub fn stepHover(self: *App, now: i64) void {
         if (fill_changed or border_changed) {
             var rect = self.itemHighlight(.{ .col = @floatFromInt(idx % per_row), .row = @floatFromInt(idx / per_row) });
             // Repair the whole row: a merged header/hover clip can otherwise
-            // cut a neighbouring rounded card and change Cairo's antialiasing.
+            // cut a neighboring rounded card and change Cairo's antialiasing.
             rect.x = @floatFromInt(self.sidebarWidth());
             rect.w = @floatFromInt(self.w - self.sidebarWidth());
             rect.y -= 1;

@@ -190,7 +190,7 @@ def check_rediterm_shells(ipc, work, launch, windows, run):
         assert app.wait(timeout=5) == 0
         got = wait_for(lambda: result.exists() and result.read_text(), f"{name} did not run the probe")
         assert got == expected + "\n", (name, extra, got)
-    print("PASS: RediTerm starts Bash and zsh with shell integration and honours the opt-out")
+    print("PASS: RediTerm starts Bash and zsh with shell integration and honors the opt-out")
 
 
 def main():

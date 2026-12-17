@@ -186,7 +186,7 @@ const definitions = [_]Definition{
     .{ .name = "media", .supported = "media-supported", .default = "media-default", .label = @import("i18n").msg("Paper size") },
     .{ .name = "printer-resolution", .supported = "printer-resolution-supported", .default = "printer-resolution-default", .label = @import("i18n").msg("Resolution") },
     .{ .name = "sides", .supported = "sides-supported", .default = "sides-default", .label = @import("i18n").msg("Two-sided printing") },
-    .{ .name = "print-color-mode", .supported = "print-color-mode-supported", .default = "print-color-mode-default", .label = @import("i18n").msg("Colour") },
+    .{ .name = "print-color-mode", .supported = "print-color-mode-supported", .default = "print-color-mode-default", .label = @import("i18n").msg("Color") },
     .{ .name = "print-quality", .supported = "print-quality-supported", .default = "print-quality-default", .label = @import("i18n").msg("Quality") },
     .{ .name = "print-darkness", .supported = "print-darkness-supported", .default = "print-darkness-default", .label = @import("i18n").msg("Darkness") },
     .{ .name = "print-speed", .supported = "print-speed-supported", .default = "print-speed-default", .label = @import("i18n").msg("Speed") },
@@ -239,7 +239,7 @@ fn choiceLabel(name: []const u8, value: []const u8) []const u8 {
         if (eq(u8, value, "two-sided-short-edge")) return @import("i18n").tr("Two-sided, short edge");
     } else if (eq(u8, name, "print-color-mode")) {
         if (eq(u8, value, "monochrome")) return @import("i18n").tr("Black and white");
-        if (eq(u8, value, "color")) return @import("i18n").tr("Colour");
+        if (eq(u8, value, "color")) return @import("i18n").tr("Color");
         if (eq(u8, value, "auto")) return @import("i18n").tr("Automatic");
     } else if (eq(u8, name, "print-quality")) {
         if (eq(u8, value, "3")) return @import("i18n").tr("Draft");

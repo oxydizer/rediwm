@@ -150,17 +150,17 @@ class PreviewTest:
             out = outputs(ipc)[self.primary]
             bar = next(bar["box"] for bar in ipc.get_shell_state()["taskbars"] if bar["output"] == self.primary)
             x = frame["x"] - out["x"]
-            centre = (
+            center = (
                 x + round(frame["box"]["width"] / (2 * out["scale"])),
                 frame["y"] - out["y"] + round(frame["box"]["height"] / (2 * out["scale"])),
             )
-            gap = (bar["x"] + bar["width"] - out["x"] + x) // 2, centre[1]
+            gap = (bar["x"] + bar["width"] - out["x"] + x) // 2, center[1]
             assert bar["x"] + bar["width"] - out["x"] < gap[0] < x, (bar, frame)
-            assert ipc.hit_test(*centre, output=self.primary)["target_type"] == "taskbar_preview", frame
+            assert ipc.hit_test(*center, output=self.primary)["target_type"] == "taskbar_preview", frame
             ipc.move_cursor(*gap, output=self.primary)
-            ipc.move_cursor(*centre, output=self.primary)
+            ipc.move_cursor(*center, output=self.primary)
             time.sleep(.15)
-            assert ipc.hit_test(*centre, output=self.primary)["target_type"] == "taskbar_preview", "vertical preview closed across gap"
+            assert ipc.hit_test(*center, output=self.primary)["target_type"] == "taskbar_preview", "vertical preview closed across gap"
 
             ipc.minimize(first)
             wait_for(lambda: next(w for w in ipc.get_windows() if w["id"] == first)["is_minimized"],

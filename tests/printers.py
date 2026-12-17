@@ -114,7 +114,7 @@ class Scheduler(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.empty = False
         self.denied = False
         self.stopped = False
-        self.cancelled = False
+        self.canceled = False
         self.job_state = 3
         self.release = threading.Event()
         self.username = pwd.getpwuid(os.getuid()).pw_name
@@ -136,10 +136,10 @@ class Scheduler(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             self.events.append((operation, fields))
             fault = self.fault
             empty, stopped, denied = self.empty, self.stopped, self.denied
-            cancelled = self.cancelled
+            canceled = self.canceled
             job_state = self.job_state
             if operation == 8 and not denied:
-                self.cancelled = True
+                self.canceled = True
         if fault == 'stall':
             self.release.wait(12)
         if fault == 'malformed':
@@ -175,12 +175,12 @@ class Scheduler(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         elif operation == 0x000a and not empty:
             response += b'\x02'
             response += attribute(0x21, 'job-id', 17)
-            if cancelled or job_state is not None:
-                response += attribute(0x23, 'job-state', 7 if cancelled else job_state)
+            if canceled or job_state is not None:
+                response += attribute(0x23, 'job-state', 7 if canceled else job_state)
             response += attribute(0x42, 'job-originating-user-name', self.username)
             response += attribute(0x42, 'job-name', 'PRIVATE-DOCUMENT-NAME')
             response += attribute(0x45, 'job-printer-uri', 'ipp://localhost/printers/Label_Test')
-            response += attribute(0x44, 'job-state-reasons', 'job-canceled-by-user' if cancelled else 'job-incoming')
+            response += attribute(0x44, 'job-state-reasons', 'job-canceled-by-user' if canceled else 'job-incoming')
             response += attribute(0x21, 'job-media-sheets-completed', 0)
             for job_id in range(16, 8, -1):
                 response += b'\x02'
@@ -416,8 +416,8 @@ def run(scale):
                 wait_for(lambda: any(operation == 8 and fields.get('job-id') == 17 for operation, fields in scheduler.calls()), 'own job cancellation')
                 ready()
                 assert 'No active jobs' in labels()
-                assert not any(w.get('name') == 'printers_cancel_17' for w in ui.widgets()), 'cancelled jobs leave the active queue'
-                scheduler.configure(cancelled=False, denied=True)
+                assert not any(w.get('name') == 'printers_cancel_17' for w in ui.widgets()), 'canceled jobs leave the active queue'
+                scheduler.configure(canceled=False, denied=True)
                 refresh()
                 click('printers_cancel_17')
                 wait_for(lambda: 'CUPS denied permission. The operation requires authorization.' in labels(), 'cancellation permission error')
@@ -818,10 +818,10 @@ class SetupScheduler(Scheduler):
 *Duplex None/One-sided: ""
 *Duplex DuplexNoTumble/Two-sided, long edge: ""
 *CloseUI: *Duplex
-*OpenUI *ColorModel/Colour: PickOne
+*OpenUI *ColorModel/Color: PickOne
 *DefaultColorModel: {color}
 *ColorModel Gray/Black and white: ""
-*ColorModel RGB/Colour: ""
+*ColorModel RGB/Color: ""
 *CloseUI: *ColorModel
 *OpenUI *cupsPrintQuality/Quality: PickOne
 *DefaultcupsPrintQuality: {quality}
@@ -1123,7 +1123,7 @@ def setup_and_tools(scale, queue_rename=True, preview=False):
                 # A refusal remains visible and cannot change another queue.
                 (tmp / 'deny').touch()
                 click('printers_disable')
-                wait_for(lambda: any('not authorized' in label.lower() or 'cancelled' in label.lower() for label in labels()), 'administration authorization refusal')
+                wait_for(lambda: any('not authorized' in label.lower() or 'canceled' in label.lower() for label in labels()), 'administration authorization refusal')
                 (tmp / 'deny').unlink()
                 assert scheduler.state()['queues']['Label_Test']['enabled'], scheduler.state()
 

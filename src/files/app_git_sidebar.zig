@@ -100,7 +100,7 @@ pub fn gitCard(self: *App) header.Rect {
 }
 
 /// One row's box, the same for painting, the proximity light and hits.
-/// Rows fill their pitch, so neighbours share a boundary like Places rows.
+/// Rows fill their pitch, so neighbors share a boundary like Places rows.
 pub fn gitRowRect(self: *App, i: usize) header.Rect {
     const card = self.gitCard();
     const pitch = gitRowPitch(self);

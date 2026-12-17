@@ -121,7 +121,7 @@ def controls(ipc, env, tmp, fixture):
         dialog = wait(lambda: chooser(ipc), "Files open dialog")
         ipc.focus_window(dialog)
         ipc.key_down_up(1)
-        wait(lambda: not chooser(ipc), "cancelled chooser closes")
+        wait(lambda: not chooser(ipc), "canceled chooser closes")
         assert next(v["title"] for v in ipc.get_windows() if v["id"] == win) == clip.name
         ipc.focus_window(win)
         box = ipc.get_window_debug(win)["client_box"]

@@ -1,12 +1,12 @@
-//! The Item dropdown: one item per catalogue group, with the few tokens that
+//! The Item dropdown: one item per catalog group, with the few tokens that
 //! matter most for it (the rest are behind More…) and the widget factory
 //! page that shows it, if one does. Only depends on `ui` and the factory's
 //! pages.
 const std = @import("std");
 const ui = @import("ui");
-const catalogue = ui.theme_catalogue;
+const catalog = ui.theme_catalog;
 const pages = @import("../widget_factory/pages.zig");
-const Group = catalogue.Group;
+const Group = catalog.Group;
 
 pub const Item = struct {
     group: Group,
@@ -51,7 +51,7 @@ test "one item per group, each key in its own group" {
     for (items) |item| {
         try std.testing.expect(item.keys.len >= 2 and item.keys.len <= 5);
         for (item.keys) |key| {
-            const entry = catalogue.find(key) orelse {
+            const entry = catalog.find(key) orelse {
                 std.debug.print("unknown key {s}\n", .{key});
                 return error.UnknownKey;
             };

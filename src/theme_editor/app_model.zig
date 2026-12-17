@@ -8,7 +8,7 @@ const c = @import("c_gfx");
 const theme_pack = @import("config").theme_pack;
 const cairo = ui.cairo;
 const theme = ui.theme;
-const catalogue = ui.theme_catalogue;
+const catalog = ui.theme_catalog;
 const W = ui.layout.Widget;
 const tr = i18n.tr;
 const packs = @import("packs.zig");
@@ -229,7 +229,7 @@ pub fn setStyle(self: *App, neumorphic: bool) void {
     if (neumorphic == material.neumorphic(current)) return;
     const depth = if (self.source) |source| source.tokens.relief_depth else 0;
     var next = if (neumorphic) material.toNeumorphic(current, depth) else material.toFlat(current);
-    // Shadow colours never chosen (the defaults suit dark surfaces only):
+    // Shadow colors never chosen (the defaults suit dark surfaces only):
     // derive them from this theme's surface.
     const defaults: theme.Theme = .{};
     if (neumorphic and std.meta.eql(next.relief_light, defaults.relief_light) and std.meta.eql(next.relief_dark, defaults.relief_dark)) {

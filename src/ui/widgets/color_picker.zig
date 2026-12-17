@@ -1,12 +1,12 @@
-//! A colour picker: a saturation/value square for the current hue, a hue
-//! strip, an opacity strip, the colour before and after (click "before" to go
-//! back) and a row of suggested colours. Like the other standalone widgets
+//! A color picker: a saturation/value square for the current hue, a hue
+//! strip, an opacity strip, the color before and after (click "before" to go
+//! back) and a row of suggested colors. Like the other standalone widgets
 //! the host owns the state (`Picker`), lays it out in a box (`Layout.of`),
 //! routes the pointer (`press`, `drag`, `release`) and keys (`key`), and
 //! paints it with Cairo (`paint`). `Layout.hex` is the box for a hex field:
 //! the host puts its shared text field there (no control is hand-drawn),
-//! shows `formatHex` of the colour and feeds typed text through `parseHex`
-//! and `set`. Colours are straight RGBA.
+//! shows `formatHex` of the color and feeds typed text through `parseHex`
+//! and `set`. Colors are straight RGBA.
 const std = @import("std");
 const c = @import("c_gfx");
 const cairo = @import("../cairo.zig");
@@ -55,12 +55,12 @@ pub fn toRgba(value: Hsva) Rgba {
 /// The part of the picker under the pointer or with keyboard focus.
 pub const Part = enum { square, hue, alpha, before, suggestion };
 
-/// Most suggested colours a row holds.
+/// Most suggested colors a row holds.
 pub const max_suggestions = 10;
 
 pub const Picker = struct {
     hsva: Hsva = .{ .h = 0, .s = 0, .v = 0, .a = 1 },
-    /// The colour when the picker opened, shown as "before".
+    /// The color when the picker opened, shown as "before".
     before: Rgba = .{ 0, 0, 0, 1 },
     /// The part being dragged.
     dragging: ?Part = null,
@@ -75,14 +75,14 @@ pub const Picker = struct {
         return toRgba(self.hsva);
     }
 
-    /// Follows a colour set elsewhere (typed), keeping the hue of greys.
+    /// Follows a color set elsewhere (typed), keeping the hue of grays.
     pub fn set(self: *Picker, value: Rgba) void {
         if (std.meta.eql(toRgba(self.hsva), value)) return;
         const next = toHsva(value);
         self.hsva = .{ .h = if (next.s > 0 and next.v > 0) next.h else self.hsva.h, .s = if (next.v > 0) next.s else self.hsva.s, .v = next.v, .a = next.a };
     }
 
-    /// A press at (`x`, `y`). Returns whether the colour changed.
+    /// A press at (`x`, `y`). Returns whether the color changed.
     pub fn press(self: *Picker, layout: Layout, x: f32, y: f32, suggestions: []const Rgba) bool {
         const part = layout.partAt(x, y, suggestions.len) orelse return false;
         self.focus = part;
@@ -102,7 +102,7 @@ pub const Picker = struct {
         }
     }
 
-    /// Pointer motion while pressed. Returns whether the colour changed.
+    /// Pointer motion while pressed. Returns whether the color changed.
     pub fn drag(self: *Picker, layout: Layout, x: f32, y: f32) bool {
         const part = self.dragging orelse return false;
         const old = self.hsva;
@@ -126,7 +126,7 @@ pub const Picker = struct {
 
     /// Arrow keys nudge the focused part (`fine`, Shift, by a tenth);
     /// Tab moves between the square, hue and opacity. Returns whether the
-    /// colour changed.
+    /// color changed.
     pub fn key(self: *Picker, k: Key, fine: bool) bool {
         const parts = [_]Part{ .square, .hue, .alpha };
         switch (k) {
@@ -352,7 +352,7 @@ pub fn formatHex(value: Rgba, buf: *[9]u8) []const u8 {
     return if (opaque_value) buf[0..7] else buf[0..9];
 }
 
-/// A typed hex colour: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, the `#`
+/// A typed hex color: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, the `#`
 /// optional, spaces around ignored. Null until it is one.
 pub fn parseHex(text: []const u8) ?Rgba {
     var digits = std.mem.trim(u8, text, " \t");
@@ -380,7 +380,7 @@ fn gradient(cr: *c.cairo_t, x0: f32, y0: f32, x1: f32, y1: f32, from: Rgba, to: 
     c.cairo_paint(cr);
 }
 
-/// The checkerboard behind translucent colours, in the popup's own colours.
+/// The checkerboard behind translucent colors, in the popup's own colors.
 fn checker(cr: *c.cairo_t, rect: Rect, pal: theme.Theme) void {
     const cell: f32 = 6;
     cairo.setSource(cr, pal.popup_bg orelse pal.app_bg);
@@ -406,7 +406,7 @@ fn outline(cr: *c.cairo_t, rect: Rect, radius: f32, pal: theme.Theme, focused: b
     c.cairo_stroke(cr);
 }
 
-/// A ring showing `value`, white with a dark edge so it reads on any colour.
+/// A ring showing `value`, white with a dark edge so it reads on any color.
 fn marker(cr: *c.cairo_t, x: f32, y: f32, value: Rgba) void {
     c.cairo_new_path(cr);
     c.cairo_arc(cr, x, y, 7, 0, 2 * std.math.pi);
@@ -461,7 +461,7 @@ test "pressing and dragging the square, hue and opacity" {
     try std.testing.expect(std.meta.eql(picker.color(), [4]f32{ 1, 0, 0, 1 }));
 }
 
-test "keys nudge the focused part and a typed grey keeps the hue" {
+test "keys nudge the focused part and a typed gray keeps the hue" {
     var picker = Picker.init(.{ 0, 0, 1, 1 });
     try std.testing.expect(picker.key(.down, false));
     try std.testing.expect(picker.color()[2] < 1);

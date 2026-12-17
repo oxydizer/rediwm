@@ -518,7 +518,7 @@ pub const Command = struct {
     job_id: JobId = 0,
     resource_id: ResourceId = 0,
     /// For `submit_job`: chosen by the window, echoed in the job's record so
-    /// the window can recognise the job it submitted.
+    /// the window can recognize the job it submitted.
     submit_tag: u64 = 0,
     desktop_notification: bool = false,
     payload: ?*OwnedPayload = null,

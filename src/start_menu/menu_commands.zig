@@ -8,7 +8,7 @@ const keys = config.keybinds;
 const fold = @import("ui").fold;
 const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
-const catalogue = @import("../control_center/sections/shortcut_catalogue.zig");
+const catalog = @import("../control_center/sections/shortcut_catalog.zig");
 const StartMenu = @import("StartMenu.zig");
 
 pub const prefix = '>';
@@ -29,10 +29,10 @@ fn offered(action: keys.Action) bool {
 }
 
 /// The commands matching every word of `query` (all of them for an empty
-/// one), in the catalogue's order, at most `limit`.
+/// one), in the catalog's order, at most `limit`.
 pub fn matching(server: *Server, a: std.mem.Allocator, query: []const u8, limit: usize) []keys.Action {
     const ids = a.dupe([]const u8, server.config.shortcut_commands.keys()) catch return &.{};
-    const all = catalogue.actions(a, server.config.compositor.desktop_mode, server.config.activeKeybinds(), ids) catch return &.{};
+    const all = catalog.actions(a, server.config.compositor.desktop_mode, server.config.activeKeybinds(), ids) catch return &.{};
     var out: std.ArrayList(keys.Action) = .empty;
     for (all) |action| {
         if (out.items.len == limit) break;
@@ -52,11 +52,11 @@ pub fn matches(text: []const u8, query: []const u8) bool {
 }
 
 pub fn title(action: keys.Action, buf: []u8) []const u8 {
-    return catalogue.title(action, buf);
+    return catalog.title(action, buf);
 }
 
 pub fn description(action: keys.Action, buf: []u8) []const u8 {
-    return catalogue.description(action, buf);
+    return catalog.description(action, buf);
 }
 
 /// The first key bound to `action`, as Settings writes it ("Super+J").

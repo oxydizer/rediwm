@@ -340,7 +340,7 @@ class Session:
 
 
 def make_wallpaper(path):
-    """Fine diagonal bands and rings: a blur or a wrong edge colour shows up as a visible change."""
+    """Fine diagonal bands and rings: a blur or a wrong edge color shows up as a visible change."""
     image = Image.linear_gradient("L").resize((1920, 1080)).convert("RGB")
     draw = ImageDraw.Draw(image)
     for offset in range(-1080, 1920, 36):

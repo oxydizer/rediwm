@@ -43,7 +43,7 @@ def run(scale):
 
                 if scale == "1":
                     resize(1280)
-                    themes, wallpaper, windows = (box(label) for label in ("Themes & colours", "Wallpaper", "Windows"))
+                    themes, wallpaper, windows = (box(label) for label in ("Themes & colors", "Wallpaper", "Windows"))
                     assert wallpaper["y"] == themes["y"], (themes, wallpaper)
                     assert wallpaper["x"] > themes["x"]
                     assert windows["x"] == themes["x"] and windows["width"] > wallpaper["width"]
@@ -52,7 +52,7 @@ def run(scale):
                     ui.click("theme", panel="control_center")
                     assert ui.find("theme", role="select")["open"]
                     resize(1050)
-                    themes, wallpaper = (box(label) for label in ("Themes & colours", "Wallpaper"))
+                    themes, wallpaper = (box(label) for label in ("Themes & colors", "Wallpaper"))
                     assert wallpaper["x"] == themes["x"] and wallpaper["y"] > themes["y"]
                     assert ui.find("theme", role="select")["open"]
                     ipc.key_press("Escape")

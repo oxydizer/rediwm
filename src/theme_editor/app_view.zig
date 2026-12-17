@@ -8,7 +8,7 @@ const c = @import("c_gfx");
 const theme_pack = @import("config").theme_pack;
 const cairo = ui.cairo;
 const theme = ui.theme;
-const catalogue = ui.theme_catalogue;
+const catalog = ui.theme_catalog;
 const W = ui.layout.Widget;
 const tr = i18n.tr;
 const packs = @import("packs.zig");
@@ -52,7 +52,7 @@ pub fn fillPanel(self: *App) !void {
             try panel.custom(tr("Style"), &.{.{ .kind = .{ .segmented = .{ .owner = self, .id = @backingInt(Action.style), .labels = try panel.allocator().dupe([]const u8, &.{ tr("Flat"), tr("Neumorphic") }), .selected = @intFromBool(neumorphic), .on_change = App.onIndex } }, .width = .{ .fixed = 240 }, .height = .{ .fixed = 30 } }});
             try panel.heading(tr("Light"));
             for (material.keys[0..3]) |key| try panel.token(key);
-            try panel.custom(tr("Shadow colours"), &.{.{ .kind = .{ .button = .{ .label = tr("Derive from surface"), .owner = self, .id = @backingInt(Action.derive), .on_click = App.onClick } }, .width = .{ .fixed = 200 }, .height = .{ .fixed = 32 } }});
+            try panel.custom(tr("Shadow colors"), &.{.{ .kind = .{ .button = .{ .label = tr("Derive from surface"), .owner = self, .id = @backingInt(Action.derive), .on_click = App.onClick } }, .width = .{ .fixed = 200 }, .height = .{ .fixed = 32 } }});
             for (material.keys[3..5]) |key| try panel.token(key);
             try panel.heading(tr("Finishing"));
             for (material.keys[5..9]) |key| try panel.token(key);
@@ -60,7 +60,7 @@ pub fn fillPanel(self: *App) !void {
             for (material.keys[9..]) |key| try panel.token(key);
         },
         .item => {
-            const groups = std.enums.values(catalogue.Group);
+            const groups = std.enums.values(catalog.Group);
             const titles = try panel.allocator().alloc([]const u8, groups.len);
             for (titles, groups) |*title, group| title.* = group.title();
             try panel.custom(tr("Item"), &.{.{ .kind = .{ .select = .{ .owner = self, .id = @backingInt(Action.item), .labels = titles, .selected = @backingInt(self.item), .on_change = App.onIndex } }, .width = .{ .fixed = 280 }, .height = .{ .fixed = 32 } }});
@@ -68,8 +68,8 @@ pub fn fillPanel(self: *App) !void {
             for (item.keys) |key| try panel.token(key);
             try panel.custom("", &.{.{ .kind = .{ .button = .{ .label = if (self.more) tr("Fewer") else tr("More…"), .variant = .ghost, .owner = self, .id = @backingInt(Action.more), .on_click = App.onClick } }, .width = .{ .fixed = 120 }, .height = .{ .fixed = 32 } }});
             if (self.more) {
-                var buf: [catalogue.entries.len][]const u8 = undefined;
-                for (catalogue.keysOf(self.item, &buf)) |key| {
+                var buf: [catalog.entries.len][]const u8 = undefined;
+                for (catalog.keysOf(self.item, &buf)) |key| {
                     const listed = for (item.keys) |shown| {
                         if (std.mem.eql(u8, shown, key)) break true;
                     } else false;
@@ -79,9 +79,9 @@ pub fn fillPanel(self: *App) !void {
         },
         .all => {
             const query = std.mem.trim(u8, self.search.items, " ");
-            for (std.enums.values(catalogue.Group)) |group| {
+            for (std.enums.values(catalog.Group)) |group| {
                 var first = true;
-                for (catalogue.entries) |entry| {
+                for (catalog.entries) |entry| {
                     if (entry.group != group) continue;
                     if (query.len > 0 and std.ascii.findIgnoreCase(entry.key, query) == null and std.ascii.findIgnoreCase(entry.label, query) == null) continue;
                     if (first) try panel.heading(group.title());
@@ -253,7 +253,7 @@ pub fn previewPage(self: *const App) pages.Id {
     return switch (self.tab) {
         .material => .relief,
         .item => items.of(self.item).preview orelse .buttons,
-        .all => if (catalogue.find(self.panel.last_key)) |entry| items.of(entry.group).preview orelse .relief else .relief,
+        .all => if (catalog.find(self.panel.last_key)) |entry| items.of(entry.group).preview orelse .relief else .relief,
         .toml => .buttons,
     };
 }
@@ -270,7 +270,7 @@ pub fn layoutPreview(self: *App) void {
         self.preview_page = null;
         _ = self.preview_arena.reset(.retain_capacity);
         if (self.preview_id != id) self.preview_scroll = 0;
-        // Pages read the theme while they are built (label colours).
+        // Pages read the theme while they are built (label colors).
         const saved = self.lendDraft();
         defer self.unlendDraft(saved);
         self.preview_page = pages.build(self.preview_arena.allocator(), id, theme.global) catch null;
@@ -300,7 +300,7 @@ pub fn previewContent(self: *const App) gallery.Box {
 /// Height of the band holding the light dial.
 const dial_band: f32 = 124;
 
-/// The light dial's centre and radius, in the Material tab's preview card.
+/// The light dial's center and radius, in the Material tab's preview card.
 pub fn dialGeometry(self: *const App) struct { x: f32, y: f32, radius: f32 } {
     const box = self.previewBox();
     return .{ .x = box.x + 16 + dial.radius + 14, .y = box.y + 48 + dial.radius + 14, .radius = dial.radius };
@@ -326,7 +326,7 @@ pub fn unlendDraft(self: *const App, saved: theme.Theme) void {
 }
 
 /// The light dial (`dial.zig`) and what it says, drawn in the draft's
-/// colours on its card.
+/// colors on its card.
 pub fn paintDial(self: *const App, cr: *c.cairo_t, draft_theme: theme.Theme) void {
     const geometry = self.dialGeometry();
     dial.paint(cr, geometry.x, geometry.y, draft_theme, draft_theme.app_bg, self.dial_drag);
@@ -388,7 +388,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             cairo.drawText(cr, line, margin + 392, bar_height + tabs_height + prompt_height / 2 + 5, pal.app_status_size, false);
         }
     }
-    // The preview pane: a surface in the draft's colours.
+    // The preview pane: a surface in the draft's colors.
     const preview = self.previewBox();
     const draft_theme = self.previewTheme();
     if (preview.w > 0) {
@@ -444,6 +444,6 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     ui.input.active_dispatcher = &self.chrome;
     for (self.chrome_widgets.items) |*widget| if (widget.kind == .select and widget.kind.select.open) ui.paint.paint(widget, &layer.renderer);
     layer.finish();
-    // The colour picker pops up over everything.
+    // The color picker pops up over everything.
     self.paintPicker(cr);
 }

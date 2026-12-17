@@ -71,7 +71,7 @@ pub const text = @import("text.zig");
 pub const text_area = @import("text_area.zig");
 pub const text_area_paint = @import("text_area_paint.zig");
 pub const theme_presets = @import("theme_presets.zig");
-pub const theme_catalogue = @import("theme_catalogue.zig");
+pub const theme_catalog = @import("theme_catalog.zig");
 pub const wheel = @import("wheel.zig");
 pub const window_shape = @import("window_shape.zig");
 

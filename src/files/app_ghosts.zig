@@ -147,7 +147,7 @@ fn transferState(state: views.RowState) ?@import("ops.zig").TransferEntryState {
         .running => .copying,
         .done => .completed,
         // A row that failed or was skipped shows what is really there.
-        .failed, .skipped, .cancelled => null,
+        .failed, .skipped, .canceled => null,
     };
 }
 

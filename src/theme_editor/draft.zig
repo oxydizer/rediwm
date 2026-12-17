@@ -1,17 +1,17 @@
 //! The theme being edited: a `Theme` value with undo and redo, set one token
-//! at a time by key (the catalogue's keys) or replaced whole (Material
+//! at a time by key (the catalog's keys) or replaced whole (Material
 //! switches, an applied TOML text). Strings an edit brings in live in the
 //! draft's own arena until it is closed. Only depends on `ui`.
 const std = @import("std");
 const ui = @import("ui");
 const theme = ui.theme;
-const catalogue = ui.theme_catalogue;
+const catalog = ui.theme_catalog;
 const Theme = theme.Theme;
 const Relief = theme.Relief;
 const A = std.mem.Allocator;
 
 /// Changes to one key this close together are one undo step (a slider drag,
-/// typing a colour).
+/// typing a color).
 pub const coalesce_ms: i64 = 1200;
 /// Steps kept in each direction.
 pub const history_limit = 200;
@@ -95,7 +95,7 @@ pub const Draft = struct {
         self.commit(key, next, now);
     }
 
-    /// Makes an optional colour follow the token it inherits from.
+    /// Makes an optional color follow the token it inherits from.
     pub fn inherit(self: *Draft, key: []const u8, now: i64) void {
         var next = self.tokens;
         inline for (@typeInfo(Theme).@"struct".field_names) |name| {
@@ -108,7 +108,7 @@ pub const Draft = struct {
     pub fn setNumber(self: *Draft, key: []const u8, value: f32, now: i64) void {
         if (!std.math.isFinite(value)) return;
         var next = self.tokens;
-        const entry = catalogue.find(key) orelse return;
+        const entry = catalog.find(key) orelse return;
         const clamped = std.math.clamp(value, entry.min, entry.max);
         inline for (@typeInfo(Theme).@"struct".field_names) |name| {
             if (@FieldType(Theme, name) == f32 and std.mem.eql(u8, name, key)) @field(next, name) = clamped;
@@ -141,7 +141,7 @@ pub const Draft = struct {
     fn commit(self: *Draft, key: []const u8, next: Theme, now: i64) void {
         if (std.meta.eql(next, self.tokens)) return;
         // Keys are compared later; keep one that outlives the caller's.
-        const stable = if (catalogue.find(key)) |entry| entry.key else key;
+        const stable = if (catalog.find(key)) |entry| entry.key else key;
         self.begin(stable, now);
         self.tokens = next;
         self.changed();
@@ -180,7 +180,7 @@ pub const Draft = struct {
     /// Whether anything differs from what was opened.
     pub fn dirty(self: *const Draft) bool {
         if (std.meta.eql(self.tokens, self.opened)) return false;
-        for (catalogue.entries) |entry| if (self.modified(entry.key)) return true;
+        for (catalog.entries) |entry| if (self.modified(entry.key)) return true;
         return false;
     }
 };
@@ -194,7 +194,7 @@ pub fn ownStrings(arena: A, t: Theme) !Theme {
     return out;
 }
 
-/// Whether `key` holds the same value in both themes, colours compared as a
+/// Whether `key` holds the same value in both themes, colors compared as a
 /// theme file writes them.
 pub fn sameValue(first: Theme, second: Theme, key: []const u8) bool {
     inline for (@typeInfo(Theme).@"struct".field_names) |name| if (std.mem.eql(u8, name, key)) {
@@ -265,7 +265,7 @@ pub fn hex(value: [4]f32, buf: *[9]u8) []const u8 {
     return if (channels[3] == 255) buf[0..7] else buf[0..9];
 }
 
-/// A colour typed as `#rgb`, `#rrggbb`, `#rrggbbaa` or `rgba(…)`, with or
+/// A color typed as `#rgb`, `#rrggbb`, `#rrggbbaa` or `rgba(…)`, with or
 /// without the quotes a theme file has.
 pub fn parseColor(input: []const u8) ?[4]f32 {
     const trimmed = std.mem.trim(u8, input, " \t\"");
@@ -310,13 +310,13 @@ test "values are checked and clamped like a theme file's" {
     try draft.setText("font", "\"Noto Sans\"", 0);
     try std.testing.expectEqualStrings("Noto Sans", draft.tokens.font);
     draft.setNumber("relief_light_angle", 9999, 10_000);
-    try std.testing.expectEqual(catalogue.find("relief_light_angle").?.max, draft.tokens.relief_light_angle);
+    try std.testing.expectEqual(catalog.find("relief_light_angle").?.max, draft.tokens.relief_light_angle);
     try std.testing.expect(draft.modified("font") and !draft.modified("accent"));
     draft.inherit("shell_accent", 20_000);
     try std.testing.expectEqual(@as(?[4]f32, null), draft.tokens.shell_accent);
 }
 
-test "hex colours round-trip" {
+test "hex colors round-trip" {
     var buf: [9]u8 = undefined;
     try std.testing.expectEqualStrings("#ff8000", hex(.{ 1, 128.0 / 255.0, 0, 1 }, &buf));
     try std.testing.expectEqualStrings("#ff800080", hex(.{ 1, 128.0 / 255.0, 0, 128.0 / 255.0 }, &buf));

@@ -13,7 +13,7 @@ pub const Endpoint = struct {
 };
 
 /// CUPS_SERVER / ServerName accepts a Unix socket or host[:port][/version=1.1].
-/// IPP versions are retained so requests can honour an explicit 1.0 selection.
+/// IPP versions are retained so requests can honor an explicit 1.0 selection.
 pub fn parseServer(value: []const u8) !Endpoint {
     if (value.len == 0 or value.len > 1024) return error.UnsupportedServer;
     if (value[0] == '/') {

@@ -99,7 +99,7 @@ A pure module, `scroll_layout.zig`, sits beside `auto_layout.zig` and shares its
     (see Input). Cycling the width snaps back to the next preset above the
     current width.
   * A column widens to its largest member minimum. A member whose maximum is
-    smaller is centred in its column.
+    smaller is centered in its column.
   * Heights within a column are weights, also resizable by keyboard or drag.
 * **Insertion:** a new window opens as a column of its own, right after the
   focused one, so nothing else resizes. It uses `Toplevel.auto_anchor`, as
@@ -121,20 +121,20 @@ A pure module, `scroll_layout.zig`, sits beside `auto_layout.zig` and shares its
     is not rounded, so moving back restores it.
 * **Reveal on focus** follows `scroll_center`: `never`, `on_overflow` or
   `always` (niri's names). The default, `on_overflow`, scrolls the least amount
-  that shows the whole column, and centres a column wider than the view.
+  that shows the whole column, and centers a column wider than the view.
 * **View limits:** the view stays within [0, extent − viewport] and is
   rubber-banded past either end during a gesture. A strip shorter than its
   viewport starts at the leading edge.
 * **Operations:**
   * insert and remove;
   * move a column, or move within a column;
-  * consume into a neighbour column, or expel from one;
+  * consume into a neighbor column, or expel from one;
   * set, step or cycle the width, and set member weights;
-  * find a neighbour in strip order;
+  * find a neighbor in strip order;
   * reveal;
   * transpose, when the direction changes;
   * `clone` and `eql`, for undo;
-  * serialise.
+  * serialize.
 
 ## Presentation: the view moves windows
 
@@ -190,7 +190,7 @@ outputs of different scales.
 ## Input
 
 Workspace bindings carry over. In a scrolling workspace they act in strip
-order. `focusDirection` scores frame centres among visible windows today, so it
+order. `focusDirection` scores frame centers among visible windows today, so it
 cannot reach a culled column.
 
 | Binding | Split workspace | Scrolling workspace |
@@ -208,7 +208,7 @@ On a display with a vertical strip, Up/Down and Left/Right swap roles.
 
 New actions, also available as IPC `tiling_action`s:
 
-* `consume_left` and `consume_right`: join the neighbour column, or, at the
+* `consume_left` and `consume_right`: join the neighbor column, or, at the
   end of the strip, leave into a column of one (niri's consume-or-expel).
 * `cycle_column_width`.
 
@@ -312,8 +312,8 @@ pass window coordinates:
 
 | Where | Today | Fix |
 |---|---|---|
-| maximize and fullscreen (`toplevel/layout.zig`, before `setMaximizedOn` and `setFullscreenOn`) | output under the window's centre | `currentOutput()`, which prefers workspace membership (stage 2) |
-| grab release (`input/grabs.zig`, before `workspaces.placed`) | output under the window's centre | strip members never take this path; their drops go through `dropAt`. Floating windows keep it, since where the user dropped them is the intent (stage 2) |
+| maximize and fullscreen (`toplevel/layout.zig`, before `setMaximizedOn` and `setFullscreenOn`) | output under the window's center | `currentOutput()`, which prefers workspace membership (stage 2) |
+| grab release (`input/grabs.zig`, before `workspaces.placed`) | output under the window's center | strip members never take this path; their drops go through `dropAt`. Floating windows keep it, since where the user dropped them is the intent (stage 2) |
 | `Popup.windowConstraintBox` | output under the root surface's origin | the window's home output (stage 3) |
 | text-input popups (`input/text_input.zig`) | output under the text cursor | the focused window's home output (stage 3) |
 
@@ -433,7 +433,7 @@ mode, or a workspace set to Scrolling), so Canvas users never see it.
 Settings → Desktop:
 
 * The mode select gains "Scrolling". `modeChanged` currently stops at index 1.
-* When Scrolling is chosen, the page shows the new-column width and centring.
+* When Scrolling is chosen, the page shows the new-column width and centering.
 * The per-workspace select becomes "Automatic tiling / Scrolling / Floating".
 
 Elsewhere:
@@ -603,7 +603,7 @@ swipe (taken whatever is under the pointer, unless a client inhibits
 shortcuts) or two fingers over empty strip move it 1:1 with `pan_speed`,
 rubber-banded past either end, and the world's frame tick places the windows
 once per output frame. A release projects the view 0.3 s along its speed,
-snaps to the nearest column edge (`Strip.snapView`; centred columns with
+snaps to the nearest column edge (`Strip.snapView`; centered columns with
 `always`), keeps focus if its column still shows or focuses the snapped
 column, and settles on the `camera_pan` curve (a jump with reduced motion).
 While fingers are down or a release settles, reflows keep the view and a
@@ -647,7 +647,7 @@ a culled client and one on a hidden workspace.
 * **Strip overview:** Super+A (now also in the workspace preset) on a
   scrolling workspace is a mode of the existing overview. Its cards are the
   workspace's windows at their places on the strip, scaled to fit the whole
-  strip along the display (at most 0.9) and centred across it, so culled
+  strip along the display (at most 0.9) and centered across it, so culled
   columns show too. Hover magnification, the outline, arrows and Enter work
   as on the canvas; a pick jumps the strip to the window and the zoom back
   carries it there; Escape leaves view and focus alone.
@@ -656,14 +656,14 @@ a culled client and one on a hidden workspace.
   while the strip moves and longer than the screen. It follows
   `mini_map_enabled`, stays `mini_map_hide_ms` after the strip settles
   (a timer, no frames), then fades over 220 ms.
-* **Open and close motion:** neighbours already glided on a reflow, except a
+* **Open and close motion:** neighbors already glided on a reflow, except a
   window still in its open animation's tail jumped: the move-only placement
   refused to glide while `map_motion` was active. It now glides like a split
   tile that was already placed.
 
 `python3 tests/scrolling.py polish` checks the overview (all four columns in
 one row, Escape, clicking a culled column), the bar while a swipe is held and
-its fade, and a neighbour gliding when a column opens and closes.
+its fade, and a neighbor gliding when a column opens and closes.
 
 Debug, ReleaseSafe and `zig build test` passed after both stages. All seven
 `tests/scrolling.py` cases passed at scales 1 and 1.5, as did `scrolling.py

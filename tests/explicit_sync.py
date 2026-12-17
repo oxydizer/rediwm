@@ -2,7 +2,7 @@
 """wp_linux_drm_syncobj_v1 with a real Vulkan client on headless GLES2.
 
 A client using explicit sync gets its buffers back only through release
-points; if the compositor stops signalling them, vkcube runs out of images and
+points; if the compositor stops signaling them, vkcube runs out of images and
 stalls. The window is also moved under the glass taskbar so backdrop captures
 read its buffers (ReadFence). Skips without vkcube, wayland-info or a GPU.
 """
@@ -64,7 +64,7 @@ def run_case(disabled):
                 if client.poll() is None:
                     client.kill()
                     client.wait()
-                    raise AssertionError("vkcube stalled: release points not signalled")
+                    raise AssertionError("vkcube stalled: release points not signaled")
             assert client.returncode == 0, client_log.read_text()[-2000:]
             acquires = client_log.read_text().count("set_acquire_point")
             assert acquires >= FRAMES, f"vkcube set only {acquires} acquire points"

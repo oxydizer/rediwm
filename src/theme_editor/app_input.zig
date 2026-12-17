@@ -7,7 +7,7 @@ const c = @import("c_gfx");
 const theme_pack = @import("config").theme_pack;
 const cairo = ui.cairo;
 const theme = ui.theme;
-const catalogue = ui.theme_catalogue;
+const catalog = ui.theme_catalog;
 const W = ui.layout.Widget;
 const tr = i18n.tr;
 const packs = @import("packs.zig");
@@ -312,7 +312,7 @@ pub fn onIndex(owner: ?*anyopaque, id: usize, index: usize) void {
         },
         .item => {
             self.closePicker();
-            self.item = std.enums.values(catalogue.Group)[@min(index, std.enums.values(catalogue.Group).len - 1)];
+            self.item = std.enums.values(catalog.Group)[@min(index, std.enums.values(catalog.Group).len - 1)];
             self.more = false;
             self.rebuild_panel = true;
         },

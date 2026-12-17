@@ -1,4 +1,4 @@
-//! Taskbar value types: chip state, memos and raster keys, tray state, colours and fills, the bar buffer and chip paint records.
+//! Taskbar value types: chip state, memos and raster keys, tray state, colors and fills, the bar buffer and chip paint records.
 
 const std = @import("std");
 const wlr = @import("wlroots");
@@ -126,7 +126,7 @@ pub const TitleBackground = struct {
 // Inputs to a chip raster that `reconcile` can change, so a title change
 // (terminal spinners, tab counters) repaints only its own chip. Hover and
 // press curves mark chips dirty from `tick`, and `relayout` repaints
-// everything. The theme fields are snapshotted because colour-only reskins
+// everything. The theme fields are snapshotted because color-only reskins
 // arrive through here, like chrome.TitlebarMemo.
 pub const ChipMemo = struct {
     x: f32,
@@ -147,7 +147,7 @@ pub const ChipMemo = struct {
     title_size: f32,
     font: []const u8,
     minimized: bool,
-    // The button palette's colours, relief and glow (`chip_button.Look`).
+    // The button palette's colors, relief and glow (`chip_button.Look`).
     look: chip_button.Look,
 
     pub fn capture(bar: *Taskbar, chip: *const ChipState, now_ms: i64) ChipMemo {

@@ -61,7 +61,7 @@ class UIDriver:
             last_distance = distance
             last_below = below
             area = viewport["global_box"]
-            # The viewport centre may be over a nested scroll container
+            # The viewport center may be over a nested scroll container
             # (Appearance's wallpaper strip). Its trailing gutter belongs
             # to this container, so the wheel reaches the intended scroll.
             self.ipc.move_cursor(area["x"] + area["width"] - 8, area["y"] + area["height"] // 2)

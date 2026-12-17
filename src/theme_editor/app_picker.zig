@@ -1,4 +1,4 @@
-//! The colour picker popup (`ui.widgets.color_picker`) for a colour token:
+//! The color picker popup (`ui.widgets.color_picker`) for a color token:
 //! opened from its row's swatch, beside it; edits reach the draft as they
 //! happen (one undo step per gesture, by the draft's coalescing). Its hex
 //! box holds a shared text field; typing there or in the row's own field
@@ -6,8 +6,9 @@
 //! `App` (`app.zig`).
 const std = @import("std");
 const ui = @import("ui");
+const i18n = @import("i18n");
 const c = @import("c_gfx");
-const catalogue = ui.theme_catalogue;
+const catalog = ui.theme_catalog;
 const picker_widget = ui.widgets.color_picker;
 const draft_mod = @import("draft.zig");
 const material = @import("material.zig");
@@ -16,14 +17,14 @@ const App = app.App;
 const Rect = picker_widget.Rect;
 
 pub const Pick = struct {
-    /// The catalogue entry being picked.
+    /// The catalog entry being picked.
     index: usize,
     state: picker_widget.Picker,
     box: Rect,
 };
 
 pub fn openPicker(self: *App, index: usize, anchor: ?*const ui.layout.Widget) void {
-    const entry = catalogue.entries[index];
+    const entry = catalog.entries[index];
     const value = draft_mod.colorOf(self.draft.tokens, entry.key) orelse self.draft.tokens.accent;
     const w = picker_widget.Layout.preferred_width;
     const h = picker_widget.Layout.preferred_height;
@@ -43,7 +44,7 @@ pub fn openPicker(self: *App, index: usize, anchor: ?*const ui.layout.Widget) vo
     _ = self.picker_arena.reset(.retain_capacity);
     var buf: [9]u8 = undefined;
     const text = self.picker_arena.allocator().dupe(u8, picker_widget.formatHex(value, &buf)) catch "";
-    self.picker_field = .{ .kind = .{ .text_input = .{ .owner = self, .id = 0, .placeholder = "#rrggbb", .value = @constCast(text), .cursor_pos = text.len, .on_change = onHex } } };
+    self.picker_field = .{ .kind = .{ .text_input = .{ .owner = self, .id = 0, .placeholder = i18n.tr("#rrggbb"), .value = @constCast(text), .cursor_pos = text.len, .on_change = onHex } } };
     self.layoutPicker();
     self.dirty = true;
 }
@@ -76,8 +77,8 @@ fn hexFocused(self: *const App) bool {
     return self.picker != null and self.picker_input.focused != null;
 }
 
-/// Colours of the draft worth reusing: its accent and the main surfaces and
-/// inks, so a theme keeps to a few colours.
+/// Colors of the draft worth reusing: its accent and the main surfaces and
+/// inks, so a theme keeps to a few colors.
 pub fn suggestions(self: *const App, buf: *[picker_widget.max_suggestions][4]f32) []const [4]f32 {
     const t = self.draft.tokens;
     const wanted = [_][4]f32{ t.accent, t.danger, t.fg, t.bg, material.surfaceOf(t), t.app_bg, t.window_fg, t.window_dim, t.border, t.field_bg };
@@ -101,7 +102,7 @@ fn layout(pick: *const Pick) picker_widget.Layout {
 fn applyPick(self: *App, changed: bool) void {
     const pick = &(self.picker orelse return);
     if (!changed) return;
-    const key = catalogue.entries[pick.index].key;
+    const key = catalog.entries[pick.index].key;
     self.draft.setColor(key, pick.state.color(), ui.anim.nowMs());
     self.panel.last_key = key;
     self.draftChanged(false);
@@ -207,7 +208,7 @@ fn hexKey(self: *App, sym: u32, text: []const u8) bool {
 pub fn pickerFollow(self: *App) void {
     const pick = &(self.picker orelse return);
     if (pick.state.dragging == null) {
-        const value = draft_mod.colorOf(self.draft.tokens, catalogue.entries[pick.index].key) orelse return;
+        const value = draft_mod.colorOf(self.draft.tokens, catalog.entries[pick.index].key) orelse return;
         pick.state.set(value);
     }
     if (hexFocused(self)) return;

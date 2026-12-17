@@ -17,7 +17,7 @@ const a = std.heap.c_allocator;
 pub const Coefficients = wp.ColorRepresentationSurfaceV1.Coefficients;
 pub const Range = wp.ColorRepresentationSurfaceV1.Range;
 
-/// How a video buffer is shown: its visible part and colour encoding.
+/// How a video buffer is shown: its visible part and color encoding.
 pub const Frame = struct {
     buffer: *wl.Buffer,
     /// Visible rectangle in buffer pixels.
@@ -95,7 +95,7 @@ pub const Window = struct {
             self.shm == null or self.viewporter == null or self.single_pixel == null) return error.MissingWaylandGlobals;
         if (self.dmabuf) |dmabuf| try self.feedback.listen(dmabuf);
         if (self.input.seat) |seat| try self.drop.bind(seat);
-        // Feedback and colour capabilities.
+        // Feedback and color capabilities.
         if (self.display.roundtrip() != .SUCCESS) return error.DisplayFailed;
     }
 

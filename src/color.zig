@@ -1,10 +1,10 @@
-//! Straight and premultiplied colour, kept apart by type (AGENTS.md, "Rendering").
+//! Straight and premultiplied color, kept apart by type (AGENTS.md, "Rendering").
 //!
-//! Themes and config describe straight RGBA. wlroots scene/render colours and
+//! Themes and config describe straight RGBA. wlroots scene/render colors and
 //! RediWM's 0xAARRGGBB buffers are premultiplied: GLES2 blends with
 //! `GL_ONE, GL_ONE_MINUS_SRC_ALPHA`, so straight alpha turns a 9% white edge
-//! nearly solid white. Scene rect colours go through `createRect`/`setRect`,
-//! which accept only `Premul`; the only way to get one from a theme colour is
+//! nearly solid white. Scene rect colors go through `createRect`/`setRect`,
+//! which accept only `Premul`; the only way to get one from a theme color is
 //! `Straight.premultiply`.
 const std = @import("std");
 const wlr = @import("wlroots");
@@ -44,7 +44,7 @@ pub const Straight = struct {
     }
 
     /// Packs into a premultiplied 0xAARRGGBB pixel, clamping alpha before
-    /// it scales the colour channels.
+    /// it scales the color channels.
     pub fn argb(color: Straight) u32 {
         const alpha = clamp01(color.a);
         return pack(alpha, color.r * alpha, color.g * alpha, color.b * alpha);
@@ -114,7 +114,7 @@ test "premultiplied packing rounds and clamps" {
     try std.testing.expectEqual(@as(u32, 0x40404040), (Straight{ .r = 1, .g = 1, .b = 1, .a = 0.5 }).premultiply().scale(0.5).argb());
 }
 
-test "hex colours are parsed at compile time" {
+test "hex colors are parsed at compile time" {
     const c = comptime Straight.hex("#ff0617");
     try std.testing.expectEqual(@as(u32, 0xffff0617), c.argb());
     try std.testing.expectEqual(@as(u32, 0x80800000), (comptime Straight.hex("#ff000080")).argb());

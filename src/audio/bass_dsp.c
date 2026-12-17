@@ -161,7 +161,7 @@ struct bass {
     float amount, corner, treble, treble_corner; /* what the filters are designed for */
     biquad shelf, band, harmonic_hp, harmonic_lp, treble_shelf;
     biquad_state shelf_state[2], band_state[2], harmonic_state[2], treble_state[2];
-    /* Bass band envelopes: waveform peak (normalises the harmonic generator)
+    /* Bass band envelopes: waveform peak (normalizes the harmonic generator)
      * and level (drives the backoff). */
     double peak, level, peak_release, level_attack, level_release;
     /* Limiter: the output is delayed by `lookahead`, and its gain follows the

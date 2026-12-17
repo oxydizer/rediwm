@@ -15,7 +15,7 @@ accent glyphs and any titlebar rendering change, new shortcuts, new menus,
 new public IPC commands or CLI options, Canvas zoom changes, unrelated
 refactoring.
 
-## Behaviour
+## Behavior
 
 Order, highest first: lock and secure surfaces; shell overlays and menus
 (taskbar, overlay, IME and lock trees above `World.tree`); Always on Top
@@ -65,7 +65,7 @@ window's titlebar-tabs object and emits `window_changed`.
   target (not placeholders), painted checked from the effective state.
 * Native apps: `rediwm_titlebar_tabs_v1` version 5 adds the
   `always_on_top(enabled)` event (sent when the strip attaches to its window
-  and on every change) and the `set_always_on_top(enabled)` request, honoured
+  and on every change) and the `set_always_on_top(enabled)` request, honored
   only while that window has keyboard focus and the session is unlocked.
   `ui/client_tabs.zig` mirrors the last value; Files and Editor show the
   row, checked, only when the compositor reported a value.

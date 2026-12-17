@@ -49,10 +49,10 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
 3. **Stage 1b — widget factory** (`rediwm-widget-factory`): pages per token group,
    each control in Default / Hover / Pressed / Focused / Disabled / Selected at once
    (forced states), page builders in a shared module the editor can reuse.
-4. **Stage 2 — token catalogue:** comptime key → group, label, description,
+4. **Stage 2 — token catalog:** comptime key → group, label, description,
    range/step, preview surface. Test: every `Theme` field in exactly one group.
 5. **Editor MVP:** scheme row (open / Save As / Delete), Material layer (Flat /
-   Neumorphic, light dial, depth, softness, shadow colours), Item dropdown + panel,
+   Neumorphic, light dial, depth, softness, shadow colors), Item dropdown + panel,
    All tokens list + TOML drawer, undo, save to `$XDG_DATA_HOME/rediwm/themes/<id>/`,
    nested-preview launcher.
 6. **Later:** clickable miniature scene (real `chrome_paint`), Inspect mode from the
@@ -141,7 +141,7 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   hook in `ui/`. The other states are widget data (`ButtonData.state`,
   `selected`, `disabled`, `SliderData.hovered`/`dragging` with a still
   `feel`, an open select, `ScrollState.thumb_hover`/`drag`); hover that only
-  shows as the proximity glow is a pointer sample at the cell's centre. Cells
+  shows as the proximity glow is a pointer sample at the cell's center. Cells
   hang from a page `frame` sized to the visible content, since a dropdown's
   list fits itself inside its tree's root.
 - Columns: Try it (live, the host's dispatcher over `Page.live_root`),
@@ -159,7 +159,7 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   graphite-scarlet and classic-95 (a throwaway test).
 - Not yet: secret field, multi-line text area, dialogs (card, footer order,
   badge), title tabs/rail, tooltip, progress ring, clock face; Inspect mode
-  (click a control → token group) waits for Stage 2's catalogue.
+  (click a control → token group) waits for Stage 2's catalog.
 - Fix (on the Stage 2 branch, as asked): the sidebar labels kept the ink of
   the theme they were built under, so a live dark → light switch left them
   white on a light sidebar; and the factory used shell tokens (`fg`, `dim`,
@@ -167,21 +167,21 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   layout) and `window_fg` / `window_dim`, with a test that switches themes and
   checks 3:1 contrast for every shipped theme.
 
-### Stage 2 — token catalogue (branch `feat/token-catalogue`)
+### Stage 2 — token catalog (branch `feat/token-catalog`)
 
-- `ui/theme_catalogue.zig`: `entries`, one `Entry` per `Theme` field, built at
+- `ui/theme_catalog.zig`: `entries`, one `Entry` per `Theme` field, built at
   compile time from the struct: `group` (19 groups named for what people see:
-  core colours, fonts and sizes, title bar, window frame, light/relief/glow,
+  core colors, fonts and sizes, title bar, window frame, light/relief/glow,
   controls, dialogs, taskbar, start menu, dock, switcher and overview, popups,
   notifications, apps, settings, desktop, lock screen, screenshots, terminal
-  colours), `kind` (colour, optional colour, number, boolean, relief, text,
+  colors), `kind` (color, optional color, number, boolean, relief, text,
   font rendering), a `label` derived from the key, and for numbers `unit`,
   `min`/`max`, `slider_max` and `step`. `find(key)`, `keysOf(group, buf)`.
 - Groups come from ordered rules (exact keys, then prefixes, then plain
-  colours to the core palette). A token no rule places is a compile error, so
+  colors to the core palette). A token no rule places is a compile error, so
   a new token cannot be missing from the editor.
 - Ranges: `theme_file.numberRange(name)` now holds the limits `applyKey`
-  enforced inline, and both use it (no behaviour change). A test applies every
+  enforced inline, and both use it (no behavior change). A test applies every
   number's min and max and expects ±0.5 outside them to be rejected.
 - Tests: every field in exactly one group, no empty group, ranges match
   `applyKey`, defaults inside, spot checks of groups, units and labels.
@@ -197,12 +197,12 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   tests and the widget factory's.
 - Modules, `ui`-only unless noted, in the shared-widget-library spirit:
   `draft.zig` (the `Theme` value, set by key with `applyKey`'s checks, numbers
-  clamped to the catalogue's range; undo/redo of whole values, changes to one
+  clamped to the catalog's range; undo/redo of whole values, changes to one
   key within 1.2 s are one step; the draft owns its strings), `material.zig`
   (Flat = `relief_depth = 0`; Neumorphic fills only still-flat shapes from a
-  table; relief colours derived from `surface` over `app_bg` by luminance),
-  `items.zig` (an item per catalogue group with 2–5 key tokens and its factory
-  page, tested to stay inside its group), `panel.zig` (catalogue rows by
+  table; relief colors derived from `surface` over `app_bg` by luminance),
+  `items.zig` (an item per catalog group with 2–5 key tokens and its factory
+  page, tested to stay inside its group), `panel.zig` (catalog rows by
   `Entry.kind`; edits go straight to the draft, `refresh` shows new values
   without a rebuild so drags and focused fields survive), `toml_view.zig`
   (monospace multi-line text on `ui.text_area`), `packs.zig` (+`config`:
@@ -220,7 +220,7 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   directory copies that pack's files (wallpapers, icons; symlinks skipped);
   `start_button_icon` is written relative to the pack.
 - Tabs: Material (Flat/Neumorphic, light angle, depth, softness, Derive from
-  surface, relief colours, finishing, window shadow), Item (dropdown, key
+  surface, relief colors, finishing, window shadow), Item (dropdown, key
   tokens, More…), All tokens (search by key or label), TOML (Apply/Revert;
   Ctrl+C copies the whole text, Ctrl+V pastes).
 - Preview pane: the factory page for the tab or item (Relief for Material),
@@ -261,17 +261,17 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   **prompt on closing** with unsaved changes, and **selection in the TOML
   text** (Shift+keys, drag, Ctrl+A; typing replaces it; Ctrl+C copies it, or
   the whole pack when nothing is selected).
-- **Colour picker** (RediWM had none): `ui/widgets/color_picker.zig`, a
+- **Color picker** (RediWM had none): `ui/widgets/color_picker.zig`, a
   standalone widget like the clock face (host-owned `Picker` state,
   `Layout.of(box)`, `press`/`drag`/`release`/`key`, Cairo `paint`): a
   saturation/value square, hue and opacity strips, before/after (click
   "before" to go back), a box for the host's hex field (`Layout.hex`,
   `formatHex`/`parseHex`: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) and a row
-  of up to 10 suggested colours, as many as fit without overlapping; HSV
-  conversions with round-trip tests. Meant for reuse (a future paint app). In the editor (`app_picker.zig`) a colour row's swatch
+  of up to 10 suggested colors, as many as fit without overlapping; HSV
+  conversions with round-trip tests. Meant for reuse (a future paint app). In the editor (`app_picker.zig`) a color row's swatch
   opens it beside the swatch; edits reach the draft live (one undo step per
   gesture), the picker's own hex field (a shared text field; Enter closes, Escape leaves
   the field) and the row's hex field follow it and each other, suggestions are
-  the draft's own main colours, and a click outside, Escape or Enter closes it.
+  the draft's own main colors, and a click outside, Escape or Enter closes it.
 - Not yet: the plan's "Later" items (miniature scene, Inspect mode,
-  warnings, export, descriptions, translated catalogue labels).
+  warnings, export, descriptions, translated catalog labels).

@@ -284,7 +284,7 @@ def run(tmp, scale, log):
                 check_alarm(ipc, tmp, window)
                 timer = start_timer(ipc, tmp, window)
 
-            # Simulate loss of the owner. The replacement must honour the same
+            # Simulate loss of the owner. The replacement must honor the same
             # deadline, send one notification and handle actions with no UI.
             assert service.poll() is None
             stop_process(service)

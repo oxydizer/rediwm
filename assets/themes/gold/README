@@ -1,6 +1,6 @@
 Gold
 
-Colour artwork comes from assets/icons/gold/ in the RediWM source tree.
+Color artwork comes from assets/icons/gold/ in the RediWM source tree.
 Runtime copies are bounded to 256 pixels and use freedesktop icon names.
 The source artwork is retained unchanged. The preview is a compositor capture.
 

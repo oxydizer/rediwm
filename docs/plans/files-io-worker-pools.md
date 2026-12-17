@@ -137,7 +137,7 @@ Bench (`STALL_MODE=running`, `LATE_STALL_S=15`): the second copy from the dead
 mount stays in planning, held, instead of taking a worker; continued at 50 s,
 both copies complete.
 
-The domain is cleared when its stuck task returns or reports progress. Cancelling a job whose task is
+The domain is cleared when its stuck task returns or reports progress. Canceling a job whose task is
 stuck in a suspect domain shows `cancel_requested` until the task returns, as
 today.
 
@@ -200,7 +200,7 @@ on the user's USB hard disk (`sdb`, rotational, 1.8 TB): with a limit of 1 the
 bench took 96.9 s (big copy 6.1 MiB/s, small files 96.9 s), with none 76.7 s
 (8.9 MiB/s, 76.7 s). Writes land in the page cache and reach the disk in the
 kernel's order, so parallel copies do not thrash it; one at a time leaves the
-disk idle between 64 KiB units and serialises the per-file syncs. The
+disk idle between 64 KiB units and serializes the per-file syncs. The
 mechanism and `REDIWM_IO_BENCH_SERIAL_LIMIT` stay for drives that may differ.
 What follows describes it. When a
 copy's plan arrives, `io_coordinator_disks.zig` looks up the disk behind the

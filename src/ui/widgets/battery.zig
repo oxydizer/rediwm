@@ -11,7 +11,7 @@
 //!
 //! The badge is `width` logical pixels wide. Its height is the host's (the
 //! taskbar uses its tray height, `default_height` at the defaults); the glyph
-//! stays centred and the frame stretches.
+//! stays centered and the frame stretches.
 const std = @import("std");
 const blend = @import("../blend.zig");
 const paint_mod = @import("../paint.zig");
@@ -56,7 +56,7 @@ pub const Colors = struct {
         return .{ .border = tokens.taskbar_border, .fg = tokens.window_fg, .bg = tokens.battery_bg, .full = tokens.battery_full, .low = tokens.battery_low, .critical = tokens.battery_critical, .shimmer = tokens.battery_shimmer };
     }
 
-    /// The badge as the taskbar shows it: its theme's colours, which may
+    /// The badge as the taskbar shows it: its theme's colors, which may
     /// differ from the rest of the shell's.
     pub fn taskbar() Colors {
         return .{
@@ -71,7 +71,7 @@ pub const Colors = struct {
     }
 };
 
-/// Straight (not premultiplied) colour.
+/// Straight (not premultiplied) color.
 pub const Rgba = struct {
     r: f32,
     g: f32,
@@ -93,7 +93,7 @@ const green = rgb(32, 226, 157);
 const amber = rgb(250, 204, 65);
 const red = rgb(245, 75, 85);
 
-/// The fill colour for a charge.
+/// The fill color for a charge.
 pub fn levelColor(percent: u8) Rgba {
     return paletteLevelColor(percent, Colors.of(theme.global));
 }
@@ -107,7 +107,7 @@ fn paletteLevelColor(percent: u8, colors: Colors) Rgba {
 pub fn sample(x: f32, y: f32, scale: f32, spec: Spec, colors: Colors) Rgba {
     const w: f32 = width;
     // The glyph is authored around y=17 of the default 34 px frame and stays
-    // centred however tall the host makes the frame.
+    // centered however tall the host makes the frame.
     const glyph_y = y - spec.height / 2 + 17;
     const outer = edge(sdf.sdRoundedBox(x, y, 0.5, 0.5, w - 1, spec.height - 1, 5), scale);
     const inner = edge(sdf.sdRoundedBox(x, y, 1.5, 1.5, w - 3, spec.height - 3, 4), scale);
@@ -215,9 +215,9 @@ fn fromArray(values: [4]f32) Rgba {
     return .{ .r = values[0], .g = values[1], .b = values[2], .a = values[3] };
 }
 
-test "the fill follows the charge and changes colour at the thresholds" {
+test "the fill follows the charge and changes color at the thresholds" {
     const colors = Colors.of(.{});
-    const mid = 17; // the glyph's centre row at the default height
+    const mid = 17; // the glyph's center row at the default height
     for ([_]struct { percent: u8, want: Rgba }{
         .{ .percent = 5, .want = red },
         .{ .percent = 20, .want = amber },
@@ -234,7 +234,7 @@ test "the fill follows the charge and changes colour at the thresholds" {
     try std.testing.expect(filled.g > 0.6 and empty.g < 0.3);
 }
 
-test "the bolt appears only on external power and the glyph stays centred in a taller frame" {
+test "the bolt appears only on external power and the glyph stays centered in a taller frame" {
     const colors = Colors.of(.{});
     const bolt = sample(99, 17, 1, .{ .percent = 50, .plugged = true }, colors);
     try std.testing.expect(bolt.a > 0.9 and bolt.g > 0.8 and bolt.r < 0.2);
@@ -249,13 +249,13 @@ test "paint draws the same artwork as sample, clipped to the badge, with the lab
     const h: i32 = @intFromFloat(@ceil((default_height + 20) * scale));
     const plain = try std.testing.allocator.alloc(u32, @intCast(w * h));
     defer std.testing.allocator.free(plain);
-    const labelled = try std.testing.allocator.alloc(u32, plain.len);
-    defer std.testing.allocator.free(labelled);
+    const labeled = try std.testing.allocator.alloc(u32, plain.len);
+    defer std.testing.allocator.free(labeled);
     @memset(plain, 0);
-    @memset(labelled, 0);
+    @memset(labeled, 0);
     var r = paint_mod.Renderer.init(plain, w, h, scale);
     paint(&r, 10, 10, .{ .percent = 80, .plugged = true, .label = false });
-    var rl = paint_mod.Renderer.init(labelled, w, h, scale);
+    var rl = paint_mod.Renderer.init(labeled, w, h, scale);
     paint(&rl, 10, 10, .{ .percent = 80, .plugged = true });
     // Nothing outside the frame.
     try std.testing.expectEqual(@as(u32, 0), plain[0]);
@@ -271,17 +271,17 @@ test "paint draws the same artwork as sample, clipped to the badge, with the lab
     var changed_inside = false;
     for (0..@intCast(h)) |iy| for (0..@intCast(w)) |ix| {
         const i = iy * @as(usize, @intCast(w)) + ix;
-        if (plain[i] == labelled[i]) continue;
+        if (plain[i] == labeled[i]) continue;
         const lx = (@as(f32, @floatFromInt(ix)) + 0.5) / scale - 10;
         try std.testing.expect(lx >= label_x - 1 and lx <= label_x + label_w + 1);
         changed_inside = true;
     };
     try std.testing.expect(changed_inside);
     // A scrolling host clips the percentage as well as the raster artwork.
-    @memset(labelled, 0);
+    @memset(labeled, 0);
     rl.clip = .{ .x = 10, .y = 10, .w = 30, .h = default_height };
     paint(&rl, 10, 10, .{ .percent = 80 });
     for (0..@intCast(h)) |iy| for (0..@intCast(w)) |ix| {
-        if (ix >= 60) try std.testing.expectEqual(@as(u32, 0), labelled[iy * @as(usize, @intCast(w)) + ix]);
+        if (ix >= 60) try std.testing.expectEqual(@as(u32, 0), labeled[iy * @as(usize, @intCast(w)) + ix]);
     };
 }

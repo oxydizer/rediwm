@@ -78,7 +78,7 @@ retained across events; availability is re-resolved on every remap.
 Remap triggers: device connect (existing), every `syncLayout` (existing),
 config reload (`applyInputConfig` branch), and every explicit change (shared
 mutation path). Changing a device's mapping first cancels its active points
-(`endPoint` with `cancelled=true`; pointer-emulated buttons release).
+(`endPoint` with `canceled=true`; pointer-emulated buttons release).
 
 Multi-device tracking: points are keyed by `(device, touch_id)`; a
 monotonic seat-global id is assigned for client-routed points so
@@ -142,7 +142,7 @@ in `src/input/AGENTS.md`.
 * **Assignment requires a currently available output**; stale names in the
   config file remain stored and displayed but cannot be newly assigned
   through Settings/IPC (avoid typos mapping a touchscreen to nothing).
-* Built-in-panel resolution keeps today's behaviour (name prefix match).
+* Built-in-panel resolution keeps today's behavior (name prefix match).
 * Fixture outputs are named `HEADLESS-n`; the built-in-panel path can only
   be exercised if the fixture can rename an output (`wlr_output_set_name`
   availability to be checked in Batch E; otherwise that path stays covered

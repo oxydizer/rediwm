@@ -6,5 +6,5 @@ Exec=@BINDIR@/rediwm-theme-editor
 Icon=rediwm-theme-editor
 Terminal=false
 Categories=Settings;DesktopSettings;
-Keywords=theme;appearance;colours;colors;neumorphism;relief;
+Keywords=theme;appearance;colors;colors;neumorphism;relief;
 StartupWMClass=rediwm-theme-editor

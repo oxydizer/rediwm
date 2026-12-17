@@ -1,5 +1,5 @@
 //! The Material layer: what makes a theme flat or neumorphic, apart from the
-//! per-item colours and sizes. Neumorphic means `relief_depth > 0`; each
+//! per-item colors and sizes. Neumorphic means `relief_depth > 0`; each
 //! item's Shape is its `*_relief` token. Going flat only zeroes the depth and
 //! keeps the shapes, so switching back restores the look. Only depends on
 //! `ui`.
@@ -80,7 +80,7 @@ pub fn toNeumorphic(t: Theme, depth: f32) Theme {
     return out;
 }
 
-/// Relief light and dark colours that read on `surface`, by its
+/// Relief light and dark colors that read on `surface`, by its
 /// luminance: on dark surfaces a faint white highlight and a strong dark
 /// shadow, on light ones a bright highlight and a shadow of the surface's
 /// own hue.
@@ -101,7 +101,7 @@ pub fn surfaceOf(t: Theme) [4]f32 {
     return out;
 }
 
-/// Relative luminance (WCAG) of an sRGB colour.
+/// Relative luminance (WCAG) of an sRGB color.
 pub fn luminance(value: [4]f32) f32 {
     var sum: f32 = 0;
     for (value[0..3], [_]f32{ 0.2126, 0.7152, 0.0722 }) |channel, weight| {
@@ -128,11 +128,11 @@ test "flat and back keeps every shape and the depth" {
 }
 
 test "every material key and shape names a token of its kind" {
-    for (keys) |key| try std.testing.expect(ui.theme_catalogue.find(key) != null);
-    for (neumorphic_shapes) |shape| try std.testing.expectEqual(ui.theme_catalogue.Kind.relief, ui.theme_catalogue.find(shape[0]).?.kind);
+    for (keys) |key| try std.testing.expect(ui.theme_catalog.find(key) != null);
+    for (neumorphic_shapes) |shape| try std.testing.expectEqual(ui.theme_catalog.Kind.relief, ui.theme_catalog.find(shape[0]).?.kind);
 }
 
-test "derived relief colours suit dark and light surfaces" {
+test "derived relief colors suit dark and light surfaces" {
     // The default glass surface over a dark app background is dark.
     try std.testing.expect(luminance(surfaceOf(.{})) < 0.08);
     const dark = derive(.{ 0.1, 0.1, 0.12, 1 });

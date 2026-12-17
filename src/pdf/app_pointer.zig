@@ -557,7 +557,7 @@ const dialog_footer = @import("ui").widgets.dialog_footer;
 pub const DialogAction = enum { cancel, unlock, close };
 pub const DialogFooter = dialog_footer.Footer(DialogAction);
 
-/// The 440 × 190 dialog card, centred.
+/// The 440 × 190 dialog card, centered.
 pub fn dialogCard(self: *const App) Rect {
     const dw: f64 = 440;
     const dh: f64 = 190;

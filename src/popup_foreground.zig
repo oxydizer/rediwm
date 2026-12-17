@@ -119,7 +119,7 @@ pub const Frame = struct {
         if (self.count == capacity) return false;
         const clip = if (body.effectiveClip()) |bounds| clipIntersection(ink, bounds) orelse return false else ink;
         const x = @max(0, floorInt(clip.x * self.factor));
-        // Neighbouring text lines share the same snapped edge even when
+        // Neighboring text lines share the same snapped edge even when
         // layout puts their boundary between two logical pixels.
         const y = @max(0, snapEdge(clip.y * self.factor));
         const right = @min(self.width, ceilInt((clip.x + clip.w) * self.factor));

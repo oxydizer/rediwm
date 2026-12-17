@@ -12,7 +12,7 @@ const TaskbarItems = @import("taskbar_items.zig").Config;
 pub const Layout = struct {
     taskbar_position: ?@import("types.zig").TaskbarPosition = null,
     taskbar_alignment: ?@import("types.zig").TaskbarAlignment = null,
-    /// Which section (left, centre or right) each taskbar item sits in, in
+    /// Which section (left, center or right) each taskbar item sits in, in
     /// what order and whether it shows: the `[compositor]` list's own syntax.
     taskbar_items: ?TaskbarItems = null,
     dock_enabled: ?bool = null,

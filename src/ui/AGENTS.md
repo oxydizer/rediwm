@@ -1,7 +1,7 @@
 # Shared widget internals
 
 The rules every caller follows (callback owners, one look per control, app
-text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
+text and colors, secrets) are in the root `AGENTS.md` ("Shared UI").
 
 * **Hover/selection outlines** use `widgets/highlight.zig` in Cairo item and
   sidebar rows and Settings navigation. `app_highlight_bevel` opts into straight
@@ -19,7 +19,7 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   `drawSidebarHover` and `drawSidebarSelected` are the Cairo apps' rows, also
   exported by `ui/cairo.zig`.
 * **Tooltips** (`widgets/tooltip.zig`) are one card: `look` from the host's
-  surface, ink and accent colours (`backed` only when a blur sits behind it),
+  surface, ink and accent colors (`backed` only when a blur sits behind it),
   `width`/`height` to size it, `paint` or `cairo.drawTooltip` to draw it,
   `wrap` for names and `blurRects` for a client's blur region. The host owns the
   delay and the placement. There is no widget-tree kind: nothing puts one in a
@@ -34,7 +34,7 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   highlight out; closing the menu resets it.
 * **The scrollbar** (`widgets/scrollbar.zig`, Files' look): a thumb (track-less
   unless painted track tokens or `scrollbar_track_relief` enable one; flat at `scrollbar_glow = 0`)
-  centred in a `gutter(scrollbar_width)` strip, thin at rest, widening and
+  centered in a `gutter(scrollbar_width)` strip, thin at rest, widening and
   tinting to the accent on hover/drag, holding a faint tint after a scroll.
   `Geometry.compute` gives the thumb for any axis and unit (pixels, or items
   for a strip that scrolls by item), `press` the grab-or-page decision, `Drag`
@@ -81,7 +81,7 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   (`slider.capture`/`restore` + `input.adoptHover`); an unnamed slider starts
   fresh.
 * **Switches slide** (`widgets/toggle.zig`): `ToggleData.knob` eases the
-  knob (and the track's off/on colour) over `slide_ms`, and `paint` takes the
+  knob (and the track's off/on color) over `slide_ms`, and `paint` takes the
   position (`Options.position`; null rests at `on`, which hand-laid panels such
   as the network popup still use). `scroll_container.stepBars` calls
   `toggle.step`, which retargets when `on` changed, repaints only on a changed
@@ -99,10 +99,10 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   does this beside its slider and switch capture, so a live Services update
   cannot discard an in-progress Notify choice. Restoring snaps the highlight
   to full opacity, so the rebuild does not replay its fade. Closing resets it.
-* **The colour picker** (`widgets/color_picker.zig`): the host owns the
-  `Picker` (HSV + opacity, the "before" colour, drag and key focus), lays it
+* **The color picker** (`widgets/color_picker.zig`): the host owns the
+  `Picker` (HSV + opacity, the "before" color, drag and key focus), lays it
   out with `Layout.of`, routes `press`/`drag`/`release`/`key` and paints it
-  with `paint` (Cairo, popup card colours). `Layout.hex` is the box for a hex
+  with `paint` (Cairo, popup card colors). `Layout.hex` is the box for a hex
   field: the host puts a shared `text_input` there (never a hand-drawn one),
   shows `formatHex`, and feeds typed text through `parseHex` and `set`. There is no
   widget-tree kind; the theme editor hosts it as a popup.

@@ -79,7 +79,7 @@ test "crossings and double lines" {
 
     const double = Canvas.init(9, 20);
     defer double.deinit();
-    double.draw(0x256c, 0, 0, 9, 20); // ╬: four inner corners, open centre
+    double.draw(0x256c, 0, 0, 9, 20); // ╬: four inner corners, open center
     try std.testing.expectEqual(@as(u64, 0b101000), double.row(0, 9));
     try std.testing.expectEqual(@as(u64, 0b101000), double.row(19, 9));
     try std.testing.expectEqual(@as(u64, 0b10100000000), double.column(0, 20));

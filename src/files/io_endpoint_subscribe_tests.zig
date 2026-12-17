@@ -102,6 +102,10 @@ test "subscriber: a snapshot with speed history, then changes, then the retireme
     const last = parsed[0].value.jobs[parsed[0].value.jobs.len - 1];
     try std.testing.expectEqualStrings("completed", last.state);
     try std.testing.expect(last.removed);
+
+    const wire = try @import("io_endpoint_wire.zig").formatEvent(allocator, .jobs, 1, &.{record(2, .canceled)}, null, null);
+    defer allocator.free(wire);
+    try std.testing.expect(std.mem.indexOf(u8, wire, "\"state\":\"cancelled\"") != null);
 }
 
 test "subscriber: falling behind the retired jobs it missed brings a new snapshot" {

@@ -348,7 +348,7 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
 fn placeCard(self: *Switcher, card: *Switcher.Card, sector: layout.Sector, depth: f64, progress: f64, hover: f32) void {
     const selected = self.cards.items[self.selected].id == card.id;
     // Hover reads as "click here to land on this one", the same promise the
-    // selected sector's own border makes, so both share its colour.
+    // selected sector's own border makes, so both share its color.
     const intensity: f32 = if (selected) 1 else hover;
     var color: [4]f32 = undefined;
     for (&color, theme.global.switcher_item_border, theme.global.switcher_selected_border) |*channel, base, accent| {
@@ -455,7 +455,7 @@ fn paintHub(self: *Switcher, server: *Server) !void {
         self.circle.hub_icon_source = card.icon_buffer;
     }
     icon.setDestSize(icon_size, icon_size);
-    // -78*s keeps the icon's vertical centre where it was before growing it,
+    // -78*s keeps the icon's vertical center where it was before growing it,
     // splitting the extra size between the title below and the arrow above.
     icon.node.setPosition(@divTrunc(self.width - icon_size, 2), x + @as(i32, @intFromFloat(diameter / 2 - 78 * factor)));
     if (self.circle.hub_key != key) {
