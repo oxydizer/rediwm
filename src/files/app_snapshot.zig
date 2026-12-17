@@ -453,13 +453,24 @@ fn buildMenu(self: *App, allocator: std.mem.Allocator, snapshot: *Snapshot) !voi
 }
 
 /// The shared small-dialog footers (`app_dialog_buttons.Footer`); the hosts
-/// with their own geometry (Properties, Open With, Git commit, the archive
-/// dialogs, the rename card) publish their own controls in the stage that
-/// migrates their tests.
+/// with their own geometry (Open With, Git commit, the archive dialogs, the
+/// rename card) publish their own controls in the stage that migrates their
+/// tests. Properties publishes now: its tests drive the title drag, the
+/// permission cells and the footer by identity.
 fn buildDialog(self: *App, allocator: std.mem.Allocator, snapshot: *Snapshot) !void {
     const dlg = self.dialog orelse return;
+    if (dlg.kind == .properties) {
+        const state = &(self.dialog.?.properties orelse return);
+        try buildPropertiesDialog(self, state, allocator, snapshot);
+        return;
+    }
+    if (dlg.kind == .open_with) {
+        const state = &(self.dialog.?.applications orelse return);
+        try buildOpenWithDialog(self, state, allocator, snapshot);
+        return;
+    }
     switch (dlg.kind) {
-        .open_with, .properties, .trash_properties, .trash_confirm, .git_commit, .create_archive, .archive_password, .rename, .git_switch => {
+        .open_with, .trash_properties, .trash_confirm, .git_commit, .create_archive, .archive_password, .rename, .git_switch => {
             snapshot.dialog = .{ .kind = try allocator.dupe(u8, @tagName(dlg.kind)), .buttons = &.{} };
             return;
         },
@@ -476,6 +487,101 @@ fn buildDialog(self: *App, allocator: std.mem.Allocator, snapshot: *Snapshot) !v
         });
     }
     snapshot.dialog = .{ .kind = try allocator.dupe(u8, @tagName(dlg.kind)), .buttons = try buttons.toOwnedSlice(allocator) };
+}
+
+/// The Properties card's actionable regions, from its own geometry: the
+/// title drag band (without the close button it carries), the footer and
+/// the nine permission cells by their Unix meaning (the same cell order
+/// the dialog's hit testing reads). A cell scrolled off the card is
+/// absent, never invisible — a strict helper must refuse it.
+fn buildPropertiesDialog(self: *App, state: *const @import("properties.zig").State, allocator: std.mem.Allocator, snapshot: *Snapshot) !void {
+    const geo = state.geometry(self.w, self.h);
+    const box = geo.box;
+    const metrics: @import("ui").window_chrome.Metrics = .{};
+    var buttons = std.ArrayList(DialogButton).empty;
+    errdefer buttons.deinit(allocator);
+    // The card's geometry is local to its box (that is how `hit` reads
+    // pointers back); published rects are translated to window space.
+    try buttons.append(allocator, .{
+        .id = "title",
+        .rect = .{
+            .x = box.x,
+            .y = box.y,
+            .w = geo.close.x,
+            .h = @floatFromInt(metrics.titlebarHeight()),
+        },
+    });
+    try buttons.append(allocator, .{
+        .id = "close",
+        .rect = .{ .x = box.x + geo.close.x, .y = box.y + geo.close.y, .w = geo.close.w, .h = geo.close.h },
+    });
+    if (state.selection.len == 0) {
+        try buttons.append(allocator, .{
+            .id = "open",
+            .rect = .{ .x = box.x + geo.open.x, .y = box.y + geo.open.y, .w = geo.open.w, .h = geo.open.h },
+        });
+    }
+    const permission_ids = [9][]const u8{
+        "owner_read",    "group_read",    "others_read",
+        "owner_write",   "group_write",   "others_write",
+        "owner_execute", "group_execute", "others_execute",
+    };
+    for (permission_ids, 0..) |id, cell| {
+        const rect = geo.permission(cell);
+        // A cell scrolled off the card is absent, never invisible — a
+        // strict helper must refuse it.
+        if (rect.y + rect.h <= 0 or rect.y >= box.h) continue;
+        try buttons.append(allocator, .{
+            .id = id,
+            .rect = .{ .x = box.x + rect.x, .y = box.y + rect.y, .w = rect.w, .h = rect.h },
+            .enabled = state.permissions_allowed,
+        });
+    }
+    snapshot.dialog = .{ .kind = "properties", .buttons = try buttons.toOwnedSlice(allocator) };
+}
+
+/// The Open With card's pointer controls, from its own geometry: the title
+/// drag band, the header close and the footer actions. The app rows and the
+/// search field stay keyboard-driven in the suites that use them.
+fn buildOpenWithDialog(self: *App, state: *const @import("open_with.zig").State, allocator: std.mem.Allocator, snapshot: *Snapshot) !void {
+    const geo = state.geometry(self.w, self.h);
+    const box = geo.box;
+    const metrics: @import("ui").window_chrome.Metrics = .{};
+    var buttons = std.ArrayList(DialogButton).empty;
+    errdefer buttons.deinit(allocator);
+    // The card's geometry is local to its box (that is how its hit testing
+    // reads pointers back); published rects are translated to window space.
+    try buttons.append(allocator, .{
+        .id = "title",
+        .rect = .{
+            .x = box.x,
+            .y = box.y,
+            .w = geo.close.x,
+            .h = @floatFromInt(metrics.titlebarHeight()),
+        },
+    });
+    const translated = struct {
+        fn rect(base: @import("ui").Rect, at: @import("ui").Rect) ?@TypeOf(base) {
+            if (at.w <= 0 or at.h <= 0) return null;
+            return .{ .x = base.x + at.x, .y = base.y + at.y, .w = at.w, .h = at.h };
+        }
+    }.rect;
+    if (translated(box, geo.close)) |rect| {
+        try buttons.append(allocator, .{ .id = "close", .rect = rect });
+    }
+    if (translated(box, geo.cancel)) |rect| {
+        try buttons.append(allocator, .{ .id = "cancel", .rect = rect });
+    }
+    if (translated(box, geo.open)) |rect| {
+        try buttons.append(allocator, .{ .id = "open", .rect = rect });
+    }
+    if (translated(box, geo.remember)) |rect| {
+        try buttons.append(allocator, .{ .id = "remember", .rect = rect });
+    }
+    if (translated(box, geo.more)) |rect| {
+        try buttons.append(allocator, .{ .id = "more", .rect = rect });
+    }
+    snapshot.dialog = .{ .kind = "open_with", .buttons = try buttons.toOwnedSlice(allocator) };
 }
 
 fn buildChooser(self: *App, allocator: std.mem.Allocator, snapshot: *Snapshot) !void {

@@ -303,6 +303,62 @@ test "snapshot audio buttons hit-test back in grid and list" {
     }
 }
 
+test "snapshot properties dialog controls hit-test back" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    var app = try app_tests.testApp();
+    defer app.deinit();
+    app.w = 960;
+    app.h = 540;
+    app.openProperties("/proc/version", null);
+    try std.testing.expect(app.dialog != null and app.dialog.?.kind == .properties);
+    const state = &app.dialog.?.properties.?;
+    var built = try build(&app, 0, 0);
+    defer built.deinit();
+    const snap = built.snapshot;
+    try std.testing.expect(snap.dialog != null);
+    try std.testing.expectEqualStrings("properties", snap.dialog.?.kind);
+    // The published ids, in the dialog's own cell order (read, write, execute
+    // across owner, group, others).
+    const permission_cells = [_][]const u8{
+        "owner_read",    "group_read",    "others_read",
+        "owner_write",   "group_write",   "others_write",
+        "owner_execute", "group_execute", "others_execute",
+    };
+    var seen_title = false;
+    var seen_close = false;
+    var seen_permissions: usize = 0;
+    for (snap.dialog.?.buttons) |button| {
+        const at = center(button.rect);
+        if (std.mem.eql(u8, button.id, "title")) {
+            // The drag band is the placement's, not the hit function's; its
+            // bounds are the card's top strip without the close button.
+            seen_title = true;
+            const geo = state.geometry(app.w, app.h);
+            try std.testing.expect(button.rect.y == geo.box.y);
+            try std.testing.expect(button.rect.x + button.rect.w <= geo.box.x + geo.close.x);
+            continue;
+        }
+        if (std.mem.eql(u8, button.id, "close")) {
+            seen_close = true;
+            try std.testing.expect(state.hit(app.w, app.h, at.x, at.y) == .close);
+            continue;
+        }
+        if (std.mem.eql(u8, button.id, "open")) {
+            try std.testing.expect(state.hit(app.w, app.h, at.x, at.y) == .open);
+            continue;
+        }
+        var cell: ?usize = null;
+        for (permission_cells, 0..) |id, index| {
+            if (std.mem.eql(u8, id, button.id)) cell = index;
+        }
+        seen_permissions += 1;
+        const target = state.hit(app.w, app.h, at.x, at.y);
+        try std.testing.expect(target == .permission and target.permission == cell.?);
+    }
+    try std.testing.expect(seen_title and seen_close);
+    try std.testing.expect(seen_permissions == 9);
+}
+
 test "snapshot menu rows hit-test back with action identity" {
     var app = try app_tests.testApp();
     defer app.deinit();

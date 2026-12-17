@@ -10,6 +10,7 @@ import time
 from PIL import Image, ImageChops
 
 from files_browser import wait_for
+from ui_driver import UIDriver, ClientTargetError
 from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +52,7 @@ def appimage_fixture(tmp):
     return folder, image, marker, icon.read_bytes()
 
 
-def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env):
+def check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env):
     # The AppImage's third context action integrates it without
     # executing it. All registrations remain in the private XDG dirs.
     ipc.action('key', {"keycode": 29, "pressed": True})
@@ -64,10 +65,12 @@ def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimag
     time.sleep(.3)
 
     def add_appimage():
-        click(260, 130, 273)
-        key(108)
-        key(108)
-        key(28)
+        # The AppImage's third context action integrates it without
+        # executing it; the row is chosen by action id.
+        ui.client_click(win, {"entry": {"name": appimage.name}}, button=0x111)
+        ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                       what="the AppImage context menu")
+        ui.client_click(win, {"menu": "add_application"})
 
     add_appimage()
     registered = lambda: list(apps.glob('rediwm-appimage-*.desktop'))
@@ -102,15 +105,17 @@ def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimag
     time.sleep(.5)
     assert len(registered()) == 1 and entry.read_text() == text, 'repeated Add duplicated the launcher'
     assert not appimage_marker.exists()
-    click(260, 130, 273)
-    key(28)  # The initial context action is Run after registration grants +x.
+    ui.client_click(win, {"entry": {"name": appimage.name}}, button=0x111)
+    ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                   what="the AppImage context menu")
+    ui.client_click(win, {"menu": "run"})
     wait_for(appimage_marker.exists, 'default context action did not run the AppImage')
     assert appimage_marker.read_text() == ''
     appimage_marker.unlink()
-    click(260, 130)
+    ui.client_click(win, {"entry": {"name": appimage.name}})
     time.sleep(.1)
     assert not appimage_marker.exists(), 'single click ran the executable AppImage'
-    click(260, 130)
+    ui.client_double_click(win, {"entry": {"name": appimage.name}})
     wait_for(appimage_marker.exists, 'double-click did not run the executable AppImage')
     assert appimage_marker.read_text() == ''
     appimage_marker.unlink()
@@ -145,8 +150,10 @@ def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimag
     wait_for(lambda: any(w['title'] == 'scripts — RediWM Files' for w in ipc.get_windows()),
              'script folder did not open')
     time.sleep(.3)
-    click(260, 130, 273)
-    key(28)
+    ui.client_click(win, {"entry": {"name": script.name}}, button=0x111)
+    ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                   what="the script context menu")
+    ui.client_click(win, {"menu": "open"})
     wait_for(lambda: opened.exists() and opened.read_text() == 'openscad\n' + str(script),
              'non-executable script did not open with its MIME default')
     assert not ran.exists()
@@ -154,13 +161,14 @@ def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimag
     key(63)  # F5
     time.sleep(.3)
     opened.unlink()
-    click(260, 130)
-    click(260, 130)
+    ui.client_double_click(win, {"entry": {"name": script.name}})
     wait_for(lambda: opened.exists() and opened.read_text() == 'openscad\n' + str(script),
              'double-click did not open the executable shell script with its MIME default')
     assert not ran.exists()
-    click(260, 130, 273)
-    key(28)
+    ui.client_click(win, {"entry": {"name": script.name}}, button=0x111)
+    ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                   what="the script context menu")
+    ui.client_click(win, {"menu": "run"})
     wait_for(lambda: ran.exists() and ran.read_text().strip() == str(scripts),
              'default context action did not run the script in its directory')
 
@@ -242,6 +250,7 @@ def run():
         client = None
         try:
             with IPCClient(tmp).connect() as ipc:
+                ui = UIDriver(ipc)
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 with (tmp / "files.log").open("w") as out:
                     client = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(home)],
@@ -256,17 +265,17 @@ def run():
                 def key(code):
                     for pressed in (True, False):
                         ipc.action('key', {"keycode": code, "pressed": pressed})
-
-                def click(x, y, button=272):
-                    ipc.move_cursor(int(box["x"] + x), int(box["y"] + y))
-                    for pressed in (True, False):
-                        ipc.action('pointer_button', {"button": button, "pressed": pressed})
+                def menu_key():
+                    # The keyboard context menu is Shift+F10; the Menu key
+                    # itself is not in the compositor's keymap.
+                    ipc.action('key', {"keycode": 42, "pressed": True})
+                    key(68)
+                    ipc.action('key', {"keycode": 42, "pressed": False})
 
                 if unknown_type_only:
                     towatch = home / "towatch"
                     marker.unlink(missing_ok=True)
-                    click(504, 218)
-                    click(504, 218)
+                    ui.client_double_click(win, {"entry": {"name": "towatch"}})
                     time.sleep(.2)
                     key(103)  # Up: Existing link handler -> celluloid.
                     key(103)  # Up: celluloid -> Alternate Editor.
@@ -279,12 +288,12 @@ def run():
                     print("PASS: unknown-type double-click opens Alternate Editor")
                     return
                 if not open_with_only and "--appimage-only" in sys.argv:
-                    check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env)
+                    check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env)
                     print("PASS: AppImage context action, metadata, defaults, idempotence, browser callback and catalogue launch")
                     return
                 def picker():
                     key(102)  # Home selects the first file.
-                    key(127)  # Open its context menu.
+                    menu_key()  # Open its context menu.
                     key(108)  # Open With is exactly one row below Open.
                     key(28)
                     time.sleep(.15)
@@ -365,39 +374,45 @@ def run():
                     return
 
                 screenshot = tmp / "icons.png"
-                grid_row_height = 80  # 72 px card plus 8 px gap
+                # The icon glyph's centre sits at a fixed offset inside the
+                # card; the card itself is the entry's published rect, so
+                # the probe follows layout changes.
+                icon_offset = (50, 44)
                 expected = [(255, 0, 0), (0, 0, 255), (255, 0, 255), (0, 255, 0)]
                 def correct_icons():
                     screenshot.unlink(missing_ok=True)
                     ipc.screenshot(path=str(screenshot))
+                    snap = ui.client_snapshot(win)
                     with Image.open(screenshot) as image:
-                        # One navigation row: the icon band sits 40 px higher.
-                        return all(image.convert("RGB").getpixel((int(box["x"] + 278 + i % 3 * 239),
-                            int(box["y"] + 106 + i // 3 * grid_row_height))) == colour for i, colour in enumerate(expected))
+                        pixels = image.convert("RGB")
+                        return all(pixels.getpixel((int(box["x"] + entry["rect"]["x"] + icon_offset[0]),
+                                                   int(box["y"] + entry["rect"]["y"] + icon_offset[1]))) == colour
+                                   for entry, colour in zip(snap["entries"], expected))
                 if "--properties-only" not in sys.argv:
                     wait_for(correct_icons, "MIME/app/fallback icon pixels differ")
                     # Real GIO opening must honor the same association, including %f
                     # argument handling for spaces and punctuation in the filename.
-                    for i, name, app in ((0, "a model #.scad", "openscad"), (2, "c.override", "override")):
+                    for name, app in (("a model #.scad", "openscad"), ("c.override", "override")):
                         marker.unlink(missing_ok=True)
-                        ipc.move_cursor(int(box["x"] + 260 + i * 239), int(box["y"] + 130))
-                        for pressed in (True, False):
-                            ipc.action('pointer_button', {"button": 272, "pressed": pressed})
+                        ui.client_click(win, {"entry": {"name": name}})
                         for pressed in (True, False):
                             ipc.action('key', {"keycode": 28, "pressed": pressed})
                         wait_for(lambda: marker.exists(), "associated application was not launched")
                         assert marker.read_text() == app + '\n' + str(home / name), marker.read_text()
-                def drag_title(x, y, dx, dy):
+                def drag_dialog(dx, dy):
+                    # The open modal's title band, resolved by identity; the
+                    # drag delta is the subject, so the card must follow it.
+                    band = ui.client_locate(win, {"dialog": "title"})
+                    x, y = ui.client_point(win, band)
                     path = tmp / "dialog-drag.png"
                     path.unlink(missing_ok=True)
                     ipc.screenshot(path=str(path))
                     with Image.open(path) as image:
-                        region = (int(box["x"] + x - 10), int(box["y"] + y - 5),
-                                  int(box["x"] + x + 110), int(box["y"] + y + 15))
+                        region = (int(x - 10), int(y - 5), int(x + 110), int(y + 15))
                         before = image.convert("RGB").crop(region)
-                    ipc.move_cursor(int(box["x"] + x), int(box["y"] + y))
+                    ipc.move_cursor(int(x), int(y))
                     ipc.action('pointer_button', {"button": 272, "pressed": True})
-                    ipc.move_cursor(int(box["x"] + x + dx), int(box["y"] + y + dy))
+                    ipc.move_cursor(int(x + dx), int(y + dy))
                     ipc.action('pointer_button', {"button": 272, "pressed": False})
                     time.sleep(.2)
                     path.unlink(missing_ok=True)
@@ -411,25 +426,28 @@ def run():
                 # change only the chosen bit, and Alt+Enter opens the same card.
                 target = home / 'a model #.scad'
                 target.chmod(0o640)
-                click(260, 130, 273)
-                key(103)  # Up wraps from Open to Properties.
-                key(28)
+                ui.client_click(win, {"entry": {"name": target.name}}, button=0x111)
+                ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                               what="the file context menu")
+                ui.client_click(win, {"menu": "properties"})
+                ui.wait_client(win, lambda s: s.get("dialog", {}).get("kind") == "properties",
+                               what="the Properties card")
                 time.sleep(.2)
                 preview = os.environ.get("REDIWM_PROPERTIES_PREVIEW")
                 if preview:
                     Path(preview).unlink(missing_ok=True)
                     ipc.screenshot(path=preview)
                 # Moving the card must also move its permission hit targets.
-                drag_title(320, 30, 70, 0)
-                click(495, 502)  # Owner Execute.
+                drag_dialog(70, 0)
+                ui.client_click(win, {"dialog": "owner_execute"})
                 wait_for(lambda: target.stat().st_mode & 0o777 == 0o740,
                          "Properties did not toggle owner execute")
-                click(495, 502)
+                ui.client_click(win, {"dialog": "owner_execute"})
                 wait_for(lambda: target.stat().st_mode & 0o777 == 0o640,
                          "Properties changed unrelated permission bits")
-                click(740, 35)  # Close uses the moved chrome position.
+                ui.client_click(win, {"dialog": "close"})  # Uses the moved position.
                 time.sleep(.2)
-                click(260, 130)
+                ui.client_click(win, {"entry": {"name": target.name}})
                 ipc.action('key', {"keycode": 56, "pressed": True})
                 key(28)
                 ipc.action('key', {"keycode": 56, "pressed": False})
@@ -455,9 +473,10 @@ def run():
                 key(1)
                 time.sleep(.2)
                 # The bottom row remains keyboard accessible at minimum size.
-                click(260, 130, 273)
-                key(103)
-                key(28)
+                ui.client_click(win, {"entry": {"name": target.name}}, button=0x111)
+                ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                               what="the file context menu")
+                ui.client_click(win, {"menu": "properties"})
                 ipc.action('set_window_size', {"id": win["id"], "width": 360, "height": 280})
                 time.sleep(.3)
                 for _ in range(10):
@@ -478,9 +497,9 @@ def run():
                 second = home / "b.specific"
                 target.chmod(0o1640)
                 second.chmod(0o740)
-                click(260, 130)
+                ui.client_click(win, {"entry": {"name": target.name}})
                 ipc.action('key', {"keycode": 29, "pressed": True})
-                click(499, 130)
+                ui.client_click(win, {"entry": {"name": second.name}})
                 ipc.action('key', {"keycode": 29, "pressed": False})
                 ipc.action('key', {"keycode": 56, "pressed": True})
                 key(28)
@@ -499,7 +518,7 @@ def run():
                 wait_for(lambda: (target.stat().st_mode & 0o7777, second.stat().st_mode & 0o7777)
                                  == (0o1640, 0o640), "checked Owner Execute did not clear on both files")
                 key(1)
-                click(260, 130)
+                ui.client_click(win, {"entry": {"name": target.name}})
                 target.chmod(0o640)
                 if "--properties-only" in sys.argv:
                     print("PASS: single- and multi-selection Properties")
@@ -508,7 +527,7 @@ def run():
                 # Cancel preserves the association and launches nothing.
                 marker.unlink()
                 picker()
-                drag_title(300, 47, 70, 0)  # The six-row picker has little vertical travel.
+                drag_dialog(70, 0)  # The six-row picker has little vertical travel.
                 preview = os.environ.get("REDIWM_OPEN_WITH_PREVIEW")
                 if preview:
                     ipc.screenshot(path=preview)
@@ -520,16 +539,13 @@ def run():
 
                 check_picker_search()
 
-                # Pointer targets remain aligned when the modal is compact.
+                # Pointer targets remain aligned when the modal is compact:
+                # the close control resolves from the compact geometry, and
+                # the strict point check would fail if it were misaligned.
                 picker()
                 ipc.action('set_window_size', {"id": win["id"], "width": 360, "height": 280})
                 time.sleep(.3)
-                small = ipc.get_window_debug(win["id"])["client_box"]
-                # Same geometry as the compact modal: right edge is 12 px in,
-                # the header close control follows the shared chrome metrics.
-                ipc.move_cursor(int(small["x"] + small["width"] - 43), int(small["y"] + 33))
-                for pressed in (True, False):
-                    ipc.action('pointer_button', {"button": 272, "pressed": pressed})
+                ui.client_click(win, {"dialog": "close"})
                 ipc.action('set_window_size', {"id": win["id"], "width": 960, "height": 540})
                 time.sleep(.3)
                 box = ipc.get_window_debug(win["id"])["client_box"]
@@ -541,7 +557,7 @@ def run():
                 key(63)
                 time.sleep(.4)
                 key(107)  # End selects the new PDF.
-                key(127)  # Keyboard context menu.
+                menu_key()  # Keyboard context menu.
                 key(108)
                 key(28)
                 all_apps()  # Initially select Alternate Editor.
@@ -567,8 +583,7 @@ def run():
                 key(63)  # Refresh the directory listing.
                 time.sleep(.4)
                 marker.unlink(missing_ok=True)
-                click(738, 130 + grid_row_height)
-                click(738, 130 + grid_row_height)
+                ui.client_double_click(win, {"entry": {"name": video.name}})
                 wait_for(marker.exists, "double-click ignored the video MIME default")
                 assert marker.read_text() == 'celluloid\n' + str(video)
 
@@ -580,8 +595,7 @@ def run():
                 key(63)  # Refresh the directory listing.
                 time.sleep(.4)
                 marker.unlink(missing_ok=True)
-                click(738, 130 + grid_row_height)
-                click(738, 130 + grid_row_height)
+                ui.client_double_click(win, {"entry": {"name": towatch.name}})
                 time.sleep(.2)
                 key(28)  # Alternate Editor is first in the unfiltered app list.
                 wait_for(marker.exists,
@@ -593,13 +607,14 @@ def run():
                 folder.mkdir()
                 key(63)  # F5 refresh.
                 time.sleep(.4)
-                click(260, 130, 273)
-                key(108)
-                key(28)
+                ui.client_click(win, {"entry": {"name": folder.name}}, button=0x111)
+                ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                               what="the folder context menu")
+                ui.client_click(win, {"menu": "cut"})
                 key(28)  # Open the selected folder; a modal would intercept this.
                 wait_for(lambda: any(w['title'] == '0-folder — RediWM Files' for w in ipc.get_windows()),
                          "folder context menu unexpectedly opened an app picker")
-                check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env)
+                check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env)
                 assert client.poll() is None
                 print("PASS: MIME icons, Properties, Open With, default persistence, AppImage registration and URL callbacks")
         except Exception:
