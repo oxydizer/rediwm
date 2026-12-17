@@ -232,7 +232,9 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   the host's `REDIWM_THEME`/`REDIWM_CONFIG` are dropped. `rediwm` from the
   editor's own directory (else PATH) with `WLR_BACKENDS=wayland`, in its own
   process group; autostart opens the widget factory, Files and
-  `rediwm-msg open-control-center`. Edits reach it at most every 120 ms: the
+  `rediwm-msg open-control-center`. The first-session welcome is marked as
+  seen in the private state dir (it covered the preview and held the
+  Control Center). Edits reach it at most every 120 ms: the
   pack first, then `config.toml` (the watcher sees only that directory). Its
   exit is watched through a pidfd; stopping signals the group and removes the
   directory.

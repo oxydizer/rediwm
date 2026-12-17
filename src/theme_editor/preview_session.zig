@@ -64,9 +64,10 @@ pub const Session = struct {
         if (std.c.mkdir(try a.dupeSentinel(u8, root, 0), 0o700) != 0) return error.CannotCreateSandbox;
         self.dir = root;
         errdefer self.removeDir();
-        for ([_][]const u8{ "config/rediwm", "data/rediwm/themes/" ++ pack_id, "state", "cache" }) |sub| {
+        for ([_][]const u8{ "config/rediwm", "data/rediwm/themes/" ++ pack_id, "state/rediwm", "cache" }) |sub| {
             try Io.Dir.cwd().createDirPath(self.io, try std.fs.path.join(a, &.{ root, sub }));
         }
+        try skipWelcome(self.io, a, root);
         try self.writeTheme(a, pack_text);
         if (assets_from.len > 0) packs.copyAssets(self.io, assets_from, try std.fs.path.join(a, &.{ root, "data/rediwm/themes", pack_id })) catch |err| {
             std.log.warn("theme editor: preview without the pack's assets: {s}", .{@errorName(err)});
@@ -184,6 +185,17 @@ pub const Session = struct {
     }
 };
 
+/// A fresh state directory means a first session, whose welcome would cover
+/// the preview (and hold the Control Center, so Settings would not open):
+/// mark it as seen, as `control_center/welcome.zig` does once shown.
+fn skipWelcome(io: Io, a: A, root: []const u8) !void {
+    const marker = try std.fs.path.join(a, &.{ root, "state/rediwm", welcome_marker });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = marker, .data = "" });
+}
+
+/// The file `control_center/welcome.zig` looks for in rediwm's state directory.
+const welcome_marker = "welcome-shown";
+
 /// Writes `path` through a temporary file and a rename, so readers never see
 /// half a file and the watcher sees one `moved_to`.
 fn replaceFile(io: Io, a: A, path: []const u8, data: []const u8) !void {
@@ -208,6 +220,9 @@ test "the sandbox's files: the draft pack, then a config naming it" {
     try session.update(text);
     try session.writeTheme(a, text);
     try session.writeConfig(a);
+    try tmp.dir.createDirPath(io, "state/rediwm");
+    try skipWelcome(io, a, root);
+    _ = try tmp.dir.statFile(io, "state/rediwm/" ++ welcome_marker, .{});
     const config = try tmp.dir.readFileAlloc(io, "config/rediwm/config.toml", a, .limited(4096));
     try std.testing.expect(std.mem.indexOf(u8, config, "base = \"editor-draft\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, config, "cmd = \"rediwm-widget-factory\"") != null);
