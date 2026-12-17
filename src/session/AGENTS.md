@@ -106,3 +106,11 @@ ext-session-lock) are in the root `AGENTS.md`.
   Named saves still complete synchronously. Run
   `python3 tests/workspaces.py --persistence-only` for blocked sync, shutdown
   and restart coverage.
+
+## Managed session logs
+
+* Keep compositor stdout and stderr off the regular log file. The supervisor
+  owns one nonblocking socket relay across compositor restarts. Only its
+  worker writes to disk, including output from native libraries. The bounded
+  socket can drop or truncate log output under pressure. Do not make the
+  producer wait for room. Logout only waits briefly for the worker to drain.

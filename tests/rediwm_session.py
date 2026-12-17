@@ -192,6 +192,86 @@ def test_previous_log_rotated_once_per_login():
     print("rediwm-session: session.log rotates to session.previous.log once per login")
 
 
+def test_stalled_log_does_not_block_session(shutdown_while_stalled=False):
+    with tempfile.TemporaryDirectory(prefix="rediwm-session-log-") as directory:
+        tmp = Path(directory)
+        wrapper, fake = build_wrapper(tmp, "")
+        home = tmp / "home"
+        home.mkdir()
+        hook = tmp / "session-log-hook.so"
+        subprocess.run(
+            ["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+             str(Path(__file__).with_name("session_log_hook.c")), "-o", str(hook), "-ldl"],
+            check=True,
+        )
+        sink = home / ".local/state/rediwm/session.log"
+        entered, release, ready = (tmp / name for name in ("entered", "release", "ready"))
+        env = {
+            **isolated_env(home),
+            "LD_PRELOAD": str(hook),
+            "TEST_LOG_SINK": str(sink),
+            "TEST_LOG_ENTERED": str(entered),
+            "TEST_LOG_RELEASE": str(release),
+        }
+        fake.write_text(f'''#!{sys.executable}
+import os, socket, time
+from pathlib import Path
+os.write(1, b"test stdout\\n")
+os.write(2, b"test stderr\\n")
+while not Path({str(entered)!r}).exists():
+    time.sleep(0.001)
+for fd in (1, 2):
+    for _ in range(1024):
+        try:
+            os.write(fd, b"z" * 8192)
+        except BlockingIOError:
+            break
+    else:
+        raise AssertionError("the producer was not bounded")
+s = socket.socket(fileno=int(os.environ["REDIWM_SESSION_FD"]))
+s.settimeout(4)
+s.send(b"{{}}")
+assert s.recv(32) == b"ready"
+Path({str(ready)!r}).touch()
+if not {shutdown_while_stalled!r}:
+    while not Path({str(release)!r}).exists():
+        time.sleep(0.001)
+    while True:
+        try:
+            os.write(2, b"logged after release\\n")
+            break
+        except BlockingIOError:
+            time.sleep(0.001)
+''')
+        fake.chmod(0o755)
+        with subprocess.Popen([str(wrapper)], env=env, start_new_session=True) as proc:
+            try:
+                deadline = time.monotonic() + 8
+                while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert entered.exists(), "the test did not stall a write to session.log"
+                assert ready.exists(), "a stalled session.log blocked startup or the readiness handshake"
+                if not shutdown_while_stalled:
+                    release.touch()
+                assert proc.wait(timeout=4) == 0
+                if not shutdown_while_stalled:
+                    log = sink.read_bytes()
+                    for marker in (b"test stdout", b"test stderr", b"logged after release"):
+                        assert marker in log, marker
+            finally:
+                release.touch()
+                if proc.poll() is None:
+                    try:
+                        proc.wait(timeout=4)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+    print("rediwm-session: " + (
+        "logout is bounded while the log sink is stalled" if shutdown_while_stalled
+        else "stalled log leaves both output streams and readiness nonblocking"
+    ))
+
+
 def test_compositor_environment():
     with tempfile.TemporaryDirectory(prefix="rediwm-session-test-") as directory:
         tmp = Path(directory)
@@ -257,6 +337,11 @@ def test_adopted_orphans_are_reaped():
 
 
 if __name__ == "__main__":
+    if "--logging-only" in sys.argv[2:]:
+        test_previous_log_rotated_once_per_login()
+        test_stalled_log_does_not_block_session()
+        test_stalled_log_does_not_block_session(shutdown_while_stalled=True)
+        raise SystemExit(0)
     test_clean_exit_does_not_restart()
     test_sigterm_does_not_restart()
     test_crash_restarts_then_recovers()
@@ -266,3 +351,6 @@ if __name__ == "__main__":
     test_renderer_fallback()
     test_compositor_environment()
     test_adopted_orphans_are_reaped()
+    if sys.platform == "linux":
+        test_stalled_log_does_not_block_session()
+        test_stalled_log_does_not_block_session(shutdown_while_stalled=True)
