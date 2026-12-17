@@ -537,6 +537,41 @@ itself spans four layout configurations (960, 1200, 560 and 460 px
 widths) in one run. ReleaseSafe qualification stays deferred to Stage 5
 with the rest of the final gate.
 
+### Stage 4 record
+
+#### Batch A — trash and folder sizes
+
+- `files_folder_sizes.py`: the client-side app menu opens through the
+  compositor widget tree's named `tab_leading` button and its rows are
+  chosen by action id (`{"menu": "auto_sizes"}`). This reconciles the
+  baseline failure: the old `client+(90,+152)` row offset landed on the
+  wrong row, so `files_auto_folder_sizes` never persisted. The suite now
+  passes.
+- `files_trash.py`: the one coupled interaction (the sidebar Trash row's
+  right-click and its place menu) is semantic
+  (`{"sidebar": {"kind": "builtin", "id": "Trash"}}` then
+  `{"menu": "properties"}`), the delete and Empty Trash confirmations
+  are waited on by dialog kind, and the listing-refresh sleeps became
+  bounded snapshot waits. Two findings:
+  - The suite's `MENU = 127` was a dead keycode (KEY_COMPOSE; the Menu
+    key is not in the compositor's keymap) — its context menus never
+    opened, which is what the baseline failure at "Restore did not put
+    a.txt back" actually was. The keyboard menu is Shift+F10
+    (`files_browser.py`'s channel); with it the whole flow passes.
+  - **Product finding for the owner (one guard left failing on
+    purpose):** Empty Trash is native on Linux since #198
+    (`rediwm_trash_empty` removes each item with its pinned metadata
+    and the size cache), but the Linux branch skips the
+    `trash.sweepOrphans` step the non-Linux gio path runs —
+    `sweepOrphans` has exactly one production caller, the non-Linux
+    branch of `io_deletion.emptyTrash`. Orphaned metadata (the
+    fixture's `ghost.txt.trashinfo`) therefore survives Empty Trash on
+    Linux, while the area note and the FreeBSD path say no metadata
+    outlives its item. The suite asserts the documented contract at
+    exactly that point, with a message naming the divergence, and
+    fails there until the owner decides: restore the sweep or bless
+    the divergence. Nothing was patched on this branch.
+
 ### Coordination and migration notes
 
 - **Stage 3 pilots** (`files_audio`, `files_relaunch_input`) are migrated

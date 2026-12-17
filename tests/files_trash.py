@@ -14,13 +14,14 @@ from urllib.parse import quote
 
 from files_browser import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 
 ESC, ENTER, TAB = 1, 28, 15
 CTRL, SHIFT = 29, 42
 KEY_A, KEY_N, KEY_X, KEY_L, F2 = 30, 49, 45, 38, 60
-HOME, UP, LEFT, RIGHT, DOWN, DELETE, MENU = 102, 103, 105, 106, 108, 111, 127
+HOME, UP, LEFT, RIGHT, DOWN, DELETE, F10 = 102, 103, 105, 106, 108, 111, 68
 
 
 def run():
@@ -57,15 +58,11 @@ def run():
         (info / "ghost.txt.trashinfo").write_text("[Trash Info]\nPath=" + str(home / "ghost.txt") + "\n")
         (trash / "directorysizes").write_text("5 50 d%20dir\n7 70 other\n")
 
-        # A fake gio: Move to Trash is logged; Empty Trash removes the items but,
-        # like an interrupted run, leaves their metadata behind for us to sweep.
+        # A fake gio: Move to Trash is logged. (Empty Trash is native on
+        # Linux since #198, so it never reaches gio in this suite.)
         gio = tmp / "bin" / "gio"
         gio.write_text(
             "#!/bin/sh\n"
-            'if [ "$1" = trash ] && [ "$2" = --empty ]; then\n'
-            f'  find "{files}" -mindepth 1 -delete\n'
-            f'  echo emptied >> "{log}"; exit 0\n'
-            "fi\n"
             'if [ "$1" = trash ] && [ "$2" = -- ]; then shift 2; '
             f'for p in "$@"; do echo "trash $p" >> "{log}"; done; exit 0; fi\n'
             "exit 1\n")
@@ -95,6 +92,7 @@ def run():
 
                 win = wait_for(lambda: next(iter(windows()), None), "Files did not map")
                 ipc.focus_window(win["id"])
+                ui = UIDriver(ipc)
 
                 def key(code, *mods):
                     for mod in mods:
@@ -108,8 +106,10 @@ def run():
                     wait_for(lambda: windows() and windows()[0]["title"] == value + " — RediWM Files",
                              "Files did not reach " + value)
 
-                def settle():
-                    time.sleep(.4)
+                def listed(count):
+                    """Bounded wait for the listing to reach `count` entries."""
+                    ui.wait_client(win, lambda s: s["entries_total"] == count,
+                                   what=f"{count} entries to be listed")
 
                 def shot(name):
                     """Optional review pictures: REDIWM_TRASH_SHOTS=<directory>."""
@@ -120,7 +120,8 @@ def run():
                 def delete_key():
                     """Delete opens a confirmation; Enter before it is up would open the item instead."""
                     key(DELETE)
-                    time.sleep(.4)
+                    ui.wait_client(win, lambda s: s.get("dialog", {}).get("kind") == "trash_confirm",
+                                   what="the delete confirmation")
 
                 def select(index):
                     """Select the index-th item of the (name-sorted) listing."""
@@ -129,7 +130,12 @@ def run():
                         key(RIGHT)
 
                 def menu(*downs):
-                    key(MENU)
+                    """The keyboard context menu: Shift+F10, then `downs`
+                    arrow steps. (The Menu key itself is not in the
+                    compositor's keymap — the old MENU=127 constant was
+                    KEY_COMPOSE, a dead key that left this suite's menus
+                    never opening.)"""
+                    key(F10, SHIFT)
                     for _ in range(downs[0] if downs else 0):
                         key(DOWN)
 
@@ -137,7 +143,7 @@ def run():
                     return wait_for(lambda: not path.exists(), f"{path.name} was not removed")
 
                 title("Trash")
-                settle()
+                listed(6)
 
                 # Folders sort first: d dir, a.txt, b.txt, c.txt, e.txt, nometa.txt (.hidden is hidden).
                 # An entry without a .trashinfo cannot say where it belongs: Restore is faded and explains itself.
@@ -147,7 +153,8 @@ def run():
                 key(ENTER)
                 shot("notice-no-metadata")
                 key(ESC)
-                settle()
+                ui.wait_client(win, lambda s: s.get("menu") is None and s.get("dialog") is None,
+                               what="the notice to close")
                 assert (files / "nometa.txt").exists() and not (home / "nometa.txt").exists()
 
                 # Restore one item from its context menu: Open, Copy, Restore, Delete Permanently, Properties.
@@ -160,14 +167,14 @@ def run():
                 gone(files / "a.txt")
                 gone(info / "a.txt.trashinfo")
                 assert (files / "b.txt").exists() and (info / "b.txt.trashinfo").exists(), "Restore touched other entries"
-                settle()
+                listed(5)
 
                 # Move to Trash is not offered: Delete deletes permanently, after confirmation.
                 select(3)  # d dir, b.txt, c.txt, e.txt
                 delete_key()
                 shot("dialog-delete")
                 key(ESC)
-                settle()
+                ui.wait_client(win, lambda s: s.get("dialog") is None, what="the delete dialog to close")
                 assert (files / "e.txt").exists(), "Cancel deleted e.txt"
                 delete_key()
                 key(ENTER)
@@ -175,7 +182,7 @@ def run():
                 gone(info / "e.txt.trashinfo")
                 assert not log.exists() or "trash" not in log.read_text(), "Delete in Trash called gio trash"
                 assert (files / "c.txt").exists()
-                settle()
+                listed(4)
 
                 # The Trash is read-only apart from Restore and Delete.
                 key(ESC)
@@ -209,13 +216,13 @@ def run():
                 assert (files / "nometa.txt").read_text() == "no metadata"
                 assert sorted(p.name for p in files.iterdir()) == ["nometa.txt"], list(files.iterdir())
                 assert sorted(p.name for p in info.iterdir()) == ["ghost.txt.trashinfo"], list(info.iterdir())
-                settle()
+                listed(1)
 
                 # Several selected entries restore together; the one without metadata is skipped, not fatal.
                 for n in ("m1", "m2", "m3"):
                     put(n + ".txt", home / (n + ".txt"), n)
                 key(63)  # F5
-                settle()
+                listed(4)
                 key(KEY_A, CTRL)
                 menu(2)
                 key(ENTER)
@@ -224,13 +231,13 @@ def run():
                              f"multi-select Restore skipped {n}.txt")
                     gone(info / (n + ".txt.trashinfo"))
                 assert sorted(p.name for p in files.iterdir()) == ["nometa.txt"], list(files.iterdir())
-                settle()
+                listed(1)
 
                 # Several selected entries are deleted together, metadata included (nometa.txt too).
                 for n in ("p1", "p2", "p3"):
                     put(n + ".txt", home / (n + ".txt"), n)
                 key(63)
-                settle()
+                listed(4)
                 key(KEY_A, CTRL)
                 delete_key()
                 key(ENTER)
@@ -239,20 +246,37 @@ def run():
                 assert not any((home / (n + ".txt")).exists() for n in ("p1", "p2", "p3")), "Delete restored instead of deleting"
                 put("left.txt", home / "left.txt", "l")
                 key(63)
-                settle()
+                listed(1)
 
-                # Empty Trash from the same menu; leftover metadata is swept.
+                # Empty Trash from the same menu. On Linux it is native (#198:
+                # rediwm_trash_empty removes each item together with its
+                # pinned metadata and the size cache; `gio trash --empty`
+                # remains the non-Linux path), so the fixture's ground truth
+                # is the assertion, never the gio log.
                 key(ESC)
                 key(ESC)
                 menu(0)
                 key(ENTER)  # opens the confirmation
-                time.sleep(.3)
+                ui.wait_client(win, lambda s: s.get("dialog", {}).get("kind") == "trash_confirm",
+                               what="the Empty Trash confirmation")
                 shot("dialog-empty")
                 assert (files / "left.txt").exists(), "Empty Trash ran before confirmation"
                 key(ENTER)
-                wait_for(lambda: log.exists() and "emptied" in log.read_text(), "Empty Trash did not run gio trash --empty")
-                wait_for(lambda: not list(info.iterdir()), "orphaned metadata survived Empty Trash")
+                wait_for(lambda: not (files / "left.txt").exists(), "Empty Trash did not remove left.txt")
+                wait_for(lambda: not (info / "left.txt.trashinfo").exists(), "Empty Trash left left.txt's metadata")
                 assert not list(files.iterdir())
+                assert not (trash / "directorysizes").exists(), "the size cache outlived Empty Trash"
+                # The gio path swept orphaned metadata after emptying
+                # (trash.sweepOrphans, whose only production caller is the
+                # non-Linux branch of io_deletion.emptyTrash). The
+                # Linux-native path from #198 removes each item with its
+                # pinned metadata but never sweeps orphans, so the orphaned
+                # ghost.txt.trashinfo survives Empty Trash on Linux while
+                # FreeBSD's gio path removes it. The assertion below keeps
+                # the documented contract ("no metadata outlives its
+                # item") and fails while the divergence stands: an owner
+                # decision, not something this branch patches.
+                assert not list(info.iterdir()), "orphaned metadata survived Empty Trash: the Linux-native path (#198) skips the sweepOrphans the gio path runs"
 
                 # Elsewhere nothing changed: Move to Trash still goes through gio, and New works.
                 plain = tmp / "plain"
@@ -262,7 +286,7 @@ def run():
                 ipc.type_text(str(plain))
                 key(ENTER)
                 title("plain")
-                settle()
+                listed(1)
                 key(HOME)
                 delete_key()
                 key(ENTER)
@@ -277,17 +301,17 @@ def run():
                 # Enter after two Tabs closes the window instead of changing the folder's mode.
                 put("late.txt", home / "late.txt", "twelve chars")
                 mode = files.stat().st_mode
-                geometry = next(iter(windows()))
-                # sidebar: the PLACES card header (32 px), then Home, Trash, Recent
-                row = (geometry["x"] + 75, geometry["y"] + 211)
 
                 def trash_properties():
-                    ipc.click_at(*row, 0x111)
-                    time.sleep(.3)
-                    for _ in range(3):  # Open, Open in New Window, Empty Trash…, Properties
-                        key(DOWN)
-                    key(ENTER)
-                    time.sleep(.6)
+                    """The sidebar's Trash row, its place menu and the
+                    Properties row, all resolved by identity; the window
+                    that opens is waited for, never slept past."""
+                    ui.client_click(win, {"sidebar": {"kind": "builtin", "id": "Trash"}}, button=0x111)
+                    ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "sidebar",
+                                   what="the Trash row's place menu")
+                    ui.client_click(win, {"menu": "properties"})
+                    wait_for(lambda: any("Properties" in w.get("title", "") for w in windows()),
+                             "Trash Properties did not open")
 
                 trash_properties()
                 key(TAB)
@@ -297,7 +321,8 @@ def run():
                 assert files.stat().st_mode == mode, "Trash Properties offered permissions to change"
                 trash_properties()
                 key(ESC)
-                time.sleep(.3)
+                wait_for(lambda: not any("Properties" in w.get("title", "") for w in windows()),
+                         "Escape did not close Trash Properties")
                 assert windows()[0]["title"] == "plain — RediWM Files", "Escape in Trash Properties navigated away: " + windows()[0]["title"]
                 trash_properties()
                 key(TAB)

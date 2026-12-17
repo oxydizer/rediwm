@@ -338,8 +338,12 @@ composition silently stops after a window switch.
 
 ## Trash
 
-* **Moving in stays on `gio trash`** (which knows the per-volume rules) and
-  so does Empty Trash (`gio trash --empty`, followed by `trash.sweepOrphans`).
+* **Moving in stays on `gio trash`** (which knows the per-volume rules).
+  Empty Trash is native on Linux (#198, `trash_empty.c`: each item removed
+  with its identity-pinned metadata, plus the size cache; no orphan
+  sweep — an orphaned `.trashinfo` survives it, a recorded divergence
+  from the `gio` path); `gio trash --empty` followed by
+  `trash.sweepOrphans` remains the non-Linux path.
   Both, Delete and deleting from the Trash view are I/O service jobs
   (`io_deletion.zig` on its workers, `app_service.zig` in the window): the
   window never waits for `rm` or `gio`. Everything else on the home trash is native in
