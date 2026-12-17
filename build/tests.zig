@@ -413,7 +413,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     b.step("test-taskbar-chip-look", "Check the soft taskbar chip raster").dependOn(&b.addRunArtifact(chip_look_tests).step);
     const panel_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{"transfers panel"} });
     b.step("test-transfers-panel", "Paint the Transfers panel and icon off screen").dependOn(&b.addRunArtifact(panel_tests).step);
-    const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centred launcher", "Start preview" } });
+    const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centered launcher", "Start preview" } });
     b.step("test-start-menu-view", "Paint the start menu's views off screen").dependOn(&b.addRunArtifact(start_menu_view_tests).step);
     const lock_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "lock ", "greeter " } });
     const run_lock_tests = b.addRunArtifact(lock_tests);
@@ -693,8 +693,8 @@ fn addScenePassTests(ctx: Context) void {
         run_vk.addArg("--vulkan");
         run_vk.setEnvironmentVariable("WLR_RENDERER", "vulkan");
         if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| run_vk.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
-        b.step("test-vulkan", "Check Vulkan scene pixels, effects, colour and synchronization").dependOn(&run_vk.step);
+        b.step("test-vulkan", "Check Vulkan scene pixels, effects, color and synchronization").dependOn(&run_vk.step);
     }
-    b.step("test-hdr", "Check client colour, HDR10 encoding and YCbCr pixels on a headless GPU").dependOn(&run_hdr_tests.step);
+    b.step("test-hdr", "Check client color, HDR10 encoding and YCbCr pixels on a headless GPU").dependOn(&run_hdr_tests.step);
     b.step("test-scene-pass", "Compare the owned GLES2 pass with wlroots on a headless renderer").dependOn(&run_scene_pass_tests.step);
 }

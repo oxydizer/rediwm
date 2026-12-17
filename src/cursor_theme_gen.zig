@@ -224,7 +224,7 @@ fn attr(tag: []const u8, key: []const u8) ?f64 {
 }
 
 /// The source with its hotspot marker removed and, for animated cursors,
-/// the spinner rotated to `degrees` about its own centre.
+/// the spinner rotated to `degrees` about its own center.
 fn prepare(allocator: std.mem.Allocator, svg: []const u8, spin: ?struct { degrees: f64, cx: f64, cy: f64 }) ![]u8 {
     const group = std.mem.indexOf(u8, svg, "<g id=\"hotspot\"") orelse return error.MissingHotspot;
     const close = std.mem.indexOfPos(u8, svg, group, "</g>") orelse return error.MissingHotspot;
@@ -246,9 +246,9 @@ fn renderFrame(allocator: std.mem.Allocator, svg: []const u8, size: Size, frame:
     const hot = try hotspot(svg);
 
     const source = if (frames == 1) try prepare(allocator, svg, null) else blk: {
-        const centre = try spinnerCentre(svg, design);
+        const center = try spinnerCenter(svg, design);
         const phase = @as(f64, @floatFromInt(frame)) / @as(f64, @floatFromInt(frames));
-        break :blk try prepare(allocator, svg, .{ .degrees = spin_degrees * easeInOutCubic(phase), .cx = centre.x, .cy = centre.y });
+        break :blk try prepare(allocator, svg, .{ .degrees = spin_degrees * easeInOutCubic(phase), .cx = center.x, .cy = center.y });
     };
 
     const px: i32 = @intCast(size.nominal);
@@ -288,7 +288,7 @@ fn renderFrame(allocator: std.mem.Allocator, svg: []const u8, size: Size, frame:
     };
 }
 
-fn spinnerCentre(svg: []const u8, design: f64) !struct { x: f64, y: f64 } {
+fn spinnerCenter(svg: []const u8, design: f64) !struct { x: f64, y: f64 } {
     var err: ?*GError = null;
     const handle = rsvg_handle_new_from_data(svg.ptr, svg.len, &err) orelse return error.SvgParseFailed;
     defer g_object_unref(handle);

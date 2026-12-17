@@ -20,7 +20,7 @@ pub const Event = union(enum) {
     error_message: []const u8,
     success,
     failure,
-    cancelled, // Agent-side cancellation, also delivered to prompt consumers.
+    canceled, // Agent-side cancellation, also delivered to prompt consumers.
     transport_error: anyerror,
 };
 pub const Options = struct {
@@ -320,7 +320,7 @@ const TestEvents = struct {
             },
             .error_message => self.errors += 1,
             .success => self.successes += 1,
-            .failure, .transport_error, .cancelled => self.failures += 1,
+            .failure, .transport_error, .canceled => self.failures += 1,
         }
     }
 };

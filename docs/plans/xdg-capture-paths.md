@@ -139,7 +139,7 @@ is the codebase's established mechanism and adds no dependency.
   / `--save` behavior, which does not change.
 * **Settings**: no Control Center text describes capture save locations
   (only shortcut names/descriptions in
-  `control_center/sections/shortcut_catalogue.zig`).
+  `control_center/sections/shortcut_catalog.zig`).
 * **Translations**: the path is passed untranslated as the notification
   body; no msgid changes are needed for the destination change.
 

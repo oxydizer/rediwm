@@ -75,9 +75,9 @@ fn authReady(owner: ?*anyopaque, _: *Child, status: ?u32) void {
             } else {
                 if (req.is_authorization) {
                     cc.users.unlocked = false;
-                    cc.users.message = i18n.tr("Authentication was cancelled or denied.");
+                    cc.users.message = i18n.tr("Authentication was canceled or denied.");
                 } else {
-                    cc.users.message = i18n.tr("No changes were made. Authentication was cancelled or the request failed.");
+                    cc.users.message = i18n.tr("No changes were made. Authentication was canceled or the request failed.");
                 }
             }
             cc.refresh();

@@ -289,7 +289,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
             }
         }
     } else if (taskbar_theme_changed) {
-        // Only the bar's colours moved; its picker in Appearance follows.
+        // Only the bar's colors moved; its picker in Appearance follows.
         server.refreshTaskbarsGeometry();
         if (server.input.open_control_center) |cc| cc.refresh();
     } else if (any_taskbar_changed) {

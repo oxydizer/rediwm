@@ -49,7 +49,7 @@ pub fn placeStep(self: *App) i32 {
     return if (self.place_px >= 0) self.place_px else self.placeTargetStep();
 }
 
-// Fill each row's pitch, centred on the existing icon and label, so adjacent
+// Fill each row's pitch, centered on the existing icon and label, so adjacent
 // entries share a hit boundary instead of briefly fading out between rows.
 pub fn placeRect(self: *App, index: usize) header.Rect {
     const height = self.placeStep();

@@ -64,7 +64,7 @@ pub fn cwdInGroup(group: i32, session: i32, buf: []u8) ?[]const u8 {
     return null;
 }
 
-/// Session processes and this one must never be signalled from the monitor.
+/// Session processes and this one must never be signaled from the monitor.
 /// An unreadable executable is an error, not "not protected".
 pub fn isProtected(process: Process, pid: i32) Error!bool {
     if (pid <= 1 or pid == c.getpid()) return true;

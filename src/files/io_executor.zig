@@ -331,7 +331,7 @@ pub const Executor = struct {
         return self.pool.drainWake();
     }
 
-    /// Releases retained or backpressured payloads belonging to a cancelled
+    /// Releases retained or backpressured payloads belonging to a canceled
     /// Job. Work already owned by a worker is reconciled when it returns.
     pub fn cancelJob(self: *Executor, job_id: JobId) void {
         while (true) {

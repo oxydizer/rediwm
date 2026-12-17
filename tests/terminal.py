@@ -702,8 +702,8 @@ def main():
                 click_tab_widget("tab/1/close")
                 ipc.wait_for_frame()
                 ipc.key_down_up(ESCAPE)
-                run("printf yes > tab-cancelled.txt")
-                wait_for(lambda: read("tab-cancelled.txt") == "yes", "tab close did not cancel")
+                run("printf yes > tab-canceled.txt")
+                wait_for(lambda: read("tab-canceled.txt") == "yes", "tab close did not cancel")
                 assert tab_widget("tab/1") and read("hup.txt") is None
 
                 # The active tab is idle, so only the background job can
@@ -713,8 +713,8 @@ def main():
                 ipc.close_window(win["id"])
                 ipc.wait_for_frame()
                 ipc.key_down_up(ENTER)
-                run("printf yes > window-cancelled.txt")
-                wait_for(lambda: read("window-cancelled.txt") == "yes", "window close did not cancel")
+                run("printf yes > window-canceled.txt")
+                wait_for(lambda: read("window-canceled.txt") == "yes", "window close did not cancel")
                 assert tab_widget("tab/1") and read("hup.txt") is None
 
                 run("exec sh -c 'trap \"echo hup > hup2.txt; exit 0\" HUP; echo ready > ready2.txt; "

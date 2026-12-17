@@ -160,10 +160,10 @@ pub const Worker = struct {
     recent_entries_available: std.atomic.Value(bool) = .init(true),
     pending_auto_sizes: ?bool = null,
     auto_sizes_saved: ?bool = null,
-    /// Signalled after each request so the worker sleeps between them
+    /// Signaled after each request so the worker sleeps between them
     /// instead of polling on an 80 ms clock.
     wake: c_int = -1,
-    /// Signalled when a snapshot or setting is published, so the Wayland
+    /// Signaled when a snapshot or setting is published, so the Wayland
     /// thread can block instead of polling for them.
     wake_main: c_int = -1,
 

@@ -98,14 +98,14 @@ pub const Options = struct {
     font_size: ?f32 = null,
     icon_gap: ?f32 = null,
     horizontal_padding: ?f32 = null,
-    /// Paints this glyph centred instead of `label` (an icon-only button);
+    /// Paints this glyph centered instead of `label` (an icon-only button);
     /// the label stays its accessible name.
     icon: ?IconId = null,
     /// Icon size as a fraction of the button's shorter side.
     icon_scale: f32 = 0.5,
-    /// A glyph before the label, centred together with it ("▭ Region").
+    /// A glyph before the label, centered together with it ("▭ Region").
     leading_icon: ?IconId = null,
-    /// A glyph at the right end, after a centred label (the lock's "Unlock ›").
+    /// A glyph at the right end, after a centered label (the lock's "Unlock ›").
     trailing_icon: ?IconId = null,
     /// `leading_icon` above the label rather than beside it: a tile, like the
     /// lock's Power and Restart.
@@ -204,7 +204,7 @@ pub const State = struct {
     proximity_y: f32 = 0,
     /// Retained hover-elevation progress, from 0 at rest to 1 at full hover.
     hover_elevation: f32 = 0,
-    /// How far the hover colours have faded in, 0 to 1, for a host that eases
+    /// How far the hover colors have faded in, 0 to 1, for a host that eases
     /// hover itself (taskbar chips). Null follows `pointer`; 0 and 1 paint
     /// exactly what `idle` and `hover` do.
     hover_amount: ?f32 = null,
@@ -646,7 +646,7 @@ test "a stacked tile draws its icon above the label" {
         top_ink = @min(top_ink, y);
         bottom_ink = @max(bottom_ink, y);
     };
-    // Ink spans icon and label, centred as a group.
+    // Ink spans icon and label, centered as a group.
     try std.testing.expect(top_ink > 5 and top_ink < 30);
     try std.testing.expect(bottom_ink > 45 and bottom_ink < 75);
 }

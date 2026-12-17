@@ -1,7 +1,7 @@
 /* The MPRIS interface (https://specifications.freedesktop.org/mpris-spec/):
  * how Files, playerctl, the volume popup, media keys and any other client
  * start, observe and control the player, with the TrackList interface for
- * the queue. There is no polling: PropertiesChanged carries every signalled
+ * the queue. There is no polling: PropertiesChanged carries every signaled
  * property that changed, Seeked follows a jump, TrackListReplaced a new queue;
  * clients read Position when they need it.
  * Repeat is LoopStatus; nothing here is nonstandard. */
@@ -265,8 +265,8 @@ void mpris_register(void) {
 }
 
 /* The values last announced, so each signal carries only what changed. */
-static const char *const signalled[] = {"PlaybackStatus", "LoopStatus", "Metadata", "Volume", "CanGoNext", "CanGoPrevious", "CanPlay", "CanPause", "CanSeek"};
-static GVariant *announced[G_N_ELEMENTS(signalled)];
+static const char *const signaled[] = {"PlaybackStatus", "LoopStatus", "Metadata", "Volume", "CanGoNext", "CanGoPrevious", "CanPlay", "CanPause", "CanSeek"};
+static GVariant *announced[G_N_ELEMENTS(signaled)];
 
 static void emit_properties(const char *iface, GVariantBuilder *props, const char *invalidated) {
     const char *names[] = {invalidated, NULL};
@@ -287,15 +287,15 @@ void mpris_changed(void) {
     GVariantBuilder props;
     g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
     gboolean any = FALSE;
-    for (size_t k = 0; k < G_N_ELEMENTS(signalled); k++) {
-        GVariant *value = g_variant_ref_sink(player_get(NULL, NULL, NULL, NULL, signalled[k], NULL, NULL));
+    for (size_t k = 0; k < G_N_ELEMENTS(signaled); k++) {
+        GVariant *value = g_variant_ref_sink(player_get(NULL, NULL, NULL, NULL, signaled[k], NULL, NULL));
         if (announced[k] && g_variant_equal(announced[k], value)) {
             g_variant_unref(value);
             continue;
         }
         if (announced[k]) g_variant_unref(announced[k]);
         announced[k] = value;
-        g_variant_builder_add(&props, "{sv}", signalled[k], value);
+        g_variant_builder_add(&props, "{sv}", signaled[k], value);
         any = TRUE;
     }
     if (any) emit_properties(PLAYER_IFACE, &props, NULL);

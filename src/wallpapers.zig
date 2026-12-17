@@ -275,6 +275,6 @@ test "thumbnails average and crop to cover" {
 
     const one = try thumbnail(a, &src, 4, 2, 1, 1);
     defer a.free(one);
-    // A 1x1 cover crop averages the centre 2x2 box.
+    // A 1x1 cover crop averages the center 2x2 box.
     try std.testing.expectEqual(@as(u32, 0xff808080), one[0]);
 }

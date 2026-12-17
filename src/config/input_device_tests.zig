@@ -33,7 +33,7 @@ test "pointer overrides keep devices independent and inherit kind defaults" {
     try std.testing.expectEqual(@as(?f32, null), cfg.input_devices[1].pointer_speed);
 }
 
-test "global-only input files remain backwards compatible" {
+test "global-only input files remain backward compatible" {
     var cfg = try loader.parse(std.testing.allocator, "[input]\nnatural_scroll = false\npointer_speed = 0.6\npointer_speed_touchpad = -0.7\n", "legacy");
     defer cfg.deinit();
     try std.testing.expectEqual(@as(usize, 0), cfg.input_devices.len);

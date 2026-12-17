@@ -302,7 +302,7 @@ void rediwm_protocols_destroy(struct rediwm_protocols *p) {
   struct dialog_watch *w, *wtmp;
   wl_list_for_each_safe(w, wtmp, &p->dialogs, link) dialog_watch_free(w);
   wl_list_remove(&p->lease_request.link); wl_list_remove(&p->layout_add.link);
-  // The outputs go before the display: detach the colour manager they follow.
+  // The outputs go before the display: detach the color manager they follow.
   if (p->scene) {
     rediwm_color_feedback_finish(&p->feedback);
     p->scene->feedback = NULL;

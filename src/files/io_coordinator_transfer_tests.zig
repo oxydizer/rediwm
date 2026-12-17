@@ -256,12 +256,12 @@ test "a submit whose preparation hangs does not delay other jobs or its own canc
     try support.waitForContents(copied_other, "other");
     try f.view.waitState(2, .completed);
 
-    // Cancelling the parked job is accepted at once; the plan is discarded
+    // Canceling the parked job is accepted at once; the plan is discarded
     // when it returns, and nothing of job 1 is copied.
     try support.send(f.window, .{ .kind = .cancel_job, .job_id = 1 });
     _ = try f.view.waitFor(support.CancelRequested{ .id = 1 });
     gate.release();
-    try f.view.waitState(1, .cancelled);
+    try f.view.waitState(1, .canceled);
     const copied_hung = try f.path("destination/hung.txt");
     defer allocator.free(copied_hung);
     try std.testing.expect(!support.pathExists(copied_hung));

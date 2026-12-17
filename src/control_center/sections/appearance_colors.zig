@@ -1,4 +1,4 @@
-//! Appearance app colours: applying the accent to GTK and Qt apps and reporting the result.
+//! Appearance app colors: applying the accent to GTK and Qt apps and reporting the result.
 
 const i18n = @import("i18n");
 const std = @import("std");

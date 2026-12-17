@@ -160,7 +160,7 @@ pub const Engine = struct {
         defer lease.release();
 
         // Any failure after beginning a generation must leave the session
-        // cancelled rather than registered without runnable work.
+        // canceled rather than registered without runnable work.
         errdefer self.cancel(session_id);
 
         // The root path is immutable for this generation. Workers establish

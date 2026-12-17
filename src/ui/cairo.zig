@@ -62,7 +62,7 @@ pub fn fontMetricsAtScale(font: text.Font, size: f64, scale: f32) FontMetrics {
     return .{ .ascent = metrics.ascent, .descent = metrics.descent };
 }
 
-/// Sets a straight-alpha theme colour as the context's source.
+/// Sets a straight-alpha theme color as the context's source.
 pub fn setSource(cr_any: *anyopaque, color: [4]f32) void {
     c.cairo_set_source_rgba(@ptrCast(cr_any), color[0], color[1], color[2], color[3]);
 }
@@ -255,7 +255,7 @@ pub fn drawScrollbarAt(cr_any: *anyopaque, look: scrollbar.Look, pointer: ?Point
 }
 
 /// Draws `str` with its pen at `x` and baseline at `y`, like
-/// `cairo_show_text`, in the context's current (solid) source colour.
+/// `cairo_show_text`, in the context's current (solid) source color.
 pub fn drawText(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, size: f64, bold: bool) void {
     drawTextFont(cr_any, str, x, y, size, fontOf(bold));
 }
@@ -486,7 +486,7 @@ test "drawText lands its baseline where cairo_show_text would put it" {
     // "Hx" has no descender: ink stops on the baseline row, starts at the pen.
     try std.testing.expect(bottom >= 28 and bottom <= 30);
     try std.testing.expect(left >= 10 and left <= 13);
-    // In the source colour.
+    // In the source color.
     try std.testing.expectEqual(@as(u32, 0), data[29 * 120 + 12] & 0xffff);
 }
 
@@ -648,7 +648,7 @@ test "a scrollbar thumb paints its look through cairo" {
     drawScrollbar(cr, scrollbar.look(g, .{}, 8, palette));
     c.cairo_surface_flush(surface);
     const data: [*]const u32 = @ptrCast(@alignCast(c.cairo_image_surface_get_data(surface)));
-    // Six wide at rest, centred in the 14 wide gutter: x 24..30, top half.
+    // Six wide at rest, centered in the 14 wide gutter: x 24..30, top half.
     try std.testing.expectEqual(@as(u32, 0xff0000ff), data[15 * 40 + 27]);
     try std.testing.expectEqual(@as(u32, 0), data[15 * 40 + 22]);
     // No groove unless the theme cuts one: nothing below the thumb.

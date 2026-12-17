@@ -36,7 +36,7 @@ pub const Job = struct {
     allocated: std.atomic.Value(i64) = .init(0),
     files: std.atomic.Value(usize) = .init(0),
     dirs: std.atomic.Value(usize) = .init(0),
-    cancelled: std.atomic.Value(bool) = .init(false),
+    canceled: std.atomic.Value(bool) = .init(false),
     partial: std.atomic.Value(bool) = .init(false),
     hardlink_mutex: c.pthread_mutex_t = undefined,
     seen_hardlinks: std.AutoHashMap(InodeKey, void),
@@ -69,7 +69,7 @@ pub const Job = struct {
     }
 
     pub fn cancel(self: *Job) void {
-        self.cancelled.store(true, .release);
+        self.canceled.store(true, .release);
     }
 
     pub fn isDone(self: *const Job) bool {
@@ -404,13 +404,13 @@ fn workerLoop(self: *Pool, allocator: Allocator) void {
                         _ = c.pthread_cond_wait(&self.cond, &self.mutex);
                     }
                 }
-                if (entry.job.cancelled.load(.acquire) and self.test_hold_worker) {
-                    std.log.info("properties lifecycle: held scanner cancelled", .{});
+                if (entry.job.canceled.load(.acquire) and self.test_hold_worker) {
+                    std.log.info("properties lifecycle: held scanner canceled", .{});
                 }
             }
         }
 
-        if (entry.job.cancelled.load(.acquire)) {
+        if (entry.job.canceled.load(.acquire)) {
             continue;
         }
 
@@ -424,7 +424,7 @@ fn workerLoop(self: *Pool, allocator: Allocator) void {
 
 fn walkSelection(pool: *Pool, ctx: *WorkerContext, job: *Job, roots: []const [:0]u8) void {
     for (roots) |path| {
-        if (job.cancelled.load(.acquire)) return;
+        if (job.canceled.load(.acquire)) return;
         const entry = dirwalk.statAt(c.AT_FDCWD, path) orelse {
             job.partial.store(true, .release);
             continue;
@@ -491,7 +491,7 @@ fn walkDirectory(pool: *Pool, ctx: *WorkerContext, job: *Job, dev: u64, dir_fd: 
     }
 
     while (true) {
-        if (job.cancelled.load(.acquire)) return;
+        if (job.canceled.load(.acquire)) return;
         const name_ptr = (reader.next() catch |err| {
             if (err == error.Failed) job.partial.store(true, .release);
             return;
@@ -543,7 +543,7 @@ fn walkDirectory(pool: *Pool, ctx: *WorkerContext, job: *Job, dev: u64, dir_fd: 
             local_files = 0;
             local_dirs = 0;
             local_count = 0;
-            if (job.cancelled.load(.acquire)) return;
+            if (job.canceled.load(.acquire)) return;
         }
     }
 }

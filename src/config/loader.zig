@@ -146,7 +146,7 @@ pub const InputConfig = struct {
     /// Hyprcursor directory id. Empty keeps the Xcursor path in `cursor_theme`.
     hyprcursor_theme: []const u8 = "",
     cursor_size: u32 = 32,
-    /// Text-caret behaviour, beside the other typing settings. Appearance
+    /// Text-caret behavior, beside the other typing settings. Appearance
     /// (`caret`, `caret_width`) is in `[theme]`. Applied through
     /// `ui.input.caret_config`; see its doc comment for the semantics of 0.
     caret_blink_ms: u32 = 1060,
@@ -297,13 +297,13 @@ pub const CompositorConfig = struct {
     /// Unset keeps the `alpha` of the user's own Foot configuration.
     terminal_opacity: ?f32 = null,
     /// A window that is not the focus loses `inactive_dim_amount` of its
-    /// brightness and of its colour (`Toplevel.applyDim`).
+    /// brightness and of its color (`Toplevel.applyDim`).
     inactive_dim: bool = true,
     inactive_dim_amount: f32 = 0.08,
     /// Alt+Tab layout; circular stacks windows belonging to the same app.
     switcher_style: types.SwitcherStyle = .linear,
     switcher_opacity: f32 = 1.0,
-    /// Circular style only: paint a disc behind it, coloured by the window
+    /// Circular style only: paint a disc behind it, colored by the window
     /// chrome's own opacity and darkness settings.
     switcher_circle_bg: bool = false,
     /// Laser projection (`effects/laser.zig`): live window previews over
@@ -356,7 +356,7 @@ pub const CompositorConfig = struct {
     xwayland_native_scaling: bool = false,
     /// 0 follows the native-scaling policy; explicit factors require restart.
     xwayland_scale: f64 = 0,
-    /// Colour scheme apps are told to prefer through the Settings portal
+    /// Color scheme apps are told to prefer through the Settings portal
     /// (`session/settings_portal.zig`): dark when true, light when false.
     dark_mode: bool = false,
     /// Export the main palette to installed GTK/Qt integrations on theme changes.
@@ -484,7 +484,7 @@ pub const Config = struct {
     /// `theme_base` then holds the embedded fallback in use (RediWM Dark or
     /// Light). Empty when the named pack loaded.
     theme_missing: []const u8 = "",
-    /// `[taskbar_theme]`: the taskbar's own colours over the main theme's.
+    /// `[taskbar_theme]`: the taskbar's own colors over the main theme's.
     /// Null (no section) follows the main theme. Only taskbar tokens are set.
     taskbar_theme: ?Theme = null,
     input: InputConfig = .{},

@@ -219,7 +219,7 @@ The popup ignores TrackList; nothing changes for it.
 * The player never depends on Files: closing every Files window changes
   nothing; reopening Files reads the queue back from `Tracks`.
 * One player per session (bus name) unchanged; a second `rediwm-player FILE`
-  still forward `OpenUri`, which now also rebuilds or reuses the queue.
+  still forwards `OpenUri`, which now also rebuilds or reuses the queue.
 * Memory: the queue is ≤ `queue_limit` paths; the engine holds one decoder
   (two briefly during a swap). Exits after the last track, `Stop`, `Quit`.
 

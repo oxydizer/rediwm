@@ -1150,7 +1150,7 @@ test "command completion validates owner and reply without changing playback sta
     var probe: Probe = .{};
     const slot = &client.commands[0];
 
-    // A successful empty MPRIS reply is an acknowledgement, not a state update.
+    // A successful empty MPRIS reply is an acknowledgment, not a state update.
     slot.* = .{ .client = &client, .token = token, .context = &probe, .callback = Probe.done };
     var body: wire.Writer = .{ .allocator = allocator };
     defer body.deinit();

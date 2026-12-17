@@ -230,7 +230,7 @@ pub fn pumpArchives(self: *Coordinator) bool {
             // detaching or deleting that tree; otherwise cleanup can race the
             // directory walk on the staging worker lane.
             if (archive.scanning) continue;
-            // Cancelled or failed: whatever staging is left goes.
+            // Canceled or failed: whatever staging is left goes.
             if (executor.detachArchiveStaging(job_id, archive.operation_id)) |staging| {
                 if (!deleteStaging(self, executor, staging)) continue;
             }

@@ -388,7 +388,7 @@ enabled = false
                 wait_for(lambda: frame(a)[0] < frame(b)[0] and frame(a)[2] == frame(b)[2], "two halves")
                 halves = {a: frame(a), b: frame(b)}
                 # Each operation owns the complete affected layout, so undo
-                # restores neighbours as well as the explicitly targeted tile.
+                # restores neighbors as well as the explicitly targeted tile.
                 ipc.focus_window(a)
                 action("swap_right", a)
                 expect(a, halves[b]); expect(b, halves[a])
@@ -615,7 +615,7 @@ enabled = false
                 ipc.action("fullscreen_window", {"id": a})
                 expect(a, resized[a])
                 expect(b, resized[b])
-                # Real unmap/remap, with the original neighbour still alive.
+                # Real unmap/remap, with the original neighbor still alive.
                 cb.stdin.write("unmap\n"); cb.stdin.flush()
                 wait_for(lambda: all(w["id"] != b for w in ipc.get_windows()), "unmap")
                 wait_for(lambda: frame(a)[2] > resized[a][2], "unmap reflow")

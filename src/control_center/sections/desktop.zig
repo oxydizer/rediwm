@@ -399,7 +399,7 @@ fn scrollingCard(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     return card(a, &.{
         panel.sectionTitle(i18n.tr("Scrolling")),
         try mapSelect(cc, a, i18n.tr("New column width"), "scroll_column_width", panel.translatedLabels(&column_width_labels), width_index, false, columnWidthChanged),
-        try mapSelect(cc, a, i18n.tr("Centre the focused column"), "scroll_center", panel.translatedLabels(&center_labels), center_index, false, centerChanged),
+        try mapSelect(cc, a, i18n.tr("Center the focused column"), "scroll_center", panel.translatedLabels(&center_labels), center_index, false, centerChanged),
         text(i18n.tr("Super+W steps a column through the widths; Super+[ and Super+] move a window into the next column or out of its own."), 12, true),
     });
 }

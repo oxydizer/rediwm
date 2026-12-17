@@ -133,7 +133,7 @@ def check_delayed_crossings(s, display, strip, resident, crossing, witness, cros
     wait_for(lambda: ipc.get_input_state()["pointer_focused_window_id"] == witness, "resident hover restored")
 
     # Before X can process the next handoff, its target disappears. The
-    # cancelled click must never land on the client uncovered by minimizing.
+    # canceled click must never land on the client uncovered by minimizing.
     with pause_xserver(s, display):
         tap(crossing, 37, 421)
         ipc.minimize(crossing)

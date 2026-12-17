@@ -75,7 +75,7 @@ static void ribbon_drag_sheet(struct rediwm_scene_renderer *r, struct wlr_buffer
             for (int c = 0; c < 3; c++) assert(pixels[i + c] <= pixels[i + 3]);
         mesh.fade[1] = 0;
     }
-    puts("PASS: drag sheet is faint, graded towards its sources and fades completely");
+    puts("PASS: drag sheet is faint, graded toward its sources and fades completely");
 }
 
 // The optional program must respect damage and leave subsequent quad draws intact.
@@ -102,7 +102,7 @@ static void ribbon_gate(struct rediwm_scene_renderer *r, struct wlr_buffer *buf)
         int red = pixels[(y * WIDTH + 35) * 4];
         if (red > peak) peak = red;
     }
-    assert(peak > 100); // a folded core, not necessarily at the strip's centre
+    assert(peak > 100); // a folded core, not necessarily at the strip's center
     assert(abs(pixels[(20 * WIDTH + 25) * 4] - 28) <= 1); // outside damage
     assert(pixels[(60 * WIDTH + 65) * 4 + 1] == 255); // ordinary quad after mesh
     // The border profile has a hot edge and a soft outward halo. Read it over
@@ -127,7 +127,7 @@ static void ribbon_gate(struct rediwm_scene_renderer *r, struct wlr_buffer *buf)
         assert(pixels[i] <= pixels[i + 3] && pixels[i + 1] <= pixels[i + 3] && pixels[i + 2] <= pixels[i + 3]);
     }
     // Two separated, softened sources at the head become one core downstream.
-    // Only the core colour carries green here, and the creases are faint: give
+    // Only the core color carries green here, and the creases are faint: give
     // it all the green there is.
     mesh.edge = 0;
     mesh.core_color[1] = 1;
@@ -155,7 +155,7 @@ static void ribbon_gate(struct rediwm_scene_renderer *r, struct wlr_buffer *buf)
         }
         assert(peaks == i + 1);
     }
-    // A stopped trail erases from its tail (left) towards its sources (right),
+    // A stopped trail erases from its tail (left) toward its sources (right),
     // keeping the surviving head bright until the front reaches it.
     for (int frame = 0; frame < 2; frame++) {
         mesh.fade[1] = frame == 0 ? .5 : 0;

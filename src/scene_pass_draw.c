@@ -133,7 +133,7 @@ static bool wait_point(struct pass *p, struct wlr_drm_syncobj_timeline *timeline
 // which stratified grid REDIWM_D3_CONTRAST_GRID names for D3.6b (3x3 as
 // mode 9, 5x3 as mode 11; the five-point layout is the default). Both are
 // read once per process, like the D3.5d experiments; the build is
-// byte-identical in behaviour with them unset. The mean baseline is the
+// byte-identical in behavior with them unset. The mean baseline is the
 // D3.5 control and takes precedence over a grid.
 static bool contrast_mean_baseline(void) {
     static int cached = -1;
@@ -159,7 +159,7 @@ static int contrast_grid(void) {
     }
     return cached;
 }
-// Whether the contrast's blur can choose the colour of a draw at `dst` in this pass.
+// Whether the contrast's blur can choose the color of a draw at `dst` in this pass.
 // Anything else draws the texture as it is (rediwm_scene_pass_add_texture_contrast).
 static bool contrast_usable(const struct pass *p, const struct rediwm_pass_contrast *contrast, struct wlr_box dst) {
     const struct rediwm_backdrop *b = contrast ? contrast->backdrop : NULL;

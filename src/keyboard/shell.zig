@@ -53,7 +53,7 @@ pub fn composeLocale(server: *Server) []const u8 {
 }
 
 /// Null when the press only advanced a sequence (a dead key, or a key that
-/// cancelled one) and types nothing. Composed text lands in `out`, which the
+/// canceled one) and types nothing. Composed text lands in `out`, which the
 /// caller scrubs like the other key scratch: lock and polkit keys are
 /// secrets. A shortcut modifier abandons a half-typed sequence, and so does
 /// a press for another target: a sequence belongs to the panel it began in.

@@ -349,7 +349,7 @@ def extra_protocols(tmp):
         wait_for(lambda: not s.window("rediwm.protocol-extras"), "destroyed extras window remained")
     finally:
         s.close()
-    print("PASS: workspace, tags, content hints, tearing hints and renderer colour negotiation")
+    print("PASS: workspace, tags, content hints, tearing hints and renderer color negotiation")
 
 
 def system_bell(tmp):

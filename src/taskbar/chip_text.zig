@@ -199,7 +199,7 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
             const time_y = @divTrunc(band_h - clock_h, 2);
             const date_y = time_y + 21;
             if (bar.clockLine(time)) |line| {
-                // Every piece shares the baseline the digits would centre on.
+                // Every piece shares the baseline the digits would center on.
                 const row = text.inkBaseline("0123456789", clockFont(), clock_time_size, scale, local(0, time_y, 1, 20, ox, oy)) catch null;
                 const start = left + @divTrunc(width - line.width - 1, 2);
                 for (line.pieces[0..line.count]) |piece| {

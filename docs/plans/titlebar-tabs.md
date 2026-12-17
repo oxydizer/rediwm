@@ -257,7 +257,7 @@ protocol stays compatible.
   then owns both models and moves the tab in memory. Merging across processes
   needs a data-offer style handshake (opaque token, app-id match, the target
   asking the source for the payload); not needed while each app is one process.
-* The editor is one process per display (`editor/instance.zig` forward open
+* The editor is one process per display (`editor/instance.zig` forwards open
   requests to the primary), with one `Client` and one `App`. **A second editor
   window means the editor must become multi-window**: one `App` + `Client` per
   toplevel, one shared display connection, drafts keyed by window. This is the

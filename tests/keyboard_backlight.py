@@ -50,7 +50,7 @@ GLib.MainLoop().run()
 
 
 def fills(image, scale):
-    """Lengths of the accent runs along the centre of the segment bar."""
+    """Lengths of the accent runs along the center of the segment bar."""
     y = round(40 * scale)
     row = image.crop((round(54 * scale), y, round(196 * scale), y + 1)).tobytes()
     mask = bytes(r > 170 and r > 2 * g and r > 2 * b for r, g, b in zip(row[::3], row[1::3], row[2::3]))

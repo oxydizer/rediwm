@@ -11,7 +11,7 @@
 //!   a hard limit above its `RTTimeUSecMax`), keeping any stricter limit
 //!   already set. The soft limit is at most half the hard: on `SIGXCPU` the
 //!   guard drops the thread to normal scheduling before the hard limit's
-//!   `SIGKILL`. This only honours the kernel's limit; RTKit's canary
+//!   `SIGKILL`. This only honors the kernel's limit; RTKit's canary
 //!   watchdog stays the watchdog. The guard is installed only around real
 //!   time and forwards every other `SIGXCPU` (an `RLIMIT_CPU` warning) to
 //!   the disposition it replaced;

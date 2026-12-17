@@ -14,7 +14,7 @@ Tests: `TESTING.md`. Where code lives: [source map](docs/agent-notes/map.md).
 
 ## Working rules
 
-* Use American English consistently in user-facing text, documentation, comments and internal identifiers. Preserve external names, protocol identifiers, third-party content and compatibility keys.
+* Use American English consistently in user-facing text, documentation, comments and internal identifiers. Preserve external names, protocol identifiers, third-party content and compatibility keys. See [spelling exceptions](docs/american-english.md).
 * Create development worktrees under ~/Projects/rediwm-<feature> on
   permanent storage. Never use /tmp, /var/tmp or other temporary storage
   for development worktrees. On the development machine, /tmp is tmpfs.

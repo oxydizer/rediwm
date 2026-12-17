@@ -507,7 +507,7 @@ pub fn cancelResize(input: *Input) void {
     input.resize_session = null;
     input.cursor_mode = .passthrough;
     input.grabbed_toplevel = null;
-    // Cancelled resize: discard the in-flight undo entry.
+    // Canceled resize: discard the in-flight undo entry.
     input.server.undo.drop();
 
     if (toplevel.isMapped()) {

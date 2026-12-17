@@ -124,7 +124,7 @@ pub fn handleInputAction(
             switch (args.phase) {
                 .begin => server.input.handlePinchBegin(now, args.fingers),
                 .update => server.input.handlePinchUpdate(now, args.dx, args.dy, args.scale, args.rotation),
-                .end => server.input.handlePinchEnd(now, args.cancelled),
+                .end => server.input.handlePinchEnd(now, args.canceled),
             }
             return .{ .ok = .handled };
         },
@@ -133,7 +133,7 @@ pub fn handleInputAction(
             switch (args.phase) {
                 .begin => server.input.handleSwipeBegin(now, args.fingers),
                 .update => server.input.handleSwipeUpdate(now, args.dx, args.dy),
-                .end => server.input.handleSwipeEnd(now, args.cancelled),
+                .end => server.input.handleSwipeEnd(now, args.canceled),
             }
             return .{ .ok = .handled };
         },
@@ -141,7 +141,7 @@ pub fn handleInputAction(
             const now = VirtualInput.nowMs();
             switch (args.phase) {
                 .begin => server.input.handleHoldBegin(now, args.fingers),
-                .end => server.input.handleHoldEnd(now, args.cancelled),
+                .end => server.input.handleHoldEnd(now, args.canceled),
                 .update => return .{ .err = "Unsupported" },
             }
             return .{ .ok = .handled };

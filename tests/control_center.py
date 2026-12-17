@@ -383,7 +383,7 @@ print(f'fixture,backlight,{value},{value}%,100')
                     wait(lambda: tomllib.loads(config.read_text())["compositor"]["allow_tearing"] is False, "allow_tearing cleared")
                     capture("displays")
                     page("Appearance")
-                    assert not any(w["role"] == "swatch" or w.get("label") == "Accent colour" for w in widgets())
+                    assert not any(w["role"] == "swatch" or w.get("label") == "Accent color" for w in widgets())
                     assert any(w.get("name") == "theme" for w in widgets())
                     capture("appearance")
                     # A held scrollbar keeps working beyond the window edge.

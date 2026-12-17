@@ -54,7 +54,7 @@ pub fn paused(output: *Output) bool {
 
 /// Whether this frame may flip asynchronously at all. Atomic async flips may
 /// change only the primary plane's buffer, so a frame that also changes the
-/// mode, colour, image description or hardware cursor would be refused:
+/// mode, color, image description or hardware cursor would be refused:
 /// flip it synchronously without spending a test commit.
 pub fn frameCanTear(output: *Output, state: *const wlr.Output.State) bool {
     const fields = state.committed;

@@ -183,7 +183,7 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
     if (expanded) paintDrawer(popup, renderer, job, y + row_height);
 }
 
-/// A seeding row's bar: the share ratio toward its limit, in the colour of
+/// A seeding row's bar: the share ratio toward its limit, in the color of
 /// what is shared.
 fn paintShare(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, expanded: bool) void {
     const palette = renderer.palette.?;
@@ -288,7 +288,7 @@ fn statusLine(buf: []u8, job: *const Job) []const u8 {
         },
         else => {},
     };
-    if (job.cancel_requested) return i18n.tr("Cancelling…");
+    if (job.cancel_requested) return i18n.tr("Canceling…");
     if (job.waiting_for.len > 0) return i18n.fmt(buf, i18n.tr("Waiting for {place}…"), .{ .place = job.waiting_for.slice() }) catch "";
     switch (job.state) {
         .planning => return i18n.tr("Counting…"),
@@ -297,7 +297,7 @@ fn statusLine(buf: []u8, job: *const Job) []const u8 {
         .completed => return i18n.tr("Done"),
         .completed_with_errors => return i18n.tr("Finished with errors"),
         .failed => return i18n.tr("Failed"),
-        .cancelled => return i18n.tr("Cancelled"),
+        .canceled => return i18n.tr("Canceled"),
         else => {},
     }
     var amount_buf: [80]u8 = undefined;

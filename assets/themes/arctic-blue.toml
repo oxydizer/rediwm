@@ -4,7 +4,7 @@ id = "arctic-blue"
 name = "Arctic Blue"
 version = "1.0"
 author = "Local"
-description = "Cool light-grey surfaces with blue accents and soft neumorphic controls"
+description = "Cool light-gray surfaces with blue accents and soft neumorphic controls"
 
 [theme]
 # Typography and core palette
@@ -19,7 +19,7 @@ accent_3 = "rgba(40,105,176,1.000)"
 danger = "rgba(220,65,80,1.000)"
 on_accent = "rgba(255,255,255,1.000)"
 
-# Cool light-grey surfaces
+# Cool light-gray surfaces
 surface = "rgba(238,242,247,1.000)"
 surface_hover = "rgba(207,226,247,1.000)"
 border = "rgba(137,157,181,0.220)"
@@ -35,7 +35,7 @@ glass = "rgba(238,242,247,1.000)"
 glass_strong = "rgba(238,242,247,1.000)"
 
 # Neumorphic relief
-# Cool blue-grey shadows and soft white upper-left highlights.
+# Cool blue-gray shadows and soft white upper-left highlights.
 relief_depth = 1.5
 relief_softness = 5.0
 relief_light_angle = 135.0

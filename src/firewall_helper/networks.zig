@@ -11,7 +11,7 @@ const Ctx = run.Ctx;
 
 const Active = struct { name: []const u8, uuid: []const u8, device: []const u8, kind: []const u8 };
 
-/// Splits one `nmcli -t` line, honouring `\:` and `\\` escapes.
+/// Splits one `nmcli -t` line, honoring `\:` and `\\` escapes.
 fn terse(a: std.mem.Allocator, line: []const u8, out: [][]const u8) usize {
     var count: usize = 0;
     var field: std.ArrayList(u8) = .empty;

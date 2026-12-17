@@ -1,4 +1,4 @@
-// A person's picture: their image centre-cropped into a circle, or a head
+// A person's picture: their image center-cropped into a circle, or a head
 // and shoulders silhouette. Shared by the lock/greeter and the polkit dialog.
 const std = @import("std");
 const theme = @import("../theme.zig");
@@ -34,9 +34,9 @@ pub fn paint(renderer: *Renderer, x: f32, y: f32, size: f32, opts: Options) void
     renderer.fillRect(x + (size - body_w) / 2, y + size * 0.55, body_w, body_h, .{ .color = colors.dim, .radius = body_h / 2 });
 }
 
-test "an image is centre-cropped into the circle" {
+test "an image is center-cropped into the circle" {
     // A wide image: red left third, green middle, blue right third. Covering
-    // a square crops the sides, so the circle's centre and its left and right
+    // a square crops the sides, so the circle's center and its left and right
     // edges all land in the green middle.
     var src: [9 * 3]u32 = undefined;
     for (0..3) |row| for (0..9) |col| {
@@ -52,7 +52,7 @@ test "an image is centre-cropped into the circle" {
     try std.testing.expectEqual(@as(u32, 0), pixels[0]);
 }
 
-test "without an image the silhouette is drawn in the dim colour" {
+test "without an image the silhouette is drawn in the dim color" {
     var pixels: [40 * 40]u32 = @splat(0);
     var r = Renderer.init(&pixels, 40, 40, 1);
     var t: theme.Theme = .{};
@@ -60,7 +60,7 @@ test "without an image the silhouette is drawn in the dim colour" {
     t.surface_hover = .{ 0, 0, 0, 0 };
     r.palette = t;
     paint(&r, 0, 0, 40, .{});
-    // Head centre and body centre.
+    // Head center and body center.
     try std.testing.expectEqual(@as(u32, 0xff0000ff), pixels[@as(usize, 14) * 40 + 20]);
     try std.testing.expectEqual(@as(u32, 0xff0000ff), pixels[@as(usize, 28) * 40 + 20]);
     try std.testing.expectEqual(@as(u32, 0), pixels[@as(usize, 20) * 40 + 3]);

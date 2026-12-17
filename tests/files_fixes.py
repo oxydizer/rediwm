@@ -171,7 +171,7 @@ def run(scale="1"):
                 key(47, ctrl=True)
                 wait_for(lambda: (dest / "move.txt").exists() and not (source / "move.txt").exists(), "external cut failed")
 
-                # First item moves, second conflicts. Cancelling preserves the remainder.
+                # First item moves, second conflicts. Canceling preserves the remainder.
                 (source / "partial.txt").write_text("partial")
                 offer("cut\n" + (source / "partial.txt").as_uri() + "\n" + (source / "a.txt").as_uri(), "x-special/gnome-copied-files")
                 key(47, ctrl=True)
@@ -179,7 +179,7 @@ def run(scale="1"):
                 time.sleep(.2)
                 key(1)
                 time.sleep(.2)
-                assert paths() == [source / "a.txt"], "cancelled move lost cut remainder"
+                assert paths() == [source / "a.txt"], "canceled move lost cut remainder"
                 assert (source / "a.txt").exists()
                 key(47, ctrl=True)
                 time.sleep(.2)

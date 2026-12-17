@@ -89,7 +89,7 @@ pub const ClipSpec = extern struct {
 };
 extern fn rediwm_projection_set_tree_clip(target: *node.Node, spec: ?*const ClipSpec) bool;
 /// A null spec removes the clip. False for a size that is not positive or a
-/// radius, border or colour that is negative or not finite.
+/// radius, border or color that is negative or not finite.
 pub fn setTreeClip(target: *node.Node, spec: ?ClipSpec) bool {
     if (spec) |value| return rediwm_projection_set_tree_clip(target, &value);
     return rediwm_projection_set_tree_clip(target, null);
@@ -124,7 +124,7 @@ pub fn setTreeShadow(target: *node.Node, spec: ?ShadowSpec) bool {
     return rediwm_projection_set_tree_shadow(target, null);
 }
 /// Every leaf under the tree loses this fraction of its brightness and of its
-/// colour in the output pass (see `rediwm_projection_set_tree_dim`); both zero
+/// color in the output pass (see `rediwm_projection_set_tree_dim`); both zero
 /// removes it. False for a fraction outside 0 to 1.
 extern fn rediwm_projection_set_tree_dim(target: *node.Node, brightness: f32, saturation: f32) bool;
 pub const setTreeDim = rediwm_projection_set_tree_dim;

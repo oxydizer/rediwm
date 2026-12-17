@@ -7,8 +7,8 @@ follows it (`files/player_link.c`, `files/app_audio.zig`); the volume popup
 and media keys reach it as any MPRIS player. It has no tray item of its own.
 
 * **One instance per session, owned by the bus name `org.mpris.MediaPlayer2.rediwm`.**
-  A second `rediwm-player FILE` forward `OpenUri` and exits; losing the name
-  race forward too. MPRIS (`mpris.c`) is the only control surface: Files,
+  A second `rediwm-player FILE` forwards `OpenUri` and exits; losing the name
+  race forwards too. MPRIS (`mpris.c`) is the only control surface: Files,
   `playerctl`, the volume popup and media keys all go through the same
   `player_*` functions in `main.c`. Keep MPRIS standard (no extra interfaces
   or properties). Repeat is `LoopStatus` (None plays through the queue and

@@ -288,7 +288,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
 
 /// Draw a run's underline in device pixels, within its cells. Curls have
 /// one wave per cell. Curls, dots and dashes take their phase from the grid
-/// so neighbouring runs and partial repaints join without a seam.
+/// so neighboring runs and partial repaints join without a seam.
 fn paintUnderline(cr: *c.cairo_t, view: View, attrs: u16, color: [4]f32, x: f64, right: f64, top: f64, bottom: f64) void {
     const factor: f64 = shell.scaleOf(cr);
     var left = x;
@@ -309,7 +309,7 @@ fn paintUnderline(cr: *c.cairo_t, view: View, attrs: u16, color: [4]f32, x: f64,
     const thickness = @max(1, @round(factor * @max(1, size / 14)));
     const curly = attrs & tc.FT_UNDERLINE_CURLY != 0;
     const period = view.metrics.cell_w * factor;
-    // Peak to peak of the curl's centre line.
+    // Peak to peak of the curl's center line.
     const wave = @max(2 * thickness, @round(period / 3));
     const height = if (curly) wave + thickness else if (attrs & tc.FT_UNDERLINE_DOUBLE != 0) 3 * thickness else thickness;
     // One logical pixel under the baseline, raised where the cell is too short.

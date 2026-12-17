@@ -133,7 +133,7 @@ fn handleRequestFullscreen(listener: *wl.Listener(void)) void {
     const adapter: *Adapter = @fieldParentPtr("request_fullscreen", listener);
     if (!adapter.window.isInitialized() or adapter.window.minimized) return;
     const requested = &adapter.xdg_toplevel.requested;
-    // A game on a second monitor names it; otherwise the window's centre picks.
+    // A game on a second monitor names it; otherwise the window's center picks.
     if (requested.fullscreen) if (requested.fullscreen_output) |wlr_output| if (Output.fromWlr(wlr_output)) |output| {
         if (output.isLogicallyEnabled()) return adapter.window.setFullscreenOn(output);
     };

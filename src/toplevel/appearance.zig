@@ -53,7 +53,7 @@ pub fn dimTarget(toplevel: *Toplevel) f32 {
     return if (toplevel == @import("../config_runtime/actions.zig").focusedToplevel(toplevel.server)) 0 else 1;
 }
 
-/// Takes some brightness and colour from a window that is not the focus
+/// Takes some brightness and color from a window that is not the focus
 /// (`inactive_dim`): the output pass draws its whole frame, titlebar and ring
 /// included, graded by what is set on the tree. The level eases in and out with
 /// focus; a taskbar preview shows every window as it is. Popups are no part of it.

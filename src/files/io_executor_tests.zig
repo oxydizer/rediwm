@@ -273,7 +273,7 @@ test "executor preserves continuations across yield but rebuilds after waiting" 
     try std.testing.expectEqual(@as(usize, 0), context.continuation_mismatches.load(.monotonic));
 }
 
-test "executor discards a retained yielded continuation when its Job is cancelled" {
+test "executor discards a retained yielded continuation when its Job is canceled" {
     var manager = io_manager.Manager.init(std.testing.allocator);
     defer manager.deinit();
 
@@ -293,8 +293,8 @@ test "executor discards a retained yielded continuation when its Job is cancelle
     try manager.cancelJob(job);
     executor.cancelJob(job);
 
-    try std.testing.expectEqual(io_manager.JobState.cancelled, manager.jobState(job).?);
-    try std.testing.expectEqual(io_manager.OperationState.cancelled, manager.operationState(job, operation).?);
+    try std.testing.expectEqual(io_manager.JobState.canceled, manager.jobState(job).?);
+    try std.testing.expectEqual(io_manager.OperationState.canceled, manager.operationState(job, operation).?);
     try std.testing.expect(executor.ledger.isJobEmpty(job));
     try std.testing.expectEqual(@as(usize, 1), context.discard_calls);
     try std.testing.expectEqual(@as(usize, 2), context.discarded_payloads);
@@ -364,12 +364,12 @@ test "executor disposes stale completions without calling complete callback" {
 
     try std.testing.expectEqual(@as(usize, 1), try executor.dispatchReady(&manager));
     const token = context.last_token.?;
-    try std.testing.expect(manager.completeWork(token, .cancelled));
+    try std.testing.expect(manager.completeWork(token, .canceled));
 
     try waitForOne(&executor);
     try std.testing.expectEqual(@as(usize, 1), try executor.drainCompletions(&manager));
 
-    try std.testing.expectEqual(io_manager.OperationState.cancelled, manager.operationState(job, operation).?);
+    try std.testing.expectEqual(io_manager.OperationState.canceled, manager.operationState(job, operation).?);
     try std.testing.expectEqual(@as(usize, 0), context.completed);
     try std.testing.expectEqual(@as(usize, 0), context.accepted);
     try std.testing.expectEqual(@as(usize, 1), context.discard_calls);

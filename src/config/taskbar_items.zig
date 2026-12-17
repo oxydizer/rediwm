@@ -65,7 +65,7 @@ pub const Config = struct {
     /// choice (a plain or `-` entry) clears it; it is written as `~`.
     auto: [count]bool = .{ false, true, false, false, false, false, false, false, false, true, true, false, true },
 
-    /// One keyboard step: swap with the neighbour in the same section, or at
+    /// One keyboard step: swap with the neighbor in the same section, or at
     /// a section's end step into the next section over (an empty one too).
     pub fn move(config: *Config, index: usize, right: bool) void {
         if (index >= count) return;
@@ -144,7 +144,7 @@ pub const Config = struct {
         return result;
     }
 
-    /// An explicit on/off choice, which ends automatic behaviour for the item.
+    /// An explicit on/off choice, which ends automatic behavior for the item.
     pub fn setVisible(config: *Config, item: Item, on: bool) void {
         config.visible[@intFromEnum(item)] = on;
         config.auto[@intFromEnum(item)] = false;

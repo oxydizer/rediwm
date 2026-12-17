@@ -227,20 +227,20 @@ pub fn selectTab(self: *App, id: u32) void {
     self.viewChanged();
 }
 
-pub fn cycleTab(self: *App, backwards: bool) void {
+pub fn cycleTab(self: *App, backward: bool) void {
     const tabs = self.tabs.items;
     if (tabs.len < 2) return;
     var index = self.selected;
     for (1..tabs.len) |_| {
-        index = if (backwards) (index + tabs.len - 1) % tabs.len else (index + 1) % tabs.len;
+        index = if (backward) (index + tabs.len - 1) % tabs.len else (index + 1) % tabs.len;
         if (tabs[index].hangup_at != null) continue;
         return self.selectTab(tabs[index].id);
     }
 }
 
-pub fn moveSelectedTab(self: *App, backwards: bool) void {
+pub fn moveSelectedTab(self: *App, backward: bool) void {
     const tab = self.inputTab() orelse return;
-    const index = if (backwards) self.selected -| 1 else self.selected + 1;
+    const index = if (backward) self.selected -| 1 else self.selected + 1;
     moveTab(self, tab.id, @intCast(index));
 }
 

@@ -168,8 +168,8 @@ test "queue editability requires an actual selectable PPD counterpart for IPP jo
         \\*OpenUI *Duplex/Sides: PickOne
         \\*Duplex None/One-sided: "unused"
         \\*CloseUI: *Duplex
-        \\*OpenUI *ColorModel/Colour: PickOne
-        \\*ColorModel RGB/Colour: "unused"
+        \\*OpenUI *ColorModel/Color: PickOne
+        \\*ColorModel RGB/Color: "unused"
         \\*CloseUI: *ColorModel
         \\*OpenUI *cupsPrintQuality/Quality: PickOne
         \\*cupsPrintQuality Normal/Normal: "unused"

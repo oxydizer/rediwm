@@ -1,4 +1,4 @@
-//! Chrome colours (borders and fill) and painting the window controls with SDF coverage.
+//! Chrome colors (borders and fill) and painting the window controls with SDF coverage.
 
 const std = @import("std");
 const sdf = @import("ui").sdf;
@@ -98,7 +98,7 @@ pub const Controls = struct {
     scale: f32,
     maximized: bool,
     glyph_scale: f32,
-    // Every glyph lies within 7.6 glyph units of its button's centre (the
+    // Every glyph lies within 7.6 glyph units of its button's center (the
     // close cross's corners), and its ramp reaches 0.5 / (scale * glyph_scale)
     // beyond that: farther away on either axis its coverage is zero. 9 units
     // leave room for rounding.

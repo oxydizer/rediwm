@@ -259,7 +259,7 @@ def run_group_cycle(scale):
                 assert gesture(TAB, TAB) == ids[3], "second Tab enters the stacked app at its most recent window"
                 assert gesture(TAB, TAB, TAB) == ids[5], 'third Tab completes the lap of apps'
                 assert gesture((TAB,)) == ids[3], 'Shift+Tab selects the previous app at its most recent window'
-                assert gesture((TAB,), (TAB,)) == ids[4], 'reverse cycling walks apps backwards'
+                assert gesture((TAB,), (TAB,)) == ids[4], 'reverse cycling walks apps backward'
                 # The reported bug: from a window of a multi-window app, a
                 # quick Alt+Tab must reach the other app, and back again.
                 assert gesture(TAB, last=ids[3]) == ids[5], 'Alt+Tab from a stacked app leaves it'
@@ -270,7 +270,7 @@ def run_group_cycle(scale):
                 # Inside the selected app: the key above Tab and Up/Down.
                 assert gesture(TAB, TAB, GRAVE) == ids[2], 'the key above Tab steps to the next window of the app'
                 assert gesture(TAB, TAB, GRAVE, GRAVE) == ids[1], 'it keeps stepping through the app'
-                assert gesture(TAB, TAB, (GRAVE,)) == ids[0], 'Shift steps backwards and wraps'
+                assert gesture(TAB, TAB, (GRAVE,)) == ids[0], 'Shift steps backward and wraps'
                 assert gesture(TAB, TAB, DOWN) == ids[2], 'Down steps to the next window of the app'
                 assert gesture(TAB, TAB, UP) == ids[0], 'Up steps to the previous window of the app'
                 assert gesture(GRAVE) == ids[5], 'a singleton app has no other window to step to'

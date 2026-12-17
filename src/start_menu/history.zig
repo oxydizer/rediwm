@@ -1,5 +1,5 @@
 //! Bounded launcher history: pinned IDs in the order they were pinned, then
-//! the most recently launched. Stored independently of the catalogue so
+//! the most recently launched. Stored independently of the catalog so
 //! refreshes never retain app pointers. Pins are never evicted; a launch that
 //! finds no room for itself is simply not remembered.
 const std = @import("std");

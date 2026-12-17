@@ -36,7 +36,7 @@ pub const Runtime = struct {
         self.* = undefined;
     }
 
-    /// Records App acknowledgement that a terminal Job has been detached.
+    /// Records App acknowledgment that a terminal Job has been detached.
     /// Repeated requests are harmless; reclamation is coordinated separately.
     pub fn requestJobRetirement(self: *Runtime, job_id: io_manager.JobId) !void {
         const state = self.manager.jobState(job_id) orelse return error.UnknownJob;

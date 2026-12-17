@@ -197,27 +197,27 @@ pub const Cursor = struct {
     pub fn openRelativeCancellable(
         root: [:0]const u8,
         relative_path: []const u8,
-        cancelled: ?*const std.atomic.Value(bool),
+        canceled: ?*const std.atomic.Value(bool),
     ) !Cursor {
         io_thread_guard.blocking("Cursor.openRelativeCancellable");
-        if (isCancelled(cancelled)) return error.Cancelled;
+        if (isCanceled(canceled)) return error.Canceled;
         const flags = c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC;
         var current_fd = c.open(root, flags);
         if (current_fd < 0) return error.DirectoryOpenFailed;
 
         if (relative_path.len == 0) {
-            if (isCancelled(cancelled)) {
+            if (isCanceled(canceled)) {
                 _ = c.close(current_fd);
-                return error.Cancelled;
+                return error.Canceled;
             }
             return fromOwnedFd(current_fd);
         }
 
         var components = std.mem.splitScalar(u8, relative_path, '/');
         while (components.next()) |component| {
-            if (isCancelled(cancelled)) {
+            if (isCanceled(canceled)) {
                 _ = c.close(current_fd);
-                return error.Cancelled;
+                return error.Canceled;
             }
             if (component.len == 0 or
                 std.mem.eql(u8, component, ".") or
@@ -242,9 +242,9 @@ pub const Cursor = struct {
             current_fd = next_fd;
         }
 
-        if (isCancelled(cancelled)) {
+        if (isCanceled(canceled)) {
             _ = c.close(current_fd);
-            return error.Cancelled;
+            return error.Canceled;
         }
         return fromOwnedFd(current_fd);
     }
@@ -264,27 +264,27 @@ pub const Cursor = struct {
     pub fn openRelativeAtCancellable(
         root_fd: c_int,
         relative_path: []const u8,
-        cancelled: ?*const std.atomic.Value(bool),
+        canceled: ?*const std.atomic.Value(bool),
     ) !Cursor {
         io_thread_guard.blocking("openRelativeAtCancellable");
-        if (isCancelled(cancelled)) return error.Cancelled;
+        if (isCanceled(canceled)) return error.Canceled;
         const flags = c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC;
         var current_fd = c.openat(root_fd, ".", flags);
         if (current_fd < 0) return error.DirectoryOpenFailed;
 
         if (relative_path.len == 0) {
-            if (isCancelled(cancelled)) {
+            if (isCanceled(canceled)) {
                 _ = c.close(current_fd);
-                return error.Cancelled;
+                return error.Canceled;
             }
             return fromOwnedFd(current_fd);
         }
 
         var components = std.mem.splitScalar(u8, relative_path, '/');
         while (components.next()) |component| {
-            if (isCancelled(cancelled)) {
+            if (isCanceled(canceled)) {
                 _ = c.close(current_fd);
-                return error.Cancelled;
+                return error.Canceled;
             }
             if (component.len == 0 or
                 std.mem.eql(u8, component, ".") or
@@ -309,9 +309,9 @@ pub const Cursor = struct {
             current_fd = next_fd;
         }
 
-        if (isCancelled(cancelled)) {
+        if (isCanceled(canceled)) {
             _ = c.close(current_fd);
-            return error.Cancelled;
+            return error.Canceled;
         }
         return fromOwnedFd(current_fd);
     }
@@ -382,7 +382,7 @@ pub const Cursor = struct {
         self: *Cursor,
         allocator: Allocator,
         max_entries: usize,
-        cancelled: *const std.atomic.Value(bool),
+        canceled: *const std.atomic.Value(bool),
     ) !SearchBatch {
         io_thread_guard.blocking("Cursor.nextSearchBatch");
         if (max_entries == 0) return error.InvalidBatchSize;
@@ -397,7 +397,7 @@ pub const Cursor = struct {
         while (batch.entries.items.len < max_entries) {
             // A batch is deliberately small, but cancellation should not
             // force a superseded query to finish every remaining stat call.
-            if (cancelled.load(.acquire)) break;
+            if (canceled.load(.acquire)) break;
 
             std.c._errno().* = 0;
             const entry = c.readdir(self.dir) orelse {
@@ -459,7 +459,7 @@ pub const Cursor = struct {
         self: *Cursor,
         allocator: Allocator,
         max_entries: usize,
-        cancelled: *const std.atomic.Value(bool),
+        canceled: *const std.atomic.Value(bool),
         show_hidden: bool,
         request: search_filter.Request,
     ) !SearchBatch {
@@ -472,7 +472,7 @@ pub const Cursor = struct {
 
         const fold = @import("ui").fold;
         while (batch.entries.items.len < max_entries) {
-            if (cancelled.load(.acquire)) break;
+            if (canceled.load(.acquire)) break;
 
             std.c._errno().* = 0;
             const entry = c.readdir(self.dir) orelse {
@@ -522,8 +522,8 @@ pub const Cursor = struct {
     }
 };
 
-fn isCancelled(cancelled: ?*const std.atomic.Value(bool)) bool {
-    const flag = cancelled orelse return false;
+fn isCanceled(canceled: ?*const std.atomic.Value(bool)) bool {
+    const flag = canceled orelse return false;
     return flag.load(.acquire);
 }
 
@@ -587,8 +587,8 @@ test "search batch observes cancellation before reading entries" {
     var cursor = try Cursor.openRelative("/", root[1..]);
     defer cursor.deinit();
 
-    var cancelled = std.atomic.Value(bool).init(true);
-    var batch = try cursor.nextSearchBatch(allocator, 16, &cancelled);
+    var canceled = std.atomic.Value(bool).init(true);
+    var batch = try cursor.nextSearchBatch(allocator, 16, &canceled);
     defer batch.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), batch.entries.items.len);

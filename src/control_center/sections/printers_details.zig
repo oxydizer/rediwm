@@ -240,14 +240,14 @@ pub fn management(self: *Section, cc: *panel.ControlCenter, a: A, printer: cups.
     return group(a, items.items);
 }
 
-pub const Preference = enum { paper, resolution, colour, sides, quality };
+pub const Preference = enum { paper, resolution, color, sides, quality };
 
 pub fn preference(option: driver_options.Option) ?Preference {
     const name = option.name;
     if (driver_options.resolutionOption(option)) return .resolution;
     if (std.mem.eql(u8, name, "media") or std.mem.eql(u8, name, "PageSize") or std.mem.eql(u8, name, "PageRegion")) return .paper;
     inline for (.{ "sides", "Duplex", "JCLDuplex", "EFDuplex", "KD03Duplex" }) |key| if (std.mem.eql(u8, name, key)) return .sides;
-    inline for (.{ "print-color-mode", "ColorModel", "ColorMode", "OutputMode" }) |key| if (std.mem.eql(u8, name, key)) return .colour;
+    inline for (.{ "print-color-mode", "ColorModel", "ColorMode", "OutputMode" }) |key| if (std.mem.eql(u8, name, key)) return .color;
     inline for (.{ "print-quality", "cupsPrintQuality", "PrintQuality", "Quality" }) |key| if (std.mem.eql(u8, name, key)) return .quality;
     return null;
 }
@@ -270,7 +270,7 @@ pub fn printingOptions(self: *Section, cc: *panel.ControlCenter, a: A, state: *c
             try options.append(a, text(try i18n.allocPrint(a, i18n.tr("Resolution: {x} × {y} dpi"), .{ .x = found.x_dpi, .y = found.y_dpi }), true));
         } else try options.append(a, text(i18n.tr("Resolution: Unavailable"), true));
     }
-    if (common[@intFromEnum(Preference.colour)] == null and printer.color.len > 0) try options.append(a, text(try i18n.allocPrint(a, i18n.tr("Colour: {colour}"), .{ .colour = printer.color }), true));
+    if (common[@intFromEnum(Preference.color)] == null and printer.color.len > 0) try options.append(a, text(try i18n.allocPrint(a, i18n.tr("Color: {color}"), .{ .color = printer.color }), true));
     if (common[@intFromEnum(Preference.sides)] == null and printer.sides.len > 0) try options.append(a, text(try i18n.allocPrint(a, i18n.tr("Sides: {sides}"), .{ .sides = printer.sides }), true));
     var refs: std.ArrayList(driver_options.Option) = .empty;
     for (common) |option| if (option) |value| try optionWidget(self, cc, a, &options, &refs, state, value.*);

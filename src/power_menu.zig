@@ -419,7 +419,7 @@ pub const PowerMenu = struct {
     fn syncHighlight(menu: *PowerMenu) void {
         var target: ?usize = null;
         for (&menu.cards, 0..) |*card, i| {
-            // Disabled actions retain their neutral text and icon colours;
+            // Disabled actions retain their neutral text and icon colors;
             // neither pointer motion nor keyboard focus highlights them.
             if (card.kind.row.state == .disabled) {
                 if (card.kind.row.selected) {

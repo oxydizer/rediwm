@@ -175,7 +175,7 @@ pub fn controlInsets(toplevel: *const Toplevel) window_shape.Insets {
     const band: f64 = @floatFromInt(metrics.length(34));
     var insets = window_shape.rowInsets(polygon, @floatFromInt(toplevel.chrome_width), @max(0, (bar - band) / 2), @min(bar, (bar + band) / 2));
     if (theme.global.chrome_control_offset_y == 0) return insets;
-    // The icon stays centred while controls may sit lower under a cut corner.
+    // The icon stays centered while controls may sit lower under a cut corner.
     const control = chrome.controlRectFor(toplevel.chrome_width, .close, metrics);
     insets.right = window_shape.rowInsets(polygon, @floatFromInt(toplevel.chrome_width), @floatFromInt(control.y), @floatFromInt(control.y + control.h)).right;
     return insets;

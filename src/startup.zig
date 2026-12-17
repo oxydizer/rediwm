@@ -37,7 +37,7 @@ pub const Marks = struct {
     session_clients_started_ns: u64 = 0,
     xwayland_ready_ns: u64 = 0,
     first_presented_ns: u64 = 0,
-    // Backend presentation acknowledgement, distinct from scene submission.
+    // Backend presentation acknowledgment, distinct from scene submission.
     first_visible_ns: u64 = 0,
     backend_start_ns: u64 = 0,
     backend_ready_ns: u64 = 0,

@@ -252,7 +252,7 @@ static void reveal_checks(struct rediwm_scene_outputs *scene, struct glass_engin
 
 // Adaptive contrast through the real frame path (projection, collect, effect
 // decisions), without a GPU: an item names its glass effect by serial and reads
-// no other; whatever can turn its colour damages all of it, wherever it is.
+// no other; whatever can turn its color damages all of it, wherever it is.
 struct contrast_rig {
     struct rediwm_output_renderer r;
     struct output_state os;
@@ -410,7 +410,7 @@ static void contrast_checks(struct glass_engine *engine) {
     contrast_end(&k);
 
     // Material switching: naming no glass restyles the clock, so it is redrawn
-    // whole in its own colour; naming it again restores it.
+    // whole in its own color; naming it again restores it.
     rediwm_buffer_set_contrast_effect(clock, 0);
     rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
     assert(covers(&k.out->pending_commit_damage, clock_box.x, clock_box.y, clock_box.width, clock_box.height));
@@ -435,7 +435,7 @@ static void contrast_checks(struct glass_engine *engine) {
     assert(covers(&k.changed, clock_box.x, clock_box.y, clock_box.width, clock_box.height));
     contrast_end(&k);
     // A recreated glass has a new serial: the old name matches nothing until
-    // the clock is renamed, and then the new blur colours it.
+    // the clock is renamed, and then the new blur colors it.
     background = painted(bar, 0, 0, 640, 80);
     rediwm_node_place_below(&background->node, &chip->node);
     glass = rediwm_glass_attach(engine, background, &background->node, GLASS_TASKBAR);

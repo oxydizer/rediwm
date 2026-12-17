@@ -37,7 +37,7 @@ pub fn step(self: *App, now_ms: i64) void {
     if (now_ms - self.host_idle_since_ms >= linger_ms) self.closed = true;
 }
 
-/// The user closed the window: an open conflict is cancelled, as its
+/// The user closed the window: an open conflict is canceled, as its
 /// dialog's Cancel does. Leaving it unanswered would only bring the window
 /// back, since nothing else may answer it.
 pub fn close(self: *App) void {

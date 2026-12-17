@@ -144,13 +144,13 @@ test "ordered fallback adopts authenticated socket and cancellation is silent" {
     try std.testing.expect(begin_len > 0);
     try std.testing.expectEqualStrings("BEGIN\r\n", buf[0..@intCast(begin_len)]);
     try opener.start(std.testing.allocator, loop, addresses, false, &fixture, Fixture.complete);
-    const cancelled_peer = c.accept(listener, null, null);
-    if (cancelled_peer < 0) return error.AcceptFailed;
-    defer _ = c.close(cancelled_peer);
+    const canceled_peer = c.accept(listener, null, null);
+    if (canceled_peer < 0) return error.AcceptFailed;
+    defer _ = c.close(canceled_peer);
     opener.cancel();
     try loop.dispatch(0);
     try std.testing.expectEqual(@as(usize, 1), fixture.count);
-    try std.testing.expectEqual(@as(isize, 0), c.recv(cancelled_peer, &buf, buf.len, std.posix.MSG.DONTWAIT));
+    try std.testing.expectEqual(@as(isize, 0), c.recv(canceled_peer, &buf, buf.len, std.posix.MSG.DONTWAIT));
     try std.testing.expect(!conn.closed);
 }
 

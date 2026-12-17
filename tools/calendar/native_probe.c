@@ -89,7 +89,7 @@ static icalcomponent *check_components(icalcomponent *calendar)
     require(icalcomponent_get_timezone(calendar, "Pacific/Auckland") != NULL,
             "embedded timezone preserved");
     icalcomponent *master = NULL;
-    unsigned moved = 0, cancelled = 0, count = 0;
+    unsigned moved = 0, canceled = 0, count = 0;
     for (icalcomponent *event = icalcomponent_get_first_component(calendar, ICAL_VEVENT_COMPONENT);
          event; event = icalcomponent_get_next_component(calendar, ICAL_VEVENT_COMPONENT)) {
         require(++count <= 3, "bounded component count");
@@ -109,8 +109,8 @@ static icalcomponent *check_components(icalcomponent *calendar)
             check_zone(event, ICAL_RECURRENCEID_PROPERTY);
             if (icalcomponent_get_status(event) == ICAL_STATUS_CANCELLED) {
                 require(property_equals(event, ICAL_RECURRENCEID_PROPERTY, "20260929T090000"),
-                        "cancelled occurrence retains original identity");
-                cancelled++;
+                        "canceled occurrence retains original identity");
+                canceled++;
             } else {
                 require(property_equals(event, ICAL_RECURRENCEID_PROPERTY, "20260928T090000"),
                         "moved occurrence retains original identity");
@@ -120,7 +120,7 @@ static icalcomponent *check_components(icalcomponent *calendar)
             }
         }
     }
-    require(count == 3 && master && moved == 1 && cancelled == 1, "exception components preserved");
+    require(count == 3 && master && moved == 1 && canceled == 1, "exception components preserved");
     return master;
 }
 

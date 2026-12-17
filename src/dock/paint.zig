@@ -85,12 +85,12 @@ pub fn paint(self: *Self, now_ms: i64) !void {
             .focused = active,
             .window_count = self.window_counts[index],
             .icon = if (lookup == .ready) lookup.ready else null,
-            .pill_width = @max(0, pill.width.last_quantised),
-            .pill_opacity = std.math.clamp(pill.opacity.last_quantised, 0, 1),
-            .zoom = std.math.clamp(pill.zoom.last_quantised, range.min, range.max),
+            .pill_width = @max(0, pill.width.last_quantized),
+            .pill_opacity = std.math.clamp(pill.opacity.last_quantized, 0, 1),
+            .zoom = std.math.clamp(pill.zoom.last_quantized, range.min, range.max),
         };
-        // Input covers both the resting button and the growing icon. Centres
-        // along the row stay fixed when moving between neighbours.
+        // Input covers both the resting button and the growing icon. Centers
+        // along the row stay fixed when moving between neighbors.
         self.setButtonZoom(index, look.zoom);
         const icon_id: ?u64 = if (look.icon) |icon| icon.id else null;
         var item_hasher = std.hash.Wyhash.init(0);
@@ -147,15 +147,15 @@ pub const DeviceRect = struct {
 };
 
 /// Everything item `index` can paint, at the largest hover zoom, across the dock's
-/// thickness: the cell a repaint of that item must restore. Neighbours' cells
+/// thickness: the cell a repaint of that item must restore. Neighbors' cells
 /// may overlap at the top of a large zoom's bounce; a partial repaint redraws
 /// every item whose cell meets the dirty box, so that stays exact.
 pub fn itemCell(self: *const Self, metrics: Metrics, index: usize, width: i32, height: i32) DeviceRect {
     const base: f32 = @floatFromInt(metrics.length(48));
     const side = @max(base, @as(f32, @floatFromInt(metrics.length(36))) * self.zoomRange().max);
-    const centre = @as(f32, @floatFromInt(@as(i32, @intCast(index)) * metrics.itemStep() + metrics.padding())) + base / 2;
-    const low: i32 = @intFromFloat(@floor((centre - side / 2) * self.scale));
-    const high: i32 = @intFromFloat(@ceil((centre + side / 2) * self.scale));
+    const center = @as(f32, @floatFromInt(@as(i32, @intCast(index)) * metrics.itemStep() + metrics.padding())) + base / 2;
+    const low: i32 = @intFromFloat(@floor((center - side / 2) * self.scale));
+    const high: i32 = @intFromFloat(@ceil((center + side / 2) * self.scale));
     return if (self.position.vertical())
         .{ .x0 = 0, .y0 = @max(0, low), .x1 = width, .y1 = @min(height, high) }
     else
@@ -282,10 +282,10 @@ pub fn paintItem(self: *Self, renderer: *ui.paint.Renderer, pal: ui.theme.Theme,
     if (look.icon) |icon| {
         const rect = self.iconBox(index, look.zoom, 36);
         const image: ui.paint.Image = .{ .pixels = icon.pixels, .width = icon.size, .height = icon.size };
-        const grey = if (lit) 0 else std.math.clamp(pal.dock_icon_grey, 0, 1);
+        const gray = if (lit) 0 else std.math.clamp(pal.dock_icon_grey, 0, 1);
         // The launcher's logo takes the start button's tint, like the taskbar's.
         const logo_tint = if (self.shortcuts[index] == .applications) pal.start_button_logo_color else null;
-        const drained = if (logo_tint) |tint| tinted(image, tint) else if (grey > 0) greyed(image, grey) else null;
+        const drained = if (logo_tint) |tint| tinted(image, tint) else if (gray > 0) grayed(image, gray) else null;
         defer if (drained) |pixels| gpa.free(pixels);
         renderer.drawImageSmooth(rect.x + ox, rect.y + oy, rect.w, rect.h, 0, if (drained) |pixels| .{ .pixels = pixels, .width = image.width, .height = image.height } else image);
     } else {
@@ -332,8 +332,8 @@ pub fn paintItem(self: *Self, renderer: *ui.paint.Renderer, pal: ui.theme.Theme,
 
 /// A copy of `image` moved `amount` of the way to its luminance (Rec. 709 on
 /// the stored premultiplied values, which keeps them premultiplied). Null, and
-/// the icon drawn in colour, if the copy cannot be made.
-fn greyed(image: ui.paint.Image, amount: f32) ?[]u32 {
+/// the icon drawn in color, if the copy cannot be made.
+fn grayed(image: ui.paint.Image, amount: f32) ?[]u32 {
     const copy = gpa.alloc(u32, image.pixels.len) catch return null;
     const keep: u32 = @intFromFloat(@round((1 - amount) * 256));
     for (image.pixels, copy) |pixel, *out| {
@@ -351,7 +351,7 @@ fn greyed(image: ui.paint.Image, amount: f32) ?[]u32 {
     return copy;
 }
 
-/// A copy of `image` in one colour, keeping each pixel's coverage, as the
+/// A copy of `image` in one color, keeping each pixel's coverage, as the
 /// taskbar's start button tints the logo. Null if the copy cannot be made.
 fn tinted(image: ui.paint.Image, tint: [4]f32) ?[]u32 {
     const copy = gpa.alloc(u32, image.pixels.len) catch return null;

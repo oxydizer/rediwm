@@ -22,7 +22,7 @@ pub const State = struct {
     disabled: bool = false,
 };
 
-/// Square at the left of `box`, vertically centred, then `label`.
+/// Square at the left of `box`, vertically centered, then `label`.
 pub fn paint(renderer: *Renderer, box: Rect, label: []const u8, state: State) void {
     const colors = renderer.palette orelse theme.global;
     const y = box.y + (box.h - box_size) / 2;

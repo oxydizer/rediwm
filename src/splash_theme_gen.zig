@@ -1,5 +1,5 @@
 //! Build-time tool: renders a neumorphic Plymouth splash for every shipped
-//! theme with relief, in that theme's own colours and lighting.
+//! theme with relief, in that theme's own colors and lighting.
 //!
 //!   rediwm-splashgen <themes dir> <logo svg> <script template> <output dir> <installed themes dir>
 //!
@@ -9,7 +9,7 @@
 //! `reference_height` pixels high; the script scales them to the real one.
 //!
 //! The relief is `ui/relief.zig`, the same signed-distance shadows as the
-//! desktop's controls, so the splash reads as the same material. Only colours
+//! desktop's controls, so the splash reads as the same material. Only colors
 //! and relief tokens are read from the TOML (a full `ui.theme` would pull the
 //! text stack into a host tool). The splash shows no account data: root
 //! builds the initramfs that carries it (plans/greeter-handover.md, "After
@@ -76,7 +76,7 @@ pub const Tokens = struct {
     }
 };
 
-/// Reads the splash's tokens from a theme TOML's `[theme]` table. Colour
+/// Reads the splash's tokens from a theme TOML's `[theme]` table. Color
 /// syntax is `ui/theme_file.zig`'s.
 pub fn parseTokens(toml: []const u8) !Tokens {
     var surface: ?[4]f32 = null;
@@ -144,7 +144,7 @@ const Canvas = struct {
     }
 
     /// Draws `shape` filled with `fill` and lit by `spec`, raised out of or
-    /// inset into the surface. The pixel centre is sampled.
+    /// inset into the surface. The pixel center is sampled.
     fn shape(canvas: *Canvas, box: relief.Shape, fill: [4]f32, spec: relief.Spec, raised: bool) void {
         for (0..canvas.h) |y| for (0..canvas.w) |x| {
             const px = @as(f32, @floatFromInt(x)) + 0.5;
@@ -202,7 +202,7 @@ fn drawLogo(cr: *c.cairo_t, context: ?*const anyopaque) anyerror!void {
     const handle = rsvg_handle_new_from_data(logo.svg.ptr, logo.svg.len, &err) orelse return error.SvgParseFailed;
     defer g_object_unref(handle);
     const viewport = Rectangle{ .x = logo.x, .y = logo.y, .width = logo.size, .height = logo.size };
-    // The logo's shape only, in the theme's text colour: its own white
+    // The logo's shape only, in the theme's text color: its own white
     // vanishes on a light surface.
     c.cairo_push_group(cr);
     if (rsvg_handle_render_document(handle, cr, &viewport, &err) == 0) {
@@ -231,8 +231,8 @@ fn renderImages(a: std.mem.Allocator, dir: []const u8, tokens: Tokens, logo_svg:
         var canvas = try Canvas.init(a, side, side);
         defer canvas.deinit(a);
         canvas.shape(.{ .x = margin, .y = margin, .w = disc_diameter, .h = disc_diameter, .radius = disc_diameter / 2 }, tokens.surface, disc_spec, true);
-        const centre = @as(f64, @floatFromInt(side)) / 2;
-        const logo: LogoDraw = .{ .svg = logo_svg, .x = centre - logo_size / 2, .y = centre - logo_size / 2, .size = logo_size, .color = tokens.text };
+        const center = @as(f64, @floatFromInt(side)) / 2;
+        const logo: LogoDraw = .{ .svg = logo_svg, .x = center - logo_size / 2, .y = center - logo_size / 2, .size = logo_size, .color = tokens.text };
         try canvas.writePng(try path(a, dir, "disc.png"), drawLogo, &logo);
     }
 
@@ -280,7 +280,7 @@ fn path(a: std.mem.Allocator, dir: []const u8, name: []const u8) ![:0]u8 {
     return std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ dir, name }, 0);
 }
 
-/// The script template with this theme's colours filled in.
+/// The script template with this theme's colors filled in.
 pub fn fillScript(a: std.mem.Allocator, template: []const u8, tokens: Tokens) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
@@ -351,7 +351,7 @@ pub fn main(init: std.process.Init) !void {
         const plymouth = try std.fmt.allocPrint(a,
             \\[Plymouth Theme]
             \\Name=RediWM ({s})
-            \\Description=Neumorphic boot splash in the colours of the {s} theme.
+            \\Description=Neumorphic boot splash in the colors of the {s} theme.
             \\ModuleName=script
             \\
             \\[script]

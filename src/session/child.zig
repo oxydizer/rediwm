@@ -87,7 +87,7 @@ fn destroy(self: *Child) void {
     self.allocator.destroy(self);
 }
 
-test "an observed child is reported without being reaped, and a cancelled watch stays silent" {
+test "an observed child is reported without being reaped, and a canceled watch stays silent" {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     const Seen = struct {
@@ -115,8 +115,8 @@ test "an observed child is reported without being reaped, and a cancelled watch 
 
     var slow = try std.process.spawn(std.testing.io, .{ .argv = &.{ "/bin/sleep", "30" } });
     defer slow.kill(std.testing.io);
-    const cancelled = try observe(std.testing.allocator, loop, slow.id.?, &seen, Seen.exited);
-    cancelled.cancel();
+    const canceled = try observe(std.testing.allocator, loop, slow.id.?, &seen, Seen.exited);
+    canceled.cancel();
     try loop.dispatch(0);
     try std.testing.expectEqual(@as(u32, 1), seen.calls);
     try std.testing.expect(platform.child.exists(slow.id.?));

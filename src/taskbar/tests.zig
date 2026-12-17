@@ -233,7 +233,7 @@ test "chip rasters keep the icon tile over the button body" {
     defer std.testing.allocator.free(chip_raster);
     chip_button.paintBody(body, width, height, scale, paint.box(origin_x, 0), paint.palette, paint.sample);
     Taskbar.paintChip(&paint, chip_raster, width, height, origin_x, 0, scale);
-    // The tile's centre differs from the bare button; its far end does not.
+    // The tile's center differs from the bare button; its far end does not.
     const stride: usize = @intCast(width);
     const chip_y = @divTrunc(default_bar_height - chipSize(), 2);
     const tile_cx: usize = @intFromFloat((78.3 + @as(f32, @floatFromInt(chipPad() + @divTrunc(tileSize(), 2))) - @as(f32, @floatFromInt(origin_x))) * scale);
@@ -340,7 +340,7 @@ test "only Clear Air names the bar's glass for clock contrast" {
     const serial: u64 = 42;
     // Clear Air shown: the clock reads the bar's own glass, by its serial.
     try std.testing.expectEqual(serial, contrast(.clear, .clear, serial));
-    // Any other material, or none shown, keeps the theme colour.
+    // Any other material, or none shown, keeps the theme color.
     try std.testing.expectEqual(@as(u64, 0), contrast(.frosted, .material, serial));
     try std.testing.expectEqual(@as(u64, 0), contrast(.smoke, .material, serial));
     try std.testing.expectEqual(@as(u64, 0), contrast(.clear, .conventional, serial));
@@ -357,13 +357,13 @@ test "tray glyph layers composite to the single raster at every scale" {
     const Renderer = @import("ui").paint.Renderer;
     const allocator = std.testing.allocator;
     // As renderTray places a tray item: a fractional part position, its
-    // raster from the floor of it less the pad, the glyph centred in the hit.
+    // raster from the floor of it less the pad, the glyph centered in the hit.
     const part_x: f32 = 15.4;
     const origin_x: i32 = 15 - 2;
     const band_h: i32 = bar_height;
     const logical_w: i32 = trayHit() + 4;
     const hit: f32 = @floatFromInt(trayHit());
-    const colour = Color.tray_icon();
+    const color = Color.tray_icon();
     for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| {
         const width: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(logical_w)) * scale));
         const height: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(band_h)) * scale));
@@ -386,7 +386,7 @@ test "tray glyph layers composite to the single raster at every scale" {
             const size = 20 * press;
             const x = part_x - @as(f32, @floatFromInt(origin_x)) + hit / 2 - size / 2;
             const y = @as(f32, @floatFromInt(band_h)) / 2 - size / 2;
-            const style: @import("ui").layout.IconStyle = .{ .id = .wifi, .color = .{ colour.r, colour.g, colour.b, colour.a } };
+            const style: @import("ui").layout.IconStyle = .{ .id = .wifi, .color = .{ color.r, color.g, color.b, color.a } };
             var one = Renderer.init(combined, width, height, scale);
             one.drawIcon(x, y, size, size, style);
             var layer = Renderer.init(glyph, width, height, scale);

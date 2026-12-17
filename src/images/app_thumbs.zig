@@ -238,7 +238,7 @@ pub fn animationTimeout(self: *const App, now: i64) ?u32 {
     return null;
 }
 
-/// The filmstrip's bar, centred in the margin under the thumbnails and
+/// The filmstrip's bar, centered in the margin under the thumbnails and
 /// scrolling by thumbnail; null while they all fit.
 pub fn stripBar(self: *const App) ?scrollbar.Geometry {
     if (self.count() == 0) return null;

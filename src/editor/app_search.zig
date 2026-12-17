@@ -174,12 +174,12 @@ fn searchHitInLayout(self: *App, resolved: layout.Layout, x: f64, y: f64) ?Contr
     return null;
 }
 
-pub fn findNext(self: *App, backwards: bool) void {
+pub fn findNext(self: *App, backward: bool) void {
     const needle = self.query.text.items;
     if (needle.len == 0) return;
     const doc = self.document();
     const sel = doc.selection();
-    const found = if (backwards) std.mem.lastIndexOf(u8, doc.text.items[0..sel[0]], needle) orelse std.mem.lastIndexOf(u8, doc.text.items, needle) else std.mem.indexOfPos(u8, doc.text.items, sel[1], needle) orelse std.mem.indexOf(u8, doc.text.items, needle);
+    const found = if (backward) std.mem.lastIndexOf(u8, doc.text.items[0..sel[0]], needle) orelse std.mem.lastIndexOf(u8, doc.text.items, needle) else std.mem.indexOfPos(u8, doc.text.items, sel[1], needle) orelse std.mem.indexOf(u8, doc.text.items, needle);
     if (found) |pos| {
         doc.anchor = pos;
         doc.cursor = pos + needle.len;
@@ -281,9 +281,9 @@ pub fn searchKey(self: *App, sym: u32, utf8: []const u8) void {
         self.reveal();
     } else if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
         var index = std.mem.indexOfScalar(Control, &order, self.search_focus) orelse 0;
-        const backwards = self.shift or sym == c.XKB_KEY_ISO_Left_Tab;
+        const backward = self.shift or sym == c.XKB_KEY_ISO_Left_Tab;
         while (true) {
-            index = (index + if (backwards) order.len - 1 else @as(usize, 1)) % order.len;
+            index = (index + if (backward) order.len - 1 else @as(usize, 1)) % order.len;
             if (visible(self, order[index])) break;
         }
         self.search_focus = order[index];

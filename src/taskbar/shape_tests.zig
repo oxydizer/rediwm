@@ -30,7 +30,7 @@ const TestColor = struct {
     }
 };
 
-test "the bar is centred, keeps its gap on the edge it sits on and never gets too short" {
+test "the bar is centered, keeps its gap on the edge it sits on and never gets too short" {
     const output: wlr.Box = .{ .x = 100, .y = 50, .width = 1920, .height = 1080 };
     const flat = place(output, .{ .height = 44 });
     try std.testing.expectEqual(wlr.Box{ .x = 100, .y = 50 + 1080 - 44, .width = 1920, .height = 44 }, flat.box);
@@ -171,7 +171,7 @@ fn expectRasterMatchesReference(text: []const u8, width: usize, height_px: f64, 
         const want = shape.edgePixel(TestColor, window_shape.sdPolygon(poly, px, py), scale, outline_width, fill, line);
         if (pixels[y * width + x] != want) wrong += 1;
     };
-    // Only a pixel centre on an edge itself may land on either side of it.
+    // Only a pixel center on an edge itself may land on either side of it.
     try std.testing.expect(wrong * 2000 < width * device_height);
 }
 

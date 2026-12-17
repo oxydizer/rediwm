@@ -403,7 +403,7 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
         const struct rediwm_node *panorama_wallpaper) {
     if ((state->committed & WLR_OUTPUT_STATE_ENABLED) && !state->enabled) return true;
     struct wlr_output *output = out->output;
-    // KMS colour state is applied later by Output.commitFrameState, for either presenter.
+    // KMS color state is applied later by Output.commitFrameState, for either presenter.
     struct output_view v = {.width = output->width, .height = output->height,
         .scale = state->committed & WLR_OUTPUT_STATE_SCALE ? state->scale : output->scale,
         .transform = state->committed & WLR_OUTPUT_STATE_TRANSFORM ? state->transform : output->transform,

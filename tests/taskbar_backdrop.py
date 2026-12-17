@@ -2,13 +2,13 @@
 """Taskbar backdrop integrity (D3.5d, docs/plans/taskbar-adaptive-contrast.md).
 
 A uniform dark window sweeps through the taskbar glass's padded capture
-region in controlled increments — towards the bar, into the padded strip
+region in controlled increments — toward the bar, into the padded strip
 above it, across it, under it and away again — over a light uniform
 wallpaper. At every step the bar as damage tracking left it must equal a
 reference that reconstructs the whole output from the same scene, the bar
 must hold still while nothing moves, a move inside the capture region must
 re-take the blur while a move far outside it must not, and the adaptive
-clock must settle in one colour that equals the reference. The sweep runs
+clock must settle in one color that equals the reference. The sweep runs
 for a plain client-decorated window and for a server-framed one, whose
 shadow and glass titlebar lie below the bar and so enter every capture.
 
@@ -133,7 +133,7 @@ def sweep_band(output: dict, bar: dict, window_x: int, window_width: int) -> dic
 
 def run_sweep(session: Session, output: dict, window_id: int, what: str) -> None:
     """The bar equals a full reconstruction at every step of the sweep, and
-    the clock is one colour that matches it."""
+    the clock is one color that matches it."""
     bar = bar_box(session, output)
     width = 240
     x = bar["x"] + bar["width"] // 2 - width // 2
@@ -174,7 +174,7 @@ def run_sweep(session: Session, output: dict, window_id: int, what: str) -> None
         if session.adapts(CLOCK):
             polarity = clock_partial.polarity()
             check(polarity in ("black", "white"),
-                  f"{where}: the clock is {polarity}, not one colour (ink {clock_partial.ink()})")
+                  f"{where}: the clock is {polarity}, not one color (ink {clock_partial.ink()})")
             check(polarity == clock_full.polarity(),
                   f"{where}: the clock was {polarity} after the move and {clock_full.polarity()} "
                   f"after a full redraw")

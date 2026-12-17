@@ -102,7 +102,7 @@ void ft_free_links(FT *t);
 void ft_vterm_sync_set(VTermState *state, int enabled);
 int ft_vterm_sync_status(VTermState *state);
 
-/* xterm-256color's table; the 16 named colours follow the theme's palette. */
+/* xterm-256color's table; the 16 named colors follow the theme's palette. */
 static inline VTermColor indexed_color(const FT *t, unsigned index) {
     VTermColor color;
     if (index<16) {

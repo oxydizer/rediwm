@@ -168,7 +168,7 @@ test "notifier hints accept only known members and trusted service credentials" 
     try t.expectEqual([3]u32{ 0, 0, 0 }, serviceUids("lp:x:1000:1000\ncups:x:99:99\n", 99));
 }
 
-test "notifier creation honours an explicit unavailable bus without contacting the host bus" {
+test "notifier creation honors an explicit unavailable bus without contacting the host bus" {
     const t = std.testing;
     const display = try wl.Server.create();
     defer display.destroy();

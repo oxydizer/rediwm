@@ -146,7 +146,7 @@ int main(void) {
   assert(changes == 3 && pixman_region32_not_empty(&buf->opaque_region));
   pixman_region32_fini(&opaque);
 
-  // Picking: topmost first, in the node's own coordinates, honouring input rules.
+  // Picking: topmost first, in the node's own coordinates, honoring input rules.
   rediwm_node_set_position(&rect->node, 100, 100);
   rediwm_node_set_position(&buf->node, 100, 100);
   buf->point_accepts_input = accepts_left_half;

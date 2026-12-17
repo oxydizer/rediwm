@@ -505,7 +505,7 @@ next to `chrome_height`):
 * `search_index.zig`: entries for each (keywords: "border edge band tile
   quarter half maximize minimize buttons titlebar", "grid super click tic tac
   toe"). Shortcuts page: `open_window_grid` in the window group of
-  `shortcut_catalogue.zig` with the same availability as `toggle_maximize`.
+  `shortcut_catalog.zig` with the same availability as `toggle_maximize`.
 * Optional later: offer the style in the welcome chooser.
 
 ## 8. Stages and PRs

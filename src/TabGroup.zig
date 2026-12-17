@@ -178,7 +178,7 @@ pub fn detachAt(member: *Toplevel, x: f64, y: f64) void {
 
 /// Removes `member` from its group without showing it: for a member that
 /// closes, unmaps or is about to join another group. The next member takes
-/// the front's place (the right neighbour, else the left one); a group left
+/// the front's place (the right neighbor, else the left one); a group left
 /// with one window dissolves.
 pub fn leave(member: *Toplevel) void {
     _ = remove(member);
@@ -344,7 +344,7 @@ fn selectionExpired(group: *TabGroup) c_int {
 }
 
 /// Called after chrome has observed the new committed client geometry. An
-/// acknowledgement alone does not make the old buffer safe to show.
+/// acknowledgment alone does not make the old buffer safe to show.
 pub fn selectionCommitted(member: *Toplevel) void {
     const group = member.tab_group orelse return;
     const pending = group.pending orelse return;

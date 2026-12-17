@@ -106,7 +106,7 @@ def test_appearance_settings():
                         return sum(1 for c in colors if c == (18, 231, 73)) > 100
 
                 def logo_preview():
-                    """(green pixels, pixels differing from the tile colour) inside Settings' logo preview."""
+                    """(green pixels, pixels differing from the tile color) inside Settings' logo preview."""
                     ipc.wait_for_frame()
                     box = ui.scroll_into_view("start_logo_tile")["global_box"]
                     shot = tmp / f"preview-shot-{next(logo_shots)}.png"
@@ -197,7 +197,7 @@ def test_appearance_settings():
                 ipc.focus_window(window["id"])
                 time.sleep(.3)
                 ipc.key_press("Escape")
-                wait_for(lambda: chooser() is None, "logo chooser cancelled")
+                wait_for(lambda: chooser() is None, "logo chooser canceled")
                 assert read_config()["theme"]["start_button_icon"] == str(logo)
                 assert logo_visible()
 
@@ -545,7 +545,7 @@ def test_appearance_settings():
                 for name in ("caret", "selection", "selection_fg", "field_border_focus"):
                     assert name not in light_theme
 
-                # A taskbar theme recolours only the bar: Dark on a Light desktop.
+                # A taskbar theme recolors only the bar: Dark on a Light desktop.
                 def taskbar_pixel(name):
                     ipc.move_cursor(2, 2)
                     ipc.wait_for_frame()

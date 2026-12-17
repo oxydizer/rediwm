@@ -17,9 +17,9 @@ pub fn recomputeLayout(self: *App) !void {
     if (self.page_sizes.items.len == 0) return;
     const cv_w = self.canvasRect().w;
     const old_content = self.contentWidth();
-    // Fraction of the content sitting at the viewport centre, so zoom and
+    // Fraction of the content sitting at the viewport center, so zoom and
     // resize keep the same spot in view.
-    const centre_frac: f64 = if (old_content > cv_w and old_content > 0)
+    const center_frac: f64 = if (old_content > cv_w and old_content > 0)
         (self.scroll_x + cv_w / 2.0) / old_content
     else
         0.5;
@@ -32,7 +32,7 @@ pub fn recomputeLayout(self: *App) !void {
         16.0,
     );
 
-    self.scroll_x = std.math.clamp(centre_frac * self.contentWidth() - cv_w / 2.0, 0.0, self.maxScrollX());
+    self.scroll_x = std.math.clamp(center_frac * self.contentWidth() - cv_w / 2.0, 0.0, self.maxScrollX());
 
     if (self.sidebar_layout) |sidebar_layout| sidebar_layout.deinit();
     self.sidebar_layout = try layout.computeSidebarLayout(
@@ -178,7 +178,7 @@ pub fn maxScrollY(self: *const App) f64 {
     return @max(0, doc_layout.total_height - self.canvasRect().h);
 }
 
-/// Left edge of a page in window coordinates. Pages centre while they fit;
+/// Left edge of a page in window coordinates. Pages center while they fit;
 /// once the widest page overflows the canvas they scroll horizontally.
 pub fn pageX(self: *const App, canvas: Rect, page_layout: layout.PageLayout) f64 {
     const doc_layout = self.doc_layout.?;

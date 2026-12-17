@@ -81,7 +81,7 @@ any target). FreeBSD notes are in `docs/plans/freebsd.md`.
   stricter limits; the soft limit must end up nonzero and below the hard)
   and `installRuntimeGuard`. The guard's `SIGXCPU` handler demotes the thread
   at the soft `RLIMIT_RTTIME` limit, before the hard limit's `SIGKILL`, and
-  records success only when both syscalls succeeded. It forward any other
+  records success only when both syscalls succeeded. It forwards any other
   `SIGXCPU` (an `RLIMIT_CPU` warning, a thread not in real time) to the
   disposition it replaced; `removeRuntimeGuard` restores that disposition and
   is called once real time is not in effect. The handler uses raw syscalls

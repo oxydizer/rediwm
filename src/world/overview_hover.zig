@@ -1,7 +1,7 @@
 //! Overview hover and wheel magnification. The preview under the pointer grows
 //! by `hover_factor` and the wheel zooms it further about the pointer. Each is a
 //! presentation offset relative to the card's grid rectangle. A magnified preview
-//! is drawn above its neighbours; `restack` puts the scene order back on exit.
+//! is drawn above its neighbors; `restack` puts the scene order back on exit.
 const std = @import("std");
 const World = @import("../World.zig");
 const Top = @import("../Toplevel.zig");

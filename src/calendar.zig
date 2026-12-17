@@ -186,7 +186,7 @@ pub const Calendar = struct {
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, box.width - 24))) / 368, @as(f32, @floatFromInt(available_h)) / full_height));
         const width: i32 = @intFromFloat(@round(368 * self.factor));
         const height: i32 = @intFromFloat(@round(full_height * self.factor));
-        // Centred over the clock wherever the taskbar puts it, kept on the
+        // Centered over the clock wherever the taskbar puts it, kept on the
         // output; the pointer aims at the clock. Without one (hidden clock, no
         // taskbar) it keeps to the right edge.
         const right = box.x + box.width - width - 12;
@@ -224,7 +224,7 @@ pub const Calendar = struct {
         } else {
             const fill = [4]f32{ tokens.window_bg[0], tokens.window_bg[1], tokens.window_bg[2], tokens.calendar_opacity };
             renderer.fillRect(0, 0, 368, body_height, .{ .color = fill, .radius = tokens.calendar_radius, .border_width = 1, .border_color = tokens.calendar_border });
-            // The pointer joins the bottom border and points towards the clock.
+            // The pointer joins the bottom border and points toward the clock.
             for (0..@intCast(buf.height)) |iy| {
                 const y = (@as(f32, @floatFromInt(iy)) + 0.5) / renderer.scale;
                 if (y < body_height - 1) continue;

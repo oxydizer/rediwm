@@ -344,7 +344,7 @@ pub fn traySplitWanted(bar: *Taskbar, i: usize, layers: bool) bool {
 }
 
 /// What tray item `i` shows now, as far as adaptation goes: alerts keep their
-/// danger colour, busy transfers their accent arc and dots.
+/// danger color, busy transfers their accent arc and dots.
 fn trayGlyph(bar: *Taskbar, i: usize) glyph_layers.Glyph {
     const kind: TrayKind = @enumFromInt(i);
     return switch (kind) {
@@ -361,7 +361,7 @@ fn trayGlyph(bar: *Taskbar, i: usize) glyph_layers.Glyph {
 /// Everything that draws tray item `i`'s glyph raster (`glyph_layers.key`).
 fn trayGlyphKey(bar: *Taskbar, now_ms: i64, i: usize, x: i32, y: i32, width: i32, height: i32) u64 {
     const kind: TrayKind = @enumFromInt(i);
-    const colour = Color.lerp(Color.tray_icon(), Color.tray_icon_hover(), bar.tray[i].hover.value(now_ms));
+    const color = Color.lerp(Color.tray_icon(), Color.tray_icon_hover(), bar.tray[i].hover.value(now_ms));
     const part_x: f32 = if (bar.position.vertical())
         @floatFromInt(@divTrunc(bar.box.width - trayHit(), 2))
     else
@@ -379,7 +379,7 @@ fn trayGlyphKey(bar: *Taskbar, now_ms: i64, i: usize, x: i32, y: i32, width: i32
         .scale = @as(u32, @bitCast(bar.wlr_output.scale)),
         .part_x = @as(u32, @bitCast(part_x)),
         .press = @as(u32, @bitCast(bar.tray[i].press.value(now_ms))),
-        .colour = [4]u32{ @bitCast(colour.r), @bitCast(colour.g), @bitCast(colour.b), @bitCast(colour.a) },
+        .color = [4]u32{ @bitCast(color.r), @bitCast(color.g), @bitCast(color.b), @bitCast(color.a) },
         .volume = @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
         .mode = bar.server.world.workspaces.mode,
         .seeding = seeding,
@@ -578,7 +578,7 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
     } else if (if (part == .start) layers != .body else layers != .glyph) drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
 }
 
-/// The active input source's text ("EN", "あ") centred in its tray target,
+/// The active input source's text ("EN", "あ") centered in its tray target,
 /// shrinking for longer labels so three characters and a subscript still fit.
 fn paintSourceLabel(bar: *Taskbar, buf: *BarBuffer, x: f32, y: f32, hit: f32, press: f32, color: Color, scale: f32) void {
     const sources = bar.server.input_sources orelse return;
@@ -785,10 +785,10 @@ fn backgroundPixel(bar: *Taskbar, px: f32, py: f32, scale: f32, fill: Color) Col
         }, px, py, scale, fill, Color.outline());
 }
 
-/// The glass effect whose blur colours the clock and the tray glyph layers
+/// The glass effect whose blur colors the clock and the tray glyph layers
 /// black or white (`sn.Buffer.setContrastEffect`): the bar's own, by serial,
 /// and only while Clear Air shows. Every other material, the conventional
-/// background and a bar without glass (serial 0) keep the theme colour.
+/// background and a bar without glass (serial 0) keep the theme color.
 pub fn contrastEffect(
     preset: @import("../effects/popup_material.zig").Preset,
     presentation: @import("../effects/material_scene.zig").Material.Presentation,
@@ -830,7 +830,7 @@ pub fn syncMaterial(bar: *Taskbar) void {
     if (active != bar.background_material_active) presentBackground(bar, active);
     glass.Effect.setSigma(bar.glass_effect, if (active) look.?.blur else 0);
     // Read the serial every sync: a recreated effect is picked up at once, and a
-    // stale one would only match nothing (theme colour). The raster is untouched.
+    // stale one would only match nothing (theme color). The raster is untouched.
     const serial = contrastEffect(look.?.preset, result, glass.Effect.serial(bar.glass_effect));
     for (bar.chips.items) |*chip| {
         if (chip.title_glyph_node) |glyph| {

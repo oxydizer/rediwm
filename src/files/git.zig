@@ -187,13 +187,13 @@ pub const Limits = struct {
     /// Milliseconds on the monotonic clock (`nowMs`); none by default.
     deadline_ms: ?i64 = null,
     context: ?*anyopaque = null,
-    cancelled: ?*const fn (context: *anyopaque) bool = null,
+    canceled: ?*const fn (context: *anyopaque) bool = null,
 
     /// No process may run longer than this, budget or not.
     const per_process_ms: i64 = 5000;
 
     fn check(self: *const Limits) !i64 {
-        if (self.cancelled) |cancelled| if (cancelled(self.context.?)) return error.Cancelled;
+        if (self.canceled) |canceled| if (canceled(self.context.?)) return error.Canceled;
         const deadline = self.deadline_ms orelse return per_process_ms;
         const left = deadline - nowMs();
         if (left <= 0) return error.TimedOut;
@@ -315,7 +315,7 @@ pub const max_branches = 200;
 
 fn listBranches(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8, limits: *const Limits) ![]const []const u8 {
     const bytes = commandWithin(mem, io, env, dir, &.{ "for-each-ref", "--sort=refname", "--format=%(refname:short)", "refs/heads" }, limits) catch |err| switch (err) {
-        error.Cancelled, error.TimedOut => return err,
+        error.Canceled, error.TimedOut => return err,
         else => return &.{},
     };
     var list: std.ArrayList([]const u8) = .empty;
@@ -383,12 +383,12 @@ pub fn detect(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []c
     return detectWithin(mem, io, environ, dir, &.{}) catch .{ .unavailable = .failed };
 }
 
-/// `detect` within `limits`: error.Cancelled when the scan is no longer
+/// `detect` within `limits`: error.Canceled when the scan is no longer
 /// wanted. Running out of time is `unavailable`, never `none`.
-pub fn detectWithin(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8, limits: *const Limits) error{Cancelled}!Found {
+pub fn detectWithin(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8, limits: *const Limits) error{Canceled}!Found {
     if (!@import("install_paths").git_integration) return .none;
     return scan(mem, io, environ, dir, limits) catch |err| switch (err) {
-        error.Cancelled => error.Cancelled,
+        error.Canceled => error.Canceled,
         error.TimedOut => .{ .unavailable = .slow },
         error.GitMissing => .{ .unavailable = .missing_git },
         error.DubiousOwnership => .{ .unavailable = .ownership },

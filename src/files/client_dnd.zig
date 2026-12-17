@@ -392,6 +392,6 @@ pub fn stepArchiveDrag(self: *Client) void {
         drag_export.deinit();
         return;
     }
-    // Failed or cancelled: nothing will come.
+    // Failed or canceled: nothing will come.
     if (!@import("app_archives.zig").pending(&self.app, tag)) self.pending_archive_drag = null;
 }

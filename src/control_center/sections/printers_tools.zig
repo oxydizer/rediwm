@@ -57,7 +57,7 @@ pub fn toolsForm(self: *Section, cc: *panel.ControlCenter, a: A, state: *const p
     try items.append(a, panel.sectionTitle(if (testing) i18n.tr("Print test") else i18n.tr("Label printer and advanced test tools")));
     if (self.form != .test_result) {
         if (!testing) try items.append(a, .{ .name = "printers_label", .kind = .{ .checkbox = .{ .label = i18n.tr("This is a label printer"), .checked = printer.user.label, .disabled = busy(self), .owner = cc, .on_change = labelChanged } }, .width = .{ .percent = 1 } });
-        try items.append(a, .{ .name = "printers_units", .kind = .{ .select = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Millimetres"), i18n.msg("Inches") }), .selected = @intFromBool(self.inches), .owner = cc, .on_change = unitsChanged } }, .height = .{ .fixed = 34 }, .width = .{ .percent = 1 } });
+        try items.append(a, .{ .name = "printers_units", .kind = .{ .select = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Millimeters"), i18n.msg("Inches") }), .selected = @intFromBool(self.inches), .owner = cc, .on_change = unitsChanged } }, .height = .{ .fixed = 34 }, .width = .{ .percent = 1 } });
         try items.append(a, try entry(self, cc, a, .loaded_width, i18n.tr("Loaded paper width"), ""));
         try items.append(a, try entry(self, cc, a, .loaded_height, i18n.tr("Loaded paper height"), ""));
         try items.append(a, button(cc, "printers_save_media", i18n.tr("Remember loaded paper size"), 0, busy(self) or loadedMedia(self) == null, saveMedia));

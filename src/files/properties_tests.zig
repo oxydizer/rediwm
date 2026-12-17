@@ -114,7 +114,7 @@ test "Properties keeps single-item fields and snapshots the valid group in listi
     job.ref();
     defer job.unref();
     app.closeDialog();
-    try std.testing.expect(job.cancelled.load(.acquire));
+    try std.testing.expect(job.canceled.load(.acquire));
     try waitForSize(job);
 
     app.trash_dir = try allocator.dupe(u8, root);
@@ -350,7 +350,7 @@ test "Properties shared scanner cancels on close and isolates reopened totals" {
         break :blk job;
     };
     defer old_job.unref();
-    try std.testing.expect(old_job.cancelled.load(.acquire));
+    try std.testing.expect(old_job.canceled.load(.acquire));
 
     var reopened = try properties.State.init(allocator, second, null);
     defer reopened.deinit();

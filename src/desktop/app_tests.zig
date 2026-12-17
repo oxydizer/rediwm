@@ -337,7 +337,7 @@ test "desktop motion keeps menu highlights and moving selections live" {
     try std.testing.expectEqual(@as(?[]const u8, null), app.menuHint(1));
     try std.testing.expectEqualStrings("Properties", app.menuLabels()[2]);
     try std.testing.expectEqual(@import("ui").layout.IconId.view_list, app.menuIcon(2));
-    // Opening and cancelling must not enqueue work (the worker is undefined).
+    // Opening and canceling must not enqueue work (the worker is undefined).
     app.menuAction(1);
     try std.testing.expect(app.edit == .trash);
     try std.testing.expect(app.deletion.empty_trash and app.deletion.permanent);
@@ -479,7 +479,7 @@ test "icon group cache matches fresh pixels after visual and content changes" {
     ic.removed = null;
     app.dragging = true;
     app.pressed = 0;
-    // The dragged icon is centred on the pointer: this puts it exactly on its cell.
+    // The dragged icon is centered on the pointer: this puts it exactly on its cell.
     const cell = app.geometry.rect(.{});
     app.x = @floatFromInt(cell.x + @divTrunc(cell.w, 2));
     app.y = @floatFromInt(cell.y + 40);

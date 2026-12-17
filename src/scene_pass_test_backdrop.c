@@ -54,7 +54,7 @@ static void card_edges(struct rediwm_scene_renderer *r, struct wlr_buffer *buf) 
     assert(rediwm_scene_pass_begin_card(pass, 64, 64));
     fill(pass, (float[4]){1, 1, 1, 1});
     // The card spans x 4..28; its left side is 16 px tall, its right side 10,
-    // both centred on y 12. Its reflection reaches down to about y 28.
+    // both centered on y 12. Its reflection reaches down to about y 28.
     const double left = 4, right = 28.5, lh = 16, rh = 10, mid = 12, pad = .2, low = 1.9;
     struct rediwm_pass_card card = {.uv_rect = {-pad, -pad, 1 + pad, low}, .vanish = .5f,
         .radius = {.1f, .1f}, .reflection = {.5f, .05f, .8f}, .opacity = 1};
@@ -162,7 +162,7 @@ static void gate_backdrop_blur(struct rediwm_scene_renderer *r, struct wlr_alloc
     for (int f = 0; f < 4; f++)
         check(worst[f] <= (f < 2 ? 2 : 15), "the reduced blur differs from the exact Gaussian by %d levels (case %d)", worst[f], f);
     backdrop_factor = 4;
-    printf("PASS: backdrop blur against the exact Gaussian: %d levels reduced by 4, %d by 6 (edge quantisation), ARGB and XRGB\n",
+    printf("PASS: backdrop blur against the exact Gaussian: %d levels reduced by 4, %d by 6 (edge quantization), ARGB and XRGB\n",
         worst[0] > worst[1] ? worst[0] : worst[1], worst[2] > worst[3] ? worst[2] : worst[3]);
 }
 static void gate_backdrop_properties(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator, struct image *img) {
@@ -200,7 +200,7 @@ static void gate_backdrop_properties(struct rediwm_scene_renderer *r, struct wlr
     read_image(r, buf, img);
     for (int x = 0; x < 92; x++)
         check(at(img, x, 200)[1] >= 253 && at(img, x, 200)[0] <= 2, "the buffer edge darkens the blur at %d", x);
-    // Saturation as glass.c applies it, on a uniform colour the blur keeps.
+    // Saturation as glass.c applies it, on a uniform color the blur keeps.
     const float c[3] = {.2f, .4f, .6f};
     pass = begin_fill(r, buf, (float[4]){c[0], c[1], c[2], 1}, NULL);
     rediwm_scene_pass_begin_backdrop(pass, region, 4);
@@ -338,9 +338,9 @@ static void gate_backdrop_dim(struct rediwm_scene_renderer *r, struct wlr_alloca
     puts("PASS: a dimmed backdrop composite is graded like the window it backs");
 }
 // Adaptive contrast (rediwm_scene_pass_add_texture_contrast): gray text over a
-// light blur is drawn black, over a dark one white, one colour for the whole draw
+// light blur is drawn black, over a dark one white, one color for the whole draw
 // over a mixed one; its alpha, the draw's opacity and transparent pixels are
-// kept. Without a usable blur (none, or a box beyond it), the text keeps its own colour.
+// kept. Without a usable blur (none, or a box beyond it), the text keeps its own color.
 static void contrast_draw_under(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct rediwm_backdrop **b,
         struct wlr_texture *glyph, const float left[4], const float right[4], struct wlr_box box,
         bool use_blur, float alpha, const float under[4]) {
@@ -389,15 +389,15 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
     contrast_draw(r, buf, &b, glyph, black, black, box, true, .5f);
     read_image(r, buf, img);
     check(diff(at(img, 155, 170)[0], 128) <= 1, "half-opaque text over black is %d", at(img, 155, 170)[0]);
-    // White left of x 200, black right of it: every stroke takes the same colour.
+    // White left of x 200, black right of it: every stroke takes the same color.
     contrast_draw(r, buf, &b, glyph, white, black, box, true, 1);
     read_image(r, buf, img);
     const int first = at(img, 155, 170)[0], last = at(img, 225, 170)[0];
     check(first == last && (first == 0 || first == 255),
         "text over a mixed backdrop is %d at its left and %d at its right", first, last);
     for (int c = 0; c < 3; c++)
-        check(at(img, 155, 170)[c] == at(img, 155, 190)[c], "text over a mixed backdrop is not one colour");
-    // No blur, or a box the blur does not cover: the text's own colour.
+        check(at(img, 155, 170)[c] == at(img, 155, 190)[c], "text over a mixed backdrop is not one color");
+    // No blur, or a box the blur does not cover: the text's own color.
     contrast_draw(r, buf, &b, glyph, white, white, box, false, 1);
     read_image(r, buf, img);
     check(diff(at(img, 155, 170)[0], own) <= 1, "text without a blur is %d", at(img, 155, 170)[0]);
@@ -409,7 +409,7 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
     read_image(r, buf, img);
     check(diff(at(img, 155, 170)[0], light) <= 1, "text on a light fill over black is %d, not %d", at(img, 155, 170)[0], light);
     // A hover-like ramp of a white fill over glass just below the threshold:
-    // one colour at every step, white until the composite crosses 0.179, black
+    // one color at every step, white until the composite crosses 0.179, black
     // after, so it turns at most once. Steps within 0.01 of the crossing (the
     // shader's gamma fit) may go either way.
     const float gray[4] = {.376f, .376f, .376f, 1};
@@ -419,7 +419,7 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
         contrast_draw_under(r, buf, &b, glyph, gray, gray, box, true, 1, (float[4]){a, a, a, a});
         read_image(r, buf, img);
         const int ink = at(img, 155, 170)[0];
-        check(ink == at(img, 225, 190)[0], "hover step %d: the text is not one colour", step);
+        check(ink == at(img, 225, 190)[0], "hover step %d: the text is not one color", step);
         check(ink <= 1 || ink >= 254, "hover step %d: text is %d, neither black nor white", step, ink);
         const double y = pow(a + (1 - a) * .376, 2.2);
         if (fabs(y - .179) > .01) check((ink >= 254) == (y < .179), "hover step %d (Y %.3f): text is %d", step, y, ink);
@@ -431,14 +431,14 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
     wlr_texture_destroy(glyph);
     rediwm_scene_renderer_destroy_backdrop(r, b);
     wlr_buffer_drop(buf);
-    puts("PASS: adaptive contrast draws text black over light, white over dark, one colour over mixed, follows the control's own fill and turns once in a hover ramp; falls back without a blur");
+    puts("PASS: adaptive contrast draws text black over light, white over dark, one color over mixed, follows the control's own fill and turns once in a hover ramp; falls back without a blur");
 }
 
 // D3.6b: the sampling strategies, as the gate sees them. The box equals its
-// capture region, so every tap sits at the centre of its own cell (the
+// capture region, so every tap sits at the center of its own cell (the
 // five-point layout's cells are the midpoints between its taps, the grids'
-// are their own columns x rows); per-cell colours set the taps independently,
-// the base colour fills everything else, and a tap is never less than 20 px
+// are their own columns x rows); per-cell colors set the taps independently,
+// the base color fills everything else, and a tap is never less than 20 px
 // from a cell edge, so the sigma-8 blur moves it by at most a few percent (2 %
 // at 5 image px: the 5x3 columns). A solid glyph makes the box itself show
 // the decision (or the diagnostic grayscale), and without a blur the glyph's
@@ -505,10 +505,10 @@ static int box_ink(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, stru
     static const int spread_x[4] = {170, 120, 280, 200}, spread_y[4] = {120, 200, 200, 280};
     const int ink = at(img, taps->x[0], taps->y[0])[0];
     for (int i = 1; i < taps->count; i++)
-        check(at(img, taps->x[i], taps->y[i])[0] == ink, "the contrast box is not one colour: %d at %d,%d",
+        check(at(img, taps->x[i], taps->y[i])[0] == ink, "the contrast box is not one color: %d at %d,%d",
             at(img, taps->x[i], taps->y[i])[0], taps->x[i], taps->y[i]);
     for (int i = 0; i < 4; i++)
-        check(at(img, spread_x[i], spread_y[i])[0] == ink, "the contrast box is not one colour: %d at %d,%d",
+        check(at(img, spread_x[i], spread_y[i])[0] == ink, "the contrast box is not one color: %d at %d,%d",
             at(img, spread_x[i], spread_y[i])[0], spread_x[i], spread_y[i]);
     return ink;
 }
@@ -725,7 +725,7 @@ static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, str
             "the uniform diagnostic over threshold gray reads %d", uniform_mid);
         const float y_dark = fit_luminance(64 / 255.f), y_mid = fit_luminance(117 / 255.f), y_bright = fit_luminance(1.f);
         const float want_y = mean ? (2 * y_dark + y_mid + 2 * y_bright) / 5 : y_mid;
-        // The median-value cell's immediate neighbours stay the base colour in
+        // The median-value cell's immediate neighbors stay the base color in
         // both arrangements (the sigma-8 kernel still carries 2 % of a step at
         // 5 image px, and the 5x3's narrow columns put every tap that far from
         // an edge), so its readout is arrangement-independent up to the same
@@ -750,7 +750,7 @@ static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, str
             "the same multiset reads %d and %d in two arrangements", first_arrangement, second_arrangement);
         unsetenv("REDIWM_D3_GPU");
     }
-    // Fallbacks: no blur, and a box beyond it, keep the glyph's own colour.
+    // Fallbacks: no blur, and a box beyond it, keep the glyph's own color.
     cells_all(cells, dark, taps.count);
     contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, false, none);
     read_image(r, buf, img);

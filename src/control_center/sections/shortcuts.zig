@@ -4,7 +4,7 @@ const config_mod = @import("config");
 const keys = config_mod.keybinds;
 const Config = config_mod.loader.Config;
 const DesktopMode = config_mod.loader.DesktopMode;
-const catalogue = @import("shortcut_catalogue.zig");
+const catalog = @import("shortcut_catalog.zig");
 const Filter = @import("shortcut_filter.zig").Filter;
 const saving = @import("config").shortcut_save;
 const slots = config_mod.shortcut_slots;
@@ -192,7 +192,7 @@ fn inlineErrorMessage(err: anyerror) []const u8 {
 
 pub const Section = struct {
     // Callback targets live with their widget tree. Recording spans rebuilds
-    // and owns a separate copy until it is saved or cancelled.
+    // and owns a separate copy until it is saved or canceled.
     arena: std.heap.ArenaAllocator = .init(gpa),
     editing_arena: std.heap.ArenaAllocator = .init(gpa),
     groups: [names.len + 2]W = undefined,
@@ -556,7 +556,7 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
     var factory = try saving.factoryConfig(a, mode);
     defer factory.deinit();
     const defaults = factory.activeKeybinds();
-    const indices = try catalogue.effectiveIndices(a, binds);
+    const indices = try catalog.effectiveIndices(a, binds);
     const effective = try a.alloc(keys.Keybind, indices.len);
     for (effective, indices) |*bind, i| bind.* = binds[i];
     const commands = &cc.server.config.shortcut_commands;
@@ -567,7 +567,7 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
             try command_ids.append(a, entry.id);
         }
     }
-    const actions = try catalogue.actions(a, mode, effective, command_ids.items);
+    const actions = try catalog.actions(a, mode, effective, command_ids.items);
     const labels = try a.alloc([]const u8, effective.len);
     for (labels, effective) |*label, bind| label.* = saving.format(a, bind) catch i18n.tr("Unknown key");
     const search = try searchField(section, cc);
@@ -590,12 +590,12 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
             },
             .{ .kind = .{ .icon = .{ .id = if (expanded) .chevron_down else .chevron_up, .color = palette.window_dim } }, .width = .{ .fixed = 16 }, .height = .{ .fixed = 16 } },
         }) });
-        if (expanded and group == catalogue.group(.noop)) for (effective, labels) |bind, label| {
+        if (expanded and group == catalog.group(.noop)) for (effective, labels) |bind, label| {
             const title = i18n.tr("Disabled shortcut.");
             if (bind.action == .noop and (filter.text(title, "") or filter.binding(label))) try appendRow(section, cc, a, &rows, title, "", .{ .action = .noop, .mode = mode }, bind, label, false, false);
         };
         if (expanded) for (actions) |action| {
-            if (catalogue.group(action) != group) continue;
+            if (catalog.group(action) != group) continue;
             var title_buf: [1024]u8 = undefined;
             var desc_buf: [8192]u8 = undefined;
             const command = if (action == .custom_command)
@@ -615,8 +615,8 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
             const title = try a.dupe(u8, if (command != null and command.?.len != 0)
                 command.?
             else
-                catalogue.title(action, &title_buf));
-            const description = if (command != null) "" else try a.dupe(u8, catalogue.description(action, &desc_buf));
+                catalog.title(action, &title_buf));
+            const description = if (command != null) "" else try a.dupe(u8, catalog.description(action, &desc_buf));
             // A command that exists only as a draft stays listed: searching what
             // is being typed would take the field away in the middle of a word.
             const unsaved = command != null and action == .custom_command and !commands.contains(action.custom_command);
@@ -679,7 +679,7 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
             if (first or adding) try appendRow(section, cc, a, &rows, if (first) title else "", if (first) description else "", target, null, i18n.tr("Not assigned"), false, first and saving.canReset(effective, defaults, action));
         };
         if (searching and rows.items.len == 1) continue;
-        if (expanded and group == catalogue.group(.{ .custom_command = "" })) {
+        if (expanded and group == catalog.group(.{ .custom_command = "" })) {
             try rows.insert(a, 1, .{ .kind = .container, .padding = ui.layout.Edges.xy(12, 8), .children = try children(a, &.{
                 button(cc, 0, i18n.tr("Add Custom Command"), null, addCommand),
             }) });
@@ -988,7 +988,7 @@ fn addCommand(context: ?*anyopaque, _: usize) void {
     shortcuts.cancel();
     shortcuts.inline_focus = entry.id;
     shortcuts.reveal_inline_focus = true;
-    shortcuts.collapsed[catalogue.group(.{ .custom_command = "" })] = false;
+    shortcuts.collapsed[catalog.group(.{ .custom_command = "" })] = false;
     if (shortcuts.search_field.kind == .text_input) {
         const field = &shortcuts.search_field.kind.text_input;
         field.value = gpa.realloc(field.value, 0) catch unreachable;

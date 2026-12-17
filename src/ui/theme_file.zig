@@ -1,4 +1,4 @@
-//! Theme files: locating, loading, parsing and overlaying them, applying keys, colour syntax and writing them back.
+//! Theme files: locating, loading, parsing and overlaying them, applying keys, color syntax and writing them back.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -259,7 +259,7 @@ pub fn appendLine(allocator: Allocator, buf: *std.ArrayList(u8), comptime fmt: [
     try buf.appendSlice(allocator, try std.fmt.bufPrint(&line, fmt, args));
 }
 
-/// A colour as written: 8-bit channels and alpha to three decimals.
+/// A color as written: 8-bit channels and alpha to three decimals.
 pub fn quantize(color: [4]f32) [4]u32 {
     var channels: [4]u32 = undefined;
     for (0..3) |i| channels[i] = @intFromFloat(@round(std.math.clamp(color[i], 0, 1) * 255));
@@ -324,7 +324,7 @@ pub fn writeDiff(allocator: Allocator, buf: *std.ArrayList(u8), values: Theme, d
     }
     // Written only when set: an emitted value would pin these to the accent of
     // whichever palette happened to be current, turning "follow the accent"
-    // into a fixed colour on the first save.
+    // into a fixed color on the first save.
     inline for (optional_color_keys) |name| {
         const actual = @field(values, name);
         const original = @field(defaults, name);

@@ -50,7 +50,7 @@ pub const Pacing = struct {
     }
 
     /// One future picture at a time. Bound its lead even on a slow output:
-    /// an already submitted timestamp cannot be cancelled by a seek.
+    /// an already submitted timestamp cannot be canceled by a seek.
     fn submitAt(self: Pacing, target: i64) i64 {
         const period = if (self.refresh > 0) self.refresh else std.time.ns_per_s / 60;
         return @max(self.submitted_until, target -| @min(period, 20 * std.time.ns_per_ms));

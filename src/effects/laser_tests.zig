@@ -268,11 +268,11 @@ test "the rim follows rounded corners and curtains end on the arcs" {
     const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = radius }, 1).?;
     // No curtain or rim vertex reaches the square corner outside the rounded
     // surface.
-    const centre: laser.Point = .{ rect.x + radius, rect.y + radius };
+    const center: laser.Point = .{ rect.x + radius, rect.y + radius };
     for (g.mesh.vertices[0..g.mesh.count]) |v| {
         const p = worldPoint(g, v);
         if (p[0] < rect.x + radius - 0.01 and p[1] < rect.y + radius - 0.01) {
-            const d = std.math.hypot(p[0] - centre[0], p[1] - centre[1]);
+            const d = std.math.hypot(p[0] - center[0], p[1] - center[1]);
             try expect(d >= radius - laser.aa_margin - 0.01);
         }
     }
