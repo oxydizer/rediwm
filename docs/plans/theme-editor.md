@@ -247,9 +247,13 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   itself; only the files it is given are tested.
 - Follow-ups on the same branch: the scheme picker works (a press on its
   list closed it before the release; while a toolbar list is open its clicks
-  are the toolbar's alone), a **light dial** above the Relief preview (drag
-  the dot; whole degrees, pulled to eighth turns within 3°; one undo step per
-  drag), the **draft's fonts** in the preview pane (`lendDraft` also lends
+  are the toolbar's alone), a **light dial** above the Relief preview:
+  Gemini's "Dimple Knob" (chosen with Alex), `dial.zig` (`ui`-only): a raised
+  knob drawn with `ui.relief` in the draft's own relief and lit from the angle
+  it shows (a flat draft is drawn at the neumorphic defaults), a dimple with
+  the accent dot at the light's direction, ticks at the eight 45° detents (the
+  current one in the accent), "Light from 148° · Near North-West"; whole
+  degrees snapped to a detent within 3°, one undo step per turn, the **draft's fonts** in the preview pane (`lendDraft` also lends
   `theme.font`/`mono_font` through `text.setPreferredFamilies` while the page
   is built, measured and painted, only when they differ from the user's), a
   **prompt on closing** with unsaved changes, and **selection in the TOML

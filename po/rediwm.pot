@@ -3544,10 +3544,6 @@ msgstr ""
 msgid "Drag scale"
 msgstr ""
 
-#: src/theme_editor/app_view.zig
-msgid "Drag the dot; the samples below follow."
-msgstr ""
-
 #: src/control_center/sections/appearance_sections.zig
 msgid "Drag to move"
 msgstr ""
@@ -3618,6 +3614,10 @@ msgstr ""
 
 #: src/widget_factory/pages.zig
 msgid "Each variant in every state; the first column takes real input."
+msgstr ""
+
+#: src/theme_editor/dial.zig
+msgid "East"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -6008,6 +6008,10 @@ msgstr ""
 msgid "Natural scroll"
 msgstr ""
 
+#: src/theme_editor/dial.zig
+msgid "Near"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Needs Animations to be on"
 msgstr ""
@@ -6486,6 +6490,18 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Normal"
+msgstr ""
+
+#: src/theme_editor/dial.zig
+msgid "North"
+msgstr ""
+
+#: src/theme_editor/dial.zig
+msgid "North-East"
+msgstr ""
+
+#: src/theme_editor/dial.zig
+msgid "North-West"
 msgstr ""
 
 #: src/files/worker_scan.zig
@@ -9169,6 +9185,18 @@ msgstr ""
 msgid "Sort…"
 msgstr ""
 
+#: src/theme_editor/dial.zig
+msgid "South"
+msgstr ""
+
+#: src/theme_editor/dial.zig
+msgid "South-East"
+msgstr ""
+
+#: src/theme_editor/dial.zig
+msgid "South-West"
+msgstr ""
+
 #: src/images/app_render.zig
 msgid "Space / Esc to close  ·  Arrow keys to browse"
 msgstr ""
@@ -10565,6 +10593,10 @@ msgstr ""
 msgid "Turn off screen after"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Turn the knob; the samples below follow."
+msgstr ""
+
 #: src/control_center/sections/network.zig
 msgid "Turned off"
 msgstr ""
@@ -11008,6 +11040,10 @@ msgstr ""
 
 #: src/control_center/welcome.zig
 msgid "Welcome to RediWM"
+msgstr ""
+
+#: src/theme_editor/dial.zig
+msgid "West"
 msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig

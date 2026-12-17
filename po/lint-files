@@ -164,6 +164,7 @@ src/theme_editor/app_input.zig
 src/theme_editor/app_model.zig
 src/theme_editor/app_view.zig
 src/theme_editor/client.zig
+src/theme_editor/dial.zig
 src/theme_editor/draft.zig
 src/theme_editor/items.zig
 src/theme_editor/material.zig

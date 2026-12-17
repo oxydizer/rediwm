@@ -100,7 +100,7 @@ and icons, `[taskbar_theme]`, `[layout]` and `[assets]`). Nothing is written
 under `/usr/share`.
 
 - **Material:** Flat or Neumorphic, the light direction (`relief_light_angle`;
-  also a dial above the preview: drag its dot),
+  also a knob above the preview, lit as the theme would light it: turn it),
   depth, softness and shadow colours (**Derive from surface** suits them to the
   theme's surface), then the finishing touches and the window shadow. Flat only
   sets `relief_depth = 0`, so switching back restores every item's shape; the

@@ -18,6 +18,7 @@ const toml_view = @import("toml_view.zig");
 const preview_session = @import("preview_session.zig");
 const pages = @import("../widget_factory/pages.zig");
 const gallery = @import("../widget_factory/gallery.zig");
+const dial = @import("dial.zig");
 const app = @import("app.zig");
 const App = app.App;
 const Tab = app.Tab;
@@ -292,17 +293,17 @@ pub fn layoutPreview(self: *App) void {
 pub fn previewContent(self: *const App) gallery.Box {
     const box = self.previewBox();
     // The Material tab has the light dial above the page.
-    const dial: f32 = if (self.tab == .material) dial_band else 0;
-    return .{ .x = box.x + 16, .y = box.y + 48 + dial, .w = @max(0, box.w - margin - 32), .h = @max(0, box.h - margin - 56 - dial) };
+    const band: f32 = if (self.tab == .material) dial_band else 0;
+    return .{ .x = box.x + 16, .y = box.y + 48 + band, .w = @max(0, box.w - margin - 32), .h = @max(0, box.h - margin - 56 - band) };
 }
 
 /// Height of the band holding the light dial.
-const dial_band: f32 = 84;
+const dial_band: f32 = 124;
 
 /// The light dial's centre and radius, in the Material tab's preview card.
 pub fn dialGeometry(self: *const App) struct { x: f32, y: f32, radius: f32 } {
     const box = self.previewBox();
-    return .{ .x = box.x + 16 + 34, .y = box.y + 48 + 36, .radius = 30 };
+    return .{ .x = box.x + 16 + dial.radius + 14, .y = box.y + 48 + dial.radius + 14, .radius = dial.radius };
 }
 
 /// Makes the draft the global theme and its families the preferred fonts,
@@ -324,33 +325,19 @@ pub fn unlendDraft(self: *const App, saved: theme.Theme) void {
         ui.text.setPreferredFamilies(saved.font, saved.mono_font);
 }
 
-/// The light dial: a ring, the light as a dot on it and a hand from the
-/// centre, the angle beside it. Drawn in the draft's colours on its card.
+/// The light dial (`dial.zig`) and what it says, drawn in the draft's
+/// colours on its card.
 pub fn paintDial(self: *const App, cr: *c.cairo_t, draft_theme: theme.Theme) void {
-    const dial = self.dialGeometry();
-    const angle = std.math.degreesToRadians(self.draft.tokens.relief_light_angle);
-    const tip_x = dial.x + dial.radius * @cos(angle);
-    const tip_y = dial.y - dial.radius * @sin(angle);
-    c.cairo_new_path(cr);
-    c.cairo_arc(cr, dial.x, dial.y, dial.radius, 0, 2 * std.math.pi);
-    cairo.setSource(cr, draft_theme.field_bg);
-    c.cairo_fill_preserve(cr);
-    cairo.setSource(cr, if (self.dial_drag) draft_theme.accent else draft_theme.window_dim);
-    c.cairo_set_line_width(cr, 1.5);
-    c.cairo_stroke(cr);
-    c.cairo_move_to(cr, dial.x, dial.y);
-    c.cairo_line_to(cr, tip_x, tip_y);
+    const geometry = self.dialGeometry();
+    dial.paint(cr, geometry.x, geometry.y, draft_theme, draft_theme.app_bg, self.dial_drag);
+    const degrees = self.draft.tokens.relief_light_angle;
+    var word_buf: [64]u8 = undefined;
+    var buf: [128]u8 = undefined;
+    const text_x = geometry.x + geometry.radius + 34;
     cairo.setSource(cr, draft_theme.window_fg);
-    c.cairo_set_line_width(cr, 2);
-    c.cairo_stroke(cr);
-    c.cairo_arc(cr, tip_x, tip_y, 6, 0, 2 * std.math.pi);
-    cairo.setSource(cr, draft_theme.accent);
-    c.cairo_fill(cr);
-    var buf: [64]u8 = undefined;
-    cairo.setSource(cr, draft_theme.window_fg);
-    cairo.drawText(cr, std.fmt.bufPrint(&buf, "{s} {d}°", .{ tr("Light from"), @round(self.draft.tokens.relief_light_angle) }) catch "", dial.x + dial.radius + 18, dial.y - 2, draft_theme.app_text_size, true);
+    cairo.drawText(cr, std.fmt.bufPrint(&buf, "{s} {d}° · {s}", .{ tr("Light from"), @round(degrees), dial.compass(&word_buf, degrees) }) catch "", text_x, geometry.y - 4, draft_theme.app_text_size, true);
     cairo.setSource(cr, draft_theme.window_dim);
-    cairo.drawText(cr, tr("Drag the dot; the samples below follow."), dial.x + dial.radius + 18, dial.y + 18, draft_theme.app_status_size, false);
+    cairo.drawText(cr, tr("Turn the knob; the samples below follow."), text_x, geometry.y + 18, draft_theme.app_status_size, false);
 }
 
 pub fn inPreview(self: *const App, x: f32, y: f32) bool {

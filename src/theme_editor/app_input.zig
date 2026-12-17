@@ -329,18 +329,11 @@ pub fn onDial(self: *const App, x: f32, y: f32) bool {
     return std.math.hypot(x - dial.x, y - dial.y) <= dial.radius + 8;
 }
 
-/// Points the light at (`x`, `y`): counter-clockwise from +x, y up, as
-/// `relief_light_angle`. Whole degrees, pulled to the nearest eighth turn
-/// within 3°.
+/// Points the light at (`x`, `y`) (`dial.angleAt`: whole degrees, snapped
+/// to the 45° detents).
 pub fn turnDial(self: *App, x: f32, y: f32) void {
-    const dial = self.dialGeometry();
-    const dx = x - dial.x;
-    const dy = dial.y - y;
-    if (dx * dx + dy * dy < 4) return;
-    var degrees = @round(std.math.radiansToDegrees(std.math.atan2(dy, dx)));
-    if (degrees < 0) degrees += 360;
-    const eighth = @round(degrees / 45) * 45;
-    if (@abs(degrees - eighth) <= 3) degrees = @mod(eighth, 360);
+    const geometry = self.dialGeometry();
+    const degrees = @import("dial.zig").angleAt(x - geometry.x, y - geometry.y) orelse return;
     self.draft.setNumber("relief_light_angle", degrees, ui.anim.nowMs());
     self.panel.last_key = "relief_light_angle";
     self.draftChanged(false);
