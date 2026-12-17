@@ -354,6 +354,7 @@ test "snapshot properties dialog controls hit-test back" {
         seen_permissions += 1;
         const target = state.hit(app.w, app.h, at.x, at.y);
         try std.testing.expect(target == .permission and target.permission == cell.?);
+        try std.testing.expectEqual(state.permissionActionEnabled(), button.enabled);
     }
     try std.testing.expect(seen_title and seen_close);
     try std.testing.expect(seen_permissions == 9);
