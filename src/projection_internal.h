@@ -194,6 +194,7 @@ struct tree_props {
   // Where an own node keeps its properties (`rediwm_node.props`), cleared with them.
   void **slot;
   bool has_zoom, has_scale, has_clip, unclipped, has_shadow, inert, has_dim;
+  bool popup;
   uint64_t home_output;
   struct wlr_box viewport;
   bool has_reveal;
