@@ -413,6 +413,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     b.step("test-taskbar-chip-look", "Check the soft taskbar chip raster").dependOn(&b.addRunArtifact(chip_look_tests).step);
     const panel_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{"transfers panel"} });
     b.step("test-transfers-panel", "Paint the Transfers panel and icon off screen").dependOn(&b.addRunArtifact(panel_tests).step);
+    const theme_editor_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "theme_editor.", "widget_factory." } });
+    b.step("test-theme-editor", "Test the theme editor and the widget factory").dependOn(&b.addRunArtifact(theme_editor_tests).step);
     const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centered launcher", "Start preview" } });
     b.step("test-start-menu-view", "Paint the start menu's views off screen").dependOn(&b.addRunArtifact(start_menu_view_tests).step);
     const lock_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "lock ", "greeter " } });

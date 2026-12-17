@@ -14,6 +14,16 @@ test {
     _ = @import("widget_factory/app.zig");
     _ = @import("widget_factory/gallery.zig");
     _ = @import("widget_factory/pages.zig");
+    _ = @import("theme_editor/app.zig");
+    _ = @import("theme_editor/app_picker.zig");
+    _ = @import("theme_editor/dial.zig");
+    _ = @import("theme_editor/draft.zig");
+    _ = @import("theme_editor/items.zig");
+    _ = @import("theme_editor/material.zig");
+    _ = @import("theme_editor/packs.zig");
+    _ = @import("theme_editor/panel.zig");
+    _ = @import("theme_editor/preview_session.zig");
+    _ = @import("theme_editor/toml_view.zig");
     _ = @import("transfers/popup_tests.zig");
     _ = @import("volume_snapshot.zig");
     _ = @import("control_center/search_index.zig");

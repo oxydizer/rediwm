@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Theme Editor
+Comment=Create and change RediWM themes, flat or neumorphic
+Exec=@BINDIR@/rediwm-theme-editor
+Icon=rediwm-theme-editor
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=theme;appearance;colors;colors;neumorphism;relief;
+StartupWMClass=rediwm-theme-editor

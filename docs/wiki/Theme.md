@@ -89,6 +89,40 @@ flat, so a theme's `*_relief` keys and `relief_light_angle` can be judged side
 by side. It follows live theme reloads. It is not listed in the launcher; run it
 by name. Ctrl+Page Down/Up changes page.
 
+## Making a theme: the theme editor
+
+`rediwm-theme-editor` edits a pack's `[theme]` tokens and saves packs RediWM
+reads. The scheme row picks a pack, saves it, saves it under a new name or
+deletes it (your own packs only), and undoes or redoes changes. Built-in and
+system packs open as a copy: Save asks for a name, and the new pack goes to
+`$XDG_DATA_HOME/rediwm/themes/<id>/theme.toml` (with the original's wallpapers
+and icons, `[taskbar_theme]`, `[layout]` and `[assets]`). Nothing is written
+under `/usr/share`.
+
+- **Material:** Flat or Neumorphic, the light direction (`relief_light_angle`;
+  also a knob above the preview, lit as the theme would light it: turn it),
+  depth, softness and shadow colors (**Derive from surface** suits them to the
+  theme's surface), then the finishing touches and the window shadow. Flat only
+  sets `relief_depth = 0`, so switching back restores every item's shape; the
+  first switch to Neumorphic gives unshaped items a raised or inset shape.
+- **Item:** one part of the desktop at a time (title bar, taskbar, controls,
+  terminal colors…) with its main tokens; **More…** shows the rest of the
+  group.
+- **All tokens:** every token, searchable by key or label.
+- **Colors:** type a hex value, or click a color's swatch for the picker:
+  drag in the square and along the hue and opacity strips, type a hex value
+  in its field (`#rgb` to `#rrggbbaa`), click "before" to go back, or one of
+  the theme's own colors below. Escape or a click outside
+  closes it.
+- **TOML:** the pack as RediWM writes it. Edit it and Apply; an error names its
+  line. Comments are not kept. Ctrl+C copies the selection, or the whole pack.
+
+The right side shows the widget factory's page for what you edit, drawn with
+the draft, in its fonts. Closing with unsaved changes asks first. **Preview session** starts a nested RediWM in a window of its own,
+with the draft as its theme and the widget factory, Files and Settings open; it
+follows each change and never touches your running desktop or your settings.
+Shortcuts: Ctrl+S save, Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+Page Down/Up tabs.
+
 ## GTK and Qt app colors
 
 **Follow RediWM application colors** (Settings → Appearance) keeps compatible

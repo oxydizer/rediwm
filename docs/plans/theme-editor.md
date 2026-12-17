@@ -167,7 +167,7 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   layout) and `window_fg` / `window_dim`, with a test that switches themes and
   checks 3:1 contrast for every shipped theme.
 
-### Stage 2 — token catalog (branch `feat/token-catalogue`)
+### Stage 2 — token catalog (branch `feat/token-catalog`)
 
 - `ui/theme_catalog.zig`: `entries`, one `Entry` per `Theme` field, built at
   compile time from the struct: `group` (19 groups named for what people see:
@@ -189,3 +189,89 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   source; comptime cannot read them, so they need a small generator) and
   translated labels; the preview surface per group (`pages.Id` for controls)
   comes with the editor's Item dropdown.
+
+### Editor MVP (branch `feat/theme-editor`)
+
+- `rediwm-theme-editor` (`src/theme_editor/`, `build/apps.zig` `utility`), an
+  `app_kit` app with a desktop entry. `zig build test-theme-editor` runs its
+  tests and the widget factory's.
+- Modules, `ui`-only unless noted, in the shared-widget-library spirit:
+  `draft.zig` (the `Theme` value, set by key with `applyKey`'s checks, numbers
+  clamped to the catalog's range; undo/redo of whole values, changes to one
+  key within 1.2 s are one step; the draft owns its strings), `material.zig`
+  (Flat = `relief_depth = 0`; Neumorphic fills only still-flat shapes from a
+  table; relief colors derived from `surface` over `app_bg` by luminance),
+  `items.zig` (an item per catalog group with 2–5 key tokens and its factory
+  page, tested to stay inside its group), `panel.zig` (catalog rows by
+  `Entry.kind`; edits go straight to the draft, `refresh` shows new values
+  without a rebuild so drags and focused fields survive), `toml_view.zig`
+  (monospace multi-line text on `ui.text_area`), `packs.zig` (+`config`:
+  write/save/delete/parse with line numbers) and `preview_session.zig`
+  (+`platform`). The `App` host is split by concern (`app_model`, `app_view`,
+  `app_input`).
+- Scheme row: pack picker (yours first), Save (Save… for built-in and system
+  packs, which opens Save As), Save As (name → ID with `validId`, refuses
+  existing IDs and `editor-draft`), Delete (user packs, confirmed), Undo, Redo,
+  Preview session. Changing pack with unsaved edits asks to discard.
+- Save writes `[meta] format = 1`, id, name (and version/author/license/
+  description when set), `[theme]` through `theme.writeInto`, then the source
+  pack's `[taskbar_theme]`, `[layout]` and `[assets]` verbatim, as
+  `<userDir>/<id>/theme.toml` (temp file + rename). The first save from another
+  directory copies that pack's files (wallpapers, icons; symlinks skipped);
+  `start_button_icon` is written relative to the pack.
+- Tabs: Material (Flat/Neumorphic, light angle, depth, softness, Derive from
+  surface, relief colors, finishing, window shadow), Item (dropdown, key
+  tokens, More…), All tokens (search by key or label), TOML (Apply/Revert;
+  Ctrl+C copies the whole text, Ctrl+V pastes).
+- Preview pane: the factory page for the tab or item (Relief for Material),
+  built and painted with the draft (`forApp()`). Many widgets still read
+  `theme.global` instead of `Renderer.palette`, so the editor lends the draft
+  to `theme.global` while it builds and paints that page and restores it after.
+- Preview session: `$XDG_RUNTIME_DIR/rediwm-theme-editor-<pid>` (0700) with
+  private `XDG_CONFIG/DATA/STATE/CACHE_HOME`, `REDIWM_CONFIG`, `REDIWM_SOCKET`;
+  the host's `REDIWM_THEME`/`REDIWM_CONFIG` are dropped. `rediwm` from the
+  editor's own directory (else PATH) with `WLR_BACKENDS=wayland`, in its own
+  process group; autostart opens the widget factory, Files and
+  `rediwm-msg open-control-center`. The first-session welcome is marked as
+  seen in the private state dir (it covered the preview and held the
+  Control Center). Edits reach it at most every 120 ms: the
+  pack first, then `config.toml` (the watcher sees only that directory). Its
+  exit is watched through a pidfd; stopping signals the group and removes the
+  directory.
+- Tests: draft (coalescing, undo/redo, checks), material (round trip),
+  items, packs (write/read back, IDs, save/copy/delete, parse error lines,
+  active base), panel (edits and refresh), toml view, preview-session files,
+  and the App end to end (open a built-in pack, go neumorphic, Save As, save in
+  place, render every tab offscreen, delete; TOML apply and its error line).
+  Looked at offscreen renders for rediwm-dark, rediwm-light and
+  graphite-scarlet (throwaway test, not committed).
+- Not checked in the sandbox (no compositor): the nested preview session
+  itself; only the files it is given are tested.
+- Follow-ups on the same branch: the scheme picker works (a press on its
+  list closed it before the release; while a toolbar list is open its clicks
+  are the toolbar's alone), a **light dial** above the Relief preview:
+  Gemini's "Dimple Knob" (chosen with Alex), `dial.zig` (`ui`-only): a raised
+  knob drawn with `ui.relief` in the draft's own relief and lit from the angle
+  it shows (a flat draft is drawn at the neumorphic defaults), a dimple with
+  the accent dot at the light's direction, ticks at the eight 45° detents (the
+  current one in the accent), "Light from 148° · Near North-West"; whole
+  degrees snapped to a detent within 3°, one undo step per turn, the **draft's fonts** in the preview pane (`lendDraft` also lends
+  `theme.font`/`mono_font` through `text.setPreferredFamilies` while the page
+  is built, measured and painted, only when they differ from the user's), a
+  **prompt on closing** with unsaved changes, and **selection in the TOML
+  text** (Shift+keys, drag, Ctrl+A; typing replaces it; Ctrl+C copies it, or
+  the whole pack when nothing is selected).
+- **Color picker** (RediWM had none): `ui/widgets/color_picker.zig`, a
+  standalone widget like the clock face (host-owned `Picker` state,
+  `Layout.of(box)`, `press`/`drag`/`release`/`key`, Cairo `paint`): a
+  saturation/value square, hue and opacity strips, before/after (click
+  "before" to go back), a box for the host's hex field (`Layout.hex`,
+  `formatHex`/`parseHex`: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) and a row
+  of up to 10 suggested colors, as many as fit without overlapping; HSV
+  conversions with round-trip tests. Meant for reuse (a future paint app). In the editor (`app_picker.zig`) a color row's swatch
+  opens it beside the swatch; edits reach the draft live (one undo step per
+  gesture), the picker's own hex field (a shared text field; Enter closes, Escape leaves
+  the field) and the row's hex field follow it and each other, suggestions are
+  the draft's own main colors, and a click outside, Escape or Enter closes it.
+- Not yet: the plan's "Later" items (miniature scene, Inspect mode,
+  warnings, export, descriptions, translated catalog labels).

@@ -99,6 +99,13 @@ text and colors, secrets) are in the root `AGENTS.md` ("Shared UI").
   does this beside its slider and switch capture, so a live Services update
   cannot discard an in-progress Notify choice. Restoring snaps the highlight
   to full opacity, so the rebuild does not replay its fade. Closing resets it.
+* **The color picker** (`widgets/color_picker.zig`): the host owns the
+  `Picker` (HSV + opacity, the "before" color, drag and key focus), lays it
+  out with `Layout.of`, routes `press`/`drag`/`release`/`key` and paints it
+  with `paint` (Cairo, popup card colors). `Layout.hex` is the box for a hex
+  field: the host puts a shared `text_input` there (never a hand-drawn one),
+  shows `formatHex`, and feeds typed text through `parseHex` and `set`. There is no
+  widget-tree kind; the theme editor hosts it as a popup.
 * **The battery badge** (`widgets/battery.zig`: frame, glyph, percentage,
   charging bolt) is the taskbar's artwork. `sample` is the pixel math (per
   device pixel, badge-local units); the taskbar's per-pixel raster calls it and
