@@ -9,9 +9,16 @@ const resize = @import("../resize.zig");
 const scene_data = @import("../scene_data.zig");
 const BandSlot = @import("ui").window_chrome.Slot;
 
-/// The focused window's edge lights up where the pointer nears it, unless
-/// something else (another window, shell UI) is under the pointer.
+/// The picked Border control owns the glow even when another window has
+/// keyboard focus. Away from the control band, keep the usual focus glow.
 pub fn updateBorderGlow(input: *Input, hit: scene_data.Hit) void {
+    if (chrome.border_controls and hit == .chrome) {
+        const picked = hit.chrome;
+        if (picked.toplevel.chromeHitAt(picked.sx, picked.sy) == .band) {
+            input.setBorderGlowTarget(picked.toplevel);
+            return;
+        }
+    }
     var target: ?*Toplevel = null;
     if (@import("../config_runtime/actions.zig").focusedToplevel(input.server)) |top| {
         const clear = switch (hit) {
