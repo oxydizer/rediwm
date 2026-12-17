@@ -8,6 +8,11 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `python3 tests/start_menu.py` with Pillow and wl-clipboard installed to
+check Super+V, private history, PNG and file offers, and paste into Editor.
+Before opting in, the test pastes an unmarked one-shot offer with Ctrl+V.
+After opting in, it checks that marked sensitive offers remain available.
+
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.

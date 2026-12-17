@@ -104,6 +104,17 @@ def run(scale):
                 ui.click(ui.scroll_into_view("night_light"))
                 ui.wait_settled("control_center")
                 assert not ui.find("night_light_temperature")["is_disabled"]
+
+                search("Clipboard history")
+                history = ui.find("clipboard_history", panel="control_center", role="toggle")
+                assert history["visible"] and not history["on"], history
+                assert any(widget["visible"] and "sensitive data" in (widget.get("label") or "")
+                           and "one-time pastes" in widget["label"] for widget in ui.widgets("control_center")), \
+                    "Clipboard history must disclose collection risks before opt-in"
+                ui.click(history)
+                ui.wait_state("clipboard_history", "on", True, panel="control_center")
+                ui.wait_settled("control_center")
+                assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["clipboard_history"]
         except Exception:
             print((tmp / "compositor.log").read_text()[-6000:])
             raise

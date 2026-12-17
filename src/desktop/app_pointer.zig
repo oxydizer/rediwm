@@ -162,7 +162,7 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
         if (self.menu_layout.hit(x, y)) |row| {
             if (self.menu_selected != row) {
                 self.menu_selected = row;
-                self.invalidate();
+                if (self.overlayRect()) |rect| self.damageRect(rect);
             }
         }
     }
