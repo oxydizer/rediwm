@@ -91,6 +91,11 @@ pub const PlayerControl = struct { id: []const u8, rect: Rect, enabled: bool = t
 /// One playlist queue row, identified by the player's track id.
 pub const PlaylistRow = struct { id: []const u8, path: []const u8, rect: Rect, selected: bool = false };
 
+/// The play/pause button on an audio file's row, identified like the entry
+/// it belongs to (name and path — never an index). Only rows the entry
+/// window already describes appear, so the payload stays bounded.
+pub const AudioButton = struct { name: []const u8, path: []const u8, rect: Rect, visible: bool = true };
+
 /// One chooser control: "filename", "accept", "cancel", "filter" or a choice
 /// row's value.
 pub const ChooserControl = struct { id: []const u8, rect: Rect, enabled: bool = true };
@@ -122,6 +127,7 @@ pub const Snapshot = struct {
     /// a large folder is a windowed view, never an unbounded enumeration.
     entries_offset: u32,
     entries_total: u32,
+    audio_buttons: []const AudioButton = &.{},
     player_section: ?Rect = null,
     player_controls: []const PlayerControl = &.{},
     playlist: []const PlaylistRow = &.{},
@@ -242,6 +248,7 @@ test "a snapshot serializes and parses back identically" {
         .entries = &.{.{ .name = "a.txt", .path = "/tmp/a.txt", .rect = .{ .x = 228, .y = 62, .w = 230, .h = 150 }, .is_dir = true, .selected = true }},
         .entries_offset = 0,
         .entries_total = 1,
+        .audio_buttons = &.{.{ .name = "song.wav", .path = "/tmp/song.wav", .rect = .{ .x = 240, .y = 70, .w = 28, .h = 28 } }},
         .player_section = .{ .x = 0, .y = 450, .w = 208, .h = 90 },
         .player_controls = &.{.{ .id = "play", .rect = .{ .x = 80, .y = 520, .w = 28, .h = 28 } }},
         .playlist = &.{.{ .id = "/tmp/song.wav", .path = "/tmp/song.wav", .rect = .{ .x = 8, .y = 80, .w = 150, .h = 32 } }},
@@ -259,6 +266,11 @@ test "a snapshot serializes and parses back identically" {
     try std.testing.expect(!back.toolbar[0].enabled);
     try std.testing.expectEqual(snapshot.entries[0].rect.h, back.entries[0].rect.h);
     try std.testing.expect(back.entries[0].selected);
+    try std.testing.expectEqual(snapshot.audio_buttons.len, back.audio_buttons.len);
+    try std.testing.expectEqualStrings(snapshot.audio_buttons[0].name, back.audio_buttons[0].name);
+    try std.testing.expectEqualStrings(snapshot.audio_buttons[0].path, back.audio_buttons[0].path);
+    try std.testing.expectEqual(snapshot.audio_buttons[0].rect.w, back.audio_buttons[0].rect.w);
+    try std.testing.expect(back.audio_buttons[0].visible);
     try std.testing.expectEqual(SidebarRow, @TypeOf(back.sidebar_rows[0]));
     try std.testing.expectEqualStrings(back.menu.?.rows[0].id, "rename");
     try std.testing.expect(payload.len <= max_payload);

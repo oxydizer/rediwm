@@ -81,6 +81,7 @@ pub fn build(self: *App, allocator: std.mem.Allocator, entry_offset: u32, entry_
     snapshot.entries = buildEntries(self, allocator, window) catch return null;
     snapshot.entries_offset = window.offset;
 
+    buildAudioButtons(self, allocator, window, &snapshot) catch return null;
     buildPlayer(self, allocator, &snapshot) catch return null;
     buildPlaylist(self, allocator, &snapshot) catch return null;
     buildStatus(self, allocator, &snapshot) catch return null;
@@ -125,9 +126,17 @@ fn buildToolbar(self: *App, allocator: std.mem.Allocator) ![]Control {
         if (action == .overflow and !header.overflowShown(self.w, trash)) continue;
         const area = header.rect(self.w, trash, action);
         if (area.w <= 0) continue;
+        var body = conv(area);
+        // The split buttons' chevron ends are their own targets (published
+        // below): the chevron zones open the View and search-scope menus
+        // instead of the body's action, so a body publishes without its
+        // chevron — two actionable controls never share a rect.
+        if ((action == .list and header.split_details) or action == .search) {
+            body.w -= header.chevron_w;
+        }
         try list.append(allocator, .{
             .id = try allocator.dupe(u8, @tagName(action)),
-            .rect = conv(area),
+            .rect = body,
             .enabled = self.toolbarButtonEnabled(action),
         });
     }
@@ -334,6 +343,32 @@ fn buildEntries(self: *App, allocator: std.mem.Allocator, window: EntryWindow) !
     return list.toOwnedSlice(allocator);
 }
 
+/// The play/pause overlay on an audio row (`app_audio.buttonRect`, the only
+/// hit function for it), published for the rows the entry window already
+/// describes. Identity is the entry's own name and path.
+fn buildAudioButtons(self: *App, allocator: std.mem.Allocator, window: EntryWindow, snapshot: *Snapshot) !void {
+    var list = std.ArrayList(inspection.AudioButton).empty;
+    errdefer list.deinit(allocator);
+    const viewport: header.Rect = .{
+        .x = @floatFromInt(self.sidebarWidth()),
+        .y = @floatFromInt(self.viewTop()),
+        .w = @floatFromInt(self.w - self.sidebarWidth()),
+        .h = @floatFromInt(self.contentBottom() - self.viewTop()),
+    };
+    var index: u32 = window.offset;
+    while (index < window.offset + window.count) : (index += 1) {
+        const rect = self.audioButtonRect(index) orelse continue;
+        const item = self.items.items[index];
+        try list.append(allocator, .{
+            .name = dup(allocator, item.text()),
+            .path = dup(allocator, item.path),
+            .rect = conv(rect),
+            .visible = intersects(rect, viewport),
+        });
+    }
+    snapshot.audio_buttons = try list.toOwnedSlice(allocator);
+}
+
 fn buildPlayer(self: *App, allocator: std.mem.Allocator, snapshot: *Snapshot) !void {
     const area = app_audio_bar.rect(self) orelse return;
     snapshot.player_section = conv(area);
@@ -353,17 +388,23 @@ fn buildPlayer(self: *App, allocator: std.mem.Allocator, snapshot: *Snapshot) !v
 fn buildPlaylist(self: *App, allocator: std.mem.Allocator, snapshot: *Snapshot) !void {
     const area = app_audio_playlist.region(self) orelse return;
     snapshot.playlist_close = if (app_audio_playlist.closeRect(self)) |rect| conv(rect) else null;
-    const count = app_audio_playlist.rows(self);
+    // The visible row `visible` draws the queue entry `first + visible`,
+    // exactly as `rowAt` reads clicks back: a scrolled queue describes the
+    // tracks a click at each row would actually play, never the queue's
+    // first entries at those positions.
+    const visible_rows = app_audio_playlist.rows(self);
+    const first = self.audio_bar.playlist_first;
     const list = self.audio_bar.playlist orelse return;
     var rows = std.ArrayList(PlaylistRow).empty;
     errdefer rows.deinit(allocator);
-    var row: usize = 0;
-    while (row < count and row < list.count()) : (row += 1) {
+    var visible: usize = 0;
+    while (visible < visible_rows and first + visible < list.count()) : (visible += 1) {
+        const index = first + visible;
         try rows.append(allocator, .{
-            .id = dup(allocator, list.id(row)),
-            .path = dup(allocator, list.path(row)),
-            .rect = conv(app_audio_playlist.rowRect(self, area, row)),
-            .selected = self.audio_bar.playlist_selected == row,
+            .id = dup(allocator, list.id(index)),
+            .path = dup(allocator, list.path(index)),
+            .rect = conv(app_audio_playlist.rowRect(self, area, visible)),
+            .selected = self.audio_bar.playlist_selected == index,
         });
     }
     snapshot.playlist = try rows.toOwnedSlice(allocator);

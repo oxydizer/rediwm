@@ -1038,6 +1038,7 @@ pub const App = struct {
     pub const audioButtonWidth = app_audio.audioButtonWidth;
     pub const renderAudioButton = app_audio.renderAudioButton;
     pub const audioButtonHit = app_audio.audioButtonHit;
+    pub const audioButtonRect = app_audio.buttonRect;
     pub const audioButtonClick = app_audio.audioButtonClick;
     pub const audioDeadline = app_audio.audioDeadline;
     pub const stepAudio = app_audio.stepAudio;

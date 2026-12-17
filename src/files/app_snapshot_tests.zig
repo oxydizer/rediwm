@@ -63,6 +63,14 @@ test "snapshot toolbar controls hit-test back" {
             }
             const action = std.meta.stringToEnum(header.Action, control.id) orelse return error.TestFailed;
             try std.testing.expectEqual(action, header.hit(app.w, app.trashContext(), at.x, at.y).?);
+            // The split buttons' bodies end where their chevron targets
+            // begin: the chevron zones open menus, not the body's action.
+            if (std.mem.eql(u8, control.id, "search") or (header.split_details and std.mem.eql(u8, control.id, "list"))) {
+                const area = header.rect(app.w, app.trashContext(), action);
+                try std.testing.expectEqual(area.x + area.w - header.chevron_w, control.rect.x + control.rect.w);
+                try std.testing.expect(!header.chevronHit(app.w, app.trashContext(), at.x, at.y));
+                try std.testing.expect(!header.searchChevronHit(app.w, app.trashContext(), at.x, at.y));
+            }
         }
         // The chevron sub-controls are always published beside the buttons.
         try std.testing.expect(seen >= 5);
@@ -224,6 +232,74 @@ test "snapshot player controls hit-test back" {
         const hit_index = app_audio_bar.hit(&app, at.x, at.y) orelse return error.TestFailed;
         const id: app_audio_bar.Id = @fromBackingInt(hit_index);
         try std.testing.expectEqualStrings(@tagName(id), control.id);
+    }
+}
+
+test "snapshot audio buttons hit-test back in grid and list" {
+    var app = try app_tests.testApp();
+    // The link handle is never touched (geometry only, `geometryApp`'s
+    // pattern); drop it before deinit so `stopAudio` has nothing to stop.
+    defer {
+        app.audio_link = null;
+        app.deinit();
+    }
+    const mem = app.items_arena.allocator();
+    try app.items.append(app.allocator, .{
+        .name = try mem.dupe(u8, "song.wav"),
+        .path = try mem.dupe(u8, "/tmp/song.wav"),
+        .is_dir = false,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 0,
+        .mtime = 0,
+        .icon_name = "",
+    });
+    try app.items.append(app.allocator, .{
+        .name = try mem.dupe(u8, "notes.txt"),
+        .path = try mem.dupe(u8, "/tmp/notes.txt"),
+        .is_dir = false,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 0,
+        .mtime = 0,
+        .icon_name = "",
+    });
+    for ([_]struct { w: i32, h: i32, list: bool }{
+        .{ .w = 960, .h = 540, .list = false },
+        // List view keeps the button only while the name column is wide
+        // enough (`buttonRect`'s own 120 px floor), so use a width that has
+        // one; the narrow-window behaviour is the layout suite's subject.
+        .{ .w = 960, .h = 500, .list = true },
+    }) |case| {
+        app.w = case.w;
+        app.h = case.h;
+        app.list_view = case.list;
+        app.audio_link = .{ .handle = undefined };
+        var built = try build(&app, 0, 0);
+        defer built.deinit();
+        const snap = built.snapshot;
+        // Only the audio row carries a button.
+        try std.testing.expectEqual(@as(usize, 1), snap.audio_buttons.len);
+        const button = snap.audio_buttons[0];
+        try std.testing.expectEqualStrings("song.wav", button.name);
+        const at = center(button.rect);
+        // The overlay's centre resolves through the row hit and the button
+        // hit to the same entry, and the rect is the hit function's own.
+        const hit_index = app.audioButtonHit(at.x, at.y) orelse return error.TestFailed;
+        try std.testing.expectEqualStrings(app.items.items[hit_index].text(), button.name);
+        const row_index = app.itemAt(at.x, at.y) orelse return error.TestFailed;
+        try std.testing.expectEqual(hit_index, row_index);
+        const rect = app.audioButtonRect(hit_index).?;
+        try std.testing.expectEqual(rect.x, button.rect.x);
+        try std.testing.expectEqual(rect.y, button.rect.y);
+        try std.testing.expectEqual(rect.w, button.rect.w);
+        try std.testing.expectEqual(rect.h, button.rect.h);
+        // A point on the row but left of the overlay is the row's own click
+        // target, never the button's.
+        const outside_x = button.rect.x - 6;
+        try std.testing.expect(app.itemAt(outside_x, at.y) != null);
+        try std.testing.expect(app.audioButtonHit(outside_x, at.y) == null);
+        app.audio_link = null;
     }
 }
 
