@@ -129,6 +129,8 @@ pub const Header = struct {
     icon: layout.IconId,
     title: []const u8,
     subtitle: []const u8 = "",
+    /// Body-sized heading and subtitle, with room for a second title line.
+    compact: bool = false,
     /// Null is the palette's muted `dim`.
     subtitle_color: ?[4]f32 = null,
 };
@@ -143,8 +145,43 @@ pub fn paintHeader(renderer: *Renderer, x: f32, y: f32, w: f32, header: Header) 
     renderer.drawIcon(x + 15, y + 14, 36, 36, .{ .id = header.icon, .color = glyph });
     const tx = x + badge + title_gap;
     const title_width = @max(0, w - badge - title_gap);
+    if (header.compact) {
+        paintTwoLines(renderer, .{ .x = tx, .y = y, .w = title_width, .h = badge }, .{
+            .content = header.title,
+            .font_size = palette.font_size,
+            .weight = 600,
+            .color = palette.fg,
+        }, .{
+            .content = header.subtitle,
+            .font_size = palette.font_size,
+            .color = header.subtitle_color orelse palette.dim,
+        });
+        return;
+    }
     renderer.drawText(tx, y, title_width, 38, .{ .content = header.title, .font_size = palette.dialog_title_size, .weight = 600, .color = palette.fg });
     if (header.subtitle.len > 0) renderer.drawText(tx, y + 39, title_width, 26, .{ .content = header.subtitle, .font_size = palette.dialog_subtitle_size, .color = header.subtitle_color orelse palette.dim });
+}
+
+/// Centre up to two lines of text and an optional subtitle in a dialog row.
+pub fn paintTwoLines(renderer: *Renderer, box: Rect, style: layout.TextStyle, subtitle: ?layout.TextStyle) void {
+    var lines = @import("../measure.zig").TextLines.init(style, box.w, renderer.scale);
+    const first = lines.next() orelse "";
+    const second = lines.next();
+    var count: f32 = 1;
+    if (second != null) count += 1;
+    if (subtitle != null) count += 1;
+    const line_height = @min(box.h / count, lines.line_height + 4);
+    var top = box.y + (box.h - line_height * count) / 2;
+    var title = style;
+    title.content = first;
+    renderer.drawText(box.x, top, box.w, line_height, title);
+    top += line_height;
+    if (second) |line| {
+        title.content = line;
+        renderer.drawText(box.x, top, box.w, line_height, title);
+        top += line_height;
+    }
+    if (subtitle) |caption| renderer.drawText(box.x, top, box.w, line_height, caption);
 }
 
 /// The panel holding what the dialog is about (an account, a file).

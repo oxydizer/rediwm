@@ -77,6 +77,9 @@ def run(scale='1', renderer='gles2'):
                 def click(x, y):
                     position = (int(x / output['logical_width'] * 65535) << 16) | int(y / output['logical_height'] * 65535)
                     os.write(fd, struct.pack('6I', 0xffffffff, position, 0xfffffffe, 1, 0xfffffffe, 0))
+                def click_dialog(box, x, y=205):
+                    scale = box['width'] / 460
+                    click(box['x'] + x * scale, box['y'] + y * scale)
                 def panel(state):
                     deadline = time.monotonic() + 5
                     while time.monotonic() < deadline:
@@ -156,13 +159,21 @@ def run(scale='1', renderer='gles2'):
                     except IPCError as err: assert 'AuthenticationActive' in str(err), err
                     else: raise AssertionError('synthetic input accepted')
                 capture_rejected()
-                for _ in range(4): key(15)  # Tab visits Cancel, Authenticate, action id, input.
+                click_dialog(box, 72)  # Details
+                wait_for(lambda: panel('prompt')['box']['height'] > box['height'], 'details did not open')
+                capture_rejected()
+                key(28)  # Details retains keyboard focus after the click.
+                wait_for(lambda: panel('prompt')['box'] == box, 'details did not close')
+                for _ in range(3): key(15)  # Cancel, Authenticate, input.
                 response()
+                click_dialog(box, 418, 122)  # Reveal, retaining field focus.
+                capture_rejected()
+                click_dialog(box, 418, 122)
                 os.write(fd, struct.pack('8I', 29, 1, 46, 1, 46, 0, 29, 0))  # Ctrl+C cannot copy the response.
                 capture_rejected()
                 # No secret is exposed via status or input inspection.
                 assert 'test-response' not in str(ipc.get_shell_state())
-                click(box['x'] + box['width'] * 410 / 560, box['y'] + box['height'] * 430 / 480)
+                click_dialog(box, 375)
                 assert fixture.wait_event('UIDone', start)['error'] is None
                 app.send('sync'); ime.send('sync')
                 assert app.text().count('app-key ') == app_keys, 'authentication key leaked to client'
@@ -188,7 +199,7 @@ def run(scale='1', renderer='gles2'):
                             key(1)
                         elif index == 4:
                             box = panel('prompt')['box']
-                            click(box['x'] + box['width'] * 150 / 560, box['y'] + box['height'] * 430 / 480)
+                            click_dialog(box, 235)
                         else:
                             fixture.call(authority.conn, name, fixture.AGENT_PATH, fixture.AGENT_IFACE,
                                          'CancelAuthentication', '(s)', ('SECRET_COOKIE',))
@@ -217,12 +228,12 @@ def run(scale='1', renderer='gles2'):
                 # action, not the slot.
                 (tmp / 'rediwm-config.toml').write_text(config(True, 'leading'))
                 time.sleep(.3)
-                for target, expected in ((410, fixture.AUTH + '.Error.Cancelled'), (150, None)):
+                for target, expected in ((375, fixture.AUTH + '.Error.Cancelled'), (235, None)):
                     peer, start = begin('multiple' if expected is None else 'hold')
                     box = panel('prompt')['box']
                     if expected is None:
                         response()
-                    click(box['x'] + box['width'] * target / 560, box['y'] + box['height'] * 430 / 480)
+                    click_dialog(box, target)
                     if expected is None:
                         # 'multiple' asks twice; the second answer goes through Enter.
                         time.sleep(.1)

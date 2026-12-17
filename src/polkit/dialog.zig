@@ -18,11 +18,30 @@ const anim = @import("ui").anim;
 const gpa = @import("../main.zig").gpa;
 extern fn rediwm_polkit_secret_new() ?*anyopaque;
 extern fn rediwm_polkit_secret_free(*anyopaque) void;
-const Focus = enum { input, cancel, unlock, action };
-const field_box: ui.widgets.field.Rect = .{ .x = 28, .y = 284, .w = 504, .h = 56 };
+const Focus = enum { input, reveal, details, cancel, unlock, action };
+const Rect = ui.widgets.field.Rect;
 const FooterAction = enum { cancel, unlock };
 const Footer = ui.widgets.dialog_footer.Footer(FooterAction);
-const footer_area: ui.widgets.field.Rect = .{ .x = 28, .y = 408, .w = 504, .h = 52 };
+const width = 460;
+const pad = 20;
+const inner = width - 2 * pad;
+const field_box: Rect = .{ .x = pad, .y = pad + ui.widgets.dialog.badge + 14, .w = inner, .h = ui.widgets.field.metrics(.md, .{}).height };
+const details_box: Rect = .{ .x = pad, .y = field_box.y + field_box.h + 44, .w = 112, .h = ui.widgets.button.metrics(.md, .{}).height };
+const footer_area: Rect = .{ .x = width - pad - 270, .y = details_box.y, .w = 270, .h = details_box.h };
+const collapsed_height = details_box.y + details_box.h + pad;
+const row_height = 26;
+const Row = enum { request, action, user, uid };
+const request_extra = 16;
+
+fn rowBox(row: Row) Rect {
+    const offset = if (row == .request) @as(f32, 0) else request_extra;
+    return .{
+        .x = pad,
+        .y = collapsed_height + 12 + row_height * @as(f32, @floatFromInt(@backingInt(row))) + offset,
+        .w = inner,
+        .h = if (row == .request) row_height + request_extra else row_height,
+    };
+}
 
 pub const Dialog = struct {
     server: *Server,
@@ -46,6 +65,11 @@ pub const Dialog = struct {
     waiting: bool = true,
     ended: bool = false,
     hidden: bool = true,
+    revealed: bool = false,
+    expanded: bool = false,
+    accessory_press: ?Focus = null,
+    details_control: ui.button_interaction.Control = .{},
+    controls: [2]ui.button_interaction.Control = @splat(.{}),
     message_pending: bool = false,
     status_error: bool = false,
     focus: Focus = .input,
@@ -159,17 +183,20 @@ pub const Dialog = struct {
                 self.input.clear();
                 self.waiting = true;
                 self.ended = true;
+                self.revealed = false;
                 self.focus = .cancel;
                 set(&self.status, if (happened == .failure) i18n.tr("Authentication failed.") else i18n.tr("Authentication service unavailable."));
             },
             .prompt_hidden, .prompt_visible => |prompt| {
                 self.input.clear();
+                self.revealed = false;
+                self.accessory_press = null;
                 self.hidden = happened == .prompt_hidden;
                 self.waiting = false;
                 self.focus = .input;
                 set(&self.prompt, prompt);
                 if (!self.message_pending) {
-                    set(&self.status, i18n.tr("Administrator privileges are required to continue."));
+                    self.status[0] = 0;
                     self.status_error = false;
                 }
                 self.message_pending = false;
@@ -182,14 +209,21 @@ pub const Dialog = struct {
         }
         self.paint();
     }
+    fn height(self: *const Dialog) f32 {
+        const last = rowBox(.uid);
+        return if (self.expanded) last.y + last.h + pad else collapsed_height;
+    }
+
     pub fn relayout(self: *Dialog) void {
+        self.press.cancel();
+        self.accessory_press = null;
         self.trace.hide();
         self.paint_ready = false;
         var box: wlr.Box = undefined;
         self.server.output_layout.getBox(self.output, &box);
-        self.fit = @max(0.1, @min(1, @min(@as(f32, @floatFromInt(box.width - 24)) / 560, @as(f32, @floatFromInt(box.height - 24)) / 480)));
-        self.panel_box.width = @intFromFloat(@round(560 * self.fit));
-        self.panel_box.height = @intFromFloat(@round(480 * self.fit));
+        self.fit = @max(0.1, @min(1, @min(@as(f32, @floatFromInt(box.width - 24)) / width, @as(f32, @floatFromInt(box.height - 24)) / self.height())));
+        self.panel_box.width = @intFromFloat(@round(width * self.fit));
+        self.panel_box.height = @intFromFloat(@round(self.height() * self.fit));
         self.panel_box.x = box.x + @divTrunc(box.width - self.panel_box.width, 2);
         self.panel_box.y = box.y + @divTrunc(box.height - self.panel_box.height, 2);
         self.node.node.setPosition(self.panel_box.x, self.panel_box.y);
@@ -203,11 +237,15 @@ pub const Dialog = struct {
         const agent = self.server.polkit orelse return;
         agent.respond(self.input.value()) catch {
             self.input.clear();
+            self.revealed = false;
+            self.status_error = true;
             set(&self.status, i18n.tr("Could not send response. Please try again."));
             self.paint();
             return;
         };
         self.input.clear();
+        self.revealed = false;
+        self.status_error = false;
         self.waiting = true;
         set(&self.status, i18n.tr("Authenticating…"));
         self.paint();
@@ -221,12 +259,14 @@ pub const Dialog = struct {
         self.caret_edit_ms = anim.nowMs();
         if (sym == xkb.Keysym.Escape) return self.cancel();
         if (sym == xkb.Keysym.Tab or sym == xkb.Keysym.ISO_Left_Tab) {
-            const order = self.focusOrder();
-            const current = std.mem.indexOfScalar(Focus, &order, self.focus) orelse 0;
-            self.focus = order[(current + (if (mods.shift or sym == xkb.Keysym.ISO_Left_Tab) @as(usize, 3) else 1)) % 4];
+            var storage: [6]Focus = undefined;
+            const order = self.focusOrder(&storage);
+            const current = std.mem.indexOfScalar(Focus, order, self.focus) orelse 0;
+            self.focus = order[(current + (if (mods.shift or sym == xkb.Keysym.ISO_Left_Tab) order.len - 1 else 1)) % order.len];
         } else if (self.focus == .action and mods.ctrl and sym == xkb.Keysym.c) {
             @import("../clipboard.zig").copyText(self.server, self.action);
         } else if (sym == xkb.Keysym.Return or sym == xkb.Keysym.KP_Enter or (sym == xkb.Keysym.space and self.focus != .input)) {
+            if (self.focus == .details or self.focus == .reveal) return self.toggle(self.focus);
             if (self.focus == .cancel) return self.cancel();
             if (self.focus == .input or self.focus == .unlock) return self.submit();
         } else if (self.focus == .input and !self.waiting and !mods.alt and !mods.logo) {
@@ -253,7 +293,7 @@ pub const Dialog = struct {
             .{ .id = .cancel, .role = .cancel },
             .{ .id = .unlock, .role = .primary, .enabled = !self.waiting },
         };
-        return Footer.layout(&actions, ui.widgets.dialog_footer.preferred, footer_area, .{ .arrangement = .fill, .gap = 16, .height = footer_area.h });
+        return Footer.layout(&actions, ui.widgets.dialog_footer.preferred, footer_area, .{ .arrangement = .fill, .gap = 10, .height = footer_area.h });
     }
 
     fn focusOf(action: FooterAction) Focus {
@@ -263,12 +303,35 @@ pub const Dialog = struct {
         };
     }
 
-    /// Tab order: the field, the buttons as displayed, then the action id.
-    fn focusOrder(self: *const Dialog) [4]Focus {
+    fn focusOrder(self: *const Dialog, order: *[6]Focus) []const Focus {
+        var count: usize = 0;
+        for ([_]Focus{ .input, .reveal, .details }) |target| {
+            if (self.waiting and target != .details) continue;
+            if (target == .reveal and !self.hidden) continue;
+            order[count] = target;
+            count += 1;
+        }
         const placed = self.footer();
-        var order: [4]Focus = .{ .input, .cancel, .unlock, .action };
-        for (placed.displayed(), 1..) |slot, i| order[i] = focusOf(slot.action.id);
-        return order;
+        for (placed.displayed()) |slot| {
+            if (!slot.action.enabled) continue;
+            order[count] = focusOf(slot.action.id);
+            count += 1;
+        }
+        if (self.expanded) {
+            order[count] = .action;
+            count += 1;
+        }
+        return order[0..count];
+    }
+
+    fn toggle(self: *Dialog, target: Focus) void {
+        if (target == .details) {
+            self.expanded = !self.expanded;
+            self.relayout();
+        } else if (self.hidden and !self.waiting) {
+            self.revealed = !self.revealed;
+            self.paint();
+        }
     }
 
     /// The preference changed while the dialog is open: a held button is
@@ -278,15 +341,22 @@ pub const Dialog = struct {
         self.paint();
     }
 
-    fn hit(self: *Dialog, lx: f64, ly: f64) ?Focus {
-        const x = (lx - @as(f64, @floatFromInt(self.panel_box.x))) / self.fit;
-        const y = (ly - @as(f64, @floatFromInt(self.panel_box.y))) / self.fit;
-        if (x < 28 or x > 532) return null;
-        if (y >= 126 and y <= 154) return .action;
-        if (y >= field_box.y and y <= field_box.y + field_box.h) return .input;
-        if (self.footer().slotAt(x, y)) |slot| return focusOf(slot.action.id);
+    fn fieldOptions(self: *const Dialog) ui.widgets.field.Options {
+        return .{ .trailing = if (self.hidden) .reveal else .none };
+    }
+
+    fn hit(self: *const Dialog, x: f64, y: f64) ?Focus {
+        if (self.expanded and inside(rowBox(.action), x, y)) return .action;
+        if (inside(details_box, x, y)) return .details;
+        if (!self.waiting and inside(field_box, x, y)) {
+            const slots = ui.widgets.field.arrange(field_box, self.fieldOptions(), ui.theme.shellPalette());
+            if (slots.trailing) |eye| if (inside(eye, x, y)) return .reveal;
+            return .input;
+        }
+        if (self.footer().hit(x, y)) |id| return focusOf(id);
         return null;
     }
+
     /// Panel-local, unscaled coordinates of a layout-space point.
     fn local(self: *const Dialog, lx: f64, ly: f64) struct { x: f64, y: f64 } {
         return .{
@@ -298,10 +368,19 @@ pub const Dialog = struct {
         const point = self.local(lx, ly);
         const placed = self.footer();
         if (down) {
-            if (self.hit(lx, ly)) |target| self.focus = target;
+            self.accessory_press = null;
+            if (self.hit(point.x, point.y)) |target| {
+                if (target == .details or target == .reveal) self.accessory_press = target;
+                self.focus = if (target == .reveal) .input else target;
+            }
             _ = self.press.begin(&placed, point.x, point.y);
             self.paint();
         } else {
+            if (self.accessory_press) |target| {
+                self.accessory_press = null;
+                if (self.hit(point.x, point.y) == target) return self.toggle(target);
+                return self.paint();
+            }
             const was_pressed = self.press.active();
             if (self.press.release(&placed, point.x, point.y)) |action| switch (action) {
                 .cancel => return self.cancel(),
@@ -310,58 +389,97 @@ pub const Dialog = struct {
             if (was_pressed) self.paint();
         }
     }
-    fn label(renderer: *ui.paint.Renderer, value: []const u8, x: f32, y: f32, w: f32, h: f32, size: f32, color: [4]f32) void {
-        renderer.drawText(x, y, w, h, .{ .content = value, .font_size = size, .color = color });
+    fn stepButtons(self: *Dialog, now: i64) ui.button_interaction.Frame {
+        const point = self.local(self.server.input.cursor.x, self.server.input.cursor.y);
+        var feedback = ui.button_interaction.Frame.init(now, .{ .x = 0, .y = 0, .w = width, .h = self.height() }, point.x, point.y);
+        feedback.update(&self.details_control, details_box, .ghost, .{
+            .pointer = if (self.accessory_press == .details) .press else .idle,
+            .focused = self.focus == .details,
+        });
+        const placed = self.footer();
+        for (placed.displayed()) |slot| {
+            const id = slot.action.id;
+            feedback.update(&self.controls[slot.declared], slot.rect, if (id == .unlock) .primary else .secondary, .{
+                .pointer = if (!slot.action.enabled) .disabled else if (self.press.id == id) .press else .idle,
+                .focused = self.focus == focusOf(id),
+            });
+        }
+        return feedback;
     }
+
+    fn paintDetails(self: *Dialog, renderer: *ui.paint.Renderer) void {
+        const palette = renderer.palette.?;
+        renderer.fillRect(pad, collapsed_height, inner, 1, .{ .color = palette.window_border });
+        var uid: [16]u8 = undefined;
+        const rows = [_]struct { id: Row, label: []const u8, value: []const u8 }{
+            .{ .id = .request, .label = i18n.tr("Request"), .value = self.message },
+            .{ .id = .action, .label = i18n.tr("Action"), .value = self.action },
+            .{ .id = .user, .label = i18n.tr("User"), .value = self.account.username() },
+            .{ .id = .uid, .label = i18n.tr("User ID"), .value = std.fmt.bufPrint(&uid, "{d}", .{self.account.uid}) catch unreachable },
+        };
+        for (rows) |row| {
+            const box = rowBox(row.id);
+            if (row.id == .action and self.focus == .action) renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = .{ palette.accent[0], palette.accent[1], palette.accent[2], 0.16 }, .radius = 4 });
+            renderer.drawText(box.x + 4, box.y, 96, box.h, .{ .content = row.label, .font_size = palette.font_size, .color = palette.dim });
+            const value: ui.layout.TextStyle = .{ .content = row.value, .font_size = palette.font_size, .color = palette.fg };
+            const area: Rect = .{ .x = box.x + 108, .y = box.y, .w = box.w - 108, .h = box.h };
+            if (row.id == .request) {
+                ui.widgets.dialog.paintTwoLines(renderer, area, value, null);
+            } else renderer.drawText(area.x, area.y, area.w, area.h, value);
+        }
+    }
+
     pub fn paint(self: *Dialog) void {
         const scale = self.output.scale * self.fit;
-        const buf = PanelBuffer.create(560, 480, scale) catch return;
+        const buf = PanelBuffer.create(width, @intFromFloat(self.height()), scale) catch return;
         // Echo-on prompts can rasterize a sensitive response; never pool pixels.
         buf.sensitive = true;
         var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
         const palette = ui.theme.shellPalette();
         renderer.palette = palette;
         const dialog = ui.widgets.dialog;
-        // Pair shell text and controls with the shell background, kept opaque.
         var background = palette.window_bg;
         background[3] = 1;
-        dialog.paintFrameWithBackground(&renderer, .{ .x = 0, .y = 0, .w = 560, .h = 480 }, background);
-        dialog.paintHeader(&renderer, 28, 28, 504, .{
-            .icon = .lock,
-            .title = if (self.hidden) i18n.tr("Enter Password") else i18n.tr("Authentication"),
-            .subtitle = i18n.tr("Authentication required"),
-        });
-        label(&renderer, self.message, 28, 100, 504, 28, 15, palette.fg);
-        if (self.focus == .action) renderer.fillRect(26, 129, 508, 24, .{ .color = .{ palette.accent[0], palette.accent[1], palette.accent[2], 0.16 }, .radius = 4 });
-        label(&renderer, self.action, 28, 128, 504, 26, 12, palette.dim);
-        dialog.paintInset(&renderer, .{ .x = 28, .y = 170, .w = 504, .h = 72 });
-        ui.widgets.avatar.paint(&renderer, 44, 185, 42, .{});
+        dialog.paintFrameWithBackground(&renderer, .{ .x = 0, .y = 0, .w = width, .h = self.height() }, background);
         const name = std.mem.sliceTo(&self.account.name, 0);
-        label(&renderer, if (name.len != 0) name else self.account.username(), 100, 181, 404, 28, 18, palette.fg);
-        label(&renderer, self.account.username(), 100, 209, 404, 22, 13, palette.dim);
-        label(&renderer, std.mem.sliceTo(&self.prompt, 0), 28, 252, 504, 24, 14, palette.dim);
-        const field = ui.widgets.field.paintSecret(&renderer, field_box, .{ .size = .lg }, .{
+        const identity = if (name.len != 0) name else self.account.username();
+        var subtitle: [512]u8 = undefined;
+        dialog.paintHeader(&renderer, pad, pad, inner, .{
+            .icon = .shield,
+            .compact = true,
+            .title = if (std.mem.eql(u8, self.action, "org.rediwm.firewall.manage")) i18n.tr("Change firewall settings") else if (self.message.len != 0) self.message else self.action,
+            .subtitle = i18n.fmt(&subtitle, i18n.tr("Authenticate as {name}"), .{ .name = identity }) catch identity,
+        });
+        const prompt = std.mem.trimEnd(u8, std.mem.sliceTo(&self.prompt, 0), " :");
+        const field = ui.widgets.field.paintSecret(&renderer, field_box, self.fieldOptions(), .{
             .focused = self.focus == .input,
             .disabled = self.waiting,
-            .revealed = !self.hidden,
+            .invalid = self.status_error or self.ended,
+            .revealed = !self.hidden or self.revealed,
+            .trailing_focused = self.focus == .reveal,
             .external_caret = true,
-        }, &self.input, if (self.waiting) i18n.tr("Waiting…") else i18n.tr("Enter your response"));
-        label(&renderer, std.mem.sliceTo(&self.status, 0), 28, 350, 504, 28, 13, if (self.ended or self.status_error) palette.danger else palette.dim);
-        var attempt_text: [32]u8 = undefined;
+        }, &self.input, if (self.waiting) i18n.tr("Waiting…") else if (prompt.len != 0) prompt else i18n.tr("Enter your response"));
+        var attempt_text: [96]u8 = undefined;
         const attempt = i18n.fmt(&attempt_text, i18n.tr("Attempt {attempt} of 3"), .{ .attempt = self.attempt }) catch "";
-        label(&renderer, attempt, 28, 379, 504, 20, 11, palette.dim);
+        const attempt_style: ui.layout.TextStyle = .{ .content = attempt, .font_size = palette.font_size, .color = palette.dim };
+        const status_y = field_box.y + field_box.h;
+        const status_h = details_box.y - status_y;
+        const attempt_w = @min(inner / 2, @ceil(renderer.textWidth(attempt_style)) + 2);
+        renderer.drawText(width - pad - attempt_w, status_y, attempt_w, status_h, attempt_style);
+        renderer.drawText(pad, status_y, inner - attempt_w - 8, status_h, .{ .content = std.mem.sliceTo(&self.status, 0), .font_size = palette.font_size, .color = if (self.ended or self.status_error) palette.danger else palette.dim });
+        _ = self.stepButtons(anim.nowMs());
         const buttons = ui.widgets.button;
+        buttons.paint(&renderer, details_box, .{
+            .variant = .ghost, .leading_icon = if (self.expanded) .chevron_down else .chevron_right, .label = i18n.tr("Details"),
+        }, self.details_control.state);
         const placed = self.footer();
         for (placed.displayed()) |slot| {
-            const id = slot.action.id;
-            buttons.paint(&renderer, slot.rect, switch (id) {
-                .cancel => .{ .size = .lg, .label = if (self.ended) i18n.tr("Close") else i18n.tr("Cancel") },
-                .unlock => .{ .variant = .primary, .size = .lg, .label = i18n.tr("Authenticate") },
-            }, .{
-                .pointer = if (!slot.action.enabled) .disabled else if (self.press.id == id) .press else .idle,
-                .focused = self.focus == focusOf(id),
-            });
+            buttons.paint(&renderer, slot.rect, switch (slot.action.id) {
+                .cancel => .{ .label = if (self.ended) i18n.tr("Close") else i18n.tr("Cancel") },
+                .unlock => .{ .variant = .primary, .label = i18n.tr("Authenticate") },
+            }, self.controls[slot.declared].state);
         }
+        if (self.expanded) self.paintDetails(&renderer);
         buf.publish(self.node, scale, null);
         self.paint_ready = true;
         self.node.setDestSize(self.panel_box.width, self.panel_box.height);
@@ -385,11 +503,13 @@ pub const Dialog = struct {
             .x = @as(f32, @floatFromInt(self.panel_box.x)) + field_box.x * self.fit,
             .y = @as(f32, @floatFromInt(self.panel_box.y)) + field_box.y * self.fit,
             .w = field_box.w * self.fit, .h = field_box.h * self.fit,
-            .radius = ui.widgets.field.metrics(.lg, ui.theme.shellPalette()).radius * self.fit,
+            .radius = ui.widgets.field.metrics(.md, ui.theme.shellPalette()).radius * self.fit,
             .scale = self.output.scale,
         } else null;
         const tracing = self.trace.frame(now_ms, target);
-        return self.caret.frame(now_ms) or tracing;
+        const feedback = self.stepButtons(now_ms);
+        if (!feedback.damage.isEmpty()) self.paint();
+        return self.caret.frame(now_ms) or tracing or feedback.active;
     }
 };
 fn set(out: []u8, value: []const u8) void {
@@ -400,4 +520,8 @@ fn set(out: []u8, value: []const u8) void {
     for (out[0..length]) |*byte| if (byte.* < 32 or byte.* == 127) {
         byte.* = ' ';
     };
+}
+
+fn inside(box: Rect, x: f64, y: f64) bool {
+    return x >= box.x and x < box.x + box.w and y >= box.y and y < box.y + box.h;
 }
