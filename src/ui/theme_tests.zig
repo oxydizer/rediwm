@@ -238,7 +238,7 @@ test "bundled RediWM Dark preset matches default colours and sizes" {
 test "only the RediWM Dark and Light presets disable button edge shading" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    for (@import("theme_presets.zig").bundled) |preset| {
+    for (@import("theme_presets.zig").every) |preset| {
         const tokens = try parse(arena.allocator(), preset.bytes);
         const flat = std.mem.eql(u8, preset.id, "rediwm-dark") or std.mem.eql(u8, preset.id, "rediwm-light");
         try std.testing.expectEqual(!flat, tokens.button_edge_shading);
@@ -248,7 +248,7 @@ test "only the RediWM Dark and Light presets disable button edge shading" {
 test "only the selected light presets opt into soft taskbar chips" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    for (@import("theme_presets.zig").bundled) |preset| {
+    for (@import("theme_presets.zig").every) |preset| {
         const tokens = try parse(arena.allocator(), preset.bytes);
         const soft = for ([_][]const u8{ "amber-dawn", "arctic-blue", "classic-95", "paper-slate", "rediwm-light" }) |id| {
             if (std.mem.eql(u8, preset.id, id)) break true;

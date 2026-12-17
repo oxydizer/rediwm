@@ -82,7 +82,7 @@ fn ready(_: c_int, _: wl.EventMask, job: *Job) c_int {
         const success = result.term == .exited and result.term.exited == 0;
         message = if (success) "Theme saved." else result.stderr;
         const installed_id = std.mem.trim(u8, result.stdout, " \n\r");
-        if (success and server.locker == null and (std.mem.eql(u8, installed_id, server.config.theme_base) or (std.mem.eql(u8, job.argv[1], "remove") and std.mem.eql(u8, job.argv[2], server.config.theme_base)))) {
+        if (success and server.locker == null and (std.mem.eql(u8, installed_id, server.config.theme_base) or (installed_id.len > 0 and std.mem.eql(u8, installed_id, server.config.theme_missing)) or (std.mem.eql(u8, job.argv[1], "remove") and std.mem.eql(u8, job.argv[2], server.config.theme_base)))) {
             // App clients stat the config, so an active-pack upgrade publishes
             // a fresh timestamp even when its base and overrides are unchanged.
             var scratch = std.heap.ArenaAllocator.init(a);

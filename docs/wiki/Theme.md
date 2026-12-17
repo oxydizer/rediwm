@@ -44,6 +44,21 @@ loads as before, keeps its overrides, and still shows as selected; switching
 away removes it from the list. `chamfer-blue` (`assets/themes/chamfer-blue.toml`)
 is likewise not offered. Gold's clock is bold, not italic.
 
+Only RediWM Dark and RediWM Light are compiled into the binaries. Every other
+theme is a pack installed in `share/rediwm/themes/<id>/theme.toml` (for a
+package, `/usr/share/rediwm/themes`), found like any other pack: the user's
+`$XDG_DATA_HOME/rediwm/themes` first, then legacy `~/.config/rediwm/themes`,
+`share/` next to the binary (so a nested session from `zig-out` finds them),
+each `$XDG_DATA_DIRS`, and last the two embedded themes. A pack that names
+one of RediWM's own wallpapers without carrying a copy (Redi Blue, Arctic
+Blue) gets it from `share/rediwm/wallpapers`.
+
+If the `base` a config names is missing or broken, RediWM uses RediWM Light
+when `[compositor] dark_mode = false` is set and RediWM Dark otherwise, and
+Appearance says which theme is missing. The config keeps its `base` until a
+theme setting is changed (that saves the change on the fallback), so
+reinstalling the pack brings the theme back.
+
 `start_button_logo_color` optionally tints the bundled R logo (Light uses a dark
 tint); custom start-button icons keep their own colours.
 
