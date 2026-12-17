@@ -572,6 +572,57 @@ with the rest of the final gate.
     fails there until the owner decides: restore the sweep or bless
     the divergence. Nothing was patched on this branch.
 
+#### Batch B — the small one-target scripts
+
+- `files_torrent_browse.py`: the New toolbar button and its torrent row
+  are resolved by identity (`"new"`, then `{"menu": "torrent"}`).
+  Qualified through `zig build test-files-torrents` (the full loopback
+  helper run, which the Stage 0 baseline had not covered): both the
+  helper protocol suite and the browse suite pass.
+- `files_drag_dodge.py`: the drag's start point is the first entry's
+  snapshot rect (the camera transform, drag path and dodge probes stay
+  spatial — they are the suite's subject). All three automated scenarios
+  pass (the Brave variant stays outside the automated baseline).
+- `files_layout_visual.py`: the one coupled prerequisite (the play
+  overlay) resolves through the snapshot's `audio_buttons`; the layout
+  probe regions stay coordinate probes by design. Passes with the audio
+  fixture (six review shots).
+- `files_chrome.py`: the five header-offset clicks became `up`, `back`,
+  the `list` body (its chevron is the Git View menu's own target) and
+  `sort` hover+click, all by identity; the chrome around them keeps the
+  compositor widget tree. Passes.
+
+#### Batch C — files_fixes.py
+
+The path-field caret click resolves against the published
+`location_field` rect (a left-end fraction places the caret at the
+text's start), the Home crumb by path, the empty space between the last
+crumb and the embedded search control from published geometry, the sort
+menu rows by action id (`size_asc`, `size`, `type`, `modified_asc`),
+the short sidebar's Projects row through bounded scroll-reveal, and the
+conflict dialog is waited on by kind instead of sleeps. Three stale
+contracts were reconciled:
+
+- **The conflict-cancel remainder guard (the recorded baseline failure)
+  is a product finding, left failing on purpose.** The pre-S3b contract
+  republished the cut remainder after a cancelled conflict; the
+  service-jobs refactor (`2e95b09a`) drops moved sources only from
+  completed records (`app_transfers.zig`), so the cancelled move leaves
+  the already-moved entry on the cut clipboard — and the second paste is
+  then refused wholesale (a stale source), making the suite's Skip step
+  unreachable from a cancelled move. The assertion keeps the documented
+  contract with a message naming the divergence; the owner decides.
+- The conflict accelerator is Alt-only now (`app_tests.zig` pins
+  bare-S as dead): the suite's bare `S` became Alt+S.
+- The `state/rediwm/files-view` byte assertion predates the
+  folder-views store: persistence is now observed through the relaunched
+  window applying source's remembered sort on navigation.
+
+Qualification: a local variant with the one guard demoted passes the
+whole suite at scale 1 ("Files fixes passed at 1x"); the committed suite
+fails only at the recorded guard. The suite's spatial probes (hover/
+damage motion sweep, CSD edges) stay coordinate-based by design.
+
 ### Coordination and migration notes
 
 - **Stage 3 pilots** (`files_audio`, `files_relaunch_input`) are migrated

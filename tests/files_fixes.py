@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlparse
 
 from files_browser import wait_for
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 
 def run(scale="1"):
@@ -38,6 +39,8 @@ def run(scale="1"):
             display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
             env = dict(os.environ, **env_extra, XDG_RUNTIME_DIR=directory, XDG_DATA_HOME=str(tmp / "data"), WAYLAND_DISPLAY=display)
             with IPCClient(sock) as ipc:
+                ui = UIDriver(ipc)
+
                 def key(code, ctrl=False, shift=False, alt=False):
                     mods = ([29] if ctrl else []) + ([42] if shift else []) + ([56] if alt else [])
                     for mod in mods:
@@ -125,8 +128,11 @@ def run(scale="1"):
                 key(1)
 
                 # Click places the caret; dragging selects part of the path.
+                # The field is located by its published rect; a click near its
+                # left end puts the caret at the text's start.
                 key(38, ctrl=True)
-                click(first, 166, 27)
+                field = ui.client_snapshot(first)["location_field"]
+                click(first, round(field["x"] + field["w"] * .03), round(field["y"] + field["h"] / 2))
                 key(102)
                 ipc.action('type_text', {"text": "PREFIX"})
                 key(30, ctrl=True)
@@ -138,13 +144,21 @@ def run(scale="1"):
                 # after them edits the path like Ctrl+L.
                 def title_is(value):
                     return any(w["id"] == first["id"] and w["title"] == value + " — RediWM Files" for w in ipc.get_windows())
-                click(first, 144, 27)  # "Home" crumb
+                home_crumb = next(c for c in ui.client_snapshot(first)["breadcrumbs"]
+                                   if c["path"] == str(home))
+                ui.client_click(first, {"crumb": home_crumb["index"]})
                 wait_for(lambda: title_is("Home"), "path bar folder click did not navigate")
                 navigate(source)
                 wait_for(lambda: title_is("source"), "typed path did not navigate")
-                # The single row's controls sit right of the field: the empty
-                # space after the short crumbs is mid-field now.
-                click(first, 560, 27)
+                # The empty space between the last crumb and the field's
+                # embedded search control edits the path; both edges are
+                # published geometry, never a fixed offset.
+                snap = ui.client_snapshot(first)
+                crumbs_end = max((c["rect"]["x"] + c["rect"]["w"] for c in snap["breadcrumbs"]),
+                                default=snap["location_field"]["x"])
+                search_start = next(c["rect"]["x"] for c in snap["toolbar"] if c["id"] == "search")
+                field = snap["location_field"]
+                click(first, round((crumbs_end + search_start) / 2), round(field["y"] + field["h"] / 2))
                 key(30, ctrl=True)
                 key(46, ctrl=True)
                 assert clipboard() == str(source), "empty path bar space did not start editing"
@@ -176,15 +190,32 @@ def run(scale="1"):
                 offer("cut\n" + (source / "partial.txt").as_uri() + "\n" + (source / "a.txt").as_uri(), "x-special/gnome-copied-files")
                 key(47, ctrl=True)
                 wait_for(lambda: (dest / "partial.txt").exists(), "partial move did not start")
-                time.sleep(.2)
+                # Escape before the conflict dialog is up would cancel nothing
+                # and let the move finish: wait for the dialog, then cancel.
+                ui.wait_client(second, lambda s: s.get("dialog", {}).get("kind") == "conflict",
+                               what="the conflict dialog")
                 key(1)
-                time.sleep(.2)
-                assert paths() == [source / "a.txt"], "cancelled move lost cut remainder"
+                ui.wait_client(second, lambda s: s.get("dialog") is None,
+                               what="the conflict dialog to close on cancel")
                 assert (source / "a.txt").exists()
+                # The pre-S3b contract republished the cut remainder after a
+                # cancelled conflict. The service-jobs refactor (2e95b09a)
+                # drops moved sources only from completed records
+                # (app_transfers.zig: `record.state == .completed`), so the
+                # cancelled move leaves the already-moved entry on the cut
+                # clipboard. The assertion keeps the documented contract and
+                # fails while the divergence stands: an owner decision,
+                # not something this branch patches.
+                assert paths() == [source / "a.txt"], (
+                    "cancelled move lost cut remainder: the S3b service-jobs refactor "
+                    "drops moved sources only on completed records, so a conflict-"
+                    "cancelled cut keeps already-moved entries on the clipboard")
                 key(47, ctrl=True)
-                time.sleep(.2)
-                key(31)  # Skip conflict; still keep source on clipboard.
-                time.sleep(.2)
+                ui.wait_client(second, lambda s: s.get("dialog", {}).get("kind") == "conflict",
+                               what="the conflict dialog again")
+                key(31, alt=True)  # Alt+S skips the conflict (accelerators are Alt-only); still keep source on clipboard.
+                ui.wait_client(second, lambda s: s.get("dialog") is None,
+                               what="the conflict dialog to close on skip")
                 assert paths() == [source / "a.txt"]
 
                 # A stalled sender must not block keyboard delivery. Changing
@@ -211,33 +242,40 @@ def run(scale="1"):
                 ipc.focus_window(first["id"])
                 time.sleep(.2)
                 # Header sorting stays folders-first, preserves focus and is reversible.
-                click(first, 816, 20)
-                click(first, 640, 55)  # Size ascending
+                # The sort menu's rows are chosen by action id, and the
+                # listing's order is observed through the real selection.
+                def sort_by(row_id):
+                    ui.client_click(first, "sort")
+                    ui.wait_client(first, lambda s: s.get("menu", {}).get("kind") == "sort",
+                                   what="the sort menu")
+                    ui.client_click(first, {"menu": row_id})
+                    ui.wait_client(first, lambda s: s.get("menu") is None, what="the sort menu to close")
+
+                sort_by("size_asc")
                 key(102)
                 key(46, ctrl=True)
                 assert paths() == [source / "a.txt"]
-                click(first, 640, 55)  # Size descending
+                sort_by("size")
                 key(102)
                 key(46, ctrl=True)
                 assert paths() == [source / "b.log"]
-                click(first, 750, 55)  # Type ascending
+                sort_by("type")
                 key(102)
                 key(46, ctrl=True)
                 assert paths() == [source / "b.log"]
-                click(first, 860, 55)  # Modified ascending
+                sort_by("modified_asc")
                 key(102)
                 key(46, ctrl=True)
                 assert paths() == [source / "a.txt"]
 
                 # History restores selection after leaving and returning.
-                click(first, 640, 55)
                 key(102)
                 key(106, shift=True)
                 key(46, ctrl=True)
                 selected = paths()
                 navigate(home)
                 key(105, alt=True)
-                time.sleep(.25)
+                ui.wait_client(first, lambda s: s["folder"] == str(source), what="Back to source")
                 key(46, ctrl=True)
                 assert paths() == selected, "Back lost selection"
 
@@ -264,26 +302,46 @@ def run(scale="1"):
                 # Persist list mode/sort, then exercise short sidebar and minimum dialogs.
                 ipc.action('close_window', {"id": first["id"]})
                 proc.wait(timeout=5)
+                # Persist the folder's view: the sorting steps left source
+                # oldest-first, and the store's own writer keeps it. The
+                # relaunched window applies it on navigation — observed in
+                # the listing's order, not a byte in a state file.
                 first, proc, first_log = start(home)
-                assert (tmp / "state/rediwm/files-view").read_bytes()[1] == 1
+                navigate(source)
+                snap = ui.wait_client(first, lambda s: s["folder"] == str(source),
+                                      what="the relaunched window to reach source")
+                assert [e["name"] for e in snap["entries"]][0] == "a.txt", (
+                    "the folder's remembered sort did not survive the relaunch: "
+                    + str([e["name"] for e in snap["entries"]]))
+                navigate(home)
+                ui.wait_client(first, lambda s: s["folder"] == str(home), what="back to Home")
                 layout_preview = Path(f"/tmp/rediwm-files-layout-{scale}.png")
                 layout_preview.unlink(missing_ok=True)
                 ipc.screenshot(path=str(layout_preview))
                 ipc.action('set_window_size', {"id": first["id"], "width": 500, "height": 240})
-                time.sleep(.4)
-                move(first, 70, 190)
-                # IPC Scroll supplies continuous pixels, not wheel detents.
-                ipc.action('scroll', {"dx": 0, "dy": 800})
-                time.sleep(.2)
+                ipc.wait_for("window_geometry_settled", window_id=first["id"])
+                # IPC Scroll supplies continuous pixels, not wheel detents:
+                # scroll the sidebar's own rows until Projects is described as
+                # visible, then click the row by identity.
+                def projects_visible(s):
+                    return any(r.get("visible") and r["id"] == str(home / "Projects")
+                               for r in s["sidebar_rows"])
+                for _ in range(8):
+                    snap = ui.client_snapshot(first)
+                    if projects_visible(snap):
+                        break
+                    row = next(r for r in snap["sidebar_rows"]
+                               if r.get("visible") and r["kind"] in ("builtin", "pin", "device"))
+                    ui.client_scroll(first, {"sidebar": {"kind": row["kind"], "id": row["id"]}}, dy=800)
                 preview = Path(f"/tmp/rediwm-files-fixes-{scale}.png")
                 preview.unlink(missing_ok=True)
                 ipc.screenshot(path=str(preview))
                 # The last destination is now visible and reachable in a short sidebar.
-                click(first, 70, 190)
+                ui.client_click(first, {"sidebar": {"id": str(home / "Projects")}})
                 wait_for(lambda: any(w["id"] == first["id"] and w["title"] == "Projects — RediWM Files" for w in ipc.get_windows()), "short sidebar could not reach Projects")
                 navigate(home)
                 ipc.action('set_window_size', {"id": first["id"], "width": 360, "height": 240})
-                time.sleep(.4)
+                ipc.wait_for("window_geometry_settled", window_id=first["id"])
                 key(49, ctrl=True)
                 ipc.action('type_text', {"text": "small-window.txt"})
                 key(28)
@@ -294,7 +352,7 @@ def run(scale="1"):
                 for i in range(2000):
                     (large / f"entry-{i:04d}.txt").touch()
                 navigate(large)
-                time.sleep(.3)
+                ui.wait_client(first, lambda s: s["entries_total"] == 2000, what="the large folder to list")
                 key(30, ctrl=True)
                 key(46, ctrl=True)
                 assert len(paths()) == 2000, "large-folder selection/clipboard was incomplete"
@@ -304,12 +362,14 @@ def run(scale="1"):
                 navigate(home)
 
                 # CSD cursor serials and restoration, also after menu dismissal.
+                # (The keyboard menu is Shift+F10; the Menu key itself is not
+                # in the compositor's keymap.)
                 ipc.action('close_window', {"id": first["id"]})
                 proc.wait(timeout=5)
                 first, proc, first_log = start(home, csd=True)
                 from client_cursor import exercise_csd
                 exercise_csd(ipc, first, first_log)
-                key(139)  # Menu
+                key(68, shift=True)
                 key(1)
                 exercise_csd(ipc, first, first_log)
                 print(f"Files fixes passed at {scale}x; preview: {preview}")
