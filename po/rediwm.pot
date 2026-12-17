@@ -1904,6 +1904,10 @@ msgstr ""
 msgid "Close window"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Close without saving the changes to this theme?"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Closing Clock will discard the elapsed time and laps."
 msgstr ""
@@ -3538,6 +3542,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Drag scale"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Drag the dot; the samples below follow."
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -5309,6 +5317,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Light"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Light from"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig

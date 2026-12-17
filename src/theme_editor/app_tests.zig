@@ -160,3 +160,42 @@ test "theme editor: a click on another theme in the scheme picker opens it" {
     try std.testing.expectEqualStrings(wanted, app.source.?.meta.id);
     try std.testing.expect(!app.draft.canUndo());
 }
+
+test "theme editor: closing with unsaved changes asks; the dial turns the light" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const env = try sandboxEnv(arena.allocator(), try tmp.dir.realPathFileAlloc(io, ".", arena.allocator()));
+
+    var app = App.init(io, env);
+    app.start("rediwm-light");
+    defer app.deinit();
+    const user_theme = ui.theme.global;
+    try renderOnce(&app);
+
+    // Up from the centre is 90°; near the upper left snaps to 135°.
+    const dial = app.dialGeometry();
+    const left_button: u32 = 0x110;
+    app.handleMotion(dial.x, dial.y - 20);
+    app.handleButton(left_button, true);
+    try std.testing.expectEqual(@as(f32, 90), app.draft.tokens.relief_light_angle);
+    app.handleMotion(dial.x - 20, dial.y - 21.5);
+    try std.testing.expectEqual(@as(f32, 135), app.draft.tokens.relief_light_angle);
+    app.handleButton(left_button, false);
+    try std.testing.expect(!app.dial_drag);
+    try std.testing.expectEqual(@as(usize, 1), app.draft.undo_steps.items.len);
+
+    // The draft's own font is lent to the preview and given back.
+    try app.draft.setText("font", "\"Draft Sans\"", 99_999);
+    try renderOnce(&app);
+    try std.testing.expectEqualStrings(user_theme.font, ui.theme.global.font);
+
+    app.requestClose();
+    try std.testing.expect(!app.closed);
+    try std.testing.expectEqual(app_mod.Prompt.close, app.prompt);
+    try renderOnce(&app);
+    app.confirmPrompt();
+    try std.testing.expect(app.closed);
+}

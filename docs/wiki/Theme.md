@@ -99,7 +99,8 @@ system packs open as a copy: Save asks for a name, and the new pack goes to
 and icons, `[taskbar_theme]`, `[layout]` and `[assets]`). Nothing is written
 under `/usr/share`.
 
-- **Material:** Flat or Neumorphic, the light direction (`relief_light_angle`),
+- **Material:** Flat or Neumorphic, the light direction (`relief_light_angle`;
+  also a dial above the preview: drag its dot),
   depth, softness and shadow colours (**Derive from surface** suits them to the
   theme's surface), then the finishing touches and the window shadow. Flat only
   sets `relief_depth = 0`, so switching back restores every item's shape; the
@@ -109,10 +110,10 @@ under `/usr/share`.
   group.
 - **All tokens:** every token, searchable by key or label.
 - **TOML:** the pack as RediWM writes it. Edit it and Apply; an error names its
-  line. Comments are not kept.
+  line. Comments are not kept. Ctrl+C copies the selection, or the whole pack.
 
 The right side shows the widget factory's page for what you edit, drawn with
-the draft. **Preview session** starts a nested RediWM in a window of its own,
+the draft, in its fonts. Closing with unsaved changes asks first. **Preview session** starts a nested RediWM in a window of its own,
 with the draft as its theme and the widget factory, Files and Settings open; it
 follows each change and never touches your running desktop or your settings.
 Shortcuts: Ctrl+S save, Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+Page Down/Up tabs.

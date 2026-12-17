@@ -15,6 +15,10 @@ pub const View = struct {
     gpa: A,
     text: std.ArrayList(u8) = .empty,
     cursor: usize = 0,
+    /// The other end of the selection, or null for none.
+    anchor: ?usize = null,
+    /// A press in the text that has not been released: drags select.
+    dragging: bool = false,
     layout: text_area.Layout = .{},
     revision: usize = 0,
     scroll: f64 = 0,
@@ -42,6 +46,7 @@ pub const View = struct {
         self.text.clearRetainingCapacity();
         self.text.appendSlice(self.gpa, value) catch return;
         self.cursor = @min(self.cursor, self.text.items.len);
+        self.anchor = null;
         self.edited = false;
         self.revision +%= 1;
     }
@@ -56,7 +61,36 @@ pub const View = struct {
         self.goal_x = null;
     }
 
+    /// The selected bytes, ordered; empty when nothing is selected.
+    pub fn selection(self: *const View) [2]usize {
+        const other = self.anchor orelse return .{ self.cursor, self.cursor };
+        return .{ @min(other, self.cursor), @max(other, self.cursor) };
+    }
+
+    pub fn selectedText(self: *const View) []const u8 {
+        const range = self.selection();
+        return self.text.items[range[0]..range[1]];
+    }
+
+    pub fn selectAll(self: *View) void {
+        self.anchor = 0;
+        self.cursor = self.text.items.len;
+    }
+
+    /// Removes the selection, if any. Returns whether there was one.
+    fn deleteSelection(self: *View) bool {
+        const range = self.selection();
+        self.anchor = null;
+        if (range[0] == range[1]) return false;
+        self.text.replaceRange(self.gpa, range[0], range[1] - range[0], "") catch return false;
+        self.cursor = range[0];
+        self.changed();
+        return true;
+    }
+
+    /// Types `bytes` over the selection.
     pub fn insert(self: *View, bytes: []const u8) void {
+        _ = self.deleteSelection();
         self.text.insertSlice(self.gpa, self.cursor, bytes) catch return;
         self.cursor += bytes.len;
         self.changed();
@@ -64,11 +98,27 @@ pub const View = struct {
 
     pub const Key = enum { backspace, delete, left, right, up, down, home, end, page_up, page_down, enter, tab, doc_start, doc_end };
 
-    pub fn key(self: *View, k: Key) void {
-        const items = self.text.items;
+    /// A key; with `extend`, a movement grows the selection.
+    pub fn key(self: *View, k: Key, extend: bool) void {
         const measure_state = self.measurer();
         const measure = measure_state.measure();
         self.ensureLayout(measure);
+        switch (k) {
+            .backspace, .delete => if (self.deleteSelection()) return self.followCaret(measure),
+            .enter, .tab => {},
+            else => if (extend) {
+                if (self.anchor == null) self.anchor = self.cursor;
+            } else if (self.anchor != null) {
+                // Without Shift, a sideways move lands at that end of the selection.
+                const range = self.selection();
+                self.anchor = null;
+                if (k == .left or k == .right) {
+                    self.cursor = if (k == .left) range[0] else range[1];
+                    return self.followCaret(measure);
+                }
+            },
+        }
+        const items = self.text.items;
         switch (k) {
             .backspace => if (self.cursor > 0) {
                 const start = text_area.prevBoundary(items, self.cursor);
@@ -129,13 +179,33 @@ pub const View = struct {
         self.scroll = text_area.scrollToLine(self.scroll, line, pitch, self.area.h, self.layout.lines.items.len);
     }
 
-    /// Puts the caret under a click at (`x`, `y`) (window coordinates).
-    pub fn click(self: *View, x: f32, y: f32) void {
+    /// Puts the caret under a click at (`x`, `y`) (window coordinates);
+    /// `extend` (Shift) selects up to it. A drag then selects.
+    pub fn click(self: *View, x: f32, y: f32, extend: bool) void {
+        const at = self.positionAt(x, y);
+        if (extend) {
+            if (self.anchor == null) self.anchor = self.cursor;
+        } else self.anchor = at;
+        self.cursor = at;
+        self.dragging = true;
+        self.goal_x = null;
+    }
+
+    pub fn drag(self: *View, x: f32, y: f32) void {
+        if (!self.dragging) return;
+        self.cursor = self.positionAt(x, y);
+    }
+
+    pub fn release(self: *View) void {
+        self.dragging = false;
+        if (self.anchor == self.cursor) self.anchor = null;
+    }
+
+    fn positionAt(self: *View, x: f32, y: f32) usize {
         const measure_state = self.measurer();
         const measure = measure_state.measure();
         self.ensureLayout(measure);
-        self.cursor = self.layout.positionAt(self.text.items, x - self.area.x, y - self.area.y + self.scroll, measure_state.pitch(), measure);
-        self.goal_x = null;
+        return self.layout.positionAt(self.text.items, x - self.area.x, y - self.area.y + self.scroll, measure_state.pitch(), measure);
     }
 
     pub fn wheel(self: *View, dy: f64) void {
@@ -155,16 +225,17 @@ pub const View = struct {
         self.size = palette.app_status_size;
         const measure_state = self.measurer();
         self.ensureLayout(measure_state.measure());
-        var selection = palette.selection orelse palette.accent;
-        selection[3] = palette.selection_alpha;
+        var highlight = palette.selection orelse palette.accent;
+        highlight[3] = palette.selection_alpha;
         area_paint.paint(cr, area, self.text.items, &self.layout, .{
             .size = self.size,
             .font = .mono,
             .focused = self.focused,
             .cursor = self.cursor,
+            .selection = self.selection(),
             .scroll = self.scroll,
             .fg = palette.window_fg,
-            .selection_color = selection,
+            .selection_color = highlight,
             .caret_color = palette.caret orelse palette.window_fg,
             .caret_width = palette.caret_width,
             .accent = palette.accent,
@@ -177,20 +248,29 @@ test "typing, moving and following the draft" {
     defer view.deinit();
     view.set("[theme]\naccent = \"#fff\"\n", false);
     try std.testing.expect(!view.edited);
-    view.key(.doc_end);
+    view.key(.doc_end, false);
     view.insert("font_size = 12\n");
     try std.testing.expect(view.edited);
     // The draft no longer overwrites a pending edit.
     view.set("[theme]\n", false);
     try std.testing.expect(std.mem.endsWith(u8, view.text.items, "font_size = 12\n"));
-    view.key(.backspace);
-    view.key(.backspace);
+    view.key(.backspace, false);
+    view.key(.backspace, false);
     try std.testing.expect(std.mem.endsWith(u8, view.text.items, "font_size = 1"));
-    view.key(.doc_start);
-    view.key(.end);
+    view.key(.doc_start, false);
+    view.key(.end, false);
     try std.testing.expectEqual(@as(usize, 7), view.cursor);
-    view.key(.down);
+    view.key(.down, false);
     try std.testing.expect(view.cursor > 8);
+    // Shift+End selects to the end of the line; typing replaces it.
+    view.key(.doc_start, false);
+    view.key(.end, true);
+    try std.testing.expectEqualStrings("[theme]", view.selectedText());
+    view.insert("[meta]");
+    try std.testing.expect(std.mem.startsWith(u8, view.text.items, "[meta]\n"));
+    view.selectAll();
+    view.key(.backspace, false);
+    try std.testing.expectEqualStrings("", view.text.items);
     view.set("[theme]\n", true);
     try std.testing.expect(!view.edited);
     try std.testing.expectEqualStrings("[theme]\n", view.text.items);

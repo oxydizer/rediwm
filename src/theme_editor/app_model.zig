@@ -181,6 +181,10 @@ pub fn confirmPrompt(self: *App) void {
             self.prompt = .none;
             self.deletePack();
         },
+        .close => {
+            self.prompt = .none;
+            self.closed = true;
+        },
         .discard => {
             self.prompt = .none;
             if (self.pending_scheme) |index| self.open(index);

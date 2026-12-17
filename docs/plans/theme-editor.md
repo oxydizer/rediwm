@@ -245,7 +245,15 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   graphite-scarlet (throwaway test, not committed).
 - Not checked in the sandbox (no compositor): the nested preview session
   itself; only the files it is given are tested.
-- Not yet: a rotary light dial (a 0–360° slider for now), the draft's fonts in
-  the preview pane (fonts are process-wide), a prompt on closing with unsaved
-  changes, selection in the TOML text, and the "Later" items (miniature scene,
-  Inspect mode, warnings, export, descriptions, translated catalogue labels).
+- Follow-ups on the same branch: the scheme picker works (a press on its
+  list closed it before the release; while a toolbar list is open its clicks
+  are the toolbar's alone), a **light dial** above the Relief preview (drag
+  the dot; whole degrees, pulled to eighth turns within 3°; one undo step per
+  drag), the **draft's fonts** in the preview pane (`lendDraft` also lends
+  `theme.font`/`mono_font` through `text.setPreferredFamilies` while the page
+  is built, measured and painted, only when they differ from the user's), a
+  **prompt on closing** with unsaved changes, and **selection in the TOML
+  text** (Shift+keys, drag, Ctrl+A; typing replaces it; Ctrl+C copies it, or
+  the whole pack when nothing is selected).
+- Not yet: the plan's "Later" items (miniature scene, Inspect mode,
+  warnings, export, descriptions, translated catalogue labels).

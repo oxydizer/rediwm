@@ -46,7 +46,7 @@ pub const preview_delay_ms: i64 = 120;
 
 pub const Tab = enum { material, item, all, toml };
 
-pub const Prompt = enum { none, save_as, delete, discard };
+pub const Prompt = enum { none, save_as, delete, discard, close };
 
 /// Callback ids of the editor's own widgets.
 pub const Action = enum(usize) {
@@ -86,6 +86,8 @@ pub const App = struct {
     /// The clipboard: Ctrl+C in the TOML tab copies the whole pack text.
     clipboard_revision: u64 = 0,
     paste_requested: bool = false,
+    /// The light dial (Material tab) is being turned.
+    dial_drag: bool = false,
     px: f32 = -1,
     py: f32 = -1,
 
@@ -193,7 +195,13 @@ pub const App = struct {
         _ = self;
         return i18n.trZ("Theme Editor");
     }
+    /// Closing with unsaved changes asks first.
     pub fn requestClose(self: *App) void {
+        if (self.unsaved() and self.prompt != .close) {
+            self.openPrompt(.close);
+            self.dirty = true;
+            return;
+        }
         self.closed = true;
     }
     pub fn setSuspended(self: *App, suspended: bool) void {
@@ -253,8 +261,10 @@ pub const App = struct {
         self.animating = active;
     }
 
+    /// Ctrl+C in the TOML tab: the selection, or the whole pack.
     pub fn clipboardText(self: *App) []const u8 {
-        return self.toml.text.items;
+        const selected = self.toml.selectedText();
+        return if (selected.len > 0) selected else self.toml.text.items;
     }
 
     pub fn pasteText(self: *App, bytes: []const u8) void {
@@ -311,6 +321,10 @@ pub const App = struct {
     pub const previewContent = app_view.previewContent;
     pub const inPreview = app_view.inPreview;
     pub const inPanel = app_view.inPanel;
+    pub const dialGeometry = app_view.dialGeometry;
+    pub const lendDraft = app_view.lendDraft;
+    pub const unlendDraft = app_view.unlendDraft;
+    pub const paintDial = app_view.paintDial;
     pub const render = app_view.render;
 
     // Pointer, keys and widget callbacks (app_input.zig).
@@ -321,6 +335,8 @@ pub const App = struct {
     pub const handleButton = app_input.handleButton;
     pub const chromeHit = app_input.chromeHit;
     pub const chromeListOpen = app_input.chromeListOpen;
+    pub const onDial = app_input.onDial;
+    pub const turnDial = app_input.turnDial;
     pub const handleAxis = app_input.handleAxis;
     pub const afterInput = app_input.afterInput;
     pub const handleKey = app_input.handleKey;

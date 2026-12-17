@@ -59,6 +59,11 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.ensure();
     self.px = @floatCast(x);
     self.py = @floatCast(y);
+    if (self.dial_drag) {
+        self.turnDial(self.px, self.py);
+        return self.afterInput();
+    }
+    if (self.tab == .toml) self.toml.drag(self.px, self.py);
     self.chrome.pointerMotion(&self.chrome_root, self.px, self.py);
     const dragging = self.panel.dispatcher.pressed != null or self.panel.dispatcher.slider_drag != null;
     const covered = self.chromeListOpen();
@@ -84,13 +89,23 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     const in_toml = !toolbar and self.tab == .toml and self.toml.contains(self.px, self.py);
     if (pressed) {
         self.toml.focused = in_toml;
-        if (in_toml) self.toml.click(self.px, self.py);
+        if (in_toml) self.toml.click(self.px, self.py, self.shift);
+        if (!toolbar and self.tab == .material and self.onDial(self.px, self.py)) {
+            self.dial_drag = true;
+            self.turnDial(self.px, self.py);
+            return self.afterInput();
+        }
         self.chrome.pointerButtonDown(&self.chrome_root, self.px, self.py);
         if (!toolbar and self.tab != .toml and self.inPanel(self.px, self.py)) self.panel.dispatcher.pointerButtonDown(&self.panel.root, self.px, self.py) else self.panel.dispatcher.focus(&self.panel.root, null);
         if (self.preview_page) |page| if (!toolbar and self.inPreview(self.px, self.py)) self.preview_input.pointerButtonDown(&page.live_root, self.px, self.py);
         // One keyboard focus at a time.
         if (self.chrome.focused != null and !toolbar) self.chrome.focus(&self.chrome_root, null);
     } else {
+        self.toml.release();
+        if (self.dial_drag) {
+            self.dial_drag = false;
+            return self.afterInput();
+        }
         self.chrome.pointerButtonUp(&self.chrome_root, self.px, self.py);
         if (self.tab != .toml) self.panel.dispatcher.pointerButtonUp(&self.panel.root, self.px, self.py);
         if (self.preview_page) |page| self.preview_input.pointerButtonUp(&page.live_root, self.px, self.py);
@@ -153,6 +168,10 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     if (self.toml.focused and self.tab == .toml) {
         if (self.ctrl and sym == c.XKB_KEY_v) {
             self.paste_requested = true;
+            return;
+        }
+        if (self.ctrl and sym == c.XKB_KEY_a) {
+            self.toml.selectAll();
             return;
         }
         if (self.ctrl and sym == c.XKB_KEY_c) {
@@ -227,7 +246,7 @@ pub fn tomlKey(self: *App, sym: u32, text: []const u8) void {
         else => null,
     };
     const was_edited = self.toml.edited;
-    if (key) |k| self.toml.key(k) else if (!self.ctrl and !self.alt and text.len > 0) self.toml.insert(text);
+    if (key) |k| self.toml.key(k, self.shift) else if (!self.ctrl and !self.alt and text.len > 0) self.toml.insert(text);
     if (self.toml.edited != was_edited) self.rebuild_chrome = true;
 }
 
@@ -302,4 +321,27 @@ pub fn onText(owner: ?*anyopaque, id: usize, value: []const u8) void {
         else => {},
     }
     self.dirty = true;
+}
+
+/// Whether (`x`, `y`) is on the light dial.
+pub fn onDial(self: *const App, x: f32, y: f32) bool {
+    const dial = self.dialGeometry();
+    return std.math.hypot(x - dial.x, y - dial.y) <= dial.radius + 8;
+}
+
+/// Points the light at (`x`, `y`): counter-clockwise from +x, y up, as
+/// `relief_light_angle`. Whole degrees, pulled to the nearest eighth turn
+/// within 3°.
+pub fn turnDial(self: *App, x: f32, y: f32) void {
+    const dial = self.dialGeometry();
+    const dx = x - dial.x;
+    const dy = dial.y - y;
+    if (dx * dx + dy * dy < 4) return;
+    var degrees = @round(std.math.radiansToDegrees(std.math.atan2(dy, dx)));
+    if (degrees < 0) degrees += 360;
+    const eighth = @round(degrees / 45) * 45;
+    if (@abs(degrees - eighth) <= 3) degrees = @mod(eighth, 360);
+    self.draft.setNumber("relief_light_angle", degrees, ui.anim.nowMs());
+    self.panel.last_key = "relief_light_angle";
+    self.draftChanged(false);
 }

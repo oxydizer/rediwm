@@ -176,7 +176,7 @@ pub fn fillChrome(self: *App) !void {
         const confirm = switch (self.prompt) {
             .save_as => tr("Save"),
             .delete => tr("Delete"),
-            .discard => tr("Discard"),
+            .discard, .close => tr("Discard"),
             .none => unreachable,
         };
         var confirm_button = self.button(confirm, .prompt_confirm, .primary, true);
@@ -192,6 +192,7 @@ pub fn promptText(self: *const App, buf: []u8) []const u8 {
         .save_as => tr("Save as"),
         .delete => std.fmt.bufPrint(buf, "{s} “{s}”? {s}", .{ tr("Delete"), if (self.source) |source| source.meta.name else "", tr("This cannot be undone.") }) catch "",
         .discard => tr("Discard the changes to this theme?"),
+        .close => tr("Close without saving the changes to this theme?"),
     };
 }
 
@@ -269,15 +270,17 @@ pub fn layoutPreview(self: *App) void {
         _ = self.preview_arena.reset(.retain_capacity);
         if (self.preview_id != id) self.preview_scroll = 0;
         // Pages read the theme while they are built (label colours).
-        const saved = theme.global;
-        defer theme.global = saved;
-        theme.global = self.previewTheme();
+        const saved = self.lendDraft();
+        defer self.unlendDraft(saved);
         self.preview_page = pages.build(self.preview_arena.allocator(), id, theme.global) catch null;
         self.preview_id = id;
         self.preview_revision = self.draft.revision;
     }
     const page = self.preview_page orelse return;
     const box = self.previewContent();
+    // Text is measured in the draft's fonts.
+    const saved = self.lendDraft();
+    defer self.unlendDraft(saved);
     const height = page.arrange(box.x, box.y, box.w, box.h, self.preview_scroll);
     const limit = @max(0, height - box.h);
     if (self.preview_scroll > limit) {
@@ -288,7 +291,66 @@ pub fn layoutPreview(self: *App) void {
 
 pub fn previewContent(self: *const App) gallery.Box {
     const box = self.previewBox();
-    return .{ .x = box.x + 16, .y = box.y + 48, .w = @max(0, box.w - margin - 32), .h = @max(0, box.h - margin - 56) };
+    // The Material tab has the light dial above the page.
+    const dial: f32 = if (self.tab == .material) dial_band else 0;
+    return .{ .x = box.x + 16, .y = box.y + 48 + dial, .w = @max(0, box.w - margin - 32), .h = @max(0, box.h - margin - 56 - dial) };
+}
+
+/// Height of the band holding the light dial.
+const dial_band: f32 = 84;
+
+/// The light dial's centre and radius, in the Material tab's preview card.
+pub fn dialGeometry(self: *const App) struct { x: f32, y: f32, radius: f32 } {
+    const box = self.previewBox();
+    return .{ .x = box.x + 16 + 34, .y = box.y + 48 + 36, .radius = 30 };
+}
+
+/// Makes the draft the global theme and its families the preferred fonts,
+/// for the preview page (widgets read both as they build, measure and
+/// paint). Returns what to give back to `unlendDraft`.
+pub fn lendDraft(self: *const App) theme.Theme {
+    const saved = theme.global;
+    theme.global = self.previewTheme();
+    if (!std.mem.eql(u8, saved.font, theme.global.font) or !std.mem.eql(u8, saved.mono_font, theme.global.mono_font))
+        ui.text.setPreferredFamilies(theme.global.font, theme.global.mono_font);
+    return saved;
+}
+
+pub fn unlendDraft(self: *const App, saved: theme.Theme) void {
+    _ = self;
+    const lent = theme.global;
+    theme.global = saved;
+    if (!std.mem.eql(u8, saved.font, lent.font) or !std.mem.eql(u8, saved.mono_font, lent.mono_font))
+        ui.text.setPreferredFamilies(saved.font, saved.mono_font);
+}
+
+/// The light dial: a ring, the light as a dot on it and a hand from the
+/// centre, the angle beside it. Drawn in the draft's colours on its card.
+pub fn paintDial(self: *const App, cr: *c.cairo_t, draft_theme: theme.Theme) void {
+    const dial = self.dialGeometry();
+    const angle = std.math.degreesToRadians(self.draft.tokens.relief_light_angle);
+    const tip_x = dial.x + dial.radius * @cos(angle);
+    const tip_y = dial.y - dial.radius * @sin(angle);
+    c.cairo_new_path(cr);
+    c.cairo_arc(cr, dial.x, dial.y, dial.radius, 0, 2 * std.math.pi);
+    cairo.setSource(cr, draft_theme.field_bg);
+    c.cairo_fill_preserve(cr);
+    cairo.setSource(cr, if (self.dial_drag) draft_theme.accent else draft_theme.window_dim);
+    c.cairo_set_line_width(cr, 1.5);
+    c.cairo_stroke(cr);
+    c.cairo_move_to(cr, dial.x, dial.y);
+    c.cairo_line_to(cr, tip_x, tip_y);
+    cairo.setSource(cr, draft_theme.window_fg);
+    c.cairo_set_line_width(cr, 2);
+    c.cairo_stroke(cr);
+    c.cairo_arc(cr, tip_x, tip_y, 6, 0, 2 * std.math.pi);
+    cairo.setSource(cr, draft_theme.accent);
+    c.cairo_fill(cr);
+    var buf: [64]u8 = undefined;
+    cairo.setSource(cr, draft_theme.window_fg);
+    cairo.drawText(cr, std.fmt.bufPrint(&buf, "{s} {d}°", .{ tr("Light from"), @round(self.draft.tokens.relief_light_angle) }) catch "", dial.x + dial.radius + 18, dial.y - 2, draft_theme.app_text_size, true);
+    cairo.setSource(cr, draft_theme.window_dim);
+    cairo.drawText(cr, tr("Drag the dot; the samples below follow."), dial.x + dial.radius + 18, dial.y + 18, draft_theme.app_status_size, false);
 }
 
 pub fn inPreview(self: *const App, x: f32, y: f32) bool {
@@ -355,6 +417,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         const title = if (self.preview_page) |page| page.title else "";
         var title_buf: [128]u8 = undefined;
         cairo.drawText(cr, std.fmt.bufPrint(&title_buf, "{s} · {s}", .{ tr("Preview"), title }) catch title, preview.x + 16, preview.y + 32, draft_theme.settings_title_size, true);
+        if (self.tab == .material) self.paintDial(cr, draft_theme);
     }
     if (self.tab == .toml) {
         const box = self.panelBox();
@@ -378,14 +441,13 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     }
     if (self.preview_page) |page| {
         const box = self.previewContent();
-        const saved = theme.global;
+        // Widgets read the global theme and fonts as they paint: lend them the draft.
+        const saved = self.lendDraft();
         const saved_palette = layer.renderer.palette;
         defer {
-            theme.global = saved;
+            self.unlendDraft(saved);
             layer.renderer.palette = saved_palette;
         }
-        // Widgets read the global theme as they paint: lend them the draft.
-        theme.global = draft_theme;
         layer.renderer.palette = draft_theme;
         layer.renderer.clip = .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h };
         page.paint(&layer.renderer, &self.preview_input);
