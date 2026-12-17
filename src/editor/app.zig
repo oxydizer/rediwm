@@ -209,6 +209,7 @@ pub const App = struct {
     find_open: bool = false,
     drawer_motion: @import("drawer_motion.zig").Motion = .{},
     replace_open: bool = false,
+    replace_motion: @import("drawer_motion.zig").Motion = .{},
     search_focus: app_search.Control = .query,
     search_dragging: bool = false,
     query: @import("../files/editor.zig").Editor = .{},

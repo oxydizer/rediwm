@@ -102,7 +102,7 @@ pub fn step(self: *Client) !void {
     self.app.stepBar(now);
     // Each presented frame has one geometry shared by paint, IME and hits.
     if (self.frame_callback == null or self.app.dirty) {
-        self.app.drawer_dirty = self.app.drawer_motion.step(now, self.app.find_open) or self.app.drawer_dirty;
+        self.app.drawer_dirty = @import("app_search.zig").stepDrawer(&self.app, now) or self.app.drawer_dirty;
     }
     if (!self.app.closed) self.ime.sync(self.titlebarHeight());
     if (self.app.closed) self.close();

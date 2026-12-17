@@ -38,6 +38,17 @@ pub fn toggleDrawer(self: *App) void {
     self.dirty = true;
 }
 
+pub fn stepDrawer(self: *App, now: i64) bool {
+    // Opening directly into Replace (Ctrl+H or reopening the drawer) should
+    // move both rows together rather than run a second slide inside it.
+    const replace_changed = if (self.drawer_motion.fraction(false) <= 0) blk: {
+        self.replace_motion.snap(self.replace_open);
+        break :blk false;
+    } else self.replace_motion.step(now, self.replace_open);
+    const drawer_changed = self.drawer_motion.step(now, self.find_open);
+    return replace_changed or drawer_changed;
+}
+
 pub fn searchEditor(self: *App) ?*Editor {
     if (!self.find_open) return null;
     return switch (self.search_focus) {
@@ -103,12 +114,14 @@ pub fn editorLayout(self: *App) layout.Layout {
         gutter_width = @as(f64, @floatCast(measured)) + 8;
     }
     const reveal = self.drawer_motion.fraction(self.find_open);
+    const replace_reveal = self.replace_motion.fraction(self.replace_open);
     const input: layout.Input = .{
         .width = @floatFromInt(self.w),
         .height = @floatFromInt(self.h),
         .editor_owned_tabs = !self.strip_in_titlebar,
-        .search = if (!self.find_open and reveal <= 0) .closed else if (self.replace_open) .replace else .find,
+        .search = if (!self.find_open and reveal <= 0) .closed else if (replace_reveal > 0) .replace else .find,
         .search_reveal = reveal,
+        .replace_reveal = replace_reveal,
         .compare = self.tabs.items.len > 0 and self.current().compare != null,
     };
     const field_height = @as(f64, @floatCast(field.metrics(.md, theme.global).height));
@@ -183,7 +196,9 @@ pub fn searchHit(self: *App, x: f64, y: f64) ?Control {
     // The pencil sits inside the field, so give it priority over text.
     if (resolved.toggle.contains(x, y)) return .toggle;
     for (order) |control| {
-        if (control != .drawer and visible(self, control) and searchBoxInLayout(resolved, control).contains(x, y)) return control;
+        if (control != .drawer and visible(self, control) and
+            (!isReplaceControl(control) or resolved.replace_panel.contains(x, y)) and
+            searchBoxInLayout(resolved, control).contains(x, y)) return control;
     }
     return null;
 }
@@ -431,18 +446,32 @@ fn searchButton(control: Control) button.Options {
     };
 }
 
+fn isReplaceControl(control: Control) bool {
+    return control == .replacement or control == .replace or control == .replace_all;
+}
+
+fn clip(cr: *c.cairo_t, box: layout.Rect) void {
+    c.cairo_rectangle(cr, box.x, box.y, box.w, box.h);
+    c.cairo_clip(cr);
+}
+
 pub fn paintSearch(self: *App, cr: *c.cairo_t, resolved: layout.Layout) void {
     const panel = resolved.search_panel;
     if (panel.h <= 0 or panel.w <= 0) return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
-    c.cairo_rectangle(cr, panel.x, panel.y, panel.w, panel.h);
-    c.cairo_clip(cr);
+    clip(cr, panel);
     paintField(self, cr, resolved, .query, &self.query, tr("Find…"));
-    if (self.replace_open) paintField(self, cr, resolved, .replacement, &self.replacement, tr("Replace with…"));
-    for (order) |control| {
-        if (control == .drawer or control == .query or control == .replacement) continue;
-        if (!self.replace_open and (control == .replace or control == .replace_all)) continue;
+    paintSearchButtons(self, cr, resolved, &.{ .previous, .next, .toggle });
+    if (resolved.replace_panel.h > 0) {
+        clip(cr, resolved.replace_panel);
+        paintField(self, cr, resolved, .replacement, &self.replacement, tr("Replace with…"));
+        paintSearchButtons(self, cr, resolved, &.{ .replace, .replace_all });
+    }
+}
+
+fn paintSearchButtons(self: *App, cr: *c.cairo_t, resolved: layout.Layout, controls: []const Control) void {
+    for (controls) |control| {
         const box = searchBoxInLayout(resolved, control);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
@@ -462,7 +491,8 @@ pub fn paintSearch(self: *App, cr: *c.cairo_t, resolved: layout.Layout) void {
         const proximity: button.ProximitySample = if (self.close_tab == null and !self.menu_open) self.buttonProximity(box) else .{ .distance = std.math.inf(f32), .x = 0, .y = 0 };
         button.paint(&layer.renderer, layer.local(), searchButton(control), .{
             .focused = self.find_open and self.search_focus == control,
-            .pointer = if (disabled) .disabled else if (self.find_open and self.close_tab == null and !self.menu_open and box.contains(self.px, self.py)) .hover else .idle,
+            .pointer = if (disabled) .disabled else if (self.find_open and self.close_tab == null and !self.menu_open and box.contains(self.px, self.py) and
+                (!isReplaceControl(control) or resolved.replace_panel.contains(self.px, self.py))) .hover else .idle,
             .proximity_distance = proximity.distance,
             .proximity_x = proximity.x,
             .proximity_y = proximity.y,
@@ -596,4 +626,46 @@ test "a sliding drawer only accepts input in its revealed panel" {
     try std.testing.expectEqual(grip, editorLayout(&app).search_handle);
     const replacement = midway.replacement;
     try std.testing.expectEqual(@as(?Control, null), searchHit(&app, replacement.x + 4, replacement.y + replacement.h / 2));
+}
+
+test "the pencil slides Replace below a stationary Find row and reverses without jumping" {
+    var app = try App.init(std.testing.io);
+    defer app.deinit();
+    app.w = 520;
+    app.h = 360;
+    _ = stepDrawer(&app, 0);
+    openSearch(&app, false);
+    _ = stepDrawer(&app, 10);
+    _ = stepDrawer(&app, 250);
+
+    const find = editorLayout(&app);
+    const pencil = find.toggle;
+    app.handleMotion(pencil.x + pencil.w / 2, pencil.y + pencil.h / 2);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    try std.testing.expect(app.replace_open);
+    _ = stepDrawer(&app, 260);
+    try std.testing.expectEqual(find.search_handle, editorLayout(&app).search_handle);
+
+    try std.testing.expect(stepDrawer(&app, 310));
+    const midway = editorLayout(&app);
+    try std.testing.expectEqual(find.query, midway.query);
+    try std.testing.expectEqual(find.toggle, midway.toggle);
+    try std.testing.expect(midway.search_handle.y > find.search_handle.y);
+    const replace = midway.replacement;
+    const px = replace.x + replace.w / 2;
+    try std.testing.expect(replace.y < midway.replace_panel.y);
+    try std.testing.expect(searchHit(&app, px, (replace.y + midway.replace_panel.y) / 2) != .replacement);
+    try std.testing.expectEqual(@as(?Control, .replacement), searchHit(&app, px, (midway.replace_panel.y + replace.y + replace.h) / 2));
+
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    try std.testing.expect(!app.replace_open);
+    _ = stepDrawer(&app, 310);
+    try std.testing.expectEqual(midway.search_handle, editorLayout(&app).search_handle);
+    try std.testing.expect(stepDrawer(&app, 380));
+    try std.testing.expect(editorLayout(&app).search_handle.y < midway.search_handle.y);
+    try std.testing.expect(stepDrawer(&app, 560));
+    try std.testing.expectEqual(find.search_handle, editorLayout(&app).search_handle);
+    try std.testing.expect(!stepDrawer(&app, 580));
 }

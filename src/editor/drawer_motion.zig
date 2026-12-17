@@ -27,6 +27,12 @@ pub const Motion = struct {
         return previous != next;
     }
 
+    pub fn snap(self: *Motion, open: bool) void {
+        const goal = target(open);
+        self.sampled = goal;
+        self.curve.cancel(goal);
+    }
+
     fn target(open: bool) f32 {
         return if (open) 1 else 0;
     }

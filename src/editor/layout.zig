@@ -64,6 +64,7 @@ pub const Input = struct {
     editor_owned_tabs: bool,
     search: SearchMode = .closed,
     search_reveal: f64 = 1,
+    replace_reveal: f64 = 1,
     /// Side by side with another version (`compare.zig`): a header, then
     /// the old text on the left and the document on the right.
     compare: bool = false,
@@ -87,6 +88,7 @@ pub const Layout = struct {
     search_rail: Rect = .{},
     search_drop: Rect = .{},
     search_panel: Rect = .{},
+    replace_panel: Rect = .{},
     query: Rect = .{},
     previous: Rect = .{},
     next: Rect = .{},
@@ -129,11 +131,13 @@ pub const Layout = struct {
         const has_search = input.search != .closed;
         const has_replace = input.search == .replace;
         const field_height = @max(0, metrics.field.h);
+        const replace_height = if (has_replace) metrics.search_row_gap + field_height else 0;
+        const replace_shown = replace_height * std.math.clamp(input.replace_reveal, 0, 1);
         const search_height = if (!has_search)
             0
         else
             metrics.search_top_inset + field_height +
-                (if (has_replace) metrics.search_row_gap + field_height else 0) +
+                replace_shown +
                 metrics.search_bottom_inset;
 
         const shown_height = @min(height - strip_height, search_height * std.math.clamp(input.search_reveal, 0, 1));
@@ -246,7 +250,11 @@ pub const Layout = struct {
         out.query = .{ .x = left, .y = row_y, .w = field_width, .h = field_height };
 
         if (has_replace) {
-            const replacement_y = row_y + field_height + metrics.search_row_gap;
+            // The second row emerges from behind Find without moving it.
+            // Only the portion below Find and inside the drawer can paint or hit.
+            const replace_top = @max(strip_height, row_y + field_height);
+            out.replace_panel = .{ .x = 0, .y = replace_top, .w = width, .h = @max(0, grip_y - replace_top) };
+            const replacement_y = row_y + replace_shown;
             out.replace_all = placeButton(second_x, replacement_y, field_height, second);
             out.replace = placeButton(first_x, replacement_y, field_height, first);
             out.replacement = .{ .x = left, .y = replacement_y, .w = field_width, .h = field_height };
