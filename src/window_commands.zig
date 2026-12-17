@@ -179,7 +179,7 @@ pub fn canToggleFloating(server: *Server, toplevel: *Toplevel) bool {
     return canTile(toplevel) and (toplevel.layout() != .floating or toplevel.last_layout != null);
 }
 
-/// Floating ↔ tiled: Super+V on a tiling workspace; elsewhere between
+/// Floating ↔ tiled: Super+Ctrl+V on a tiling workspace; elsewhere between
 /// floating and the layout last left this way.
 pub fn toggleFloating(server: *Server, toplevel: *Toplevel) void {
     if (server.world.workspaces.active and server.world.workspaces.tiles(toplevel.workspace_id)) {

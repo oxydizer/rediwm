@@ -36,7 +36,7 @@ const text_mime_types = [_][:0]const u8{
 
 /// A single paste can be arbitrarily large (another app's clipboard), so cap
 /// it: a runaway source must not be able to grow the compositor's heap.
-const max_paste_bytes: usize = 1 << 20;
+pub const max_paste_bytes: usize = 1 << 20;
 
 // `wl_array_add` is not in the Zig bindings, and `wlr_data_source_destroy`
 // `free()`s each mime string and releases the array itself — so the strings
@@ -80,14 +80,15 @@ const TextSource = struct {
 /// practice is about to free it — a cut rebuilds the field immediately).
 pub fn copyText(server: *Server, text: []const u8) void {
     if (text.len == 0) return;
-    const source = gpa.create(TextSource) catch |err| {
-        log.err("copyText: {}", .{err});
-        return;
-    };
+    publishText(server, text) catch |err| log.err("copyText: {}", .{err});
+}
+
+pub fn publishText(server: *Server, text: []const u8) !void {
+    if (text.len == 0) return error.EmptySelection;
+    const source = try gpa.create(TextSource);
     source.text = gpa.dupe(u8, text) catch |err| {
         gpa.destroy(source);
-        log.err("copyText: {}", .{err});
-        return;
+        return err;
     };
     source.server = server;
     // `init` zeroes the mime array, so it has to come before the types go in.
@@ -98,7 +99,7 @@ pub fn copyText(server: *Server, text: []const u8) void {
             // with nothing offered the source is useless, so drop it.
             if (source.base.mime_types.size == 0) {
                 wlr.DataSource.destroy(&source.base);
-                return;
+                return error.OutOfMemory;
             }
             break;
         }
@@ -125,7 +126,8 @@ pub fn offerMime(source: *wlr.DataSource, mime: [:0]const u8) bool {
 /// per owner: a second Ctrl+V before the first lands replaces it, so a source
 /// that never writes cannot pile these up.
 const PasteRequest = struct {
-    server: *Server,
+    slot: *Reader,
+    limit: usize,
     owner: *anyopaque,
     deliver: *const fn (owner: *anyopaque, text: []const u8) void,
     read_fd: std.posix.fd_t,
@@ -135,7 +137,7 @@ const PasteRequest = struct {
     fn finish(self: *PasteRequest, deliver_text: bool) void {
         if (self.source) |src| src.remove();
         _ = std.c.close(self.read_fd);
-        if (pending == self) pending = null;
+        self.slot.pending = null;
         if (deliver_text and self.buffer.items.len > 0) {
             self.deliver(self.owner, self.buffer.items);
         }
@@ -146,13 +148,16 @@ const PasteRequest = struct {
     fn readable(fd: c_int, mask: wl.EventMask, self: *PasteRequest) c_int {
         _ = mask;
         var chunk: [4096]u8 = undefined;
-        while (true) {
+        // Keep other clients responsive during large image transfers.
+        var budget: usize = 64 * 1024;
+        while (budget > 0) {
             const got = std.c.read(fd, &chunk, chunk.len);
             if (got > 0) {
                 const len: usize = @intCast(got);
-                if (self.buffer.items.len + len > max_paste_bytes) {
-                    log.warn("paste exceeded {d} bytes; truncating", .{max_paste_bytes});
-                    self.finish(true);
+                budget -|= len;
+                if (self.buffer.items.len + len > self.limit) {
+                    // A truncated image or list of files must never be replayed.
+                    self.finish(self.slot.truncate);
                     return 0;
                 }
                 self.buffer.appendSlice(gpa, chunk[0..len]) catch {
@@ -176,10 +181,11 @@ const PasteRequest = struct {
                 },
             };
         }
+        return 0;
     }
 };
 
-var pending: ?*PasteRequest = null;
+var paste: Reader = .{ .truncate = true };
 
 /// Asks the seat's current selection for text and delivers it to `callback`
 /// once it has all arrived — possibly several frames later, and not at all if
@@ -193,7 +199,7 @@ pub fn requestText(
 ) void {
     // A second paste before the first landed abandons the first: the newer
     // keystroke is what the user meant, and this keeps the count at one.
-    if (pending) |old| old.finish(false);
+    paste.cancel();
 
     const source = server.input.seat.selection_source orelse return;
     const mime = pickTextMime(source) orelse {
@@ -201,59 +207,79 @@ pub fn requestText(
         return;
     };
 
-    var fds: [2]std.posix.fd_t = undefined;
-    // CLOEXEC so a spawned app cannot inherit the pipe; NONBLOCK on the read
-    // end so `readable` can drain without ever blocking the event loop.
-    if (std.c.pipe2(&fds, .{ .CLOEXEC = true, .NONBLOCK = true }) != 0) {
-        log.err("requestText: pipe2 failed", .{});
-        return;
+    paste.request(server, source, mime, max_paste_bytes, T, callback, owner);
+}
+
+/// History watches the seat independently of explicit pastes into shell fields.
+/// Each user owns one slot so a stalled sender cannot accumulate reads.
+pub const Reader = struct {
+    truncate: bool = false,
+    pending: ?*PasteRequest = null,
+
+    pub fn cancel(self: *Reader) void {
+        if (self.pending) |old| old.finish(false);
     }
 
-    const request = gpa.create(PasteRequest) catch |err| {
-        _ = std.c.close(fds[0]);
-        _ = std.c.close(fds[1]);
-        log.err("requestText: {}", .{err});
-        return;
-    };
-    const Shim = struct {
-        fn deliver(raw: *anyopaque, text: []const u8) void {
-            callback(@ptrCast(@alignCast(raw)), text);
+    pub fn request(
+        self: *Reader,
+        server: *Server,
+        source: *wlr.DataSource,
+        mime: [*:0]const u8,
+        limit: usize,
+        comptime T: type,
+        comptime callback: fn (owner: T, bytes: []const u8) void,
+        owner: T,
+    ) void {
+        self.cancel();
+        var fds: [2]std.posix.fd_t = undefined;
+        // A client may use blocking writes. Only our end must be nonblocking.
+        if (std.c.pipe2(&fds, .{ .CLOEXEC = true }) != 0) return;
+        const flags: c_int = @bitCast(std.posix.O{ .NONBLOCK = true });
+        if (std.c.fcntl(fds[0], std.c.F.SETFL, flags) < 0) {
+            for (fds) |fd| _ = std.c.close(fd);
+            return;
         }
-    };
-    request.* = .{
-        .server = server,
-        .owner = owner,
-        .deliver = &Shim.deliver,
-        .read_fd = fds[0],
-    };
-
-    // Hand over the write end. wlr_data_source_send closes it, so the pipe
-    // reaches EOF once the source is done; closing it again here could close
-    // an unrelated descriptor that reused the number.
-    source.send(mime, fds[1]);
-
-    request.source = server.wl_server.getEventLoop().addFd(
-        *PasteRequest,
-        fds[0],
-        .{ .readable = true, .hangup = true },
-        PasteRequest.readable,
-        request,
-    ) catch |err| {
-        log.err("requestText: could not watch the pipe: {}", .{err});
-        request.finish(false);
-        return;
-    };
-    pending = request;
-}
+        const read = gpa.create(PasteRequest) catch {
+            for (fds) |fd| _ = std.c.close(fd);
+            return;
+        };
+        const Shim = struct {
+            fn deliver(raw: *anyopaque, bytes: []const u8) void {
+                callback(@ptrCast(@alignCast(raw)), bytes);
+            }
+        };
+        read.* = .{
+            .slot = self,
+            .limit = limit,
+            .owner = owner,
+            .deliver = &Shim.deliver,
+            .read_fd = fds[0],
+        };
+        read.source = server.wl_server.getEventLoop().addFd(
+            *PasteRequest,
+            fds[0],
+            .{ .readable = true, .hangup = true },
+            PasteRequest.readable,
+            read,
+        ) catch {
+            _ = std.c.close(fds[1]);
+            read.finish(false);
+            return;
+        };
+        self.pending = read;
+        // wlr_data_source_send takes ownership of the write end.
+        source.send(mime, fds[1]);
+    }
+};
 
 /// Drops an in-flight paste whose destination is going away, so its callback
 /// cannot fire into freed memory.
 pub fn cancelFor(owner: *anyopaque) void {
-    const request = pending orelse return;
+    const request = paste.pending orelse return;
     if (request.owner == owner) request.finish(false);
 }
 
-fn pickTextMime(source: *wlr.DataSource) ?[*:0]const u8 {
+pub fn pickTextMime(source: *wlr.DataSource) ?[*:0]const u8 {
     const offered = source.mime_types.slice([*:0]const u8);
     for (text_mime_types) |wanted| {
         for (offered) |candidate| {
@@ -367,6 +393,7 @@ const FileListSource = struct {
     base: wlr.DataSource,
     uris: []u8,
     gnome: []u8,
+    desktop: bool,
     server: *Server,
     const impl: wlr.DataSource.Impl = .{ .send = send, .accept = null, .destroy = destroy, .dnd_drop = null, .dnd_finish = null, .dnd_action = null };
     fn send(source: *wlr.DataSource, mime: [*:0]const u8, fd: i32) callconv(.c) void {
@@ -385,6 +412,11 @@ const FileListSource = struct {
 /// Puts files on the clipboard. `uris` is a text/uri-list; `cut` marks a
 /// move for receivers that read x-special/gnome-copied-files.
 pub fn copyFiles(server: *Server, uris: []const u8, cut: bool) !void {
+    return publishFiles(server, uris, cut, true);
+}
+
+/// A restored list need not match the desktop's private local clipboard.
+pub fn publishFiles(server: *Server, uris: []const u8, cut: bool, desktop: bool) !void {
     const owned = try gpa.dupe(u8, uris);
     const gnome = std.fmt.allocPrint(gpa, "{s}\n{s}", .{ if (cut) "cut" else "copy", uris }) catch |err| {
         gpa.free(owned);
@@ -395,7 +427,7 @@ pub fn copyFiles(server: *Server, uris: []const u8, cut: bool) !void {
         gpa.free(owned);
         return err;
     };
-    source.* = .{ .base = undefined, .uris = owned, .gnome = gnome, .server = server };
+    source.* = .{ .base = undefined, .uris = owned, .gnome = gnome, .desktop = desktop, .server = server };
     // From here the source's destroy frees everything.
     wlr.DataSource.init(&source.base, &FileListSource.impl);
     if (!offerMime(&source.base, "text/uri-list") or !offerMime(&source.base, "x-special/gnome-copied-files")) {
@@ -405,9 +437,11 @@ pub fn copyFiles(server: *Server, uris: []const u8, cut: bool) !void {
     server.input.seat.setSelection(&source.base, server.wl_server.nextSerial());
 }
 
-/// Whether `source` is a file list the compositor itself published.
+/// Whether `source` is a file list the desktop can paste from its local state.
 pub fn isOwnFileList(source: *wlr.DataSource) bool {
-    return source.impl == &FileListSource.impl;
+    if (source.impl != &FileListSource.impl) return false;
+    const list: *FileListSource = @fieldParentPtr("base", source);
+    return list.desktop;
 }
 
 pub fn offers(source: *wlr.DataSource, mime: []const u8) bool {

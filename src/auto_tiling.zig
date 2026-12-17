@@ -25,7 +25,7 @@ pub const State = struct {
 pub const Floating = struct {
     /// The welcome chooser stays usable while switching into tiling mode.
     welcome: bool = false,
-    /// Super+V or the window menu, for this window only.
+    /// Super+Ctrl+V or the window menu, for this window only.
     override: ?bool = null,
     /// Dialogs and size-constrained windows (`auto_float`).
     dialog: bool = false,

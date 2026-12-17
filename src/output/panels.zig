@@ -61,10 +61,8 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
         }
     }
     if (output.start_menu) |start_menu| {
-        if (start_menu.mode != mode) {
-            start_menu.mode = mode;
-            start_menu.buildTree();
-            start_menu.relayout();
+        if (start_menu.mode != mode or (mode == .clipboard and start_menu.state == .closing)) {
+            start_menu.changeMode(mode);
         } else if (start_menu.state != .closing) return;
         start_menu.reopen();
     } else {
@@ -80,8 +78,8 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
         start_menu.buffer_node.node.raiseToTop();
     }
     if (output.taskbar) |bar| {
-        bar.start.open = true;
-        bar.start.open_amt.retargetTo(Taskbar.nowMs(), 1, anim.curveFor(.start_button));
+        bar.start.open = mode == .start or mode == .launcher;
+        bar.start.open_amt.retargetTo(Taskbar.nowMs(), if (bar.start.open) 1 else 0, anim.curveFor(.start_button));
         bar.markDirty(Taskbar.paint_start);
     }
     output.wlr_output.scheduleFrame();

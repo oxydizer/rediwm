@@ -4,7 +4,7 @@
 //! `$XDG_STATE_HOME/rediwm/app_float` (0600) holds one line per choice: the
 //! app ID's keyed hash (`app_key.zig`) in 64 hex digits, a tab, then `1`
 //! (float) or `0` (tile). Nothing else: no names, times or counts. Only an
-//! explicit choice adds a line; opening a window or Super+V never does.
+//! explicit choice adds a line; opening a window or Super+Ctrl+V never does.
 const std = @import("std");
 const Io = std.Io;
 const app_key = @import("app_key.zig");

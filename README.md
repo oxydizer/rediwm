@@ -318,6 +318,7 @@ For alternative prefixes and distribution packages, refer to [installation layou
 | Keys | Action |
 | :--- | :--- |
 | <kbd>Super</kbd> + <kbd>Space</kbd> | Open the centered app launcher |
+| <kbd>Super</kbd> + <kbd>V</kbd> | Enable in Settings → Desktop to search, pin and paste from [clipboard history](docs/wiki/Using-RediWM.md#clipboard-history) |
 | <kbd>Super</kbd> + <kbd>T</kbd> / <kbd>E</kbd> / <kbd>B</kbd> | Terminal / Files / browser |
 | <kbd>Super</kbd> + <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>M</kbd> | Close / fullscreen / maximize |
 | <kbd>Super</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Slide to the neighboring desktop |
