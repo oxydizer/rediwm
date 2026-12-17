@@ -359,6 +359,54 @@ test "snapshot properties dialog controls hit-test back" {
     try std.testing.expect(seen_permissions == 9);
 }
 
+test "snapshot Open With controls agree with picker hit tests and enabled state" {
+    var app = try app_tests.testApp();
+    defer app.deinit();
+    for ([_]struct { w: i32, h: i32 }{
+        .{ .w = 960, .h = 540 },
+        .{ .w = 360, .h = 280 },
+    }) |size| {
+        app.w = size.w;
+        app.h = size.h;
+        app.dialog = .{ .kind = .open_with, .title = "Open With", .applications = .{
+            .apps = .{ .arena = std.heap.ArenaAllocator.init(app.allocator) },
+        } };
+        var built = try build(&app, 0, 0);
+        defer built.deinit();
+        const snapshot = built.snapshot;
+        try std.testing.expect(snapshot.dialog != null);
+        try std.testing.expectEqualStrings("open_with", snapshot.dialog.?.kind);
+        const state = &app.dialog.?.applications.?;
+        var found_cancel = false;
+        var found_open = false;
+        var found_remember = false;
+        var found_more = false;
+        for (snapshot.dialog.?.buttons) |button| {
+            if (std.mem.eql(u8, button.id, "title")) continue;
+            const at = center(button.rect);
+            const hit = state.hit(app.w, app.h, at.x, at.y);
+            if (std.mem.eql(u8, button.id, "close")) {
+                try std.testing.expect(hit == .close);
+            } else if (std.mem.eql(u8, button.id, "cancel")) {
+                found_cancel = true;
+                try std.testing.expect(hit == .cancel);
+            } else if (std.mem.eql(u8, button.id, "open")) {
+                found_open = true;
+                try std.testing.expect(hit == .open);
+                try std.testing.expectEqual(state.hasSelection(), button.enabled);
+            } else if (std.mem.eql(u8, button.id, "more")) {
+                found_more = true;
+                try std.testing.expect(hit == .more);
+            } else if (std.mem.eql(u8, button.id, "remember")) {
+                found_remember = true;
+                try std.testing.expect(hit == .remember);
+                try std.testing.expectEqual(state.canRemember(), button.enabled);
+            } else return error.TestFailed;
+        }
+        try std.testing.expect(found_cancel and found_open and found_remember and found_more);
+    }
+}
+
 test "snapshot menu rows hit-test back with action identity" {
     var app = try app_tests.testApp();
     defer app.deinit();
