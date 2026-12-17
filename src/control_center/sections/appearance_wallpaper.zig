@@ -1,5 +1,6 @@
 //! Appearance wallpaper strip: tiles, folder choice, thumbnails and teardown.
 
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 const std = @import("std");
 const Server = @import("../../Server.zig");
@@ -276,7 +277,7 @@ pub fn applyWallpaper(self: *Section, entry: wallpapers.Entry) void {
     // Config strings live in its arena, freed with it on the next reload.
     server.config.compositor.wallpaper = server.config.arena.allocator().dupe(u8, value) catch return;
     server.reloadWallpaper();
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "wallpaper", value) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "wallpaper", value }, .{}) catch |err| {
         std.log.warn("could not save wallpaper: {}", .{err});
     };
 }
@@ -288,14 +289,36 @@ pub fn onChooseWallpaperFolder(owner: ?*anyopaque, _: usize) void {
     var scratch = std.heap.ArenaAllocator.init(main.gpa);
     defer scratch.deinit();
     const a = scratch.allocator();
-    const start = stripFolder(a, server.io, server.config.compositor.wallpaper) orelse blk: {
-        const dir = wallpapers.userDir(a) catch break :blk "";
-        std.Io.Dir.cwd().createDirPath(server.io, dir) catch |err| {
-            std.log.warn("could not create {s}: {}", .{ dir, err });
-            break :blk "";
+    if (stripFolder(a, server.io, server.config.compositor.wallpaper)) |start| {
+        chooseWallpaperFolder(server, start);
+    } else {
+        const dir = wallpapers.userDir(a) catch {
+            chooseWallpaperFolder(server, "");
+            return;
         };
-        break :blk dir;
-    };
+        save_jobs.queueWith(server, createWallpaperDir, .{}, .{ .path = dir }, WallpaperFolder{
+            .dir = @as([]const u8, dir),
+            .settings_id = section(owner).cc.toplevel.id,
+        }, wallpaperDirReady) catch |err| {
+            std.log.warn("could not queue wallpaper folder creation: {}", .{err});
+            chooseWallpaperFolder(server, "");
+        };
+    }
+}
+
+fn createWallpaperDir(_: std.mem.Allocator, io: std.Io, dir: []const u8) !void {
+    try std.Io.Dir.cwd().createDirPath(io, dir);
+}
+
+fn wallpaperDirReady(server: *Server, context: WallpaperFolder, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    if (cc.toplevel.id != context.settings_id or server.locker != null) return;
+    chooseWallpaperFolder(server, if (result) |_| context.dir else |_| "");
+}
+
+const WallpaperFolder = struct { dir: []const u8, settings_id: u64 };
+
+fn chooseWallpaperFolder(server: *Server, start: []const u8) void {
     folder_picker.start(server, i18n.tr("Choose wallpaper folder"), start, server, &onFolderChosen) catch |err| {
         std.log.warn("could not open the folder chooser: {}", .{err});
         return;

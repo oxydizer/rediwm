@@ -1203,6 +1203,7 @@ def persistence_controls():
  [keybinds.workspace]
  "Super+F9" = "save_layout checkpoint"
  "Super+F10" = "restore_layout checkpoint"
+ "Super+F11" = "save_layout after-restore"
  [[window_rules]]
  app_id = "rule-app"
  floating = true
@@ -1279,7 +1280,46 @@ def persistence_controls():
                         assert json.loads(checkpoint.read_text())["version"] == 3
                         ipc.action("set_workspace_layout", {"workspace": 1, "automatic": False})
                         wait_for(lambda: window(ids["First"])["placement"] == "floating", "floating layout")
-                        chord("F10")
+                        # Hold the layout read on a pipe while IPC and a later
+                        # keybind continue. The later save must capture the
+                        # restored state, not the floating state visible now.
+                        original = checkpoint.read_bytes()
+                        checkpoint.unlink()
+                        os.mkfifo(checkpoint)
+                        after_restore = checkpoint.with_name("after-restore.toml")
+                        try:
+                            chord("F10")
+                            chord("F11")
+                            assert window(ids["First"])["placement"] == "floating"
+                            assert not after_restore.exists(), "save overtook pending restore"
+                        finally:
+                            def open_writer():
+                                try:
+                                    return os.open(checkpoint, os.O_WRONLY | os.O_NONBLOCK)
+                                except OSError as err:
+                                    import errno
+                                    if err.errno != errno.ENXIO:
+                                        raise
+                                    return None
+                            fd = wait_for(open_writer, "layout worker waiting on fixture")
+                            try:
+                                remaining = memoryview(original)
+                                while remaining:
+                                    def write_chunk():
+                                        try:
+                                            return os.write(fd, remaining)
+                                        except BlockingIOError:
+                                            return None
+                                    remaining = remaining[wait_for(write_chunk, "layout fixture consumed"):]
+                            finally:
+                                os.close(fd)
+                        wait_for(after_restore.exists, "save after named restore")
+                        restored = json.loads(after_restore.read_text())
+                        previous = json.loads(original)
+                        workspace_one = lambda layout: next(w for w in layout["workspaces"] if w["id"] == 1)
+                        before, after = workspace_one(previous), workspace_one(restored)
+                        assert before["layout"] == after["layout"], "save captured pre-restore layout"
+                        assert before["nodes"] == after["nodes"], "save captured pre-restore split"
                         try: wait_for(lambda: all(frame(id) == expected[title] for title, id in ids.items()), "named split restore")
                         except AssertionError: raise AssertionError(("named split restore", expected, {title: frame(id) for title, id in ids.items()})) from None
                         # Settings shows the workspace controls, and lists no apps.

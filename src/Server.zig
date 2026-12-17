@@ -230,6 +230,11 @@ config: config_loader.Config = undefined,
 /// The active configuration may temporarily use a different mode.
 persisted_desktop_mode: config_loader.DesktopMode = .canvas,
 config_watcher: ?watcher_mod.ConfigWatcher = null,
+layout_jobs: ?*@import("config_runtime/layout_jobs.zig").Worker = null,
+config_disk: ?*@import("config_runtime/disk.zig").Disk = null,
+setting_order: @import("config_runtime/setting_order.zig").State = .{},
+config_watch_inflight: bool = false,
+config_watch_dirty: bool = false,
 config_generation: u64 = 1,
 config_reload_error: ?[]const u8 = null,
 layout_keyboard: ?*@import("Keyboard.zig") = null,
@@ -261,9 +266,9 @@ login_appearance_dir: ?[]u8 = null,
 /// (`output/hdr_login.zig`). Owned by the lock's
 /// `greeter_appearance`; null without one.
 greeter_outputs: ?[]const @import("session/login_appearance.zig").LoginOutput = null,
-/// Desktop session: the output list last published to the snapshot
-/// (`session/login_hdr.zig`), and the idle source of a pending write.
-login_hdr_published: ?@import("session/login_appearance.zig").OutputList = null,
+/// Desktop session: the login snapshot worker and the idle source of
+/// pending output evidence. Only the worker owns the last saved output list.
+login_appearance_writer: ?*@import("session/login_appearance_writer.zig").Writer = null,
 login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,
@@ -315,6 +320,7 @@ bluetooth: ?*@import("bluetooth.zig").Manager = null,
 services: ?*services_mod.Manager = null,
 qt_app_colors: bool = false,
 app_colors: @import("config_runtime/app_colors.zig").State = .{},
+app_float_jobs: @import("app_float_jobs.zig").Manager = .{},
 pending_launches: std.ArrayList(*@import("start_menu/launch.zig").Pending) = .empty,
 layout_autosave: ?*layout_autosave_mod.Autosave = null,
 session: ?*wlr.Session = null,

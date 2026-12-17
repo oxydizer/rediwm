@@ -26,7 +26,10 @@ pub fn selectPage(cc: *ControlCenter, page: Page) void {
 /// Search and filtered sidebar navigation keep the query and its focus.
 pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
     if (cc.page == .shortcuts and page != .shortcuts) {
-        if (!cc.shortcuts.autosaveInline(cc)) return;
+        if (!cc.shortcuts.autosaveInline(cc)) {
+            if (cc.shortcuts.savingInline()) cc.shortcuts.page_after_saves = page;
+            return;
+        }
     }
     if (page != .desktop or cc.search.active) cc.desktop.header_zone = null;
     cc.shortcuts.cancel();

@@ -178,6 +178,8 @@ comptime {
     _ = @import("session/lock_controls.zig");
     _ = @import("session/greeter.zig");
     _ = @import("session/login_appearance.zig");
+    _ = @import("session/login_appearance_writer.zig");
+    _ = @import("config_runtime/disk.zig");
     _ = @import("session/dm_ipc.zig");
     _ = @import("session/wayland_sessions.zig");
 }

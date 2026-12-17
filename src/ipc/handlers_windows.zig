@@ -19,8 +19,6 @@ pub fn handleWindowAction(
     allocator: std.mem.Allocator,
     client: ?*Client,
 ) !protocol.Response {
-    _ = request_id;
-    _ = client;
     switch (action) {
         .focus_window => |args| {
             const toplevel = findToplevelById(server, args.id) orelse {
@@ -124,16 +122,19 @@ pub fn handleWindowAction(
         },
         // Phase 4 targeted actions
         .set_desktop_mode => |args| {
-            @import("../config_runtime/workspace_controls.zig").mode(server, args.mode, args.persist) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .handled };
+            const reply = handlers.settingsReply(client, request_id);
+            const pending = @import("../config_runtime/workspace_controls.zig").requestMode(server, args.mode, args.persist, reply) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = if (pending and reply != null) .async_pending else .handled };
         },
         .set_window_gap => |args| {
-            @import("../config_runtime/workspace_controls.zig").gap(server, args.gap, args.persist) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .handled };
+            const reply = handlers.settingsReply(client, request_id);
+            const pending = @import("../config_runtime/workspace_controls.zig").requestGap(server, args.gap, args.persist, reply) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = if (pending and reply != null) .async_pending else .handled };
         },
         .set_floating_apps => |args| {
-            @import("../config_runtime/workspace_controls.zig").floatingApps(server, args.apps, args.persist) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .handled };
+            const reply = handlers.settingsReply(client, request_id);
+            const pending = @import("../config_runtime/workspace_controls.zig").floatingApps(server, args.apps, args.persist, reply) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = if (pending and reply != null) .async_pending else .handled };
         },
         .set_workspace_layout => |args| {
             if (!server.world.workspaces.active) return .{ .err = "WorkspaceModeRequired" };

@@ -1,5 +1,7 @@
 //! Appearance callbacks for fonts, chrome, motion, taskbar position and cursor.
 
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const theme = @import("ui").theme;
@@ -37,7 +39,7 @@ pub fn EffectToggle(comptime kind: @import("config").effects.Target) type {
             if (now.enabled == on) return;
             const pinned = effects.setEnabled(kind, on);
             @import("../../effects/window_move.zig").configure(server);
-            setting_save.saveEffect(main.gpa, server.io, server.config.path, effects.*, kind, pinned) catch |err| {
+            save_jobs.queue(server, setting_save.saveEffect, .{ effects.*, kind, pinned }, .{}) catch |err| {
                 std.log.warn("could not save {s} effect: {}", .{ @tagName(kind), err });
             };
         }
@@ -51,7 +53,8 @@ pub fn ClockStyle(comptime key: []const u8) type {
             const server = self.cc.server;
             if (theme.taskbar_override) |*chosen| {
                 @field(chosen, key) = on;
-                if (server.config.path.len > 0) loader.replaceTaskbarThemeSection(main.gpa, server.io, server.config.path, chosen.*);
+                save_jobs.queue(server, @import("appearance_themes.zig").saveTaskbarOverride, .{chosen.*}, .{}) catch |err|
+                    std.log.warn("could not queue taskbar clock style: {}", .{err});
                 server.refreshTaskbarsGeometry();
                 if (server.input.open_control_center) |cc| cc.refresh();
             } else {
@@ -99,17 +102,21 @@ pub fn ChromeSetting(comptime key: []const u8) type {
             const previous = @field(server.config.compositor, key);
             const mode = std.enums.fromInt(@TypeOf(previous), index) orelse return;
             if (mode == previous) return;
-            setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, mode) catch |err| {
+            save_jobs.queueWith(server, setting_save.saveCompositor, .{ key, mode }, .{}, mode, saved) catch |err|
+                saved(server, mode, err);
+        }
+
+        fn saved(server: *Server, mode: @FieldType(loader.CompositorConfig, key), result: anyerror!void) void {
+            result catch |err| {
                 std.log.warn("could not save " ++ key ++ ": {}", .{err});
-                const control = &@field(self, key ++ "_children")[1];
-                control.kind.segmented.selected = @backingInt(previous);
-                control.markDirty();
+                if (server.input.open_control_center) |cc| cc.refresh();
                 return;
             };
             @field(server.config.compositor, key) = mode;
             var iterator = server.world.toplevels.iterator(.forward);
             while (iterator.next()) |top| top.refreshDecorations();
             server.scheduleFrames();
+            if (server.input.open_control_center) |cc| cc.refresh();
         }
     };
 }
@@ -185,7 +192,7 @@ pub fn onInactiveDimChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     server.config.compositor.inactive_dim = on;
     @import("../../config_runtime/apply.zig").applyWindowOpacity(server);
     server.scheduleFrames();
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "inactive_dim", on) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "inactive_dim", on }, .{}) catch |err| {
         std.log.warn("could not save inactive_dim: {}", .{err});
     };
 }
@@ -201,7 +208,7 @@ pub fn onInactiveOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     self.inactive_opacity_header_children[1].kind.text.content = formatted;
     self.inactive_opacity_header_children[1].markDirty();
     if (@import("../slider_live.zig").hold(self.cc, "inactive_opacity")) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "inactive_opacity", clamped) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "inactive_opacity", clamped }, .{}) catch |err| {
         std.log.warn("could not save inactive_opacity: {}", .{err});
     };
 }
@@ -217,7 +224,7 @@ pub fn onTerminalOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     self.terminal_opacity_header_children[1].kind.text.content = formatted;
     self.terminal_opacity_header_children[1].markDirty();
     if (@import("../slider_live.zig").hold(self.cc, "terminal_opacity")) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "terminal_opacity", clamped) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "terminal_opacity", clamped }, .{}) catch |err| {
         std.log.warn("could not save terminal_opacity: {}", .{err});
     };
 }
@@ -236,7 +243,7 @@ pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     // Snapped windows follow on release while the pointer is dragging.
     if (@import("../slider_live.zig").hold(self.cc, "window_gap")) return;
     @import("../slider_live.zig").refitTiledWindows(server);
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "window_gap", gap) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "window_gap", gap }, .{}) catch |err| {
         std.log.warn("could not save window_gap: {}", .{err});
     };
 }
@@ -246,42 +253,19 @@ pub fn onTaskbarPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void
     const self = section(owner);
     const server = self.cc.server;
     const position: @TypeOf(server.config.compositor.taskbar_position) = @fromBackingInt(@intCast(index));
-    if (position == server.config.compositor.taskbar_position) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_position", position) catch |err| {
-        std.log.warn("could not save taskbar position: {}", .{err});
-        self.taskbar_position_children[1].kind.segmented.selected = @backingInt(server.config.compositor.taskbar_position);
-        self.taskbar_position_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.taskbar_position = position;
-    server.applyTaskbarPosition();
+    commitChrome(server, "taskbar_position", position);
 }
 
 pub fn onTaskbarIconsChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const self = section(owner);
     const server = self.cc.server;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_icons_only", on) catch |err| {
-        std.log.warn("could not save taskbar window button style: {}", .{err});
-        self.cc.refresh();
-        return;
-    };
-    server.config.compositor.taskbar_icons_only = on;
-    server.applyTaskbarPosition();
+    commitChrome(server, "taskbar_icons_only", on);
 }
 
 pub fn onTaskbarAutoHideChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const self = section(owner);
     const server = self.cc.server;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_auto_hide", on) catch |err| {
-        std.log.warn("could not save taskbar auto-hide: {}", .{err});
-        self.taskbar_auto_hide_children[1].kind.toggle.on = server.config.compositor.taskbar_auto_hide;
-        self.taskbar_auto_hide_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.taskbar_auto_hide = on;
-    // A hidden bar keeps windows out of no strip; a parked one needs a frame to show again.
-    server.applyTaskbarPosition();
-    server.scheduleFrames();
+    commitChrome(server, "taskbar_auto_hide", on);
 }
 
 pub fn onTaskbarAlignmentChanged(owner: ?*anyopaque, _: usize, index: usize) void {
@@ -289,30 +273,15 @@ pub fn onTaskbarAlignmentChanged(owner: ?*anyopaque, _: usize, index: usize) voi
     const self = section(owner);
     const server = self.cc.server;
     const alignment: @TypeOf(server.config.compositor.taskbar_alignment) = @fromBackingInt(@intCast(index));
-    if (alignment == server.config.compositor.taskbar_alignment) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_alignment", alignment) catch |err| {
-        std.log.warn("could not save taskbar alignment: {}", .{err});
-        self.taskbar_alignment_children[1].kind.segmented.selected = @backingInt(server.config.compositor.taskbar_alignment);
-        self.taskbar_alignment_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.taskbar_alignment = alignment;
-    server.refreshTaskbarsGeometry();
+    commitChrome(server, "taskbar_alignment", alignment);
 }
 
 pub fn onFocusZoomChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index >= focus_zoom_labels.len) return;
     const self = section(owner);
-    const server = section(owner).cc.server;
+    const server = self.cc.server;
     const mode: @import("../../camera.zig").FocusZoom = @fromBackingInt(@intCast(index));
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "focus_zoom", mode) catch |err| {
-        std.log.warn("could not save focus_zoom: {}", .{err});
-        return;
-    };
-    server.config.compositor.focus_zoom = mode;
-    server.world.refreshFocusZoom();
-    self.focus_zoom_children[2].kind.text.content = focus_zoom_descriptions[index].get();
-    self.focus_zoom_children[2].markDirty();
+    commitChrome(server, "focus_zoom", mode);
 }
 
 pub fn onSwitcherStyleChanged(owner: ?*anyopaque, _: usize, index: usize) void {
@@ -321,14 +290,7 @@ pub fn onSwitcherStyleChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const Style = @TypeOf(server.config.compositor.switcher_style);
     if (index >= std.meta.fieldNames(Style).len) return;
     const style: Style = @fromBackingInt(@intCast(index));
-    if (style == server.config.compositor.switcher_style) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "switcher_style", style) catch |err| {
-        std.log.warn("could not save switcher style: {}", .{err});
-        self.switcher_style_children[1].kind.segmented.selected = @backingInt(server.config.compositor.switcher_style);
-        self.switcher_style_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.switcher_style = style;
+    commitChrome(server, "switcher_style", style);
 }
 
 /// Takes effect at once: compositor dialogs through `applyDialogButtonOrder`,
@@ -339,15 +301,7 @@ pub fn onDialogButtonOrderChanged(owner: ?*anyopaque, _: usize, index: usize) vo
     const Order = @TypeOf(server.config.compositor.dialog_button_order);
     if (index >= std.meta.fieldNames(Order).len) return;
     const order: Order = @fromBackingInt(@intCast(index));
-    if (order == server.config.compositor.dialog_button_order) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dialog_button_order", order) catch |err| {
-        std.log.warn("could not save dialog button order: {}", .{err});
-        self.dialog_button_order_children[1].kind.segmented.selected = @backingInt(server.config.compositor.dialog_button_order);
-        self.dialog_button_order_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.dialog_button_order = order;
-    @import("../../config_runtime/apply.zig").applyDialogButtonOrder(server);
+    commitChrome(server, "dialog_button_order", order);
 }
 
 /// Takes effect at once: windows refit through `applyWindowControls`.
@@ -357,35 +311,18 @@ pub fn onWindowControlsChanged(owner: ?*anyopaque, _: usize, index: usize) void 
     const Controls = @TypeOf(server.config.compositor.window_controls);
     if (index >= std.meta.fieldNames(Controls).len) return;
     const controls: Controls = @fromBackingInt(@intCast(index));
-    if (controls == server.config.compositor.window_controls) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "window_controls", controls) catch |err| {
-        std.log.warn("could not save window controls: {}", .{err});
-        self.window_controls_children[1].kind.segmented.selected = @backingInt(server.config.compositor.window_controls);
-        self.window_controls_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.window_controls = controls;
-    @import("../../config_runtime/apply.zig").applyWindowControls(server);
+    commitChrome(server, "window_controls", controls);
 }
 
 /// Saved explicitly once touched; unset, the grid follows the controls style.
 pub fn onWindowGridChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = section(owner).cc.server;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "window_grid", on) catch |err| {
-        std.log.warn("could not save window_grid: {}", .{err});
-        return;
-    };
-    server.config.compositor.window_grid = on;
+    commitChrome(server, "window_grid", on);
 }
 
 pub fn onDragFeedbackChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = section(owner).cc.server;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "drag_feedback", on) catch |err| {
-        std.log.warn("could not save drag_feedback: {}", .{err});
-        return;
-    };
-    server.config.compositor.drag_feedback = on;
-    server.scheduleFrames();
+    commitChrome(server, "drag_feedback", on);
 }
 
 pub fn onDragScaleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
@@ -398,7 +335,7 @@ pub fn onDragScaleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     self.drag_scale_header_children[1].kind.text.content = std.fmt.bufPrint(&self.drag_scale_value_buf, "{d:.3}×", .{scale}) catch "?";
     self.drag_scale_header_children[1].markDirty();
     if (@import("../slider_live.zig").hold(self.cc, "drag_scale")) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "drag_scale", scale) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "drag_scale", scale }, .{}) catch |err| {
         std.log.warn("could not save drag_scale: {}", .{err});
     };
 }
@@ -411,7 +348,7 @@ pub fn onAnimationsEnabledChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     ipc_animations.reloadSettings(server, server.config.animations);
     const new_served = anim.servedEnableAnimations(server.config.animations);
     if (!std.meta.eql(old_served, new_served)) settings_portal.emitEnableAnimations(server, new_served);
-    setting_save.saveAnimations(main.gpa, server.io, server.config.path, "enabled", on) catch |err| {
+    save_jobs.queue(server, setting_save.saveAnimations, .{ "enabled", on }, .{}) catch |err| {
         std.log.warn("could not save animations enabled: {}", .{err});
     };
 }
@@ -423,7 +360,7 @@ pub fn onAnimSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (server.config.animations.speed == speed) return;
     server.config.animations.speed = speed;
     ipc_animations.reloadSettings(server, server.config.animations);
-    setting_save.saveAnimations(main.gpa, server.io, server.config.path, "speed", speed) catch |err| {
+    save_jobs.queue(server, setting_save.saveAnimations, .{ "speed", speed }, .{}) catch |err| {
         std.log.warn("could not save animations speed: {}", .{err});
     };
 }
@@ -438,7 +375,7 @@ pub fn onReducedMotionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     ipc_animations.reloadSettings(server, server.config.animations);
     const new_served = anim.servedEnableAnimations(server.config.animations);
     if (!std.meta.eql(old_served, new_served)) settings_portal.emitEnableAnimations(server, new_served);
-    setting_save.saveAnimations(main.gpa, server.io, server.config.path, "reduced_motion", motion) catch |err| {
+    save_jobs.queue(server, setting_save.saveAnimations, .{ "reduced_motion", motion }, .{}) catch |err| {
         std.log.warn("could not save animations reduced_motion: {}", .{err});
     };
 }
@@ -506,22 +443,14 @@ fn applyCursorChoice(self: *@import("appearance.zig").Section, picked: cursor_th
         reportCursorFailure(server, picked.id);
         return;
     }
+    self.cursor_save_pending = true;
     if (use_hyprcursor and !has_companion) {
-        setting_save.saveInput(main.gpa, server.io, server.config.path, "hyprcursor_theme", hyprcursor) catch |err| {
-            self.cursor_save_pending = true;
-            self.cc.refresh();
-            reportCursorSaveFailed(server, err);
-            return;
-        };
+        save_jobs.queue(server, setting_save.saveInput, .{ "hyprcursor_theme", hyprcursor }, .{ .done = cursorSaved }) catch |err|
+            cursorSaved(server, err);
     } else {
-        setting_save.saveCursorThemes(main.gpa, server.io, server.config.path, xcursor, hyprcursor) catch |err| {
-            self.cursor_save_pending = true;
-            self.cc.refresh();
-            reportCursorSaveFailed(server, err);
-            return;
-        };
+        save_jobs.queue(server, setting_save.saveCursorThemes, .{ xcursor, hyprcursor }, .{ .done = cursorSaved }) catch |err|
+            cursorSaved(server, err);
     }
-    self.cursor_save_pending = false;
     self.cc.refresh();
 }
 
@@ -549,7 +478,7 @@ pub fn onDarkModeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     server.config.compositor.dark_mode = on;
     settings_portal.emitColorScheme(server);
     @import("../../config_runtime/app_colors.zig").sync(server);
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dark_mode", on) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "dark_mode", on }, .{}) catch |err| {
         std.log.warn("could not save dark_mode: {}", .{err});
     };
 }
@@ -563,7 +492,7 @@ pub fn onSplashStartupChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const new_val: u32 = if (on) 100 else 0;
     if (server.config.compositor.placeholder_delay_ms == new_val) return;
     server.config.compositor.placeholder_delay_ms = new_val;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "placeholder_delay_ms", new_val) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "placeholder_delay_ms", new_val }, .{}) catch |err| {
         std.log.warn("could not save placeholder_delay_ms: {}", .{err});
     };
 }
@@ -573,7 +502,44 @@ pub fn onDodgeFileDragsChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = section(owner).cc.server;
     if (server.config.compositor.dodge_file_drags == on) return;
     server.config.compositor.dodge_file_drags = on;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dodge_file_drags", on) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ "dodge_file_drags", on }, .{}) catch |err| {
         std.log.warn("could not save dodge_file_drags: {}", .{err});
     };
+}
+
+/// Apply only after persistence succeeds. Resolve the UI again because the
+/// Settings window may have closed while the config worker was busy.
+fn commitChrome(server: *Server, comptime key: []const u8, value: @FieldType(loader.CompositorConfig, key)) void {
+    const Value = @FieldType(loader.CompositorConfig, key);
+    const Completion = struct {
+        fn done(target: *Server, saved: Value, result: anyerror!void) void {
+            result catch |err| {
+                std.log.warn("could not save '{s}': {}", .{ key, err });
+                if (target.input.open_control_center) |cc| cc.refresh();
+                return;
+            };
+            @field(target.config.compositor, key) = saved;
+            if (comptime std.mem.eql(u8, key, "taskbar_position") or
+                std.mem.eql(u8, key, "taskbar_icons_only") or
+                std.mem.eql(u8, key, "taskbar_auto_hide"))
+                target.applyTaskbarPosition();
+            if (comptime std.mem.eql(u8, key, "taskbar_alignment")) target.refreshTaskbarsGeometry();
+            if (comptime std.mem.eql(u8, key, "focus_zoom")) target.world.refreshFocusZoom();
+            if (comptime std.mem.eql(u8, key, "dialog_button_order")) @import("../../config_runtime/apply.zig").applyDialogButtonOrder(target);
+            if (comptime std.mem.eql(u8, key, "window_controls")) @import("../../config_runtime/apply.zig").applyWindowControls(target);
+            if (comptime std.mem.eql(u8, key, "taskbar_auto_hide") or
+                std.mem.eql(u8, key, "drag_feedback")) target.scheduleFrames();
+            if (target.input.open_control_center) |cc| cc.refresh();
+        }
+    };
+    save_jobs.queueWith(server, setting_save.saveCompositor, .{ key, value }, .{}, value, Completion.done) catch |err|
+        Completion.done(server, value, err);
+}
+
+fn cursorSaved(server: *Server, result: anyerror!void) void {
+    if (server.input.open_control_center) |cc| {
+        cc.appearance.cursor_save_pending = if (result) |_| false else |_| true;
+        cc.refresh();
+    }
+    result catch |err| reportCursorSaveFailed(server, err);
 }

@@ -54,6 +54,7 @@ pub const Greeter = struct {
     user: usize = 0,
     session: usize = 0,
     state_path: ?[]const u8 = null,
+    remember_thread: ?std.Thread = null,
     client: ?dm_ipc.Client = null,
     source: ?*wl.EventSource = null,
     phase: Phase = .idle,
@@ -107,6 +108,9 @@ pub const Greeter = struct {
         self.disconnect();
         self.clearPending();
         _ = c.munlock(&self.pending, self.pending.len);
+        // The accepted login queues one save. Drain it after the loop has
+        // stopped, before freeing the path borrowed from this arena.
+        if (self.remember_thread) |thread| thread.join();
         self.arena.deinit();
         std.heap.c_allocator.destroy(self);
     }
@@ -382,8 +386,10 @@ pub const Greeter = struct {
         self.recallSession();
     }
 
-    /// Records the account and its session for the next greeting.
+    /// Queue the account and session for the next greeting before fading
+    /// out. The worker owns the data; it never accesses the greeter model.
     fn remember(self: *Greeter) void {
+        if (self.remember_thread != null) return;
         const path = self.state_path orelse return;
         const user = self.selectedUser() orelse return;
         const session = self.selectedSession() orelse return;
@@ -394,17 +400,57 @@ pub const Greeter = struct {
             if (std.mem.eql(u8, pair[0], user.name)) continue;
             out.writer.print("session.{s}={s}\n", .{ pair[0], pair[1] }) catch return;
         }
-        const cwd = std.Io.Dir.cwd();
-        if (std.fs.path.dirname(path)) |dir| cwd.createDirPath(self.io, dir) catch {};
-        var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.new", .{path}) catch return;
-        cwd.writeFile(self.io, .{ .sub_path = tmp, .data = out.written() }) catch |err| {
-            log.info("cannot remember the last login in {s}: {}", .{ path, err });
+        const bytes = out.toOwnedSlice() catch return;
+        self.remember_thread = std.Thread.spawn(.{}, rememberWorker, .{ self.io, path, bytes }) catch |err| {
+            std.heap.c_allocator.free(bytes);
+            log.info("cannot queue the last login in {s}: {}", .{ path, err });
             return;
         };
-        cwd.rename(tmp, cwd, path, self.io) catch {};
     }
 };
+
+fn rememberWorker(io: std.Io, path: []const u8, bytes: []u8) void {
+    defer std.heap.c_allocator.free(bytes);
+    writeRemembered(io, path, bytes) catch |err|
+        log.info("cannot remember the last login in {s}: {}", .{ path, err });
+}
+
+fn writeRemembered(io: std.Io, path: []const u8, bytes: []const u8) !void {
+    const cwd = std.Io.Dir.cwd();
+    if (std.fs.path.dirname(path)) |dir| _ = try cwd.createDirPathStatus(io, dir, .fromMode(0o700));
+    var file = try cwd.createFileAtomic(io, path, .{ .permissions = .fromMode(0o600), .replace = true });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, bytes);
+    try file.replace(io);
+}
+
+test "greeter drains the accepted login on teardown" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(dir);
+    const path = try std.fs.path.join(a, &.{ dir, "rediwm", "greeter.state" });
+    defer a.free(path);
+    var users = [_]User{.{ .name = "tester", .real = "User", .home = "", .uid = 1000 }};
+    var sessions = [_]Session{.{ .id = "wayland", .name = "Wayland", .exec = "rediwm", .desktops = "" }};
+    const greeter = try std.heap.c_allocator.create(Greeter);
+    greeter.* = .{
+        .arena = .init(std.heap.c_allocator),
+        .io = io,
+        .loop = undefined, // No daemon connection or event source in this fixture.
+        .users = &users,
+        .sessions = &sessions,
+        .state_path = path,
+        .remembered = &.{.{ "other", "console" }},
+    };
+    greeter.remember();
+    greeter.destroy();
+    const saved = try tmp.dir.readFileAlloc(io, "rediwm/greeter.state", a, .limited(1024));
+    defer a.free(saved);
+    try std.testing.expectEqualStrings("user=tester\nsession.tester=wayland\nsession.other=console\n", saved);
+}
 
 fn wrap(index: usize, delta: isize, len: usize) usize {
     const count: isize = @intCast(len);

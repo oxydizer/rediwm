@@ -423,84 +423,38 @@ fn screenshot(server: *Server, region: bool) void {
     }
 }
 
-fn layoutPath(server: *Server, allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-    const dir = std.fs.path.dirname(server.config.path) orelse ".";
-    return std.fmt.allocPrint(allocator, "{s}/layouts/{s}.toml", .{ dir, name });
-}
-
 fn saveLayout(server: *Server, name: []const u8) void {
-    const path = layoutPath(server, gpa, name) catch |err| {
-        log.warn("save_layout: {}", .{err});
-        return;
-    };
-    defer gpa.free(path);
-    saveLayoutToPath(server, path) catch |err| log.warn("save_layout '{s}': {}", .{ name, err });
-}
-
-/// Shared by `save_layout <name>` and the periodic crash-recovery autosave
-/// (session/layout_autosave.zig) — the latter just picks a different path.
-pub fn saveLayoutToPath(server: *Server, path: []const u8) !void {
-    return writeLayout(server, path, null);
-}
-
-/// The periodic autosave's variant: skips the write when the layout matches
-/// what this process last wrote, so an unchanged desktop does not rewrite
-/// the file (and wake the disk) every tick. `last_hash` is updated only
-/// after a successful write.
-pub fn saveLayoutToPathIfChanged(server: *Server, path: []const u8, last_hash: *?u64) !void {
-    return writeLayout(server, path, last_hash);
-}
-
-fn writeLayout(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
-    if (server.world.workspaces.active) return @import("../workspace_persistence.zig").save(server, path, last_hash);
-    var buf: std.ArrayList(u8) = .empty;
-    defer buf.deinit(gpa);
-    var iterator = server.world.toplevels.iterator(.forward);
-    while (iterator.next()) |toplevel| {
-        const app_id = toplevel.appId();
-        try buf.print(gpa, "[[window]]\napp_id = \"{s}\"\nx = {d}\ny = {d}\nwidth = {d}\nheight = {d}\nzoom_index = {d}\n\n", .{
-            app_id, toplevel.x, toplevel.y, toplevel.chrome_width, toplevel.chrome_height, toplevel.zoom_index,
-        });
-    }
-    // Zero toplevels right now doesn't mean there's nothing worth
-    // remembering — it also happens on every ordinary shutdown, since
-    // Server.terminate() calls this before destroyClients() but a client can
-    // just as easily have already exited on its own (closed by the user, or
-    // killed moments earlier as part of the same teardown) by the time this
-    // runs. Overwriting a real, still-useful save with an empty one in that
-    // case would throw away positions that were perfectly good seconds ago;
-    // leaving the file as the last periodic tick wrote it is strictly safer,
-    // and restoring against "whatever toplevels happen to exist" already
-    // treats a stale or unmatched entry as harmless (see this file's header).
-    if (buf.items.len == 0) return;
-    const hash = std.hash.Wyhash.hash(0, buf.items);
-    if (last_hash) |last| if (last.*) |prev| if (prev == hash) return;
-    if (std.fs.path.dirname(path)) |dir| try IoDir.cwd().createDirPath(server.io, dir);
-    try IoDir.cwd().writeFile(server.io, .{ .sub_path = path, .data = buf.items });
-    if (last_hash) |last| last.* = hash;
+    const worker = server.layout_jobs orelse return;
+    worker.submit(.save, name) catch |err|
+        log.warn("save_layout '{s}': {}", .{ name, err });
 }
 
 fn restoreLayout(server: *Server, name: []const u8) void {
-    const path = layoutPath(server, gpa, name) catch |err| {
-        log.warn("restore_layout: {}", .{err});
-        return;
-    };
-    defer gpa.free(path);
-    restoreLayoutFromPath(server, path) catch |err| {
-        if (err != error.FileNotFound) log.warn("restore_layout '{s}': {}", .{ name, err });
-        return;
-    };
-    log.info("restored layout '{s}'", .{name});
+    const worker = server.layout_jobs orelse return;
+    worker.submit(.restore, name) catch |err|
+        log.warn("restore_layout '{s}': {}", .{ name, err });
 }
 
-/// Shared by `restore_layout <name>` and the startup crash-recovery restore
-/// (session/layout_autosave.zig) — the latter just picks a different path
-/// and tolerates a missing file (nothing to recover) silently.
-pub fn restoreLayoutFromPath(server: *Server, path: []const u8) !void {
+/// Capture on the compositor thread. Only owned bytes reach the disk worker.
+pub fn captureSavedLayout(server: *Server, allocator: std.mem.Allocator) ![]const u8 {
+    if (server.world.workspaces.active) return @import("../workspace_persistence.zig").snapshot(server, allocator);
+    var buf: std.ArrayList(u8) = .empty;
+    errdefer buf.deinit(allocator);
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
+        const app_id = toplevel.appId();
+        try buf.print(allocator, "[[window]]\napp_id = \"{s}\"\nx = {d}\ny = {d}\nwidth = {d}\nheight = {d}\nzoom_index = {d}\n\n", .{
+            app_id, toplevel.x, toplevel.y, toplevel.chrome_width, toplevel.chrome_height, toplevel.zoom_index,
+        });
+    }
+    // The worker leaves previous files alone when no Canvas windows exist.
+    return buf.toOwnedSlice(allocator);
+}
+
+pub fn applyLayoutBytes(server: *Server, bytes: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const bytes = try IoDir.cwd().readFileAlloc(server.io, path, a, .limited(1 << 20));
     const trimmed = std.mem.trimStart(u8, bytes, " \t\r\n");
     const applying = server.undo.applying;
     server.undo.applying = true;

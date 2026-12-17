@@ -264,7 +264,10 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
 pub fn close(cc: *ControlCenter) void {
     // Keep the editor alive when a draft could not be persisted. The user
     // must be able to correct the command or retry the failed write.
-    if (!cc.shortcuts.autosaveInline(cc)) return;
+    if (!cc.shortcuts.autosaveInline(cc)) {
+        cc.shortcuts.close_after_saves = cc.shortcuts.savingInline();
+        return;
+    }
     cc.destroy();
 }
 

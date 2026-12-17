@@ -117,6 +117,7 @@ class Fixture:
         assert not widget["is_disabled"], widget
         ui.click(widget, panel="control_center", fraction=fraction)
         ui.wait_settled("control_center")
+        wait(lambda: ui.find("pointer_settings_status")["label"] != "Saving…", "pointer setting persistence")
 
     def saved(self):
         return tomllib.loads(self.config_file.read_text())
@@ -443,8 +444,9 @@ def run_session(fixture, restart):
         # Genuinely global controls still use ordinary [input] persistence.
         for name in ("repeat_delay", "repeat_rate"):
             fixture.click(ui, name, .9)
+        wait(lambda: fixture.saved()["input"]["key_repeat_delay"] != 400
+             and fixture.saved()["input"]["key_repeat_rate"] != 25, "keyboard repeat persistence")
         saved = fixture.saved()["input"]
-        assert saved["key_repeat_delay"] != 400 and saved["key_repeat_rate"] != 25
         assert "invert_scroll" not in saved and saved["tap_drag"] is False
 
 

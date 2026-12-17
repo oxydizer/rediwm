@@ -36,8 +36,10 @@ ext-session-lock) are in the root `AGENTS.md`.
 * The snapshot's `hdr` file (v3) records the last successful lit mode,
   scale and HDR state for both SDR and HDR displays (`output/hdr_login.zig`).
   Blanking, disabling and client power-off leave that evidence untouched.
-  `login_hdr.zig` publishes at idle, carries unobserved connectors and clears
-  HDR if the account no longer requests it. Version 2 remains HDR-only.
+  `login_hdr.zig` captures owned evidence at idle. Only the login appearance
+  worker writes to disk and advances the last published evidence after a
+  successful replacement. It carries unobserved connectors and clears HDR
+  if the account no longer requests it. Version 2 remains HDR-only.
 * The greeter borrows `Server.greeter_outputs` from the shown account.
   Clear the pointer before freeing the snapshot. Match both connector and
   monitor, resolve the mode through Settings' supported choices before the
@@ -69,7 +71,9 @@ ext-session-lock) are in the root `AGENTS.md`.
   window in the handed-over frame, which the greeter can read back), its
   wallpaper fades in with no lock background or UI (`from_desktop`), night
   light eases off, and `dm_handoff.leaving` tells rediwm-dm, which starts
-  the greeter beside the session and stops it with SIGTERM. The lock takes
+  the greeter beside the session and stops it with SIGTERM. After the frame
+  is ready, allow pending appearance writes up to one second to finish
+  without blocking the event loop. The lock takes
   no input on the way out. Without rediwm-dm's pipe, logout terminates at
   once.
 

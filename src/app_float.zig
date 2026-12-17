@@ -101,44 +101,66 @@ var file_buffer: [max_entries * line_length]u8 = undefined;
 /// against it (`Toplevel.app_float`).
 pub var generation: u32 = 1;
 
-/// The saved choice for `app_id`: true float, false tile, null none.
-pub fn lookup(context: Context, app_id: []const u8) ?bool {
-    if (app_id.len == 0) return null;
+/// Called during startup, before the event loop dispatches any windows.
+pub fn preload(context: Context) void {
+    if (context.greeter) return;
     load(context);
-    if (saved.count == 0) return null;
-    const digest = app_key.hash(context, app_id) orelse return null;
+    app_key.load(context);
+}
+
+/// The saved choice for `app_id`: true float, false tile, null none.
+/// Layout passes only consult memory; even the first lookup performs no I/O.
+pub fn lookup(context: Context, app_id: []const u8) ?bool {
+    if (context.greeter or app_id.len == 0 or saved.count == 0) return null;
+    const digest = app_key.hashCached(app_id) orelse return null;
     return saved.get(&digest);
 }
 
 pub const SaveError = error{ NoKey, Full, WriteFailed };
 
-/// Saves the user's choice for `app_id`.
-pub fn set(context: Context, app_id: []const u8, floating: bool) SaveError!void {
-    if (app_id.len == 0) return error.NoKey;
-    load(context);
-    const digest = app_key.hashCreating(context, app_id) orelse return error.NoKey;
-    const before = saved.get(&digest);
-    if (!saved.put(digest, floating)) return error.Full;
-    if (!store(context)) {
-        if (before) |value| _ = saved.put(digest, value) else _ = saved.remove(&digest);
-        return error.WriteFailed;
-    }
-    bump();
-}
+/// One operation at a time takes a snapshot of the last published policy.
+pub const Work = struct {
+    choices: Set,
+    key: ?app_key.Key = null,
 
-/// Removes the choice for `app_id`; false when there was none.
-pub fn forget(context: Context, app_id: []const u8) SaveError!bool {
-    load(context);
-    const digest = app_key.hash(context, app_id) orelse return false;
-    const before = saved.get(&digest) orelse return false;
-    _ = saved.remove(&digest);
-    if (!store(context)) {
-        _ = saved.put(digest, before);
-        return error.WriteFailed;
+    pub fn capture(self: *Work) void {
+        self.choices = saved;
+        app_key.copyKey(&self.key);
     }
-    bump();
-    return true;
-}
+
+    pub fn deinit(self: *Work) void {
+        if (self.key) |*secret| std.crypto.secureZero(u8, secret);
+        self.key = null;
+    }
+
+    /// Only the worker invokes this. Roll back the snapshot on write
+    /// failure. A newly created key may outlive a failed placement write;
+    /// this is intentional because the key already exists on disk.
+    pub fn run(self: *Work, context: Context, app_id: []const u8, choice: ?bool) SaveError!bool {
+        if (context.greeter or app_id.len == 0) return error.NoKey;
+        if (choice != null and self.key == null) self.key = app_key.create(context);
+        const secret = if (self.key) |*value| value else return if (choice == null) false else error.NoKey;
+        const digest = app_key.digest(secret, app_id);
+        const before = self.choices.get(&digest);
+        if (choice) |floating| {
+            if (before != null and before.? == floating) return true;
+            if (!self.choices.put(digest, floating)) return error.Full;
+        } else if (!self.choices.remove(&digest)) return false;
+        if (!store(context, &self.choices)) {
+            if (before) |value| _ = self.choices.put(digest, value) else _ = self.choices.remove(&digest);
+            return error.WriteFailed;
+        }
+        return true;
+    }
+
+    /// Publish only on the compositor thread, once the job has finished.
+    pub fn publish(self: *const Work, changed: bool) void {
+        if (self.key) |*secret| app_key.publishKey(secret);
+        if (!changed) return;
+        saved = self.choices;
+        bump();
+    }
+};
 
 /// Drops the loaded choices; the next lookup reads the file again.
 pub fn deinit() void {
@@ -167,10 +189,11 @@ fn load(context: Context) void {
     saved.parse(file_buffer[0..length]);
 }
 
-fn store(context: Context) bool {
+fn store(context: Context, choices: *const Set) bool {
+    var scratch: [max_entries * line_length]u8 = undefined;
     var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
     const path = app_key.statePath(context.environ, &path_buffer, file_name) orelse return false;
-    return app_key.writePrivate(context.io, path, saved.format(&file_buffer));
+    return app_key.writePrivate(context.io, path, choices.format(&scratch));
 }
 
 const testing = std.testing;
@@ -218,11 +241,23 @@ test "saved choices persist, carry no app ID and can be forgotten" {
     defer app_key.deinit();
     defer deinit();
     const app_id = "org.example.Floaty";
+    preload(state.context());
     try testing.expect(lookup(state.context(), app_id) == null);
-    try set(state.context(), app_id, true);
-    try set(state.context(), "org.example.Tiled", false);
+    var work: Work = undefined;
+    work.capture();
+    defer work.deinit();
+    const generation_before = generation;
+    try testing.expect(try work.run(state.context(), app_id, true));
+    // Disk completion alone must not change the live tiling policy.
+    try testing.expect(lookup(state.context(), app_id) == null);
+    try testing.expectEqual(generation_before, generation);
+    work.publish(true);
+    try testing.expectEqual(true, lookup(state.context(), app_id).?);
+    try testing.expect(try work.run(state.context(), "org.example.Tiled", false));
+    work.publish(true);
     deinit();
     app_key.deinit();
+    preload(state.context());
     try testing.expectEqual(true, lookup(state.context(), app_id).?);
     try testing.expectEqual(false, lookup(state.context(), "org.example.Tiled").?);
 
@@ -235,8 +270,41 @@ test "saved choices persist, carry no app ID and can be forgotten" {
     const stat = try state.tmp.dir.statFile(testing.io, "rediwm/app_float", .{});
     try testing.expectEqual(@as(std.posix.mode_t, 0o600), stat.permissions.toMode() & 0o777);
 
-    try testing.expect(try forget(state.context(), app_id));
-    try testing.expect(!try forget(state.context(), app_id));
+    try testing.expect(try work.run(state.context(), app_id, null));
+    work.publish(true);
+    try testing.expect(!try work.run(state.context(), app_id, null));
     deinit();
+    preload(state.context());
     try testing.expect(lookup(state.context(), app_id) == null);
+}
+
+test "a placement write failure keeps the previous policy" {
+    var state: app_key.TestState = undefined;
+    try state.init();
+    defer state.deinit();
+    app_key.deinit();
+    deinit();
+    defer app_key.deinit();
+    defer deinit();
+    preload(state.context());
+    const app = "org.example.FloatChoice";
+    var work: Work = undefined;
+    work.capture();
+    defer work.deinit();
+    work.publish(try work.run(state.context(), app, true));
+    const before = generation;
+    // Turn the destination into a directory to force commit to fail,
+    // independent of running the test as root or an ordinary user.
+    try state.tmp.dir.deleteFile(testing.io, "rediwm/app_float");
+    try state.tmp.dir.createDirPath(testing.io, "rediwm/app_float");
+    try testing.expectError(error.WriteFailed, work.run(state.context(), app, false));
+    work.publish(false);
+    try testing.expectEqual(before, generation);
+    try testing.expectEqual(true, lookup(state.context(), app).?);
+    // A subsequent accepted operation still starts with the old choice,
+    // even though the first failure had changed the scratch copy.
+    try state.tmp.dir.deleteDir(testing.io, "rediwm/app_float");
+    try testing.expect(try work.run(state.context(), app, null));
+    work.publish(true);
+    try testing.expect(lookup(state.context(), app) == null);
 }

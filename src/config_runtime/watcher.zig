@@ -68,24 +68,103 @@ fn handleFd(_: c_int, _: wl.EventMask, server: *Server) c_int {
     const watcher = &(server.config_watcher orelse return 0);
     var pending: Pending = .{ .basename = watcher.basename };
     watcher.watcher.drain(&pending, Pending.event) catch {};
-    if (pending.reload) reloadConfig(server);
+    if (pending.reload) requestFromWatch(server);
     return 0;
 }
 
-pub fn reloadConfig(server: *Server) void {
-    const path = server.config.path;
-    if (path.len == 0) {
-        server.config_reload_error = "NoConfigPath";
-        @import("../ipc/events.zig").onConfigLoaded(server);
+const Reload = struct {
+    arena: std.heap.ArenaAllocator,
+    path: []const u8,
+    environ: std.process.Environ,
+    purpose: enum { explicit, watcher, active_theme },
+    reply: ?@import("save_jobs.zig").Reply,
+    result: anyerror!loader.Config = error.NotFinished,
+
+    pub fn run(self: *@This(), io: std.Io) void {
+        if (self.purpose == .active_theme) {
+            // Native app clients compare mtimes. An active theme upgrade does
+            // not need to rewrite the identical config or race an editor.
+            std.Io.Dir.cwd().setTimestamps(io, self.path, .{ .modify_timestamp = .now }) catch |err|
+                log.warn("could not signal an active theme update: {s}", .{@errorName(err)});
+        }
+        self.result = loader.load(self.path, std.heap.c_allocator, io, self.environ);
+    }
+
+    pub fn complete(self: *@This(), server: *Server) void {
+        if (self.purpose == .watcher) {
+            server.config_watch_inflight = false;
+            if (server.config_watch_dirty) {
+                server.config_watch_dirty = false;
+                requestFromWatch(server);
+                return;
+            }
+        }
+        if (self.result) |loaded| {
+            self.result = error.Transferred;
+            applyLoadedConfig(server, loaded);
+        } else |err| reloadFailed(server, err);
+        if (self.purpose == .active_theme) {
+            @import("theme_pack.zig").configureIcons(server);
+            if (server.wallpaper_source) |path| @import("../main.zig").gpa.free(path);
+            server.wallpaper_source = null;
+            server.reloadWallpaper();
+            server.input.reloadCursorTheme();
+            @import("../control_center/sections/appearance.zig").refreshTheme(server, true);
+        }
+        // The old reload command returned Handled after reporting success
+        // or failure through config_loaded; preserve that wire contract.
+        if (self.reply) |reply| reply.send(server, {});
+    }
+
+    pub fn deinit(self: *@This()) void {
+        if (self.result) |*loaded| loaded.deinit() else |_| {}
+        self.arena.deinit();
+    }
+};
+
+fn reloadFailed(server: *Server, err: anyerror) void {
+    server.config_reload_error = @errorName(err);
+    @import("../ipc/events.zig").onConfigLoaded(server);
+    log.warn("reload failed ({s}); keeping previous config", .{@errorName(err)});
+}
+
+fn requestFromWatch(server: *Server) void {
+    if (server.config_watch_inflight) {
+        server.config_watch_dirty = true;
         return;
     }
-    const new_cfg = loader.load(path, @import("../main.zig").gpa, server.io, server.environ) catch |err| {
-        server.config_reload_error = @errorName(err);
-        @import("../ipc/events.zig").onConfigLoaded(server);
-        log.warn("reload failed ({s}); keeping previous config", .{@errorName(err)});
+    requestReload(server, .watcher, null) catch |err| {
+        reloadFailed(server, err);
         return;
     };
-    applyLoadedConfig(server, new_cfg);
+    server.config_watch_inflight = true;
+}
+
+pub fn reloadConfig(server: *Server) void {
+    requestReload(server, .explicit, null) catch |err| reloadFailed(server, err);
+}
+
+pub fn reloadActiveTheme(server: *Server) void {
+    requestReload(server, .active_theme, null) catch |err| reloadFailed(server, err);
+}
+
+pub fn reloadForClient(server: *Server, reply: @import("save_jobs.zig").Reply) !void {
+    try requestReload(server, .explicit, reply);
+}
+
+fn requestReload(server: *Server, purpose: @FieldType(Reload, "purpose"), reply: ?@import("save_jobs.zig").Reply) !void {
+    const disk = server.config_disk orelse return error.ConfigDiskUnavailable;
+    if (server.config.path.len == 0) return error.NoConfigPath;
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    try disk.submit(Reload, .{
+        .arena = arena,
+        .path = try a.dupe(u8, server.config.path),
+        .environ = server.environ,
+        .purpose = purpose,
+        .reply = if (reply) |found| try @import("save_jobs.zig").ownReply(a, found) else null,
+    });
 }
 
 /// Transfer ownership of a fully loaded configuration, including theme overlays.
