@@ -62,6 +62,7 @@ pub const fold = @import("fold.zig");
 pub const hover_glide = @import("hover_glide.zig");
 pub const menu_glide = @import("menu_glide.zig");
 pub const key_repeat = @import("key_repeat.zig");
+pub const light = @import("light.zig");
 pub const relief = @import("relief.zig");
 pub const sdf = @import("sdf.zig");
 pub const shell_icons = @import("shell_icons.zig");

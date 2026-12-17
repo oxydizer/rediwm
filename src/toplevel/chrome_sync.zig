@@ -399,15 +399,16 @@ pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !vo
     }
 
     const margin: i32 = @intFromFloat(@ceil(tokens.shadow_size));
-    const offset_y: i32 = @intFromFloat(tokens.shadow_offset_y);
-    toplevel.shadow_node.node.setPosition(-margin, -margin + offset_y);
+    const offset_x: i32 = @intFromFloat(tokens.shadowOffset()[0]);
+    const offset_y: i32 = @intFromFloat(tokens.shadowOffset()[1]);
+    toplevel.shadow_node.node.setPosition(-margin + offset_x, -margin + offset_y);
     toplevel.shadow_node.setDestSize(width + 2 * margin, height + 2 * margin);
     const corner: f64 = radius;
     var spec: projection.ShadowSpec = .{
         .width = width,
         .height = height,
         .radii = .{ corner, corner, corner, corner },
-        .offset_x = 0,
+        .offset_x = @floatFromInt(offset_x),
         .offset_y = @floatFromInt(offset_y),
         .softness = tokens.shadow_size,
         .color = col.Straight.fromRgba(tokens.shadow).premultiply().rgba,

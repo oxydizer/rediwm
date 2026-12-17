@@ -99,3 +99,31 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   also on master: `files.dirsize_tests` (root), `files.app_tests` "address
   search…" (118 vs 166) and `desktop.app_tests` "desktop shortcut picker…"
   (expects 8 menu entries; #344 removed Refresh).
+
+### Stage 1a — the light reaches every control (branch `feat/relief-light-angle`)
+
+- `ui/light.zig` `Rig`: the hand-made lighting was designed for a light
+  straight above, alongside relief lit from 135°. `Rig.of(relief_light_angle)`
+  turns it by `angle - 135`, so both kinds of shading keep their relationship
+  as the light moves. At 135° the rotation is exactly the identity (quarter
+  turns are snapped exact), and its helpers (`offset`, `local`, `fall`,
+  `facing`) reduce to the expressions the painters used before.
+- Users: button edge lines (`button.zig` `paintEdgeShading`: one strip per edge,
+  highlight on edges facing the light, dark on edges facing away, weighted by
+  how squarely they face it; only top and bottom draw at 135°), the shaded
+  toggle (track and knob gradients, knob cast shadow) and the shaded slider
+  (knob shading, metal reflection, contact shadow, the specular streak; the
+  rail is a long groove, so only the light's share across it shades it).
+  Taskbar chips reuse the button painter.
+- Window drop shadow: `shadow_follows_light` (default false) turns
+  `shadow_offset_y` with the rig (`Theme.shadowOffset`). `ShadowMemo` and
+  `syncShadow` carry an x offset (the C shadow already had one), and the window
+  screenshot crop grows on whichever side the shadow falls.
+- Checked byte for byte: a throwaway test hashed every shipped theme (plus each
+  with `toggle_shaded`, `slider_shaded` and `button_edge_shading` forced on) at
+  scales 1–2 across button, toggle and slider states; master and the branch gave
+  identical hashes. Kept: `light.zig` unit tests (identity, quarter turns) and
+  `widgets/lighting_tests.zig` (a full turn changes nothing, other angles do;
+  the shadow follows only when asked).
+- Not done: Appearance has no control for the angle or the shadow switch; the
+  editor's Material layer will.
