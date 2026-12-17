@@ -27,10 +27,6 @@ msgstr ""
 msgid " · System default"
 msgstr ""
 
-#: src/theme_editor/app_picker.zig
-msgid "#rrggbb"
-msgstr ""
-
 #: src/control_center/sections/display_rendering.zig
 msgid "(in use)"
 msgstr ""

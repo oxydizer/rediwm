@@ -6,7 +6,6 @@
 //! `App` (`app.zig`).
 const std = @import("std");
 const ui = @import("ui");
-const i18n = @import("i18n");
 const c = @import("c_gfx");
 const catalog = ui.theme_catalog;
 const picker_widget = ui.widgets.color_picker;
@@ -44,7 +43,8 @@ pub fn openPicker(self: *App, index: usize, anchor: ?*const ui.layout.Widget) vo
     _ = self.picker_arena.reset(.retain_capacity);
     var buf: [9]u8 = undefined;
     const text = self.picker_arena.allocator().dupe(u8, picker_widget.formatHex(value, &buf)) catch "";
-    self.picker_field = .{ .kind = .{ .text_input = .{ .owner = self, .id = 0, .placeholder = i18n.tr("#rrggbb"), .value = @constCast(text), .cursor_pos = text.len, .on_change = onHex } } };
+    // A hex template, the same in every language. i18n: raw
+    self.picker_field = .{ .kind = .{ .text_input = .{ .owner = self, .id = 0, .placeholder = "#rrggbb", .value = @constCast(text), .cursor_pos = text.len, .on_change = onHex } } };
     self.layoutPicker();
     self.dirty = true;
 }
