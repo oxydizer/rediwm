@@ -390,13 +390,11 @@ pub const ScrollState = struct {
     wheel: @import("wheel.zig").Rate = .{},
 };
 
-/// A pill on/off switch (control center's "Natural scroll" / "Tap to click"
-/// rows). Distinct from `.checkbox` so the two can carry unrelated visuals
-/// (a pill thumb vs. a checked square) without a `style` flag on one type.
+/// Sliding on/off switch. Use the themed Settings shape by default.
 pub const ToggleData = struct {
     owner: ?*anyopaque = null,
     id: usize = 0,
-    style: enum { standard, settings } = .standard,
+    style: enum { standard, settings } = .settings,
     on: bool,
     disabled: bool = false,
     /// 0 (off) to 1 (on): where the knob slides, eased by `widgets/toggle.zig`'s

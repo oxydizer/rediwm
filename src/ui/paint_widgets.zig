@@ -262,11 +262,13 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
 
 pub fn paintToggle(widget: *const Widget, data: ToggleData, renderer: *Renderer) void {
     const toggle = @import("widgets/toggle.zig");
+    // Keep larger hit targets while centering the natural switch inside them.
+    const width = if (data.style == .settings) @min(toggle.width, widget.computed_width) else widget.computed_width;
     const height = if (data.style == .settings) @min(toggle.height, widget.computed_height) else widget.computed_height;
     toggle.paint(renderer, .{
-        .x = widget.computed_x,
+        .x = widget.computed_x + (widget.computed_width - width) / 2,
         .y = widget.computed_y + (widget.computed_height - height) / 2,
-        .w = widget.computed_width,
+        .w = width,
         .h = height,
     }, .{
         .on = data.on,

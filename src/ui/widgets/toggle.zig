@@ -1,6 +1,4 @@
-// State transitions for a `.toggle` widget — identical shape to
-// checkbox.zig's `toggle`, kept separate since the two carry unrelated
-// visuals (a pill thumb vs. a checked square; see layout.zig's ToggleData).
+// Shared sliding switch for widget trees and hand-laid panels.
 const std = @import("std");
 const layout = @import("../layout.zig");
 const Widget = layout.Widget;
@@ -14,7 +12,7 @@ const sdf = @import("../sdf.zig");
 const text = @import("../text.zig");
 
 /// Natural switch size, shared by widget trees (measure.zig) and hand-laid panels.
-pub const width: f32 = 36;
+pub const width: f32 = theme.settings.switch_width;
 pub const height: f32 = 20;
 
 /// How long the knob takes to travel from one end to the other.
@@ -25,7 +23,7 @@ pub const Options = struct {
     /// Where the knob is, 0 (off) to 1 (on). Null rests at the end `on` names;
     /// hand-laid panels that keep no animation state leave it so.
     position: ?f32 = null,
-    style: @FieldType(layout.ToggleData, "style") = .standard,
+    style: @FieldType(layout.ToggleData, "style") = .settings,
     focused: bool = false,
     disabled: bool = false,
 };
