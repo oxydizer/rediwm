@@ -13,7 +13,7 @@ const max_edge = 1920;
 const max_wallpaper_bytes = 12 + max_edge * max_edge * 4;
 const legacy_hdr_header = "rediwm-hdr 2\n";
 const hdr_header = "rediwm-hdr 3\n";
-const max_hdr_outputs = 16;
+pub const max_hdr_outputs = 16;
 const max_connector_bytes = 64;
 // Connector, monitor hash, mode, white level, HDR flag and scale per line.
 const max_hdr_bytes = hdr_header.len + max_hdr_outputs * (max_connector_bytes + 80);
@@ -46,14 +46,24 @@ fn openDirectory(path: []const u8, uid: u32) !c_int {
     return fd;
 }
 
-pub fn saveTheme(a: std.mem.Allocator, path: []const u8, chosen: theme.Theme) !void {
+pub fn themeBytes(a: std.mem.Allocator, chosen: theme.Theme) ![]u8 {
     var tokens = chosen;
     tokens.start_button_icon = ""; // No paths to private pack assets.
     var bytes: std.ArrayList(u8) = .empty;
-    defer bytes.deinit(a);
+    errdefer bytes.deinit(a);
     try theme.writeInto(a, &bytes, tokens);
     if (bytes.items.len > max_theme_bytes) return error.ThemeTooLarge;
-    try writeAtomic(path, "theme.toml", &.{bytes.items});
+    return bytes.toOwnedSlice(a);
+}
+
+pub fn saveThemeBytes(path: []const u8, bytes: []const u8) !void {
+    try writeAtomic(path, "theme.toml", &.{bytes});
+}
+
+pub fn saveTheme(a: std.mem.Allocator, path: []const u8, chosen: theme.Theme) !void {
+    const bytes = try themeBytes(a, chosen);
+    defer a.free(bytes);
+    try saveThemeBytes(path, bytes);
 }
 
 /// Called on the existing wallpaper decode worker, never on the UI thread.

@@ -1,5 +1,7 @@
 //! Appearance taskbar items: the reorderable list and its drag handling.
 
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const layout = @import("ui").layout;
 const Widget = layout.Widget;
@@ -12,14 +14,8 @@ const Section = @import("appearance.zig").Section;
 
 pub fn saveItems(self: *Section, items: taskbar_items.Config) void {
     const server = self.cc.server;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_items", items) catch |err| {
-        std.log.warn("could not save taskbar items: {}", .{err});
-        if (server.input.open_control_center) |cc| cc.refresh();
-        return;
-    };
-    server.config.compositor.taskbar_items = items;
-    server.refreshTaskbarsGeometry();
-    if (server.input.open_control_center) |cc| cc.refresh();
+    save_jobs.queueWith(server, setting_save.saveCompositor, .{ "taskbar_items", items }, .{}, items, itemsSaved) catch |err|
+        itemsSaved(server, items, err);
 }
 
 pub const item_row_height: f32 = 40;
@@ -216,4 +212,14 @@ pub fn ItemToggle(comptime index: usize) type {
             saveItems(section(owner), items);
         }
     };
+}
+
+pub fn itemsSaved(server: *Server, items: taskbar_items.Config, result: anyerror!void) void {
+    if (result) |_| {
+        server.config.compositor.taskbar_items = items;
+        server.refreshTaskbarsGeometry();
+    } else |err| {
+        std.log.warn("could not save taskbar items: {}", .{err});
+    }
+    if (server.input.open_control_center) |cc| cc.refresh();
 }

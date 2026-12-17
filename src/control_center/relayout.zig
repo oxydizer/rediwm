@@ -1,5 +1,7 @@
 //! Applying pending changes, rebuilding the tree and relayout on resize.
 
+const Server = @import("../Server.zig");
+const save_jobs = @import("../config_runtime/save_jobs.zig");
 const std = @import("std");
 const gpa = @import("../main.zig").gpa;
 const anim = @import("ui").anim;
@@ -21,7 +23,7 @@ const ControlCenter = @import("ControlCenter.zig");
 pub fn applyOutputPatch(cc: *ControlCenter, output: *@import("../Output.zig"), patch: @import("config").output_config.Patch) void {
     cc.display.failed = false;
     cc.display.save_failed = false;
-    output.applyAndPersist(patch) catch |err| {
+    output.applyAndPersist(patch, .{ .settings = cc.toplevel.id }) catch |err| {
         log.warn("could not apply display settings: {}", .{err});
         if (err == error.OutputSaveFailed) cc.display.save_failed = true else cc.display.failed = true;
     };
@@ -40,7 +42,7 @@ pub fn applyPending(cc: *ControlCenter) void {
         if (arranged) |placements| {
             cc.display.failed = false;
             cc.display.save_failed = false;
-            @import("../Output.zig").arrange(cc.server, placements) catch |err| {
+            @import("../Output.zig").arrange(cc.server, placements, .{ .settings = cc.toplevel.id }) catch |err| {
                 log.warn("could not arrange displays: {}", .{err});
                 if (err == error.OutputSaveFailed) cc.display.save_failed = true else cc.display.failed = true;
             };
@@ -74,13 +76,8 @@ pub fn applyPending(cc: *ControlCenter) void {
         if (display_section.pendingXwaylandScale(&cc.display)) |factor| {
             cc.display.failed = false;
             cc.display.save_failed = false;
-            @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "xwayland_scale", factor) catch |err| {
-                log.warn("could not save Xwayland scale: {}", .{err});
-                cc.display.save_failed = true;
-            };
-            if (!cc.display.save_failed) @import("../config_runtime/watcher.zig").reloadConfig(cc.server);
-            cc.relayout();
-            cc.requestRepaint();
+            save_jobs.queue(cc.server, @import("config").setting_save.saveCompositor, .{ "xwayland_scale", factor }, .{ .reload = true, .done = xwaylandScaleSaved }) catch |err|
+                xwaylandScaleSaved(cc.server, err);
             return;
         }
         if (display_section.pendingMode(&cc.display, cc.selectedDisplayOutput() orelse return)) |mode| {
@@ -277,4 +274,16 @@ pub fn navIndex(cc: *const ControlCenter, page: Page) ?usize {
         if (row.kind == .row and row.kind.row.id == @backingInt(page)) return i;
     }
     return null;
+}
+
+fn xwaylandScaleSaved(server: *Server, result: anyerror!void) void {
+    if (server.input.open_control_center) |cc| {
+        if (result) |_| {
+            cc.display.save_failed = false;
+        } else |err| {
+            log.warn("could not save Xwayland scale: {}", .{err});
+            cc.display.save_failed = true;
+        }
+        cc.refresh();
+    }
 }

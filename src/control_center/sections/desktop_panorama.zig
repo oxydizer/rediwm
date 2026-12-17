@@ -1,3 +1,5 @@
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const panel = @import("../panel.zig");
 const i18n = @import("i18n");
@@ -88,14 +90,20 @@ fn apply(cc: *panel.ControlCenter, comptime key: []const u8, value: u32) void {
         cc.server.scheduleFrames();
         return;
     }
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
+    const Completion = struct {
+        fn done(server: *Server, saved: u32, result: anyerror!void) void {
+            if (result) |_| {
+                @field(server.config.compositor, key) = saved;
+                server.world.panorama.sync(server);
+                server.scheduleFrames();
+                if (server.input.open_control_center) |settings| settings.desktop.message = "";
+            } else |_| {
+                if (server.input.open_control_center) |settings|
+                    settings.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
+            }
+            if (server.input.open_control_center) |settings| settings.refresh();
+        }
     };
-    @field(cc.server.config.compositor, key) = value;
-    cc.desktop.message = "";
-    cc.server.world.panorama.sync(cc.server);
-    cc.server.scheduleFrames();
-    cc.refresh();
+    save_jobs.queueWith(cc.server, @import("config").setting_save.saveCompositor, .{ key, value }, .{}, value, Completion.done) catch |err|
+        Completion.done(cc.server, value, err);
 }

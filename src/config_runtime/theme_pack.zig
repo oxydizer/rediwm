@@ -2,31 +2,94 @@
 const std = @import("std");
 const Server = @import("../Server.zig");
 const config = @import("config");
-const main = @import("../main.zig");
+
+const jobs = @import("save_jobs.zig");
+const allocator = std.heap.c_allocator;
+const After = struct { context: []const u8, callback: *const fn (*Server, []const u8, anyerror!void) void };
 
 pub fn apply(server: *Server, id: []const u8) !void {
-    try select(server, id, false);
+    try request(server, id, false, null);
 }
 
 pub fn reset(server: *Server, id: []const u8) !void {
-    try select(server, id, true);
+    try request(server, id, true, null);
 }
 
-fn select(server: *Server, id: []const u8, reset_overrides: bool) !void {
-    if (server.greeter_mode or server.locker != null) return error.SessionLocked;
-    var arena = std.heap.ArenaAllocator.init(main.gpa);
-    defer arena.deinit();
-    _ = (try config.theme_pack.find(arena.allocator(), server.io, server.environ, server.config.path, id)) orelse return error.ThemeNotFound;
-    if (server.config.path.len == 0) return error.NoConfigPath;
-    try config.setting_save.selectTheme(main.gpa, server.io, server.config.path, id, reset_overrides);
-    const loaded = try config.loader.load(server.config.path, main.gpa, server.io, server.environ);
-    if (!std.mem.eql(u8, loaded.theme_base, id)) {
-        var failed = loaded;
-        failed.deinit();
-        return error.SaveFailed;
-    }
-    @import("watcher.zig").applyLoadedConfig(server, loaded);
+pub fn request(server: *Server, id: []const u8, reset_overrides: bool, reply: ?jobs.Reply) !void {
+    try select(server, id, reset_overrides, reply, null);
 }
+
+/// Run the removal of the old pack only after the fallback has loaded.
+pub fn applyThen(server: *Server, id: []const u8, context: []const u8, done: *const fn (*Server, []const u8, anyerror!void) void) !void {
+    try select(server, id, false, null, .{ .context = context, .callback = done });
+}
+
+fn select(server: *Server, id: []const u8, reset_overrides: bool, reply: ?jobs.Reply, after: ?After) !void {
+    if (server.greeter_mode or server.locker != null) return error.SessionLocked;
+    if (!config.theme_pack.validId(id)) return error.ThemeNotFound;
+    const disk = server.config_disk orelse return error.ConfigDiskUnavailable;
+    if (server.config.path.len == 0) return error.NoConfigPath;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    try disk.submit(Select, .{
+        .arena = arena,
+        .environ = server.environ,
+        .path = try a.dupe(u8, server.config.path),
+        .id = try a.dupe(u8, id),
+        .reset_overrides = reset_overrides,
+        .reply = if (reply) |target| try jobs.Reply.capture(a, target.client_id, target.request_id) else null,
+        .after = if (after) |next| .{ .context = try a.dupe(u8, next.context), .callback = next.callback } else null,
+    });
+}
+
+const Select = struct {
+    pub const finish_on_shutdown = true;
+    arena: std.heap.ArenaAllocator,
+    environ: std.process.Environ,
+    path: []const u8,
+    id: []const u8,
+    reset_overrides: bool,
+    reply: ?jobs.Reply,
+    after: ?After,
+    result: anyerror!config.loader.Config = error.NotFinished,
+
+    pub fn run(self: *Select, io: std.Io) void {
+        self.result = self.saveAndLoad(io);
+    }
+
+    fn saveAndLoad(self: *Select, io: std.Io) !config.loader.Config {
+        _ = (try config.theme_pack.find(self.arena.allocator(), io, self.environ, self.path, self.id)) orelse return error.ThemeNotFound;
+        try config.setting_save.selectTheme(allocator, io, self.path, self.id, self.reset_overrides);
+        var loaded = try config.loader.load(self.path, allocator, io, self.environ);
+        errdefer loaded.deinit();
+        if (!std.mem.eql(u8, loaded.theme_base, self.id)) return error.SaveFailed;
+        return loaded;
+    }
+
+    pub fn complete(self: *Select, owner: *Server) void {
+        const status: anyerror!void = if (self.result) |loaded| blk: {
+            self.result = error.Taken;
+            @import("watcher.zig").applyLoadedConfig(owner, loaded);
+            break :blk {};
+        } else |err| err;
+        if (self.after) |next| {
+            next.callback(owner, next.context, status);
+        } else if (self.reply) |target| {
+            target.send(owner, status);
+        } else {
+            status catch |err| @import("../control_center/sections/appearance_themes.zig").themeFailure(owner, err);
+        }
+    }
+
+    pub fn deinit(self: *Select) void {
+        if (self.result) |value| {
+            var loaded = value;
+            loaded.deinit();
+        } else |_| {}
+        self.arena.deinit();
+    }
+};
 
 pub fn wallpaperPath(server: *Server, a: std.mem.Allocator) ![]u8 {
     if (server.config.compositor.wallpaper.len == 0) {

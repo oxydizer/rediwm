@@ -1,4 +1,6 @@
 //! Independent popup and taskbar material selectors.
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const Widget = @import("ui").layout.Widget;
@@ -55,45 +57,33 @@ fn Selection(comptime key: []const u8, comptime Preset: type) type {
             if (index > @typeInfo(Preset).@"enum".field_names.len) return;
             const self = section(owner);
             const server = self.cc.server;
-            const c = &server.config.compositor;
             const preset: ?Preset = if (index == 0) null else @fromBackingInt(@intCast(index - 1));
-            const control = if (comptime std.mem.eql(u8, key, "popup_material")) &self.material_preset_children[1] else &self.taskbar_material_children[1];
-            setting_save.saveMaterial(main.gpa, server.io, server.config.path, key, preset) catch |err| {
+            save_jobs.queueWith(server, setting_save.saveMaterial, .{ key, preset }, .{}, preset, done) catch |err|
+                done(server, preset, err);
+        }
+
+        fn done(server: *Server, preset: ?Preset, result: anyerror!void) void {
+            result catch |err| {
                 std.log.warn("could not save {s}: {}", .{ key, err });
-                control.kind.select.selected = selected(@field(c.*, key ++ "_enabled"), @field(c.*, key));
-                control.markDirty();
+                if (server.input.open_control_center) |cc| cc.refresh();
                 return;
             };
+            const c = &server.config.compositor;
             const was_wanted = laser_scene.wanted(c.*);
             @field(c.*, key ++ "_enabled") = preset != null;
             if (preset) |value| @field(c.*, key) = value;
             if (laser_scene.wanted(c.*) != was_wanted) @import("../../effects/window_move.zig").configure(server);
             if (comptime std.mem.eql(u8, key, "taskbar_material")) server.refreshTaskbarsGeometry();
-            const popup_slider = &self.px[px_popup_material_intensity].header_children[0];
-            popup_slider.kind.slider.disabled = !c.popup_material_enabled;
-            popup_slider.markDirty();
-            const taskbar_slider = &self.px[px_taskbar].header_children[0];
-            taskbar_slider.kind.slider.disabled = !c.taskbar_material_enabled;
-            taskbar_slider.markDirty();
-            self.material_animated_children[1].kind.toggle.disabled = !c.popup_material_enabled or c.popup_material != .smoke;
-            self.material_animated_children[1].markDirty();
-            @import("appearance_projection.zig").syncSmokeControls(self, c.popup_material_enabled);
+            if (server.input.open_control_center) |cc| cc.refresh();
             server.scheduleFrames();
         }
     };
 }
 
 fn onAnimatedChanged(owner: ?*anyopaque, _: usize, on: bool) void {
-    const self = section(owner);
-    const server = self.cc.server;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "popup_material_animated", on) catch |err| {
-        std.log.warn("could not save popup_material_animated: {}", .{err});
-        self.material_animated_children[1].kind.toggle.on = server.config.compositor.popup_material_animated;
-        self.material_animated_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.popup_material_animated = on;
-    server.scheduleFrames();
+    const server = section(owner).cc.server;
+    save_jobs.queueWith(server, setting_save.saveCompositor, .{ "popup_material_animated", on }, .{}, on, animatedSaved) catch |err|
+        animatedSaved(server, on, err);
 }
 
 fn Intensity(comptime key: []const u8, comptime idx: usize) type {
@@ -108,9 +98,19 @@ fn Intensity(comptime key: []const u8, comptime idx: usize) type {
             control.updateValue(std.fmt.bufPrint(&control.value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(raw)))}) catch "?");
             server.scheduleFrames();
             if (@import("../slider_live.zig").hold(self.cc, key)) return;
-            setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, value) catch |err| {
+            save_jobs.queue(server, setting_save.saveCompositor, .{ key, value }, .{}) catch |err| {
                 std.log.warn("could not save {s}: {}", .{ key, err });
             };
         }
     };
+}
+
+fn animatedSaved(server: *Server, enabled: bool, result: anyerror!void) void {
+    if (result) |_| {
+        server.config.compositor.popup_material_animated = enabled;
+        server.scheduleFrames();
+    } else |err| {
+        std.log.warn("could not save popup material animation: {}", .{err});
+    }
+    if (server.input.open_control_center) |cc| cc.refresh();
 }

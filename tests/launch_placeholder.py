@@ -256,6 +256,13 @@ placeholder_delay_ms = 120
                 print("Testing Case 6: Window size persistence...")
                 # Check $XDG_STATE_HOME/rediwm/window_sizes
                 sizes_file = state_dir / "window_sizes"
+                until = time.monotonic() + 5
+                while time.monotonic() < until:
+                    if sizes_file.is_file():
+                        content = sizes_file.read_text()
+                        if "fast.app" in content or "slow.app" in content:
+                            break
+                    time.sleep(0.01)
                 assert sizes_file.exists(), f"Window sizes file {sizes_file} was not written on window close"
                 sizes_content = sizes_file.read_text()
                 # Fast app or slow app client size should be recorded

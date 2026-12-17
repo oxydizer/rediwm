@@ -95,6 +95,9 @@ bool rediwm_projection_set_tree_dim(struct rediwm_node *, float brightness, floa
 // Ends the clip and the dim inherited from an ancestor for this subtree (an xdg
 // popup lives under its parent's tree but is no part of the window's frame).
 bool rediwm_projection_set_tree_unclipped(struct rediwm_node *, bool);
+// Paint this subtree after ordinary leaves of its owning group, without
+// changing its source parent, transform, clipping or output ownership.
+bool rediwm_projection_set_tree_popup(struct rediwm_node *, bool);
 // Shows the subtree but lets the pick pass through it to what is below.
 bool rediwm_projection_set_tree_inert(struct rediwm_node *, bool);
 // Tags a top-level group for one of the three viewports (or its background).

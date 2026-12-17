@@ -22,6 +22,9 @@ static struct wl_seat *seat;
 static struct xdg_wm_base *wm;
 static struct wl_surface *surface, *child, *popup_surface;
 static struct xdg_popup *popup;
+static struct wl_surface *nested_surface;
+static struct xdg_surface *nested_xdg;
+static struct xdg_popup *nested_popup;
 static struct xdg_surface *xdg, *popup_xdg;
 static struct xdg_toplevel *toplevel;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
@@ -245,6 +248,11 @@ static void configured(void *data, struct xdg_surface *xs, uint32_t serial) {
   (void)data;
   if (xs == xdg && test_unmapped) return;
   xdg_surface_ack_configure(xs, serial);
+  if (xs == nested_xdg) {
+    paint(nested_surface, 100, 60, 0xff00ffff);
+    wl_surface_commit(nested_surface);
+    return;
+  }
   if (xs == popup_xdg) {
     paint(popup_surface, 100, 60, 0xffffff00);
     wl_surface_commit(popup_surface);
@@ -355,7 +363,8 @@ static void popup_configure(void *data, struct xdg_popup *p, int32_t x,
                             int32_t y, int32_t w, int32_t h) {
   (void)data;
   (void)p;
-  printf("popup %d %d %d %d\n", x, y, w, h);
+  printf("%s %d %d %d %d\n",
+         p == nested_popup ? "nested" : "popup", x, y, w, h);
 }
 static void popup_done(void *data, struct xdg_popup *p) {
   (void)data;
@@ -395,12 +404,35 @@ static void open_popup(void) {
   xdg_positioner_destroy(pos);
   wl_surface_commit(popup_surface);
 }
+static void open_nested(int x, int y) {
+  assert(popup_xdg && !nested_popup);
+  nested_surface = wl_compositor_create_surface(compositor);
+  nested_xdg = xdg_wm_base_get_xdg_surface(wm, nested_surface);
+  xdg_surface_add_listener(nested_xdg, &xdg_listener, NULL);
+  struct xdg_positioner *pos = popup_positioner(x, y);
+  nested_popup = xdg_surface_get_popup(nested_xdg, popup_xdg, pos);
+  xdg_popup_add_listener(nested_popup, &popup_listener, NULL);
+  xdg_positioner_destroy(pos);
+  wl_surface_commit(nested_surface);
+}
+
+static void close_nested(void) {
+  assert(nested_popup);
+  xdg_popup_destroy(nested_popup);
+  xdg_surface_destroy(nested_xdg);
+  wl_surface_destroy(nested_surface);
+  nested_popup = NULL;
+  nested_xdg = NULL;
+  nested_surface = NULL;
+}
+
 static void ping(void *d, struct xdg_wm_base *base, uint32_t serial) {
   (void)d;
   xdg_wm_base_pong(base, serial);
 }
 static const struct xdg_wm_base_listener wm_listener = {ping};
 static const char *name(struct wl_surface *s) {
+  if (s == nested_surface) return "nested";
   return s == surface ? "main" : s == child ? "child" : "popup";
 }
 static void pointer_enter(void *d, struct wl_pointer *p, uint32_t serial,
@@ -716,6 +748,38 @@ int main(int argc, char *argv[]) {
         char command[32];
         if (!fgets(command, sizeof(command), stdin)) break;
         int x, y;
+        if (sscanf(command, "nested %d %d", &x, &y) == 2)
+          open_nested(x, y);
+        if (!strcmp(command, "close-nested\n")) {
+          close_nested();
+          assert(wl_display_roundtrip(display) >= 0);
+          puts("nested closed");
+        }
+        if (!strcmp(command, "close-popup\n")) {
+          assert(popup && !nested_popup);
+          xdg_popup_destroy(popup);
+          xdg_surface_destroy(popup_xdg);
+          wl_surface_destroy(popup_surface);
+          popup = NULL;
+          popup_xdg = NULL;
+          popup_surface = NULL;
+          assert(wl_display_roundtrip(display) >= 0);
+          puts("popup closed");
+        }
+        if (sscanf(command, "reopen %d %d", &x, &y) == 2) {
+          if (popup_surface) {
+            xdg_popup_destroy(popup);
+            xdg_surface_destroy(popup_xdg);
+            wl_surface_destroy(popup_surface);
+            popup = NULL;
+            popup_xdg = NULL;
+            popup_surface = NULL;
+          }
+          char position[64];
+          snprintf(position, sizeof(position), "%d,%d", x, y);
+          assert(setenv("REDIWM_TEST_POPUP_AT", position, 1) == 0);
+          open_popup();
+        }
         if (popup && test_xdg_version >= 3 && sscanf(command, "reposition %d %d", &x, &y) == 2) {
           struct xdg_positioner *pos = popup_positioner(x, y);
           xdg_popup_reposition(popup, pos, 1);

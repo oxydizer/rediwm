@@ -1,5 +1,5 @@
 //! wlr-output-management-v1: wlr-randr, kanshi and nwg-displays. A client's
-//! configuration becomes one `Output.applyAndPersist` patch per changed head,
+//! configuration becomes one persistence request per changed head,
 //! the path Settings and IPC use, so it is validated and saved to the config
 //! like any other display change. Heads a configuration leaves out keep
 //! their state.
@@ -18,12 +18,15 @@ const Output = @import("Output.zig");
 const Patch = @import("config").output_config.Patch;
 const output_transform = @import("config").output_transform;
 const gpa = @import("main.zig").gpa;
+const persistence = @import("output/persist.zig");
 
 const log = std.log.scoped(.output_management);
 
 pub const Manager = struct {
     server: *Server,
     manager: *wlr.OutputManagerV1,
+    pending: ?struct { id: u64, config: *wlr.OutputConfigurationV1 } = null,
+    next_id: u64 = 0,
     apply: wl.Listener(*wlr.OutputConfigurationV1) = .init(handleApply),
     @"test": wl.Listener(*wlr.OutputConfigurationV1) = .init(handleTest),
 
@@ -37,6 +40,7 @@ pub const Manager = struct {
     }
 
     pub fn destroy(self: *Manager) void {
+        if (self.pending) |pending| pending.config.destroy();
         self.apply.link.remove();
         self.@"test".link.remove();
         gpa.destroy(self);
@@ -64,18 +68,58 @@ pub const Manager = struct {
 
     fn handleApply(listener: *wl.Listener(*wlr.OutputConfigurationV1), config: *wlr.OutputConfigurationV1) void {
         const self: *Manager = @fieldParentPtr("apply", listener);
-        defer config.destroy();
-        if (self.run(config, true)) config.sendSucceeded() else config.sendFailed();
+        if (self.pending != null or !self.validate(config)) {
+            config.sendFailed();
+            config.destroy();
+            return;
+        }
+        self.next_id +%= 1;
+        const id = self.next_id;
+        self.pending = .{ .id = id, .config = config };
+        self.enqueue(config, id) catch |err| {
+            log.warn("could not queue client output configuration: {}", .{err});
+            self.finishApply(id, false);
+        };
+    }
+
+    pub fn finishApply(self: *Manager, id: u64, success: bool) void {
+        const pending = self.pending orelse return;
+        if (pending.id != id) return;
+        self.pending = null;
+        if (pending.config.resource != null) {
+            if (success) pending.config.sendSucceeded() else pending.config.sendFailed();
+        }
+        pending.config.destroy();
         self.publish();
+    }
+
+    fn enqueue(self: *Manager, config: *wlr.OutputConfigurationV1, id: u64) !void {
+        var requests: std.ArrayList(persistence.Request) = .empty;
+        defer requests.deinit(gpa);
+        for ([_]Phase{ .enable, .change, .disable }) |phase| {
+            var heads = config.heads.iterator(.forward);
+            while (heads.next()) |head| {
+                const output = Output.fromWlr(head.state.output) orelse return error.UnknownOutput;
+                try requests.append(gpa, .{ .id = output.id, .wayland = .{ .phase = phase, .target = Target.freeze(&head.state) } });
+            }
+        }
+        try persistence.submit(self.server, requests.items, .{ .wayland = id });
+    }
+
+    pub fn pendingPatch(self: *Manager, id: u64, output: *Output, request: Request) !?Patch {
+        const pending = self.pending orelse return error.OutputUnavailable;
+        if (pending.id != id) return error.OutputUnavailable;
+        const patch = request.phase.select(diff(self.server, output, request.target));
+        return if (isEmpty(patch)) null else patch;
     }
 
     fn handleTest(listener: *wl.Listener(*wlr.OutputConfigurationV1), config: *wlr.OutputConfigurationV1) void {
         const self: *Manager = @fieldParentPtr("test", listener);
         defer config.destroy();
-        if (self.run(config, false)) config.sendSucceeded() else config.sendFailed();
+        if (self.validate(config)) config.sendSucceeded() else config.sendFailed();
     }
 
-    fn run(self: *Manager, config: *wlr.OutputConfigurationV1, commit: bool) bool {
+    fn validate(self: *Manager, config: *wlr.OutputConfigurationV1) bool {
         var enabled_after: usize = 0;
         var outputs = self.server.outputs.iterator(.forward);
         while (outputs.next()) |output| {
@@ -94,7 +138,7 @@ pub const Manager = struct {
         var heads = config.heads.iterator(.forward);
         while (heads.next()) |head| {
             const output = Output.fromWlr(head.state.output) orelse return false;
-            const patch = diff(self.server, output, &head.state);
+            const patch = diff(self.server, output, Target.freeze(&head.state));
             if (isEmpty(patch)) continue;
             patch.validate() catch return refuse(output, "invalid settings");
             if (patch.scale != null and self.server.scale_override != null) return refuse(output, "REDIWM_SCALE overrides scale");
@@ -104,20 +148,6 @@ pub const Manager = struct {
             head.state.apply(&state);
             if (!output.wlr_output.testState(&state)) return refuse(output, "rejected by the backend");
         }
-        if (!commit) return true;
-
-        for ([_]Phase{ .enable, .change, .disable }) |phase| {
-            heads = config.heads.iterator(.forward);
-            while (heads.next()) |head| {
-                const output = Output.fromWlr(head.state.output) orelse return false;
-                const patch = phase.select(diff(self.server, output, &head.state));
-                if (isEmpty(patch)) continue;
-                output.applyAndPersist(patch) catch |err| {
-                    log.warn("{s}: could not apply client configuration: {}", .{ output.wlr_output.name, err });
-                    return false;
-                };
-            }
-        }
         return true;
     }
 };
@@ -126,6 +156,38 @@ fn refuse(output: *Output, reason: []const u8) bool {
     log.info("{s}: refusing client configuration: {s}", .{ output.wlr_output.name, reason });
     return false;
 }
+
+pub const Request = struct { phase: Phase, target: Target };
+
+const Target = struct {
+    enabled: bool,
+    width: i32,
+    height: i32,
+    refresh: i32,
+    x: i32,
+    y: i32,
+    scale: f32,
+    transform: wl.Output.Transform,
+    adaptive_sync_enabled: bool,
+
+    fn freeze(state: *const wlr.OutputHeadV1.State) Target {
+        const width, const height, const refresh = if (state.mode) |mode|
+            .{ mode.width, mode.height, mode.refresh }
+        else
+            .{ state.custom_mode.width, state.custom_mode.height, state.custom_mode.refresh };
+        return .{
+            .enabled = state.enabled,
+            .width = width,
+            .height = height,
+            .refresh = refresh,
+            .x = state.x,
+            .y = state.y,
+            .scale = state.scale,
+            .transform = state.transform,
+            .adaptive_sync_enabled = state.adaptive_sync_enabled,
+        };
+    }
+};
 
 const Phase = enum {
     enable,
@@ -161,20 +223,16 @@ fn findHead(config: *wlr.OutputConfigurationV1, output: *wlr.Output) ?*wlr.Outpu
 
 /// The fields of `state` that differ from `output` now. A disabled head only
 /// reports the disable; a head being enabled also carries its other settings.
-fn diff(server: *Server, output: *Output, state: *const wlr.OutputHeadV1.State) Patch {
+fn diff(server: *Server, output: *Output, state: Target) Patch {
     const out = output.wlr_output;
     var patch: Patch = .{ .output = std.mem.span(out.name) };
     if (state.enabled != output.isLogicallyEnabled()) patch.enabled = state.enabled;
     if (!state.enabled) return patch;
 
-    const width, const height, const refresh = if (state.mode) |mode|
-        .{ mode.width, mode.height, mode.refresh }
-    else
-        .{ state.custom_mode.width, state.custom_mode.height, state.custom_mode.refresh };
-    if (width != out.width or height != out.height or (refresh != 0 and refresh != out.refresh)) {
-        patch.width = width;
-        patch.height = height;
-        if (refresh != 0) patch.refresh_mhz = refresh;
+    if (state.width != out.width or state.height != out.height or (state.refresh != 0 and state.refresh != out.refresh)) {
+        patch.width = state.width;
+        patch.height = state.height;
+        if (state.refresh != 0) patch.refresh_mhz = state.refresh;
     }
     var box: wlr.Box = undefined;
     server.output_layout.getBox(out, &box);
@@ -184,7 +242,7 @@ fn diff(server: *Server, output: *Output, state: *const wlr.OutputHeadV1.State) 
     }
     if (@abs(state.scale - out.scale) > 0.001) patch.scale = state.scale;
     if (state.transform != out.transform) {
-        patch.transform = @enumFromInt(@intFromEnum(state.transform));
+        patch.transform = @fromBackingInt(@intCast(@backingInt(state.transform)));
     }
     // Heads report whether variable refresh is on now; a client switching it
     // chooses Always or Off (`wlr-randr --adaptive-sync`).
@@ -198,7 +256,7 @@ comptime {
     // `diff` converts transforms by value.
     const info = @typeInfo(output_transform.Transform).@"enum";
     for (info.field_names, info.field_values) |name, value| {
-        const wl_value = @intFromEnum(@field(wl.Output.Transform, name));
+        const wl_value = @backingInt(@field(wl.Output.Transform, name));
         if (wl_value != value) @compileError("output_transform.Transform must match wl_output.transform");
     }
 }

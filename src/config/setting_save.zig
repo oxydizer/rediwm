@@ -95,7 +95,7 @@ pub fn selectTheme(allocator: std.mem.Allocator, io: Io, path: []const u8, id: [
     defer if (reset) allocator.free(cleared);
     const result = try patch(allocator, cleared, "theme", "base", id);
     defer allocator.free(result);
-    try writeValidated(allocator, io, path, result);
+    try writeChecked(allocator, io, path, result, original);
 }
 
 fn clearThemeOverrides(allocator: std.mem.Allocator, original: []const u8) ![]u8 {
@@ -132,13 +132,24 @@ pub fn saveNightLight(allocator: std.mem.Allocator, io: Io, path: []const u8, co
 }
 
 pub fn saveNightLightConfig(allocator: std.mem.Allocator, io: Io, path: []const u8, cfg: loader.NightLightConfig) !void {
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
-    defer allocator.free(original);
-    const enabled = try patch(allocator, original, "night_light", "enabled", cfg.enabled);
-    defer allocator.free(enabled);
-    const result = try patch(allocator, enabled, "night_light", "temperature", cfg.temperature);
-    defer allocator.free(result);
-    try writeValidated(allocator, io, path, result);
+    return saveNightLightPatch(allocator, io, path, cfg.enabled, cfg.temperature);
+}
+
+/// Merge only fields requested by this job into the file as it exists on
+/// the worker. Two queued partial changes must not overwrite one another.
+pub fn saveNightLightPatch(a: std.mem.Allocator, io: Io, path: []const u8, enabled: ?bool, temperature: ?u16) !void {
+    if (enabled == null and temperature == null) return;
+    if (path.len == 0) return error.NoConfigPath;
+    const original = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    defer a.free(original);
+    const patched_enabled = if (enabled) |value| try patch(a, original, "night_light", "enabled", value) else null;
+    defer if (patched_enabled) |bytes| a.free(bytes);
+    const patched_temperature = if (temperature) |value|
+        try patch(a, patched_enabled orelse original, "night_light", "temperature", value)
+    else
+        null;
+    defer if (patched_temperature) |bytes| a.free(bytes);
+    try writeChecked(a, io, path, patched_temperature orelse patched_enabled orelse original, original);
 }
 
 pub fn saveAccent(allocator: std.mem.Allocator, io: Io, path: []const u8, color: [4]f32) !void {
@@ -246,7 +257,7 @@ pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, re
     try writeChecked(allocator, io, path, result, null);
 }
 
-fn writeChecked(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8, expected: ?[]const u8) !void {
+pub fn writeChecked(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8, expected: ?[]const u8) !void {
     var checked = try loader.parse(allocator, result, path);
     defer checked.deinit();
     const stat = try Io.Dir.cwd().statFile(io, path, .{});
@@ -638,4 +649,23 @@ test "setting saves leave a concurrently updated configuration intact" {
     defer a.free(contents);
     try std.testing.expectEqualStrings("[compositor]\nfiles_folders_first = false\n", contents);
     try saveFilesAutoFolderSizes(a, io, path, true);
+}
+
+test "queued Night Light patches preserve fields set by the preceding save" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[night_light]\nenabled = false # retain\ntemperature = 3500\nschedule = \"always\"\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    try saveNightLightPatch(a, io, path, true, null);
+    try saveNightLightPatch(a, io, path, null, 4100);
+    const current = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(current);
+    try std.testing.expectEqualStrings(
+        "[night_light]\nenabled = true # retain\ntemperature = 4100\nschedule = \"always\"\n",
+        current,
+    );
 }

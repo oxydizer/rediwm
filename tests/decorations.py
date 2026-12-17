@@ -194,9 +194,11 @@ def border_picking():
         tmp = Path(directory)
         build_client(tmp)
         config = ('[compositor]\nxwayland = false\ndesktop_mode = "classic"\n'
-                  'other_app_chrome = "always"\nwindow_controls = "border"\n[animations]\nenabled = false\n')
-        compositor, log = spawn_compositor(tmp, config_content=config)
-        client = None
+                  'other_app_chrome = "always"\nwindow_controls = "border"\n[animations]\nenabled = false\n'
+                  '[theme]\nborder_glow_enabled = true\nborder_glow = "#00ff00ff"\n')
+        compositor, log = spawn_compositor(tmp, config_content=config,
+            env_extra={"REDIWM_THEME": str(tmp / "rediwm-config.toml")})
+        client = peer = None
         try:
             with IPCClient(tmp) as ipc:
                 display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*")
@@ -208,6 +210,8 @@ def border_picking():
                 window = wait_for(lambda: next((w for w in ipc.get_windows()
                                                if w["app_id"] == "border-picking.overhang"), None), "fixture window")
                 wid = window["id"]
+                ipc.action("move_window_to", {"id": wid, "x": 40, "y": 80})
+                ipc.wait_for("window_geometry_settled", window_id=wid)
                 ipc.focus_window(wid)
                 ipc.key_down_up(9)  # Fixture insets XDG geometry 8 px from the input/buffer edges.
 
@@ -250,16 +254,48 @@ def border_picking():
                 wait_for(lambda: top_pixels() == rest, "top rim stayed lit over the same window's content")
                 print("PASS: Border hover clears when entering the same client")
 
+                # The non-focused window must own both the visible edge glow
+                # and the click. Resolve the edge and sample region from its
+                # live frame; this checks the real pointer hit and paint path.
+                peer = subprocess.Popen([str(tmp / "client"), "--app-id", "border-picking.peer"],
+                                        env=env, stdout=subprocess.DEVNULL)
+                peer_id = wait_for(lambda: next((w["id"] for w in ipc.get_windows()
+                                                if w["app_id"] == "border-picking.peer"), None), "peer window")
+                ipc.action("move_window_to", {"id": peer_id, "x": 600, "y": 80})
+                ipc.wait_for("window_geometry_settled", window_id=peer_id)
+                ipc.focus_window(peer_id)
+                ipc.wait_for("window_focused", window_id=peer_id)
+                right = points["right"]
+                assert ipc.hit_test(*right)["window_id"] == wid, "peer covers the tested rim"
+
+                def edge_green():
+                    ipc.wait_for_frame()
+                    sample = ipc.sample_pixels(x + width - 4, right[1] - 4, 4, 8)
+                    pixels = sample.get("SamplePixels", sample)["pixels"]
+                    return max(((color >> 8) & 255) - max((color >> 16) & 255, color & 255)
+                               for color in pixels)
+
+                ipc.move_cursor(*center)
+                rest_green = edge_green()
+                ipc.move_cursor(*right)
+                wait_for(lambda: edge_green() > rest_green + 25, "unfocused right rim did not glow")
+                assert ipc.get_focused_window()["id"] == peer_id, "rim hover took keyboard focus"
+                ipc.move_cursor(*center)
+                wait_for(lambda: edge_green() <= rest_green + 5, "unfocused right rim stayed lit")
+                assert ipc.get_focused_window()["id"] == peer_id, "leaving the rim took keyboard focus"
+
                 ipc.click_at(*points["bottom"])
                 wait_for(lambda: any(w["id"] == wid and w["is_minimized"] for w in ipc.get_windows()),
                          "visible bottom rim did not minimize the window")
-                print("PASS: client overhang leaves the whole Border rim clickable")
+                assert not next(w for w in ipc.get_windows() if w["id"] == peer_id)["is_minimized"]
+                print("PASS: unfocused Border rim glows without stealing focus and acts on its own window")
         except Exception:
             print((tmp / "compositor.log").read_text()[-5000:])
             raise
         finally:
-            if client is not None:
-                stop_process(client)
+            for process in (peer, client):
+                if process is not None:
+                    stop_process(process)
             stop_process(compositor)
             log.close()
 

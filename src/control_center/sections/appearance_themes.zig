@@ -1,5 +1,6 @@
 //! Appearance themes: applying and saving, start logo, packs, import and export.
 
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 const std = @import("std");
 const Server = @import("../../Server.zig");
@@ -39,17 +40,14 @@ pub fn applyThemeChangeImpl(self: *Section, taskbar_geometry: bool) void {
 
 pub fn saveThemeChange(server: *Server, taskbar_geometry: bool) void {
     if (server.theme_path) |path| {
-        theme.saveOverlay(main.gpa, server.io, path, theme.global, server.config.theme_config) catch |err| {
-            themeFailure(server, err);
-            return;
-        };
-        const loaded = loader.load(server.config.path, main.gpa, server.io, server.environ) catch |err| {
-            themeFailure(server, err);
-            return;
-        };
-        @import("../../config_runtime/watcher.zig").applyLoadedConfig(server, loaded);
-    } else if (server.config.path.len > 0) {
-        @import("config").loader.replaceThemeOverrides(main.gpa, server.io, server.config.path, theme.global, server.config.theme_defaults, server.config.theme_base);
+        save_jobs.queueWith(server, theme.saveOverlay, .{ theme.global, server.config.theme_config }, .{ .reload = true, .path = path }, taskbar_geometry, themeSaved) catch |err|
+            themeSaved(server, taskbar_geometry, err);
+        return;
+    }
+    if (server.config.path.len > 0) {
+        save_jobs.queueWith(server, saveThemeOverrides, .{ theme.global, server.config.theme_defaults, server.config.theme_base }, .{}, taskbar_geometry, themeSaved) catch |err|
+            themeSaved(server, taskbar_geometry, err);
+        return;
     }
     refreshTheme(server, taskbar_geometry);
 }
@@ -165,19 +163,25 @@ pub fn onReplaceTheme(owner: ?*anyopaque, _: usize) void {
 pub fn onRemoveTheme(owner: ?*anyopaque, _: usize) void {
     const self = section(owner);
     const server = self.cc.server;
-    const id = main.gpa.dupe(u8, server.config.theme_base) catch return;
-    defer main.gpa.free(id);
+    const id = server.config.theme_base;
     var permitted = false;
     for (self.presets) |preset| if (std.mem.eql(u8, preset.id, id) and preset.user_installed) {
         permitted = true;
     };
     if (!permitted) return;
-    @import("../../config_runtime/theme_pack.zig").apply(server, "rediwm-dark") catch |err| {
+    @import("../../config_runtime/theme_pack.zig").applyThen(server, "rediwm-dark", id, removeAfterThemeSwitch) catch |err|
+        themeFailure(server, err);
+}
+
+fn removeAfterThemeSwitch(server: *Server, id: []const u8, result: anyerror!void) void {
+    result catch |err| {
         themeFailure(server, err);
         return;
     };
-    @import("../../config_runtime/theme_job.zig").start(server, &.{ "remove", id }, null, null) catch |err| themeFailure(server, err);
+    @import("../../config_runtime/theme_job.zig").start(server, &.{ "remove", id }, null, null) catch |err|
+        themeFailure(server, err);
 }
+
 pub fn onExportTheme(owner: ?*anyopaque, _: usize) void {
     const server = section(owner).cc.server;
     folder_picker.startWithOptions(server, .{ .mode = .save, .title = i18n.tr("Save current look as theme"), .current_name = "my-theme.rediwm-theme", .accept_label = i18n.tr("Save") }, server, exportFileChosen) catch |err| themeFailure(server, err);
@@ -197,8 +201,8 @@ pub fn onIconThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     const self = section(owner);
     const labels = self.icon_theme_names;
     if (index >= labels.len) return;
-    setting_save.saveCompositor(main.gpa, self.cc.server.io, self.cc.server.config.path, "icon_theme", labels[index]) catch return;
-    @import("../../config_runtime/watcher.zig").reloadConfig(self.cc.server);
+    save_jobs.queue(self.cc.server, setting_save.saveCompositor, .{ "icon_theme", labels[index] }, .{ .reload = true }) catch |err|
+        themeFailure(self.cc.server, err);
 }
 
 pub fn onThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
@@ -226,7 +230,24 @@ pub fn onTaskbarThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
         const parsed = preset.tokens;
         theme.taskbar_override = theme.taskbarTokens(parsed);
     }
-    if (server.config.path.len > 0) loader.replaceTaskbarThemeSection(main.gpa, server.io, server.config.path, theme.taskbar_override);
+    if (server.config.path.len > 0) save_jobs.queue(server, saveTaskbarOverride, .{theme.taskbar_override}, .{}) catch |err|
+        themeFailure(server, err);
     server.refreshTaskbarsGeometry();
     if (server.input.open_control_center) |cc| cc.refresh();
+}
+
+fn saveThemeOverrides(allocator: std.mem.Allocator, io: std.Io, path: []const u8, values: theme.Theme, defaults: theme.Theme, base: []const u8) !void {
+    loader.replaceThemeOverrides(allocator, io, path, values, defaults, base);
+}
+
+pub fn saveTaskbarOverride(allocator: std.mem.Allocator, io: std.Io, path: []const u8, values: ?theme.Theme) !void {
+    loader.replaceTaskbarThemeSection(allocator, io, path, values);
+}
+
+fn themeSaved(server: *Server, geometry: bool, result: anyerror!void) void {
+    result catch |err| {
+        themeFailure(server, err);
+        return;
+    };
+    refreshTheme(server, geometry);
 }

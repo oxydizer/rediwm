@@ -133,6 +133,8 @@ pub const setTreeDim = rediwm_projection_set_tree_dim;
 /// frame.
 extern fn rediwm_projection_set_tree_unclipped(target: *node.Node, unclipped: bool) bool;
 pub const setTreeUnclipped = rediwm_projection_set_tree_unclipped;
+extern fn rediwm_projection_set_tree_popup(target: *node.Node, popup: bool) bool;
+pub const setTreePopup = rediwm_projection_set_tree_popup;
 /// Shows the subtree but lets the pick pass through it to what is below: a
 /// window sliding off the workspace it has left.
 extern fn rediwm_projection_set_tree_inert(target: *node.Node, inert: bool) bool;
