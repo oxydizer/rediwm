@@ -189,3 +189,63 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   source; comptime cannot read them, so they need a small generator) and
   translated labels; the preview surface per group (`pages.Id` for controls)
   comes with the editor's Item dropdown.
+
+### Editor MVP (branch `feat/theme-editor`)
+
+- `rediwm-theme-editor` (`src/theme_editor/`, `build/apps.zig` `utility`), an
+  `app_kit` app with a desktop entry. `zig build test-theme-editor` runs its
+  tests and the widget factory's.
+- Modules, `ui`-only unless noted, in the shared-widget-library spirit:
+  `draft.zig` (the `Theme` value, set by key with `applyKey`'s checks, numbers
+  clamped to the catalogue's range; undo/redo of whole values, changes to one
+  key within 1.2 s are one step; the draft owns its strings), `material.zig`
+  (Flat = `relief_depth = 0`; Neumorphic fills only still-flat shapes from a
+  table; relief colours derived from `surface` over `app_bg` by luminance),
+  `items.zig` (an item per catalogue group with 2–5 key tokens and its factory
+  page, tested to stay inside its group), `panel.zig` (catalogue rows by
+  `Entry.kind`; edits go straight to the draft, `refresh` shows new values
+  without a rebuild so drags and focused fields survive), `toml_view.zig`
+  (monospace multi-line text on `ui.text_area`), `packs.zig` (+`config`:
+  write/save/delete/parse with line numbers) and `preview_session.zig`
+  (+`platform`). The `App` host is split by concern (`app_model`, `app_view`,
+  `app_input`).
+- Scheme row: pack picker (yours first), Save (Save… for built-in and system
+  packs, which opens Save As), Save As (name → ID with `validId`, refuses
+  existing IDs and `editor-draft`), Delete (user packs, confirmed), Undo, Redo,
+  Preview session. Changing pack with unsaved edits asks to discard.
+- Save writes `[meta] format = 1`, id, name (and version/author/license/
+  description when set), `[theme]` through `theme.writeInto`, then the source
+  pack's `[taskbar_theme]`, `[layout]` and `[assets]` verbatim, as
+  `<userDir>/<id>/theme.toml` (temp file + rename). The first save from another
+  directory copies that pack's files (wallpapers, icons; symlinks skipped);
+  `start_button_icon` is written relative to the pack.
+- Tabs: Material (Flat/Neumorphic, light angle, depth, softness, Derive from
+  surface, relief colours, finishing, window shadow), Item (dropdown, key
+  tokens, More…), All tokens (search by key or label), TOML (Apply/Revert;
+  Ctrl+C copies the whole text, Ctrl+V pastes).
+- Preview pane: the factory page for the tab or item (Relief for Material),
+  built and painted with the draft (`forApp()`). Many widgets still read
+  `theme.global` instead of `Renderer.palette`, so the editor lends the draft
+  to `theme.global` while it builds and paints that page and restores it after.
+- Preview session: `$XDG_RUNTIME_DIR/rediwm-theme-editor-<pid>` (0700) with
+  private `XDG_CONFIG/DATA/STATE/CACHE_HOME`, `REDIWM_CONFIG`, `REDIWM_SOCKET`;
+  the host's `REDIWM_THEME`/`REDIWM_CONFIG` are dropped. `rediwm` from the
+  editor's own directory (else PATH) with `WLR_BACKENDS=wayland`, in its own
+  process group; autostart opens the widget factory, Files and
+  `rediwm-msg open-control-center`. Edits reach it at most every 120 ms: the
+  pack first, then `config.toml` (the watcher sees only that directory). Its
+  exit is watched through a pidfd; stopping signals the group and removes the
+  directory.
+- Tests: draft (coalescing, undo/redo, checks), material (round trip),
+  items, packs (write/read back, IDs, save/copy/delete, parse error lines,
+  active base), panel (edits and refresh), toml view, preview-session files,
+  and the App end to end (open a built-in pack, go neumorphic, Save As, save in
+  place, render every tab offscreen, delete; TOML apply and its error line).
+  Looked at offscreen renders for rediwm-dark, rediwm-light and
+  graphite-scarlet (throwaway test, not committed).
+- Not checked in the sandbox (no compositor): the nested preview session
+  itself; only the files it is given are tested.
+- Not yet: a rotary light dial (a 0–360° slider for now), the draft's fonts in
+  the preview pane (fonts are process-wide), a prompt on closing with unsaved
+  changes, selection in the TOML text, and the "Later" items (miniature scene,
+  Inspect mode, warnings, export, descriptions, translated catalogue labels).

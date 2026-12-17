@@ -50,6 +50,8 @@ install -Dm644 "$release_dir/share/applications/rediwm-calculator.desktop" "${da
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-calculator.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-calculator.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-widget-factory.desktop" "${datadir}/applications/rediwm-widget-factory.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-widget-factory.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-widget-factory.svg"
+install -Dm644 "$release_dir/share/applications/rediwm-theme-editor.desktop" "${datadir}/applications/rediwm-theme-editor.desktop"
+install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-theme-editor.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-theme-editor.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-clock.desktop" "${datadir}/applications/rediwm-clock.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-clock.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-clock.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-terminal.desktop" "${datadir}/applications/rediwm-terminal.desktop"

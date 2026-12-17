@@ -239,6 +239,10 @@ msgstr ""
 msgid "A selected file is outside the repository"
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "A theme with this ID exists"
+msgstr ""
+
 #: src/control_center/sections/appearance_colors.zig
 msgid "A toolkit config folder is a symlink. Apply the colors in its real location, or make it a regular folder."
 msgstr ""
@@ -475,6 +479,10 @@ msgstr ""
 msgid "All subfolders"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "All tokens"
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "All traffic"
 msgstr ""
@@ -666,6 +674,10 @@ msgstr ""
 
 #: src/dock/items.zig
 msgid "Applications"
+msgstr ""
+
+#: src/theme_editor/app_model.zig
+msgid "Applied"
 msgstr ""
 
 #: src/control_center/sections/network_proxy.zig
@@ -2298,6 +2310,10 @@ msgstr ""
 msgid "Could not crop this selection."
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "Could not delete"
+msgstr ""
+
 #: src/files/app_service.zig
 msgid "Could not delete all items"
 msgstr ""
@@ -2646,6 +2662,10 @@ msgstr ""
 msgid "Could not run git"
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "Could not save"
+msgstr ""
+
 #: src/systemd/actions.zig
 msgid "Could not save Notify. Service editing requires systemd 256 or newer."
 msgstr ""
@@ -2834,6 +2854,10 @@ msgstr ""
 msgid "Could not start the power command."
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "Could not start the preview session"
+msgstr ""
+
 #: src/control_center/sections/users.zig
 msgid "Could not start the request."
 msgstr ""
@@ -2856,6 +2880,10 @@ msgstr ""
 
 #: src/files/app_archive_create.zig
 msgid "Could not update archive name"
+msgstr ""
+
+#: src/theme_editor/app_model.zig
+msgid "Could not update the preview session"
 msgstr ""
 
 #: src/storage/volumes.zig
@@ -3192,6 +3220,10 @@ msgstr ""
 msgid "Denied by system policy."
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Derive from surface"
+msgstr ""
+
 #: src/files/app_git.zig
 msgid "Describe your changes…"
 msgstr ""
@@ -3318,6 +3350,10 @@ msgstr ""
 
 #: src/editor/app_paint.zig
 msgid "Discard"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Discard the changes to this theme?"
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
@@ -3965,6 +4001,10 @@ msgstr ""
 msgid "Fetching file list…"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Fewer"
+msgstr ""
+
 #: src/delete_dialog.zig
 msgid "File"
 msgstr ""
@@ -4129,6 +4169,10 @@ msgstr ""
 msgid "Finished with errors"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Finishing"
+msgstr ""
+
 #: src/transfers/popup_rows.zig
 msgid "Finishing…"
 msgstr ""
@@ -4183,6 +4227,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop_panorama.zig
 msgid "Flat"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Flat keeps each item's shape, so switching back restores the relief."
 msgstr ""
 
 #: src/control_center/sections/display.zig
@@ -4881,6 +4929,7 @@ msgstr ""
 msgid "Input · Keyboard, mouse or controller"
 msgstr ""
 
+#: src/theme_editor/panel.zig
 #: src/widget_factory/pages.zig
 msgid "Inset"
 msgstr ""
@@ -5021,6 +5070,7 @@ msgstr ""
 msgid "Item moved"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
 #: src/widget_factory/pages.zig
 msgid "Item"
 msgstr ""
@@ -5271,6 +5321,10 @@ msgstr ""
 
 #: src/control_center/sections/network.zig
 msgid "Limited access"
+msgstr ""
+
+#: src/theme_editor/app_model.zig
+msgid "Line"
 msgstr ""
 
 #: src/editor/app.zig
@@ -5545,6 +5599,10 @@ msgstr ""
 msgid "Matches replaced: {count}"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Material"
+msgstr ""
+
 #: src/control_center/sections/appearance_materials.zig
 msgid "Materials"
 msgstr ""
@@ -5732,6 +5790,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall.zig
 msgid "More than one firewall is active. Turn all but one off to make changes here."
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "More…"
 msgstr ""
 
 #: src/system_monitor/app_summary_ram.zig
@@ -5980,6 +6042,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Networks"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Neumorphic"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -6356,6 +6422,10 @@ msgstr ""
 
 #: src/files/app_terminal.zig
 msgid "No terminal directory"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "No token matches the search."
 msgstr ""
 
 #: src/control_center/sections/input.zig
@@ -7320,6 +7390,22 @@ msgstr ""
 msgid "Prevent this device from connecting."
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Preview"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Preview session"
+msgstr ""
+
+#: src/theme_editor/app_model.zig
+msgid "Preview session ended"
+msgstr ""
+
+#: src/theme_editor/app_model.zig
+msgid "Preview session running: edits show there as you make them"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Preview size"
 msgstr ""
@@ -7660,6 +7746,7 @@ msgstr ""
 msgid "Radius"
 msgstr ""
 
+#: src/theme_editor/panel.zig
 #: src/widget_factory/pages.zig
 msgid "Raised"
 msgstr ""
@@ -7774,6 +7861,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "RediWM dock"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Redo"
 msgstr ""
 
 #: src/control_center/sections/display.zig
@@ -8166,6 +8257,10 @@ msgstr ""
 msgid "Retrying archive extraction…"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Revert"
+msgstr ""
+
 #: src/control_center/panel.zig
 msgid "Review login accounts and automatic-login settings."
 msgstr ""
@@ -8274,6 +8369,10 @@ msgstr ""
 msgid "Save As"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Save As…"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Save Layout"
 msgstr ""
@@ -8358,6 +8457,10 @@ msgstr ""
 msgid "Saved for your user’s RediWM session only; system defaults are unchanged."
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "Saved to"
+msgstr ""
+
 #: src/images/app_dialogs.zig
 msgid "Saved {name}"
 msgstr ""
@@ -8376,6 +8479,10 @@ msgstr ""
 
 #: src/control_center/sections/default_apps.zig
 msgid "Saved. Your choice applies immediately."
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Save…"
 msgstr ""
 
 #: src/editor/app_files.zig
@@ -8556,6 +8663,10 @@ msgstr ""
 
 #: src/files/app_paint.zig
 msgid "Search this folder"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Search tokens"
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -8744,6 +8855,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Shadow"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Shadow colours"
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -9126,6 +9241,10 @@ msgstr ""
 msgid "Starting session…"
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "Starting the preview session…"
+msgstr ""
+
 #: src/control_center/sections/firewall.zig
 msgid "Starts at boot"
 msgstr ""
@@ -9202,6 +9321,10 @@ msgstr ""
 msgid "Stop charging at"
 msgstr ""
 
+#: src/theme_editor/app_view.zig
+msgid "Stop preview"
+msgstr ""
+
 #: src/capture/recording.zig
 msgid "Stop recording"
 msgstr ""
@@ -9232,6 +9355,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "Strong"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "Style"
 msgstr ""
 
 #: src/video/osd.zig
@@ -9436,6 +9563,10 @@ msgstr ""
 
 #: src/system_monitor/app_footer.zig
 msgid "TEMP"
+msgstr ""
+
+#: src/theme_editor/app_view.zig
+msgid "TOML"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -9814,6 +9945,10 @@ msgstr ""
 msgid "The matching device-node file type could not be read."
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "The name cannot hold quotes or backslashes"
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "The network printer did not answer."
 msgstr ""
@@ -9934,6 +10069,10 @@ msgstr ""
 msgid "The taskbar shows the active source. Click it, or press Super+Shift+Space, to switch."
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "The text is not a valid theme"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "The theme “{missing}” is not installed, so {fallback} is shown. Install it again or pick another theme."
 msgstr ""
@@ -9944,6 +10083,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Theme"
+msgstr ""
+
+#: src/theme_editor/app.zig
+msgid "Theme Editor"
+msgstr ""
+
+#: src/theme_editor/app_model.zig
+msgid "Theme deleted"
 msgstr ""
 
 #: src/files/worker.zig
@@ -10442,6 +10589,10 @@ msgstr ""
 msgid "Type"
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "Type a name"
+msgstr ""
+
 #: src/files/app_menu.zig
 msgid "Type: A to Z"
 msgstr ""
@@ -10632,6 +10783,10 @@ msgstr ""
 
 #: src/control_center/folder_picker.zig
 msgid "Use folder"
+msgstr ""
+
+#: src/theme_editor/app_model.zig
+msgid "Use letters or digits in the name"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -11344,6 +11499,10 @@ msgstr ""
 msgid "colors colours dark light preset"
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "copy"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "copy public permissions label comment delete trash"
 msgstr ""
@@ -11502,6 +11661,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "incoming"
+msgstr ""
+
+#: src/theme_editor/panel.zig
+msgid "inherit"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12073,6 +12236,10 @@ msgstr ""
 msgid "x11 legacy apps scaling"
 msgstr ""
 
+#: src/theme_editor/app_model.zig
+msgid "yours"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "zoom panning area"
 msgstr ""
@@ -12408,6 +12575,11 @@ msgctxt "desktop:Comment"
 msgid "Compare world times, set alarms and timers, and record laps"
 msgstr ""
 
+#: data/rediwm-theme-editor.desktop
+msgctxt "desktop:Comment"
+msgid "Create and change RediWM themes, flat or neumorphic"
+msgstr ""
+
 #: data/rediwm-transfers.desktop
 msgctxt "desktop:Comment"
 msgid "Download torrents and magnet links in Files"
@@ -12493,6 +12665,11 @@ msgctxt "desktop:Keywords"
 msgid "shell;prompt;command;commandline;console;"
 msgstr ""
 
+#: data/rediwm-theme-editor.desktop
+msgctxt "desktop:Keywords"
+msgid "theme;appearance;colours;colors;neumorphism;relief;"
+msgstr ""
+
 #: data/rediwm-clock.desktop
 msgctxt "desktop:Keywords"
 msgid "world;time;zone;alarm;timer;stopwatch;"
@@ -12556,6 +12733,11 @@ msgstr ""
 #: data/rediwm-editor.desktop
 msgctxt "desktop:Name"
 msgid "Text Editor"
+msgstr ""
+
+#: data/rediwm-theme-editor.desktop
+msgctxt "desktop:Name"
+msgid "Theme Editor"
 msgstr ""
 
 #: data/rediwm-video.desktop

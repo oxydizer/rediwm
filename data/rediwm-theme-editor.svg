@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3d44"/>
+      <stop offset="1" stop-color="#23252a"/>
+    </linearGradient>
+    <linearGradient id="raised" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5a5e68"/>
+      <stop offset="1" stop-color="#3b3e45"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="22" fill="url(#panel)"/>
+  <rect x="8.5" y="8.5" width="111" height="111" rx="21.5" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+  <!-- A palette: a raised disc with colour wells -->
+  <circle cx="58" cy="62" r="38" fill="url(#raised)"/>
+  <circle cx="58" cy="62" r="37.5" fill="none" stroke="#ffffff" stroke-opacity="0.18"/>
+  <circle cx="72" cy="82" r="9" fill="#23252a"/>
+  <circle cx="40" cy="46" r="7" fill="#e0533d"/>
+  <circle cx="58" cy="38" r="7" fill="#f2b33d"/>
+  <circle cx="76" cy="46" r="7" fill="#4fae6b"/>
+  <circle cx="38" cy="68" r="7" fill="#4a8ee0"/>
+  <!-- The light direction -->
+  <circle cx="100" cy="28" r="8" fill="#ffe9a8"/>
+  <path d="M90 38 L80 48" stroke="#ffe9a8" stroke-width="4" stroke-linecap="round"/>
+</svg>
