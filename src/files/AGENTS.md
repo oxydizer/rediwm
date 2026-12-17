@@ -115,6 +115,22 @@ The same socket serves the shell's Transfers panel (S6b):
 * The endpoint thread reaches only the Service: never the Manager, a window
   or the display.
 
+## Client inspection (test transport)
+
+`rediwm_client_inspection_v1` lets integration tests resolve Files' own
+controls semantically (`get_client_tree` IPC query, automation-gated;
+#338). `client_inspection.zig` answers on the Client's surface;
+`app_snapshot.zig` builds the description from the same geometry painting
+and hit-testing call (`crumbLayout`, `placeRect`, `itemAt`'s arithmetic,
+`controlRect`, `menuRowRect`, `chooserRect`): never add a second layout
+rule there, and building a snapshot must change no state. Wire types and
+bounds live once in `ui/client_inspection.zig` — payloads are chunked
+because libwayland refuses messages over 4096 bytes. Menu row identity is
+`app_menu.menuActionId`, kept beside `runMenu`'s dispatch: move the two
+together when a kind gains or reorders rows. `tests/files_client_inspection.py`
+qualifies the transport; `app_snapshot_tests.zig` keeps it honest against
+the real hit functions across layouts.
+
 ## Listing storage
 
 Worker snapshots and the window's row arrays and arenas use

@@ -293,6 +293,9 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
         .hover_widget => |hover_widget| {
             try writer.print("{{\"HoverWidget\":{f}}}", .{std.json.fmt(hover_widget, .{})});
         },
+        .client_tree => |client_tree| {
+            try writer.print("{{\"ClientTree\":{f}}}", .{std.json.fmt(client_tree, .{})});
+        },
     }
 }
 

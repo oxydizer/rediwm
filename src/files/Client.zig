@@ -110,6 +110,7 @@ pointer_x: f64 = 0,
 pointer_y: f64 = 0,
 cursor: ClientCursor = .{},
 tabs: @import("ui").client_tabs = .{},
+inspection: @import("ui").client_inspection = .{},
 inside: bool = false,
 configured: bool = false,
 /// An acked configure is applied only by a commit; the compositor holds
@@ -165,6 +166,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
             const iface = std.mem.span(global.interface);
             self.cursor.bind(registry, global.name, iface, global.version);
             self.tabs.bind(registry, global.name, iface, global.version);
+            self.inspection.bind(registry, global.name, iface, global.version);
             if (std.mem.eql(u8, iface, "rediwm_cursor_preferences_v1") and self.cursor_preferences == null) {
                 self.cursor_preferences = registry.bind(global.name, @import("wayland").client.rediwm.CursorPreferencesV1, 1) catch null;
                 if (self.cursor_preferences) |preferences| preferences.setListener(*Client, cursorPreferencesEvent, self);

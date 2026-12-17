@@ -30,50 +30,11 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
     const cr = target orelse (c.cairo_create(surface) orelse return null);
     defer if (target == null) c.cairo_destroy(cr);
     if (target == null) c.cairo_scale(cr, @floatFromInt(self.scale), @floatFromInt(self.scale));
-    const field = header.field(self.w, self.trashContext());
-    const area = App.textArea(field, false, true);
+    const layout = crumbLayout(self, cr) orelse return null;
+    const field = layout.field;
+    const area = layout.area;
+    const baseline = layout.baseline;
     const pad_y = header.field_pad_y;
-    const font_size = header.field_font;
-    const metrics = @import("app_draw.zig").fontMetrics(cr, font_size);
-    const baseline = area.y + (area.h - metrics.ascent - metrics.descent) / 2 + metrics.ascent;
-    const archive_icon = 16;
-    const archive_advance = archive_icon + 4;
-    const separator_width = 10;
-    const crumb_padding = 4;
-    var ends: [128]usize = undefined;
-    var labels: [128][]const u8 = undefined;
-    var widths: [128]f64 = undefined;
-    var count: usize = 1;
-    const path = self.history.current;
-    const at_home = std.mem.eql(u8, path, self.home_dir) or (std.mem.startsWith(u8, path, self.home_dir) and path.len > self.home_dir.len and path[self.home_dir.len] == '/');
-    const at_trash = if (self.trash_dir) |trash| std.mem.eql(u8, path, trash) or
-        (std.mem.startsWith(u8, path, trash) and path.len > trash.len and path[trash.len] == '/') else false;
-    ends[0] = if (self.isRecent()) path.len else if (at_trash) self.trash_dir.?.len else if (at_home) self.home_dir.len else 1;
-    labels[0] = if (self.isRecent()) tr("Recent") else if (at_trash) tr("Trash") else if (at_home) tr("Home") else "/";
-    var start = ends[0];
-    while (start < path.len and count < ends.len) {
-        if (path[start] == '/') {
-            start += 1;
-            continue;
-        }
-        const end = if (std.mem.indexOfScalarPos(u8, path, start, '/')) |slash| slash else path.len;
-        ends[count] = end;
-        labels[count] = path[start..end];
-        count += 1;
-        start = end;
-    }
-    if (self.history.torrent) for (0..count) |i| if (ends[i] == self.history.archive_len) {
-        labels[i] = @import("app_torrent_browse.zig").crumbLabel(self, labels[i]);
-    };
-    var total: f64 = 0;
-    for (labels[0..count], 0..) |label, i| {
-        widths[i] = measureText(cr, label, font_size, false) + 2 * crumb_padding +
-            @as(f64, if (i + 1 < count) separator_width + 6 else 0) +
-            @as(f64, if (ends[i] == self.history.archive_len) archive_advance else 0);
-        total += widths[i];
-    }
-    var first: usize = 0;
-    while (first + 1 < count and total - crumb_padding > area.w) : (first += 1) total -= widths[first];
     if (target != null) {
         var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(field.x), .y = @floatCast(field.y), .w = @floatCast(field.w), .h = @floatCast(field.h) }) orelse return null;
         _ = ui_field.paintFrame(&layer.renderer, layer.local(), .{}, .{});
@@ -84,10 +45,10 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
     }
     defer if (target != null) c.cairo_restore(cr);
     var x = area.x - crumb_padding;
-    for (first..count) |i| {
-        const right = @min(x + widths[i] - @as(f64, if (i + 1 < count) separator_width else 0), area.x + area.w);
+    for (layout.first..layout.count) |i| {
+        const right = @min(x + layout.widths[i] - @as(f64, if (i + 1 < layout.count) crumb_separator_width else 0), area.x + area.w);
         if (hit_x) |hit| {
-            if (hit >= x and hit < right) return .{ .path = path[0..ends[i]], .index = i };
+            if (hit >= x and hit < right) return .{ .path = layout.path[0..layout.ends[i]], .index = i };
         }
         if (target != null) {
             const alpha = self.breadcrumb_hover[i].frame.alpha;
@@ -97,7 +58,7 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
                 c.cairo_fill(cr);
             }
             setSource(cr, ui_theme.global.window_fg);
-            const archive_crumb = ends[i] == self.history.archive_len;
+            const archive_crumb = layout.ends[i] == self.history.archive_len;
             if (archive_crumb) {
                 if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x + crumb_padding), .y = @floatCast(field.y + (field.h - archive_icon) / 2), .w = archive_icon, .h = archive_icon })) |icon_layer| {
                     var layer = icon_layer;
@@ -105,12 +66,85 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
                     layer.finish();
                 }
             }
-            drawText(cr, labels[i], x + crumb_padding + @as(f64, if (archive_crumb) archive_advance else 0), baseline, font_size, false);
-            if (i + 1 < count) drawText(cr, "›", right + 2, baseline, font_size, false);
+            drawText(cr, layout.labels[i], x + crumb_padding + @as(f64, if (archive_crumb) archive_advance else 0), baseline, font_size, false);
+            if (i + 1 < layout.count) drawText(cr, "›", right + 2, baseline, font_size, false);
         }
-        x += widths[i];
+        x += layout.widths[i];
     }
     return null;
+}
+
+/// The crumbs' shared measurement: one place computes the visible crumb
+/// run, so painting, hit testing and the client inspection snapshot all
+/// read the same layout. `cr` is used for text measurement only.
+pub const CrumbLayout = struct {
+    field: header.Rect,
+    area: header.Rect,
+    baseline: f64,
+    /// The first crumb the field still shows; earlier ones are ellipsized
+    /// away to keep the rightmost components visible.
+    first: usize,
+    count: usize,
+    ends: [128]usize,
+    labels: [128][]const u8,
+    widths: [128]f64,
+    path: []const u8,
+};
+
+const archive_icon = 16;
+const archive_advance = archive_icon + 4;
+/// The gap a "›" separator sits in and the padding around a crumb's text;
+/// shared by painting, hit testing and the inspection snapshot.
+pub const crumb_separator_width: f64 = 10;
+pub const crumb_padding: f64 = 4;
+const font_size = header.field_font;
+
+pub fn crumbLayout(self: *App, cr: *c.cairo_t) ?CrumbLayout {
+    const field = header.field(self.w, self.trashContext());
+    const area = App.textArea(field, false, true);
+    const metrics = @import("app_draw.zig").fontMetrics(cr, font_size);
+    const baseline = area.y + (area.h - metrics.ascent - metrics.descent) / 2 + metrics.ascent;
+    var layout: CrumbLayout = .{
+        .field = field,
+        .area = area,
+        .baseline = baseline,
+        .first = 0,
+        .count = 1,
+        .ends = undefined,
+        .labels = undefined,
+        .widths = undefined,
+        .path = self.history.current,
+    };
+    const path = self.history.current;
+    const at_home = std.mem.eql(u8, path, self.home_dir) or (std.mem.startsWith(u8, path, self.home_dir) and path.len > self.home_dir.len and path[self.home_dir.len] == '/');
+    const at_trash = if (self.trash_dir) |trash| std.mem.eql(u8, path, trash) or
+        (std.mem.startsWith(u8, path, trash) and path.len > trash.len and path[trash.len] == '/') else false;
+    layout.ends[0] = if (self.isRecent()) path.len else if (at_trash) self.trash_dir.?.len else if (at_home) self.home_dir.len else 1;
+    layout.labels[0] = if (self.isRecent()) tr("Recent") else if (at_trash) tr("Trash") else if (at_home) tr("Home") else "/";
+    var start = layout.ends[0];
+    while (start < path.len and layout.count < layout.ends.len) {
+        if (path[start] == '/') {
+            start += 1;
+            continue;
+        }
+        const end = if (std.mem.indexOfScalarPos(u8, path, start, '/')) |slash| slash else path.len;
+        layout.ends[layout.count] = end;
+        layout.labels[layout.count] = path[start..end];
+        layout.count += 1;
+        start = end;
+    }
+    if (self.history.torrent) for (0..layout.count) |i| if (layout.ends[i] == self.history.archive_len) {
+        layout.labels[i] = @import("app_torrent_browse.zig").crumbLabel(self, layout.labels[i]);
+    };
+    var total: f64 = 0;
+    for (layout.labels[0..layout.count], 0..) |label, i| {
+        layout.widths[i] = measureText(cr, label, font_size, false) + 2 * crumb_padding +
+            @as(f64, if (i + 1 < layout.count) crumb_separator_width + 6 else 0) +
+            @as(f64, if (layout.ends[i] == self.history.archive_len) archive_advance else 0);
+        total += layout.widths[i];
+    }
+    while (layout.first + 1 < layout.count and total - crumb_padding > area.w) : (layout.first += 1) total -= layout.widths[layout.first];
+    return layout;
 }
 
 // Shared geometry for painting, pointer input and keyboard navigation.

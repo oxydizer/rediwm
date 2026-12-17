@@ -163,7 +163,10 @@ pub const Lock = struct {
         @import("../extra_protocols.zig").rediwm_protocols_revoke(server.extra_protocols);
         if (server.input.gesture == .compositor_swipe) server.input.handleSwipeEnd(0, true);
         server.world.mini_map.hide();
-        if (server.ipc) |ipc| ipc.wait_mgr.failAll("SessionLocked");
+        if (server.ipc) |ipc| {
+            ipc.wait_mgr.failAll("SessionLocked");
+            server.shell.client_inspection.failAll("SessionLocked");
+        }
         if (server.polkit) |agent| agent.pauseForLock();
         // Clear undo state on lock: restoring spatial state across a screen
         // lock session would be confusing (different user context).

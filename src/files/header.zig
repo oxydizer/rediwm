@@ -44,8 +44,9 @@ pub const field_min = 170;
 /// does not move when a repository is entered.
 pub const split_details = @import("install_paths").git_integration;
 const list_w_split = 48;
-/// The chevron end of the split buttons.
-const chevron_w = 24;
+/// The chevron end of the split buttons. Public as the shared geometry of
+/// the chevron sub-controls (hit zone and the inspection snapshot).
+pub const chevron_w = 24;
 /// Search is a split button embedded at the field's right end, inside the
 /// border: the glyph toggles the query, the chevron end opens the scope
 /// menu, at every width the window can reach.

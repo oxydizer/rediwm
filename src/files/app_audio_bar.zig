@@ -142,7 +142,9 @@ pub fn controlRect(self: *App, id: Id) ?header.Rect {
     return box(rect(self) orelse return null, self.audio_bar.expanded, id);
 }
 
-fn enabled(self: *App, id: Id) bool {
+/// Whether a control answers input; the snapshot publishes this beside each
+/// control's rect so a disabled target fails explicitly in tests.
+pub fn enabled(self: *App, id: Id) bool {
     return switch (id) {
         .slider => self.audio_state.length_us > 0,
         // The player's own CanGoNext/CanGoPrevious (MPRIS): Previous always

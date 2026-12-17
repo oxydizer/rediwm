@@ -430,6 +430,11 @@ pub fn destroy(toplevel: *Toplevel) void {
             strip.toplevel = null;
             toplevel.titlebar_tabs = null;
         }
+        if (toplevel.client_inspection) |inspection| {
+            inspection.toplevel = null;
+            toplevel.client_inspection = null;
+            toplevel.server.shell.client_inspection.failForWindow(toplevel, "ClientInspectionClosed: the window closed before its application answered");
+        }
         toplevel.backend_gone = true;
     }
     if (toplevel.tryDeferDestroy()) return;
@@ -494,6 +499,11 @@ pub fn destroyNow(toplevel: *Toplevel) void {
         if (toplevel.titlebar_tabs) |strip| {
             strip.toplevel = null;
             toplevel.titlebar_tabs = null;
+        }
+        if (toplevel.client_inspection) |inspection| {
+            inspection.toplevel = null;
+            toplevel.client_inspection = null;
+            toplevel.server.shell.client_inspection.failForWindow(toplevel, "ClientInspectionClosed: the window closed before its application answered");
         }
         toplevel.backend_gone = true;
     }

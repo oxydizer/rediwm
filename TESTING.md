@@ -315,6 +315,20 @@ App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.
 [editor](tests/editor.py),
 [editor visuals](tests/editor_visuals.py) and
 [Files input methods](tests/files_ime.py). Run `python3 tests/text_input_v1.py`
+
+Run `python3 tests/files_client_inspection.py` to qualify the client
+inspection transport (#338): a window's application answers the
+automation-gated `get_client_tree` IPC query with a read-only snapshot of
+its actionable regions, and the suite drives Files entirely through
+semantically resolved targets — toolbar controls, sidebar rows, file
+entries by name and path, menu rows by action, dialog footer buttons —
+verifying observable behavior after each interaction. It covers window
+scoping across two windows, close and relaunch, bounded entry windows in
+a 2000-entry folder, malformed requests, and the automation gate. Pass the
+`rediwm-player-test` fixture (built by `zig build test-files-audio`) as
+the first argument to also qualify the player section controls and
+playlist rows through the paced null-device player; without it those
+sections are skipped.
 for legacy fields, v3 coexistence, IME reconnect and lock isolation.
 
 Application colors: `python3 tests/app_colors.py` checks snapshot exports and

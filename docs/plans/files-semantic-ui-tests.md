@@ -1,9 +1,18 @@
 # Files semantic UI integration tests
 
-Status: Stage 0 complete. The [inventory, transport selection and inspection
-contract](files-semantic-ui-inventory.md) are audited and committed; the
-baseline qualification record lives there. No production code has changed.
-Tracking: #338. First regression qualification: #287.
+Status: Stages 0 and 1 complete. The [inventory, transport selection and
+inspection contract](files-semantic-ui-inventory.md) are audited and
+committed; the baseline qualification record lives there. Stage 1 landed
+the inspection transport: `protocol/rediwm-client-inspection-v1.xml`
+(client-published snapshots, chunked under libwayland's message bound),
+`src/ClientInspection.zig` (window-scoped `get_client_tree` IPC query,
+automation-gated, deferred-response with bounded timeouts), and
+`src/files/app_snapshot.zig` (snapshots built from the same geometry
+painting and hit-testing use). Qualification: `zig build test` and
+`tests/files_client_inspection.py` (with and without the audio fixture);
+existing suites re-verified against the Stage 0 baseline. Stage 2 (strict
+interaction helpers) is next. Tracking: #338. First regression
+qualification: #287.
 
 ## Objective
 

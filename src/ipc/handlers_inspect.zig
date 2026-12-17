@@ -31,8 +31,6 @@ pub fn handleInspectRequest(
     allocator: std.mem.Allocator,
     client: ?*Client,
 ) !protocol.Response {
-    _ = request_id;
-    _ = client;
     switch (request) {
         .hit_test => |args| {
             const target_out: *Output = if (args.output) |name|
@@ -248,6 +246,19 @@ pub fn handleInspectRequest(
                 } } };
             }
             return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, or window" };
+        },
+        .get_client_tree => |args| {
+            // Automation-gated (CommandSpec.automation), window-scoped and
+            // read-only: the window's application builds the snapshot from
+            // its own geometry and this only relays it, bounded.
+            return server.shell.client_inspection.submit(
+                client,
+                request_id,
+                args.id,
+                args.entry_offset,
+                args.entry_count,
+                args.timeout_ms,
+            );
         },
         .list_panels => {
             const def_out = server.getDefaultOutput();

@@ -337,6 +337,61 @@ to the owner rather than patched speculatively on this branch.**
 
 ## 7. Stage readiness and coordination
 
+### Stage 1 record (implemented)
+
+The selected mechanism landed as designed in §4:
+
+- `protocol/rediwm-client-inspection-v1.xml` — manager and per-surface
+  inspector; the compositor asks only while an IPC query waits, so an idle
+  session publishes nothing. The reply is chunked (`snapshot_part` at
+  3072 bytes, completed by `snapshot`): libwayland rejects any single
+  message over 4096 bytes, which the first single-string attempt hit in
+  qualification (a 4332-byte payload killed the Files client).
+- `src/ClientInspection.zig` — window-scoped, serial-matched pending
+  queries on the WaitManager's deferred-response pattern: bounded
+  timeouts (default 2 s, request-capped at 10 s), per-client and
+  per-window query caps, cancellation on IPC disconnect, window close
+  and session lock (`failAll`), and strict re-parse of the client's JSON
+  into the shared `ui.client_inspection.Snapshot` types so a client can
+  never inject arbitrary JSON into an IPC response.
+- `src/ui/client_inspection.zig` — the shared wire types and client
+  binding, with round-trip and bounds tests.
+- `src/files/app_snapshot.zig` — the snapshot built from `header.rect`,
+  `placeRect` (accordion-translated, as `sidebarBodyY` maps pointers),
+  `itemAt`'s inverse arithmetic, `controlRect`, `menuRowRect`,
+  `chooserRect` and `terminalControl`. Identity: header action names,
+  audio `Id` names, builtin place names, pin and device ids, branch
+  names, entry name+path (windowed, never unbounded), menu action ids
+  (`app_menu.menuActionId`, kept beside `runMenu`'s dispatch), dialog
+  `FooterAction`s, chooser choice ids. `app_layout.crumbLayout` was
+  factored out of `breadcrumbs` so painting, hit-testing and the
+  snapshot share one crumb measurement.
+- Qualification: `zig build test` (546 tests, including
+  `src/files/app_snapshot_tests.zig`'s hit-agreement suites across grid
+  and list layouts, scrolled and bounded); `tests/files_client_inspection.py`
+  passes with and without the audio fixture, covering identity,
+  clipping, state, transforms, multiple windows, close/relaunch and
+  malformed or unauthorized requests; `files_layout_visual.py` (the
+  layout's pixel spec) re-verifies the refactored crumb painting; the
+  Stage 0 baseline suites were re-run with unchanged results (the
+  recorded failures fail at the same points; a transient
+  `files_thumbnails` idle-wakeup excursion was shown to be batch-run
+  contention by isolated repeats on this branch and a clean base
+  worktree).
+
+Known Stage 1 limitations, for the stages that need them: the dialog
+section describes the shared small-dialog footers only (Properties,
+Open With, Git commit and the archive dialogs have their own geometry and
+publish their controls when their tests migrate); the status bar's
+playlist-source segment (tooltip region) and the Git sidebar's reason
+rows publish rects but not richer state; the chooser section publishes
+the fixed controls and choice rows, qualified only through its geometry
+functions so far (`file_chooser.py` migration will exercise it
+end-to-end); scale qualification beyond 1 follows in Stage 5 with the
+rest of the two-configuration gate.
+
+### Coordination and migration notes
+
 - **Stage 3 pilots** (`files_audio`, `files_relaunch_input`) overlap the
   active investigation branch `fix/files-relaunch-input` (4 commits:
   realigned grid targets, `--check-relaunch-input`/`--trace-relaunch-input`

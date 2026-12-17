@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="rediwm_client_inspection">
+  <description summary="read-only client UI inspection for tests">
+    An application publishes a bounded, read-only snapshot of its window's
+    actionable regions, computed from the same geometry it draws and
+    hit-tests with. The compositor asks for a snapshot only while an
+    automation-gated IPC query waits for one, so an idle session publishes
+    nothing. Inspection cannot activate anything: the reply describes
+    controls, never changes them. Private to rediwm and its bundled
+    applications.
+  </description>
+
+  <interface name="rediwm_client_inspection_v1" version="1">
+    <description summary="client inspection factory"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the factory">
+        Objects already created from it stay valid.
+      </description>
+    </request>
+
+    <request name="get_inspection">
+      <description summary="create the inspection object for a surface">
+        The surface is, or will become, the surface of an xdg_toplevel, as
+        with rediwm_titlebar_tabs_v1. One inspection object per surface.
+      </description>
+      <arg name="id" type="new_id" interface="rediwm_client_inspection_surface_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <enum name="error">
+      <entry name="already_constructed" value="0"
+             summary="the surface already has an inspection object"/>
+    </enum>
+  </interface>
+
+  <interface name="rediwm_client_inspection_surface_v1" version="1">
+    <description summary="one toplevel's inspection object">
+      The compositor sends snapshot_request while an IPC caller waits; the
+      application answers with one snapshot carrying the same serial. A
+      reply is only a description: sending it must not change any state.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_payload" value="0"
+             summary="the payload is not one bounded JSON object of the agreed schema"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="remove the object"/>
+    </request>
+
+    <request name="snapshot_part">
+      <description summary="append one chunk of a snapshot's payload">
+        The payload is one UTF-8 JSON object of the agreed snapshot schema,
+        split into chunks of at most 3072 bytes so no message approaches
+        libwayland's 4096-byte bound. The chunks of one snapshot carry the
+        same serial, arrive in order, and total at most 65536 bytes; a
+        chunk for a serial no query waits on is dropped.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="payload" type="string"/>
+    </request>
+
+    <request name="snapshot">
+      <description summary="complete the snapshot being answered">
+        The chunks sent so far for this serial join into the reply's
+        payload. A serial no query waits on is dropped.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <event name="snapshot_request">
+      <description summary="the compositor asks for a snapshot">
+        Sent only while an IPC query waits for this window. Row 0 offset
+        and 0 count ask for the viewport's visible entries; otherwise the
+        caller named an explicit entry range.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="entry_offset" type="uint"/>
+      <arg name="entry_count" type="uint"/>
+    </event>
+  </interface>
+</protocol>

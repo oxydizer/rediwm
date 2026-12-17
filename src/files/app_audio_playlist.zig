@@ -38,7 +38,7 @@ fn count(self: *App) usize {
 
 /// The queue's region: the sidebar's viewport, shared with painting,
 /// clipping, hit testing, hover and damage. Null when nothing fits.
-fn region(self: *App) ?header.Rect {
+pub fn region(self: *App) ?header.Rect {
     if (!mode(self)) return null;
     const viewport = self.sidebarViewport();
     if (viewport.w <= 0 or viewport.h < heading) return null;
@@ -53,7 +53,7 @@ pub fn rows(self: *App) usize {
 
 /// One queue row's box, in the sidebar's own row geometry (the Places
 /// rows' margins): the shared hit, highlight and damage rectangle.
-fn rowRect(self: *App, area: header.Rect, row: usize) header.Rect {
+pub fn rowRect(self: *App, area: header.Rect, row: usize) header.Rect {
     const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
     return .{
         .x = area.x + 10,
