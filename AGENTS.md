@@ -25,6 +25,18 @@ Tests: `TESTING.md`. Where code lives: [source map](docs/agent-notes/map.md).
 * Tool use is costly: no tight polling (wait 15–30 s between checks of long
   operations), batch checks, don't re-read unchanged files.
 * Add tests only when really needed or asked; prefer extending existing ones.
+* **Target widgets by identity in UI tests.** When adding or changing a test
+  that clicks, hovers or drags a widget, resolve it from the current widget
+  tree. Use a stable widget ID or name and scope it to its panel, window or
+  parent. Do not use a fixed screen position, row index or translated label
+  as the target. Use the semantic click helper if it covers the interaction.
+  When real pointer input matters, take the point from the widget's current
+  visible bounds. Read the tree again after an action that can change layout.
+  A missing, hidden or ambiguous target should fail the test with a useful
+  message. If the required widget or bounds are missing from the tree, expose
+  them instead of adding a coordinate fallback. For tests of geometry itself,
+  such as a window edge or empty desktop space, derive points from the live
+  geometry and state what the test is checking.
 * Before finishing: build Debug and `-Doptimize=ReleaseSafe`, run
   `zig build test` and the integration tests for what you touched. Some
   suites fail on HEAD: compare with a `git worktree` of HEAD before calling a
@@ -96,6 +108,14 @@ Read [rendering details](docs/agent-notes/rendering.md) before changing scene
 nodes, projection, the output pass, glass, window shapes, chrome, capture, late
 rendering or retained panel painting. Easy to break from outside:
 
+* **Use the active theme for UI colours.** Get each colour from the resolved
+  theme token or palette for the surface and state being drawn. This includes
+  text, borders, hover and focus states, and effects such as projected rims
+  and moving focus indicators. Reuse the appropriate token and honour app or
+  widget overrides. If no token fits, add a named token with defaults in the
+  theme, not a literal RGB, RGBA or hex value in a painter or shader. Pass
+  theme colours to shaders as parameters. Test theme-dependent changes with
+  contrasting themes or accents so a fixed colour cannot pass unnoticed.
 * **Colours are premultiplied** in wlroots/Cairo buffers (`ARGB32` is
   `0xAARRGGBB`); theme colours are `col.Straight`. Use
   `col.createRect`/`setRect` and `Straight.argb()`/`Premul.argb()`. White
