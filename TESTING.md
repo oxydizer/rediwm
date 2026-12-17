@@ -72,7 +72,11 @@ python3 tests/recording.py --dmabuf-nvenc /dev/dri/renderD128
 Replace `renderD128` with the NVIDIA render node if it differs. The test
 writes alternating red, green and blue frames with GLES into four LINEAR
 DMA-BUFs, imports them as CUDA arrays on the same device, and encodes them
-with NVENC. It checks packet order, reuse of every slot, released frame
+with NVENC. It first tries ARGB8888 and XRGB8888 with an explicit LINEAR
+modifier, then tries both with the GBM linear usage flag. It rejects any
+buffer that does not report the requested format, one plane and an explicit
+LINEAR modifier. On failure, keep stderr: it shows the GBM backend, the
+allocation error or actual layout, and the first failing stage per attempt. It checks packet order, reuse of every slot, released frame
 references and the decoded color of every frame. The temporary stream is
 removed on exit. Status 77 means the CUDA driver or CUARRAY support is
 missing, not a pass. Status 1 names the stage that failed.

@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <gbm.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -45,6 +46,20 @@ struct cuda {
     int (*register_image)(void **, EGLImage, unsigned);
     int (*mapped_frame)(CudaEglFrame *, void *, unsigned, unsigned);
     int (*unregister_image)(void *);
+};
+
+struct linear_candidate {
+    const char *format_name;
+    uint32_t fourcc;
+    enum AVPixelFormat sw_format;
+    bool explicit_modifier;
+};
+
+static const struct linear_candidate candidates[] = {
+    { "ARGB8888", DRM_FORMAT_ARGB8888, AV_PIX_FMT_RGB32, true },
+    { "XRGB8888", DRM_FORMAT_XRGB8888, AV_PIX_FMT_0RGB32, true },
+    { "ARGB8888", DRM_FORMAT_ARGB8888, AV_PIX_FMT_RGB32, false },
+    { "XRGB8888", DRM_FORMAT_XRGB8888, AV_PIX_FMT_0RGB32, false },
 };
 
 struct slot {
@@ -105,13 +120,8 @@ static void drop_lease(void *opaque, uint8_t *data)
     (void)data;
 }
 
-static void cleanup(struct probe *p)
+static void release_ring(struct probe *p)
 {
-    // NVENC caches registered resources. Destroy the encoder before any
-    // CUDA registration, EGLImage or GBM allocation disappears.
-    av_frame_free(&p->frame);
-    av_packet_free(&p->packet);
-    avcodec_free_context(&p->codec);
     for (unsigned i = 0; i < SLOTS; i++) {
         struct slot *s = &p->ring[i];
         av_buffer_unref(&s->lease);
@@ -122,7 +132,18 @@ static void cleanup(struct probe *p)
         }
         if (s->image != EGL_NO_IMAGE) eglDestroyImage(p->display, s->image);
         if (s->bo) gbm_bo_destroy(s->bo);
+        *s = (struct slot){0};
     }
+}
+
+static void cleanup(struct probe *p)
+{
+    // NVENC caches registered resources. Destroy the encoder before any
+    // CUDA registration, EGLImage or GBM allocation disappears.
+    av_frame_free(&p->frame);
+    av_packet_free(&p->packet);
+    avcodec_free_context(&p->codec);
+    release_ring(p);
     if (p->cuda_current) {
         void *previous;
         p->cuda.pop(&previous);
@@ -201,19 +222,50 @@ static const char *setup_egl(struct probe *p, const char *node, char ordinal[16]
     return NULL;
 }
 
-static const char *setup_slot(struct probe *p, struct slot *s)
+static const char *allocate_linear(struct gbm_device *gbm, struct slot *s,
+                                   const struct linear_candidate *candidate)
 {
     const uint64_t linear = DRM_FORMAT_MOD_LINEAR;
-    s->bo = gbm_bo_create_with_modifiers2(p->gbm, WIDTH, HEIGHT,
-        DRM_FORMAT_ARGB8888, &linear, 1, GBM_BO_USE_RENDERING);
-    if (!s->bo || gbm_bo_get_modifier(s->bo) != linear ||
-        gbm_bo_get_plane_count(s->bo) != 1)
-        return "gbm_linear_argb8888";
+    errno = 0;
+    s->bo = candidate->explicit_modifier
+        ? gbm_bo_create_with_modifiers2(gbm, WIDTH, HEIGHT, candidate->fourcc,
+                                       &linear, 1, GBM_BO_USE_RENDERING)
+        : gbm_bo_create(gbm, WIDTH, HEIGHT, candidate->fourcc,
+                        GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR);
+    if (!s->bo) {
+        const int error = errno;
+        fprintf(stderr, "  GBM allocation: errno=%d (%s)\n", error,
+                error ? strerror(error) : "not set");
+        return "gbm_allocation";
+    }
+    const uint64_t modifier = gbm_bo_get_modifier(s->bo);
+    const int planes = gbm_bo_get_plane_count(s->bo);
+    const uint32_t fourcc = gbm_bo_get_format(s->bo);
+    fprintf(stderr, "  GBM layout: fourcc=0x%08" PRIx32
+            " modifier=0x%016" PRIx64 " planes=%d\n", fourcc, modifier, planes);
+    // Passing a linear flag is not proof of linear layout. An implicit or
+    // invalid modifier must not pass this explicit LINEAR probe.
+    if (fourcc != candidate->fourcc || modifier != linear || planes != 1)
+        return "gbm_layout_not_matching_single_plane_linear";
+    return NULL;
+}
+
+static const char *setup_slot(struct probe *p, struct slot *s,
+                              const struct linear_candidate *candidate)
+{
+    const char *why = allocate_linear(p->gbm, s, candidate);
+    if (why) return why;
+    errno = 0;
     const int fd = gbm_bo_get_fd_for_plane(s->bo, 0);
-    if (fd < 0) return "gbm_export_fd";
+    if (fd < 0) {
+        const int error = errno;
+        fprintf(stderr, "  GBM export: errno=%d (%s)\n", error,
+                error ? strerror(error) : "not set");
+        return "gbm_export_fd";
+    }
     const EGLAttrib attrs[] = {
         EGL_WIDTH, WIDTH, EGL_HEIGHT, HEIGHT,
-        EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ARGB8888,
+        EGL_LINUX_DRM_FOURCC_EXT, candidate->fourcc,
         EGL_DMA_BUF_PLANE0_FD_EXT, fd,
         EGL_DMA_BUF_PLANE0_OFFSET_EXT, gbm_bo_get_offset(s->bo, 0),
         EGL_DMA_BUF_PLANE0_PITCH_EXT, gbm_bo_get_stride_for_plane(s->bo, 0),
@@ -224,12 +276,23 @@ static const char *setup_slot(struct probe *p, struct slot *s)
     s->image = eglCreateImage(p->display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT,
                               NULL, attrs);
     close(fd);
-    if (s->image == EGL_NO_IMAGE) return "egl_image_import";
-    if (p->cuda.register_image(&s->registered, s->image, CUDA_READ_ONLY))
+    if (s->image == EGL_NO_IMAGE) {
+        fprintf(stderr, "  EGL import: 0x%x\n", (unsigned)eglGetError());
+        return "egl_image_import";
+    }
+    void *registration = NULL;
+    const int register_result = p->cuda.register_image(&registration, s->image, CUDA_READ_ONLY);
+    if (register_result) {
+        fprintf(stderr, "  CUDA registration: %d\n", register_result);
         return "cuda_egl_image_registration";
+    }
+    s->registered = registration;
     CudaEglFrame mapped = {0};
-    if (p->cuda.mapped_frame(&mapped, s->registered, 0, 0))
+    const int mapped_result = p->cuda.mapped_frame(&mapped, s->registered, 0, 0);
+    if (mapped_result) {
+        fprintf(stderr, "  CUDA map: %d\n", mapped_result);
         return "cuda_mapped_frame";
+    }
     if (mapped.type != CUDA_ARRAY_FRAME || mapped.planes != 1 ||
         mapped.channels != 4 || mapped.format != CUDA_UNSIGNED_INT8 ||
         mapped.width != WIDTH || mapped.height != HEIGHT || !mapped.frame.arrays[0])
@@ -247,9 +310,38 @@ static const char *setup_slot(struct probe *p, struct slot *s)
     glBindFramebuffer(GL_FRAMEBUFFER, s->framebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            s->texture, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE ||
-        glGetError() != GL_NO_ERROR)
+    const GLenum framebuffer_status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    const GLenum gl_error = glGetError();
+    if (framebuffer_status != GL_FRAMEBUFFER_COMPLETE || gl_error != GL_NO_ERROR) {
+        fprintf(stderr, "  GLES framebuffer: status=0x%x error=0x%x\n",
+                framebuffer_status, gl_error);
         return "gles_pattern_framebuffer";
+    }
+    return NULL;
+}
+
+static const struct linear_candidate *select_ring(struct probe *p)
+{
+    fprintf(stderr, "GBM backend: %s\n", gbm_device_get_backend_name(p->gbm));
+    for (size_t index = 0; index < sizeof(candidates) / sizeof(candidates[0]); index++) {
+        const struct linear_candidate *candidate = &candidates[index];
+        const char *method = candidate->explicit_modifier ? "explicit LINEAR" : "GBM_BO_USE_LINEAR";
+        fprintf(stderr, "Trying %s with %s\n", candidate->format_name, method);
+        unsigned i = 0;
+        for (; i < SLOTS; i++) {
+            const char *why = setup_slot(p, &p->ring[i], candidate);
+            if (why) {
+                fprintf(stderr, "  slot %u/%u rejected: %s\n", i + 1, SLOTS, why);
+                break;
+            }
+        }
+        if (i == SLOTS) {
+            fprintf(stderr, "%u LINEAR %s DMA-BUFs registered as CUDA arrays (%s)\n",
+                    SLOTS, candidate->format_name, method);
+            return candidate;
+        }
+        release_ring(p);
+    }
     return NULL;
 }
 
@@ -363,16 +455,16 @@ static int run(struct probe *p, const char *node, unsigned frames)
     if (!cuda_context || p->cuda.push(cuda_context)) goto done;
     p->cuda_current = true;
     fprintf(stderr, "%s: EGL and CUDA device ordinal %s\n", node, ordinal);
-    for (unsigned i = 0; i < SLOTS; i++)
-        if ((why = setup_slot(p, &p->ring[i]))) goto done;
-    fprintf(stderr, "four LINEAR ARGB8888 DMA-BUFs registered as CUDA arrays\n");
+    why = "no_linear_gbm_to_cuda_array_path";
+    const struct linear_candidate *candidate = select_ring(p);
+    if (!candidate) goto done;
 
     why = "ffmpeg_cuarray_frames_context";
     p->frames = av_hwframe_ctx_alloc(p->device);
     if (!p->frames) goto done;
     AVHWFramesContext *context = (AVHWFramesContext *)p->frames->data;
     context->format = cuarray;
-    context->sw_format = AV_PIX_FMT_RGB32; // DRM ARGB8888 memory order.
+    context->sw_format = candidate->sw_format;
     context->width = WIDTH;
     context->height = HEIGHT;
     if (av_hwframe_ctx_init(p->frames) < 0) goto done;
