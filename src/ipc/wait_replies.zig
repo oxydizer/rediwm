@@ -99,7 +99,7 @@ pub fn buildTimeoutDiagnostic(mgr: *WaitManager, entry: *WaitEntry, buf: []u8) [
                 return std.fmt.bufPrint(buf, "Timeout: window {d} geometry not settled after {d}ms", .{ args.id, entry.timeout_ms }) catch "Timeout";
             },
             .output_frame => return "Timeout: output frame not received",
-            .catalog_published => return "Timeout: catalogue not published",
+            .catalog_published => return "Timeout: catalog not published",
             .wallpaper_presented => return "Timeout: wallpaper not presented",
             .notification_count => return "Timeout: notification count condition not met",
             .notification_closed => return "Timeout: notification not closed",

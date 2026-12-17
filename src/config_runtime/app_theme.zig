@@ -7,7 +7,7 @@ const c = std.posix.system;
 const a = std.heap.c_allocator;
 
 /// `dialog_order` only writes the dialog button order for other toolkits
-/// (`config.app_dialog_order`); every other job writes it too, after colours.
+/// (`config.app_dialog_order`); every other job writes it too, after colors.
 pub const Action = enum { gtk, qt, follow, dialog_order };
 pub const Result = struct {
     support: config.QtSupport = .{ .qt5 = false, .qt6 = false },
@@ -57,7 +57,7 @@ pub const Job = struct {
     env: std.process.Environ,
     action: Action,
     palette: config.Palette,
-    /// The light/dark preference, which picks the Chromium colours.
+    /// The light/dark preference, which picks the Chromium colors.
     dark: bool,
     styles: [2]bool,
     dialog_order: @import("ui").widgets.dialog_footer.Order,
@@ -103,7 +103,7 @@ pub const Job = struct {
             return .{};
         }
         const result = try self.applyColors(home);
-        // After the colours: Qt following may only now have been enabled.
+        // After the colors: Qt following may only now have been enabled.
         order.apply(a, self.io, home, self.dialog_order) catch |err| std.log.warn("dialog button order export failed: {}", .{err});
         return result;
     }

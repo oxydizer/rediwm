@@ -103,7 +103,7 @@ pub const IconId = enum {
     logout,
     lock,
     @"suspend",
-    /// Gauge whose needle points low, centre and high for the three power
+    /// Gauge whose needle points low, center and high for the three power
     /// profiles.
     power_saver,
     power_balanced,
@@ -227,7 +227,7 @@ pub const TextStyle = struct {
     weight: u32 = 400,
     color: [4]f32,
     family: TextFamily = .sans,
-    /// A slider's value readout: the text sits centred in a rounded label that
+    /// A slider's value readout: the text sits centered in a rounded label that
     /// `glow` (0..1, driven by the slider's drag, see `widgets/slider.zig`)
     /// tints toward the accent.
     pill: bool = false,

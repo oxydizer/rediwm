@@ -233,7 +233,7 @@ pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: th
         if (logo.failed) break :blk i18n.allocPrint(arena, i18n.tr("{name} could not be loaded · showing the default R"), .{ .name = name }) catch name;
         break :blk name;
     };
-    // The logo sits on the taskbar, so it is shown on the taskbar's colour.
+    // The logo sits on the taskbar, so it is shown on the taskbar's color.
     var tile_bg = theme.taskbar(.taskbar_bg);
     tile_bg[3] = 1;
     out.start_logo_tile = .{.{

@@ -1,4 +1,4 @@
-//! Glyph rasters (cached, italic and colour bitmaps) and blending them into premultiplied ARGB.
+//! Glyph rasters (cached, italic and color bitmaps) and blending them into premultiplied ARGB.
 
 const gpa = @import("memory").gpa;
 const text = @import("text.zig");

@@ -188,7 +188,7 @@ pub fn sync(server: *Server, id: u8, members: []const scroll.Member) !bool {
 /// Moves workspace `id`'s view to show the column holding `key`, unless a
 /// gesture holds the view or a settling release already ends with it in
 /// view (so a click mid-glide does not stop it between columns). A release
-/// heading elsewhere is cancelled and the reveal starts from its target,
+/// heading elsewhere is canceled and the reveal starts from its target,
 /// so the view still rests on a column edge. True when the view changed;
 /// the caller places the windows.
 fn showColumn(server: *Server, id: u8, key: scroll.Key) bool {

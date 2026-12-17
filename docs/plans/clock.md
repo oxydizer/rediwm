@@ -16,7 +16,7 @@ first so users can compare places at a glance. Keep **Alarms**, **Timer** and
 **Stopwatch** in the same sidebar. Launch from the app menu and leave the
 [taskbar clock](../../src/taskbar/pointer.zig) opening its current calendar.
 
-The screenshot shows World Clock. The other three screens and their behaviour
+The screenshot shows World Clock. The other three screens and their behavior
 on close are proposals. Ship one working page at a time, adding each sidebar
 item when its page is ready.
 
@@ -44,7 +44,7 @@ metrics and available space determine the layout.
 * Use standard window decorations. Pair sidebar labels with globe, bell,
   hourglass and stopwatch icons. Highlight the active row with a rounded
   selection. Keep the sidebar and search header in place as the cards scroll.
-* Give each rounded card a thin border and a 72–76 px analogue dial with
+* Give each rounded card a thin border and a 72–76 px analog dial with
   fine ticks, contrasting hands and an accent hub. Set the city above the
   country and zone abbreviation. Align UTC offsets, large digital times,
   dates and overflow buttons across rows. Reserve digit widths so the
@@ -52,7 +52,7 @@ metrics and available space determine the layout.
 * Draw both hands and digits from the same local time, including the hour
   hand's progress through the hour. Give dates that differ from the user's
   local calendar day an accent pill. Keep the weekday and date readable
-  without colour, including when the city is a day behind.
+  without color, including when the city is a day behind.
 * Use the dark theme and red accent for visual review. Follow the active
   theme in use. On narrow windows put search and Add below the heading,
   fold the offset into the secondary line and shrink or drop the dial before
@@ -111,13 +111,13 @@ Sydney should lose its highlight. All six times should stay the same.
    icons and add the missing hourglass and stopwatch to the shared set.
    Use `app_bg`, `app_sidebar`, `app_item`, `sidebarForeground()`, `window_fg`,
    `shellPalette().accent` and theme heading, text and status sizes.
-2. **Share the place catalogue** by extracting the bounded `zone.tab` reader from
+2. **Share the place catalog** by extracting the bounded `zone.tab` reader from
    [Region settings](../../src/control_center/sections/region.zig) into a
    shared, compositor-independent module. Preserve its sorted options and UTC.
    Join `iso3166.tab` for countries, show readable city names and add a small
    reviewed alias list. San Francisco needs its own place ID mapped to
    `America/Los_Angeles`. Use `ui.fold.contains` for matching. Keep local time
-   and UTC available if the catalogue is missing. Update
+   and UTC available if the catalog is missing. Update
    [Nix's zoneinfo path substitution](../../nix/runtime-paths.nix) with the move.
 3. **Sample UTC once per refresh** and resolve offsets, daylight saving,
    abbreviations and calendar dates through cached GLib
@@ -136,19 +136,19 @@ Sydney should lose its highlight. All six times should stay the same.
 5. **Install Clock** alongside Calculator in
    [`build/apps.zig`](../../build/apps.zig)
    and [`build.zig`](../../build.zig). Add `zig build clock`, the default
-   install, matching `rediwm-clock` app ID, localised desktop entry and SVG
+   install, matching `rediwm-clock` app ID, localized desktop entry and SVG
    icon. Include both assets in `scripts/install-session-root.sh` and
    `scripts/release-verify.sh`. The build already generates the binary list.
-   Include new strings in the catalogue and `po/lint-files`.
+   Include new strings in the catalog and `po/lint-files`.
 
 **The milestone is complete** when a user can launch Clock, reproduce the
 six-city view, edit it by keyboard and reopen it with the same order.
 
 ## 2. Stopwatch
 
-Centre a large elapsed time above **Start**, **Lap** and **Reset**. Start
+Center a large elapsed time above **Start**, **Lap** and **Reset**. Start
 becomes Pause, then Resume. Show each lap's split and cumulative time below,
-newest first. Keep it running when switching pages or minimising. Confirm
+newest first. Keep it running when switching pages or minimizing. Confirm
 before closing a running stopwatch. Keep laps in memory for this window.
 
 Use `platform.clock.monotonicNs()` plus accumulated elapsed time, so setting
@@ -213,5 +213,5 @@ transitions and ensure a restart or clock rollback cannot repeat an alert.
   scales 1 and 1.5, with light and dark themes and long translated names.
 * Follow [TESTING.md](../../TESTING.md) for Debug, ReleaseSafe, unit and
   translation checks. Run `tests/calendar_popup.py` after sharing the zone
-  catalogue. For background delivery also run notification, session and
+  catalog. For background delivery also run notification, session and
   greeter coverage, including lock, logout, restart and missed alerts.

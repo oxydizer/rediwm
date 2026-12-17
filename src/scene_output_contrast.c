@@ -1,5 +1,5 @@
 // Adaptive contrast (rediwm_buffer.contrast_effect): which glass effect an
-// item reads, and the damage that keeps the item one colour. No GPU: the draw
+// item reads, and the damage that keeps the item one color. No GPU: the draw
 // is rediwm_scene_pass_add_texture_contrast. Part of scene_output.c.
 #include "scene_output_internal.h"
 

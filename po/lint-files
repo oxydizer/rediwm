@@ -160,3 +160,6 @@ src/system_monitor_main.zig
 src/taskbar/battery.zig
 src/taskbar/window_menu.zig
 src/toplevel/info.zig
+src/widget_factory/app.zig
+src/widget_factory/gallery.zig
+src/widget_factory/pages.zig

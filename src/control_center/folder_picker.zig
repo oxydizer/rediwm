@@ -33,7 +33,7 @@ const Picker = struct {
     }
 
     /// Ends the chooser and reports its outcome: the path, or null when it
-    /// was cancelled, failed or the session locked meanwhile.
+    /// was canceled, failed or the session locked meanwhile.
     fn end(self: *Picker, path: ?[]const u8) void {
         defer self.destroy();
         if (active == self) active = null;

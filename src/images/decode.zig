@@ -70,7 +70,7 @@ pub const Image = struct {
     }
 };
 // The native decoder intentionally handles only plain RGB/RGBA PNG pixels.
-// Let GdkPixbuf honor colour-key transparency and EXIF orientation as it does
+// Let GdkPixbuf honor color-key transparency and EXIF orientation as it does
 // for the filmstrip, so preview and saved pixels agree.
 fn plainPng(bytes: []const u8) bool {
     if (bytes.len < 8 or !std.mem.eql(u8, bytes[0..8], "\x89PNG\r\n\x1a\n")) return false;

@@ -379,7 +379,7 @@ test "ZIP cancellation and missing sources leave no temporary archive" {
 
     var cancel: archive.Cancel = .init(true);
     try std.testing.expectError(
-        error.Cancelled,
+        error.Canceled,
         create.createTemporary(
             allocator,
             root,
@@ -392,7 +392,7 @@ test "ZIP cancellation and missing sources leave no temporary archive" {
     try std.testing.expectEqual(@as(usize, 0), try countPrivate(root));
 
     try std.testing.expectError(
-        error.Cancelled,
+        error.Canceled,
         create.createTemporaryFormatWithPassphrase(
             allocator,
             root,

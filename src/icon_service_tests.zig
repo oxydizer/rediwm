@@ -164,7 +164,7 @@ test "cancelSpeculative drops only queued (not yet started) speculative jobs" {
     try std.testing.expectEqual(@as(usize, 0), svc.job_queue_speculative.items.len);
     try std.testing.expect(!svc.in_flight.contains("32:stale-a"));
     try std.testing.expect(!svc.in_flight.contains("32:stale-b"));
-    // The essential job is untouched by cancelling speculative work.
+    // The essential job is untouched by canceling speculative work.
     try std.testing.expectEqual(@as(usize, 1), svc.job_queue_essential.items.len);
     try std.testing.expect(svc.in_flight.contains("32:still-essential"));
 }

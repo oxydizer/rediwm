@@ -3,7 +3,7 @@
 window gets, the edge reveal and its delays, holding on the bar, no reveal while
 a button is held, and the start menu keeping the bar out.
 
-`shown()` asks the compositor what is under the bar's centre: a parked bar has
+`shown()` asks the compositor what is under the bar's center: a parked bar has
 its tree disabled, so the window beneath takes the hit."""
 import os
 from pathlib import Path

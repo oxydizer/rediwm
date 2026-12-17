@@ -37,7 +37,7 @@ fn filenameForeground(item: ViewItem) [4]f32 {
         if (item.transfer_state) |state| {
             switch (state) {
                 .pending, .copying => return withAlpha(ui_theme.global.window_fg, 0.55),
-                .completed, .skipped, .failed, .cancelled => {},
+                .completed, .skipped, .failed, .canceled => {},
             }
         }
     }
@@ -62,7 +62,7 @@ const item_radius: f32 = 6;
 /// pointer-facing light brightens it from here.
 const rim_strength: f32 = 0.7;
 
-/// The whole chip edge lit in the theme's glow colour: a 1 px ring inside
+/// The whole chip edge lit in the theme's glow color: a 1 px ring inside
 /// the card and a softer inward bleed `border_glow_depth` deep, both kept
 /// inside the card so its damage covers them.
 fn drawHoverRim(cr: *c.cairo_t, box: header.Rect) void {
@@ -71,7 +71,7 @@ fn drawHoverRim(cr: *c.cairo_t, box: header.Rect) void {
     defer c.cairo_restore(cr);
     roundedRect(cr, box.x, box.y, box.w, box.h, item_radius);
     c.cairo_clip_preserve(cr);
-    // Strokes are centred on the path; the clip keeps their inner half.
+    // Strokes are centered on the path; the clip keeps their inner half.
     setSource(cr, withAlpha(tokens.border_glow, rim_strength * 0.35));
     c.cairo_set_line_width(cr, 2 * @as(f64, tokens.border_glow_depth));
     c.cairo_stroke_preserve(cr);
@@ -321,7 +321,7 @@ test "transfer ghost filenames stay muted until manifest completion" {
     try std.testing.expectEqual(muted, filenameForeground(item));
 
     // Even at 100% byte progress, only the completed manifest state restores
-    // the normal filename colour.
+    // the normal filename color.
     item.transfer_state = .completed;
     try std.testing.expectEqual(normal, filenameForeground(item));
 

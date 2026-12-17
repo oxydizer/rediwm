@@ -309,7 +309,7 @@ fn placeContent(card: *Switcher.Card, w: i32, h: i32) void {
     }
 }
 
-/// The selected window's icon, title and app id, centred below the row.
+/// The selected window's icon, title and app id, centered below the row.
 /// Repainted only when the selection changes.
 fn updateLabel(self: *Switcher, output: *Output) void {
     const state = &self.cover;

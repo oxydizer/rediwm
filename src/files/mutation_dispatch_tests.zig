@@ -40,7 +40,7 @@ const Capture = struct {
 
 const left = [_]coverage.Dependency{.{ .path = "/left", .kind = .subtree, .namespace_verified = true }};
 
-test "registered delivery keeps individual frontiers across out-of-order acknowledgements" {
+test "registered delivery keeps individual frontiers across out-of-order acknowledgments" {
     var hub: Hub = undefined;
     try hub.init();
     defer hub.deinit();

@@ -26,7 +26,7 @@ The headless backend presents synchronously, so its latencies mean nothing and
 late rendering never engages there. Only `--backend drm` (a text VT; it takes
 the display) and `--backend wayland` (nested, opens a window on the host)
 report real presentation times. `--bin-dir` selects the binary, so a build from
-before late rendering can supply the baseline (`--late off`). To analyse a log
+before late rendering can supply the baseline (`--late off`). To analyze a log
 from any traced compositor: `--analyze LOG [--probe FILE]`.
 """
 import argparse
@@ -90,7 +90,7 @@ def analyze_trace(text, skip=30):
     """Pair each committed frame with its presentation; all values in ms."""
     frames, rows = trace_rows(text, skip)
     ms = 1e6
-    out = [f"{len(frames)} frames ({sum(1 for f in frames if not f['commit'])} without a commit), {len(rows)} presented and analysed"]
+    out = [f"{len(frames)} frames ({sum(1 for f in frames if not f['commit'])} without a commit), {len(rows)} presented and analyzed"]
     out.append(stats_line("frame event -> start", [(r["start"] - r["ev"]) / ms for r in rows if r["ev"]]))
     out.append(stats_line("render (start->built)", [(r["built"] - r["start"]) / ms for r in rows]))
     out.append(stats_line("commit (built->done)", [(r["done"] - r["built"]) / ms for r in rows]))
@@ -281,7 +281,7 @@ def summary_row(result, skip):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--bin-dir", type=Path, default=ROOT / "zig-out/frame-trace-late/bin")
-    parser.add_argument("--analyze", type=Path, help="analyse this compositor log instead of running sessions")
+    parser.add_argument("--analyze", type=Path, help="analyze this compositor log instead of running sessions")
     parser.add_argument("--probe", type=Path, help="with --analyze: a probe client's output file")
     parser.add_argument("--backend", choices=("headless", "wayland", "drm"), default="headless")
     parser.add_argument("--late", choices=("off", "on", "both"), default="both")

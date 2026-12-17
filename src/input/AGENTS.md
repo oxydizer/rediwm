@@ -54,7 +54,7 @@
   `candidate`. `sendDeactivated` destroys oneshots synchronously: clear
   `active` first.
 * **Pointer warp** (`pointer_warp.zig`, wp_pointer_warp_v1; Wine's
-  SetCursorPos): honoured only while the target's surface tree has pointer
+  SetCursorPos): honored only while the target's surface tree has pointer
   focus and `motionReachesClient`, with a seat serial for that client, inside
   the surface; never through a lock, only within a confinement. It skips
   `clientMotion` on purpose (a warp is no relative delta) but runs

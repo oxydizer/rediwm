@@ -5,7 +5,7 @@ const lines_mod = @import("lines.zig");
 const Diff = lines_mod.Diff;
 const Hunk = lines_mod.Hunk;
 
-/// Neighbouring hunks merged with `context` unchanged lines around them, as
+/// Neighboring hunks merged with `context` unchanged lines around them, as
 /// a unified diff shows them: hunks closer than `2 * context` lines share
 /// one group.
 pub const Group = struct {

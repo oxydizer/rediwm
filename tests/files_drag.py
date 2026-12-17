@@ -202,7 +202,7 @@ def run_pin():
                 box = ipc.get_window_debug(win["id"])["client_box"]
 
                 # Window coordinates: three grid cards 252 px apart, the sidebar 208 px
-                # wide with rows 32 px apart. Row n of the pins is centred at
+                # wide with rows 32 px apart. Row n of the pins is centered at
                 # 497 + 32n, and the gap above it is at 481 + 32n.
                 def move(x, y):
                     ipc.action('move_cursor', {"x": round(box["x"] + x), "y": round(box["y"] + y)})
@@ -219,7 +219,7 @@ def run_pin():
                     paths = (line for line in state.read_text().splitlines() if line.startswith("/"))
                     return [path for path in paths if Path(path).name in {"pinned folder", "second folder", "note.txt"}]
                 def accent_at(y):
-                    # The insertion line is accent red; the sidebar there is grey.
+                    # The insertion line is accent red; the sidebar there is gray.
                     path = tmp / "hover.png"
                     path.unlink(missing_ok=True)
                     ipc.screenshot(path=str(path))
@@ -350,7 +350,7 @@ def run_pin():
                                              for w in ipc.get_windows()), "navigation did not complete during clipboard receive")
                         sender.send_signal(signal.SIGCONT)
                         target = names[1] / external.name
-                        wait_for(target.is_file, "navigation cancelled an explicit bookmark paste")
+                        wait_for(target.is_file, "navigation canceled an explicit bookmark paste")
                         assert target.read_text() == "external" and not (names[0] / external.name).exists()
                     finally:
                         if sender.poll() is None:
@@ -416,7 +416,7 @@ def run_trash():
                 time.sleep(.6)
                 box = ipc.get_window_debug(win["id"])["client_box"]
 
-                # Window coordinates as in run_pin: Home is centred at 145,
+                # Window coordinates as in run_pin: Home is centered at 145,
                 # Trash at 137 (its outline's top edge around 120).
                 def move(x, y):
                     ipc.action('move_cursor', {"x": round(box["x"] + x), "y": round(box["y"] + y)})

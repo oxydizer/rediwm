@@ -226,9 +226,9 @@ and covered by the phase 3 tests:
   dialog.
 * No partial item appears under its final name: staging, then publication.
 * A move between filesystems copies, publishes, and only then removes each
-  source item. A failed or cancelled move leaves every source that was not
+  source item. A failed or canceled move leaves every source that was not
   published where it was.
-* Cancelling keeps what was published and removes what was not.
+* Canceling keeps what was published and removes what was not.
 * A job survives its client disconnecting and every Files window closing.
   It does not survive the Files process dying: a client sees the hangup,
   and the job is gone from the next snapshot. There is no journal.
@@ -406,7 +406,7 @@ with a worktree of the base commit before calling them regressions.
 | 1 | Real `rediwm-files` under Weston's headless pixman backend (rediwm needs a DRM device the container lacks), driven over `files-io.sock` | Hello; copy with `rename` policy and no window answering (`photo (1).txt`, original kept); duplicate; delete; a bad request refused; a 256 MiB copy finishing after its client disconnected; another client's `own` scope not seeing it. All passed |
 | 1b | `zig build test-files` | 902 passed, 8 skipped, 1 failed (the root-only `dirsize` test) |
 | 2 | `zig build test` (PDF step left out locally, as above) | 97 of 99 steps, 348 of 348 tests; the only failure is the root-only `dirsize` test |
-| 2 | Real `rediwm-files` under Weston headless | `--service` with no submitter exits after 10.1 s; a second `--service` exits in 0.1 s sending nothing; an `ask` conflict with no window open makes a window open and ask about it, and the job waits instead of being cancelled |
+| 2 | Real `rediwm-files` under Weston headless | `--service` with no submitter exits after 10.1 s; a second `--service` exits in 0.1 s sending nothing; an `ask` conflict with no window open makes a window open and ask about it, and the job waits instead of being canceled |
 | 2 | User's machine (Arch, real session): `zig build test-files`, `zig build test`, `zig build` | all pass (906 Files tests, 0 failed) |
 | 2 | User's machine: `--service`, a copy onto an existing name, no Files window open | the conflict window opened and asked; Skip answered it; `results` said `skipped`; the existing file was kept. An earlier attempt reported `done` without writing; not reproducible here (ext4, tmpfs, umask 077) and most likely served by another Files process, since a branch build and the installed one share the display's socket |
 | 3 | `zig build test-files` | 907 passed, 8 skipped, 1 failed (the root-only `dirsize` test) |

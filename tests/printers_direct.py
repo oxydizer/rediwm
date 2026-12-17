@@ -193,7 +193,7 @@ def native_child(library):
         elif mode == 'auth':
             assert command('PrinterSetInfo', ['Label_Test', 'Authenticated'], auth=True) == 0
         elif mode == 'cancel':
-            argv = (ctypes.c_char_p * 2)(b'Label_Test', b'cancelled')
+            argv = (ctypes.c_char_p * 2)(b'Label_Test', b'canceled')
             assert lib.rediwm_cups_submit(worker, b'PrinterSetInfo', 2, argv, 1) == 0
             assert select.select([lib.rediwm_cups_fd(worker)], [], [], 5)[0]
             os.read(lib.rediwm_cups_fd(worker), 8)

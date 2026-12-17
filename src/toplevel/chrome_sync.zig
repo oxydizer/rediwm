@@ -28,7 +28,7 @@ pub fn refreshTheme(toplevel: *Toplevel) void {
     paintTheme(toplevel, true);
 }
 
-/// Chrome colours and metrics, without moving a tiled window. A settings drag
+/// Chrome colors and metrics, without moving a tiled window. A settings drag
 /// uses this; the commit refits (`refreshTheme`).
 pub fn repaintTheme(toplevel: *Toplevel) void {
     paintTheme(toplevel, false);
@@ -522,7 +522,7 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
 }
 
 /// A generic application glyph for windows whose app has no icon, drawn
-/// in the title colour. A few sizes and colours are kept (outputs of
+/// in the title color. A few sizes and colors are kept (outputs of
 /// different scales); the pixels outlive every titlebar raster.
 const fallback_slots = 4;
 const fallback_max_size = 128;

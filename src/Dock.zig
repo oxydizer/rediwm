@@ -60,7 +60,7 @@ pub const Metrics = struct {
 };
 
 /// A pinned application as the last rebuild resolved it. Strings are copies
-/// (`pin_arena`), so they outlive the catalogue snapshot they came from.
+/// (`pin_arena`), so they outlive the catalog snapshot they came from.
 const PinnedApp = struct {
     id: []const u8,
     name: []const u8,

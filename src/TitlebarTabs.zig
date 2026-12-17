@@ -276,7 +276,7 @@ pub fn syncAlwaysOnTop(self: *TitlebarTabs) void {
     self.resource.sendAlwaysOnTop(@intFromBool(on_top));
 }
 
-/// The application's menu asked to change Always on Top. Honoured only for a
+/// The application's menu asked to change Always on Top. Honored only for a
 /// window that has the keyboard, which is where its menu is used, so a
 /// background client cannot lift itself over other windows.
 fn requestAlwaysOnTop(self: *TitlebarTabs, enabled: bool) void {
@@ -295,7 +295,7 @@ fn requestAlwaysOnTop(self: *TitlebarTabs, enabled: bool) void {
     self.syncAlwaysOnTop();
 }
 
-/// Asks the application to select the neighbouring tab, wrapping around.
+/// Asks the application to select the neighboring tab, wrapping around.
 pub fn step(self: *TitlebarTabs, forward: bool) void {
     const count = self.items.items.len;
     if (count < 2) return;

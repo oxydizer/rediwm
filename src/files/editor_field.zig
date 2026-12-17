@@ -60,7 +60,7 @@ pub fn textArea(rect: header.Rect, search: bool, compact: bool) header.Rect {
 
 /// A whole text field: the shared frame (ui/widgets/field.zig), then the
 /// editor's text, selection, any input-method preedit and the caret in the
-/// theme's colours.
+/// theme's colors.
 pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) void {
     const compact = options.compact;
     const font_size = options.font_size;

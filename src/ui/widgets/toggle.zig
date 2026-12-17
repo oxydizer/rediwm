@@ -140,7 +140,7 @@ fn restPosition(opts: Options) f32 {
     return opts.position orelse if (opts.on) 1 else 0;
 }
 
-/// The track fades between its off and on colours as the knob travels.
+/// The track fades between its off and on colors as the knob travels.
 fn trackColor(tokens: theme.Theme, opts: Options) [4]f32 {
     const off = tokens.toggle_track;
     const on = tokens.toggle_on orelse tokens.accent;

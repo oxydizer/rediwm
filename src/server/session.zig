@@ -30,7 +30,7 @@ pub fn deactivateSession(server: *Server) void {
     if (server.polkit) |agent| {
         if (server.locker != null) agent.pauseForLock() else agent.cancelAll();
     }
-    log.info("deactivating session: cancelling grabs, focus and menus", .{});
+    log.info("deactivating session: canceling grabs, focus and menus", .{});
     server.input.clearGrab();
     server.screenshot_selector.cancel();
     server.switcher.cancel();

@@ -31,7 +31,7 @@ pub fn current(a: Allocator, io: Io, home: []const u8) !?u1 {
 
 /// One slot stylesheet. GTK loads gtk-dark.css instead of gtk.css when an
 /// application prefers a dark theme, which Chromium browsers set from the
-/// light/dark preference: `dark` picks the Chromium colours for that file
+/// light/dark preference: `dark` picks the Chromium colors for that file
 /// (`app.browserPalette`). Everything else follows the palette in both.
 pub fn css(a: Allocator, palette: app.Palette, gtk4: bool, dark: bool) ![]u8 {
     const colors = try app.gtkColors(a, palette, gtk4);
@@ -51,7 +51,7 @@ pub fn css(a: Allocator, palette: app.Palette, gtk4: bool, dark: bool) ![]u8 {
 
 /// Chromium's GTK mode renders these nodes (ui/gtk/gtk_color_mixers.cc), each
 /// under a `window.background` root, with a `chromium` class on every node.
-/// Colours are literal: the browser palette may differ from the named colours
+/// Colors are literal: the browser palette may differ from the named colors
 /// and from the Adwaita base, which would otherwise show through.
 fn chromiumCss(a: Allocator, palette: app.Palette) ![]u8 {
     const w = "window.background.chromium";
@@ -68,7 +68,7 @@ fn chromiumCss(a: Allocator, palette: app.Palette) ![]u8 {
         w ++ ", " ++ w ++ " window.background {{ background-color: {[toolbar]s}; color: {[fg]s}; }}\n" ++
         w ++ " headerbar, " ++ w ++ " headerbar:backdrop {{ background-color: {[frame]s}; background-image: none; color: {[fg]s}; border-color: {[border]s}; }}\n" ++
         w ++ " headerbar label.title, " ++ w ++ " headerbar:backdrop label.title {{ color: {[fg]s}; }}\n" ++
-        // Direct labels only: a menu item's label inherits its disabled colour.
+        // Direct labels only: a menu item's label inherits its disabled color.
         w ++ " > label, " ++ w ++ " spinner, " ++ w ++ " button.image-button, " ++ w ++ " button.flat.scale image {{ color: {[fg]s}; }}\n" ++
         w ++ " label:disabled, " ++ w ++ " spinner:disabled {{ color: {[dim]s}; }}\n" ++
         w ++ " label.link:link {{ color: {[accent]s}; }}\n" ++
@@ -106,7 +106,7 @@ fn chromiumCss(a: Allocator, palette: app.Palette) ![]u8 {
     });
 }
 
-test "Chromium's GTK colours follow the requested darkness, the frame stands apart, and menu labels keep their state" {
+test "Chromium's GTK colors follow the requested darkness, the frame stands apart, and menu labels keep their state" {
     const a = std.testing.allocator;
     const p = app.Palette.fromTheme(.{});
     for ([_]bool{ false, true }) |gtk4| for ([_]bool{ false, true }) |dark| {

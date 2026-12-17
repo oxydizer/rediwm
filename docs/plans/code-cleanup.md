@@ -10,7 +10,7 @@ tables below describe `master` at `90348233` (2026-12-04), before any step.
 3. No files that only hold a line or two.
 4. One library of UI widgets, used everywhere.
 
-Behaviour should not change, except where a step says it will.
+Behavior should not change, except where a step says it will.
 
 This replaces the ordering in an earlier maintainability audit, which ranked
 findings by how costly the code is to misunderstand. Its findings that serve
@@ -59,7 +59,7 @@ Monitor, the share picker, Editor, PDF, Files and Video each have their own.
 ## 2. Names
 
 About 6,200 of 63,000 local declarations and captures use a one or two letter
-name, not counting the usual loop, coordinate and colour names.
+name, not counting the usual loop, coordinate and color names.
 
 Worst files: `msg/msg_reply.zig` (153), `ipc/protocol_params.zig` (94),
 `msg/msg_request.zig` (86), `ipc/protocol_stringify.zig` (75),
@@ -201,12 +201,12 @@ These are worth doing but serve none of the four goals:
 
 ## Decisions
 
-1. **Short names to keep** (decided 2026-12-04): `i j k x y w h`, colour
+1. **Short names to keep** (decided 2026-12-04): `i j k x y w h`, color
    channels, `a` (allocator), `c` (C), `cr` (cairo), `cc`, `sn`, `wl`, `ev`.
    Rename the rest. Step G also kept, as already clear:
    * whole words and common units: `id fd ok ui io os ip up at on to by in ms
      us ns px dx dy`;
-   * coordinate and size names (`sx`/`sy`, `bw`/`bh`, `x0`, `py`) and colour
+   * coordinate and size names (`sx`/`sy`, `bw`/`bh`, `x0`, `py`) and color
      pairs (`sr`, `da`, `a8`);
    * type parameters and aliases (`T`, `V`, `C`), `v4`/`v6`, `db` (database),
      and `b` for `*std.Build` in the build scripts.

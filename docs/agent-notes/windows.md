@@ -103,7 +103,7 @@ output placement, drags or Xwayland. General rules remain in
   in frame coordinates until painting. Publication of the first or last
   tab can change frame insets and must refit tiled and maximized windows.
 * `toplevel/rail.zig` holds a window's outer width during expansion and
-  coalesces changes behind the client configure acknowledgement. Keep
+  coalesces changes behind the client configure acknowledgment. Keep
   `pending_extra` separate from the displayed `extra` until the matching
   commit so the divider and client buffer move together. Parking
   keeps the window mapped. Its offset is visual, and focus restores it.

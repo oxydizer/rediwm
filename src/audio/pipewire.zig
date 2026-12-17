@@ -67,7 +67,7 @@ pub const SinkInfo = struct {
     name: []const u8,
     description: []const u8,
     volume: f32, // loudest channel, 0.0 - 1.0
-    balance: f32, // -1 = left, 0 = centre, +1 = right
+    balance: f32, // -1 = left, 0 = center, +1 = right
     can_balance: bool,
     channel_map: pa.pa_channel_map,
     muted: bool,
@@ -327,7 +327,7 @@ pub const AudioManager = struct {
     }
 
     /// The context failed (on PA's thread): forget the old server's state and
-    /// schedule a new context. Its pending operations were cancelled without
+    /// schedule a new context. Its pending operations were canceled without
     /// callbacks, so the action in flight is dropped here.
     fn connectionLostLocked(self: *AudioManager) void {
         if (self.shutting_down or self.reconnect_timer != null) return;

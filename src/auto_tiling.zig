@@ -556,7 +556,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
             const original = strip.locate(join.join.anchor).?;
             const candidate = &prepared.strip.?;
             const column = candidate.locate(member.key).?.column;
-            // A corner snap can add a member, but cannot evict a neighbour.
+            // A corner snap can add a member, but cannot evict a neighbor.
             for (strip.columns.items[original.column].cells.items) |cell| {
                 if ((candidate.locate(cell.member.key) orelse break).column != column) break;
             } else return prepared;

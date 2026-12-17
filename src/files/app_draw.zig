@@ -15,7 +15,7 @@ pub fn setSource(cr: *c.cairo_t, color: [4]f32) void {
     c.cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3]);
 }
 
-/// A straight-alpha theme colour at `alpha` of its own opacity.
+/// A straight-alpha theme color at `alpha` of its own opacity.
 pub fn withAlpha(color: [4]f32, alpha: f32) [4]f32 {
     return .{ color[0], color[1], color[2], color[3] * alpha };
 }

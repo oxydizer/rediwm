@@ -164,7 +164,7 @@ test "monitor real collection includes its background worker owner and cancels" 
     };
     try std.testing.expect(found);
     generation.store(1, .release);
-    try std.testing.expectError(error.Cancelled, collector.sample(&generation, 0));
+    try std.testing.expectError(error.Canceled, collector.sample(&generation, 0));
 }
 
 test "monitor pidfd actions terminate only disposable fixtures and force a TERM-ignoring fixture" {

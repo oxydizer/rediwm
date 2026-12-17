@@ -314,7 +314,7 @@ const Measure = struct {
 fn fieldText(self: *App, geometry: commit_dialog.Geometry) header.Rect {
     _ = self;
     const area = ui_field.arrange(.{ .x = @floatCast(geometry.field.x), .y = @floatCast(geometry.field.y), .w = @floatCast(geometry.field.w), .h = @floatCast(geometry.field.h) }, .{}, ui_theme.shellPalette()).text;
-    // The single-line arrangement centres one line; a multi-line field starts
+    // The single-line arrangement centers one line; a multi-line field starts
     // at the top with the same inset.
     const inset = @max(6, area.x - @as(f32, @floatCast(geometry.field.x)));
     return .{ .x = area.x, .y = geometry.field.y + inset, .w = area.w, .h = geometry.field.h - 2 * inset };

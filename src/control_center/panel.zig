@@ -267,13 +267,13 @@ pub fn pageGrid(children: []Widget) Widget {
 }
 
 pub fn restyle(widget: *Widget) void {
-    // The shared radio list already sets the row's text layout and colours.
+    // The shared radio list already sets the row's text layout and colors.
     if (widget.kind == .row and widget.kind.row.radio) return;
     const pal = palette();
     switch (widget.kind) {
         .slider => |*data| data.style = .settings,
         .toggle => |*data| data.style = .settings,
-        // Warnings keep their colour.
+        // Warnings keep their color.
         .text => |*text| if (!std.meta.eql(text.color, pal.danger)) {
             const is_bright = text.weight >= metrics.label_weight or std.meta.eql(text.color, pal.fg) or (text.color[0] >= 0.75 and text.color[1] >= 0.75 and text.color[2] >= 0.75);
             text.color = if (is_bright) pal.fg else pal.dim;
@@ -366,7 +366,7 @@ pub fn scrollWheel(cc: *ControlCenter, sx: f64, sy: f64, delta_px: f32, notch: b
     if (revision != ui.layout.paint_revision) cc.requestWidgetRepaint();
 }
 
-/// The settings body colour: the theme's app content background, opaque.
+/// The settings body color: the theme's app content background, opaque.
 pub fn bodyColor() [4]f32 {
     const fill = theme.global.app_bg;
     return .{ fill[0], fill[1], fill[2], 1 };

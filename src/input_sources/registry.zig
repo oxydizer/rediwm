@@ -1,4 +1,4 @@
-//! The XKB layout catalogue (names, language codes, descriptions) from
+//! The XKB layout catalog (names, language codes, descriptions) from
 //! libxkbregistry. Parsing evdev.xml takes about 11 ms, so it runs once on a
 //! worker the first time something needs it (more than one layout, or the
 //! Settings page) and wakes the event loop through an eventfd. The library is
@@ -152,7 +152,7 @@ pub const Job = struct {
         _ = sys.write(self.fd, std.mem.asBytes(&one), @sizeOf(u64));
     }
 
-    /// Joins the worker and hands its catalogue over. Also safe while it still
+    /// Joins the worker and hands its catalog over. Also safe while it still
     /// runs (shutdown): the join waits for it.
     pub fn finish(self: *Job) ?Catalog {
         if (self.thread) |thread| thread.join();

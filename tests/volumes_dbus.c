@@ -36,7 +36,7 @@ static void method(GDBusConnection *connection, const gchar *sender,
     switch (++calls) {
     case 1: g_dbus_method_invocation_return_value(inv, g_variant_new("()")); break;
     case 2: g_dbus_method_invocation_return_dbus_error(inv, UD_NAME ".Error.DeviceBusy", "busy"); break;
-    case 3: g_dbus_method_invocation_return_dbus_error(inv, UD_NAME ".Error.NotAuthorizedDismissed", "cancelled"); break;
+    case 3: g_dbus_method_invocation_return_dbus_error(inv, UD_NAME ".Error.NotAuthorizedDismissed", "canceled"); break;
     case 4: held = inv; break;
     default: assert(0);
     }

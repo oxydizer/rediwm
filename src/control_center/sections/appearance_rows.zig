@@ -1,4 +1,4 @@
-//! Building the Appearance page's rows: themes and colours, motion and feedback, fonts and cursor, and window chrome.
+//! Building the Appearance page's rows: themes and colors, motion and feedback, fonts and cursor, and window chrome.
 
 const i18n = @import("i18n");
 const std = @import("std");
@@ -128,7 +128,7 @@ pub fn buildThemeRows(out: *Section, arena: std.mem.Allocator) ?usize {
     return matched_index;
 }
 
-/// The app colour buttons and the dark mode toggle.
+/// The app color buttons and the dark mode toggle.
 pub fn buildColorRows(out: *Section, arena: std.mem.Allocator, pal: theme.Theme) void {
     const following = out.cc.server.config.compositor.follow_app_colors;
     const busy = out.cc.server.app_colors.job != null;

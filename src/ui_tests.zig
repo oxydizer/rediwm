@@ -11,10 +11,13 @@ test {
     _ = @import("effects/resize_mesh.zig");
     _ = @import("effects/resize_follow.zig");
     _ = @import("calculator/model.zig");
+    _ = @import("widget_factory/app.zig");
+    _ = @import("widget_factory/gallery.zig");
+    _ = @import("widget_factory/pages.zig");
     _ = @import("transfers/popup_tests.zig");
     _ = @import("volume_snapshot.zig");
     _ = @import("control_center/search_index.zig");
-    _ = @import("control_center/sections/shortcut_catalogue.zig");
+    _ = @import("control_center/sections/shortcut_catalog.zig");
     _ = @import("control_center/sections/shortcut_filter.zig");
     _ = @import("auto_layout.zig");
     _ = @import("scroll_layout.zig");

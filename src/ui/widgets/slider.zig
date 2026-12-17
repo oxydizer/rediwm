@@ -103,7 +103,7 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Re
             const ny = normal[1];
             const knob_shade = -0.06 * std.math.clamp(rig.local(dx, dy)[1] / radius, 0, 1);
             // Opposing brushed-metal reflections sit across a flat face.
-            // Keep the centre continuous and the bevel confined to a fine rim.
+            // Keep the center continuous and the bevel confined to a fine rim.
             const reflection = 0.5 + nx * ny / @max(0.08, nx * nx + ny * ny);
             var knob = mix(palette.accent, highlight, 0.16 + 0.64 * reflection);
             knob = shade(knob, knob_shade);
@@ -193,7 +193,7 @@ pub fn endDrag(widget: *Widget) void {
 
 /// A slider's value readout: its text in a rounded label that lights up while
 /// the slider is dragged (`stepFeedback` finds it with `findPill`). Callers pick
-/// the font and resting colour and give it a width that fits the longest value,
+/// the font and resting color and give it a width that fits the longest value,
 /// or the label grows and shrinks as the digits change.
 pub fn valuePill(content: []const u8, font_size: f32, color: [4]f32) Widget {
     return .{

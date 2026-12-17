@@ -7,7 +7,7 @@
 typedef struct ft_terminal FT;
 typedef struct {
     uint32_t chars[6];
-    /* ul is the SGR 58 underline colour, set with FT_UNDERLINE_COLOR. */
+    /* ul is the SGR 58 underline color, set with FT_UNDERLINE_COLOR. */
     uint8_t fg[3], bg[3], ul[3], width;
     uint16_t attrs;
 } FT_Cell;
@@ -69,7 +69,7 @@ int ft_keyboard_flags(const FT *t);
 /* Sends `ev` under the current flags. False when the key keeps its legacy
  * form: then the caller sends a press or repeat with ft_key. */
 bool ft_key_event(FT *t, const FT_KeyEvent *ev);
-/* View rows changed since the last call (cells, colours, cursor): sets
+/* View rows changed since the last call (cells, colors, cursor): sets
  * rows[row] to 1 for each of the first `count` rows, 0 for the rest. Returns
  * true when the whole view must be repainted instead (scrolling through
  * history, resizing, reverse video, the alternate screen). Clears the record;

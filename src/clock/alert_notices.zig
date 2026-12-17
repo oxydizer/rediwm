@@ -13,7 +13,7 @@ const bus_path = "/org/freedesktop/Notifications";
 const timeout_ms = 3000;
 
 const Entry = struct {
-    status: enum { free, queued, pending, active, cancelled } = .free,
+    status: enum { free, queued, pending, active, canceled } = .free,
     id: u32 = 0, // A Clock alarm id, or 0 for the countdown.
     toast: u32 = 0,
     sender: [256]u8 = @splat(0),
@@ -53,7 +53,7 @@ const Entry = struct {
 
     fn posted(owner: ?*anyopaque, conn: *Connection, result: Connection.Failure!wire.Message) void {
         const entry: *Entry = @ptrCast(@alignCast(owner.?));
-        const cancelled = entry.status == .cancelled;
+        const canceled = entry.status == .canceled;
         entry.status = .free;
         var message = result catch return;
         if (message.kind != .method_return) return;
@@ -63,12 +63,12 @@ const Entry = struct {
         @memcpy(entry.sender[0..sender.len], sender);
         entry.sender[sender.len] = 0;
         entry.status = .active;
-        if (cancelled) entry.close(conn);
+        if (canceled) entry.close(conn);
     }
 
     fn close(self: *Entry, conn: *Connection) void {
-        if (self.status == .pending or self.status == .cancelled) {
-            self.status = .cancelled;
+        if (self.status == .pending or self.status == .canceled) {
+            self.status = .canceled;
             return;
         }
         defer self.* = .{};

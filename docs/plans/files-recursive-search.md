@@ -6,7 +6,7 @@ Extend RediWM Files search beyond the current directory while preserving
 the existing lightweight current-folder search.
 
 The Search toolbar control becomes a split button. Its primary segment
-retains the existing search-field toggle behaviour. Its dropdown selects
+retains the existing search-field toggle behavior. Its dropdown selects
 the search scope:
 
 - This folder only
@@ -35,7 +35,7 @@ and wide window sizes.
 
 ### This folder only
 
-Preserve the existing behaviour:
+Preserve the existing behavior:
 
 - Filter the current directory's loaded entries by name.
 - Keep the existing case-insensitive matching and locale handling.
@@ -268,7 +268,7 @@ state. Search query, root, results and active worker are transient.
   through a window or App pointer.
 - Replacing the query invalidates the previous generation.
 - Changing scope while search is active starts the corresponding search
-  behaviour with the current query and root.
+  behavior with the current query and root.
 - Opening a result's containing folder exits the results view through
   normal navigation.
 - Closing a window requests worker stop without joining on the UI thread.
@@ -284,7 +284,7 @@ state. Search query, root, results and active worker are transient.
 - Handle shared preference updates across multiple windows.
 - Implement split-button geometry, painting and independent hit targets.
 - Add the scope dropdown and selected-state indicator.
-- Keep current-folder search behaviour unchanged.
+- Keep current-folder search behavior unchanged.
 - Add focused preference and geometry tests.
 
 ### Phase 2: Recursive discovery
@@ -326,7 +326,7 @@ state. Search query, root, results and active worker are transient.
 - Verify scope synchronization across multiple windows.
 - Test rapid query replacement and cancellation.
 - Test hidden entries, symlinks, permissions and disappearing files.
-- Test large directory trees and bounded memory behaviour.
+- Test large directory trees and bounded memory behavior.
 - Run focused Files tests, full Files tests, `zig build test`,
   Debug and ReleaseSafe builds, and `git diff --check`.
 
@@ -473,7 +473,7 @@ Depth, path length, per-session and process-wide directory-count,
 queue, entry-count and elapsed-time limits terminate the generation as
 incomplete and preserve matches already published. The process-wide
 directory-record budget includes both queued and already-dispatched paths;
-records are reclaimed when a session generation is replaced or cancelled. The final entry batch is trimmed to the exact remaining entry
+records are reclaimed when a session generation is replaced or canceled. The final entry batch is trimmed to the exact remaining entry
 budget. Directory discovery remains descriptor-relative and uses
 O_NOFOLLOW; symlink directories are not traversed.
 

@@ -46,7 +46,7 @@ for i in range(240):
     os.write(1, f"history {i}\r\n".encode())
 os.write(1, b"\x1b[2J\x1b[Hhttps://example.test/printed\x1b]2;printed link ready\x07")
 os.read(0, 1)
-os.write(1, b"\x1b[2J\x1b[H\x1b]8;;https://example.test/osc\x07Labelled site"
+os.write(1, b"\x1b[2J\x1b[H\x1b]8;;https://example.test/osc\x07Labeled site"
             b"\x1b]8;;\x07\x1b]2;OSC link ready\x07")
 os.read(0, 1)
 """
@@ -73,7 +73,7 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
             scale = image.width / ipc.get_outputs()[0]["logical_width"]
             left, top = round(client["x"] * scale), round(client["y"] * scale)
             right = round((client["x"] + client["width"]) * scale)
-            # Use the colour swatches to hit glyphs without depending on the font.
+            # Use the color swatches to hit glyphs without depending on the font.
             bounds = {color: [right, image.height, -1, -1] for color in swatches}
             for y in range(top, min(top + round(90 * scale), image.height)):
                 for x in range(left, right):

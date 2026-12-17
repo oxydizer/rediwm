@@ -10,7 +10,7 @@ const filter = @import("search_filter_predicate.zig");
 
 const Cancellation = struct {
     references: std.atomic.Value(usize) = .init(1),
-    cancelled: std.atomic.Value(bool) = .init(false),
+    canceled: std.atomic.Value(bool) = .init(false),
     root_path: ?[:0]u8 = null,
     show_hidden: bool = true,
     filter_request: ?filter.Request = null,
@@ -44,11 +44,11 @@ const Cancellation = struct {
     }
 
     fn cancel(self: *Cancellation) void {
-        self.cancelled.store(true, .release);
+        self.canceled.store(true, .release);
     }
 
-    fn isCancelled(self: *const Cancellation) bool {
-        return self.cancelled.load(.acquire);
+    fn isCanceled(self: *const Cancellation) bool {
+        return self.canceled.load(.acquire);
     }
 };
 
@@ -69,14 +69,14 @@ pub const SessionLease = struct {
         self.* = undefined;
     }
 
-    pub fn isCancelled(self: SessionLease) bool {
-        return self.token.isCancelled();
+    pub fn isCanceled(self: SessionLease) bool {
+        return self.token.isCanceled();
     }
 
     /// Read-only cancellation flag for bounded worker operations. The lease
     /// keeps the token alive for the entire operation.
     pub fn cancellationFlag(self: SessionLease) *const std.atomic.Value(bool) {
-        return &self.token.cancelled;
+        return &self.token.canceled;
     }
 
     /// Stores the immutable root path before the first worker is submitted.
@@ -217,7 +217,7 @@ pub const Service = struct {
             return error.SessionGenerationExhausted;
 
         // Allocate first so an allocation failure leaves the current search
-        // intact rather than cancelling work without a replacement.
+        // intact rather than canceling work without a replacement.
         const next_token = try Cancellation.create();
         errdefer next_token.release();
 
@@ -240,7 +240,7 @@ pub const Service = struct {
     }
 
     /// Removes a window session. Outstanding leases remain valid until their
-    /// owners release them, but are immediately marked cancelled.
+    /// owners release them, but are immediately marked canceled.
     pub fn closeSession(self: *Service, id: u64) void {
         for (self.sessions.items, 0..) |*session, i| {
             if (session.id != id) continue;
@@ -256,7 +256,7 @@ pub const Service = struct {
             if (session.id != lease.id) continue;
             return session.generation == lease.generation and
                 session.token == lease.token and
-                !lease.isCancelled();
+                !lease.isCanceled();
         }
         return false;
     }
@@ -307,7 +307,7 @@ test "search sessions have independent identities and generations" {
     try std.testing.expect(service.accepts(second));
 
     service.cancel(first_id);
-    try std.testing.expect(first.isCancelled());
+    try std.testing.expect(first.isCanceled());
     try std.testing.expect(!service.accepts(first));
     try std.testing.expect(service.accepts(second));
 }
@@ -323,7 +323,7 @@ test "replacing a search invalidates its previous generation" {
     defer current.release();
 
     try std.testing.expect(previous.generation < current.generation);
-    try std.testing.expect(previous.isCancelled());
+    try std.testing.expect(previous.isCanceled());
     try std.testing.expect(!service.accepts(previous));
     try std.testing.expect(service.accepts(current));
 }
@@ -337,7 +337,7 @@ test "closing a window cancels leases without invalidating their memory" {
 
     service.closeSession(id);
 
-    try std.testing.expect(lease.isCancelled());
+    try std.testing.expect(lease.isCanceled());
     try std.testing.expect(!service.accepts(lease));
     try std.testing.expectEqual(@as(usize, 0), service.sessionCount());
 
@@ -352,7 +352,7 @@ test "session service teardown cancels outstanding leases" {
 
     service.deinit();
 
-    try std.testing.expect(lease.isCancelled());
+    try std.testing.expect(lease.isCanceled());
     lease.release();
 }
 
@@ -370,7 +370,7 @@ test "final cancellation lease can be released by a worker thread" {
     var worker_lease = lease.retain();
 
     service.cancel(id);
-    try std.testing.expect(lease.isCancelled());
+    try std.testing.expect(lease.isCanceled());
 
     // Leave the worker holding the final reference. Its release must be
     // able to destroy the token without touching the UI allocator.

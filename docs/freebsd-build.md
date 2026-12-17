@@ -2,12 +2,12 @@
 
 Experimental: FreeBSD 15.x only (D1 in [the plan](plans/freebsd.md)), amd64.
 The tree builds and the unit tests pass; the compositor needs a DRM render
-node to start, so a VM without a GPU stops at renderer initialisation. Which
+node to start, so a VM without a GPU stops at renderer initialization. Which
 features work is in the plan.
 
 ## Packages
 
-Check these package names against the FreeBSD 15.1 catalogue with `pkg rquery`,
+Check these package names against the FreeBSD 15.1 catalog with `pkg rquery`,
 which compares the name alone:
 
     for p in wayland wayland-protocols wlroots020 libxkbcommon cups pixman \

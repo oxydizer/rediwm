@@ -175,7 +175,7 @@ pub const Dialog = struct {
             self.waiting = true;
         }
         switch (happened) {
-            .success, .cancelled => {
+            .success, .canceled => {
                 self.destroy();
                 return;
             },

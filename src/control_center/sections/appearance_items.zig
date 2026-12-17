@@ -69,7 +69,7 @@ pub fn syncItems(out: *Section, items: taskbar_items.Config, dragged: ?usize) bo
         controls[0].name = itemName(item, "_order");
         controls[0].kind.button.state = if (lifted) .press else .idle;
         controls[1].kind.text.content = item.label();
-        // `panel.restyle` colours text by weight: a hidden item's label is dim.
+        // `panel.restyle` colors text by weight: a hidden item's label is dim.
         const shown = items.resolved(item, presence);
         controls[1].kind.text.weight = if (shown) 600 else 400;
         controls[1].kind.text.color = if (shown) pal.fg else pal.dim;

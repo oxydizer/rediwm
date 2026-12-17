@@ -90,7 +90,7 @@ fn checked(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fail
         self.access = .open;
     } else if (req.interactive) {
         self.access = .locked;
-        self.edit_message = i18n.tr("Authentication was cancelled or denied.");
+        self.edit_message = i18n.tr("Authentication was canceled or denied.");
     } else self.access = if (challenge) .locked else .denied;
 }
 

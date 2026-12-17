@@ -91,8 +91,8 @@ gboolean player_go_to(const char *id) {
 
 /* The entry Next (`direction` 1) or Previous (-1) moves to from `from`:
  * with LoopStatus Playlist the queue wraps round. NULL when there is none. */
-static pl_entry *neighbour(const pl_entry *from, int direction) {
-    pl_entry *e = queue_neighbour(from, direction);
+static pl_entry *neighbor(const pl_entry *from, int direction) {
+    pl_entry *e = queue_neighbor(from, direction);
     if (e || player.repeat != PL_LOOP_PLAYLIST || !player.queue || player.queue->len < 2) return e;
     e = player.queue->pdata[direction > 0 ? 0 : player.queue->len - 1];
     return e == from ? NULL : e;
@@ -103,8 +103,8 @@ static pl_entry *neighbour(const pl_entry *from, int direction) {
  * passed over, once round the queue at most. */
 static gboolean step(int direction) {
     gboolean playing = player.status == PL_PLAYING;
-    pl_entry *e = neighbour(player.current, direction);
-    for (guint tries = player.queue ? player.queue->len : 0; e && tries > 0; tries--, e = neighbour(e, direction)) {
+    pl_entry *e = neighbor(player.current, direction);
+    for (guint tries = player.queue ? player.queue->len : 0; e && tries > 0; tries--, e = neighbor(e, direction)) {
         if (e == player.current) break;
         if (e->missing) continue;
         if (load(e->path, playing)) {
@@ -117,11 +117,11 @@ static gboolean step(int direction) {
 }
 
 gboolean player_can_go_next(void) {
-    return neighbour(player.current, 1) != NULL;
+    return neighbor(player.current, 1) != NULL;
 }
 
 gboolean player_can_go_previous(void) {
-    return neighbour(player.current, -1) != NULL;
+    return neighbor(player.current, -1) != NULL;
 }
 
 void player_next(void) {

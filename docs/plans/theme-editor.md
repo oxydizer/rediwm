@@ -49,10 +49,10 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
 3. **Stage 1b — widget factory** (`rediwm-widget-factory`): pages per token group,
    each control in Default / Hover / Pressed / Focused / Disabled / Selected at once
    (forced states), page builders in a shared module the editor can reuse.
-4. **Stage 2 — token catalogue:** comptime key → group, label, description,
+4. **Stage 2 — token catalog:** comptime key → group, label, description,
    range/step, preview surface. Test: every `Theme` field in exactly one group.
 5. **Editor MVP:** scheme row (open / Save As / Delete), Material layer (Flat /
-   Neumorphic, light dial, depth, softness, shadow colours), Item dropdown + panel,
+   Neumorphic, light dial, depth, softness, shadow colors), Item dropdown + panel,
    All tokens list + TOML drawer, undo, save to `$XDG_DATA_HOME/rediwm/themes/<id>/`,
    nested-preview launcher.
 6. **Later:** clickable miniature scene (real `chrome_paint`), Inspect mode from the
@@ -127,3 +127,65 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   the shadow follows only when asked).
 - Not done: Appearance has no control for the angle or the shadow switch; the
   editor's Material layer will.
+
+### Stage 1b — widget factory (branch `feat/widget-factory`)
+
+- `rediwm-widget-factory` (`src/widget_factory/`, `build/apps.zig`
+  `utility`), an `app_kit` app like Calculator. Desktop entry with
+  `NoDisplay=true`: a tool for theme authors and the editor's preview session,
+  not a launcher app.
+- **Forced states without touching shared input:** `gallery.zig` gives each
+  cell its own `ui.input.Dispatcher` whose `focused`/`hovered` name that
+  cell's control, set as `active_dispatcher` around its paint. Many controls
+  can look focused at once and each focused field has its own caret, with no
+  hook in `ui/`. The other states are widget data (`ButtonData.state`,
+  `selected`, `disabled`, `SliderData.hovered`/`dragging` with a still
+  `feel`, an open select, `ScrollState.thumb_hover`/`drag`); hover that only
+  shows as the proximity glow is a pointer sample at the cell's center. Cells
+  hang from a page `frame` sized to the visible content, since a dropdown's
+  list fits itself inside its tree's root.
+- Columns: Try it (live, the host's dispatcher over `Page.live_root`),
+  Default, Hover, Pressed, Focused, Disabled, Selected; a control without a
+  state leaves the cell empty.
+- Pages (`pages.zig`, shared with the editor later; `ui` only): Buttons
+  (secondary, primary, destructive, ghost, with icon), Text (empty, with text,
+  search; Selected = focused with a selection), Choice (checkbox, radio row,
+  switch, settings switch, segmented, dropdown; Pressed = open), Ranges
+  (slider, settings slider, stepper; Pressed = dragging), Lists (list row,
+  scroll area; Selected = just scrolled), Miscellaneous (swatches, battery,
+  avatar), Relief (12 relief-bearing controls raised/inset/flat through a
+  per-cell palette; a theme without relief is shown at depth 2).
+- Checked by rendering every page offscreen into PNGs for rediwm-dark,
+  graphite-scarlet and classic-95 (a throwaway test).
+- Not yet: secret field, multi-line text area, dialogs (card, footer order,
+  badge), title tabs/rail, tooltip, progress ring, clock face; Inspect mode
+  (click a control → token group) waits for Stage 2's catalog.
+- Fix (on the Stage 2 branch, as asked): the sidebar labels kept the ink of
+  the theme they were built under, so a live dark → light switch left them
+  white on a light sidebar; and the factory used shell tokens (`fg`, `dim`,
+  `surface`). Now `app_sidebar` / `sidebarForeground()` (refreshed every
+  layout) and `window_fg` / `window_dim`, with a test that switches themes and
+  checks 3:1 contrast for every shipped theme.
+
+### Stage 2 — token catalog (branch `feat/token-catalogue`)
+
+- `ui/theme_catalog.zig`: `entries`, one `Entry` per `Theme` field, built at
+  compile time from the struct: `group` (19 groups named for what people see:
+  core colors, fonts and sizes, title bar, window frame, light/relief/glow,
+  controls, dialogs, taskbar, start menu, dock, switcher and overview, popups,
+  notifications, apps, settings, desktop, lock screen, screenshots, terminal
+  colors), `kind` (color, optional color, number, boolean, relief, text,
+  font rendering), a `label` derived from the key, and for numbers `unit`,
+  `min`/`max`, `slider_max` and `step`. `find(key)`, `keysOf(group, buf)`.
+- Groups come from ordered rules (exact keys, then prefixes, then plain
+  colors to the core palette). A token no rule places is a compile error, so
+  a new token cannot be missing from the editor.
+- Ranges: `theme_file.numberRange(name)` now holds the limits `applyKey`
+  enforced inline, and both use it (no behavior change). A test applies every
+  number's min and max and expects ±0.5 outside them to be rejected.
+- Tests: every field in exactly one group, no empty group, ranges match
+  `applyKey`, defaults inside, spot checks of groups, units and labels.
+- Not yet: per-token descriptions (the doc comments in `theme.zig` are the
+  source; comptime cannot read them, so they need a small generator) and
+  translated labels; the preview surface per group (`pages.Id` for controls)
+  comes with the editor's Item dropdown.

@@ -120,7 +120,7 @@ def edit_and_move(tmp, path):
         ipc.key_press("Escape")
         saved(path, title="Today", body=body)
 
-        # Cancel a live move before changing the colour and opacity.
+        # Cancel a live move before changing the color and opacity.
         before = frame(tmp, ipc, PRIMARY)
         ipc.move_cursor(230, 127, PRIMARY)
         ipc.pointer_button(LEFT, True)

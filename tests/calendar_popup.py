@@ -98,7 +98,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 taskbar = ipc.get_shell_state()["taskbars"][0]
                 bar = taskbar["box"]
-                # Themes may move the clock (Gold centres it).
+                # Themes may move the clock (Gold centers it).
                 clock_box = next(i["box"] for i in taskbar["right_items"] if i["name"] == "clock")
                 clock = (clock_box["x"] + clock_box["width"] // 2, bar["y"] + bar["height"] // 2)
                 assert ipc.hit_test(*clock)["widget"] == "clock"
@@ -147,7 +147,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                 cfg_path = tmp / "rediwm-config.toml"
                 plain_cfg = cfg_path.read_text()
 
-                def clock_centre():
+                def clock_center():
                     box = next(i["box"] for i in ipc.get_shell_state()["taskbars"][0]["right_items"] if i["name"] == "clock")
                     return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
@@ -159,7 +159,7 @@ def run(scale, gold=False, top=False, popup_only=False):
 
                 status = '"right:tray", "right:battery", "right:network", "right:volume"'
                 layouts = {
-                    "centre": f'["left:start", "left:windows", "center:clock", {status}]',
+                    "center": f'["left:start", "left:windows", "center:clock", {status}]',
                     "left": f'["left:start", "left:clock", "left:windows", {status}]',
                     "right": f'["left:start", "left:windows", {status}, "right:clock"]',
                 }
@@ -167,13 +167,13 @@ def run(scale, gold=False, top=False, popup_only=False):
                     cfg_path.write_text(plain_cfg.replace("[compositor]\n", f"[compositor]\ntaskbar_items = {items}\n"))
                     ipc.reload_config()
                     ipc.wait_for_frame()
-                    x, y = clock_centre()
+                    x, y = clock_center()
                     ipc.click_at(round(x), round(y))
                     ipc.wait_for_frame()
                     left = calendar_left(x)
-                    # Centred over the clock unless the output edge stops it.
+                    # Centered over the clock unless the output edge stops it.
                     assert left + 24 <= x <= left + 344, (name, left, x)
-                    if name == "centre":
+                    if name == "center":
                         assert abs(left + 184 - x) <= 2, (name, left, x)
                     ipc.key_down_up(1)
                     ipc.wait_for_frame()

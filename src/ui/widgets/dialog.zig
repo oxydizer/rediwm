@@ -190,7 +190,7 @@ pub fn paintInset(renderer: *Renderer, box: Rect) void {
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = palette.surface, .radius = palette.dialog_inset_radius, .relief = palette.dialog_inset_relief });
 }
 
-test "header badge takes an accent tint and the frame opaque app colours" {
+test "header badge takes an accent tint and the frame opaque app colors" {
     var pixels: [200 * 100]u32 = @splat(0);
     var r = Renderer.init(&pixels, 200, 100, 1);
     var t: theme.Theme = .{};

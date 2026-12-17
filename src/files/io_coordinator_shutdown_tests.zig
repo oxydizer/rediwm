@@ -13,7 +13,7 @@ fn releaseLater(delay_ms: i32) void {
     io_operation_executor.test_gate.release();
 }
 
-test "a copy accepted before shutdown finishes instead of being cancelled" {
+test "a copy accepted before shutdown finishes instead of being canceled" {
     var temp_buffer: [256]u8 = undefined;
     const temp = try support.makeTempDir(&temp_buffer);
     defer ops.deleteRecursive(allocator, temp) catch {};
@@ -44,7 +44,7 @@ test "a copy accepted before shutdown finishes instead of being cancelled" {
     } else return error.Timeout;
 
     // The last window goes, then the owner drains. The parked unit resumes
-    // later; the drain waits for it rather than cancelling the job.
+    // later; the drain waits for it rather than canceling the job.
     window.close();
     const releaser = try std.Thread.spawn(.{}, releaseLater, .{100});
     coordinator.deinit();
@@ -79,7 +79,7 @@ test "draining cancels a job waiting on a conflict, even with a window open" {
     try support.submitTransfer(allocator, window, .copy, destination_dir, source);
     _ = try view.waitFor(support.PendingConflict{});
 
-    // Returns: the conflict no one will answer is cancelled, not waited on.
+    // Returns: the conflict no one will answer is canceled, not waited on.
     coordinator.deinit();
     try support.waitForContents(destination, "existing");
 }
@@ -117,7 +117,7 @@ test "with no window open, a conflict cancels its job" {
     for (0..1000) |_| {
         const result = panel.fetchChanges(&out);
         for (out[0..result.count]) |record| {
-            if (record.id == 1 and record.state == .cancelled) {
+            if (record.id == 1 and record.state == .canceled) {
                 try support.waitForContents(destination, "existing");
                 return;
             }
@@ -157,7 +157,7 @@ test "an abort cancels ordinary jobs too" {
     } else return error.Timeout;
     window.close();
 
-    // A second quit: unlike a drain, the running copy is cancelled.
+    // A second quit: unlike a drain, the running copy is canceled.
     coordinator.requestAbort();
     const releaser = try std.Thread.spawn(.{}, releaseLater, .{50});
     coordinator.deinit();
@@ -172,7 +172,7 @@ test "an abort cancels ordinary jobs too" {
         }
         if (!result.more) break;
     }
-    try std.testing.expectEqual(io_service.JobState.cancelled, final.?.state);
+    try std.testing.expectEqual(io_service.JobState.canceled, final.?.state);
 }
 
 test "a cross-filesystem move accepted before the last window closed finishes, source detached" {

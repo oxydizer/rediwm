@@ -59,7 +59,7 @@ pub inline fn sdBeveledBox(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, bev
 }
 
 /// Pixel coverage of a point at signed `distance` from an edge: a one-pixel
-/// ramp centred on the edge.
+/// ramp centered on the edge.
 pub inline fn coverage(distance: f32) f32 {
     return @max(0, @min(1, 0.5 - distance));
 }

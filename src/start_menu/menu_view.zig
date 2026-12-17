@@ -1,4 +1,4 @@
-//! The menu's widget tree (start menu and centred launcher): search on top, then
+//! The menu's widget tree (start menu and centered launcher): search on top, then
 //! "Pinned & Recent" tiles, the A-Z "All" list or search results, and a
 //! footer with the view switch, Settings and Power. Pure: it builds widgets
 //! from a `Spec` and knows nothing of the compositor, so the same tree is
@@ -71,9 +71,9 @@ pub const Spec = struct {
     error_msg: ?[]const u8 = null,
     /// One running app's windows and actions, shown instead of the lists.
     windows: ?windows_view.Spec = null,
-    /// The centred launcher's All list: rows two by two.
+    /// The centered launcher's All list: rows two by two.
     two_column_rows: bool = false,
-    /// The centred launcher names the key that switches views.
+    /// The centered launcher names the key that switches views.
     tab_hint: bool = false,
     placeholder: ?[]const u8 = null,
     callbacks: Callbacks,

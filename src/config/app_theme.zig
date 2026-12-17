@@ -161,10 +161,10 @@ fn toLightness(color: Color, goal: f32) Color {
     return blend(target, color, high);
 }
 
-/// The colours Chromium browsers get for a light or dark preference. Chromium
-/// takes only some colours from the toolkit and draws the rest (print preview,
+/// The colors Chromium browsers get for a light or dark preference. Chromium
+/// takes only some colors from the toolkit and draws the rest (print preview,
 /// dropdown lists, settings pages, menu shortcuts) from its own scheme for the
-/// preference, so toolkit colours of the other darkness gave white text on
+/// preference, so toolkit colors of the other darkness gave white text on
 /// white. The variant keeps the palette's tint and accent at muted levels,
 /// neither white nor black; a palette that already matches is kept as it is.
 pub fn browserPalette(palette: Palette, dark: bool) Palette {
@@ -270,7 +270,7 @@ pub fn qtColors(a: Allocator, palette: Palette) ![]u8 {
 
 /// The scheme qt5ct/qt6ct read, plus a `[Chromium]` group that only RediWM's
 /// Qt style reads: inside Chromium browsers it replaces the palette, because
-/// their colours have to match the light/dark preference (`browserPalette`).
+/// their colors have to match the light/dark preference (`browserPalette`).
 pub fn qtColorsWithBrowser(a: Allocator, palette: Palette, browser: Palette) ![]u8 {
     const scheme = try qtSection(a, "ColorScheme", palette);
     defer a.free(scheme);
@@ -472,7 +472,7 @@ pub fn apply(a: Allocator, io: Io, home: []const u8, toolkit: Toolkit, palette: 
 
 /// A palette revision in the watched config directory wakes qt5ct/qt6ct even
 /// when only the palette in its colors/ subdirectory changed. `browser` adds
-/// the Chromium colours (`qtColorsWithBrowser`) while following.
+/// the Chromium colors (`qtColorsWithBrowser`) while following.
 pub fn applyRevision(a: Allocator, io: Io, home: []const u8, toolkit: Toolkit, palette: Palette, support: QtSupport, revision: ?[]const u8, browser: ?Palette) !void {
     var arena: std.heap.ArenaAllocator = .init(a);
     defer arena.deinit();
@@ -548,7 +548,7 @@ test "browser frames stand frame_distance below the toolbar" {
     // A frame already far enough below is kept.
     try std.testing.expectEqual(Color{ 0x10, 0x11, 0x12 }, frame(.{ 0x10, 0x11, 0x12 }, .{ 0x35, 0x36, 0x3a }));
     try std.testing.expectEqual(Color{ 0xc0, 0xc0, 0xc0 }, frame(.{ 0xc0, 0xc0, 0xc0 }, .{ 255, 255, 255 }));
-    // RediWM's default window colour sits too close to the toolbar.
+    // RediWM's default window color sits too close to the toolbar.
     const dark = frame(.{ 0x18, 0x1c, 0x22 }, .{ 0x22, 0x28, 0x2e });
     try std.testing.expect(lightness(.{ 0x22, 0x28, 0x2e }) - lightness(dark) >= frame_distance);
     try std.testing.expect(lightness(.{ 0x22, 0x28, 0x2e }) - lightness(dark) < frame_distance + 1);
@@ -560,14 +560,14 @@ test "browser frames stand frame_distance below the toolbar" {
     try std.testing.expect(lightness(frame(.{ 0, 0, 0 }, .{ 0, 0, 0 })) >= frame_distance);
 }
 
-test "browser colours match the preference with muted levels, keeping the accent" {
+test "browser colors match the preference with muted levels, keeping the accent" {
     const dark = Palette.fromTheme(.{});
     try std.testing.expect(isDark(dark));
     try std.testing.expectEqual(dark, browserPalette(dark, true));
     const light = browserPalette(dark, false);
     try std.testing.expect(!isDark(light));
     try std.testing.expectEqual(dark.accent, light.accent);
-    // Grey rather than white, with dark text.
+    // Gray rather than white, with dark text.
     try std.testing.expect(@abs(lightness(light.bg) - 80) < 1 and @abs(lightness(light.toolbar) - 88) < 1);
     try std.testing.expect(lightness(light.fg) < 15);
     // The tab strip still stands below the active tab.

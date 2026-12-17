@@ -128,11 +128,11 @@ def check_minimize(ipc, win, shot, tmp, mixed, scale):
     (tmp / "rediwm-config.toml").write_text(BASE + mixed)
     ipc.reload_config()
     ipc.wait_for_frame()
-    erased = shot("minimize-cancelled", None)
+    erased = shot("minimize-canceled", None)
     assert ImageChops.difference(separate.crop(body), erased.crop(body)).getbbox()
     ipc.action("set_anim_time", {"ms": 22000})
     ipc.wait_for_frame()
-    assert ImageChops.difference(erased, shot("minimize-cancelled-later", None)).getbbox() is None
+    assert ImageChops.difference(erased, shot("minimize-canceled-later", None)).getbbox() is None
     ipc.restore(win["id"])
     (tmp / "rediwm-config.toml").write_text(ON + mixed)
     ipc.reload_config()
@@ -221,12 +221,12 @@ def check_resize(ipc, win, shot, move, tmp, mixed, scale, process):
     ipc.restore(win["id"])
     ipc.action("set_anim_time", {"ms": 56000})
     ipc.wait_for_frame()
-    cancelled = shot("resize-cancelled", None)
+    canceled = shot("resize-canceled", None)
     (tmp / "rediwm-config.toml").write_text(BASE + mixed)
     ipc.reload_config()
     ipc.wait_for_frame()
-    assert ImageChops.difference(cancelled, shot("resize-cancelled-clean", None)).getbbox() is None
-    assert held.size == cancelled.size
+    assert ImageChops.difference(canceled, shot("resize-canceled-clean", None)).getbbox() is None
+    assert held.size == canceled.size
     # Releasing a fresh resize fades the sheet and stops output wakeups.
     (tmp / "rediwm-config.toml").write_text(ON + mixed)
     ipc.reload_config()

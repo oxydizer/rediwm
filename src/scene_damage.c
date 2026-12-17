@@ -10,7 +10,7 @@
 
 // Damage a layout-space region on one output, as a node update
 // would: the ring and the commit damage, in device pixels, and a frame request.
-// For changes the graph shows only as a different clip (a border colour), which
+// For changes the graph shows only as a different clip (a border color), which
 // move no view node.
 void rediwm_scene_damage_layout(struct rediwm_scene_output *out, const pixman_region32_t *region) {
     struct wlr_output *output = out->output;

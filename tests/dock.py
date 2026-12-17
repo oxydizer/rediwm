@@ -978,7 +978,7 @@ def pinning():
                 def box(name):
                     return next(w for w in ui.widgets('dock') if w['name'] == name)['global_box']
 
-                def centre(b):
+                def center(b):
                     return round(b['x'] + b['width'] / 2), round(b['y'] + b['height'] / 2)
 
                 def open_menu():
@@ -990,16 +990,16 @@ def pinning():
                     tree = ui.widgets('start_menu')
                     if not any(w['role'] == 'text' and w['label'] == label for w in tree):
                         # Pinned & Recent shows only some apps: switch to All.
-                        ipc.click_at(*centre(next(w for w in tree if w.get('name') == 'view_all')['global_box']))
+                        ipc.click_at(*center(next(w for w in tree if w.get('name') == 'view_all')['global_box']))
                         ipc.wait_for_frame()
                         tree = ui.widgets('start_menu')
                     text = next(w for w in tree if w['role'] == 'text' and w['label'] == label)
-                    x, y = centre(text['global_box'])
+                    x, y = center(text['global_box'])
                     # Tiles share a line, so the row must hold the label both ways.
                     found = next(w for w in tree if w['role'] == 'row' and
                                  w['global_box']['x'] <= x < w['global_box']['x'] + w['global_box']['width'] and
                                  w['global_box']['y'] <= y < w['global_box']['y'] + w['global_box']['height'])
-                    return centre(found['global_box'])
+                    return center(found['global_box'])
 
                 def shot(name):
                     path = tmp / (name + '.png')
@@ -1033,7 +1033,7 @@ def pinning():
 
                 wait_for(lambda: 'terminal' in names(), 'dock')
                 dock = ui.widgets('dock')[0]['global_box']
-                dock_point = centre(dock)
+                dock_point = center(dock)
                 idle = shot('idle')
 
                 # Released away from the dock: nothing is pinned, nothing launches.
@@ -1047,10 +1047,10 @@ def pinning():
                 ipc.key(1, True)
                 ipc.key(1, False)
                 ipc.wait_for_frame()
-                assert ImageChops.difference(idle, shot('cancelled')).getbbox() is None, 'Escape left the marker'
+                assert ImageChops.difference(idle, shot('canceled')).getbbox() is None, 'Escape left the marker'
                 ipc.pointer_button(left, False)
                 ipc.wait_for_frame()
-                assert pins() == [] and not ipc.get_windows(), 'a cancelled drag pinned or launched'
+                assert pins() == [] and not ipc.get_windows(), 'a canceled drag pinned or launched'
                 assert ipc.get_shell_state()['start_menu'], 'Escape closed the menu'
 
                 # A drop pins it, saved without disturbing the config.
@@ -1064,7 +1064,7 @@ def pinning():
 
                 # Dropping on the left of a pin goes before it; pins already there are ignored.
                 one = box('pin_pin-one.desktop')
-                drag_to('pin-two', one['x'] + 4, centre(one)[1])
+                drag_to('pin-two', one['x'] + 4, center(one)[1])
                 wait_for(lambda: pins() == ['pin-two.desktop', 'pin-one.desktop'], 'drop before the pin')
                 drag_to('pin-two', *dock_point)
                 ipc.wait_for_frame()
@@ -1079,7 +1079,7 @@ def pinning():
                 # A pinned icon dragged along the dock moves its pin. Dropped where it
                 # was, or abandoned with Escape, nothing changes and nothing launches.
                 def drag_pin(name, x, y, release=True):
-                    start = centre(box(name))
+                    start = center(box(name))
                     ipc.move_cursor(*start)
                     ipc.pointer_button(left, True)
                     for step in range(1, 11):
@@ -1097,30 +1097,30 @@ def pinning():
                 ipc.move_cursor(5, 5)
                 ipc.wait_for_frame()
                 resting = shot('pins-resting')
-                x0, y0 = centre(box(one_name))
+                x0, y0 = center(box(one_name))
                 drag_pin(one_name, x0 + 12, y0)
                 assert pins() == ['pin-two.desktop', 'pin-one.desktop'] and not ipc.get_windows(), 'a drop in place moved or launched'
                 two_box = box(two_name)
-                drag_pin(one_name, two_box['x'] + 4, centre(two_box)[1], release=False)
+                drag_pin(one_name, two_box['x'] + 4, center(two_box)[1], release=False)
                 assert ImageChops.difference(resting, shot('pins-moving')).getbbox(), 'no marker while moving a pin'
                 ipc.key(1, True)
                 ipc.key(1, False)
                 ipc.wait_for_frame()
-                cancelled = ImageChops.difference(resting, shot('pins-cancelled')).getbbox()
-                assert cancelled is None, f'Escape left the marker: {cancelled}, dock {ui.widgets("dock")[0]["global_box"]}'
+                canceled = ImageChops.difference(resting, shot('pins-canceled')).getbbox()
+                assert canceled is None, f'Escape left the marker: {canceled}, dock {ui.widgets("dock")[0]["global_box"]}'
                 ipc.pointer_button(left, False)
                 ipc.wait_for_frame()
-                assert order() == before_drags and pins() == ['pin-two.desktop', 'pin-one.desktop'] and not ipc.get_windows(), 'a cancelled move changed the pins or launched'
-                drag_pin(one_name, two_box['x'] + 4, centre(two_box)[1])
+                assert order() == before_drags and pins() == ['pin-two.desktop', 'pin-one.desktop'] and not ipc.get_windows(), 'a canceled move changed the pins or launched'
+                drag_pin(one_name, two_box['x'] + 4, center(two_box)[1])
                 wait_for(lambda: pins() == ['pin-one.desktop', 'pin-two.desktop'], 'pin moved before the other')
                 wait_for(lambda: order() == [one_name, two_name], 'dock follows the moved pin')
                 assert not ipc.get_windows() and '# keep this comment' in cfg.read_text(), 'moving a pin launched or disturbed the config'
                 end = ui.widgets('dock')[0]['global_box']
-                drag_pin(one_name, end['x'] + end['width'] - 4, centre(end)[1])
+                drag_pin(one_name, end['x'] + end['width'] - 4, center(end)[1])
                 wait_for(lambda: pins() == ['pin-two.desktop', 'pin-one.desktop'], 'pin moved to the end')
                 wait_for(lambda: order() == before_drags, 'dock follows the pin moved to the end')
                 assert not ipc.get_windows()
-                ipc.click_at(*centre(box('pin_pin-one.desktop')))
+                ipc.click_at(*center(box('pin_pin-one.desktop')))
                 wait_for(lambda: len(ipc.get_windows()) == 1, 'pinned app launched')
                 assert not any(n.startswith('window_') for n in names()), 'a pinned app also got a window button'
                 single = count_badge(ipc, ui, 'pin_pin-one.desktop', scale, tmp / 'pin-badge-single.png')
@@ -1128,7 +1128,7 @@ def pinning():
                 assert not any(n.startswith('window_') for n in names())
                 double = count_badge(ipc, ui, 'pin_pin-one.desktop', scale, tmp / 'pin-badge-double.png')
                 assert ImageChops.difference(single, double).getbbox(), 'pinned app has no window count'
-                ipc.click_at(*centre(box('pin_pin-one.desktop')))
+                ipc.click_at(*center(box('pin_pin-one.desktop')))
                 wait_for(lambda: len([w for w in ui.widgets('window_picker') if w['role'] == 'row']) == 2, 'pinned window picker')
                 ipc.key(1, True)
                 ipc.key(1, False)
@@ -1144,7 +1144,7 @@ def pinning():
 
                 # Unpinning keeps the windows, now as their own buttons. A running
                 # pin offers Close, Force Close and Unpin.
-                x, y = centre(box('pin_pin-one.desktop'))
+                x, y = center(box('pin_pin-one.desktop'))
                 ipc.move_cursor(x, y)
                 ipc.pointer_button(right, True)
                 ipc.pointer_button(right, False)

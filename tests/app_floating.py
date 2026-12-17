@@ -42,7 +42,7 @@ def main():
                     return next(w for w in ipc.get_windows() if w["id"] == id)["placement"]
 
                 # A tiled window, so the app's window is not alone in the layout.
-                launch("org.example.Neighbour")
+                launch("org.example.Neighbor")
                 id, child = launch(APP_ID)
                 wait_for(lambda: placement(id) == "automatic", "tiles by default")
                 ipc.action("tiling_action", {"id": id, "action": "always_float_app"})

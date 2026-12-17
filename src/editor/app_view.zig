@@ -42,9 +42,9 @@ pub fn cancelDrag(self: *App) void {
 
 pub fn cursorName(self: *App) [*:0]const u8 {
     if (self.close_tab != null or self.menu_open) return "default";
-    if (self.find_open) if (self.searchHit(self.px, self.py)) |control| {
-        return if (control == .query or control == .replacement) "text" else "default";
-    };
+    if (self.searchHit(self.px, self.py)) |control| {
+        return if (control == .query or control == .replacement) "text" else if (control == .drawer) "pointer" else "default";
+    }
     if (@import("compare_view.zig").overOld(self, self.px, self.py)) return "text";
     return if (self.px >= self.textOriginX() and self.py >= self.viewTop() and self.py < @as(f64, @floatFromInt(self.h)) - status_h and self.px < @as(f64, @floatFromInt(self.w)) - 16) "text" else "default";
 }

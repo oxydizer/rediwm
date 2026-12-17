@@ -1,4 +1,4 @@
-//! Theme files: locating, loading, parsing and overlaying them, applying keys, colour syntax and writing them back.
+//! Theme files: locating, loading, parsing and overlaying them, applying keys, color syntax and writing them back.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -128,6 +128,31 @@ test "stripComment observes escaped quotes and backslashes" {
     );
 }
 
+/// The values a numeric token accepts: `applyKey` rejects anything outside,
+/// and the theme editor's catalog (`theme_catalog.zig`) bounds its
+/// controls with it. Sizes are logical px unless the key says otherwise.
+pub const Range = struct { min: f32 = 0, max: f32 = 4096 };
+
+pub fn numberRange(comptime name: []const u8) Range {
+    const eql = std.mem.eql;
+    if (eql(u8, name, "scrollbar_width")) return .{ .min = 4, .max = 24 };
+    if (eql(u8, name, "chip_width")) return .{ .min = 64, .max = 400 };
+    if (eql(u8, name, "chrome_height")) return .{ .min = 28, .max = 84 };
+    if (eql(u8, name, "window_border_width")) return .{ .min = 1, .max = 16 };
+    if (eql(u8, name, "window_inner_border_width")) return .{ .max = 16 };
+    if (eql(u8, name, "window_band_width")) return .{ .min = 4, .max = 12 };
+    if (eql(u8, name, "window_grid_cell")) return .{ .min = 40, .max = 120 };
+    if (eql(u8, name, "chrome_control_gap")) return .{ .max = 24 };
+    if (eql(u8, name, "window_title_plate_slant")) return .{ .max = 1 };
+    if (eql(u8, name, "taskbar_width") or eql(u8, name, "taskbar_icon_width")) return .{ .min = 36, .max = 400 };
+    if (eql(u8, name, "taskbar_length")) return .{ .min = 20, .max = 100 };
+    if (eql(u8, name, "taskbar_outline_width")) return .{ .max = 8 };
+    if (std.mem.endsWith(u8, name, "_alpha") or std.mem.endsWith(u8, name, "_opacity") or eql(u8, name, "dialog_glyph_lift")) return .{ .max = 1 };
+    if (eql(u8, name, "image_checker_size")) return .{ .min = 1, .max = 128 };
+    if (eql(u8, name, "scrollbar_rest_width") or eql(u8, name, "scrollbar_active_width")) return .{ .min = 0.25, .max = 1.125 };
+    return .{};
+}
+
 pub fn applyKey(allocator: Allocator, values: *Theme, name_in: []const u8, value: []const u8) !void {
     @setEvalBranchQuota(10000);
     // The marker once lit hovers; saved looks may still use that name.
@@ -183,55 +208,8 @@ pub fn applyKey(allocator: Allocator, values: *Theme, name_in: []const u8, value
     inline for (number_keys) |name| {
         if (std.mem.eql(u8, key, name)) {
             const number = try std.fmt.parseFloat(f32, value);
-            if (!std.math.isFinite(number) or number < 0 or number > 4096) return error.InvalidSize;
-            if (comptime std.mem.eql(u8, name, "scrollbar_width")) {
-                if (number < 4 or number > 24) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "chip_width")) {
-                if (number < 64 or number > 400) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "chrome_height")) {
-                if (number < 28 or number > 84) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "window_border_width")) {
-                if (number < 1 or number > 16) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "window_inner_border_width")) {
-                if (number > 16) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "window_band_width")) {
-                if (number < 4 or number > 12) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "window_band_active_alpha")) {
-                if (number > 1) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "window_grid_cell")) {
-                if (number < 40 or number > 120) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "chrome_control_gap")) {
-                if (number > 24) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "window_title_plate_slant")) {
-                if (number > 1) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "taskbar_width") or std.mem.eql(u8, name, "taskbar_icon_width")) {
-                if (number < 36 or number > 400) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "taskbar_length")) {
-                if (number < 20 or number > 100) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "taskbar_outline_width")) {
-                if (number > 8) return error.InvalidSize;
-            }
-            if (comptime std.mem.endsWith(u8, name, "_alpha") or std.mem.endsWith(u8, name, "_opacity") or std.mem.eql(u8, name, "dialog_glyph_lift")) {
-                if (number > 1) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "image_checker_size")) {
-                if (number < 1 or number > 128) return error.InvalidSize;
-            }
-            if (comptime std.mem.eql(u8, name, "scrollbar_rest_width") or std.mem.eql(u8, name, "scrollbar_active_width")) {
-                if (number < 0.25 or number > 1.125) return error.InvalidSize;
-            }
+            const range = comptime numberRange(name);
+            if (!std.math.isFinite(number) or number < range.min or number > range.max) return error.InvalidSize;
             @field(values, name) = number;
             return;
         }
@@ -281,7 +259,7 @@ pub fn appendLine(allocator: Allocator, buf: *std.ArrayList(u8), comptime fmt: [
     try buf.appendSlice(allocator, try std.fmt.bufPrint(&line, fmt, args));
 }
 
-/// A colour as written: 8-bit channels and alpha to three decimals.
+/// A color as written: 8-bit channels and alpha to three decimals.
 pub fn quantize(color: [4]f32) [4]u32 {
     var channels: [4]u32 = undefined;
     for (0..3) |i| channels[i] = @intFromFloat(@round(std.math.clamp(color[i], 0, 1) * 255));
@@ -346,7 +324,7 @@ pub fn writeDiff(allocator: Allocator, buf: *std.ArrayList(u8), values: Theme, d
     }
     // Written only when set: an emitted value would pin these to the accent of
     // whichever palette happened to be current, turning "follow the accent"
-    // into a fixed colour on the first save.
+    // into a fixed color on the first save.
     inline for (optional_color_keys) |name| {
         const actual = @field(values, name);
         const original = @field(defaults, name);

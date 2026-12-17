@@ -38,7 +38,7 @@ pub const Snapshot = struct {
     }
 };
 
-pub fn sample(cancelled: *const std.atomic.Value(u64), generation: u64) !*Snapshot {
+pub fn sample(canceled: *const std.atomic.Value(u64), generation: u64) !*Snapshot {
     const snapshot = try a.create(Snapshot);
     snapshot.* = .{ .arena = .init(a), .processes = &.{}, .at_ns = proc.nowNs(), .cpu = null, .memory = null };
     errdefer snapshot.deinit();
@@ -73,7 +73,7 @@ pub fn sample(cancelled: *const std.atomic.Value(u64), generation: u64) !*Snapsh
         }
     } else |_| {}
     while (list.next()) |pid| {
-        if (cancelled.load(.acquire) != generation) return error.Cancelled;
+        if (canceled.load(.acquire) != generation) return error.Canceled;
         if (rows.items.len >= 131072) {
             snapshot.truncated = true;
             break;

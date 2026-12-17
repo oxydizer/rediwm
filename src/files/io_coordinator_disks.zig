@@ -5,7 +5,7 @@
 //! on a USB hard disk, a limit of 1 made the bench 21 % slower (96.9 s
 //! against 76.7 s). Writes land in the page cache and reach the disk in the
 //! kernel's order, so parallel copies do not thrash it, and one at a time
-//! leaves the disk idle between units and serialises the per-file syncs. A partition, a btrfs
+//! leaves the disk idle between units and serializes the per-file syncs. A partition, a btrfs
 //! subvolume and a FUSE filesystem on a disk (ntfs-3g, exfat-fuse) all count
 //! against that disk.
 //!

@@ -21,7 +21,7 @@ fn ready(fd: c_int, events: c_short, cancel: c_int, deadline: i64) !void {
             return error.ConnectionFailed;
         }
         if (polled == 0) return error.Timeout;
-        if (fds[1].revents != 0) return error.Cancelled;
+        if (fds[1].revents != 0) return error.RequestCanceled;
         if (fds[0].revents != 0) return;
     }
 }
@@ -282,7 +282,7 @@ fn connectTcp(io: ?std.Io, target: endpoint.Endpoint, cancel: c_int, deadline: i
         if (err == .INPROGRESS or err == .AGAIN) {
             connected(fd, cancel, deadline) catch |failure| {
                 _ = c.close(fd);
-                if (failure == error.Timeout or failure == error.Cancelled) return failure;
+                if (failure == error.Timeout or failure == error.RequestCanceled) return failure;
                 continue;
             };
             return fd;
@@ -420,10 +420,10 @@ test "DNS cancellation joins the resolver without waiting for its timeout" {
     defer _ = c.close(started);
     Slow.started = started;
     defer Slow.started = -1;
-    const canceller = try std.Thread.spawn(.{}, Slow.cancelWhenStarted, .{ started, cancel });
-    defer canceller.join();
+    const canceler = try std.Thread.spawn(.{}, Slow.cancelWhenStarted, .{ started, cancel });
+    defer canceler.join();
     const start = nowMs();
-    try t.expectError(error.Cancelled, requestIo(t.allocator, io, "slow.invalid:631", "/", "test", cancel));
+    try t.expectError(error.RequestCanceled, requestIo(t.allocator, io, "slow.invalid:631", "/", "test", cancel));
     try t.expect(nowMs() - start < 1000);
 }
 

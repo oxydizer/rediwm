@@ -24,7 +24,7 @@ fn simulated(_: ?*anyopaque, agent: *Agent, event: helper.Event) void {
         .success => "success\n",
         .failure => "failure\n",
         .transport_error => "transport-error\n",
-        .cancelled => "cancelled\n",
+        .canceled => "canceled\n",
     };
     _ = std.posix.system.write(1, line.ptr, line.len);
 }
@@ -91,7 +91,7 @@ pub fn main(init: std.process.Init) !void {
     const agent = try Agent.create(std.heap.c_allocator, display.getEventLoop(), init.minimal.environ, null, state) orelse return;
     defer agent.destroy();
     input_agent = agent;
-    // Only this fixture honours an environment override; the compositor takes
+    // Only this fixture honors an environment override; the compositor takes
     // the socket from `[polkit] helper_socket`.
     if (init.minimal.environ.getPosix("REDIWM_POLKIT_HELPER_SOCKET")) |path| agent.helper_socket = path;
     next_socket = init.minimal.environ.getPosix("REDIWM_TEST_NEXT_HELPER_SOCKET") orelse "";

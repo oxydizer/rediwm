@@ -1,4 +1,4 @@
-//! Balanced rows of aspect-preserving previews. Short rows are centred and
+//! Balanced rows of aspect-preserving previews. Short rows are centered and
 //! extra windows go in the bottom rows: four is 2+2, five is 2+3. Margins and
 //! gaps are kept small so the previews fill as much of the output as they can.
 const std = @import("std");

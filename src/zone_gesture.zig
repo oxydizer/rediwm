@@ -78,10 +78,10 @@ pub fn swipe(self: *Self, input: *Input, dx: f64, dy: f64) void {
     zone.pan_y = limit(zones.f(self.start.pan_y) + self.dy);
     zones.panChanged(input.server, self.slot);
 }
-pub fn end(input: *Input, cancelled: bool) void {
+pub fn end(input: *Input, canceled: bool) void {
     const gesture = input.zone_gesture orelse return;
     input.zone_gesture = null;
-    if (cancelled) if (zones.edit(&input.server.world.workspaces, gesture.slot)) |zone| {
+    if (canceled) if (zones.edit(&input.server.world.workspaces, gesture.slot)) |zone| {
         zone.* = gesture.start;
         zones.changed(input.server, gesture.slot);
     };

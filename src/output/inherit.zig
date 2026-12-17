@@ -15,7 +15,7 @@
 //!   pass converts it like HDR client content. `Reveal` fades this node out
 //!   where it would fade a black veil (`setVeil`), then `release` drops it.
 //!   Night light follows that fade from neutral (the greeter has none) to its
-//!   temperature, so the hand-over has no colour step.
+//!   temperature, so the hand-over has no color step.
 //!
 //! Anything that fails leaves the black veil, as before.
 

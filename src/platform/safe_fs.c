@@ -109,13 +109,13 @@ struct removal {
     uint64_t mount;
 };
 
-static int cancelled(struct removal *state) {
+static int canceled(struct removal *state) {
     return state->cancel && state->cancel(state->context);
 }
 
 static int remove_entry(int parent, const char *name, const struct rediwm_fs_identity *expected,
                         unsigned depth, struct removal *state) {
-    if (cancelled(state)) return ECANCELED;
+    if (canceled(state)) return ECANCELED;
     if (!depth) return EOVERFLOW;
     struct open_how how = {
         .flags = O_PATH | O_NOFOLLOW | O_CLOEXEC,
@@ -140,7 +140,7 @@ static int remove_entry(int parent, const char *name, const struct rediwm_fs_ide
         DIR *stream = fdopendir(fd);
         if (!stream) { err = errno; close(fd); goto done; }
         for (;;) {
-            if (cancelled(state)) { err = ECANCELED; break; }
+            if (canceled(state)) { err = ECANCELED; break; }
             errno = 0;
             struct dirent *entry = readdir(stream);
             if (!entry) { err = errno; break; }
@@ -156,7 +156,7 @@ static int remove_entry(int parent, const char *name, const struct rediwm_fs_ide
         if (closedir(stream) < 0 && !err) err = errno;
         if (err) goto done;
     }
-    if (cancelled(state)) { err = ECANCELED; goto done; }
+    if (canceled(state)) { err = ECANCELED; goto done; }
     err = check_name(parent, name, &actual);
     if (err) goto done;
     if (state->removed == UINT64_MAX) { err = EOVERFLOW; goto done; }

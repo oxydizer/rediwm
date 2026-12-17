@@ -32,11 +32,11 @@
 @@ -432,0 +451,22 @@
 +      break;
 +
-+    case 58: { // Underline colour: 58:2:[space]:R:G:B, 58;2;R;G;B or 58:5:N
++    case 58: { // Underline color: 58:2:[space]:R:G:B, 58;2;R;G;B or 58:5:N
 +      if(argcount - argi < 2)
 +        break;
 +      int palette = CSI_ARG(args[argi+1]);
-+      // Only the colon form can carry the ITU colour space before R:G:B.
++      // Only the colon form can carry the ITU color space before R:G:B.
 +      int skip = palette == 2 && argcount - argi >= 6 &&
 +        CSI_ARG_HAS_MORE(args[argi]) && CSI_ARG_HAS_MORE(args[argi+1]) && CSI_ARG_HAS_MORE(args[argi+2]) &&
 +        CSI_ARG_HAS_MORE(args[argi+3]) && CSI_ARG_HAS_MORE(args[argi+4]);
@@ -50,7 +50,7 @@
 +      break;
 +    }
 +
-+    case 59: // Underline colour default: follow the text
++    case 59: // Underline color default: follow the text
 +      ft_pen_underline_color(state, NULL);
 @@ -514,2 +554,9 @@
 -  if(state->pen.underline == VTERM_UNDERLINE_SINGLE)

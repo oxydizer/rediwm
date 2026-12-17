@@ -70,7 +70,7 @@ const Job = struct {
     }
 
     /// The cell for the result of `source`; results are in source order, so
-    /// `index` answers when the path was normalised.
+    /// `index` answers when the path was normalized.
     fn placeFor(self: *const Job, source: ?[]const u8, index: usize) ?grid.Cell {
         if (source) |path| for (self.targets) |target| {
             if (std.mem.eql(u8, target.source, path)) return target.place;

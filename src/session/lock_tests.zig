@@ -108,7 +108,7 @@ test "lock raster scales to small outputs and renders a solid accent unlock butt
         const geo = Geometry.init(@floatFromInt(size[0]), @floatFromInt(size[1]));
         const px: usize = @intFromFloat((geo.left + 15 * geo.s) * scale);
         const py: usize = @intFromFloat((geo.top + 530 * geo.s) * scale);
-        // The volume/brightness block is its own raster, bottom centre, and
+        // The volume/brightness block is its own raster, bottom center, and
         // never reaches the power buttons however small the output.
         view.syncControls(&lock, .{ .x = 0, .y = 0, .width = size[0], .height = size[1] }, scale);
         const placed = geo.controlsBox(lock.controls.height());
@@ -619,7 +619,7 @@ test "greeter appearance follows account selection and resets missing or broken 
         try login_appearance.saveTheme(a, path, tokens);
         greeter.user = 0;
         lock.applyAccountAppearance(greeter.selectedUser().?.uid);
-        // Theme serialization compares colours at 8-bit precision.
+        // Theme serialization compares colors at 8-bit precision.
         for (tokens.lock_bg, ui.theme.global.lock_bg) |want, got| try std.testing.expectApproxEqAbs(want, got, 1.0 / 255.0);
         for (tokens.lock_fg, ui.theme.global.lock_fg) |want, got| try std.testing.expectApproxEqAbs(want, got, 1.0 / 255.0);
         try std.testing.expectEqualSlices(u32, &pixels, lock.greeter_wallpaper.?.pixels);

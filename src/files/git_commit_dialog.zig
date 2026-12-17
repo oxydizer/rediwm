@@ -114,7 +114,7 @@ fn titlebarHeight() f64 {
     return @floatFromInt((chrome.Metrics{}).titlebarHeight());
 }
 
-/// The undragged panel, centred in the window.
+/// The undragged panel, centered in the window.
 pub fn centeredPanel(w: i32, h: i32, file_count: usize) header.Rect {
     return panelAndRows(w, h, file_count).panel;
 }

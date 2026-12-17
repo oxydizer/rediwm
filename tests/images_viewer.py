@@ -16,7 +16,7 @@ def run(scale):
         tmp = Path(directory)
         pictures = tmp / "Pictures"
         pictures.mkdir()
-        # Unequal coloured quadrants expose orientation, stretching and rotation.
+        # Unequal colored quadrants expose orientation, stretching and rotation.
         image = Image.new("RGB", (400, 200), (230, 40, 30))
         image.paste((30, 190, 70), (200, 0, 400, 100))
         image.paste((40, 70, 220), (0, 100, 200, 200))

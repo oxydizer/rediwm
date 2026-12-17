@@ -24,7 +24,7 @@ def isolated_environment(tmp):
 
 
 def overflow_issues(widgets):
-    """Return labelled, visible widgets whose measured text exceeds their box."""
+    """Return labeled, visible widgets whose measured text exceeds their box."""
     issues = []
     for widget in widgets:
         if not widget.get("label") or not widget.get("visible"):

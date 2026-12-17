@@ -3,7 +3,7 @@
 //! Under Clear Air a tray item is painted as two rasters of the same box: its
 //! body (the hover pill) and, above it, its monochrome glyph alone. Only the
 //! glyph layer names the bar's glass, so the pass draws it black or white while
-//! the body keeps its colours. With no glass named, the pair composites to the
+//! the body keeps its colors. With no glass named, the pair composites to the
 //! single raster painted otherwise (`over`), so nothing changes visibly.
 //!
 //! Pure: what `paint.zig` and `syncMaterial` decide, with no scene or server.
@@ -19,10 +19,10 @@ pub fn wanted(material_enabled: bool, clear_air: bool, has_glass: bool) bool {
 
 /// What a tray glyph shows now, as far as adaptation goes.
 pub const Glyph = struct {
-    /// A semantic colour: muted volume, offline network (its blink included).
+    /// A semantic color: muted volume, offline network (its blink included).
     alert: bool = false,
     /// Transfers in any state but the plain idle arrow: the arc and dots keep
-    /// their colours, so the item is painted as one raster.
+    /// their colors, so the item is painted as one raster.
     busy: bool = false,
 };
 
@@ -116,7 +116,7 @@ test "over composites premultiplied pixels as the pass blends them" {
     try std.testing.expectEqual(@as(u32, 0xff808080), over(0x80808080, 0xff000000));
 }
 
-/// Custom artwork keeps its colours unless the theme explicitly opts in.
+/// Custom artwork keeps its colors unless the theme explicitly opts in.
 pub fn startAdapts(layers: bool, custom: bool, opt_in: bool) bool {
     return layers and (!custom or opt_in);
 }

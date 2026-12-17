@@ -101,7 +101,7 @@ test "endpoint wire: lines split across reads, several per read, and an overlong
     try std.testing.expectError(error.TooLong, long.next(&out));
 }
 
-test "endpoint wire: responses are one line and recognised" {
+test "endpoint wire: responses are one line and recognized" {
     const ok = try wire.formatOk(allocator, "launch");
     defer allocator.free(ok);
     try std.testing.expect(ok[ok.len - 1] == '\n');

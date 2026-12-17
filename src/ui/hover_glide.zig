@@ -71,9 +71,9 @@ pub const Glide = struct {
     /// an invisible highlight is not a change.
     pub fn step(self: *Glide, now_ms: i64, col_q: f32, row_q: f32) bool {
         const next: Frame = .{
-            .col = quantised(self.col, now_ms, col_q),
-            .row = quantised(self.row, now_ms, row_q),
-            .alpha = quantised(self.alpha, now_ms, anim.rasterAlphaQuantum()),
+            .col = quantized(self.col, now_ms, col_q),
+            .row = quantized(self.row, now_ms, row_q),
+            .alpha = quantized(self.alpha, now_ms, anim.rasterAlphaQuantum()),
         };
         const drawn = self.frame.alpha > 0 or next.alpha > 0;
         const changed = drawn and !std.meta.eql(next, self.frame);
@@ -93,7 +93,7 @@ pub const Glide = struct {
     }
 
     /// In flight, snapped to `quantum`; at rest, the exact endpoint.
-    fn quantised(animation: anim.Anim, now_ms: i64, quantum: f32) f32 {
+    fn quantized(animation: anim.Anim, now_ms: i64, quantum: f32) f32 {
         const value = animation.value(now_ms);
         return if (animation.settled(now_ms)) value else @round(value / quantum) * quantum;
     }

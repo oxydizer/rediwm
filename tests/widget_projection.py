@@ -24,7 +24,7 @@ def config(focus):
     return BASE + f'projection_widget_focus = {str(focus).lower()}\n'
 
 
-def centre(box):
+def center(box):
     return box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
 
 
@@ -61,12 +61,12 @@ def run(binary, scale):
                     return [pixel(mid + dx, box["y"] - dy) for dx in (-2, 0, 2) for dy in (1, 2, 3)]
 
                 def look_at(box, outside):
-                    ipc.move_cursor(*centre(box))
+                    ipc.move_cursor(*center(box))
                     # Eased in within 140 ms.
                     time.sleep(0.3)
                     ipc.wait_for_frame()
                     # Just outside the control's top edge, and its middle.
-                    return edge_pixels(box), pixel(*centre(box)), \
+                    return edge_pixels(box), pixel(*center(box)), \
                         [ipc.hit_test(*p).get("target_type") for p in outside]
 
                 widgets = open_menu(False)
@@ -78,7 +78,7 @@ def run(binary, scale):
                 menu_bottom = menu["y"] + menu["height"]
                 assert start["y"] - menu_bottom >= 6, "no clear gap below the menu"
                 src_x = start["x"] + start["width"] / 2
-                dst_x, dst_y = centre(button)
+                dst_x, dst_y = center(button)
 
                 def cone_pixels():
                     # Read outside both the menu and the taskbar. Only the
@@ -93,7 +93,7 @@ def run(binary, scale):
                         pixels.extend(res.get("SamplePixels", res)["pixels"])
                     return pixels
 
-                probes = [centre(button), centre(other), (menu["x"] + 10, menu["y"] + 10)]
+                probes = [center(button), center(other), (menu["x"] + 10, menu["y"] + 10)]
                 plain_edge, plain_middle, plain_hits = look_at(button, probes)
                 plain_cone = cone_pixels()
 
@@ -102,7 +102,7 @@ def run(binary, scale):
                 assert cone_pixels() != plain_cone, "no hover cone with emitter smoke off"
                 assert lit_hits == plain_hits, "widget projection changed where input lands"
                 assert lit_edge != plain_edge, "no outline around the hovered control"
-                # No fill over the control: its middle keeps its colour.
+                # No fill over the control: its middle keeps its color.
                 channels = lambda p: [(p >> s) & 0xFF for s in (16, 8, 0)]
                 worst = max(abs(a - b) for a, b in zip(channels(lit_middle), channels(plain_middle)))
                 assert worst <= 24, f"the effect washed over the control ({worst})"
@@ -113,7 +113,7 @@ def run(binary, scale):
                 assert ipc.get_perf()["panel_paints"] == 0, "the menu repainted with a settled hover outline"
 
                 # Move to the next control, then away. The outline retracts.
-                ipc.move_cursor(*centre(other))
+                ipc.move_cursor(*center(other))
                 time.sleep(0.5)
                 ipc.move_cursor(menu["x"] + menu["width"] + 40, menu["y"] + 10)
                 time.sleep(0.6)

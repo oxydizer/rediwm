@@ -1,4 +1,4 @@
-//! Taskbar paint helpers: colours, fills and signed-distance shapes.
+//! Taskbar paint helpers: colors, fills and signed-distance shapes.
 
 const std = @import("std");
 const Taskbar = @import("../Taskbar.zig");

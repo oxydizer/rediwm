@@ -6,7 +6,7 @@
 //! launcher exits; otherwise the launch becomes that process. The socket name
 //! carries a hash of `WAYLAND_DISPLAY`, so a nested session has its own Files,
 //! and it stays outside the compositor's `rediwm-*.sock` discovery. A lock
-//! file serialises the decision, as for the editor (`editor/instance.zig`).
+//! file serializes the decision, as for the editor (`editor/instance.zig`).
 //!
 //! The endpoint thread owns the listening socket and every connection, all
 //! non-blocking. It never touches the Manager, a window or the display. An

@@ -17,7 +17,7 @@ fn less(_: void, lhs: [:0]const u8, rhs: [:0]const u8) bool {
 fn run(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
     if (args.len < 2 or std.mem.eql(u8, std.mem.span(args[1]), "--help") or std.mem.eql(u8, std.mem.span(args[1]), "-h")) {
-        std.debug.print("Usage: rediwm-images IMAGE [IMAGE ...]\n\nSpace/Esc: close   Left/Right: browse   R: rotate   C: crop\nEnter: apply crop   Ctrl+S: save PNG copy   Ctrl+Z: undo edits\nDelete: move to Trash   Mouse wheel over thumbnails: scroll\n+/-: zoom   F/0: fit   1: actual pixels   Drag: pan\n\nOne image opens with neighbouring images from its folder.\nGIF and other animated formats show a still frame.\n", .{});
+        std.debug.print("Usage: rediwm-images IMAGE [IMAGE ...]\n\nSpace/Esc: close   Left/Right: browse   R: rotate   C: crop\nEnter: apply crop   Ctrl+S: save PNG copy   Ctrl+Z: undo edits\nDelete: move to Trash   Mouse wheel over thumbnails: scroll\n+/-: zoom   F/0: fit   1: actual pixels   Drag: pan\n\nOne image opens with neighboring images from its folder.\nGIF and other animated formats show a still frame.\n", .{});
         return;
     }
     var paths: std.ArrayList([:0]const u8) = .empty;

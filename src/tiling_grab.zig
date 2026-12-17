@@ -43,7 +43,7 @@ const StripResize = struct {
 };
 
 /// The edges a strip resize holds. A member alone in its column has no
-/// neighbour to trade height with.
+/// neighbor to trade height with.
 fn stripResize(strip: *const scroll.Strip, key: scroll.Key, edges: wlr.Edges) ?StripResize {
     const rect = strip.rectangle(key) orelse return null;
     const horizontal = strip.direction == .horizontal;

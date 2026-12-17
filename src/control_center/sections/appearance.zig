@@ -373,7 +373,7 @@ pub const Section = struct {
     items_section_children: [3][2]Widget = undefined,
     /// What an empty well shows instead of rows.
     items_placeholder: [3][1]Widget = undefined,
-    /// Spacer, text, spacer: centred, since a lone text in a row is flexed.
+    /// Spacer, text, spacer: centered, since a lone text in a row is flexed.
     items_placeholder_body: [3][3]Widget = undefined,
     /// Rows follow `order`; `syncItems` hands each well its run of them.
     item_rows: [taskbar_items.count]Widget = undefined,
@@ -567,7 +567,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
 
     const pack_controls = buildThemePackRows(out, arena, server, matched_index);
     buildDockRows(out, server);
-    var integration = out.toolkit_integration.build(cc, .app_integration, i18n.tr("App colour integration"), .{
+    var integration = out.toolkit_integration.build(cc, .app_integration, i18n.tr("App color integration"), .{
         .kind = .container,
         .direction = .column,
         .gap = panel.metrics.row_gap,
@@ -734,7 +734,7 @@ pub const Row = enum {
 pub const row_count = @typeInfo(Row).@"enum".field_names.len;
 
 pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row, full_width: bool = false }{
-    .{ .title = i18n.msg("Themes & colours"), .rows = &.{ .theme, .taskbar_theme, .theme_pack, .icon_theme, .dark_mode, .app_colors } },
+    .{ .title = i18n.msg("Themes & colors"), .rows = &.{ .theme, .taskbar_theme, .theme_pack, .icon_theme, .dark_mode, .app_colors } },
     .{ .title = i18n.msg("Wallpaper"), .rows = &.{.wallpaper} },
     .{ .title = i18n.msg("Windows"), .full_width = true, .rows = &.{ .radius, .shadow, .edge_glow, .button_hover_glow, .inactive_dim, .window_gap, .scrollbar_width, .dialog_button_order } },
     .{ .title = i18n.msg("Window Chrome"), .full_width = true, .rows = &.{ .window_controls, .window_grid, .chrome_position, .titlebar_visibility, .tab_position, .stack_position, .other_app_chrome, .chrome_height, .window_advanced } },

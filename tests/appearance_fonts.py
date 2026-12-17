@@ -140,7 +140,7 @@ def run(external_theme):
                 appearance()
                 # Appearance's labels, descriptions and card titles must use
                 # their theme sizes, including after a live reload.
-                size_labels = ("UI font", "Apps and web pages", "Themes & colours")
+                size_labels = ("UI font", "Apps and web pages", "Themes & colors")
                 def text_heights():
                     return tuple(next(w for w in widgets() if w.get("label") == label)["box"]["height"]
                                  for label in size_labels)

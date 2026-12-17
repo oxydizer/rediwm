@@ -139,7 +139,7 @@ is the codebase's established mechanism and adds no dependency.
   / `--save` behavior, which does not change.
 * **Settings**: no Control Center text describes capture save locations
   (only shortcut names/descriptions in
-  `control_center/sections/shortcut_catalogue.zig`).
+  `control_center/sections/shortcut_catalog.zig`).
 * **Translations**: the path is passed untranslated as the notification
   body; no msgid changes are needed for the destination change.
 
@@ -306,7 +306,7 @@ the updated suites: `tests/screenshot_tool.py`,
 screenshot (region and full output) lands in the XDG destination with the new
 name and reaches the clipboard; a same-second repeat suffixes correctly; an
 explicit `--path` behaves exactly as before; a recording started, stopped
-and cancelled behaves as specified; a failed recording (failpoints) leaves
+and canceled behaves as specified; a failed recording (failpoints) leaves
 no destination file and its staging file is gone; a user-created file at
 the base name stays untouched. ReleaseSafe qualification is deferred to PR
 preparation.
@@ -377,7 +377,7 @@ automated tests never read the developer's real XDG configuration.
 | Midnight / year transition → correct local date | unit fixed-epoch test |
 | Explicit output path → caller behavior preserved | `screenshot_regressions.py` IPC path cases, msg CLI, direct recorder spawns |
 | Failed capture → removes only its staging file | `recording.py` failed-capture cleanup (squatters survive), unit |
-| Cancelled recording → correct cleanup | `recording.py` cancel case |
+| Canceled recording → correct cleanup | `recording.py` cancel case |
 | Notification names the actual capture | `recording.py` intervening-writer notification assert, unit publish return |
 | Suffix exhaustion → safe failure, nothing overwritten | unit exhaustion test |
 | Existing captures → untouched | by construction (no-replace publication), `recording.py` squatters |

@@ -58,7 +58,7 @@ pub const PendingCompare = struct {
     }
 };
 
-/// Opens `path` side by side with the text of `other`, labelled `label`.
+/// Opens `path` side by side with the text of `other`, labeled `label`.
 /// Files hands over the committed version as a private file named
 /// `rediwm-files-compare-*`, which is removed once read; any other file (a
 /// compare asked for by hand) is only read. The tab is the file's own, so an
@@ -139,7 +139,7 @@ pub fn sync(self: *App) void {
             self.failure(err);
             return;
         }
-        if (job.cancelled) {
+        if (job.canceled) {
             self.close_all = false;
             return;
         }

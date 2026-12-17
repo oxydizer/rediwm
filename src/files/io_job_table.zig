@@ -45,13 +45,13 @@ pub const State = enum(u8) {
     completed,
     completed_with_errors,
     failed,
-    cancelled,
+    canceled,
     /// A finished download sharing what it has: done, but still working.
     seeding,
 
     pub fn isTerminal(self: State) bool {
         return switch (self) {
-            .completed, .completed_with_errors, .failed, .cancelled => true,
+            .completed, .completed_with_errors, .failed, .canceled => true,
             else => false,
         };
     }

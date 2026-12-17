@@ -39,7 +39,7 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   `python3 tests/wallpaper_codec.py` checks that and every variant against
   Pillow (`--sanitize` adds ASan/UBSan). The Files and Images apps still fall
   back to GdkPixbuf for formats their codecs lack (`src/files/AGENTS.md`).
-* `png.zig` reads only 8-bpc non-interlaced truecolour(+alpha).
+* `png.zig` reads only 8-bpc non-interlaced truecolor(+alpha).
 
 ## Memory
 

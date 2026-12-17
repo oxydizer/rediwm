@@ -3,8 +3,8 @@
 
 Under Clear Air, adaptive controls (now the clock; later the tray, the start
 logo, chip titles and the battery outline) are drawn black over light content
-and white over dark, each control in one colour. This harness checks that
-behaviour on a private headless compositor with deterministic backgrounds,
+and white over dark, each control in one color. This harness checks that
+behavior on a private headless compositor with deterministic backgrounds,
 and asserts it on pixels read back from the composited buffer.
 
 Backgrounds are solid wallpapers and solid static windows (zoom_client.c
@@ -13,7 +13,7 @@ white glyph has:
   * light: 0xD8 gray (relative luminance 0.69, far above the 0.179 threshold);
   * dark: 0x28 gray (0.02, far below it).
 So a pixel darker than 24 or brighter than 231 can only be glyph ink, and a
-control's colour is read from which extreme its pixels reach (`polarity`).
+control's color is read from which extreme its pixels reach (`polarity`).
 
 Each scenario runs in its own session, under one or more profiles:
   scale1     one output at scale 1
@@ -26,7 +26,7 @@ of every output, the sampled control crops, the measurements and the
 compositor log go to the artifacts directory. The exit status is 1 when
 anything failed.
 
-Headless runs check behaviour only, including that adaptive contrast adds no
+Headless runs check behavior only, including that adaptive contrast adds no
 idle frames to an equivalent baseline. They are not performance
 measurements: GPU timing on physical outputs (the D5 checkpoint) runs
 natively, reusing `Session` and `WORKLOADS` from this module.
@@ -71,7 +71,7 @@ DARK = 0x28
 # Ink: pixels a glyph alone can produce over LIGHT/DARK backgrounds.
 INK_DARK = 24
 INK_BRIGHT = 231
-# Ink pixels needed before a colour counts, and stray pixels of the other
+# Ink pixels needed before a color counts, and stray pixels of the other
 # extreme tolerated (none expected; a couple guard against filtering seams).
 MIN_INK = 12
 STRAY_INK = 2
@@ -113,7 +113,7 @@ class Control:
     name: str      # for verdicts and artifacts
     widget: str    # name in the taskbar widget tree
     batch: str     # the batch that made it adaptive
-    # Whether it shows a semantic colour now (an alert), which it keeps.
+    # Whether it shows a semantic color now (an alert), which it keeps.
     alert: Optional[Callable[["Session"], bool]] = None
 
 
@@ -174,7 +174,7 @@ class Sample:
         return dark, bright
 
     def polarity(self) -> str:
-        """'black', 'white', 'mixed' (both colours at once) or 'none' (no ink)."""
+        """'black', 'white', 'mixed' (both colors at once) or 'none' (no ink)."""
         dark, bright = self.ink()
         if dark >= MIN_INK and bright <= STRAY_INK:
             return "black"
@@ -186,7 +186,7 @@ class Sample:
 
     def unchanged(self, other: "Sample", tolerance: int = 16) -> int:
         """Pixels equal (within `tolerance`) in both samples of one scene over
-        different backgrounds: fully covered ink in a colour of its own. The
+        different backgrounds: fully covered ink in a color of its own. The
         backgrounds differ by about 176 levels and adaptive ink by 255."""
         check(self.width == other.width and self.height == other.height, "samples of different sizes")
         return sum(max(abs(a[i] - b[i]) for i in range(3)) <= tolerance for a, b in zip(self.pixels, other.pixels))
@@ -608,26 +608,26 @@ def scenario(profiles: Tuple[str, ...] = tuple(PROFILES), options: Callable[[], 
     return register
 
 
-def expect_colour(session: Session, control: Control, sample: Sample, adaptive_expected: str, what: str) -> None:
+def expect_color(session: Session, control: Control, sample: Sample, adaptive_expected: str, what: str) -> None:
     polarity = sample.polarity()
     if session.adapts(control):
         check(polarity == adaptive_expected, f"{what}: {polarity} (ink dark/bright {sample.ink()}), "
               f"expected {adaptive_expected}")
     else:
-        check(polarity != "mixed", f"{what}: drawn in two colours at once (ink {sample.ink()})")
+        check(polarity != "mixed", f"{what}: drawn in two colors at once (ink {sample.ink()})")
 
 
-def expect_theme_colour(light: Sample, dark: Sample, what: str) -> None:
-    """Without adaptation the control keeps its theme colour whatever lies below:
+def expect_theme_color(light: Sample, dark: Sample, what: str) -> None:
+    """Without adaptation the control keeps its theme color whatever lies below:
     its fully covered ink is the same over a light and a dark background."""
     same = light.unchanged(dark)
-    check(same >= MIN_INK, f"{what}: only {same} pixels keep their colour between light and dark "
+    check(same >= MIN_INK, f"{what}: only {same} pixels keep their color between light and dark "
           f"backgrounds (polarity {light.polarity()} / {dark.polarity()}); the ink follows the background")
 
 
 def expect_uniform(sample: Sample, what: str) -> None:
     check(sample.polarity() in ("black", "white"),
-          f"{what}: {sample.polarity()} (ink dark/bright {sample.ink()}), expected one colour")
+          f"{what}: {sample.polarity()} (ink dark/bright {sample.ink()}), expected one color")
 
 
 def same_minute(action: Callable[[], object]):
@@ -649,12 +649,12 @@ def light_dark(session: Session) -> None:
             where = f"{control.name} on {output['name']}"
             session.background(LIGHT)
             light = session.control(output, control, "light")
-            expect_colour(session, control, light, "black", f"{where} over light")
+            expect_color(session, control, light, "black", f"{where} over light")
             session.background(DARK)
             dark = session.control(output, control, "dark")
-            expect_colour(session, control, dark, "white", f"{where} over dark")
+            expect_color(session, control, dark, "white", f"{where} over dark")
             if not session.adapts(control):
-                expect_theme_colour(light, dark, where)
+                expect_theme_color(light, dark, where)
 
 
 def compare_with_full_redraw(session: Session, output: dict, box: dict, label: str, what: str) -> Sample:
@@ -673,16 +673,16 @@ def compare_with_full_redraw(session: Session, output: dict, box: dict, label: s
     return partial
 
 
-def expect_one_colour(session: Session, control: Control, sample: Sample, what: str) -> None:
+def expect_one_color(session: Session, control: Control, sample: Sample, what: str) -> None:
     if session.adapts(control):
         expect_uniform(sample, what)
     else:
-        check(sample.polarity() != "mixed", f"{what}: two colours at once (ink {sample.ink()})")
+        check(sample.polarity() != "mixed", f"{what}: two colors at once (ink {sample.ink()})")
 
 
 @scenario()
 def mixed(session: Session) -> None:
-    """Half light, half dark below a control: one colour for all of it, equal
+    """Half light, half dark below a control: one color for all of it, equal
     to a full redraw of the same scene."""
     session.background(LIGHT)
     dark = session.window("mixed", DARK)
@@ -692,13 +692,13 @@ def mixed(session: Session) -> None:
                 session.cover(dark, output, box, left, right)
                 what = f"{control.name} on {output['name']}, dark under [{left}, {right})"
                 partial = compare_with_full_redraw(session, output, box, f"mixed-{control.name}-{output['name']}", what)
-                expect_one_colour(session, control, partial, what)
+                expect_one_color(session, control, partial, what)
     session.park(dark)
 
 
 @scenario(profiles=("scale1", "scale1.5", "rotated"))
 def moving(session: Session) -> None:
-    """A dark window crossing a control over a light background: one colour at
+    """A dark window crossing a control over a light background: one color at
     every step, white while it covers the control, black before and after."""
     session.background(LIGHT)
     dark = session.window("moving", DARK)
@@ -711,7 +711,7 @@ def moving(session: Session) -> None:
             left = -1.4 + 2.8 * step / steps
             session.cover(dark, output, box, left, left + 1.4)
             sample = session.sample(output, box, f"moving-{step:02d}-{control.name}")
-            expect_one_colour(session, control, sample, f"{control.name}, dark window at {left:+.2f} of its width")
+            expect_one_color(session, control, sample, f"{control.name}, dark window at {left:+.2f} of its width")
             seen.append(sample.polarity())
         session.notes[f"moving {control.name}"] = seen
         if session.adapts(control):
@@ -723,7 +723,7 @@ def moving(session: Session) -> None:
 @scenario(profiles=("scale1", "scale1.5"))
 def partial_damage(session: Session) -> None:
     """Changes under part of the bar re-take the blur; each control stays one
-    colour and equals a full redraw."""
+    color and equals a full redraw."""
     session.background(LIGHT)
     patch = session.window("patch", DARK)
     output = session.outputs()[0]
@@ -739,7 +739,7 @@ def partial_damage(session: Session) -> None:
                 session.cover(patch, output, box, -0.4, 0.7)
             what = f"{control.name}, {name} damage"
             partial = compare_with_full_redraw(session, output, box, f"partial-{name}-{control.name}", what)
-            expect_one_colour(session, control, partial, what)
+            expect_one_color(session, control, partial, what)
             if name == "far" and session.adapts(control):
                 check(partial.polarity() == "black", f"{what}: {partial.polarity()}, expected black")
     session.park(patch)
@@ -758,10 +758,10 @@ def outputs_independent(session: Session) -> None:
         for control, box in session.shown(covered):
             session.cover(dark, covered, box, -0.4, 1.4)
             under = session.control(covered, control, "covered")
-            expect_colour(session, control, under, "white", f"{control.name} on {covered['name']} over dark")
+            expect_color(session, control, under, "white", f"{control.name} on {covered['name']} over dark")
             if session.control_box(other, control) is not None:
                 beside = session.control(other, control, "uncovered")
-                expect_colour(session, control, beside, "black", f"{control.name} on {other['name']} over light")
+                expect_color(session, control, beside, "black", f"{control.name} on {other['name']} over light")
     session.park(dark)
 
 
@@ -774,7 +774,7 @@ def on_bar(session: Session, output: dict, box: dict) -> bool:
           options=lambda: Options(auto_hide=True, animations=True))
 def auto_hide_reveal(session: Session) -> None:
     """While the bar slides in and out, a control is never drawn in the wrong
-    colour, and it is correct once shown."""
+    color, and it is correct once shown."""
     output = session.outputs()[0]
     name = output["name"]
     middle = (output["logical_width"] // 2, output["logical_height"] // 2)
@@ -798,7 +798,7 @@ def auto_hide_reveal(session: Session) -> None:
             session.settle(3)
             shown = session.control(output, control, f"revealed-{gray:02x}")
             session.notes[f"reveal {control.name} over {gray:#x}"] = seen + [shown.polarity()]
-            expect_colour(session, control, shown, expected, f"{control.name} after the reveal over {gray:#x}")
+            expect_color(session, control, shown, expected, f"{control.name} after the reveal over {gray:#x}")
             # Hiding again: no ink is left behind where the bar was.
             session.ipc.move_cursor(*middle, output=name)
             wait_until(lambda: not on_bar(session, output, box), "the bar to hide again", timeout=6)
@@ -833,12 +833,12 @@ def material_switching(session: Session) -> None:
                       f"{what}: {light.polarity()} over light, {dark.polarity()} over dark; expected black, white "
                       "(if only a later bar update fixes it, configuration reload does not resync the material)")
             else:
-                expect_theme_colour(light, dark, what)
+                expect_theme_color(light, dark, what)
 
 
 @scenario(profiles=("scale1", "scale1.5"))
 def start_logo_policy(session: Session) -> None:
-    """Custom artwork retains colour by default and adapts only on opt-in."""
+    """Custom artwork retains color by default and adapts only on opt-in."""
     output = session.outputs()[0]
     control = next(c for c in CONTROLS if c.name == "start")
     check(session.control_box(output, control) is not None, "Start control missing")
@@ -857,25 +857,25 @@ def start_logo_policy(session: Session) -> None:
         if enabled and session.adaptive:
             check(light.polarity() == "black" and dark.polarity() == "white",
                   "opted-in Start logo did not adapt")
-            check(red_ink(light) == 0 and red_ink(dark) == 0, "custom colour leaked into adaptive logo")
+            check(red_ink(light) == 0 and red_ink(dark) == 0, "custom color leaked into adaptive logo")
         else:
             check(red_ink(light) >= MIN_INK and red_ink(dark) >= MIN_INK,
-                  "custom Start colour was not preserved")
+                  "custom Start color was not preserved")
     session.reconfigure(start_logo="", start_adaptive=False)
     light, dark = material_states(session, control, output, "builtin-restored")
-    expect_colour(session, control, light, "black", "restored Start over light")
-    expect_colour(session, control, dark, "white", "restored Start over dark")
+    expect_color(session, control, light, "black", "restored Start over light")
+    expect_color(session, control, dark, "white", "restored Start over dark")
 
 
 @scenario(profiles=("scale1",), options=lambda: Options(no_glass=True))
 def no_glass_fallback(session: Session) -> None:
-    """Clear Air without any glass backdrop keeps the theme colour (and the
+    """Clear Air without any glass backdrop keeps the theme color (and the
     tray its single raster)."""
     output = session.outputs()[0]
     for control, _ in session.shown(output):
         light, dark = material_states(session, control, output, f"no-glass-{control.name}")
-        expect_theme_colour(light, dark, f"{control.name} without glass")
-        check(light.polarity() != "mixed" and dark.polarity() != "mixed", f"{control.name}: two colours at once")
+        expect_theme_color(light, dark, f"{control.name} without glass")
+        check(light.polarity() != "mixed" and dark.polarity() != "mixed", f"{control.name}: two colors at once")
 
 
 def tray_controls(session: Session, output: dict) -> List[Tuple[Control, dict]]:
@@ -888,7 +888,7 @@ def tray_controls(session: Session, output: dict) -> List[Tuple[Control, dict]]:
 @scenario(profiles=("scale1", "scale1.5"), options=lambda: Options(animations=True))
 def tray_hover(session: Session) -> None:
     """Hovering a tray item animates its pill under the glyph. Over glass near
-    the threshold the item stays one colour in every frame sampled and turns at
+    the threshold the item stays one color in every frame sampled and turns at
     most once on the way in and once on the way out."""
     output = session.outputs()[0]
     name = output["name"]
@@ -908,7 +908,7 @@ def tray_hover(session: Session) -> None:
                 while time.monotonic() < deadline:
                     sample = session.sample(output, inner, f"hover-{direction}-{gray:02x}-{len(seen):02d}-{control.name}")
                     what = f"{control.name}, hover {direction} over {gray:#x}, frame {len(seen)}"
-                    expect_one_colour(session, control, sample, what)
+                    expect_one_color(session, control, sample, what)
                     seen.append(sample.polarity())
                 turns = sum(1 for a, b in zip(seen, seen[1:]) if a != b)
                 session.notes[f"hover {direction} {control.name} {gray:#x}"] = seen
@@ -926,7 +926,7 @@ def tray_lifecycle(session: Session) -> None:
     without = TRAY_ITEMS_HIDDEN
     for control, box in trays:
         before = session.control(output, control, "before")
-        expect_colour(session, control, before, "black", f"{control.name} before removal")
+        expect_color(session, control, before, "black", f"{control.name} before removal")
     session.reconfigure(items=without)
     for control, box in trays:
         check(session.control_box(output, control) is None, f"{control.name} is still shown after its removal")
@@ -935,16 +935,16 @@ def tray_lifecycle(session: Session) -> None:
     session.reconfigure(items=TASKBAR_ITEMS)
     for control, _ in trays:
         back = session.control(output, control, "returned")
-        expect_colour(session, control, back, "black", f"{control.name} after it returned")
+        expect_color(session, control, back, "black", f"{control.name} after it returned")
         session.background(DARK)
         back = session.control(output, control, "returned-dark")
-        expect_colour(session, control, back, "white", f"{control.name} after it returned, over dark")
+        expect_color(session, control, back, "white", f"{control.name} after it returned, over dark")
         session.background(LIGHT)
 
 
 @scenario(profiles=("scale1",), options=lambda: Options(audio=True))
 def tray_alert(session: Session) -> None:
-    """A muted volume keeps its danger colour; unmuted, it adapts again."""
+    """A muted volume keeps its danger color; unmuted, it adapts again."""
     output = session.outputs()[0]
     volume = next((c for c in CONTROLS if c.name == "volume"), None)
     if volume is None or session.control_box(output, volume) is None:
@@ -962,13 +962,13 @@ def tray_alert(session: Session) -> None:
             wait_until(lambda: volume_muted(session), "the volume to mute")
         session.settle(3)
         light, dark = material_states(session, volume, output, "muted")
-        expect_theme_colour(light, dark, "muted volume")
+        expect_theme_color(light, dark, "muted volume")
         session.ipc.action("toggle_mute")
         wait_until(lambda: not volume_muted(session), "the volume to unmute")
         session.settle(3)
         light, dark = material_states(session, volume, output, "unmuted")
-        expect_colour(session, volume, light, "black", "unmuted volume over light")
-        expect_colour(session, volume, dark, "white", "unmuted volume over dark")
+        expect_color(session, volume, light, "black", "unmuted volume over light")
+        expect_color(session, volume, dark, "white", "unmuted volume over dark")
     finally:
         if volume_muted(session) != initially:
             session.ipc.action("toggle_mute")

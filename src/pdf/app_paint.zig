@@ -591,7 +591,7 @@ pub fn renderSearchBar(self: *App, cr: *c.api.cairo_t) void {
 
     // Search input text
     const qtxt = self.search_editor.text.items;
-    // Half-strength white, not the shell's blue-grey `faint`.
+    // Half-strength white, not the shell's blue-gray `faint`.
     const foreground = ui_theme.global.window_fg;
     shell_ui.setSource(cr, if (qtxt.len > 0) foreground else .{ foreground[0], foreground[1], foreground[2], foreground[3] * 0.5 });
     const display_txt = if (qtxt.len > 0) qtxt else tr("Find in document...");

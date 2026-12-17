@@ -537,14 +537,14 @@ pub const Popup = struct {
             self.ensureFocusVisible();
         }
     }
-    fn navigate(self: *Popup, backwards: bool) void {
+    fn navigate(self: *Popup, backward: bool) void {
         if (self.hit_count == 0) return;
-        var index: usize = if (backwards) 0 else self.hit_count - 1;
+        var index: usize = if (backward) 0 else self.hit_count - 1;
         for (self.hits[0..self.hit_count], 0..) |h, i| if (h.focus == self.focus and ((h.focus != .row and h.focus != .security_option) or h.index == self.focus_index)) {
             index = i;
             break;
         };
-        index = (index + (if (backwards) self.hit_count - 1 else 1)) % self.hit_count;
+        index = (index + (if (backward) self.hit_count - 1 else 1)) % self.hit_count;
         const next = self.hits[index];
         self.focus = next.focus;
         self.focus_index = next.index;

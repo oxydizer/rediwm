@@ -470,11 +470,11 @@ def queue_conversations(authority):
                     child.stdin.write(value.encode())
                     if expected: status(child, expected)
                 def barrier():
-                    # Same authority connection: acknowledgement orders all preceding Begins.
+                    # Same authority connection: acknowledgment orders all preceding Begins.
                     cancel('unknown-cookie')
 
                 if scenario == 'initially-locked':
-                    command('p'); status(child, 'cancelled'); status(child, 'paused')
+                    command('p'); status(child, 'canceled'); status(child, 'paused')
                     begin('A'); begin('B'); barrier(); command('s', 'state 2 0 1')
                     assert helper.accepted == []
                     cancel('B'); done('B')
@@ -487,22 +487,22 @@ def queue_conversations(authority):
                 elif scenario == 'eof':
                     begin('A'); begin('B'); done('A')
                     status(child, 'transport-error'); status(child, 'prompt')
-                    cancel('B'); done('B'); status(child, 'cancelled')
+                    cancel('B'); done('B'); status(child, 'canceled')
                 else:
                     begin('A'); status(child, 'prompt')
                     begin('B'); begin('C'); barrier()
                     command('s', 'state 2 1 0')
                     expect_error(authority.conn, name, 'BeginAuthentication', BEGIN_SIGNATURE, args('C'), AUTH + '.Error.Cancelled')
                     if scenario == 'locked-cancel':
-                        command('p'); status(child, 'cancelled'); status(child, 'paused')
-                        cancel('A'); done('A'); status(child, 'cancelled')
+                        command('p'); status(child, 'canceled'); status(child, 'paused')
+                        cancel('A'); done('A'); status(child, 'canceled')
                         command('s', 'state 2 0 1')
                         command('r', 'resumed'); status(child, 'prompt')
                         command('a'); done('B', None); status(child, 'success'); status(child, 'prompt')
-                        cancel('C'); done('C'); status(child, 'cancelled')
+                        cancel('C'); done('C'); status(child, 'canceled')
                     elif scenario == 'queue-lock-retry':
                         cancel('B'); done('B')
-                        command('p'); status(child, 'cancelled'); status(child, 'paused')
+                        command('p'); status(child, 'canceled'); status(child, 'paused')
                         begin('D'); barrier(); command('s', 'state 2 1 1')
                         assert helper.accepted == ['A'], helper.accepted
                         cancel('D'); done('D')
@@ -511,7 +511,7 @@ def queue_conversations(authority):
                         command('a'); status(child, 'error-message'); status(child, 'prompt')
                         command('s', 'state 1 2 0')
                         command('a'); done('A', None); status(child, 'success'); status(child, 'prompt')
-                        cancel('C'); done('C'); status(child, 'cancelled')
+                        cancel('C'); done('C'); status(child, 'canceled')
                         command('s', 'state 0 0 0')
                     else:
                         # The queue is bounded at 16 waiting requests.
@@ -526,7 +526,7 @@ def queue_conversations(authority):
                             call(authority.conn, BUS, BUS_PATH, BUS, 'ReleaseName', '(s)', (AUTH,))
                             expected = AUTH + '.Error.Cancelled'
                         for cookie in ['A', 'B', 'C'] + ['Q' + str(i) for i in range(14)]: done(cookie, expected)
-                        status(child, 'cancelled')
+                        status(child, 'canceled')
                         if scenario != 'shutdown': command('s', 'state 0 0 0')
                 if helper: helper.finish()
                 stop(child)

@@ -245,7 +245,7 @@ pub fn load(a: std.mem.Allocator, base: []const u8, uid: u32) !Saved {
     if (!std.mem.startsWith(u8, bytes, "[theme]\n")) return error.InvalidTheme;
     var tokens = try theme.parse(temporary, bytes);
     tokens.start_button_icon = "";
-    // A bad image cannot prevent the colours or the login screen from loading.
+    // A bad image cannot prevent the colors or the login screen from loading.
     const image = blk: {
         const raster = readFile(a, dir, uid, "wallpaper.argb", max_wallpaper_bytes) catch break :blk null;
         defer a.free(raster);

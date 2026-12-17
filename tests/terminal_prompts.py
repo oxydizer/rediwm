@@ -5,7 +5,7 @@ from xwayland_support import wait_for
 
 CTRL, SHIFT, SPACE, UP, DOWN = 29, 42, 57, 103, 108
 
-# Two marked prompts, each a coloured row, deep in history below plain lines,
+# Two marked prompts, each a colored row, deep in history below plain lines,
 # then a live marked prompt. The keys the probe receives show which jumps
 # reached it: none on the normal screen, all on the alternate screen.
 PROBE = r"""

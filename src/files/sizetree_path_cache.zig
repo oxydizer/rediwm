@@ -44,7 +44,7 @@ pub fn touch(svc: *Service, entry: *Entry) void {
     if (entry.node != tree.no_id and svc.isVisible(entry.node)) eviction.touch(svc, entry.node, entry.access_stamp);
 }
 
-/// Called after owner records and node bindings are consistent. A cancelled
+/// Called after owner records and node bindings are consistent. A canceled
 /// dispatched job can outlive the map entry via its own reference.
 pub fn maintain(svc: *Service) void {
     var changed = false;

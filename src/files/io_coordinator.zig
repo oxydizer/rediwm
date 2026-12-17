@@ -50,7 +50,7 @@ pub const StagingCleanup = struct {
 /// A submit whose plan is being prepared on a worker.
 const Preparing = struct {
     mode: io_service.TransferMode,
-    cancelled: bool = false,
+    canceled: bool = false,
 };
 
 /// The last record written for a job, and when progress and the speed
@@ -261,7 +261,7 @@ pub const Coordinator = struct {
 
     /// Begins the drain and waits for it: no new submits, accepted ordinary
     /// work finishes, archive extractions and jobs no one can answer are
-    /// cancelled, then the thread tears the Runtime down and exits. The
+    /// canceled, then the thread tears the Runtime down and exits. The
     /// caller is the process owner after every window is gone (threading §10).
     pub fn deinit(self: *Coordinator) void {
         self.service.beginShutdown();
@@ -582,7 +582,7 @@ pub const Coordinator = struct {
     }
 
     /// Ends a job that never left `planning`: discards it and retires its
-    /// record as cancelled or failed.
+    /// record as canceled or failed.
     pub fn endPlanningJob(self: *Coordinator, job_id: JobId, state: io_service.JobState, err: ?anyerror) void {
         _ = self.runtime.manager.discardPlanningJob(job_id);
         var entry = self.published.fetchRemove(job_id) orelse return;
@@ -626,7 +626,7 @@ pub const Coordinator = struct {
             .resume_job => try self.runtime.manager.resumeJob(command.job_id),
             .cancel_job => if (self.cancelDeletion(command.job_id)) {} else if (self.preparing.getPtr(command.job_id)) |preparing| {
                 // Still being prepared: the plan is discarded on return.
-                preparing.cancelled = true;
+                preparing.canceled = true;
                 if (self.published.getPtr(command.job_id)) |entry| {
                     entry.record.cancel_requested = true;
                     self.service.updateJobRecord(entry.record) catch {};
@@ -883,7 +883,7 @@ test "terminal claim survives failed record publication without consuming retry"
     try std.testing.expect(next.state != entry.record.state);
     var other: Published = .{ .record = .{ .id = 2, .state = .running } };
     var other_next = other.record;
-    other_next.state = .cancelled;
+    other_next.state = .canceled;
     try std.testing.expect(other.claimTerminal(&other_next, 300));
 }
 

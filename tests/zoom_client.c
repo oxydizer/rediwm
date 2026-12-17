@@ -58,7 +58,7 @@ static int perf_rect[4], perf_rect_set, perf_rect_active;
 // REDIWM_TEST_OPAQUE_REGION: an ARGB buffer whose opaque region covers it, as
 // most toolkits send.
 static int test_opaque, test_hide_cursor, test_no_child, test_opaque_region;
-// REDIWM_TEST_FILL=AARRGGBB: one solid colour, painted only on configure, so
+// REDIWM_TEST_FILL=AARRGGBB: one solid color, painted only on configure, so
 // the window never asks for frames on its own (idle measurements).
 static unsigned test_fill;
 static const char *app_id = "rediwm.zoom-fixture";

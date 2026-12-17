@@ -44,7 +44,7 @@ const max_weight = 20;
 
 pub const Cell = struct {
     member: Member,
-    /// Its share of the column's cross extent, against its neighbours.
+    /// Its share of the column's cross extent, against its neighbors.
     weight: f64 = 1,
     rect: ?Box = null,
 };
@@ -450,7 +450,7 @@ pub const Strip = struct {
         return true;
     }
 
-    /// Swaps a member with its neighbour in the column.
+    /// Swaps a member with its neighbor in the column.
     pub fn moveInColumn(strip: *Strip, key: Key, side: Side) bool {
         const at = strip.locate(key) orelse return false;
         const cells = strip.columns.items[at.column].cells.items;
@@ -601,7 +601,7 @@ pub const Strip = struct {
     }
 
     /// Where layout point (x, y), at the current view, lands in the strip
-    /// overview: the strip scaled about its start and centred both ways.
+    /// overview: the strip scaled about its start and centered both ways.
     pub fn overviewPoint(strip: *const Strip, x: f64, y: f64) [2]f64 {
         const axes = Axes.of(strip.direction);
         const scale = strip.overviewScale();
@@ -640,7 +640,7 @@ pub const Strip = struct {
 
     /// The view a gesture settles on near `projected`: a column's leading
     /// or trailing edge at the viewport's, or, with `always` (and
-    /// `on_overflow` for a column wider than the view), the centred column;
+    /// `on_overflow` for a column wider than the view), the centered column;
     /// within the view limits.
     pub fn snapView(strip: *const Strip, projected: f64, center: Center) ?Snap {
         const content: f64 = @floatFromInt(strip.content);
@@ -653,8 +653,8 @@ pub const Strip = struct {
             const size: f64 = @floatFromInt(column.size);
             const centered = start + size / 2 - content / 2;
             const edges = [2]f64{ start, start + size - content };
-            const centres = [2]f64{ centered, centered };
-            const candidates = if (column.cover != .none) [2]f64{ start, start } else if (center == .always or (center == .on_overflow and size > content)) centres else edges;
+            const centers = [2]f64{ centered, centered };
+            const candidates = if (column.cover != .none) [2]f64{ start, start } else if (center == .always or (center == .on_overflow and size > content)) centers else edges;
             for (candidates) |raw| {
                 const view = std.math.clamp(raw, 0, limit);
                 const gap_distance = @abs(view - projected);

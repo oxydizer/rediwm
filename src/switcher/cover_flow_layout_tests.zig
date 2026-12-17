@@ -9,7 +9,7 @@ fn height(q: layout.Quad, side: enum { left, right }) f64 {
     return if (side == .left) q.left_bottom - q.left_top else q.right_bottom - q.right_top;
 }
 
-test "the selected card faces the viewer, centred at eye level" {
+test "the selected card faces the viewer, centered at eye level" {
     const s = layout.stage(area);
     const size = layout.fit(s, 1600, 900);
     const q = layout.place(s, 0, size, s.card_width);
@@ -25,7 +25,7 @@ test "the selected card faces the viewer, centred at eye level" {
     try testing.expectEqual(@as(f32, 0), q.depth);
 }
 
-test "neighbours turn their inner side away, mirrored on each side" {
+test "neighbors turn their inner side away, mirrored on each side" {
     const s = layout.stage(area);
     const size = layout.fit(s, 1200, 800);
     for ([_]f64{ 0.25, 0.5, 1, 1.5, 3 }) |offset| {
@@ -72,7 +72,7 @@ test "the row opens around the selected card's own width" {
     const wide = layout.place(s, 1, size, s.card_width);
     const narrow = layout.place(s, 1, size, portrait.width);
     try testing.expect(narrow.left < wide.left);
-    // The neighbour tucks just behind the selected card's side, whatever its
+    // The neighbor tucks just behind the selected card's side, whatever its
     // width, and its outer side stands about as tall as the selected card.
     const selected = layout.place(s, 0, size, s.card_width);
     for ([_]f64{ portrait.width, s.card_width }) |focus| {
@@ -81,7 +81,7 @@ test "the row opens around the selected card's own width" {
         try testing.expect(q.left > s.center_x + focus / 2 - 0.05 * s.card_width);
         try testing.expectApproxEqRel(height(selected, .right), height(q, .right), 0.05);
     }
-    // A narrow neighbour meets the selection too, and the row stays continuous.
+    // A narrow neighbor meets the selection too, and the row stays continuous.
     const tucked = layout.place(s, 1, portrait, s.card_width);
     try testing.expect(tucked.left < s.center_x + s.card_width / 2);
     try testing.expect(tucked.left > s.center_x + s.card_width / 2 - 0.08 * s.card_width);
@@ -92,7 +92,7 @@ test "the row opens around the selected card's own width" {
     }
 }
 
-test "three neighbours a side fit, and cards past the ends fade out" {
+test "three neighbors a side fit, and cards past the ends fade out" {
     const s = layout.stage(area);
     const size = layout.fit(s, 16, 9);
     for ([_]f64{ 1, 2, 3, -1, -2, -3 }) |offset| try testing.expectEqual(@as(f32, 1), layout.place(s, offset, size, s.card_width).opacity);

@@ -84,7 +84,7 @@ pub const Look = struct {
 };
 
 /// One pixel of the bar's background at logical `px`, `py` of its raster.
-/// `C` is a straight-alpha colour with `over` and `scaled`. The outline is
+/// `C` is a straight-alpha color with `over` and `scaled`. The outline is
 /// composited over the fill, never replacing it: both are translucent.
 pub fn background(comptime C: type, look: Look, px: f32, py: f32, scale: f32, fill: C, outline: C) C {
     if (look.flush) {
@@ -210,7 +210,7 @@ pub fn paintPolygon(comptime C: type, raster: Raster, poly: window_shape.Resolve
             active_count += 1;
         }
         std.mem.sort(f64, crossings[0..crossing_count], {}, std.sort.asc(f64));
-        // Where each crossing falls among the pixel centres: the first column right of it.
+        // Where each crossing falls among the pixel centers: the first column right of it.
         var bounds: [max_edges]i32 = undefined;
         for (crossings[0..crossing_count], 0..) |x, i| {
             bounds[i] = std.math.clamp(@as(i32, @intFromFloat(@floor(x * scale - 0.5))) + 1, 0, width);

@@ -473,7 +473,7 @@ const Job = struct {
         return .{
             .id = record.id,
             .kind = @tagName(record.kind),
-            .state = @tagName(record.state),
+            .state = if (record.state == .canceled) "cancelled" else @tagName(record.state),
             .label = record.label(),
             .source_count = record.source_count,
             .completed_bytes = record.completed_bytes,

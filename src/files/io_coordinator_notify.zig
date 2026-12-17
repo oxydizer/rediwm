@@ -94,7 +94,7 @@ fn decide(self: *Notifier, record: io_service.JobRecord, window_open: bool) void
             .download => tr("Download finished"),
         },
         .completed_with_errors => tr("File operation finished with errors"),
-        .cancelled => tr("File operation cancelled"),
+        .canceled => tr("File operation canceled"),
         else => tr("File operation failed"),
     };
     var buf: [160]u8 = undefined;
@@ -108,7 +108,7 @@ fn decide(self: *Notifier, record: io_service.JobRecord, window_open: bool) void
 }
 
 test "notification policy is terminal and independent of unrelated windows" {
-    for ([_]io_service.JobState{ .completed, .completed_with_errors, .cancelled, .failed }) |state| {
+    for ([_]io_service.JobState{ .completed, .completed_with_errors, .canceled, .failed }) |state| {
         try std.testing.expect(shouldNotify(.{ .state = state, .desktop_notification = true }, true));
         try std.testing.expect(shouldNotify(.{ .state = state, .desktop_notification = true }, false));
         try std.testing.expect(!shouldNotify(.{ .state = state }, true));
@@ -126,7 +126,7 @@ test "notification sink receives distinct terminal outcomes and job identities" 
             const expected = switch (record.state) {
                 .completed => tr("Copy finished"),
                 .completed_with_errors => tr("File operation finished with errors"),
-                .cancelled => tr("File operation cancelled"),
+                .canceled => tr("File operation canceled"),
                 else => tr("File operation failed"),
             };
             ids[count] = record.id;
@@ -136,7 +136,7 @@ test "notification sink receives distinct terminal outcomes and job identities" 
     };
     Capture.count = 0;
     var notifier: Notifier = .{ .io = undefined, .sink = Capture.receive };
-    for ([_]io_service.JobState{ .completed, .completed_with_errors, .cancelled, .failed }, 0..) |state, index| {
+    for ([_]io_service.JobState{ .completed, .completed_with_errors, .canceled, .failed }, 0..) |state, index| {
         var record: io_service.JobRecord = .{ .id = @intCast(index + 1), .kind = .copy, .state = state };
         record.setLabel("sample");
         decide(&notifier, record, true);

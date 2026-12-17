@@ -4,7 +4,7 @@
 //! `popup_rows.zig`; this file keeps the state, input and frame.
 //!
 //! Cancel takes two presses: the first arms the row's button, which then
-//! reads "Cancel" in the danger colour; anything else disarms it. Finished
+//! reads "Cancel" in the danger color; anything else disarms it. Finished
 //! jobs stay listed until "Clear" (the list is the panel's, not Files').
 const i18n = @import("i18n");
 const std = @import("std");
@@ -268,14 +268,14 @@ pub const Popup = struct {
     }
 
     /// Tab and the arrows walk the controls in paint order.
-    pub fn navigate(self: *Popup, backwards: bool) void {
+    pub fn navigate(self: *Popup, backward: bool) void {
         if (self.hit_count == 0) return;
-        var index: usize = if (backwards) 0 else self.hit_count - 1;
+        var index: usize = if (backward) 0 else self.hit_count - 1;
         if (self.focus) |focus| for (self.hits[0..self.hit_count], 0..) |h, i| if (h.focus == focus and h.id == self.focus_id) {
             index = i;
             break;
         };
-        index = (index + (if (backwards) self.hit_count - 1 else 1)) % self.hit_count;
+        index = (index + (if (backward) self.hit_count - 1 else 1)) % self.hit_count;
         const next = self.hits[index];
         self.focus = next.focus;
         self.focus_id = next.id;

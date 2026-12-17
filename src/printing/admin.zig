@@ -239,7 +239,7 @@ pub const Manager = struct {
                 const result = worker.result();
                 if (result != 0) {
                     self.fail(switch (result) {
-                        2 => @import("i18n").tr("Printer administration was cancelled."),
+                        2 => @import("i18n").tr("Printer administration was canceled."),
                         3 => @import("i18n").tr("CUPS authentication failed after three attempts. Check the administrator account and permissions."),
                         4 => @import("i18n").tr("Queue rename only partly completed. Refresh and check both queues before retrying."),
                         5 => @import("i18n").tr("This printer belongs to a CUPS class. Manage its class membership before renaming it here."),
@@ -331,7 +331,7 @@ pub const Manager = struct {
         };
         if (action == .ppd_option) {
             // CUPS must see the PPD update last: deleting a canonical default
-            // after setting it can reset generated defaults such as colour.
+            // after setting it can reset generated defaults such as color.
             self.option_body.deinit();
             self.option_body = body;
             body = .{ .allocator = a };
@@ -381,7 +381,7 @@ pub const Manager = struct {
                 if (self.stage != .start_service) self.availability = .missing;
                 self.fail(if (self.stage == .start_service) @import("i18n").tr("The system service manager is unavailable; start CUPS using your distribution's service tools.") else @import("i18n").tr("Printer authorization helper unavailable. Refresh before trying again."));
             } else if (std.mem.indexOf(u8, error_name, "NotPrivileged") != null or std.mem.indexOf(u8, error_name, "AccessDenied") != null or std.mem.indexOf(u8, error_name, "NotAuthorized") != null or std.mem.indexOf(u8, error_name, "InteractiveAuthorizationRequired") != null) {
-                self.fail(@import("i18n").tr("Printer administration was not authorized or was cancelled."));
+                self.fail(@import("i18n").tr("Printer administration was not authorized or was canceled."));
             } else self.fail(@import("i18n").tr("Printer administration failed; refresh and check the printer status."));
             return;
         }

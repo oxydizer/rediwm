@@ -270,7 +270,7 @@ fn checkCachedChromeUpdates() !void {
     }
 }
 
-test "tab title updates preserve neighbouring pixels and match a full raster" {
+test "tab title updates preserve neighboring pixels and match a full raster" {
     const Tab = @import("chrome_tabs.zig").Tab;
     for ([_]f32{ 1, 1.5, 2 }) |scale| {
         const before = [_]Tab{ .{ .id = 1, .title = "A longer title", .active = true, .attention = false }, .{ .id = 2, .title = "Untouched", .active = false, .attention = false } };

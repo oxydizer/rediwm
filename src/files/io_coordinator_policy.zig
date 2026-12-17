@@ -43,7 +43,7 @@ pub fn hidesConflict(self: *const Coordinator, job_id: io_service.JobId) bool {
 /// Whether the conflict of `job_id` waits for a person although no window
 /// may be open: an endpoint client's job that asks. The Files process then
 /// opens a window that shows only the conflict dialog (`main.zig`,
-/// `app_conflict_host.zig`), instead of cancelling it for want of one.
+/// `app_conflict_host.zig`), instead of canceling it for want of one.
 pub fn waitsForHost(self: *const Coordinator, job_id: io_service.JobId) bool {
     const entry = self.published.getPtr(job_id) orelse return false;
     return entry.report_results and entry.conflict_policy == .ask;
@@ -87,7 +87,7 @@ pub fn answerPolicyConflicts(self: *Coordinator) bool {
 }
 
 /// Sends the worker a `unique_name` request for the conflict's destination.
-/// If it cannot be sent, the conflict is cancelled: a job must never wait
+/// If it cannot be sent, the conflict is canceled: a job must never wait
 /// for an answer nobody is getting.
 fn askFreeName(self: *Coordinator, conflict_id: u64, destination: []const u8) void {
     const dir = std.fs.path.dirname(destination) orelse return cancelUnnamed(self, conflict_id, error.InvalidConflictDestinationPath);
@@ -100,7 +100,7 @@ fn askFreeName(self: *Coordinator, conflict_id: u64, destination: []const u8) vo
 }
 
 /// A `unique_name` reply for `policy_window_id`: rename the conflict's item
-/// to the free name. A conflict no longer at the head (cancelled meanwhile)
+/// to the free name. A conflict no longer at the head (canceled meanwhile)
 /// takes no answer. The caller owns `reply`.
 pub fn finishPolicyRename(self: *Coordinator, reply: ?*io_requests.Reply, conflict_id: u64) void {
     if (self.policy_rename_pending == conflict_id) self.policy_rename_pending = null;
@@ -122,7 +122,7 @@ pub fn finishPolicyRename(self: *Coordinator, reply: ?*io_requests.Reply, confli
 /// or leave the job waiting.
 fn cancelUnnamed(self: *Coordinator, conflict_id: u64, err: anyerror) void {
     if (self.policy_rename_pending == conflict_id) self.policy_rename_pending = null;
-    std.log.warn("Files could not rename conflict {d} by policy ({s}); cancelling it", .{ conflict_id, @errorName(err) });
+    std.log.warn("Files could not rename conflict {d} by policy ({s}); canceling it", .{ conflict_id, @errorName(err) });
     self.runtime.manager.cancelConflict(conflict_id) catch |cancel_err| {
         std.log.err("Files could not cancel conflict {d}: {s}", .{ conflict_id, @errorName(cancel_err) });
     };

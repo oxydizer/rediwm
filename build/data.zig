@@ -78,7 +78,7 @@ pub fn add(ctx: Context) void {
     b.getInstallStep().dependOn(&install_cursors.step);
 
     // Plymouth splash themes, one per shipped theme with relief, rendered
-    // from its colours (plans/greeter-handover.md, "After stage 5").
+    // from its colors (plans/greeter-handover.md, "After stage 5").
     const splashgen = b.addExecutable(.{
         .name = "rediwm-splashgen",
         .root_module = b.createModule(.{

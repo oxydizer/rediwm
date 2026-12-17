@@ -31,7 +31,7 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
     defer renderer.clip = outer_clip;
     // The selected tab grows down past the band; only the band shows it.
     renderer.clip = paint_mod.intersectClip(outer_clip, .{ .x = 0, .y = 0, .w = @floatFromInt(width), .h = band });
-    // The tab being dragged is painted last, over its neighbours.
+    // The tab being dragged is painted last, over its neighbors.
     for ([_]bool{ false, true }) |dragged_pass| for (strip.tabs[layout.first..][0..layout.count], 0..) |tab, i| {
         if ((strip.drag.dragging() and tab.id == strip.drag.id) != dragged_pass) continue;
         var rect = strip.drag.rect(layout, i);
@@ -40,7 +40,7 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
             rect.x += drop_gap * density;
         };
         const radius = window_chrome.cornerRadius(theme.global.chrome_round_buttons, rect.w, rect.h, theme.global.radius * density * 0.8);
-        // The selected tab is the window's content colour, grown down into the
+        // The selected tab is the window's content color, grown down into the
         // content with an accent line, so it reads as the open page; the others
         // are bare text that lights up under the pointer.
         const hovered = strip.hover == key(.{ .tab = tab.id });
@@ -137,7 +137,7 @@ pub fn arrows(renderer: *Renderer, layout: title_tabs.Geometry, hover: u64) void
     if (layout.next) |box| button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .icon = if (layout.vertical) .chevron_down else .chevron_right, .radius = navigationRadius(box) }, .{ .pointer = if (hover == key(.next)) .hover else .idle });
 }
 
-/// A straight colour with its alpha multiplied, as a premultiplied scale would.
+/// A straight color with its alpha multiplied, as a premultiplied scale would.
 fn scaled(color: [4]f32, factor: f32) [4]f32 {
     return .{ color[0], color[1], color[2], @min(1, color[3] * factor) };
 }

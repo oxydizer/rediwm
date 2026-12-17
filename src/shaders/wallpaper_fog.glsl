@@ -14,8 +14,8 @@ float fog_noise(vec2 p) {
 
 vec3 arctic_fog(vec3 mountain, vec2 uv) {
     // Overcast sky and pale blue shadows, with the summits clear of the fog.
-    float grey = dot(mountain, vec3(.213, .715, .072));
-    vec3 pale = mix(mountain, vec3(grey), .59);
+    float gray = dot(mountain, vec3(.213, .715, .072));
+    vec3 pale = mix(mountain, vec3(gray), .59);
     vec3 air = mix(vec3(.91, .94, .99), vec3(.99, .99, 1.),
                    .8 * (1. - smoothstep(.02, .9, uv.x)));
     pale = mix(pale, air, mix(.33, .86, 1. - smoothstep(.18, .48, uv.y)));

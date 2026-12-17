@@ -1,9 +1,9 @@
 //! The window grid (docs/plans/border-window-controls.md §6): Super+click on
-//! a window opens a 3 × 3 grid with its centre under the pointer. The eight
+//! a window opens a 3 × 3 grid with its center under the pointer. The eight
 //! outer cells are the control band's commands (tile, maximize, minimize,
-//! or Restore when the window is already there); the centre opens a second
+//! or Restore when the window is already there); the center opens a second
 //! grid of window actions (Close at 9, where a close button sits, and Undo
-//! at 3), whose centre leads back. No action sits in a centre, so no click
+//! at 3), whose center leads back. No action sits in a center, so no click
 //! lands on one by accident. Right-click dismisses either page.
 //! The cell under the pointer shows where the window
 //! would land; leaving the grid through a cell runs it (`window_grid_flick`),
@@ -61,7 +61,7 @@ pub const Grid = struct {
     cell: i32 = 64,
     hover: ?Slot = null,
     level: Level = .layout,
-    /// The pointer has been inside the centre since this grid showed (a
+    /// The pointer has been inside the center since this grid showed (a
     /// flick must start there).
     armed: bool = false,
     /// The pointer's last position, layout coordinates: a flick runs the cell
@@ -69,7 +69,7 @@ pub const Grid = struct {
     last_x: f64 = 0,
     last_y: f64 = 0,
 
-    /// Opens over `target` with the centre cell at (`x`, `y`), or as near as
+    /// Opens over `target` with the center cell at (`x`, `y`), or as near as
     /// the output's usable area allows.
     pub fn open(self: *Grid, server: *Server, target: *Toplevel, x: f64, y: f64) void {
         self.close();
@@ -100,8 +100,8 @@ pub const Grid = struct {
             self.* = .{};
             return;
         };
-        // A grid moved to fit the screen is not centred on the pointer: it
-        // arms once the pointer reaches the centre.
+        // A grid moved to fit the screen is not centered on the pointer: it
+        // arms once the pointer reaches the center.
         const dx = x - self.centerX();
         const dy = y - self.centerY();
         const half: f64 = @floatFromInt(@divTrunc(cell, 2));
@@ -200,7 +200,7 @@ pub const Grid = struct {
         const target = self.target orelse return self.close();
         if (slot == .center) {
             // Between the two grids. Flicking starts again once the pointer
-            // has been back in the centre.
+            // has been back in the center.
             self.level = if (self.level == .layout) .actions else .layout;
             self.armed = false;
             self.hover = .center;
@@ -286,7 +286,7 @@ pub const Grid = struct {
     }
 
     /// Where the hovered cell would put the window, outlined as a drag's drop
-    /// target is; Close outlines the window in the danger colour.
+    /// target is; Close outlines the window in the danger color.
     fn showLanding(self: *const Grid, server: *Server, target: *Toplevel) void {
         const preview = &server.input.move_snap.preview;
         const slot = self.hover orelse return preview.hide();
@@ -352,8 +352,8 @@ fn action(server: *Server, target: *Toplevel, slot: Slot) ?Action {
     const chosen = actionAt(slot) orelse return null;
     const usable = switch (chosen) {
         .always_on_top, .fullscreen, .close, .undo => true,
-        .workspace_prev => neighbourWorkspace(server, target, false) != null,
-        .workspace_next => neighbourWorkspace(server, target, true) != null,
+        .workspace_prev => neighborWorkspace(server, target, false) != null,
+        .workspace_next => neighborWorkspace(server, target, true) != null,
         .float_toggle => window_commands.canToggleFloating(server, target),
         .always_float_app => server.world.workspaces.active and target.appId().len > 0 and !server.greeter_mode,
     };
@@ -365,7 +365,7 @@ fn runAction(server: *Server, target: *Toplevel, chosen: Action) void {
         .always_on_top => @import("window_stacking.zig").toggle(target),
         .fullscreen => target.toggleFullscreen(),
         .close => target.closeWindow(),
-        .workspace_prev, .workspace_next => if (neighbourWorkspace(server, target, chosen == .workspace_next)) |id| server.world.workspaces.moveTo(target, id),
+        .workspace_prev, .workspace_next => if (neighborWorkspace(server, target, chosen == .workspace_next)) |id| server.world.workspaces.moveTo(target, id),
         .float_toggle => window_commands.toggleFloating(server, target),
         .always_float_app => {
             const tiling = @import("auto_tiling.zig");
@@ -376,7 +376,7 @@ fn runAction(server: *Server, target: *Toplevel, chosen: Action) void {
 }
 
 /// The nearest workspace that exists before or after the window's own.
-fn neighbourWorkspace(server: *Server, target: *Toplevel, forward: bool) ?u8 {
+fn neighborWorkspace(server: *Server, target: *Toplevel, forward: bool) ?u8 {
     const spaces = &server.world.workspaces;
     if (!spaces.active or target.workspace_id == 0) return null;
     const count = spaces.slots.len;
@@ -460,7 +460,7 @@ fn withAlpha(rgba: [4]f32, alpha: f32) [4]f32 {
     return .{ rgba[0], rgba[1], rgba[2], rgba[3] * alpha };
 }
 
-/// The cell at offset (`dx`, `dy`) from the centre cell's middle, with cells
+/// The cell at offset (`dx`, `dy`) from the center cell's middle, with cells
 /// `cell` wide and `spacing` apart; null in the gaps and outside.
 pub fn cellAt(dx: f64, dy: f64, cell: f64, spacing: f64) ?Slot {
     const pitch = cell + spacing;
@@ -475,7 +475,7 @@ pub fn cellAt(dx: f64, dy: f64, cell: f64, spacing: f64) ?Slot {
 
 /// The cell a pointer moving from offset (`from_dx`, `from_dy`) to (`dx`,
 /// `dy`) leaves the grid through: where its path crosses the outer edge of
-/// the cells (`cell` wide, `spacing` apart, offsets from the centre cell's
+/// the cells (`cell` wide, `spacing` apart, offsets from the center cell's
 /// middle). The margin beyond counts as outside, so a grid pushed against a
 /// screen edge can still be left there. Null while the pointer is inside.
 pub fn exitSlot(from_dx: f64, from_dy: f64, dx: f64, dy: f64, cell: f64, spacing: f64) ?Slot {
@@ -548,7 +548,7 @@ test "window grid flicks run the cell they leave through" {
     try std.testing.expectEqual(@as(?Slot, .right), exitSlot(0, 0, 120, 10, 64, 4));
     // A diagonal stroke that grazed the top cell leaves through the corner.
     try std.testing.expectEqual(@as(?Slot, .top_right), exitSlot(30, -90, 70, -110, 64, 4));
-    // A fast flick straight from the centre: where its path crosses the edge.
+    // A fast flick straight from the center: where its path crosses the edge.
     try std.testing.expectEqual(@as(?Slot, .right), exitSlot(0, 0, 300, -90, 64, 4));
     try std.testing.expectEqual(@as(?Slot, .top_right), exitSlot(0, 0, 300, -200, 64, 4));
     try std.testing.expectEqual(@as(?Slot, .bottom_left), exitSlot(-20, 20, -400, 380, 64, 4));

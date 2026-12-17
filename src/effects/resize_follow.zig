@@ -1,5 +1,5 @@
 //! A bounded, monotonic follower for interactive client sizes. Sampling is
-//! analytic, so refresh rate and configure acknowledgements do not change it.
+//! analytic, so refresh rate and configure acknowledgments do not change it.
 const std = @import("std");
 const Size = @import("../resize.zig").ClientSize;
 const Self = @This();

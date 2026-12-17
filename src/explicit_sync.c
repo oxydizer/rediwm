@@ -159,12 +159,12 @@ bool rediwm_acquire_wait_ready(struct rediwm_acquire_wait *wait,
   // wlroots holds a commit until its acquire point has materialized, so the
   // flag only guards the check itself. A failed check reads anyway: at worst
   // stale pixels, as without explicit sync.
-  bool signalled = false;
+  bool signaled = false;
   if (!wlr_drm_syncobj_timeline_check(state->acquire_timeline,
                                       state->acquire_point,
                                       DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT,
-                                      &signalled) ||
-      signalled)
+                                      &signaled) ||
+      signaled)
     return true;
   wait->armed = wlr_drm_syncobj_timeline_waiter_init(
       &wait->waiter, state->acquire_timeline, state->acquire_point, 0,

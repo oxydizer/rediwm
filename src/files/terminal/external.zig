@@ -10,8 +10,8 @@ pub fn launch(self: *App) !void {
     const a = arena.allocator();
     const prefs = defaults.load(a, self.io, self.environ);
     const entry = if (prefs.terminal.len > 0) blk: {
-        const catalogue = try apps.scanAll(a, self.io, self.environ);
-        break :blk defaults.find(catalogue.entries, prefs.terminal);
+        const catalog = try apps.scanAll(a, self.io, self.environ);
+        break :blk defaults.find(catalog.entries, prefs.terminal);
     } else null;
     const args = try defaults.terminalArgv(a, entry, self.environ);
     if (args.len == 0) return error.EmptyCommand;
