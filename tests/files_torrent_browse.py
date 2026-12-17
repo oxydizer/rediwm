@@ -26,10 +26,10 @@ import libtorrent as lt
 
 from files_browser import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTER, SPACE, HOME, RIGHT, BACKSPACE, ALT, LEFT = 28, 57, 102, 106, 14, 56, 105
-DOWN = 108
 
 
 class Helper:
@@ -165,11 +165,13 @@ def run():
 
                 wait_for(clipboard_ready, 'torrent URI clipboard offer did not arrive')
                 ipc.wait_for('window_geometry_settled', window_id=win['id'])
-                box = ipc.get_window_debug(win['id'])['client_box']
-                ipc.click_at(box['x'] + 50, box['y'] + 62)  # New toolbar menu
-                key(DOWN)
-                key(DOWN)
-                key(ENTER)
+                ui = UIDriver(ipc)
+                # The New toolbar button and its torrent row, resolved by
+                # identity (the New menu's rows carry action ids).
+                ui.client_click(win, 'new')
+                ui.wait_client(win, lambda s: s.get('menu', {}).get('kind') == 'new',
+                               what='the New menu')
+                ui.client_click(win, {'menu': 'torrent'})
                 title('Downloads')
                 key(ENTER)
                 title('bundle')

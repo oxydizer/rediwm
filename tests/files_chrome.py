@@ -12,6 +12,7 @@ import time
 from PIL import Image
 
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ui_driver import UIDriver
 from desktop_zoom import wait_for
 
 
@@ -62,6 +63,7 @@ def run(binaries, screenshots, vertical=False):
                 wid = wait_for(find_window, "Files did not map")["id"]
                 ipc.focus_window(wid)
                 ipc.set_zoom(wid, 100)
+                ui = UIDriver(ipc)
 
                 def widgets():
                     return {w["name"]: w for w in ipc.get_widget_tree(f"window/{wid}")["widgets"]}
@@ -95,10 +97,6 @@ def run(binaries, screenshots, vertical=False):
                              f"frame did not resize to {width}x{height}")
                     ipc.action("move_window_to", {"id": wid, "x": 32, "y": 32})
                     ipc.wait_for_frame()
-
-                def local(x, y):
-                    box = ipc.get_window_debug(wid)["client_box"]
-                    return box["x"] + x, box["y"] + y
 
                 def capture(x, y, w, h):
                     ipc.wait_for_frame()
@@ -359,9 +357,12 @@ def run(binaries, screenshots, vertical=False):
                 assert bar["height"] == 46, bar
                 shot("wide-single-grid")
 
-                ipc.click_at(*local(141, 21))
+                # Files' own toolbar controls resolve by identity through the
+                # window's snapshot; the chrome around them (tabs, rail,
+                # window buttons) stays with the compositor's widget tree.
+                ui.client_click(wid, "up")
                 title("Home")
-                ipc.click_at(*local(26, 21))
+                ui.client_click(wid, "back")
                 title("Documents")
                 # Ctrl+L focuses the same field used by the breadcrumb trail.
                 key(38, ctrl=True)
@@ -373,18 +374,19 @@ def run(binaries, screenshots, vertical=False):
                 ipc.action("type_text", {"text": str(repo)})
                 key(28)
                 title("Project")
-                # The Details toggle: switch the repository to list view.
-                def nav_center(offset):
-                    width = ipc.get_window_debug(wid)["client_box"]["width"]
-                    return local(width - offset, 21)
-                ipc.click_at(*nav_center(36))
+                # The Details toggle's body switches the repository to list
+                # view; its chevron end is the Git View menu's own target.
+                ui.client_click(wid, "list")
+                ui.wait_client(wid, lambda s: s["list_view"] is True, what="list view")
                 shot("wide-repository-list")
 
                 # Hover Sort — which now also hosts the retired Filter menu's
-                # rows — and verify the menu opens from its new anchor.
-                ipc.move_cursor(*nav_center(112))
+                # rows — and verify the menu opens from its anchor.
+                ui.client_hover(wid, "sort")
                 shot("wide-sort-hover")
-                ipc.click_at(*nav_center(112))
+                ui.client_click(wid, "sort")
+                ui.wait_client(wid, lambda s: s.get("menu", {}).get("kind") == "sort",
+                               what="the sort menu")
                 shot("wide-sort-menu")
                 key(1)
 
