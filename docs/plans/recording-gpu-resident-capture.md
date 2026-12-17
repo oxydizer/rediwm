@@ -326,18 +326,16 @@ remain hardware-gated.
   capture does dmabuf→EGLImage→CUDA→NVENC, GStreamer accepts GLMemory
   in nvh264enc. Prerequisites: `EGL_EXT_image_dma_buf_import(_modifiers)`
   (advertised and RGB-proven on 620.x drivers), CUDA 13.x (driver
-  620.85.02 qualifies). The recorder controls the allocation, so it
-  demands the LINEAR modifier and sidesteps the known "CUDA cannot
-  register a tiled EGLImage" failure (Screenray blits to linear first
-  for the same reason). Costs: a hand-declared EGL + `libcuda` ABI root
-  in `src/c/` (dlopen-style, failing cleanly to the next backend with
+  620.85.02 qualifies). The recorder must use a modifier offered by the
+  compositor and supported by GBM, EGL and CUDA. Requiring LINEAR rules
+  out the tested RTX 3070 Ti Laptop GPU. The adapter needs a hand-declared
+  EGL + `libcuda` ABI root in `src/c/` (dlopen-style, failing cleanly
+  to the next backend with
   a named reason — the `recorder_failpoints.c` discipline), plus the
   fence handshake through `src/platform/dmabuf_sync.h`. This is a
-  candidate architecture, **not a demonstrated capability**: before
-  any activation, the C2b probe chain must verify on physical NVIDIA
-  hardware that (i) the negotiated modifier is importable and
-  registrable, (ii) the CUarray ownership stays with the recorder's
-  registration while NVENC retains the frame, (iii) encoder retention
+  candidate for live capture. Before activation, verify that (i) the negotiated
+  modifier is importable and registrable, (ii) the CUarray ownership
+  stays with the recorder's registration while NVENC retains the frame, (iii) encoder retention
   of registered frames behaves as `nvenc.c`'s ≤64 cache promises, and
   (iv) buffer reuse after release never reaches a still-encoding
   CUarray. Every one of those has a named failure in the probe chain.
@@ -400,22 +398,23 @@ activation is explicitly *not* granted by C1).
   same way), physical AMD + Intel gates. **C2a is independent of C2b**:
   it proceeds, qualifies and can ship on its own schedule; NVIDIA
   adapter feasibility never blocks it.
-* **C2b — NVIDIA EGL/CUDA import feasibility and NVENC adapter.** Route C
-  is a candidate architecture, not a demonstrated capability: the batch
-  *starts* with the eight-step named-reason probe chain (driver → EGL
-  device → extensions → linear-modifier allocation → EGLImage import →
-  CUDA registration → CUARRAY frames ctx + `h264_nvenc` open →
-  one-frame encode, then sustained encode and ring reuse), which on the
-  target machine verifies modifier compatibility, CUDA array ownership,
-  encoder retention and buffer reuse before any activation is proposed.
-  On this machine the chain stops at step one with "no CUDA driver" and
-  recording proceeds unchanged — the whole batch stays locally
-  qualifiable except its success path, which is the NVIDIA hardware
-  gate (RTX 3070 Ti, driver 620.85.02). The `libcuda`/EGL ABI is
-  hand-declared and dlopen'd per repo rules. The ~150-line Route B
-  (FFmpeg Vulkan interop) probe rides along as the optional secondary,
-  run once on the NVIDIA machine to decide whether the smaller
-  long-term surface exists.
+* **C2b — NVIDIA EGL/CUDA import feasibility and NVENC adapter.** The isolated
+  Route C probe passed on an RTX 3070 Ti Laptop GPU with driver 620.85.02
+  and FFmpeg n9.1. All four linear attempts returned EINVAL. GBM reported
+  ARGB8888 modifier `0x0300000000e08014` for rendering. Requesting that
+  modifier explicitly succeeded for all four slots. NVENC released every
+  frame, each slot was used 30 times, and all 120 colors decoded in order.
+  The modifier is a result for this device and frame size (1280×720).
+  Live capture still needs to verify the compositor offers it.
+  Route B (FFmpeg Vulkan interop) remains an optional comparison.
+  Run the isolated Route C fixture with
+  [`tests/recording.py --dmabuf-nvenc`](../../TESTING.md#nvidia-dma-buf-feasibility-c2b).
+  It writes GPU test patterns into the same type of GBM allocation as the
+  recorder, checks whether NVENC releases all four frame leases, and decodes
+  the temporary stream to detect stale buffers and channel swaps. It does
+  not qualify Wayland capture synchronization, add a runtime backend, or
+  change the existing SHM/NVENC route.
+
 * **C2c — cross-device compatibility, independent fallback, resource
   accounting, endurance.** The completion batch: hybrid and
   multi-node matrices (capture device bound to the compositor-named

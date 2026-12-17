@@ -55,6 +55,40 @@ procedures, not release gates; they need FFmpeg, `--dmabuf-vaapi` needs
 a VAAPI driver with video post-processing, and `--dmabuf-sync` also
 needs EGL with `EGL_EXT_image_dma_buf_import`.
 
+### NVIDIA DMA-BUF feasibility (C2b)
+
+This test does not start a compositor, change the recorder, or publish a
+recording. Run it on a physical NVIDIA system. Use the render node RediWM
+uses, especially on hybrid systems. The test needs EGL/GLES2, GBM, libdrm,
+FFmpeg development files and a CUDA driver. FFmpeg must list `cuarray` for
+`h264_nvenc`.
+
+```sh
+ls -l /dev/dri/by-path
+ffmpeg -hide_banner -h encoder=h264_nvenc
+python3 tests/recording.py --dmabuf-nvenc /dev/dri/renderD128
+```
+
+Replace `renderD128` with the NVIDIA render node if it differs. The probe
+tries ARGB8888 and XRGB8888 with explicit LINEAR, then with the GBM linear
+usage flag. If both fail, it asks GBM for a renderable layout and uses the
+reported non-linear modifier to allocate all four buffers explicitly.
+Each buffer must match the requested format and modifier and have one
+plane. EGL imports the same modifier, including its vendor bits.
+
+GLES writes alternating red, green and blue frames into the buffers.
+NVENC encodes the registered CUDA arrays. The probe checks packet order,
+reuse of every slot, released frame references and all 120 decoded colors.
+It deletes the temporary stream on exit. Keep stderr for the actual layout
+and any allocation or import failures. Exit status 77 means the probe
+skipped because CUDA or CUARRAY was unavailable. Status 1 indicates failure.
+
+A pass qualifies this isolated path only. The recorder still needs the
+Wayland integration, protection against reusing a buffer while the encoder
+holds it, and explicit capture synchronization and fallback tests.
+
+### VAAPI recording qualification (C2a)
+
 For C2a qualification on a native DRM render node with VAAPI video
 processing and H.264 encoding, use these commands from the recording
 checkout:
