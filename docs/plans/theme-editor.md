@@ -49,10 +49,10 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
 3. **Stage 1b — widget factory** (`rediwm-widget-factory`): pages per token group,
    each control in Default / Hover / Pressed / Focused / Disabled / Selected at once
    (forced states), page builders in a shared module the editor can reuse.
-4. **Stage 2 — token catalogue:** comptime key → group, label, description,
+4. **Stage 2 — token catalog:** comptime key → group, label, description,
    range/step, preview surface. Test: every `Theme` field in exactly one group.
 5. **Editor MVP:** scheme row (open / Save As / Delete), Material layer (Flat /
-   Neumorphic, light dial, depth, softness, shadow colours), Item dropdown + panel,
+   Neumorphic, light dial, depth, softness, shadow colors), Item dropdown + panel,
    All tokens list + TOML drawer, undo, save to `$XDG_DATA_HOME/rediwm/themes/<id>/`,
    nested-preview launcher.
 6. **Later:** clickable miniature scene (real `chrome_paint`), Inspect mode from the

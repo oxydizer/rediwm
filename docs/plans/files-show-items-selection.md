@@ -135,7 +135,7 @@ Stage 1 remains open: deterministic allocator-backed regression and runtime cold
 3. Rebuild and install the updated desktop entry, then verify real Firefox Show in folder and, if available, the conditional FileManager1 bus test. Verify activation without test-forced focus in the installed compositor.
 4. Run ReleaseSafe tests, audit the master diff and check CI before opening a non-draft PR. Do not merge without project-owner approval.
 
-The current browser script still uses short settling delays where it lacks a direct selection-ready signal; it verifies activated file paths, not precise pixel geometry or compositor activation policy. The compositor's launch code already creates an XDG activation token and the Files endpoint forwards that token, but independent runtime activation qualification remains necessary.
+The current browser script still uses short settling delays where it lacks a direct selection-ready signal; it verifies activated file paths, not precise pixel geometry or compositor activation policy. The compositor's launch code already creates an XDG activation token and the Files endpoint forward that token, but independent runtime activation qualification remains necessary.
 
 ## Qualification batch 1 — owner-run tests (2026-12-07)
 

@@ -68,7 +68,7 @@ Built 2026-11-11, uncommitted. Not yet checked against a real Fcitx5 (none is
 installed on the development machine): the Controller1 names above are from
 Fcitx5's D-Bus module, and two things need a run with Fcitx5 + Mozc in a nested
 session: that Fcitx's tray item (or some other object) really signals on each
-method change, and that under input-method-v2 Fcitx forwards keys with the
+method change, and that under input-method-v2 Fcitx forward keys with the
 compositor's current group rather than its own `keyboard-*` layout. Also open:
 translations of the new strings, IBus, more than four layouts (keymap swap),
 per-window memory, the greeter, and the FreeBSD cross-build check.

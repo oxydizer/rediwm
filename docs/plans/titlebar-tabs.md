@@ -28,7 +28,7 @@ branch Files work has landed on by then.
   view split first (see "Files, later").
 * **Chosen: the Editor's menu button takes the leading slot** (where the mockup
   shows the app icon).
-* **The toolkit owns behaviour, each surface keeps its painter.** Model,
+* **The toolkit owns behavior, each surface keeps its painter.** Model,
   geometry, hit testing, overflow and drag-reorder move into `ui`. The compositor
   keeps its Renderer painter. A Cairo painter for the self-decorated fallback is a
   later step, the same split the scrollbar uses (`Look` shared; `paint` /
@@ -100,7 +100,7 @@ Semantics:
   `select`; the strip updates when the app commits. One frame of latency, no
   divergence. Hover and the drag preview are local to the compositor.
 * `move` is sent once, on release, with the final index. During the drag the
-  compositor paints the moved tab under the pointer and shifts its neighbours.
+  compositor paints the moved tab under the pointer and shifts its neighbors.
 * The resource is bound to one `wl_surface`; destroying it or the surface removes the strip.
 * Only `modified` and `attention` exist in v1. The compositor shows `modified`
   as a bullet in front of the title (`\u2022 name`), so truncation never hides
@@ -133,7 +133,7 @@ from the module's `test` block):
   on toplevel and resource destruction.
 * `toplevel/tabs.zig`: `tabStrip` picks the published strip when present;
   `tabAt` drops its `tab_group == 0` gate for it. `stepTab` and the wheel
-  (`input/axis.zig:97`) send `select` for the neighbouring id instead of focusing
+  (`input/axis.zig:97`) send `select` for the neighboring id instead of focusing
   a window.
 * `toplevel/chrome_actions.zig`: `handleChromeClick` dispatches `.tab`, `.close`,
   `.plus` and `.previous/.next` by source: window group as today, otherwise
@@ -202,7 +202,7 @@ branches are changing, so it should start from whichever branch those land on.
 
 1. **Hoist** model/geometry/hit/hash/`Drag` into `ui/widgets/title_tabs.zig`, add
    its tests. Gate: the existing `chrome_tests.zig` tab raster test
-   (`"tab title updates preserve neighbouring pixels and match a full raster"`)
+   (`"tab title updates preserve neighboring pixels and match a full raster"`)
    and the window-tabs integration suites pass unchanged; compositor output is
    byte-identical.
 2. **Protocol and compositor**: XML, `titlebar_tabs.zig`, strip source, click,
@@ -257,7 +257,7 @@ protocol stays compatible.
   then owns both models and moves the tab in memory. Merging across processes
   needs a data-offer style handshake (opaque token, app-id match, the target
   asking the source for the payload); not needed while each app is one process.
-* The editor is one process per display (`editor/instance.zig` forwards open
+* The editor is one process per display (`editor/instance.zig` forward open
   requests to the primary), with one `Client` and one `App`. **A second editor
   window means the editor must become multi-window**: one `App` + `Client` per
   toplevel, one shared display connection, drafts keyed by window. This is the
@@ -281,7 +281,7 @@ protocol stays compatible.
 ### Compositor
 
 * `Drag` gains a state beyond "dragging in the strip": once the pointer leaves
-  the strip's band by more than the titlebar height (and has no neighbour
+  the strip's band by more than the titlebar height (and has no neighbor
   strip below it), the drag is *out*. The strip stops previewing and the
   cursor becomes `grabbing`.
 * While out, hit-test the toplevel under the pointer. If it is the same client

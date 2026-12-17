@@ -60,7 +60,7 @@ exercised here.
 ## What each check establishes
 
 `native_probe.c` parses, serializes and reparses an embedded timezone, a
-recurring master, moved/cancelled exceptions and unknown metadata. It expands
+recurring master, moved/canceled exceptions and unknown metadata. It expands
 a bounded master range with an exclusion across an Auckland DST change. A
 small synthetic SQLite schema checks rollback and retention of a pending edit
 and base revision through cache replacement and database reopen. It does not

@@ -25,7 +25,7 @@ PETAR-02 (Mel34/rediwm-coordination).
 Every eligible control of every taskbar popup implements the same shared
 interactive-surface glow contract that the volume popup, start menu, power
 menu and notification toasts already follow: a theme-driven edge light
-(`border_glow` colour, `border_glow_reach`, `border_glow_length`,
+(`border_glow` color, `border_glow_reach`, `border_glow_length`,
 `border_glow_depth`, gated by `button_hover_glow_enabled`) that follows the
 pointer continuously, lights multiple nearby controls at once, clears when the
 pointer leaves, and never repaints when it cannot change a pixel.
@@ -48,7 +48,7 @@ reuse `ui.widgets.button.sampleProximity` (via
   the popups paint with. When the gate is off, sampling stores the pointer but
   never requests repaints; painting no-ops.
 * Painting (Renderer): `paintProximityGlowAt` paints inside the control box
-  only, honours `renderer.effectiveClip()`, and reads `renderer.scale`, so
+  only, honors `renderer.effectiveClip()`, and reads `renderer.scale`, so
   fractional output scale and popup `factor` scaling are already handled and
   covered by `button_glow_tests.zig` (bit-identical at scales 1/1.25/1.5/2 and
   0.6/0.08 strength).
@@ -152,9 +152,9 @@ Bluetooth tray item or Bluetooth taskbar popup (control center page only).
   a reopen starts without stale proximity.
 
 Pre-existing, watched but not changed here: the power menu does not rebuild
-its tree on a live theme change (its captured row colours go stale until
+its tree on a live theme change (its captured row colors go stale until
 reopened); glow gating itself reads `theme.global` live, so the glow respects
-theme changes even where other captured colours do not.
+theme changes even where other captured colors do not.
 
 ## Batches
 
@@ -167,7 +167,7 @@ theme changes even where other captured colours do not.
   `context_menu.row` proximity parameter, glide untouched), motion
   restructures, close-time reset, stale-hover fixes.
 * **A3 Wi-Fi popup**: per-hit glow samples, scroll-viewport and eased-form
-  clips (the glow painter already honours `renderer.clip`), collapsed and
+  clips (the glow painter already honors `renderer.clip`), collapsed and
   expanded content, async-update safety by construction (samples re-derived at
   paint).
 * **A4 Transfers popup**: same per-hit pattern in `popup.zig` and
@@ -179,7 +179,7 @@ theme changes even where other captured colours do not.
   never learned the pointer had left, so their last glow sample stayed
   painted; `clearToastHover` now clears it. The volume popup, start menu
   and power menu are fully wired already; the power menu's captured row
-  colours going stale across a live theme change is pre-existing and
+  colors going stale across a live theme change is pre-existing and
   outside this work.
 * **A6 Qualification**: `git diff --check origin/master...HEAD`, `zig build`,
   `zig build test --summary all` in Debug; popup integration tests with
@@ -187,7 +187,7 @@ theme changes even where other captured colours do not.
   window menu, volume, power, start, toasts); before/after screenshots per
   popup. ReleaseSafe deferred to PR preparation per assignment.
 
-## Performance rules honoured by the design
+## Performance rules honored by the design
 
 Sampling is a fixed walk over ≤ 288 rects with no allocation; every
 out-of-reach sample compares equal to the previous one, so a stationary

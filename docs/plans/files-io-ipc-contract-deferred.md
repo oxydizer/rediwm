@@ -201,7 +201,7 @@ The operation has completed successfully.
 
 The operation encountered an execution failure that prevented successful completion.
 
-**Cancelled**
+**Canceled**
 
 Cancellation has completed, workers have stopped modifying the filesystem, and required cleanup or reconciliation has finished.
 
@@ -209,7 +209,7 @@ Cancellation has completed, workers have stopped modifying the filesystem, and r
 
 The service cannot establish a safe continuation or definitive outcome following an interruption or recovery.
 
-Completed, Failed, Cancelled and Interrupted are terminal states.
+Completed, Failed, Canceled and Interrupted are terminal states.
 
 Terminal jobs remain queryable. Retention and cleanup are separate policies.
 
@@ -245,7 +245,7 @@ When an operation encounters a conflict requiring user input:
 
 An unresolved conflict has no automatic timeout in version 1. The job
 remains `AwaitingInput` until a valid resolution is supplied or the job is
-cancelled.
+canceled.
 
 If the client that originally submitted the job disconnects, the pending
 conflict remains part of the service-owned job. Another connected client
@@ -324,7 +324,7 @@ socket.
 
 The schema above establishes the initial wire shape. Detailed semantics
 such as source identity revalidation, destination handling, symlink
-behaviour, special files and conflict detection must be defined against the
+behavior, special files and conflict detection must be defined against the
 existing copy implementation before the operation is enabled in the
 service.
 
@@ -592,7 +592,7 @@ The initial implementation does not include:
 - Worker or scheduler controls exposed over IPC.
 - Internal resource-ledger inspection.
 - General-purpose filesystem operations exposed as service commands.
-- Notification acknowledgement or dismissal commands.
+- Notification acknowledgment or dismissal commands.
 - The `AcknowledgeJob` command.
 - A public SDK or general-purpose external API.
 - D-Bus transport.
@@ -603,7 +603,7 @@ New commands and capabilities may be introduced when concrete requirements justi
 
 ## 13. Implementation details to determine later
 
-The contract defines behaviour and guarantees, but deliberately does not prescribe every implementation value.
+The contract defines behavior and guarantees, but deliberately does not prescribe every implementation value.
 
 The following remain engineering decisions:
 
@@ -644,7 +644,7 @@ The initial service must be reliable, bounded and independently operable.
 
 It should not become a general-purpose framework before RediWM Files has demonstrated a need for one.
 
-The implementation should prioritise:
+The implementation should prioritize:
 
 1. Correct job ownership and lifecycle.
 2. Safe filesystem execution and recovery.

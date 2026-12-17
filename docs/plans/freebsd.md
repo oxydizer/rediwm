@@ -10,7 +10,7 @@ for phase 2, D7 remains a recommendation.
 
 Goal: run RediWM on FreeBSD: the compositor in a seatd session on DRM, then the
 shell features and apps, last `rediwm-dm` and packaging. Linux stays the
-primary platform; the port must not change Linux behaviour or cost.
+primary platform; the port must not change Linux behavior or cost.
 
 ## Done
 
@@ -63,7 +63,7 @@ primary platform; the port must not change Linux behaviour or cost.
 * **Tools:** `tools/freebsd-cross/check.sh` cross-builds the tree from Linux;
   `tools/freebsd-probe/login-probe.sh` reports the login stack;
   `docs/freebsd-build.md` has the package list (checked against the 15.1
-  catalogue), build commands and how to run the tests.
+  catalog), build commands and how to run the tests.
 
 ## Still failing or unknown on FreeBSD
 
@@ -106,7 +106,7 @@ plus Landlock; FreeBSD needs a rewrite on **Capsicum** (`cap_enter`,
 the sandbox closes, but capability mode forbids every path-based `open`, so
 fontconfig and late lookups need an audit. Until then both refuse to run
 (`ENOTSUP`): the PDF viewer opens nothing and theme packs cannot be imported
-(D4). FreeBSD recognises no sandboxed IPC peer, so a Capsicum child must never
+(D4). FreeBSD recognizes no sandboxed IPC peer, so a Capsicum child must never
 be handed the IPC socket. Unchecked: whether a Flatpak app with `--allow=devel`
 can overmount `/.flatpak-info` in its own mount namespace.
 
@@ -167,7 +167,7 @@ from the console login shell so exiting the supervisor ends that login (D9).
   or D-Bus `OpenSessionWithParameters` (allowed to users) creates one;
   `GetSessionForUnixProcess` and `GetCurrentSession` then find it from a
   descendant.
-* `OpenSessionWithParameters` honours `session-type` (`wayland`, `tty`) and
+* `OpenSessionWithParameters` honors `session-type` (`wayland`, `tty`) and
   `remote-host-name`, ignores unknown names, and `is-local=false` did not
   change `IsLocal`. A session without a display device gets its own seat, is
   never active and has VT 0. Any process of the user can open one of any type,

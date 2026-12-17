@@ -18,7 +18,7 @@ graphical Plymouth splash (`splash` on the kernel command line).
 ## The RediWM splash themes
 
 RediWM installs a Plymouth theme for each built-in theme with neumorphic
-relief, in that theme's colours: a raised disc with the RediWM logo, an inset
+relief, in that theme's colors: a raised disc with the RediWM logo, an inset
 progress groove, and an inset field when the disk asks for a password. They
 are named `rediwm-<theme>`:
 

@@ -191,7 +191,7 @@ Owner-approved 2026-12-13 (formerly provisional):
   collapsed.
 - Narrow arrangement: at the 360 px minimum the single row keeps Back/
   Forward/Up, a ≥170 px field with the search chevron, the view toggle and
-  one overflow chevron; labelled Sort/Filter/New fold into the overflow
+  one overflow chevron; labeled Sort/Filter/New fold into the overflow
   menu below roughly 520 px. Confirm the exact threshold visually in
   Batch D qualification.
 - Git card in playlist mode: suppressed exactly like Places and Drives
@@ -249,7 +249,7 @@ Known and distinguished:
 - oxydizer/rediwm#290 (pre-existing, all reproduced identically at the
   `fe204ce0` baseline with its own code and coordinates): `files_browser`
   (permanent deletion), `files_controls` (Empty Trash), `files_fixes`
-  (cancelled move remainder), `files_trash` (e.txt removal) and
+  (canceled move remainder), `files_trash` (e.txt removal) and
   `files_folder_sizes` (the auto-sizes setting) — all keyboard-driven
   I/O-service flows, none involving header or sidebar geometry.
 - Not run (out of this work's surface, no layout dependency): the
@@ -274,7 +274,7 @@ Refresh keeps its F5 command and its background-menu row; Cut, Copy,
 Paste and selection Trash keep their shortcuts and menus (their
 enablement rules moved to the menu level and the tests now assert the
 menu content — trash/archives/sidebar tests reworked, not deleted). The
-labelled relief buttons and their machinery are gone with the row they
+labeled relief buttons and their machinery are gone with the row they
 lived in; the toolbar's hover and proximity visuals keep their pixel
 repair coverage. `contentTop` is 42 at every width; `placeTargetStep`
 dropped its narrow-header adjustment. The git card's body clip now takes
@@ -294,8 +294,8 @@ https://github.com/oxydizer/rediwm/issues/290):**
 `tests/files_browser.py` stops at its permanent-deletion step
 ("Permanent folder deletion failed"); `tests/files_controls.py` at
 "Empty Trash did not invoke gio trash --empty"; `tests/files_fixes.py`
-at "cancelled move lost cut remainder". All three are keyboard-driven
-I/O-service flows (deletion jobs, the Empty Trash dialog, a cancelled
+at "canceled move lost cut remainder". All three are keyboard-driven
+I/O-service flows (deletion jobs, the Empty Trash dialog, a canceled
 conflicting move) — the same area as the audio suite's stale coordinates
 and #287, and none involves header geometry. Like #287 they are not
 fixed on this branch; the qualification notes distinguish them from

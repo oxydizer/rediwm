@@ -34,7 +34,7 @@ Desktop keyboard focus and compositor drop targets are in the
   (`valid`), and damage reaching a stale tile repaints it whole. A tile with no
   visible pixel keeps its node and texture at opacity 0: not drawn, still the
   desktop for picks, updated in place when it shows something again.
-  Selection colours come from `Theme.desktopSelectionColor`,
+  Selection colors come from `Theme.desktopSelectionColor`,
   `desktopSelectionBorder` and `desktopSelectedColor`: explicit desktop tokens
   win, otherwise they follow the shell accent, including on live reload.
   Call `Desktop.themeChanged` so cache invalidation also schedules its paint;
@@ -43,7 +43,7 @@ Desktop keyboard focus and compositor drop targets are in the
   keep their meaning) and share the whole width: cells are at least 96px and
   stretch by a few pixels so the first and last column sit the same distance
   from the edges whatever the output width (`grid.zig`). Drawing keeps the
-  icon and label at their designed size, centred in the cell (`ox` in
+  icon and label at their designed size, centered in the cell (`ox` in
   `iconPattern`), so nothing outside `grid.zig` may assume a 96px cell or
   derive x from a column. The column count is deliberately unchanged
   (`reserve`): changing it moves every saved position.

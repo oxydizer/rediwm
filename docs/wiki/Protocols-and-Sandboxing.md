@@ -21,7 +21,7 @@ reserve space on a specific output edge, including from a corner.
 | Workspace | `ext-workspace-v1` | one canvas workspace shared by all outputs |
 | Window metadata | `xdg-toplevel-tag-v1`, `content-type-v1`, `xdg-activation-v1` | window rules, content hints, activation |
 | Sound | `xdg-system-bell-v1` | applications can ring the desktop sound theme’s `bell` |
-| Colour | `color-management-v1`, `color-representation-v1` | named RGB descriptions and YCbCr coefficients/ranges |
+| Color | `color-management-v1`, `color-representation-v1` | named RGB descriptions and YCbCr coefficients/ranges |
 | Surface effects | `ext-background-effect-v1`, `alpha-modifier-v1` | Regional background blur and per-surface fades |
 | Output gamma | `wlr-gamma-control-v1` | wlsunset, gammastep |
 | Presentation | `commit-timing-v1`, `fifo-v1`, `tearing-control-v1`, `drm-lease-v1` | timed video frames, refresh-paced updates, opt-in fullscreen tearing, VR headsets |
@@ -62,7 +62,7 @@ reserve space on a specific output edge, including from a corner.
   `app_id`.
 - **Content type** hints (photo, video, game) don't change idle or focus
   policy.
-- **Colour.** The compositor accepts named gamma 2.2, compound-power sRGB
+- **Color.** The compositor accepts named gamma 2.2, compound-power sRGB
   (protocol v2), extended linear and ST 2084 PQ, with sRGB or BT.2020
   primaries. The output showing the largest visible portion of a surface
   determines its preferred description. A PQ surface retains absolute
@@ -70,7 +70,7 @@ reserve space on a specific output edge, including from a corner.
   Screencopy and image-copy-capture deliver SDR. External YCbCr buffers
   support BT.601, BT.709 and BT.2020 non-constant-luminance coefficients in
   full or limited range. EGL performs the conversion during sampling.
-- **Tearing:** `[compositor] allow_tearing = true` honours async hints from
+- **Tearing:** `[compositor] allow_tearing = true` honors async hints from
   focused fullscreen clients. If an output can't do it, that output falls back
   to synchronized presentation until it's recreated. Suppressed while locked.
 - **DRM leases:** DRM backends only, physical non-desktop outputs only.

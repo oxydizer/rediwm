@@ -7,8 +7,8 @@ follows it (`files/player_link.c`, `files/app_audio.zig`); the volume popup
 and media keys reach it as any MPRIS player. It has no tray item of its own.
 
 * **One instance per session, owned by the bus name `org.mpris.MediaPlayer2.rediwm`.**
-  A second `rediwm-player FILE` forwards `OpenUri` and exits; losing the name
-  race forwards too. MPRIS (`mpris.c`) is the only control surface: Files,
+  A second `rediwm-player FILE` forward `OpenUri` and exits; losing the name
+  race forward too. MPRIS (`mpris.c`) is the only control surface: Files,
   `playerctl`, the volume popup and media keys all go through the same
   `player_*` functions in `main.c`. Keep MPRIS standard (no extra interfaces
   or properties). Repeat is `LoopStatus` (None plays through the queue and
@@ -22,7 +22,7 @@ and media keys reach it as any MPRIS player. It has no tray item of its own.
   until playback moves on. Exposed as the TrackList interface
   (`CanEditTracks` false); any change is one `TrackListReplaced`. Capped at
   `QUEUE_LIMIT` entries around the playing track.
-* **Capabilities are signalled.** `mpris_changed` diffs every signalled
+* **Capabilities are signaled.** `mpris_changed` diffs every signaled
   property against what it last announced; call `player_changed` after any
   state change, never emit `PropertiesChanged` by hand. Next/Previous keep a
   paused player paused; `SetPosition` with another track ID or outside the

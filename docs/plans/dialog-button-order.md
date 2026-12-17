@@ -253,7 +253,7 @@ Added on the owner's request after the native migration.
 * **GTK 4 and libadwaita:** no setting; their order is `trailing`.
 * `config/app_dialog_order.zig` does the writing, on the app colors worker
   (`app_colors.syncDialogOrder`, at startup and on a change) so it never races
-  a palette export over qt5ct/qt6ct.conf; every colour export writes it too.
+  a palette export over qt5ct/qt6ct.conf; every color export writes it too.
   Settings says which apps follow under the row.
 
 ## Decisions (owner, 2026-12-09)

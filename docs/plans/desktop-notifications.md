@@ -16,7 +16,7 @@ Status: initial static audit; native qualification pending.
 
 ## Implementation
 
-B1: Add owner-thread Host notification callback with test sink; embedded forwards to standard manager with distinct IDs, normal urgency and non-transient content. Log publication errors/unavailable manager. Initially leave legacy paths intact until each producer is migrated. Verify manager lifecycle and external-daemon policy.
+B1: Add owner-thread Host notification callback with test sink; embedded forward to standard manager with distinct IDs, normal urgency and non-transient content. Log publication errors/unavailable manager. Initially leave legacy paths intact until each producer is migrated. Verify manager lifecycle and external-daemon policy.
 B2: Replace both overwrite slots with owned FIFO transport (or one shared queue) drained on compositor wake. Copy before producer storage expires; never hold producer mutex during publication; free after drain and after worker join. Explicitly log allocation failure; test multiple independent messages and ownership. No Desktop history.
 B3: Migrate all synchronous and asynchronous producers, localized named placeholders, meaningful service errors, stale volume and confirmed eject results. Inspect service notification ownership and tracked-drop callers to prevent duplicates; distinguish unknown outcome from failure. Report read-only admission or terminal error exactly once. No filesystem authority changes.
 C: Remove notice state, expiry, damage and paint; remove redundant transport. Keep deprecated theme key accepted until compatibility policy is verified; remove bundled overrides and update docs/tests.

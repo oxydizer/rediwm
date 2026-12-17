@@ -12,7 +12,7 @@ says what the service is and who owns what. This document says how it runs.
 
 The Files UI stays responsive under heavy filesystem I/O. This is a hard
 requirement and an acceptance criterion of **every** stage from S1 on. It is not
-an S5 optimisation.
+an S5 optimization.
 
 On the UI event-loop thread:
 
@@ -84,7 +84,7 @@ coordinator side.
 | UI thread: `trySend`, `trySendOwned`, `fetchChanges` | `trylock`, fail fast with `ServiceBusy` | A bounded critical section can still be held by a *preempted* coordinator. Under heavy I/O the box is busy: archive decompression and copy fallbacks are CPU-bound. A blocking UI lock would then wait a scheduler quantum or more. That is exactly the stall rule 2 of §1 forbids |
 | UI thread: `registerWindow`, `Handle.close` | No mutex. An atomic slot state machine | Registration and close must not fail spuriously, and must not wait. Today `closeIoHandle` spins on `ServiceBusy`, which is a busy-wait on the UI thread and violates rule 2. This replaces it |
 
-The fail-fast behaviour and its test ("window operations fail fast under mutex
+The fail-fast behavior and its test ("window operations fail fast under mutex
 contention and remain retryable") are **kept** for send and fetch. The test changes
 in one assertion: `close` now succeeds while the mutex is held, and the slot is
 recycled after the mutex is released.
@@ -120,7 +120,7 @@ slot. Window ids come from an atomic counter and are never reused.
 Relocking it from the thread that holds it is a deadlock with `lock`, and with
 `trylock` it is a permanent `ServiceBusy` (and with today's close spin, a hang). The
 structure rules this out: no Service method calls a locking method, and nothing
-runs under the lock except code in `io_service.zig`. Debug builds initialise the
+runs under the lock except code in `io_service.zig`. Debug builds initialize the
 mutex as `PTHREAD_MUTEX_ERRORCHECK` and assert on every return code, which today are
 discarded with `_ =`. An accidental relock then panics instead of hanging.
 
@@ -136,9 +136,9 @@ only to write it.
 
 Two process-wide non-blocking eventfds, both owned by the Service:
 
-* `command_wake_fd`: signalled when a command is admitted or when drain begins.
+* `command_wake_fd`: signaled when a command is admitted or when drain begins.
   Polled by the coordinator.
-* `update_wake_fd`: signalled when any job record changes. Polled by the UI event
+* `update_wake_fd`: signaled when any job record changes. Polled by the UI event
   loop, once for all windows.
 
 Rules:
@@ -173,7 +173,7 @@ Rules:
 * **The coordinator takes at most `command_quota` commands per loop pass**, then
   moves on to completions and dispatch. A busy producer cannot starve them. Within a
   pass, windows are served round-robin and control commands first within a window.
-* Commands are idempotent in effect. Cancelling twice, or pausing a finished job, is
+* Commands are idempotent in effect. Canceling twice, or pausing a finished job, is
   harmless. A command that cannot apply changes nothing and is logged. There is no
   per-command reply channel: the window learns what happened from the job table. A cancel that has been applied but is still waiting for running work shows as
   `cancel_requested` in the job's record.
@@ -245,7 +245,7 @@ every job, fill the table and turn every submit into `TooManyJobs`. That rule is
   that window submitted.
 * **Conflicts are never lost.** A job waiting on a conflict is not terminal, so it
   is in the live table and in every sweep. With no window registered it is
-  auto-cancelled (architecture §6).
+  auto-canceled (architecture §6).
 * **Capacity recovery.** Live-table capacity is recovered by retirement alone.
   Retirement never waits on a consumer and never drops authoritative state, which
   is the Manager's. The table is a projection of it. Outcome-slot capacity is
@@ -336,8 +336,8 @@ So `submit_job` is three steps:
    and compares device and inode identity. It returns an owned plan. If it fails,
    the plan carries the error.
 3. **Apply.** The coordinator validates the plan against the job (still `planning`,
-   not cancelled) and applies it through the Manager, or fails the job with the
-   `error_code`. A plan for a cancelled job is discarded together with the planning
+   not canceled) and applies it through the Manager, or fails the job with the
+   `error_code`. A plan for a canceled job is discarded together with the planning
    job.
 
 **Cleanup is a worker task too.** Physical destruction that can block (recursive
@@ -415,8 +415,8 @@ In `draining` the coordinator keeps running its normal loop. It does not break a
 one pass.
 
 * New `submit_job` is refused (`ServiceDraining`).
-* Archive extractions are cancelled cooperatively, and their staging is cleaned.
-* Jobs waiting on a conflict are cancelled, since no window can answer.
+* Archive extractions are canceled cooperatively, and their staging is cleaned.
+* Jobs waiting on a conflict are canceled, since no window can answer.
 * Running and queued ordinary jobs run to completion. Terminal jobs retire as usual.
 * The coordinator reports **idle** when no job is non-terminal, both executors are
   quiescent and no accepted command is left in any ring.
@@ -512,7 +512,7 @@ the table tests below.
 | Admission | `submit_job` into a full table returns `TooManyJobs` and leaks no payload |
 | Submit | An invalid source produces a `failed` record carrying the window's `submit_tag` |
 | Prepare | A prepare task that blocks does not delay `cancel_job` or other jobs' completions |
-| Prepare | A plan arriving for a cancelled job is discarded with its planning job |
+| Prepare | A plan arriving for a canceled job is discarded with its planning job |
 | Cost | A pass with one changed job in a table of many does work proportional to one job |
 | Lifecycle | Opening and closing windows repeatedly does not exhaust slots |
 

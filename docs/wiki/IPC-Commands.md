@@ -158,7 +158,7 @@ Volumes are clamped to 0..1.
 
 | Command | What it does |
 | --- | --- |
-| `get_night_light` (`night-light`) | status and colour curves |
+| `get_night_light` (`night-light`) | status and color curves |
 | `set_night_light` | `enabled` and/or `temperature` (1700 to 10000), at least one |
 | `set_night_light_clock` | `unix_seconds`, override the clock (testing) |
 | `set_idle_config` | `enabled`, `blank_after_seconds`, `suspend_after_seconds` |
@@ -168,7 +168,7 @@ Volumes are clamped to 0..1.
 
 These work without opening Settings.
 
-| Command | Params and behaviour |
+| Command | Params and behavior |
 | --- | --- |
 | `get_services` | system services, raw systemd state, `activation_us`, total `boot_us`. First calls may say `loading`/`analyzing`, unknown times are null |
 | `set_service_mode` | `service`, `mode`: `on`, `disabled`, `on-demand`. Changes boot policy only, doesn't start or stop the unit. `on-demand` needs an existing activation trigger and disables boot enablement. `deferred` returns `UnsupportedServiceMode`. Static and masked units are read-only |
@@ -176,7 +176,7 @@ These work without opening Settings.
 | `play_sound` | `event` from `get_sounds`. Plays with `paplay` from `PATH`, returns the PID, not "finished" |
 | `get_wallpaper` | selection, resolved and displayed paths, dimensions, loading and fallback status |
 | `set_wallpaper` | `path`: a wallpaper name or a file, `""` restores the default. Decoding is async, poll `get_wallpaper` |
-| `get_theme` | theme `tokens`, theme file path (null if inline), dark mode. Colours are straight RGBA, 0 to 1 |
+| `get_theme` | theme `tokens`, theme file path (null if inline), dark mode. Colors are straight RGBA, 0 to 1 |
 | `set_accent_color` | `color`: `#RRGGBB` or `#RRGGBBAA` |
 | `get_processes` | window-owning app processes grouped by PID, with window IDs, RSS and CPU sampled for about 200 ms. 100% is one logical CPU. Gone processes have null usage |
 

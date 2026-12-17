@@ -48,7 +48,7 @@ BT.709 limited-range tags and timestamps.
 
 `add` converts through `sws` as before; the hardware path targets **NV12**
 software frames, then uploads each with `av_hwframe_get_buffer` +
-`av_hwframe_transfer_data`, copying the same pts/duration/colour fields,
+`av_hwframe_transfer_data`, copying the same pts/duration/color fields,
 and sends the hardware frame through the unchanged
 encode/drain/timestamps machinery. MP4 finalization, atomic publication
 (temporary + fsync + `renameNoReplace`) and failure cleanup are untouched.
@@ -66,7 +66,7 @@ before the first frame exists.
 
 - The existing suites stay backend-agnostic and must pass on either
   backend: `tests/recording.py` and `tests/recording.py --hdr-capture`
-  verify playable, correctly coloured MP4s — on this machine they exercise
+  verify playable, correctly colored MP4s — on this machine they exercise
   VAAPI (the HDR test asserts the VAAPI backend line when the machine
   offers it); on machines without it they exercise the unchanged
   software path.

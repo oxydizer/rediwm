@@ -10,7 +10,7 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
   full content width. The shared measure and arrange passes use logical
   pixels and retain the tree, including focused controls, during reflow.
   `ui.theme.settings` owns the geometry metrics and the existing theme
-  roles own colours and visual overrides.
+  roles own colors and visual overrides.
 * Put technical options in `disclosure.Section`. Keep their existing
   search index targets: the disclosure checks its children for the
   destination before the page is laid out. The sidebar has its own scroll

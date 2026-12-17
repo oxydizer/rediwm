@@ -12,18 +12,18 @@ away. Notes save automatically and come back where you left them at the next log
 Use the supplied `sticky-notes.png` as the visual reference. Aim for the proportions of
 “Scratch” by default, around 360 × 180 logical pixels. Allow a compact, untitled one-liner
 like “Ship it.” and larger cards like “Today”. Use rounded translucent panels, a fine
-border, a soft shadow, a slightly darker header, a coloured dot, an optional bold title
+border, a soft shadow, a slightly darker header, a colored dot, an optional bold title
 and a short accent line above a monospaced body. Use theme text sizes and foreground
-colours. Start with the theme accent and 80% background opacity. Keep text and controls
+colors. Start with the theme accent and 80% background opacity. Keep text and controls
 opaque as the background fades.
 
-| Action | Behaviour |
+| Action | Behavior |
 | --- | --- |
 | Click the body | Edit wrapped plain text in place. Support multiple lines, selection, cut, copy, paste and scrolling. Clicking elsewhere or pressing Escape finishes editing and keeps the text. |
 | Double-click the title area | Edit the optional title. Enter returns to the body. An empty title leaves the header available for dragging. |
 | Drag the header | Move freely, including between monitors, independently of the desktop icon grid. Clicking a note raises it above other notes. |
 | Drag any edge or corner | Resize with the matching cursor. Reflow text and reserve enough space for the controls and one line. Escape during a move or resize restores the starting bounds. |
-| Right-click the note | Choose **Accent colour** or **Background opacity**. Offer the theme accent, red, orange, purple and green, and 40%, 60%, 80% or 100% opacity. Mark the current choices. Apply changes to this note only. |
+| Right-click the note | Choose **Accent color** or **Background opacity**. Offer the theme accent, red, orange, purple and green, and 40%, 60%, 80% or 100% opacity. Mark the current choices. Apply changes to this note only. |
 | Click the pin | Lock or unlock its position and size. Text stays editable. |
 | Click × or choose **Delete Note** | Confirm before deleting a note with a title or body. Empty notes can go immediately. |
 
@@ -52,7 +52,7 @@ desktop enable setting. Disabling the desktop hides notes and preserves the save
    Resolve the data directory with the existing `config.app_theme.follow.dataHome` helper.
    Store a versioned JSON file at `$XDG_DATA_HOME/rediwm/sticky-notes.json`, falling
    back to `~/.local/share/rediwm/sticky-notes.json`. Save ID, title, body, output
-   name, output-local logical rectangle, stack order, pin, colour and opacity together.
+   name, output-local logical rectangle, stack order, pin, color and opacity together.
    Keep this user data separate from icon layout and the Desktop folder.
 
    Load once per desktop activation. Keep note I/O separate from icon scans in
@@ -87,7 +87,7 @@ desktop enable setting. Disabling the desktop hides notes and preserves the save
 
 - Extend `src/desktop/app_tests.zig` and the existing desktop integration fixtures.
   Cover the changed menu order, typing Unicode and newlines, text versus file paste,
-  overlap, pinning, cancelling a drag and confirming deletion.
+  overlap, pinning, canceling a drag and confirming deletion.
 - Restart the compositor with the same isolated data directory immediately after an
   edit. Verify exact text, geometry and appearance, and that deleted notes stay gone.
   Repeat with a missing display and a malformed file. Check save failure feedback.
