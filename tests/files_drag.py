@@ -416,49 +416,63 @@ def run_trash():
                 ipc.action('move_window_to', {"id": win["id"], "x": 10, "y": 30})
                 ipc.action('focus_window', {"id": win["id"]})
                 time.sleep(.6)
-                box = ipc.get_window_debug(win["id"])["client_box"]
-
-                # Window coordinates as in run_pin: Home is centred at 145,
-                # Trash at 137 (its outline's top edge around 120).
                 def move(x, y):
-                    ipc.action('move_cursor', {"x": round(box["x"] + x), "y": round(box["y"] + y)})
+                    ipc.move_cursor(round(x), round(y))
+
                 def button(pressed):
-                    ipc.action('pointer_button', {"button": 272, "pressed": pressed})
-                def accent_at(y):
+                    ipc.pointer_button(272, pressed)
+
+                def row(name):
+                    return {"sidebar": {"kind": "builtin", "id": name}}
+
+                def accent_at(name):
+                    # Verify the same highlight outline the renderer draws
+                    # around the target's current placeRect.
+                    item = ui.client_locate(win, row(name))
+                    rect = item["rect"]
+                    box_now = ipc.get_window_debug(win["id"])["client_box"]
+                    x = box_now["x"] + rect["x"] + rect["w"] * .5
+                    y = box_now["y"] + rect["y"]
                     path = tmp / "hover.png"
                     path.unlink(missing_ok=True)
                     ipc.screenshot(path=str(path))
                     with Image.open(path) as image:
-                        pixels = [image.convert("RGB").getpixel((round(box["x"] + 100), round(box["y"] + y + d))) for d in range(-3, 4)]
+                        pixels = [image.convert("RGB").getpixel((round(x), round(y + delta)))
+                                  for delta in range(-3, 4)]
                     return any(r > 180 and g < 90 and b < 110 for r, g, b in pixels)
-                def drag(card, x, y, outline=False):
-                    sx = 250 + 252 * card
-                    # A click on an icon opens it (single-click open): the
-                    # press alone selects the card the drag carries.
-                    move(sx, 88)
+
+                def drag(name, destination, outline=False):
+                    source = ui.client_locate(win, {"entry": {"name": name}})
+                    target = ui.client_locate(win, row(destination))
+                    sx, sy = ui.client_point(win, source)
+                    tx, ty = ui.client_point(win, target)
+                    # Press without release: single-click-open must not
+                    # navigate away before the drag starts.
+                    move(sx, sy)
                     button(True)
                     time.sleep(.1)
                     for step in range(1, 11):
-                        move(sx + (x - sx) * step / 10, 88 + (y - 88) * step / 10)
+                        move(sx + (tx - sx) * step / 10,
+                             sy + (ty - sy) * step / 10)
                         time.sleep(.04)
                     time.sleep(.25)
                     if outline:
-                        wait_for(lambda: accent_at(113), "no outline on the Trash row while hovering it")
+                        wait_for(lambda: accent_at(destination),
+                                 f"no outline on the {destination} row while hovering it")
                     button(False)
                     time.sleep(.5)
                 def gio_calls():
                     return calls.read_text().splitlines() if calls.exists() else []
 
-                # Cards: keep folder, trash folder, note.txt.
-                drag(2, 80, 137, outline=True)
+                drag("note.txt", "Trash", outline=True)
                 wait_for(lambda: (trash / "note.txt").exists(), "the dropped file was not trashed")
                 assert not (home / "note.txt").exists()
                 assert gio_calls() == [repr(["trash", "--", str(home / "note.txt")])], gio_calls()
-                assert not accent_at(113), "the Trash outline outlived the drop"
-                drag(1, 80, 137)
+                assert not accent_at("Trash"), "the Trash outline outlived the drop"
+                drag("trash folder", "Trash")
                 wait_for(lambda: (trash / "trash folder").is_dir(), "the dropped folder was not trashed")
-                # Home is not a target: nothing more is trashed.
-                drag(0, 80, 145)
+                # Dropping the existing Home folder onto Home must not trash it.
+                drag("keep folder", "Home")
                 time.sleep(.3)
                 assert len(gio_calls()) == 2, gio_calls()
                 assert (home / "keep folder").is_dir()
