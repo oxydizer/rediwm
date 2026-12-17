@@ -416,6 +416,14 @@ activation is explicitly *not* granted by C1).
   (FFmpeg Vulkan interop) probe rides along as the optional secondary,
   run once on the NVIDIA machine to decide whether the smaller
   long-term surface exists.
+  Run the isolated Route C fixture with
+  [`tests/recording.py --dmabuf-nvenc`](../../TESTING.md#nvidia-dma-buf-feasibility-c2b).
+  It writes GPU test patterns into the same type of GBM allocation as the
+  recorder, checks whether NVENC releases all four frame leases, and decodes
+  the temporary stream to detect stale buffers and channel swaps. It does
+  not qualify Wayland capture synchronization, add a runtime backend, or
+  change the existing SHM/NVENC route.
+
 * **C2c — cross-device compatibility, independent fallback, resource
   accounting, endurance.** The completion batch: hybrid and
   multi-node matrices (capture device bound to the compositor-named
