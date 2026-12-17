@@ -44,6 +44,7 @@ pub const Metrics = struct {
 
     search_leading_inset: f64 = 12,
     search_trailing_inset: f64 = 12,
+    search_handle_height: f64 = 20,
     search_top_inset: f64 = 3,
     search_bottom_inset: f64 = 5,
     search_row_gap: f64 = 8,
@@ -53,7 +54,6 @@ pub const Metrics = struct {
     previous: Size = .{ .w = 0, .h = 0 },
     next: Size,
     toggle: Size,
-    close: Size,
     replace: Size,
     replace_all: Size,
 };
@@ -63,13 +63,14 @@ pub const Input = struct {
     height: f64,
     editor_owned_tabs: bool,
     search: SearchMode = .closed,
+    search_reveal: f64 = 1,
     /// Side by side with another version (`compare.zig`): a header, then
     /// the old text on the left and the document on the right.
     compare: bool = false,
 };
 
 test "a compare splits the text area into two panes of one width" {
-    const metrics: Metrics = .{ .field = .{ .w = 0, .h = 32 }, .next = .{ .w = 0, .h = 0 }, .toggle = .{ .w = 0, .h = 0 }, .close = .{ .w = 0, .h = 0 }, .replace = .{ .w = 0, .h = 0 }, .replace_all = .{ .w = 0, .h = 0 }, .gutter_width = 40 };
+    const metrics: Metrics = .{ .field = .{ .w = 0, .h = 32 }, .next = .{ .w = 0, .h = 0 }, .toggle = .{ .w = 0, .h = 0 }, .replace = .{ .w = 0, .h = 0 }, .replace_all = .{ .w = 0, .h = 0 }, .gutter_width = 40 };
     const l = Layout.resolve(.{ .width = 1000, .height = 600, .editor_owned_tabs = false, .compare = true }, metrics);
     try std.testing.expectEqual(l.old_view.w, l.viewport.w);
     try std.testing.expectEqual(l.compare_header.y + l.compare_header.h, l.viewport.y);
@@ -82,12 +83,14 @@ test "a compare splits the text area into two panes of one width" {
 /// All rectangles are in client-local logical coordinates.
 pub const Layout = struct {
     tab_strip: Rect = .{},
+    search_handle: Rect = .{},
+    search_rail: Rect = .{},
+    search_drop: Rect = .{},
     search_panel: Rect = .{},
     query: Rect = .{},
     previous: Rect = .{},
     next: Rect = .{},
     toggle: Rect = .{},
-    close: Rect = .{},
     replacement: Rect = .{},
     replace: Rect = .{},
     replace_all: Rect = .{},
@@ -133,9 +136,14 @@ pub const Layout = struct {
                 (if (has_replace) metrics.search_row_gap + field_height else 0) +
                 metrics.search_bottom_inset;
 
-        const search_top = strip_height;
+        const shown_height = @min(height - strip_height, search_height * std.math.clamp(input.search_reveal, 0, 1));
+        // Slide the complete panel under the tab strip. The grip travels with
+        // its lower edge rather than jumping between two separate buttons.
+        const grip_y = strip_height + shown_height;
+        const search_top = grip_y - search_height;
+        const handle_height = @min(@max(0, height - grip_y), metrics.search_handle_height);
         const header_height = if (input.compare) metrics.compare_header_height else 0;
-        const header_top = @min(height, strip_height + search_height);
+        const header_top = grip_y + handle_height;
         const content_top = @min(height, header_top + header_height);
         const status_top = @max(0, height - metrics.status_height);
         const viewport_bottom = @max(
@@ -150,6 +158,9 @@ pub const Layout = struct {
         const left = @min(width, @max(0, metrics.search_leading_inset));
         const right = @max(left, width - @max(0, metrics.search_trailing_inset));
         const available = right - left;
+        const drop_w = @min(44, available);
+        const rail_h = @min(2, handle_height);
+        const drop_h = @min(17, handle_height);
         const gap = @max(0, metrics.search_control_gap);
         const row_y = search_top + metrics.search_top_inset;
 
@@ -158,8 +169,11 @@ pub const Layout = struct {
                 .{ .x = 0, .y = 0, .w = width, .h = strip_height }
             else
                 .{},
+            .search_handle = .{ .x = left, .y = grip_y, .w = available, .h = handle_height },
+            .search_rail = .{ .x = left, .y = grip_y, .w = available, .h = rail_h },
+            .search_drop = .{ .x = left + (available - drop_w) / 2, .y = grip_y, .w = drop_w, .h = drop_h },
             .search_panel = if (has_search)
-                .{ .x = 0, .y = search_top, .w = width, .h = search_height }
+                .{ .x = 0, .y = strip_height, .w = width, .h = shown_height }
             else
                 .{},
             .gutter = if (gutter_width > 0)
@@ -205,32 +219,28 @@ pub const Layout = struct {
 
         if (!has_search) return out;
 
-        // Both rows use one grid: field, two action columns, then the icons.
+        // Both rows use one grid: field, then two action columns.
         // Use the wider button in each column even when Replace is collapsed,
         // so opening it does not move the query or its controls.
         const first_width = @max(0, metrics.previous.w, metrics.replace.w);
         const second_width = @max(0, metrics.next.w, metrics.replace_all.w);
         const action_height = @max(metrics.previous.h, metrics.next.h, metrics.replace.h, metrics.replace_all.h);
-        const close_width = @min(available, @max(0, metrics.close.w));
-        const close_x = right - close_width;
 
         // On a narrow window, keep space for typing and share the squeeze
         // between the two action columns rather than collapsing just one.
         const min_field_width: f64 = 72;
-        const toggle_width = @max(0, metrics.toggle.w);
-        const preferred = min_field_width + first_width + second_width + toggle_width + 4 * gap;
-        const fit = @min(1, (available - close_width) / preferred);
+        const preferred = min_field_width + first_width + second_width + 2 * gap;
+        const fit = @min(1, available / preferred);
         const fitted_gap = gap * fit;
         const second = Size{ .w = second_width * fit, .h = action_height };
         const first = Size{ .w = first_width * fit, .h = action_height };
-        const toggle = Size{ .w = toggle_width * fit, .h = metrics.toggle.h };
-        const toggle_x = close_x - fitted_gap - toggle.w;
-        const second_x = toggle_x - fitted_gap - second.w;
+        const second_x = right - second.w;
         const first_x = second_x - fitted_gap - first.w;
         const field_width = @max(0, first_x - fitted_gap - left);
 
-        out.close = placeButton(close_x, row_y, field_height, .{ .w = close_width, .h = metrics.close.h });
-        out.toggle = placeButton(toggle_x, row_y, field_height, toggle);
+        const pencil_inset: f64 = 4;
+        const pencil_width = @min(@max(0, field_width - 2 * pencil_inset), metrics.toggle.w);
+        out.toggle = placeButton(left + @max(0, field_width - pencil_inset - pencil_width), row_y, field_height, .{ .w = pencil_width, .h = metrics.toggle.h });
         out.next = placeButton(second_x, row_y, field_height, second);
         out.previous = placeButton(first_x, row_y, field_height, first);
         out.query = .{ .x = left, .y = row_y, .w = field_width, .h = field_height };
@@ -252,7 +262,6 @@ fn testMetrics() Metrics {
         .previous = .{ .w = 64, .h = 28 },
         .next = .{ .w = 54, .h = 28 },
         .toggle = .{ .w = 28, .h = 28 },
-        .close = .{ .w = 28, .h = 28 },
         .replace = .{ .w = 72, .h = 28 },
         .replace_all = .{ .w = 96, .h = 28 },
     };
@@ -272,9 +281,9 @@ test "titlebar tabs do not consume client-area height" {
     }, metrics);
 
     try std.testing.expectEqual(@as(f64, 0), titlebar.tab_strip.h);
-    try std.testing.expectEqual(@as(f64, 0), titlebar.viewport.y);
+    try std.testing.expectEqual(metrics.search_handle_height, titlebar.viewport.y);
     try std.testing.expectEqual(metrics.tab_strip_height, editor_tabs.tab_strip.h);
-    try std.testing.expectEqual(metrics.tab_strip_height, editor_tabs.viewport.y);
+    try std.testing.expectEqual(metrics.tab_strip_height + metrics.search_handle_height, editor_tabs.viewport.y);
 }
 
 test "find panel and viewport share one resolved boundary" {
@@ -288,11 +297,11 @@ test "find panel and viewport share one resolved boundary" {
 
     try std.testing.expectEqual(
         layout.search_panel.y + layout.search_panel.h,
-        layout.viewport.y,
+        layout.search_handle.y,
     );
     try std.testing.expectEqual(@as(f64, 44), layout.query.h);
     try std.testing.expect(layout.next.x > layout.query.x);
-    try std.testing.expect(layout.close.x > layout.toggle.x);
+    try std.testing.expect(layout.toggle.x + layout.toggle.w <= layout.query.x + layout.query.w);
     try std.testing.expectEqual(@as(f64, 28), layout.next.h);
     try std.testing.expectEqual(@as(f64, 8), layout.next.y - layout.query.y);
 }
@@ -321,14 +330,15 @@ test "replace row participates in the panel's measured height" {
         replace.replacement.y,
     );
     try std.testing.expectEqual(
-        replace.search_panel.y + replace.search_panel.h,
+        replace.search_handle.y + replace.search_handle.h,
         replace.viewport.y,
     );
     try std.testing.expectEqual(find.query, replace.query);
     try std.testing.expectEqual(find.previous, replace.previous);
     try std.testing.expectEqual(find.next, replace.next);
     try std.testing.expectEqual(find.toggle, replace.toggle);
-    try std.testing.expectEqual(find.close, replace.close);
+    try std.testing.expect(find.search_handle.y < replace.search_handle.y);
+    try std.testing.expect(replace.replacement.y + replace.replacement.h <= replace.search_handle.y);
     try expectAlignedSearchColumns(replace);
     try std.testing.expectEqual(metrics.replace.w, replace.previous.w);
     try std.testing.expectEqual(metrics.replace_all.w, replace.next.w);
@@ -346,8 +356,24 @@ fn expectAlignedSearchColumns(resolved: Layout) !void {
     }
     try std.testing.expect(resolved.query.x + resolved.query.w <= resolved.previous.x);
     try std.testing.expect(resolved.previous.x + resolved.previous.w <= resolved.next.x);
-    try std.testing.expect(resolved.next.x + resolved.next.w <= resolved.toggle.x);
-    try std.testing.expect(resolved.toggle.x + resolved.toggle.w <= resolved.close.x);
+    try std.testing.expect(resolved.query.contains(resolved.toggle.x, resolved.toggle.y));
+    try std.testing.expect(resolved.toggle.x + resolved.toggle.w <= resolved.query.x + resolved.query.w);
+}
+
+test "drawer grip follows the sliding panel and the viewport follows the grip" {
+    var input: Input = .{ .width = 900, .height = 620, .editor_owned_tabs = true, .search = .replace, .search_reveal = 0 };
+    const metrics = testMetrics();
+    const folded = Layout.resolve(input, metrics);
+    input.search_reveal = 0.5;
+    const midway = Layout.resolve(input, metrics);
+    input.search_reveal = 1;
+    const expanded = Layout.resolve(input, metrics);
+    try std.testing.expectEqual(folded.tab_strip.h, folded.search_handle.y);
+    try std.testing.expectEqual((folded.search_handle.y + expanded.search_handle.y) / 2, midway.search_handle.y);
+    try std.testing.expectEqual(midway.search_handle.y, midway.search_panel.y + midway.search_panel.h);
+    try std.testing.expectEqual(midway.viewport.y, midway.search_handle.y + midway.search_handle.h);
+    try std.testing.expectEqual(expanded.query.y - midway.query.y, expanded.replacement.y - midway.replacement.y);
+    try expectAlignedSearchColumns(midway);
 }
 
 test "search controls stay within a narrow client area" {
@@ -363,7 +389,7 @@ test "search controls stay within a narrow client area" {
     try std.testing.expect(layout.next.w > 0 and layout.toggle.w > 0);
     try std.testing.expect(layout.query.x >= 0);
     try std.testing.expect(layout.query.x + layout.query.w <= 120);
-    try std.testing.expect(layout.close.x + layout.close.w <= 120);
+    try std.testing.expect(layout.search_handle.x + layout.search_handle.w <= 120);
     try std.testing.expect(layout.replacement.x >= 0);
     try std.testing.expect(layout.replace_all.x + layout.replace_all.w <= 120);
 }
@@ -399,7 +425,6 @@ test "line-number gutter reserves its width before shifting the text viewport" {
         .previous = metrics.previous,
         .next = metrics.next,
         .toggle = metrics.toggle,
-        .close = metrics.close,
         .replace = metrics.replace,
         .replace_all = metrics.replace_all,
         .gutter_width = 52,

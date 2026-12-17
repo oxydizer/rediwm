@@ -98,7 +98,12 @@ pub fn step(self: *Client) !void {
         return;
     }
     self.clipboard.sync(self.input_serial);
-    self.app.stepBar(key_repeat.nowMs());
+    const now = key_repeat.nowMs();
+    self.app.stepBar(now);
+    // Each presented frame has one geometry shared by paint, IME and hits.
+    if (self.frame_callback == null or self.app.dirty) {
+        self.app.drawer_dirty = self.app.drawer_motion.step(now, self.app.find_open) or self.app.drawer_dirty;
+    }
     if (!self.app.closed) self.ime.sync(self.titlebarHeight());
     if (self.app.closed) self.close();
     if (!self.running) return;
@@ -108,7 +113,6 @@ pub fn step(self: *Client) !void {
         self.app.title_changed = false;
     }
 
-    const now = key_repeat.nowMs();
     const caret_state = self.app.caretState();
     const restart = self.caret_state == null or !std.meta.eql(self.caret_state.?, caret_state);
     const snap = if (self.caret_state) |before| !before.active or before.tab != caret_state.tab or before.find != caret_state.find or

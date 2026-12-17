@@ -16,8 +16,8 @@ const App = @import("app.zig").App;
 const fill = @import("app.zig").fill;
 const a = std.heap.c_allocator;
 
-pub const Control = enum { query, previous, next, toggle, close, replacement, replace, replace_all };
-const order = [_]Control{ .query, .replacement, .previous, .next, .replace, .replace_all, .toggle, .close };
+pub const Control = enum { drawer, query, previous, next, toggle, replacement, replace, replace_all };
+const order = [_]Control{ .query, .replacement, .previous, .next, .replace, .replace_all, .toggle, .drawer };
 
 pub fn openSearch(self: *App, replace: bool) void {
     @import("app_paste.zig").invalidate(self);
@@ -27,6 +27,13 @@ pub fn openSearch(self: *App, replace: bool) void {
     self.replace_open = replace;
     self.search_focus = .query;
     self.query.select_all = true;
+    self.caret_snap = true;
+    self.dirty = true;
+}
+
+pub fn toggleDrawer(self: *App) void {
+    if (!self.find_open) return openSearch(self, self.replace_open);
+    self.find_open = false;
     self.caret_snap = true;
     self.dirty = true;
 }
@@ -62,10 +69,11 @@ pub fn stepSearchTrace(self: *App, now: i64) void {
     }
 }
 
-fn visible(self: *App, control: Control) bool {
+pub fn visible(self: *App, control: Control) bool {
     return switch (control) {
-        .replacement, .replace, .replace_all => self.replace_open,
-        else => true,
+        .drawer => true,
+        .replacement, .replace, .replace_all => self.find_open and self.replace_open,
+        else => self.find_open,
     };
 }
 
@@ -94,11 +102,13 @@ pub fn editorLayout(self: *App) layout.Layout {
         ) catch 0;
         gutter_width = @as(f64, @floatCast(measured)) + 8;
     }
+    const reveal = self.drawer_motion.fraction(self.find_open);
     const input: layout.Input = .{
         .width = @floatFromInt(self.w),
         .height = @floatFromInt(self.h),
         .editor_owned_tabs = !self.strip_in_titlebar,
-        .search = if (!self.find_open) .closed else if (self.replace_open) .replace else .find,
+        .search = if (!self.find_open and reveal <= 0) .closed else if (self.replace_open) .replace else .find,
+        .search_reveal = reveal,
         .compare = self.tabs.items.len > 0 and self.current().compare != null,
     };
     const field_height = @as(f64, @floatCast(field.metrics(.md, theme.global).height));
@@ -107,10 +117,10 @@ pub fn editorLayout(self: *App) layout.Layout {
     // button dimensions are irrelevant in that state, so avoid shaping labels.
     if (input.search == .closed) {
         return layout.Layout.resolve(input, .{
+            .tab_strip_height = self.topInset(),
             .field = .{ .w = 0, .h = field_height },
             .next = .{ .w = 0, .h = 0 },
             .toggle = .{ .w = 0, .h = 0 },
-            .close = .{ .w = 0, .h = 0 },
             .replace = .{ .w = 0, .h = 0 },
             .replace_all = .{ .w = 0, .h = 0 },
             .gutter_width = gutter_width,
@@ -134,6 +144,7 @@ pub fn editorLayout(self: *App) layout.Layout {
     }.run;
 
     return layout.Layout.resolve(input, .{
+        .tab_strip_height = self.topInset(),
         .field = .{
             .w = 0,
             .h = field_height,
@@ -141,7 +152,6 @@ pub fn editorLayout(self: *App) layout.Layout {
         .previous = measureButton(searchButton(.previous), palette, scale),
         .next = measureButton(searchButton(.next), palette, scale),
         .toggle = measureButton(searchButton(.toggle), palette, scale),
-        .close = measureButton(searchButton(.close), palette, scale),
         .replace = measureButton(searchButton(.replace), palette, scale),
         .replace_all = measureButton(searchButton(.replace_all), palette, scale),
         .gutter_width = gutter_width,
@@ -150,11 +160,11 @@ pub fn editorLayout(self: *App) layout.Layout {
 
 pub fn searchBoxInLayout(resolved: layout.Layout, control: Control) Rect {
     const box = switch (control) {
+        .drawer => resolved.search_handle,
         .query => resolved.query,
         .previous => resolved.previous,
         .next => resolved.next,
         .toggle => resolved.toggle,
-        .close => resolved.close,
         .replacement => resolved.replacement,
         .replace => resolved.replace,
         .replace_all => resolved.replace_all,
@@ -168,8 +178,12 @@ pub fn searchBox(self: *App, control: Control) Rect {
 
 pub fn searchHit(self: *App, x: f64, y: f64) ?Control {
     const resolved = self.editorLayout();
+    if (resolved.search_handle.contains(x, y)) return .drawer;
+    if (!self.find_open or !resolved.search_panel.contains(x, y)) return null;
+    // The pencil sits inside the field, so give it priority over text.
+    if (resolved.toggle.contains(x, y)) return .toggle;
     for (order) |control| {
-        if (visible(self, control) and searchBoxInLayout(resolved, control).contains(x, y)) return control;
+        if (control != .drawer and visible(self, control) and searchBoxInLayout(resolved, control).contains(x, y)) return control;
     }
     return null;
 }
@@ -259,6 +273,7 @@ pub fn searchActivate(self: *App, control: Control) void {
     @import("app_paste.zig").invalidate(self);
     if ((control == .replace or control == .replace_all) and (self.query.text.items.len == 0 or self.document().locked)) return;
     switch (control) {
+        .drawer => toggleDrawer(self),
         .query, .replacement => self.search_focus = control,
         .previous => self.findNext(true),
         .next => self.findNext(false),
@@ -266,7 +281,6 @@ pub fn searchActivate(self: *App, control: Control) void {
             self.replace_open = !self.replace_open;
             self.search_focus = if (self.replace_open) .replacement else .query;
         },
-        .close => self.find_open = false,
         .replace => replaceOne(self),
         .replace_all => replaceAll(self),
     }
@@ -314,7 +328,12 @@ pub fn searchKey(self: *App, sym: u32, utf8: []const u8) void {
 
 fn textBox(resolved: layout.Layout, control: Control) field.Rect {
     const box = searchBoxInLayout(resolved, control);
-    return field.arrange(.{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) }, .{}, theme.global).text;
+    var text = field.arrange(.{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) }, .{}, theme.global).text;
+    if (control == .query and resolved.toggle.w > 0) {
+        const pencil_gap = 4;
+        text.w = @max(0, @min(text.w, @as(f32, @floatCast(resolved.toggle.x)) - text.x - pencil_gap));
+    }
+    return text;
 }
 
 fn scrollField(cr: *c.cairo_t, editor: *Editor, width: f64) f64 {
@@ -343,11 +362,11 @@ pub fn searchCaret(self: *App, cr: *c.cairo_t) @import("caret.zig").Rect {
 
 fn paintField(self: *App, cr: *c.cairo_t, resolved: layout.Layout, control: Control, editor: *Editor, placeholder: []const u8) void {
     const box = searchBoxInLayout(resolved, control);
-    const focused = self.search_focus == control;
+    const focused = self.find_open and self.search_focus == control;
 
     // Paint the shared proximity glow beneath the field frame, preserving
     // the focused border and all existing text/caret rendering.
-    if (self.close_tab == null and !self.menu_open) {
+    if (self.find_open and self.close_tab == null and !self.menu_open) {
         ui.drawProximityGlow(
             @ptrCast(cr),
             .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
@@ -399,14 +418,12 @@ fn searchButton(control: Control) button.Options {
             .next => tr("Next"),
             .toggle, .replace => tr("Replace"),
             .replace_all => tr("Replace All"),
-            .close => tr("Close"),
             else => unreachable,
         },
         .icon = switch (control) {
             .previous => .chevron_up,
             .next => .chevron_down,
             .toggle => .edit,
-            .close => .close,
             else => null,
         },
         .variant = .ghost,
@@ -414,13 +431,27 @@ fn searchButton(control: Control) button.Options {
     };
 }
 
-pub fn paintSearch(self: *App, cr: *c.cairo_t) void {
-    const resolved = self.editorLayout();
+pub fn paintSearch(self: *App, cr: *c.cairo_t, resolved: layout.Layout) void {
+    const panel = resolved.search_panel;
+    if (panel.h <= 0 or panel.w <= 0) return;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_rectangle(cr, panel.x, panel.y, panel.w, panel.h);
+    c.cairo_clip(cr);
     paintField(self, cr, resolved, .query, &self.query, tr("Find…"));
     if (self.replace_open) paintField(self, cr, resolved, .replacement, &self.replacement, tr("Replace with…"));
     for (order) |control| {
-        if (!visible(self, control) or control == .query or control == .replacement) continue;
+        if (control == .drawer or control == .query or control == .replacement) continue;
+        if (!self.replace_open and (control == .replace or control == .replace_all)) continue;
         const box = searchBoxInLayout(resolved, control);
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        if (control == .toggle) {
+            const query = resolved.query;
+            const radius = @min(@as(f64, field.metrics(.md, theme.global).radius), query.w / 2, query.h / 2);
+            ui.roundedPath(cr, query.x, query.y, query.w, query.h, radius);
+            c.cairo_clip(cr);
+        }
         var layer = ui.Layer.begin(cr, .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) }) orelse continue;
         const disabled = switch (control) {
             .previous, .next => self.query.text.items.len == 0,
@@ -430,8 +461,8 @@ pub fn paintSearch(self: *App, cr: *c.cairo_t) void {
         layer.renderer.palette = theme.shellPalette();
         const proximity: button.ProximitySample = if (self.close_tab == null and !self.menu_open) self.buttonProximity(box) else .{ .distance = std.math.inf(f32), .x = 0, .y = 0 };
         button.paint(&layer.renderer, layer.local(), searchButton(control), .{
-            .focused = self.search_focus == control,
-            .pointer = if (disabled) .disabled else if (self.close_tab == null and !self.menu_open and box.contains(self.px, self.py)) .hover else .idle,
+            .focused = self.find_open and self.search_focus == control,
+            .pointer = if (disabled) .disabled else if (self.find_open and self.close_tab == null and !self.menu_open and box.contains(self.px, self.py)) .hover else .idle,
             .proximity_distance = proximity.distance,
             .proximity_x = proximity.x,
             .proximity_y = proximity.y,
@@ -473,6 +504,9 @@ test "Find and Replace controls hit their painted regions" {
     try std.testing.expect(!app.replace_open);
     try std.testing.expectEqual(resolved.query, editorLayout(&app).query);
     const hidden = resolved.replacement;
+    const pencil = resolved.toggle;
+    const text = textBox(resolved, .query);
+    try std.testing.expect(text.x + text.w <= pencil.x);
     try std.testing.expectEqual(@as(?Control, null), searchHit(&app, hidden.x + hidden.w / 2, hidden.y + hidden.h / 2));
 }
 
@@ -492,4 +526,74 @@ test "Previous and Next navigate in opposite directions and wrap" {
     app.shift = true;
     searchKey(&app, c.XKB_KEY_Return, "");
     try std.testing.expectEqual(@as(usize, 8), app.document().selection()[0]);
+}
+
+test "Find drawer toggles from the strip and Ctrl+grave without claiming tilde" {
+    var app = try App.init(std.testing.io);
+    defer app.deinit();
+    app.w = 520;
+    app.h = 360;
+    const closed = editorLayout(&app);
+    const stripe = closed.search_handle;
+    try std.testing.expectEqual(app.topInset(), stripe.y);
+    app.strip_in_titlebar = true;
+    try std.testing.expectEqual(@as(f64, 0), editorLayout(&app).search_handle.y);
+    app.strip_in_titlebar = false;
+    // A point on the rail, deliberately outside its central droplet.
+    const rail_x = (stripe.x + closed.search_drop.x) / 2;
+    const rail_y = stripe.y + stripe.h / 2;
+    try std.testing.expectEqual(@as(?Control, .drawer), searchHit(&app, rail_x, rail_y));
+    app.handleMotion(rail_x, rail_y);
+    app.handleButton(0x110, true);
+    try std.testing.expect(app.find_open and !app.replace_open);
+    const expanded_grip = editorLayout(&app).search_handle;
+    try std.testing.expect(expanded_grip.y > stripe.y);
+    try std.testing.expect(searchHit(&app, rail_x, rail_y) != .drawer);
+    app.handleMotion(rail_x, expanded_grip.y + expanded_grip.h / 2);
+    app.handleButton(0x110, true);
+    try std.testing.expect(!app.find_open);
+
+    app.ctrl = true;
+    try std.testing.expect(!app.keyRepeats(c.XKB_KEY_grave, "`"));
+    app.handleKey(c.XKB_KEY_grave, "`");
+    try std.testing.expect(app.find_open);
+    app.ctrl = false;
+    app.handleKey(c.XKB_KEY_asciitilde, "~");
+    try std.testing.expectEqualStrings("~", app.query.text.items);
+
+    app.ctrl = true;
+    app.handleKey(c.XKB_KEY_h, "");
+    try std.testing.expect(app.replace_open);
+    app.handleKey(c.XKB_KEY_grave, "`");
+    try std.testing.expect(!app.find_open);
+    app.handleKey(c.XKB_KEY_grave, "`");
+    try std.testing.expect(app.find_open and app.replace_open);
+    app.ctrl = false;
+    app.handleKey(c.XKB_KEY_Escape, "");
+    app.handleKey(c.XKB_KEY_asciitilde, "~");
+    try std.testing.expect(!app.find_open);
+    try std.testing.expectEqualStrings("~", app.document().text.items);
+}
+
+test "a sliding drawer only accepts input in its revealed panel" {
+    var app = try App.init(std.testing.io);
+    defer app.deinit();
+    app.w = 520;
+    app.h = 360;
+    _ = app.drawer_motion.step(0, false);
+    openSearch(&app, true);
+    _ = app.drawer_motion.step(10, true);
+    _ = app.drawer_motion.step(30, true);
+    const midway = editorLayout(&app);
+    const grip = midway.search_handle;
+    try std.testing.expectEqual(@as(?Control, .drawer), searchHit(&app, grip.x + grip.w / 2, grip.y + grip.h / 2));
+    const query = midway.query;
+    try std.testing.expect(query.y < midway.search_panel.y);
+    try std.testing.expectEqual(@as(?Control, null), searchHit(&app, query.x + 4, midway.search_panel.y - 1));
+
+    toggleDrawer(&app);
+    _ = app.drawer_motion.step(30, false);
+    try std.testing.expectEqual(grip, editorLayout(&app).search_handle);
+    const replacement = midway.replacement;
+    try std.testing.expectEqual(@as(?Control, null), searchHit(&app, replacement.x + 4, replacement.y + replacement.h / 2));
 }

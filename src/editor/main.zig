@@ -214,7 +214,9 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
             }
             if (window.app.barTimeout(poll_now)) |wait| timeout = if (timeout < 0) @intCast(wait) else @min(timeout, @as(c_int, @intCast(wait)));
             if (window.app.menusAnimating(poll_now)) timeout = if (timeout < 0) 16 else @min(timeout, 16);
-            if (window.configured and window.frame_callback == null and window.buffers.outstanding < 2 and window.app.searchTraceActive()) {
+            if (window.configured and window.frame_callback == null and window.buffers.outstanding < 2 and
+                (window.app.searchTraceActive() or window.app.drawer_motion.curve.active()))
+            {
                 const tick = @import("ui").anim.outline_tick_ms;
                 const wait: c_int = @intCast(tick - @mod(poll_now, tick));
                 timeout = if (timeout < 0) wait else @min(timeout, wait);

@@ -149,6 +149,7 @@ pub const App = struct {
     glow_dirty: bool = false,
     search_trace_phase: ?f32 = null,
     search_trace_dirty: bool = false,
+    drawer_dirty: bool = false,
     caret_activity: usize = 0,
     /// Lines an edit moved, gliding to their new places (see `reflow.zig`).
     reflow: reflow_mod.Reflow = .{},
@@ -206,6 +207,7 @@ pub const App = struct {
     notice_len: usize = 0,
     title: [1024:0]u8 = @splat(0),
     find_open: bool = false,
+    drawer_motion: @import("drawer_motion.zig").Motion = .{},
     replace_open: bool = false,
     search_focus: app_search.Control = .query,
     search_dragging: bool = false,

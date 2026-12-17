@@ -92,7 +92,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
         self.cancelDrag();
         return;
     }
-    const search_control = if (self.find_open and !self.menu_open and self.close_tab == null) self.searchHit(self.px, self.py) else null;
+    const search_control = if (!self.menu_open and self.close_tab == null) self.searchHit(self.px, self.py) else null;
     if (search_control == null or search_control.? != self.search_focus) @import("app_search.zig").interruptSearchClicks(self);
     self.cancelDrag();
     const last_click = self.last_text_click;
@@ -135,9 +135,9 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
         self.stripAction(self.strip.press(@floatFromInt(self.w), self.stripTabs(&storage), @truncate(self.current().id), self.px, self.py));
     } else if (@import("compare_view.zig").headerHit(self, self.px, self.py)) |control| {
         @import("compare_view.zig").act(self, control);
-    } else if (self.find_open and self.py < self.viewTop()) {
-        if (self.searchHit(self.px, self.py)) |control| @import("app_search.zig").pressSearch(self, control);
-    } else if (self.py < @as(f64, @floatFromInt(self.h)) - status_h) {
+    } else if (search_control) |control| {
+        @import("app_search.zig").pressSearch(self, control);
+    } else if (self.py >= self.viewTop() and self.py < @as(f64, @floatFromInt(self.h)) - status_h) {
         if (self.px > @as(f64, @floatFromInt(self.w)) - scrollbar.gutter(theme.global.scrollbar_width)) {
             if (self.scrollbarGeometry()) |bar| {
                 const scroll = self.scrollOffset();
@@ -319,6 +319,10 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         },
         c.XKB_KEY_q, c.XKB_KEY_Q => {
             self.requestClose();
+            return;
+        },
+        c.XKB_KEY_grave => if (!self.alt and !self.shift) {
+            @import("app_search.zig").toggleDrawer(self);
             return;
         },
         c.XKB_KEY_f, c.XKB_KEY_F => {
