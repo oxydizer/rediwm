@@ -16,8 +16,8 @@ const App = @import("app.zig").App;
 const fill = @import("app.zig").fill;
 const a = std.heap.c_allocator;
 
-pub const Control = enum { query, next, toggle, close, replacement, replace, replace_all };
-const order = [_]Control{ .query, .replacement, .next, .replace, .replace_all, .toggle, .close };
+pub const Control = enum { query, previous, next, toggle, close, replacement, replace, replace_all };
+const order = [_]Control{ .query, .replacement, .previous, .next, .replace, .replace_all, .toggle, .close };
 
 pub fn openSearch(self: *App, replace: bool) void {
     @import("app_paste.zig").invalidate(self);
@@ -117,34 +117,6 @@ pub fn editorLayout(self: *App) layout.Layout {
         });
     }
 
-    const next_options: button.Options = .{
-        .label = tr("Next"),
-        .variant = .ghost,
-        .size = .sm,
-    };
-    const toggle_options: button.Options = .{
-        .label = tr("Replace"),
-        .leading_icon = .chevron_down,
-        .variant = .ghost,
-        .size = .sm,
-    };
-    const close_options: button.Options = .{
-        .label = tr("Close"),
-        .icon = .close,
-        .variant = .ghost,
-        .size = .sm,
-    };
-    const replace_options: button.Options = .{
-        .label = tr("Replace"),
-        .variant = .ghost,
-        .size = .sm,
-    };
-    const replace_all_options: button.Options = .{
-        .label = tr("Replace All"),
-        .variant = .ghost,
-        .size = .sm,
-    };
-
     const measureButton = struct {
         fn run(options: button.Options, palette_value: @TypeOf(palette), output_scale: f32) layout.Size {
             const label_width = ui_text.measureWidthF(
@@ -166,11 +138,12 @@ pub fn editorLayout(self: *App) layout.Layout {
             .w = 0,
             .h = field_height,
         },
-        .next = measureButton(next_options, palette, scale),
-        .toggle = measureButton(toggle_options, palette, scale),
-        .close = measureButton(close_options, palette, scale),
-        .replace = measureButton(replace_options, palette, scale),
-        .replace_all = measureButton(replace_all_options, palette, scale),
+        .previous = measureButton(searchButton(.previous), palette, scale),
+        .next = measureButton(searchButton(.next), palette, scale),
+        .toggle = measureButton(searchButton(.toggle), palette, scale),
+        .close = measureButton(searchButton(.close), palette, scale),
+        .replace = measureButton(searchButton(.replace), palette, scale),
+        .replace_all = measureButton(searchButton(.replace_all), palette, scale),
         .gutter_width = gutter_width,
     });
 }
@@ -178,6 +151,7 @@ pub fn editorLayout(self: *App) layout.Layout {
 pub fn searchBoxInLayout(resolved: layout.Layout, control: Control) Rect {
     const box = switch (control) {
         .query => resolved.query,
+        .previous => resolved.previous,
         .next => resolved.next,
         .toggle => resolved.toggle,
         .close => resolved.close,
@@ -286,7 +260,8 @@ pub fn searchActivate(self: *App, control: Control) void {
     if ((control == .replace or control == .replace_all) and (self.query.text.items.len == 0 or self.document().locked)) return;
     switch (control) {
         .query, .replacement => self.search_focus = control,
-        .next => self.findNext(self.shift),
+        .previous => self.findNext(true),
+        .next => self.findNext(false),
         .toggle => {
             self.replace_open = !self.replace_open;
             self.search_focus = if (self.replace_open) .replacement else .query;
@@ -318,7 +293,7 @@ pub fn searchKey(self: *App, sym: u32, utf8: []const u8) void {
         self.findNext(self.shift);
     } else if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) {
         self.searchActivate(switch (self.search_focus) {
-            .query => .next,
+            .query => if (self.shift) .previous else .next,
             .replacement => if (self.ctrl) .replace_all else .replace,
             else => self.search_focus,
         });
@@ -417,6 +392,28 @@ fn paintField(self: *App, cr: *c.cairo_t, resolved: layout.Layout, control: Cont
     if (focused) self.paintCaret(cr);
 }
 
+fn searchButton(control: Control) button.Options {
+    return .{
+        .label = switch (control) {
+            .previous => tr("Previous"),
+            .next => tr("Next"),
+            .toggle, .replace => tr("Replace"),
+            .replace_all => tr("Replace All"),
+            .close => tr("Close"),
+            else => unreachable,
+        },
+        .icon = switch (control) {
+            .previous => .chevron_up,
+            .next => .chevron_down,
+            .toggle => .edit,
+            .close => .close,
+            else => null,
+        },
+        .variant = .ghost,
+        .size = .sm,
+    };
+}
+
 pub fn paintSearch(self: *App, cr: *c.cairo_t) void {
     const resolved = self.editorLayout();
     paintField(self, cr, resolved, .query, &self.query, tr("Find…"));
@@ -425,23 +422,14 @@ pub fn paintSearch(self: *App, cr: *c.cairo_t) void {
         if (!visible(self, control) or control == .query or control == .replacement) continue;
         const box = searchBoxInLayout(resolved, control);
         var layer = ui.Layer.begin(cr, .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) }) orelse continue;
-        const disabled = (control == .next or control == .replace or control == .replace_all) and (self.query.text.items.len == 0 or (control != .next and self.document().locked));
+        const disabled = switch (control) {
+            .previous, .next => self.query.text.items.len == 0,
+            .replace, .replace_all => self.query.text.items.len == 0 or self.document().locked,
+            else => false,
+        };
         layer.renderer.palette = theme.shellPalette();
         const proximity: button.ProximitySample = if (self.close_tab == null and !self.menu_open) self.buttonProximity(box) else .{ .distance = std.math.inf(f32), .x = 0, .y = 0 };
-        button.paint(&layer.renderer, layer.local(), .{
-            .label = switch (control) {
-                .next => tr("Next"),
-                .toggle, .replace => tr("Replace"),
-                .replace_all => tr("Replace All"),
-                .close => tr("Close"),
-                else => unreachable,
-            },
-            .icon = if (control == .close) .close else null,
-            .leading_icon = if (control == .toggle) (if (self.replace_open) .chevron_up else .chevron_down) else null,
-            .variant = .ghost,
-            .size = .sm,
-        }, .{
-            .selected = control == .toggle and self.replace_open,
+        button.paint(&layer.renderer, layer.local(), searchButton(control), .{
             .focused = self.search_focus == control,
             .pointer = if (disabled) .disabled else if (self.close_tab == null and !self.menu_open and box.contains(self.px, self.py)) .hover else .idle,
             .proximity_distance = proximity.distance,
@@ -451,7 +439,6 @@ pub fn paintSearch(self: *App, cr: *c.cairo_t) void {
         layer.finish();
     }
 }
-
 
 test "focus trace applies only to the visible editing field in the focused window" {
     var app: App = .{ .io = std.testing.io };
@@ -468,4 +455,41 @@ test "focus trace applies only to the visible editing field in the focused windo
     app.menu_open = false;
     app.focused = false;
     try std.testing.expectEqual(@as(?Control, null), traceControl(&app));
+}
+
+test "Find and Replace controls hit their painted regions" {
+    var app = try App.init(std.testing.io);
+    defer app.deinit();
+    app.w = 520;
+    app.h = 360;
+    openSearch(&app, true);
+    const resolved = editorLayout(&app);
+    for (order) |control| {
+        const box = searchBoxInLayout(resolved, control);
+        try std.testing.expect(box.w > 0 and box.h > 0);
+        try std.testing.expectEqual(@as(?Control, control), searchHit(&app, box.x + box.w / 2, box.y + box.h / 2));
+    }
+    searchActivate(&app, .toggle);
+    try std.testing.expect(!app.replace_open);
+    try std.testing.expectEqual(resolved.query, editorLayout(&app).query);
+    const hidden = resolved.replacement;
+    try std.testing.expectEqual(@as(?Control, null), searchHit(&app, hidden.x + hidden.w / 2, hidden.y + hidden.h / 2));
+}
+
+test "Previous and Next navigate in opposite directions and wrap" {
+    var app = try App.init(std.testing.io);
+    defer app.deinit();
+    try app.document().insert("cat dog cat");
+    app.document().move(0, false);
+    openSearch(&app, false);
+    try app.query.insert(a, "cat");
+
+    searchActivate(&app, .previous);
+    try std.testing.expectEqual(@as(usize, 8), app.document().selection()[0]);
+    searchActivate(&app, .next);
+    try std.testing.expectEqual(@as(usize, 0), app.document().selection()[0]);
+
+    app.shift = true;
+    searchKey(&app, c.XKB_KEY_Return, "");
+    try std.testing.expectEqual(@as(usize, 8), app.document().selection()[0]);
 }

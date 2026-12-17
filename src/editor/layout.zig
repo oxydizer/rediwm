@@ -50,6 +50,7 @@ pub const Metrics = struct {
     search_control_gap: f64 = 8,
 
     field: Size,
+    previous: Size = .{ .w = 0, .h = 0 },
     next: Size,
     toggle: Size,
     close: Size,
@@ -83,6 +84,7 @@ pub const Layout = struct {
     tab_strip: Rect = .{},
     search_panel: Rect = .{},
     query: Rect = .{},
+    previous: Rect = .{},
     next: Rect = .{},
     toggle: Rect = .{},
     close: Rect = .{},
@@ -203,62 +205,41 @@ pub const Layout = struct {
 
         if (!has_search) return out;
 
-        // Allocate the trailing controls from right to left. If the window
-        // is too narrow, controls shrink rather than extending off-screen.
-        var cursor = right;
-        const close_w = @min(available, @max(0, metrics.close.w));
-        cursor -= close_w;
-        out.close = placeButton(cursor, row_y, field_height, .{
-            .w = close_w,
-            .h = metrics.close.h,
-        });
+        // Both rows use one grid: field, two action columns, then the icons.
+        // Use the wider button in each column even when Replace is collapsed,
+        // so opening it does not move the query or its controls.
+        const first_width = @max(0, metrics.previous.w, metrics.replace.w);
+        const second_width = @max(0, metrics.next.w, metrics.replace_all.w);
+        const action_height = @max(metrics.previous.h, metrics.next.h, metrics.replace.h, metrics.replace_all.h);
+        const close_width = @min(available, @max(0, metrics.close.w));
+        const close_x = right - close_width;
 
-        const toggle_space = @max(0, cursor - left - gap);
-        const toggle_w = @min(toggle_space, @max(0, metrics.toggle.w));
-        cursor -= if (toggle_w > 0) gap + toggle_w else 0;
-        out.toggle = placeButton(cursor, row_y, field_height, .{
-            .w = toggle_w,
-            .h = metrics.toggle.h,
-        });
+        // On a narrow window, keep space for typing and share the squeeze
+        // between the two action columns rather than collapsing just one.
+        const min_field_width: f64 = 72;
+        const toggle_width = @max(0, metrics.toggle.w);
+        const preferred = min_field_width + first_width + second_width + toggle_width + 4 * gap;
+        const fit = @min(1, (available - close_width) / preferred);
+        const fitted_gap = gap * fit;
+        const second = Size{ .w = second_width * fit, .h = action_height };
+        const first = Size{ .w = first_width * fit, .h = action_height };
+        const toggle = Size{ .w = toggle_width * fit, .h = metrics.toggle.h };
+        const toggle_x = close_x - fitted_gap - toggle.w;
+        const second_x = toggle_x - fitted_gap - second.w;
+        const first_x = second_x - fitted_gap - first.w;
+        const field_width = @max(0, first_x - fitted_gap - left);
 
-        const next_space = @max(0, cursor - left - gap);
-        const next_w = @min(next_space, @max(0, metrics.next.w));
-        cursor -= if (next_w > 0) gap + next_w else 0;
-        out.next = placeButton(cursor, row_y, field_height, .{
-            .w = next_w,
-            .h = metrics.next.h,
-        });
-
-        out.query = .{
-            .x = left,
-            .y = row_y,
-            .w = @max(0, cursor - left),
-            .h = field_height,
-        };
+        out.close = placeButton(close_x, row_y, field_height, .{ .w = close_width, .h = metrics.close.h });
+        out.toggle = placeButton(toggle_x, row_y, field_height, toggle);
+        out.next = placeButton(second_x, row_y, field_height, second);
+        out.previous = placeButton(first_x, row_y, field_height, first);
+        out.query = .{ .x = left, .y = row_y, .w = field_width, .h = field_height };
 
         if (has_replace) {
-            cursor = right;
-            const replace_all_w = @min(available, @max(0, metrics.replace_all.w));
-            cursor -= replace_all_w;
             const replacement_y = row_y + field_height + metrics.search_row_gap;
-            out.replace_all = placeButton(cursor, replacement_y, field_height, .{
-                .w = replace_all_w,
-                .h = metrics.replace_all.h,
-            });
-
-            const replace_space = @max(0, cursor - left - gap);
-            const replace_w = @min(replace_space, @max(0, metrics.replace.w));
-            cursor -= if (replace_w > 0) gap + replace_w else 0;
-            out.replace = placeButton(cursor, replacement_y, field_height, .{
-                .w = replace_w,
-                .h = metrics.replace.h,
-            });
-            out.replacement = .{
-                .x = left,
-                .y = replacement_y,
-                .w = @max(0, cursor - left),
-                .h = field_height,
-            };
+            out.replace_all = placeButton(second_x, replacement_y, field_height, second);
+            out.replace = placeButton(first_x, replacement_y, field_height, first);
+            out.replacement = .{ .x = left, .y = replacement_y, .w = field_width, .h = field_height };
         }
 
         return out;
@@ -268,8 +249,9 @@ pub const Layout = struct {
 fn testMetrics() Metrics {
     return .{
         .field = .{ .w = 200, .h = 44 },
+        .previous = .{ .w = 64, .h = 28 },
         .next = .{ .w = 54, .h = 28 },
-        .toggle = .{ .w = 82, .h = 28 },
+        .toggle = .{ .w = 28, .h = 28 },
         .close = .{ .w = 28, .h = 28 },
         .replace = .{ .w = 72, .h = 28 },
         .replace_all = .{ .w = 96, .h = 28 },
@@ -342,7 +324,30 @@ test "replace row participates in the panel's measured height" {
         replace.search_panel.y + replace.search_panel.h,
         replace.viewport.y,
     );
-    try std.testing.expect(replace.replace_all.x > replace.replace.x);
+    try std.testing.expectEqual(find.query, replace.query);
+    try std.testing.expectEqual(find.previous, replace.previous);
+    try std.testing.expectEqual(find.next, replace.next);
+    try std.testing.expectEqual(find.toggle, replace.toggle);
+    try std.testing.expectEqual(find.close, replace.close);
+    try expectAlignedSearchColumns(replace);
+    try std.testing.expectEqual(metrics.replace.w, replace.previous.w);
+    try std.testing.expectEqual(metrics.replace_all.w, replace.next.w);
+}
+
+fn expectAlignedSearchColumns(resolved: Layout) !void {
+    for ([_][2]Rect{
+        .{ resolved.query, resolved.replacement },
+        .{ resolved.previous, resolved.replace },
+        .{ resolved.next, resolved.replace_all },
+    }) |pair| {
+        try std.testing.expectEqual(pair[0].x, pair[1].x);
+        try std.testing.expectEqual(pair[0].w, pair[1].w);
+        try std.testing.expectEqual(pair[0].h, pair[1].h);
+    }
+    try std.testing.expect(resolved.query.x + resolved.query.w <= resolved.previous.x);
+    try std.testing.expect(resolved.previous.x + resolved.previous.w <= resolved.next.x);
+    try std.testing.expect(resolved.next.x + resolved.next.w <= resolved.toggle.x);
+    try std.testing.expect(resolved.toggle.x + resolved.toggle.w <= resolved.close.x);
 }
 
 test "search controls stay within a narrow client area" {
@@ -353,6 +358,9 @@ test "search controls stay within a narrow client area" {
         .search = .replace,
     }, testMetrics());
 
+    try expectAlignedSearchColumns(layout);
+    try std.testing.expect(layout.query.w > 0);
+    try std.testing.expect(layout.next.w > 0 and layout.toggle.w > 0);
     try std.testing.expect(layout.query.x >= 0);
     try std.testing.expect(layout.query.x + layout.query.w <= 120);
     try std.testing.expect(layout.close.x + layout.close.w <= 120);
@@ -388,6 +396,7 @@ test "line-number gutter reserves its width before shifting the text viewport" {
         .editor_owned_tabs = false,
     }, .{
         .field = metrics.field,
+        .previous = metrics.previous,
         .next = metrics.next,
         .toggle = metrics.toggle,
         .close = metrics.close,

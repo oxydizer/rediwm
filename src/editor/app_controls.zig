@@ -72,7 +72,7 @@ fn nearestButton(self: *App, x: f64, y: f64) f32 {
             nearest = @min(nearest, sample.distance);
         }
 
-        const controls = [_]SearchControl{ .next, .toggle, .close, .replace, .replace_all };
+        const controls = [_]SearchControl{ .previous, .next, .toggle, .close, .replace, .replace_all };
         for (controls) |control| {
             if (!self.replace_open and (control == .replace or control == .replace_all)) continue;
             const box = app_search.searchBoxInLayout(resolved, control);
