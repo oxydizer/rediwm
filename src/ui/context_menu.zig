@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c_gfx");
 const ui = @import("cairo.zig");
 const theme = @import("theme.zig");
+const text = @import("text.zig");
 const IconId = @import("layout.zig").IconId;
 
 pub const width = 216;
@@ -10,11 +11,98 @@ pub const row_height = 32;
 pub const padding = 6;
 pub const separator_space = 7;
 
-/// How much of a menu `width` wide a row spends on something other than its
-/// label: the menu's padding, the icon column and the right edge.
-pub fn labelInset(submenu: bool) i32 {
-    return 2 * padding + 36 + @as(i32, if (submenu) 28 else 12);
+const label_gap: f64 = 8;
+const hint_inset: f64 = 12;
+
+fn labelStart(context: bool) f64 {
+    return if (context) 36 else 24;
 }
+
+fn labelTail(submenu: bool) f64 {
+    return if (submenu) 24 else 4;
+}
+
+fn hintTail(submenu: bool) f64 {
+    return if (submenu) 28 else hint_inset;
+}
+
+/// How much of a context menu is spent on something other than its label.
+pub fn labelInset(submenu: bool) i32 {
+    return @intFromFloat(2 * padding + labelStart(true) + hintTail(submenu));
+}
+
+pub const TextColumns = struct {
+    label_width: f64,
+    hint_x: ?f64,
+};
+
+/// Fit the label and trailing equipment into the same row used for paint.
+/// When the viewport cannot fit both, keep the label rather than its hint.
+pub fn textColumns(row_width: f64, label_width: f64, hint_width: ?f64, submenu: bool, context: bool) TextColumns {
+    const start = labelStart(context);
+    const tail = labelTail(submenu);
+    const available = @max(0, row_width - start - tail);
+    if (hint_width) |hint| {
+        const end = row_width - hintTail(submenu) - hint;
+        if (end - label_gap - start >= label_width)
+            return .{ .label_width = end - label_gap - start, .hint_x = end };
+    }
+    return .{ .label_width = available, .hint_x = null };
+}
+
+const shift_symbol = "⇧";
+pub const ShortcutBuffer = [64]u8;
+
+// Only shortcut metadata goes through this formatter. Labels and other hints
+// are not key sequences. Keep the source string intact for non-visual callers.
+fn formatShortcut(shortcut: []const u8, has_shift_symbol: bool, buffer: *ShortcutBuffer) []const u8 {
+    var parts = std.mem.splitScalar(u8, shortcut, '+');
+    var used: usize = 0;
+    while (parts.next()) |part| {
+        // A literal plus (or malformed chord) is safer left as supplied.
+        if (part.len == 0) return shortcut;
+        const compact = if (std.ascii.eqlIgnoreCase(part, "Ctrl"))
+            "Ctrl"
+        else if (std.ascii.eqlIgnoreCase(part, "Shift"))
+            (if (has_shift_symbol) shift_symbol else "Shift")
+        else if (std.ascii.eqlIgnoreCase(part, "Alt"))
+            "Alt"
+        else
+            part;
+        if (compact.len + @intFromBool(used != 0) > buffer.len - used) return shortcut;
+        if (used != 0) {
+            buffer[used] = ' ';
+            used += 1;
+        }
+        @memcpy(buffer[used..][0..compact.len], compact);
+        used += compact.len;
+    }
+    return buffer[0..used];
+}
+
+/// Use the arrow only when the UI font or a fallback can render it.
+pub fn shortcutLabel(shortcut: []const u8, scale: f32, buffer: *ShortcutBuffer) []const u8 {
+    const arrow = text.shapedRun(.manrope, text.size26(ui.statusSize(), scale), shift_symbol) catch return formatShortcut(shortcut, false, buffer);
+    const has_shift_symbol = arrow.glyphs.len == 1 and arrow.glyphs[0].index != 0;
+    return formatShortcut(shortcut, has_shift_symbol, buffer);
+}
+
+/// Width of a whole menu that can show this row's translated label and hint.
+/// Uses the same font, scale, insets and gap as the Cairo painter.
+pub fn preferredRowWidth(label: []const u8, shortcut: ?[]const u8, submenu: bool, context: bool, scale: f32) f64 {
+    const label_width = advance(label, ui.textSize(), scale);
+    var shortcut_buffer: ShortcutBuffer = undefined;
+    const tail = if (shortcut) |value|
+        hintTail(submenu) + advance(shortcutLabel(value, scale, &shortcut_buffer), ui.statusSize(), scale) + label_gap
+    else
+        labelTail(submenu);
+    return @ceil(2 * padding + labelStart(context) + label_width + tail);
+}
+
+fn advance(value: []const u8, size: f32, scale: f32) f64 {
+    return text.measureWidthF(value, .manrope, size, scale) catch 0;
+}
+
 pub const Rect = struct {
     x: f64,
     y: f64,
@@ -97,6 +185,7 @@ pub fn frame(cr_any: *anyopaque, box: Rect, context: bool) void {
 pub const Row = struct {
     label: []const u8,
     hint: ?[]const u8 = null,
+    shortcut: ?[]const u8 = null,
     icon: ?IconId = null,
     submenu: bool = false,
     selected: bool = false,
@@ -153,15 +242,16 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     }
     const metrics = ui.fontMetrics(cr, ui.textSize());
     ui.setSource(cr, foreground);
-    const label_x = box.x + (if (context) @as(f64, 36) else 24);
+    const label_x = box.x + labelStart(context);
     const label_y = box.y + (box.h + metrics.ascent - metrics.descent) / 2;
-    // Where the chevron, the hint or the row's edge starts.
-    var label_end = box.x + box.w - @as(f64, if (opts.submenu) 24 else 4);
-    if (opts.hint) |hint| label_end = box.x + box.w - 12 - ui.measureText(cr, hint, ui.statusSize(), false);
-    // Only a label that would run into it is cut, with an ellipsis.
-    if (ui.measureText(cr, opts.label, ui.textSize(), false) <= label_end - label_x) {
+    const label_width = ui.measureText(cr, opts.label, ui.textSize(), false);
+    var shortcut_buffer: ShortcutBuffer = undefined;
+    const hint = if (opts.shortcut) |value| shortcutLabel(value, ui.scaleOf(cr), &shortcut_buffer) else opts.hint;
+    const hint_width = if (hint) |value| ui.measureText(cr, value, ui.statusSize(), false) else null;
+    const columns = textColumns(box.w, label_width, hint_width, opts.submenu, context);
+    if (label_width <= columns.label_width) {
         ui.drawText(cr, opts.label, label_x, label_y, ui.textSize(), false);
-    } else ui.drawEllipsis(cr, opts.label, label_x, label_y, label_end - label_x - 8, ui.textSize(), false);
+    } else ui.drawEllipsis(cr, opts.label, label_x, label_y, columns.label_width, ui.textSize(), false);
     if (opts.submenu) {
         const size = 14;
         if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + box.w - 24), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |layer_value| {
@@ -172,12 +262,12 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
             layer.finish();
         }
     }
-    if (opts.hint) |hint| {
+    if (columns.hint_x) |hint_x| {
         const hint_metrics = ui.fontMetrics(cr, ui.statusSize());
         var ink = foreground;
         ink[3] *= 0.4;
         ui.setSource(cr, ink);
-        ui.drawText(cr, hint, box.x + box.w - 12 - ui.measureText(cr, hint, ui.statusSize(), false), box.y + (box.h + hint_metrics.ascent - hint_metrics.descent) / 2, ui.statusSize(), false);
+        ui.drawText(cr, hint.?, box.x + hint_x, box.y + (box.h + hint_metrics.ascent - hint_metrics.descent) / 2, ui.statusSize(), false);
     }
 }
 
@@ -203,4 +293,26 @@ test "a page's rows are hit where they are placed" {
     // A first row taller than the room still goes on.
     var cramped: Page = .{};
     try std.testing.expect(cramped.add(false, 10) and !cramped.add(false, 10));
+}
+
+test "menu shortcut hints keep Ctrl readable and shorten Shift" {
+    var buffer: ShortcutBuffer = undefined;
+    try std.testing.expectEqualStrings("Ctrl ⇧ N", formatShortcut("CTRL+SHIFT+N", true, &buffer));
+    try std.testing.expectEqualStrings("Ctrl Shift N", formatShortcut("CTRL+SHIFT+N", false, &buffer));
+    try std.testing.expectEqualStrings("Ctrl S", formatShortcut("CTRL+S", true, &buffer));
+    try std.testing.expectEqualStrings("Alt ENTER", formatShortcut("ALT+ENTER", true, &buffer));
+    try std.testing.expectEqualStrings("F2", formatShortcut("F2", true, &buffer));
+    try std.testing.expectEqualStrings("CTRL++", formatShortcut("CTRL++", true, &buffer));
+}
+
+test "menu labels keep their space when the shortcut cannot fit" {
+    const both = textColumns(260, 110, 90, false, true);
+    try std.testing.expectEqual(@as(?f64, 158), both.hint_x);
+    try std.testing.expect(both.label_width >= 110);
+    const narrow = textColumns(200, 110, 90, false, true);
+    try std.testing.expectEqual(@as(?f64, null), narrow.hint_x);
+    try std.testing.expect(narrow.label_width >= 110);
+    const overlong = textColumns(110, 180, 90, true, true);
+    try std.testing.expectEqual(@as(?f64, null), overlong.hint_x);
+    try std.testing.expectEqual(@as(f64, 50), overlong.label_width);
 }

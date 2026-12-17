@@ -113,7 +113,7 @@ pub fn box(self: *const App) menu.Rect {
     const height: f64 = @floatFromInt(rowCount(self) * menu.row_height + 2 * menu.padding + menu.separator_space);
     const window_w: f64 = @floatFromInt(self.w);
     const window_h: f64 = @floatFromInt(self.h);
-    const w = @min(width, @max(menu.width, window_w - 12));
+    const w = @min(width, @max(1, window_w - 12));
     // Beside the menu, on the side that has room, overlapping its edge so the
     // pointer never crosses a gap.
     const left = main.x + 4 - w;

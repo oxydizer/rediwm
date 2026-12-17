@@ -21,6 +21,8 @@ pub const Menu = struct {
     kind: ?Kind = null,
     x: f64 = 0,
     y: f64 = 0,
+    preferred_width: f64 = menu.width,
+    options_width: f64 = menu.width,
     selected: ?Item = null,
     glide: menu_glide.Glide = .{},
     options_open: bool = false,
@@ -46,25 +48,40 @@ const Panel = struct {
     }
 };
 
-fn boxFor(self: *const App, count: usize, x: f64, y: f64) Rect {
-    const width = @min(menu.width, @max(1, self.w - 12));
+fn boxFor(self: *const App, count: usize, x: f64, y: f64, preferred_width: f64) Rect {
+    const window_w: f64 = @floatFromInt(self.w);
+    const width = @min(preferred_width, @max(1, window_w - 12));
     const height = @min(count * menu.row_height + 2 * menu.padding, @as(usize, @intCast(@max(1, self.h - 12))));
-    const max_x: f64 = @floatFromInt(@max(6, self.w - width - 6));
+    const max_x = @max(6, window_w - width - 6);
     const max_y: f64 = @floatFromInt(@max(6, self.h - @as(i32, @intCast(height)) - 6));
     return .{
         .x = std.math.clamp(x, 6, max_x),
         .y = std.math.clamp(y, @min(controls.inset(self) + 6, max_y), max_y),
-        .w = @floatFromInt(width),
+        .w = width,
         .h = @floatFromInt(height),
     };
 }
 
-fn mainPanel(self: *const App, kind: Kind) Panel {
-    const items: []const Item = switch (kind) {
+fn mainItems(kind: Kind) []const Item {
+    return switch (kind) {
         .titlebar => &titlebar_items,
         .terminal => &terminal_items,
     };
-    return .{ .box = boxFor(self, items.len, self.menu.x, self.menu.y), .items = items };
+}
+
+fn preferredWidth(self: *const App, items: []const Item) f64 {
+    var width: f64 = menu.width;
+    const scale: f32 = @floatFromInt(@max(1, self.scale));
+    for (items) |item| {
+        const row = describe(self, item);
+        width = @max(width, menu.preferredRowWidth(row.label, row.shortcut, row.submenu, true, scale));
+    }
+    return width;
+}
+
+fn mainPanel(self: *const App, kind: Kind) Panel {
+    const items = mainItems(kind);
+    return .{ .box = boxFor(self, items.len, self.menu.x, self.menu.y, self.menu.preferred_width), .items = items };
 }
 
 const OptionsPanel = struct { panel: Panel, compact: bool };
@@ -72,13 +89,13 @@ const OptionsPanel = struct { panel: Panel, compact: bool };
 fn optionsPanel(self: *const App, main: Panel) OptionsPanel {
     const overlap = menu.padding;
     const right = main.box.x + main.box.w - overlap;
-    const left = main.box.x - main.box.w + overlap;
+    const left = main.box.x - self.menu.options_width + overlap;
     const window_width: f64 = @floatFromInt(self.w);
     // In narrow windows, show Options in the main menu's space with a Back row.
-    const x = if (right + main.box.w <= window_width - 6) right else if (left >= 6) left else return .{ .panel = .{ .box = main.box, .items = &option_items }, .compact = true };
+    const x = if (right + self.menu.options_width <= window_width - 6) right else if (left >= 6) left else return .{ .panel = .{ .box = main.box, .items = &option_items }, .compact = true };
     const anchor = rowFor(main.box, titlebar_items.len, titlebar_items.len - 1);
     const items = option_items[0 .. option_items.len - 1];
-    return .{ .panel = .{ .box = boxFor(self, items.len, x, anchor.y - menu.padding), .items = items }, .compact = false };
+    return .{ .panel = .{ .box = boxFor(self, items.len, x, anchor.y - menu.padding, self.menu.options_width), .items = items }, .compact = false };
 }
 
 fn rowFor(box: Rect, count: usize, index: usize) Rect {
@@ -114,6 +131,8 @@ fn open(self: *App, kind: Kind, x: f64, y: f64) void {
     self.repeat_tab = null;
     self.invalidateComposition();
     self.menu.kind = kind;
+    self.menu.preferred_width = preferredWidth(self, mainItems(kind));
+    if (kind == .titlebar) self.menu.options_width = preferredWidth(self, &option_items);
     self.menu.x = x;
     self.menu.y = y;
     self.menu.selected = null;
@@ -350,21 +369,25 @@ fn paintPanel(self: *App, cr: *c.cairo_t, panel: Panel, glide: *const menu_glide
         menu.highlight(cr, menu.glideBox(low, high, span.fraction), glide.frame.alpha, true);
     }
     for (panel.items, 0..) |item, i| {
-        var row: menu.Row = switch (item) {
-            .new_window => .{ .label = tr("New Window"), .hint = "CTRL+N", .icon = .plus },
-            .new_tab => .{ .label = tr("New tab"), .hint = "CTRL+SHIFT+T", .icon = .plus },
-            .find => .{ .label = tr("Find"), .hint = "CTRL+SHIFT+F", .icon = .search },
-            .options => .{ .label = tr("Options"), .icon = .settings, .submenu = true },
-            .auto_copy => .{ .label = tr("Auto copy selection"), .icon = if (self.auto_copy_preference.on) .checkmark else null },
-            .ctrl_v_paste => .{ .label = tr("Paste with Ctrl+V"), .icon = if (self.paste_preference.on) .checkmark else null },
-            .busy_caret => .{ .label = tr("Animate busy cursor"), .icon = if (self.busy_preference.on) .checkmark else null },
-            .back => .{ .label = tr("Back"), .icon = .chevron_left },
-            .copy => .{ .label = tr("Copy"), .hint = "CTRL+SHIFT+C", .icon = .copy },
-            .paste => .{ .label = tr("Paste"), .hint = if (self.paste_preference.on) "CTRL+V" else "CTRL+SHIFT+V", .icon = .paste },
-            .copy_link => .{ .label = tr("Copy link"), .icon = .globe },
-        };
+        var row = describe(self, item);
         row.selected = false;
         row.disabled = disabled(self, item);
         menu.row(cr, rowFor(panel.box, panel.items.len, i), row, true);
     }
+}
+
+fn describe(self: *const App, item: Item) menu.Row {
+    return switch (item) {
+        .new_window => .{ .label = tr("New Window"), .shortcut = "CTRL+N", .icon = .plus },
+        .new_tab => .{ .label = tr("New tab"), .shortcut = "CTRL+SHIFT+T", .icon = .plus },
+        .find => .{ .label = tr("Find"), .shortcut = "CTRL+SHIFT+F", .icon = .search },
+        .options => .{ .label = tr("Options"), .icon = .settings, .submenu = true },
+        .auto_copy => .{ .label = tr("Auto copy selection"), .icon = if (self.auto_copy_preference.on) .checkmark else null },
+        .ctrl_v_paste => .{ .label = tr("Paste with Ctrl+V"), .icon = if (self.paste_preference.on) .checkmark else null },
+        .busy_caret => .{ .label = tr("Animate busy cursor"), .icon = if (self.busy_preference.on) .checkmark else null },
+        .back => .{ .label = tr("Back"), .icon = .chevron_left },
+        .copy => .{ .label = tr("Copy"), .shortcut = "CTRL+SHIFT+C", .icon = .copy },
+        .paste => .{ .label = tr("Paste"), .shortcut = if (self.paste_preference.on) "CTRL+V" else "CTRL+SHIFT+V", .icon = .paste },
+        .copy_link => .{ .label = tr("Copy link"), .icon = .globe },
+    };
 }
