@@ -286,9 +286,10 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("harfbuzz", .{});
     compositor.root_module.linkSystemLibrary("fontconfig", .{});
     // Pulls in cairo/gdk-pixbuf/glib/gobject/gio transitively via its own
-    // pkg-config Requires: chain — no separate linkSystemLibrary calls needed
-    // for those. Used by icon_cache.zig to rasterize XDG-theme SVG icons.
+    // pkg-config Requires chain. Used by icon_cache.zig to rasterize
+    // XDG-theme SVG icons.
     compositor.root_module.linkSystemLibrary("librsvg-2.0", .{});
+    compositor.root_module.linkSystemLibrary("glib-2.0", .{}); // Calendar world time zones.
     // Pointer/keyboard device config for the control center's Input section
     // (accel speed, natural scroll, tap-to-click). Header is a clean, glib-free
     // C API so it's @cInclude'd directly, unlike librsvg (see AGENTS.md, "Build and platform gotchas").
