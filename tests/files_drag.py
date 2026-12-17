@@ -315,7 +315,7 @@ def run_pin():
                 button(False)
                 expected = [str(names[i]) for i in (1, 0, 2)]
                 wait_for(lambda: pins() == expected, "sidebar drag did not reorder the bookmarks")
-                menu(names[1], "rename_bookmark"
+                menu(names[1], "rename_bookmark")
                 ipc.action("type_text", {"text": "Destination"})
                 key(28)
                 wait_for(lambda: "\t-\tDestination" in state.read_text(), "bookmark label did not save")
