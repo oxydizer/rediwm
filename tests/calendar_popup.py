@@ -385,6 +385,55 @@ def run(scale, gold=False, top=False, popup_only=False):
             log.close()
 
 
+def world_clocks():
+    with tempfile.TemporaryDirectory(prefix="rediwm-calendar-world-") as directory:
+        tmp = Path(directory)
+        state = tmp / "state/rediwm/clock/places.json"
+        state.parent.mkdir(parents=True)
+        process, log = spawn_compositor(
+            tmp, config_content='[compositor]\nxwayland = false\npopup_projection = false\n[animations]\nenabled = false\n',
+            env_extra={"DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": directory, "TZ": "UTC"},
+        )
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                taskbar = ipc.get_shell_state()["taskbars"][0]
+                clock_box = next(item["box"] for item in taskbar["right_items"] if item["name"] == "clock")
+                x = clock_box["x"] + clock_box["width"] // 2
+                y = clock_box["y"] + clock_box["height"] // 2
+                assert ipc.hit_test(x, y)["widget"] == "clock"
+                base_y = taskbar["box"]["y"]
+
+                def top_with(places):
+                    state.write_text(json.dumps({"version": 1, "places": places}))
+                    ipc.click_at(x, y)
+                    ipc.wait_for_frame()
+                    probe_y = base_y - 50
+                    hit = ipc.hit_test(x, probe_y)
+                    assert hit["target_type"] == "calendar", hit
+                    top = probe_y - hit["local_y"]
+                    ipc.key_down_up(1)  # Escape
+                    ipc.wait_for_frame()
+                    return top
+
+                local = {"id": "local", "zone": ""}
+                cities = [{"id": name, "zone": zone} for name, zone in [
+                    ("UTC", "UTC"), ("Asia/Tokyo", "Asia/Tokyo"),
+                    ("seattle", "America/Los_Angeles"), ("Europe/London", "Europe/London"),
+                    ("Europe/Berlin", "Europe/Berlin"),
+                ]]
+                base = top_with([local])
+                one = top_with([local, cities[0]])
+                four = top_with([local, *cities[:4]])
+                assert four < one < base, (four, one, base)
+                assert top_with([local, *cities]) == four, "fifth city should not add another row"
+                assert top_with([local]) == base, "reopening should pick up city removal"
+                print("PASS: Calendar follows saved Clock cities on reopen and caps the footer at four")
+        finally:
+            stop_process(process)
+            log.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scale", default="1")
@@ -392,7 +441,13 @@ if __name__ == "__main__":
     parser.add_argument("--top", action="store_true")
     parser.add_argument("--popup-only", action="store_true")
     parser.add_argument("--locale-only", action="store_true")
+    parser.add_argument("--world-clocks-only", action="store_true")
     args = parser.parse_args()
+    if args.world_clocks_only:
+        world_clocks()
+        sys.exit(0)
     if not args.locale_only:
         run(args.scale, args.gold, args.top, args.popup_only)
+        if not args.popup_only:
+            world_clocks()
     regional_names(args.scale)

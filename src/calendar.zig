@@ -23,6 +23,9 @@ const laser_scene = @import("effects/laser_scene.zig");
 const material_scene = @import("effects/material_scene.zig");
 const Taskbar = @import("Taskbar.zig");
 const slide_distance: f32 = 20;
+const WorldClocks = @import("calendar_world_clocks.zig");
+const clock_row_height: f32 = 23;
+const clock_section_height: f32 = 29;
 
 pub const Calendar = struct {
     output: *Output,
@@ -33,6 +36,7 @@ pub const Calendar = struct {
     close_raster: ?*PanelBuffer = null,
     clear_air: bool = false,
     node_data: scene.SceneData = undefined,
+    world_clocks: WorldClocks = .{},
     year: i32,
     month: i32,
     factor: f32 = 1,
@@ -55,6 +59,7 @@ pub const Calendar = struct {
         const node = try output.server.overlay_tree.createSceneBuffer(null);
         const local = localNow();
         self.* = .{ .output = output, .buffer_node = node, .year = local.tm_year + 1900, .month = local.tm_mon + 1 };
+        self.world_clocks.load(output.server.io, output.server.environ);
         self.node_data = .{ .role = .{ .calendar = self } };
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
         scene.SceneData.attach(&self.node_data, &node.node);
@@ -129,6 +134,7 @@ pub const Calendar = struct {
             self.material.release();
             self.buffer_node.node.destroy();
         }
+        self.world_clocks.deinit();
         gpa.destroy(self);
     }
 
@@ -174,15 +180,22 @@ pub const Calendar = struct {
         const prefs = self.output.server.config.region;
         const locale = timeLocale(gpa, prefs.formats) orelse return;
         defer c.freelocale(locale);
-        const start: usize = @intFromEnum(prefs.first_day_of_week);
+        const start: usize = @backingInt(prefs.first_day_of_week);
         const first = monthOffset(self.year, self.month, prefs);
         const days = daysInMonth(self.year, self.month);
         const rows = @max(5, @divTrunc(first + days + 6, 7));
-        const body_height: f32 = @floatFromInt(204 + rows * 38);
+        const month_height: f32 = @floatFromInt(204 + rows * 38);
         const side = self.output.server.config.compositor.taskbar_position.vertical();
         if (side) box = self.output.taskbarPopupBounds();
-        const full_height = body_height + (if (side) @as(f32, 0) else 16);
+        const tail: f32 = if (side) 0 else 16;
         const available_h = @max(1, box.height - (if (side) @as(i32, 0) else @import("Taskbar.zig").reservedHeight()) - 24);
+        // Drop extra city rows on short outputs before shrinking the whole
+        // panel, while keeping at least one city if the list isn't empty.
+        const available_rows = @floor((@as(f32, @floatFromInt(available_h)) -
+            month_height - tail - clock_section_height) / clock_row_height);
+        const city_count = @min(self.world_clocks.len, @as(usize, @intFromFloat(@max(1, available_rows))));
+        const body_height = month_height + if (city_count == 0) @as(f32, 0) else clock_section_height + @as(f32, @floatFromInt(city_count)) * clock_row_height;
+        const full_height = body_height + tail;
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, box.width - 24))) / 368, @as(f32, @floatFromInt(available_h)) / full_height));
         const width: i32 = @intFromFloat(@round(368 * self.factor));
         const height: i32 = @intFromFloat(@round(full_height * self.factor));
@@ -253,7 +266,8 @@ pub const Calendar = struct {
         today_entry.enabled = true;
         const today_sample = interaction_surface.glowEntrySample(today_entry, self.pointer);
         button_widget.paintProximityGlowAt(&renderer, today_entry.rect, today_entry.radius, today_sample.distance, today_sample.x, today_sample.y);
-        const local = localNow();
+        const timestamp = c.time(null);
+        const local = localAt(timestamp);
         var time: [64]u8 = undefined;
         var date: [192]u8 = undefined;
         label(&renderer, glyphs, 24, 17, 320, 44, std.mem.trimStart(u8, formatDate(&time, prefs.timeFormat(), &local, locale), " "), 36, tokens.window_fg, true);
@@ -288,6 +302,29 @@ pub const Calendar = struct {
             var tone = if (today) tokens.on_accent else if (current) tokens.text_secondary else tokens.faint;
             if (!today and !current and glyphs != null) tone[3] *= 0.65;
             centered(&renderer, if (today) null else glyphs, x, y, std.fmt.bufPrint(&number, "{d}", .{day}) catch "", 14, tone);
+        }
+        if (city_count != 0) {
+            renderer.fillRect(20, month_height, 328, 1, .{ .color = tokens.app_divider });
+            label(&renderer, glyphs, 24, month_height + 5, 320, 20, i18n.tr("World Clock"), 12, tokens.window_dim, true);
+            for (self.world_clocks.entries[0..city_count], 0..) |*entry, i| {
+                const y = month_height + 25 + @as(f32, @floatFromInt(i)) * clock_row_height;
+                var utc: c.struct_tm = undefined;
+                const shifted: c.time_t = @intCast(@as(i64, timestamp) + entry.zone.offset(timestamp));
+                if (c.gmtime_r(&shifted, &utc) == null) continue;
+                var digits: [64]u8 = undefined;
+                const value = std.mem.trimStart(u8, formatDate(&digits, prefs.timeFormat(), &utc, locale), " ");
+                label(&renderer, glyphs, 24, y, 210, clock_row_height, entry.name[0..entry.name_len], 14, tokens.text_secondary, false);
+                // The contrast atlas clips to the ink's width from the left
+                // edge, so position the whole label instead of aligning inside it.
+                const style: @import("ui").layout.TextStyle = .{
+                    .content = value,
+                    .font_size = 14,
+                    .color = tokens.window_fg,
+                    .weight = 700,
+                };
+                const time_width = @min(104, renderer.textWidth(style) + 2);
+                drawLabel(&renderer, glyphs, 344 - time_width, y, time_width, clock_row_height, style);
+            }
         }
         self.publishForeground(buf, glyphs, @max(1, width), @max(1, height), scale);
         self.projector.cutouts = cutouts;
@@ -331,15 +368,20 @@ pub const Calendar = struct {
 
 fn label(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, x: f32, y: f32, w: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
     const style: @import("ui").layout.TextStyle = .{ .content = value, .font_size = size, .color = color, .weight = if (bold) 700 else 400 };
-    if (frame) |split| split.draw(renderer, .{ .x = x, .y = y, .w = w, .h = h }, style)
-    else renderer.drawText(x, y, w, h, style);
+    drawLabel(renderer, frame, x, y, w, h, style);
+}
+fn drawLabel(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, x: f32, y: f32, w: f32, h: f32, style: @import("ui").layout.TextStyle) void {
+    if (frame) |split| split.draw(renderer, .{ .x = x, .y = y, .w = w, .h = h }, style) else renderer.drawText(x, y, w, h, style);
 }
 fn centered(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, column: f32, y: f32, value: []const u8, size: f32, color: [4]f32) void {
     const width = @import("ui").text.measureWidthF(value, .manrope, size, renderer.scale) catch 0;
     label(renderer, frame, 20 + column * 47 + (47 - width) / 2, y, width + 1, 37, value, size, color, false);
 }
 fn localNow() c.struct_tm {
-    var raw = c.time(null);
+    return localAt(c.time(null));
+}
+fn localAt(timestamp: c.time_t) c.struct_tm {
+    var raw = timestamp;
     var local: c.struct_tm = std.mem.zeroes(c.struct_tm);
     _ = c.localtime_r(&raw, &local);
     return local;
@@ -372,7 +414,7 @@ pub fn daysInMonth(year: i32, month: i32) i32 {
     };
 }
 fn monthOffset(year: i32, month: i32, prefs: @import("config").loader.RegionConfig) i32 {
-    return @mod(firstWeekday(year, month) - @as(i32, @intFromEnum(prefs.first_day_of_week)), 7);
+    return @mod(firstWeekday(year, month) - @as(i32, @backingInt(prefs.first_day_of_week)), 7);
 }
 pub fn firstWeekday(year: i32, month: i32) i32 {
     const offsets = [_]i32{ 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
@@ -392,7 +434,7 @@ test "calendar leap centuries and month alignment" {
     try std.testing.expectEqual(@as(i32, 0), monthOffset(2026, 8, .{ .first_day_of_week = .saturday }));
     // May 2026 needs six rows for Sunday-first, only five for Monday-first.
     for (0..7) |start| {
-        const offset = monthOffset(2026, 5, .{ .first_day_of_week = @enumFromInt(start) });
+        const offset = monthOffset(2026, 5, .{ .first_day_of_week = @fromBackingInt(@intCast(start)) });
         try std.testing.expectEqual(@mod(@as(i32, 5) - @as(i32, @intCast(start)), 7), offset);
     }
 }

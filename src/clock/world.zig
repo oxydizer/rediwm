@@ -6,34 +6,17 @@ const tr = @import("i18n").tr;
 const ui = @import("ui");
 const kit = @import("app_kit");
 const zones = @import("config").zones;
+const places_file = @import("config").clock_places;
 const Zone = @import("timezone.zig").Zone;
 const Allocator = std.mem.Allocator;
 
-pub const max_rows = 64;
+pub const max_rows = places_file.max_rows;
 pub const Place = struct {
     id: []const u8,
     zone: []const u8,
     city: []const u8,
     country: []const u8,
     missing: bool = false,
-};
-
-const aliases = [_]struct { id: []const u8, city: []const u8, zone: []const u8 }{
-    .{ .id = "san-francisco", .city = "San Francisco", .zone = "America/Los_Angeles" },
-    .{ .id = "seattle", .city = "Seattle", .zone = "America/Los_Angeles" },
-    .{ .id = "boston", .city = "Boston", .zone = "America/New_York" },
-    .{ .id = "washington-dc", .city = "Washington, D.C.", .zone = "America/New_York" },
-    .{ .id = "miami", .city = "Miami", .zone = "America/New_York" },
-    .{ .id = "dallas", .city = "Dallas", .zone = "America/Chicago" },
-    .{ .id = "manchester", .city = "Manchester", .zone = "Europe/London" },
-    .{ .id = "edinburgh", .city = "Edinburgh", .zone = "Europe/London" },
-    .{ .id = "munich", .city = "Munich", .zone = "Europe/Berlin" },
-    .{ .id = "barcelona", .city = "Barcelona", .zone = "Europe/Madrid" },
-    .{ .id = "mumbai", .city = "Mumbai", .zone = "Asia/Kolkata" },
-    .{ .id = "new-delhi", .city = "New Delhi", .zone = "Asia/Kolkata" },
-    .{ .id = "beijing", .city = "Beijing", .zone = "Asia/Shanghai" },
-    .{ .id = "wellington", .city = "Wellington", .zone = "Pacific/Auckland" },
-    .{ .id = "christchurch", .city = "Christchurch", .zone = "Pacific/Auckland" },
 };
 
 fn placeLess(_: void, left: Place, right: Place) bool {
@@ -57,7 +40,7 @@ fn catalog(arena: Allocator, io: std.Io) ![]const Place {
         const city = try arena.dupe(u8, std.fs.path.basename(entry.zone));
         std.mem.replaceScalar(u8, city, '_', ' ');
         try places.append(arena, .{ .id = entry.zone, .zone = entry.zone, .city = city, .country = country });
-        for (aliases) |alias| {
+        for (places_file.aliases) |alias| {
             if (std.mem.eql(u8, alias.zone, entry.zone))
                 try places.append(arena, .{ .id = alias.id, .city = alias.city, .zone = entry.zone, .country = country });
         }
@@ -81,9 +64,6 @@ pub const Row = struct {
 
 // Separate stable storage so the strings remain valid if the App is moved.
 const Text = struct { offset: [16]u8, time: [64]u8, date: [128]u8 };
-
-const Saved = struct { id: []const u8, zone: []const u8 };
-const File = struct { version: u8, places: []const Saved };
 
 const Selection = struct {
     places: [max_rows]Place = undefined,
@@ -125,18 +105,9 @@ const Selection = struct {
 };
 
 fn load(arena: Allocator, io: std.Io, path: []const u8, all: []const Place) !Selection {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(64 * 1024)) catch |err| {
-        if (err != error.FileNotFound) return err;
-        return Selection.initial(all[0]);
-    };
-    const saved = try std.json.parseFromSliceLeaky(File, arena, bytes, .{});
-    if (saved.version != 1 or saved.places.len > max_rows) return error.InvalidPlaces;
+    const saved = (try places_file.read(arena, io, path)) orelse return Selection.initial(all[0]);
     var selected: Selection = .{};
-    for (saved.places) |entry| {
-        if (selected.index(entry.id) != null or !zones.validId(entry.id)) return error.InvalidPlaces;
-        if (std.mem.eql(u8, entry.id, "local")) {
-            if (entry.zone.len != 0) return error.InvalidPlaces;
-        } else if (!zones.validId(entry.zone)) return error.InvalidPlaces;
+    for (saved) |entry| {
         // Keep stale entries so the user can remove them after a tzdata change.
         const place = for (all) |candidate| {
             if (std.mem.eql(u8, candidate.id, entry.id) and std.mem.eql(u8, candidate.zone, entry.zone))
@@ -168,7 +139,7 @@ pub const World = struct {
         var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
         errdefer arena.deinit();
         const a = arena.allocator();
-        const path = try kit.state.path(a, env, "clock/places.json");
+        const path = try places_file.path(a, env);
         const all = try catalog(a, io);
         var file_arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
         errdefer file_arena.deinit();
@@ -305,10 +276,10 @@ pub const World = struct {
 
     fn save(self: *World, next: Selection) !void {
         const path = self.path orelse return error.NoHome;
-        var entries: [max_rows]Saved = undefined;
+        var entries: [max_rows]places_file.Saved = undefined;
         for (next.places[0..next.len], 0..) |place, i| entries[i] = .{ .id = place.id, .zone = place.zone };
         const a = std.heap.c_allocator;
-        const bytes = try std.json.Stringify.valueAlloc(a, File{ .version = 1, .places = entries[0..next.len] }, .{});
+        const bytes = try std.json.Stringify.valueAlloc(a, places_file.File{ .version = 1, .places = entries[0..next.len] }, .{});
         defer a.free(bytes);
         // Lock a sibling because atomic replacement changes the data inode.
         // Compare the ordered IDs and zones rather than timestamps. A command
