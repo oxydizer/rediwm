@@ -305,15 +305,26 @@ test "desktop proximity damage stays live over desktop overlays" {
 
 test "desktop motion keeps menu highlights and moving selections live" {
     var app = App{ .worker = undefined, .menu = true, .dirty = false };
-    app.menu_layout.layout(100, 100, 3, .background);
-    app.motion(120, 110);
-    try std.testing.expect(!app.dirty);
-    app.motion(120, 140);
-    try std.testing.expect(app.dirty);
-    try std.testing.expectEqual(@as(usize, 1), app.menu_selected);
-    app.dirty = false;
-    app.motion(125, 145);
-    try std.testing.expect(!app.dirty);
+    app.menu_x = 100;
+    app.menu_y = 100;
+    app.menu_layout.layout(app.menu_x, app.menu_y, app.menuLabels().len, .background);
+    // Check the hit geometry of every arranged row, including rows after
+    // separators. Crossing a boundary should only damage the menu.
+    try std.testing.expect(app.menu_layout.root.children.len > 1);
+    for (app.menu_layout.root.children, 0..) |row, i| {
+        const x = row.computed_x + row.computed_width / 2;
+        const y = row.computed_y + row.computed_height / 2;
+        const changed = app.menu_selected != i;
+        app.presented();
+        app.motion(x, y);
+        try std.testing.expectEqual(i, app.menu_selected);
+        try std.testing.expectEqual(changed, app.dirty);
+        try std.testing.expect(!app.damage.full);
+        if (changed) try std.testing.expect(app.damage.intersects(app.overlayRect().?));
+        app.presented();
+        app.motion(x + 1, y);
+        try std.testing.expect(!app.dirty);
+    }
     app.menu_layout.layout(100, 100, 7, .icon);
     try std.testing.expectEqual(@as(?usize, null), app.menu_layout.hit(120, 103));
     try std.testing.expectEqual(@as(?usize, null), app.menu_layout.hit(120, 173));
