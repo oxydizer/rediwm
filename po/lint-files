@@ -161,6 +161,7 @@ src/taskbar/battery.zig
 src/taskbar/window_menu.zig
 src/theme_editor/app.zig
 src/theme_editor/app_input.zig
+src/theme_editor/app_picker.zig
 src/theme_editor/app_model.zig
 src/theme_editor/app_view.zig
 src/theme_editor/client.zig

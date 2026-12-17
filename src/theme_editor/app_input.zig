@@ -63,6 +63,11 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         self.turnDial(self.px, self.py);
         return self.afterInput();
     }
+    if (self.pickerMotion()) {
+        // Nothing under the popup is hovered.
+        self.panel.dispatcher.pointerLeave(&self.panel.root);
+        return self.afterInput();
+    }
     if (self.tab == .toml) self.toml.drag(self.px, self.py);
     self.chrome.pointerMotion(&self.chrome_root, self.px, self.py);
     const dragging = self.panel.dispatcher.pressed != null or self.panel.dispatcher.slider_drag != null;
@@ -83,6 +88,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     self.ensure();
     if (code != 0x110) return;
+    if (self.pickerButton(pressed)) return self.afterInput();
     // An open list of the toolbar (the scheme picker) lies over the panel:
     // its clicks are the toolbar's alone.
     const toolbar = self.chromeHit() or self.chromeListOpen();
@@ -144,12 +150,17 @@ pub fn afterInput(self: *App) void {
         self.panel.edited = false;
         self.draftChanged(false);
     }
+    if (self.panel.pick_request) |index| {
+        self.panel.pick_request = null;
+        self.openPicker(index, self.panel.pick_anchor);
+    }
     self.dirty = true;
 }
 
 pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     self.ensure();
     defer self.afterInput();
+    if (!self.ctrl and self.pickerKey(sym)) return;
     if (self.ctrl) switch (sym) {
         c.XKB_KEY_q, c.XKB_KEY_w => return self.requestClose(),
         c.XKB_KEY_z => return if (self.shift) self.redo() else self.undo(),
@@ -291,11 +302,13 @@ pub fn onIndex(owner: ?*anyopaque, id: usize, index: usize) void {
             } else self.open(index);
         },
         .tab => {
+            self.closePicker();
             self.tab = std.enums.values(Tab)[@min(index, 3)];
             self.rebuild_panel = true;
             self.rebuild_chrome = true;
         },
         .item => {
+            self.closePicker();
             self.item = std.enums.values(catalogue.Group)[@min(index, std.enums.values(catalogue.Group).len - 1)];
             self.more = false;
             self.rebuild_panel = true;

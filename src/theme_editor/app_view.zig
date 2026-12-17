@@ -444,4 +444,6 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     ui.input.active_dispatcher = &self.chrome;
     for (self.chrome_widgets.items) |*widget| if (widget.kind == .select and widget.kind.select.open) ui.paint.paint(widget, &layer.renderer);
     layer.finish();
+    // The colour picker pops up over everything.
+    self.paintPicker(cr);
 }

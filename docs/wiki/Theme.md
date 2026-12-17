@@ -109,6 +109,10 @@ under `/usr/share`.
   terminal colours…) with its main tokens; **More…** shows the rest of the
   group.
 - **All tokens:** every token, searchable by key or label.
+- **Colours:** type a hex value, or click a colour's swatch for the picker:
+  drag in the square and along the hue and opacity strips, click "before" to
+  go back, or one of the theme's own colours below. Escape or a click outside
+  closes it.
 - **TOML:** the pack as RediWM writes it. Edit it and Apply; an error names its
   line. Comments are not kept. Ctrl+C copies the selection, or the whole pack.
 

@@ -61,6 +61,10 @@ pub const Panel = struct {
     content_height: f32 = 0,
     /// Set when a control changed the draft; the host clears it.
     edited: bool = false,
+    /// A colour row's swatch was clicked: the host opens a picker for this
+    /// catalogue entry next to `pick_anchor` (the swatch), then clears it.
+    pick_request: ?usize = null,
+    pick_anchor: ?*const W = null,
     /// The key last edited, for the host (the preview follows it).
     last_key: []const u8 = "",
     built: bool = false,
@@ -79,6 +83,8 @@ pub const Panel = struct {
     /// Starts a new set of rows. `keep_scroll` keeps the scroll position.
     pub fn begin(self: *Panel, keep_scroll: bool) void {
         self.dispatcher.reset();
+        self.pick_request = null;
+        self.pick_anchor = null;
         self.root.children = &.{};
         self.lines.clearRetainingCapacity();
         self.tokens.clearRetainingCapacity();
@@ -271,7 +277,14 @@ pub const Panel = struct {
         self.last_key = catalogue.entries[index].key;
     }
 
-    fn onSwatch(_: ?*anyopaque, _: usize, _: [4]f32) void {}
+    fn onSwatch(owner: ?*anyopaque, id: usize, _: [4]f32) void {
+        const self = ofOwner(owner);
+        const index = id / 4;
+        self.pick_request = index;
+        for (self.tokens.items) |ref| if (ref.index == index) {
+            self.pick_anchor = ref.swatch;
+        };
+    }
 
     fn onInherit(owner: ?*anyopaque, id: usize, on: bool) void {
         const self = ofOwner(owner);

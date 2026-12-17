@@ -199,3 +199,56 @@ test "theme editor: closing with unsaved changes asks; the dial turns the light"
     app.confirmPrompt();
     try std.testing.expect(app.closed);
 }
+
+test "theme editor: a colour row's swatch opens the picker, which edits the draft live" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const env = try sandboxEnv(arena.allocator(), try tmp.dir.realPathFileAlloc(io, ".", arena.allocator()));
+
+    var app = App.init(io, env);
+    app.start("rediwm-dark");
+    defer app.deinit();
+    app.tab = .item;
+    app.item = .palette;
+    app.rebuild_panel = true;
+    try renderOnce(&app);
+    const left_button: u32 = 0x110;
+    // The accent row's swatch.
+    const row = for (app.panel.tokens.items) |ref| {
+        if (std.mem.eql(u8, ui.theme_catalogue.entries[ref.index].key, "accent")) break ref;
+    } else return error.NoAccentRow;
+    const swatch = row.swatch.?;
+    app.handleMotion(swatch.computed_x + swatch.computed_width / 2, swatch.computed_y + swatch.computed_height / 2);
+    app.handleButton(left_button, true);
+    app.handleButton(left_button, false);
+    const pick = app.picker orelse return error.PickerDidNotOpen;
+    try std.testing.expect(!pick.box.contains(swatch.computed_x, swatch.computed_y));
+    try renderOnce(&app);
+
+    // Drag from the top left (white) to the bottom (black): live, one undo step.
+    const layout = ui.widgets.color_picker.Layout.of(pick.box);
+    app.handleMotion(layout.square.x + 1, layout.square.y + 1);
+    app.handleButton(left_button, true);
+    try std.testing.expect(app.draft.tokens.accent[0] > 0.99 and app.draft.tokens.accent[2] > 0.99);
+    app.handleMotion(layout.square.x + layout.square.w / 2, layout.square.y + layout.square.h);
+    app.handleButton(left_button, false);
+    try std.testing.expect(app.draft.tokens.accent[0] < 0.01);
+    try std.testing.expectEqual(@as(usize, 1), app.draft.undo_steps.items.len);
+    // The row's hex field followed; typing there moves the picker.
+    app.panel.refresh();
+    try std.testing.expectEqualStrings("#000000", row.field.?.kind.text_input.value);
+    app.draft.setColor("accent", .{ 0, 1, 0, 1 }, 1);
+    app.draftChanged(false);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0 / 3.0), app.picker.?.state.hsva.h, 0.001);
+
+    // A click outside closes it and does nothing else; undo goes back.
+    app.handleMotion(2, 2);
+    app.handleButton(left_button, true);
+    app.handleButton(left_button, false);
+    try std.testing.expect(app.picker == null);
+    while (app.draft.undo()) {}
+    try std.testing.expect(!app.draft.modified("accent"));
+}

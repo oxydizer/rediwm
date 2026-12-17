@@ -259,5 +259,14 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   **prompt on closing** with unsaved changes, and **selection in the TOML
   text** (Shift+keys, drag, Ctrl+A; typing replaces it; Ctrl+C copies it, or
   the whole pack when nothing is selected).
+- **Colour picker** (RediWM had none): `ui/widgets/color_picker.zig`, a
+  standalone widget like the clock face (host-owned `Picker` state,
+  `Layout.of(box)`, `press`/`drag`/`release`/`key`, Cairo `paint`): a
+  saturation/value square, hue and opacity strips, before/after (click
+  "before" to go back) and up to 10 suggested colours; HSV conversions with
+  round-trip tests. In the editor (`app_picker.zig`) a colour row's swatch
+  opens it beside the swatch; edits reach the draft live (one undo step per
+  gesture), the hex field and the picker follow each other, suggestions are
+  the draft's own main colours, and a click outside, Escape or Enter closes it.
 - Not yet: the plan's "Later" items (miniature scene, Inspect mode,
   warnings, export, descriptions, translated catalogue labels).

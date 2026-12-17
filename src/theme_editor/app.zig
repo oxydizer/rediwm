@@ -34,6 +34,7 @@ const gallery = @import("../widget_factory/gallery.zig");
 const app_model = @import("app_model.zig");
 const app_view = @import("app_view.zig");
 const app_input = @import("app_input.zig");
+const app_picker = @import("app_picker.zig");
 pub const a = std.heap.c_allocator;
 
 pub const bar_height: f32 = 56;
@@ -86,6 +87,8 @@ pub const App = struct {
     /// The clipboard: Ctrl+C in the TOML tab copies the whole pack text.
     clipboard_revision: u64 = 0,
     paste_requested: bool = false,
+    /// The open colour picker (`app_picker.zig`), if any.
+    picker: ?app_picker.Pick = null,
     /// The light dial (Material tab) is being turned.
     dial_drag: bool = false,
     px: f32 = -1,
@@ -335,6 +338,16 @@ pub const App = struct {
     pub const handleButton = app_input.handleButton;
     pub const chromeHit = app_input.chromeHit;
     pub const chromeListOpen = app_input.chromeListOpen;
+
+    // The colour picker popup (app_picker.zig).
+    pub const openPicker = app_picker.openPicker;
+    pub const closePicker = app_picker.closePicker;
+    pub const suggestions = app_picker.suggestions;
+    pub const pickerButton = app_picker.pickerButton;
+    pub const pickerMotion = app_picker.pickerMotion;
+    pub const pickerKey = app_picker.pickerKey;
+    pub const pickerFollow = app_picker.pickerFollow;
+    pub const paintPicker = app_picker.paintPicker;
     pub const onDial = app_input.onDial;
     pub const turnDial = app_input.turnDial;
     pub const handleAxis = app_input.handleAxis;

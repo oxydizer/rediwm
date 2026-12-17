@@ -65,6 +65,7 @@ pub fn open(self: *App, index: usize) void {
     if (index >= self.list.len) return;
     const pack = self.list[index];
     self.selected = index;
+    self.closePicker();
     self.source = packs.Source.of(self.packs_arena.allocator(), pack) catch null;
     self.draft.reset(pack.tokens);
     self.saved_revision = self.draft.revision;
@@ -196,6 +197,7 @@ pub fn confirmPrompt(self: *App) void {
 
 /// After any change to the draft: refresh what shows it.
 pub fn draftChanged(self: *App, rows_changed: bool) void {
+    self.pickerFollow();
     if (rows_changed) self.rebuild_panel = true else {
         self.panel.refresh();
         self.showStyle();
