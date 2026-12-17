@@ -160,3 +160,32 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
 - Not yet: secret field, multi-line text area, dialogs (card, footer order,
   badge), title tabs/rail, tooltip, progress ring, clock face; Inspect mode
   (click a control → token group) waits for Stage 2's catalogue.
+- Fix (on the Stage 2 branch, as asked): the sidebar labels kept the ink of
+  the theme they were built under, so a live dark → light switch left them
+  white on a light sidebar; and the factory used shell tokens (`fg`, `dim`,
+  `surface`). Now `app_sidebar` / `sidebarForeground()` (refreshed every
+  layout) and `window_fg` / `window_dim`, with a test that switches themes and
+  checks 3:1 contrast for every shipped theme.
+
+### Stage 2 — token catalogue (branch `feat/token-catalogue`)
+
+- `ui/theme_catalogue.zig`: `entries`, one `Entry` per `Theme` field, built at
+  compile time from the struct: `group` (19 groups named for what people see:
+  core colours, fonts and sizes, title bar, window frame, light/relief/glow,
+  controls, dialogs, taskbar, start menu, dock, switcher and overview, popups,
+  notifications, apps, settings, desktop, lock screen, screenshots, terminal
+  colours), `kind` (colour, optional colour, number, boolean, relief, text,
+  font rendering), a `label` derived from the key, and for numbers `unit`,
+  `min`/`max`, `slider_max` and `step`. `find(key)`, `keysOf(group, buf)`.
+- Groups come from ordered rules (exact keys, then prefixes, then plain
+  colours to the core palette). A token no rule places is a compile error, so
+  a new token cannot be missing from the editor.
+- Ranges: `theme_file.numberRange(name)` now holds the limits `applyKey`
+  enforced inline, and both use it (no behaviour change). A test applies every
+  number's min and max and expects ±0.5 outside them to be rejected.
+- Tests: every field in exactly one group, no empty group, ranges match
+  `applyKey`, defaults inside, spot checks of groups, units and labels.
+- Not yet: per-token descriptions (the doc comments in `theme.zig` are the
+  source; comptime cannot read them, so they need a small generator) and
+  translated labels; the preview surface per group (`pages.Id` for controls)
+  comes with the editor's Item dropdown.
