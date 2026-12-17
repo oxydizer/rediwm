@@ -184,7 +184,7 @@ pub fn glowProbe(toplevel: *const Toplevel, lx: f64, ly: f64) ?border_glow.Probe
 
 /// Shows the highlight of the frame's edge at `probe` (null: fades it out). Only
 /// a change of strength or of the whole-pixel place repaints, so a still pointer
-/// costs nothing and the focused window alone ever calls this with a probe.
+/// costs nothing. Input selects at most one window to receive a probe.
 pub fn setGlow(toplevel: *Toplevel, probe: ?border_glow.Probe) void {
     const near: f32 = if (probe) |found| @round(found.near * 64) / 64 else 0;
     const now = nowMs();

@@ -311,8 +311,9 @@ proportional to the perimeter, no full-window buffer, no idle repaint.
   bar at rest, `window_band_hover_relief` (inset groove on relief themes) on
   hover, pressed = inset deeper, active = tinted. Segment boundaries get a
   short divider tick so the eight zones are readable.
-* The cursor-following light is the existing `border_glow` (shape pass): no
-  new code. It already tracks the focused window's edge.
+* The cursor-following light uses the existing `border_glow` shape pass.
+  The visible band under the pointer owns the light, independent of which
+  window has keyboard focus. Off the band, the usual focus glow still applies.
 * Disabled when: buttons mode, no server decorations, fullscreen, minimized,
   closing, `chrome.shapes` false (fallback: flat fill via `frame_fills`).
 * Titlebar buttons: in border mode `chrome_actions.controlAt` returns null and
