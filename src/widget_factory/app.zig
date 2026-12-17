@@ -142,6 +142,11 @@ pub const App = struct {
         const page = self.page orelse return;
         // The sidebar outlives theme reloads: take its ink from the theme now.
         for (&self.nav_labels) |*label| label[0].kind.text.color = theme.global.sidebarForeground();
+        // Hit testing starts at the root and stops outside its box.
+        self.nav_root.computed_x = 0;
+        self.nav_root.computed_y = 0;
+        self.nav_root.computed_width = sidebar_width;
+        self.nav_root.computed_height = @floatFromInt(self.h);
         for (&self.nav_rows, 0..) |*row, index| {
             ui.measure.measure(row, sidebar_width - 24, nav_row_height);
             ui.arrange.arrange(row, 12, header_height + @as(f32, @floatFromInt(index)) * (nav_row_height + 2), sidebar_width - 24, nav_row_height);
@@ -333,6 +338,23 @@ test "pages switch from the sidebar only after the click returns" {
     app.applyPending();
     try std.testing.expectEqual(pages.Id.choice, app.current);
     try std.testing.expect(app.nav_rows[2].kind.row.selected and !app.nav_rows[0].kind.row.selected);
+}
+
+test "clicking a sidebar entry opens its page" {
+    var app: App = .{};
+    defer app.deinit();
+    app.ensure();
+    app.layout();
+    for (page_ids, 0..) |id, index| {
+        const row = &app.nav_rows[index];
+        const x = row.computed_x + row.computed_width / 2;
+        const y = row.computed_y + row.computed_height / 2;
+        app.handleMotion(x, y);
+        app.handleButton(0x110, true);
+        app.handleButton(0x110, false);
+        try std.testing.expectEqual(id, app.current);
+        app.layout();
+    }
 }
 
 /// WCAG contrast ratio of two opaque colours.
