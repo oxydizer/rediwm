@@ -716,6 +716,20 @@ int main(int argc, char *argv[]) {
         char command[32];
         if (!fgets(command, sizeof(command), stdin)) break;
         int x, y;
+        if (sscanf(command, "reopen %d %d", &x, &y) == 2) {
+          if (popup_surface) {
+            xdg_popup_destroy(popup);
+            xdg_surface_destroy(popup_xdg);
+            wl_surface_destroy(popup_surface);
+            popup = NULL;
+            popup_xdg = NULL;
+            popup_surface = NULL;
+          }
+          char position[64];
+          snprintf(position, sizeof(position), "%d,%d", x, y);
+          assert(setenv("REDIWM_TEST_POPUP_AT", position, 1) == 0);
+          open_popup();
+        }
         if (popup && test_xdg_version >= 3 && sscanf(command, "reposition %d %d", &x, &y) == 2) {
           struct xdg_positioner *pos = popup_positioner(x, y);
           xdg_popup_reposition(popup, pos, 1);
