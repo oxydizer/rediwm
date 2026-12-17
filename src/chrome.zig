@@ -665,6 +665,7 @@ pub const ShadowMemo = struct {
     radius: f32,
     color: [4]f32,
     softness: f32,
+    offset_x: f32,
     offset_y: f32,
     scale: f32,
     disabled: bool,
@@ -679,7 +680,8 @@ pub const ShadowMemo = struct {
             .radius = radius,
             .color = tokens.shadow,
             .softness = tokens.shadow_size,
-            .offset_y = tokens.shadow_offset_y,
+            .offset_x = tokens.shadowOffset()[0],
+            .offset_y = tokens.shadowOffset()[1],
             .scale = scale,
             .disabled = disabled,
             .shape = shape,
@@ -694,6 +696,7 @@ pub const ShadowMemo = struct {
             first.radius == second.radius and
             rgbaEql(first.color, second.color) and
             first.softness == second.softness and
+            first.offset_x == second.offset_x and
             first.offset_y == second.offset_y and
             first.scale == second.scale and
             first.shape == second.shape;

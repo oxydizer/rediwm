@@ -361,7 +361,7 @@ automatic.
 font_size = 13.0  radius = 5.0  radius_md = 7.0  radius_lg = 10.0  title_size = 13.5
 chrome_height = 46.0  chrome_control_gap = 4.0  window_shape = ""  window_top_band = "rgba(0,0,0,0)"
 window_top_band_height = 0.0  window_close_hover_alpha = 0.85  shadow_size = 24.0
-shadow_offset_y = 8.0  relief_depth = 0.0  relief_softness = 0.0  relief_light_angle = 135.0
+shadow_offset_y = 8.0  shadow_follows_light = false  relief_depth = 0.0  relief_softness = 0.0  relief_light_angle = 135.0
 border_glow_length = 72.0  border_glow_reach = 56.0  border_glow_depth = 3.0
 # Taskbar, clock, start menu
 taskbar_shape = ""  taskbar_title_size = 12.5  taskbar_size = 44.0  taskbar_edge_gap = 0.0
@@ -401,7 +401,13 @@ Further ranges: `chrome_height` 28–84, `chrome_control_gap` 0–24, `chip_widt
 `relief_depth` (0 = off) is how many px buttons and fields cast a dark and a
 light shadow from their edge; `relief_softness` (0 = 1.5 × depth) is the fade
 length; `relief_light_angle` is degrees counter-clockwise from the right (135 =
-upper left). Layouts cap some dimensions to fit; the scrollbar reserves room for
+upper left). The light reaches every control, not only relief: button edge
+lines (`button_edge_shading`), shaded switches and sliders (`toggle_shaded`,
+`slider_shaded`) were drawn for a light straight above with relief lit from
+135°, and they turn with the angle by the same amount (`ui/light.zig`), so 135
+looks as it always has. `shadow_follows_light = true` turns the window shadow
+too (`shadow_offset_y` becomes its length); off by default, the shadow falls
+straight down whatever the angle. Layouts cap some dimensions to fit; the scrollbar reserves room for
 its maximum width, and `slider_*` keys control slider geometry while sharing the
 scrollbar feedback.
 

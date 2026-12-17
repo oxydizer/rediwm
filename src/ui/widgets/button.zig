@@ -8,6 +8,7 @@ const std = @import("std");
 const layout = @import("../layout.zig");
 const theme = @import("../theme.zig");
 const paint_mod = @import("../paint.zig");
+const lighting = @import("../light.zig");
 const Renderer = paint_mod.Renderer;
 const Widget = layout.Widget;
 const ButtonState = layout.ButtonState;
@@ -61,6 +62,7 @@ pub fn sampleProximity(box: Rect, pointer_x: f32, pointer_y: f32, clip: Rect) Pr
 
 test {
     _ = @import("button_glow_tests.zig");
+    _ = @import("lighting_tests.zig");
 }
 
 test "proximity sampling respects clipping and returns button-local coordinates" {
@@ -360,22 +362,39 @@ pub fn paintBackground(renderer: *Renderer, box: Rect, opts: Options, state: Sta
     // Directional lighting gives quiet graphite buttons a subtle raised feel.
     // Preserve selected, disabled, primary, ghost, and chrome treatments.
     if (palette.button_edge_shading and opts.variant == .secondary and !state.selected and !disabled and !state.focused and !renderer.reliefActive(relief) and box.w > 0 and box.h >= 6) {
-        const inset = @min(sizes.radius, @min(box.w, box.h) / 3);
-        const strip_w = box.w - inset * 2;
-        if (strip_w > 0) {
-            const highlight_alpha = mix(0.085, 0.055, hover);
-            renderer.fillRect(box.x + inset, box.y + 1.5, strip_w, 1, .{
-                .color = .{ palette.fg[0], palette.fg[1], palette.fg[2], highlight_alpha },
-                .radius = 0.5,
-            });
-            renderer.fillRect(box.x + inset, box.y + box.h - 2.5, strip_w, 1, .{
-                .color = .{ 0, 0, 0, mix(0.18, 0.12, hover) },
-                .radius = 0.5,
-            });
-        }
+        paintEdgeShading(renderer, box, @min(sizes.radius, @min(box.w, box.h) / 3), hover, palette);
     }
 
     paintProximityGlow(renderer, box, radius, state);
+}
+
+/// A 1 px highlight just inside each edge that faces the light and a dark
+/// line inside each edge facing away, `inset` short of the corners. At the
+/// default light only the top (lit) and bottom (shaded) edges draw; turning
+/// the light (`ui/light.zig`) shares them out over the edges it faces.
+fn paintEdgeShading(renderer: *Renderer, box: Rect, inset: f32, hover: f32, palette: theme.Theme) void {
+    const rig = lighting.Rig.of(palette.relief_light_angle);
+    const highlight = [4]f32{ palette.fg[0], palette.fg[1], palette.fg[2], mix(0.085, 0.055, hover) };
+    const shadow = [4]f32{ 0, 0, 0, mix(0.18, 0.12, hover) };
+    const strip_w = box.w - inset * 2;
+    const strip_h = box.h - inset * 2;
+    // Outward normal and the strip's box for each edge, top, bottom, left, right.
+    const edges = [_]struct { nx: f32, ny: f32, x: f32, y: f32, w: f32, h: f32 }{
+        .{ .nx = 0, .ny = -1, .x = box.x + inset, .y = box.y + 1.5, .w = strip_w, .h = 1 },
+        .{ .nx = 0, .ny = 1, .x = box.x + inset, .y = box.y + box.h - 2.5, .w = strip_w, .h = 1 },
+        .{ .nx = -1, .ny = 0, .x = box.x + 1.5, .y = box.y + inset, .w = 1, .h = strip_h },
+        .{ .nx = 1, .ny = 0, .x = box.x + box.w - 2.5, .y = box.y + inset, .w = 1, .h = strip_h },
+    };
+    for (edges, 0..) |edge, i| {
+        if (edge.w <= 0 or edge.h <= 0) continue;
+        // The side strips need room the 6 px height check gave the others.
+        if (i >= 2 and box.w < 6) continue;
+        const facing = rig.facing(edge.nx, edge.ny);
+        if (@abs(facing) < 1e-3) continue;
+        var color = if (facing > 0) highlight else shadow;
+        color[3] *= @abs(facing);
+        renderer.fillRect(edge.x, edge.y, edge.w, edge.h, .{ .color = color, .radius = 0.5 });
+    }
 }
 
 /// Crossfades an inset groove into raised relief, or gives an already-raised
