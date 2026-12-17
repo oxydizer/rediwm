@@ -200,46 +200,73 @@ def run_pin():
                 ipc.action('move_window_to', {"id": win["id"], "x": 10, "y": 30})
                 ipc.action('focus_window', {"id": win["id"]})
                 time.sleep(.6)
-                box = ipc.get_window_debug(win["id"])["client_box"]
-
-                # Window coordinates: three grid cards 252 px apart, the sidebar 208 px
-                # wide with rows 32 px apart. Row n of the pins is centred at
-                # 497 + 32n, and the gap above it is at 481 + 32n.
                 def move(x, y):
-                    ipc.action('move_cursor', {"x": round(box["x"] + x), "y": round(box["y"] + y)})
+                    ipc.move_cursor(round(x), round(y))
+
                 def button(pressed, code=272):
-                    ipc.action('pointer_button', {"button": code, "pressed": pressed})
-                def click(x, y, code=272):
-                    move(x, y)
-                    button(True, code)
-                    button(False, code)
-                    time.sleep(.15)
+                    ipc.pointer_button(code, pressed)
+
                 def pins():
                     if not state.exists():
                         return []
                     paths = (line for line in state.read_text().splitlines() if line.startswith("/"))
                     return [path for path in paths if Path(path).name in {"pinned folder", "second folder", "note.txt"}]
-                def accent_at(y):
-                    # The insertion line is accent red; the sidebar there is grey.
+
+                def sidebar_item(path):
+                    return {"sidebar": {"kind": "pin", "id": str(path)}}
+
+                def point(target):
+                    return ui.client_point(win, ui.client_locate(win, target))
+
+                def pin_gap(before=None):
+                    """A pin slot lies at the next pin's top or the preceding
+                    pin/Projects row's bottom. These are the same boundaries
+                    used by placeRect and the painted pinBoundary line."""
+                    rows = ui.client_snapshot(win)["sidebar_rows"]
+                    visible_pins = [r for r in rows if r["kind"] == "pin" and r.get("visible", True)]
+                    if before is not None:
+                        row = next((r for r in visible_pins if r["id"] == str(before)), None)
+                        assert row is not None, f"pin not visible for insertion: {before}"
+                        rect, y = row["rect"], row["rect"]["y"]
+                    elif visible_pins:
+                        rect = visible_pins[-1]["rect"]
+                        y = rect["y"] + rect["h"]
+                    else:
+                        row = next((r for r in rows if r["kind"] == "builtin" and r["id"] == "Projects"), None)
+                        assert row is not None and row.get("visible", True), "Projects row not visible"
+                        rect = row["rect"]
+                        y = rect["y"] + rect["h"]
+                    box = ipc.get_window_debug(win["id"])["client_box"]
+                    # Hover two pixels inside the slot and probe the actual
+                    # boundary for the accent-colored insertion line.
+                    return (round(box["x"] + rect["x"] + rect["w"] * .4),
+                            round(box["y"] + y + 2),
+                            round(box["x"] + rect["x"] + rect["w"] * .5),
+                            round(box["y"] + y))
+
+                def accent_at(x, y):
                     path = tmp / "hover.png"
                     path.unlink(missing_ok=True)
                     ipc.screenshot(path=str(path))
                     with Image.open(path) as image:
-                        pixels = [image.convert("RGB").getpixel((round(box["x"] + 100), round(box["y"] + y + d))) for d in range(-3, 4)]
+                        pixels = [image.convert("RGB").getpixel((round(x), round(y + delta)))
+                                  for delta in range(-3, 4)]
                     return any(r > 180 and g < 90 and b < 110 for r, g, b in pixels)
-                def drag(card, x, y, line_at=None):
-                    sx = 250 + 252 * card
-                    # A click on an icon opens it (single-click open): the
-                    # press alone selects the card the drag carries.
-                    move(sx, 88)
+
+                def drag(source, destination, line=None):
+                    sx, sy = point({"entry": {"name": source.name}})
+                    tx, ty = destination if isinstance(destination, tuple) else point(destination)
+                    # A held press selects the card; a completed click might
+                    # open it under the single-click-open preference.
+                    move(sx, sy)
                     button(True)
                     time.sleep(.1)
                     for step in range(1, 11):
-                        move(sx + (x - sx) * step / 10, 88 + (y - 88) * step / 10)
+                        move(sx + (tx - sx) * step / 10, sy + (ty - sy) * step / 10)
                         time.sleep(.04)
                     time.sleep(.25)
-                    if line_at is not None:
-                        wait_for(lambda: accent_at(line_at), f"no insertion line at {line_at} while hovering PLACES")
+                    if line is not None:
+                        wait_for(lambda: accent_at(*line), "no insertion line while hovering PLACES")
                     button(False)
                     time.sleep(.5)
 
@@ -251,41 +278,50 @@ def run_pin():
                     if ctrl:
                         ipc.action("key", {"keycode": 29, "pressed": False})
 
-                def menu(y, row):
-                    click(80, y, 273)
-                    for _ in range(row):
-                        key(108)
-                    key(28)
+                def menu(target, action):
+                    ui.client_click(win, sidebar_item(target), button=0x111)
+                    ui.client_click(win, {"menu": action})
 
                 names = [home / "pinned folder", home / "second folder", home / "note.txt"]
-                drag(2, 80, 481)
+                gap = pin_gap()
+                drag(names[2], gap[:2])
                 assert not state.exists(), "locked Places added a bookmark"
-                click(165, 65)  # Unlock the Places header padlock.
-                drag(2, 80, 481, line_at=481)
+                ui.client_click(win, {"sidebar": {"kind": "bookmark_lock", "id": "bookmarks_lock"}})
+                gap = pin_gap()
+                drag(names[2], gap[:2], line=gap[2:])
                 wait_for(lambda: pins() == [str(names[2])], "the dropped file was not pinned")
-                drag(0, 80, 481, line_at=481)
+                gap = pin_gap(before=names[2])
+                drag(names[0], gap[:2], line=gap[2:])
                 wait_for(lambda: pins() == [str(names[0]), str(names[2])], "folder did not land above the first pin")
-                drag(1, 80, 513, line_at=513)
+                gap = pin_gap(before=names[2])
+                drag(names[1], gap[:2], line=gap[2:])
                 wait_for(lambda: pins() == [str(n) for n in names], "folder did not land between the pins")
-                drag(0, 600, 400)
-                drag(0, 80, 481)
+                viewport = ui.client_snapshot(win)["viewport"]
+                drag(names[0], ui.client_point(win, {"rect": viewport}, at={"x": .85, "y": .85}))
+                gap = pin_gap(before=names[0])
+                drag(names[0], gap[:2])
                 assert pins() == [str(n) for n in names]
 
-                # Reorder a bookmark with a sidebar drag, then edit its label.
-                move(80, 529)
+                # Reorder a bookmark by its stable path.
+                sx, sy = point(sidebar_item(names[1]))
+                gap = pin_gap(before=names[0])
+                move(sx, sy)
                 button(True)
-                move(80, 481)
-                wait_for(lambda: accent_at(481), "no insertion line during bookmark reorder")
+                for step in range(1, 11):
+                    move(sx + (gap[0] - sx) * step / 10,
+                         sy + (gap[1] - sy) * step / 10)
+                    time.sleep(.04)
+                wait_for(lambda: accent_at(*gap[2:]), "no insertion line during bookmark reorder")
                 button(False)
                 expected = [str(names[i]) for i in (1, 0, 2)]
                 wait_for(lambda: pins() == expected, "sidebar drag did not reorder the bookmarks")
-                menu(497, 3)  # Rename Bookmark
+                menu(names[1], "rename_bookmark"
                 ipc.action("type_text", {"text": "Destination"})
                 key(28)
                 wait_for(lambda: "\t-\tDestination" in state.read_text(), "bookmark label did not save")
                 assert pins() == expected
 
-                menu(497, 1)  # Open in New Window
+                menu(names[1], "open_window")
                 new = wait_for(lambda: next((w for w in ipc.get_windows()
                                             if w["app_id"] == "rediwm-files" and w["id"] != win["id"]), None),
                                "folder bookmark did not open a new window")
@@ -295,33 +331,32 @@ def run_pin():
                 wait_for(lambda: all(w["id"] != new["id"] for w in ipc.get_windows()), "new bookmark window did not close")
                 ipc.action("focus_window", {"id": win["id"]})
                 time.sleep(.3)
-                box = ipc.get_window_debug(win["id"])["client_box"]
-
-                menu(561, 2)  # Remove from Places for a file bookmark
+                menu(names[2], "remove_pin")
                 wait_for(lambda: pins() == expected[:2], "file bookmark was not removed")
                 assert names[2].read_text() == "pin me"
-                drag(2, 80, 491, line_at=481)
+                gap = pin_gap(before=names[0])
+                drag(names[2], gap[:2], line=gap[2:])
                 wait_for(lambda: str(names[2]) in pins(), "drop onto an unlocked folder row did not add a bookmark")
                 assert names[2].is_file() and not (names[1] / names[2].name).exists()
-                menu(497, 2)  # Remove the file bookmark inserted before the folder.
+                menu(names[2], "remove_pin")  # Remove the reinserted file bookmark.
                 wait_for(lambda: pins() == expected[:2], "inserted file bookmark was not removed")
-                click(165, 65)  # Lock Places for file transfers.
+                ui.client_click(win, {"sidebar": {"kind": "bookmark_lock", "id": "bookmarks_lock"}})
                 key(107)  # End selects the last grid file.
                 key(46, ctrl=True)
-                menu(497, 2)  # Paste into Folder
+                menu(names[1], "paste_folder")
                 pasted = names[1] / names[2].name
                 wait_for(pasted.is_file, "clipboard paste did not reach the bookmark")
                 assert pasted.read_text() == "pin me" and names[2].exists()
 
                 ipc.action("key", {"keycode": 29, "pressed": True})
-                drag(2, 80, 529)
+                drag(names[2], sidebar_item(names[0]))
                 ipc.action("key", {"keycode": 29, "pressed": False})
                 copied = names[0] / names[2].name
                 wait_for(copied.is_file, "Ctrl-drop did not copy to the bookmark")
                 assert names[2].is_file()
 
                 pasted.unlink()
-                drag(2, 80, 497)
+                drag(names[2], sidebar_item(names[1]))
                 wait_for(lambda: pasted.is_file() and not names[2].exists(), "drop did not move to the bookmark")
                 assert pasted.read_text() == copied.read_text() == "pin me"
                 assert pins() == expected[:2]
@@ -343,10 +378,10 @@ def run_pin():
                         files_log = tmp / "files.log"
                         receive = '.receive("text/uri-list"'
                         prior = files_log.read_text(errors="replace").count(receive)
-                        menu(497, 2)
+                        menu(names[1], "paste_folder")
                         wait_for(lambda: files_log.read_text(errors="replace").count(receive) > prior,
                                  "Files did not request the external clipboard")
-                        click(80, 529)  # Navigate to the other bookmarked folder.
+                        ui.client_click(win, sidebar_item(names[0]))  # Navigate to the other bookmark.
                         wait_for(lambda: any(w["id"] == win["id"] and w["title"] == "pinned folder — RediWM Files"
                                              for w in ipc.get_windows()), "navigation did not complete during clipboard receive")
                         sender.send_signal(signal.SIGCONT)
