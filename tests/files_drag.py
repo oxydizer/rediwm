@@ -14,6 +14,7 @@ from PIL import Image, ImageChops
 
 from files_browser import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,12 +27,13 @@ def run(browser=False, select=False, list_view=False):
         names = ["a space #.txt", "b-雪.txt"]
         for name in names:
             (home / name).write_text("drag upload payload")
-        comp, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n",
+        comp, log = spawn_compositor(tmp, config_content="[ipc]\nautomation = true\n[compositor]\nxwayland = false\n",
                                      renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
                                      env_extra={"HOME": str(home)})
         peers = []
         try:
             with IPCClient(tmp).connect() as ipc:
+                ui = UIDriver(ipc)
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
@@ -81,9 +83,7 @@ def run(browser=False, select=False, list_view=False):
                 def button(pressed):
                     ipc.action('pointer_button', {"button": 272, "pressed": pressed})
                 if list_view:
-                    move(box["x"] + 367, box["y"] + 80)
-                    button(True)
-                    button(False)
+                    ui.client_click(src, "list")
                     time.sleep(.2)
                 if select:
                     # Start in the gutter, cover both items and release. The
@@ -109,7 +109,7 @@ def run(browser=False, select=False, list_view=False):
                 else:
                     for key, pressed in ((29, True), (30, True), (30, False), (29, False)):
                         ipc.action('key', {"keycode": key, "pressed": pressed})
-                x, y = box["x"] + 250, box["y"] + (108 if list_view else 88)
+                x, y = ui.client_point(src, ui.client_locate(src, {"entry": {"name": names[0]}}))
                 tx, ty = dest["x"] + 250, dest["y"] + 300
                 def icon_pixels():
                     path = tmp / "drag.png"
@@ -178,12 +178,13 @@ def run_pin():
             (home / name).mkdir()
         (home / "note.txt").write_text("pin me")
         state = tmp / "state/rediwm/files-places"
-        comp, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n",
+        comp, log = spawn_compositor(tmp, config_content="[ipc]\nautomation = true\n[compositor]\nxwayland = false\n",
                                      renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
                                      env_extra={"HOME": str(home)})
         files = None
         try:
             with IPCClient(tmp).connect() as ipc:
+                ui = UIDriver(ipc)
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
@@ -393,12 +394,13 @@ def run_trash():
                        "dest.mkdir(parents=True, exist_ok=True)\n"
                        "for path in sys.argv[3:]: shutil.move(path, dest / pathlib.Path(path).name)\n")
         gio.chmod(0o755)
-        comp, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n",
+        comp, log = spawn_compositor(tmp, config_content="[ipc]\nautomation = true\n[compositor]\nxwayland = false\n",
                                      renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
                                      env_extra={"HOME": str(home)})
         files = None
         try:
             with IPCClient(tmp).connect() as ipc:
+                ui = UIDriver(ipc)
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
@@ -507,6 +509,7 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
         peers = []
         try:
             with IPCClient(tmp).connect() as ipc:
+                ui = UIDriver(ipc)
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
@@ -541,11 +544,8 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                 def button(pressed):
                     ipc.action('pointer_button', {"button": 272, "pressed": pressed})
                 if list_view:
-                    for rect in ([dest] if from_desktop or same_window else [box, dest]):
-                        # Details lives at the right end of the single navigation row.
-                        move(rect["x"] + rect["width"] - 38, rect["y"] + 21)
-                        button(True)
-                        button(False)
+                    for window in ([dst] if from_desktop or same_window else [src, dst]):
+                        ui.client_click(window, "list")
                     time.sleep(.3)
                 # Folders sort first: the source file is second in a shared window.
                 if from_desktop:
@@ -555,10 +555,11 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                     sx = output["x"] + output["logical_width"] - 48
                     sy = output["y"] + 60
                 else:
-                    sx = box["x"] + (220 if spring else 250)
-                    sy = box["y"] + ((146 if same_window else 108) if list_view else (182 if same_window else 88))
-                tx = dest["x"] + 250
-                ty = dest["y"] + ((108 if list_view else 88) if folder else 350)
+                    sx, sy = ui.client_point(src, ui.client_locate(src, {"entry": {"name": name}}))
+                if folder:
+                    tx, ty = ui.client_point(dst, ui.client_locate(dst, {"entry": {"name": target.name}}))
+                else:
+                    tx, ty = dest["x"] + 250, dest["y"] + 350
                 move(sx, sy)
                 # A real press selects the source before motion starts the
                 # spring drag. Do not send a separate click that could open it.
@@ -691,13 +692,14 @@ def run_archive_sidebar():
         with zipfile.ZipFile(archive, "w") as z:
             z.writestr("nested/payload.txt", "archive drag payload")
         original = archive.read_bytes()
-        comp, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n",
+        comp, log = spawn_compositor(tmp, config_content="[ipc]\nautomation = true\n[compositor]\nxwayland = false\n",
                                      renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
                                      env_extra={"HOME": str(home)})
         peer = None
         path = tmp / "files.log"
         try:
             with IPCClient(tmp).connect() as ipc:
+                ui = UIDriver(ipc)
                 ipc.require_renderer()
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
@@ -726,19 +728,20 @@ def run_archive_sidebar():
                     ipc.action("pointer_button", {"button": 272, "pressed": pressed})
 
                 # First grid icon, then first locked Places row (Home).
-                move(250, 88)
-                button(True)
-                button(False)
+                ui.client_click(win, {"entry": {"name": archive.name}})
                 wait_for(lambda: any(w["id"] == win["id"] and "sample.zip" in w["title"]
                                      for w in ipc.get_windows()), "ZIP view did not open")
                 time.sleep(.25)
-                move(250, 88)
+                member = ui.client_locate(win, {"entry": {"name": "nested"}})
+                sx, sy = ui.client_point(win, member)
+                hx, hy = ui.client_point(win, ui.client_locate(win, {"sidebar": {"kind": "builtin", "id": "Home"}}))
+                move(sx - box["x"], sy - box["y"])
                 button(True)
                 time.sleep(.1)
-                move(230, 88)
+                move(sx - box["x"] - 20, sy - box["y"])
                 wait_for(lambda: ".start_drag(" in path.read_text(errors="replace"),
                          "archive staging did not become a Wayland drag")
-                move(70, 97)
+                move(hx - box["x"], hy - box["y"])
                 time.sleep(.15)
                 button(False)
                 wait_for(output.is_file, "ZIP folder was not copied to Home")
