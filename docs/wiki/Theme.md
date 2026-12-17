@@ -78,6 +78,17 @@ taskbar follows `[theme]`. Sizes, gaps and radii always come from `[theme]`.
 time and date, save into the taskbar theme (or the main theme when the taskbar
 follows it), and default to false.
 
+## Checking a theme: the widget factory
+
+`rediwm-widget-factory` shows every shared control in every state at once
+(default, hover, pressed, focused, disabled, selected) with the current theme,
+page by page: buttons, text fields, choice controls, sliders and steppers,
+list rows and scroll areas, swatches and status badges. The first column takes
+real input. The Relief page draws each relief-bearing control raised, inset and
+flat, so a theme's `*_relief` keys and `relief_light_angle` can be judged side
+by side. It follows live theme reloads. It is not listed in the launcher; run it
+by name. Ctrl+Page Down/Up changes page.
+
 ## GTK and Qt app colors
 
 **Follow RediWM application colors** (Settings → Appearance) keeps compatible
