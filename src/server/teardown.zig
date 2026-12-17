@@ -8,6 +8,14 @@ const log = std.log.scoped(.compositor);
 const Server = @import("../Server.zig");
 
 pub fn deinit(server: *Server) void {
+    if (server.layout_jobs) |worker| {
+        server.layout_jobs = null;
+        worker.finish();
+    }
+    if (server.config_disk) |disk| {
+        server.config_disk = null;
+        disk.destroy();
+    }
     defer server.window_sizes.deinit();
     defer server.desktop_state_writes.finish(server.io);
     if (!server.renderer.isGles2()) server.renderer_lost.link.remove();
@@ -34,6 +42,7 @@ pub fn deinit(server: *Server) void {
     @import("../session/logout.zig").deinit();
     server.session_startup.deinit();
     server.app_colors.deinit();
+    server.app_float_jobs.finish(server);
     if (!already_terminating) {
         if (server.layout_autosave) |autosave| autosave.saveNow();
     }

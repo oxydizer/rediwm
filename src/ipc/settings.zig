@@ -5,6 +5,8 @@ const protocol = @import("protocol.zig");
 const theme = @import("ui").theme;
 const save = @import("config").setting_save;
 const wallpapers = @import("../wallpapers.zig");
+const order = @import("../config_runtime/setting_order.zig");
+const jobs = @import("../config_runtime/save_jobs.zig");
 const gpa = @import("../main.zig").gpa;
 
 pub fn services(server: *Server, a: std.mem.Allocator) !protocol.Response {
@@ -47,31 +49,80 @@ pub fn wallpaper(server: *Server, a: std.mem.Allocator) !protocol.Response {
     } } };
 }
 
-pub fn setWallpaper(server: *Server, path: []const u8, persist: bool) !void {
-    // Validate existence before saving; decode remains on the wallpaper worker.
-    const resolved = try wallpapers.resolve(gpa, server.io, path);
-    defer gpa.free(resolved);
-    const stat = try std.Io.Dir.cwd().statFile(server.io, resolved, .{});
+fn validateWallpaper(a: std.mem.Allocator, io: std.Io, path: []const u8) !void {
+    const resolved = try wallpapers.resolve(a, io, path);
+    defer a.free(resolved);
+    const stat = try std.Io.Dir.cwd().statFile(io, resolved, .{});
     if (stat.kind != .file) return error.InvalidWallpaper;
-    const owned = try server.config.arena.allocator().dupe(u8, path);
-    if (persist) try save.saveCompositor(gpa, server.io, server.config.path, "wallpaper", path);
-    server.config.compositor.wallpaper = owned;
+}
+
+fn saveWallpaper(a: std.mem.Allocator, io: std.Io, config_path: []const u8, path: []const u8) !void {
+    try validateWallpaper(a, io, path);
+    try save.saveCompositor(a, io, config_path, "wallpaper", path);
+}
+
+pub fn setWallpaper(server: *Server, path: []const u8, persist: bool, reply: ?jobs.Reply) !bool {
+    if (persist) {
+        try order.save(server, .wallpaper, saveWallpaper, .{path}, .{ .reload = true, .reply = reply }, {}, order.ignore);
+        return true;
+    }
+    if (try order.deferIfPending(server, .wallpaper, path, applyWallpaper, reply)) return true;
+    try applyWallpaper(server, path);
+    return false;
+}
+
+fn applyWallpaper(server: *Server, path: []const u8) anyerror!void {
+    try validateWallpaper(gpa, server.io, path);
+    server.config.compositor.wallpaper = try server.config.arena.allocator().dupe(u8, path);
     server.reloadWallpaper();
     if (server.input.open_control_center) |cc| cc.refresh();
 }
 
-pub fn setAccent(server: *Server, color: [4]f32, persist: bool) !void {
-    if (persist) try save.saveAccent(gpa, server.io, server.theme_path orelse server.config.path, color);
+pub fn setAccent(server: *Server, color: [4]f32, persist: bool, reply: ?jobs.Reply) !bool {
+    for (color) |component| if (!std.math.isFinite(component) or component < 0 or component > 1)
+        return error.InvalidColor;
+    if (persist) {
+        try order.save(server, .accent, save.saveAccent, .{color}, .{ .path = server.theme_path, .reply = reply }, color, accentSaved);
+        return true;
+    }
+    if (try order.deferIfPending(server, .accent, color, applyAccent, reply)) return true;
+    try applyAccent(server, color);
+    return false;
+}
+
+fn accentSaved(server: *Server, color: [4]f32, result: anyerror!void) void {
+    result catch return;
+    applyAccent(server, color) catch unreachable;
+}
+
+fn applyAccent(server: *Server, color: [4]f32) anyerror!void {
     theme.global.accent = color;
     @import("../control_center/sections/appearance.zig").refreshTheme(server, false);
     if (server.input.open_control_center) |cc| cc.refresh();
 }
 
-pub fn setNightLight(server: *Server, enabled: ?bool, temperature: ?u16, persist: bool) !void {
+const NightLightPatch = struct { enabled: ?bool, temperature: ?u16 };
+
+pub fn setNightLight(server: *Server, enabled: ?bool, temperature: ?u16, persist: bool, reply: ?jobs.Reply) !bool {
+    const change: NightLightPatch = .{ .enabled = enabled, .temperature = temperature };
+    if (persist) {
+        try order.save(server, .night_light, save.saveNightLightPatch, .{ enabled, temperature }, .{ .reply = reply }, change, nightLightSaved);
+        return true;
+    }
+    if (try order.deferIfPending(server, .night_light, change, applyNightLight, reply)) return true;
+    try applyNightLight(server, change);
+    return false;
+}
+
+fn nightLightSaved(server: *Server, change: NightLightPatch, result: anyerror!void) void {
+    result catch return;
+    applyNightLight(server, change) catch unreachable;
+}
+
+fn applyNightLight(server: *Server, change: NightLightPatch) anyerror!void {
     var cfg = server.config.night_light;
-    if (enabled) |value| cfg.enabled = value;
-    if (temperature) |value| cfg.temperature = value;
-    if (persist) try save.saveNightLightConfig(gpa, server.io, server.config.path, cfg);
+    if (change.enabled) |value| cfg.enabled = value;
+    if (change.temperature) |value| cfg.temperature = value;
     server.config.night_light = cfg;
     server.night_light.reconfigure(cfg);
     if (server.input.open_control_center) |cc| cc.refresh();

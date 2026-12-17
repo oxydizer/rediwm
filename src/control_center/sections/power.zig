@@ -1,4 +1,6 @@
 //! Power-source settings; callbacks queue changes until widget dispatch returns.
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const ui = @import("ui");
@@ -185,8 +187,8 @@ pub fn apply(cc: *panel.ControlCenter) void {
             cc.refresh();
             return;
         };
-        state.message = "";
-        @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
+        // The worker reload applies the profile after it is saved.
+        return;
     }
     cc.refresh();
 }
@@ -216,5 +218,16 @@ fn save(cc: *panel.ControlCenter, field: Field, selected: usize) !void {
 }
 
 fn persist(cc: *panel.ControlCenter, source: ?power.Source, comptime key: []const u8, value: anytype) !void {
-    try config.setting_save.savePower(gpa, cc.server.io, cc.server.config.path, source, key, value);
+    try save_jobs.queue(cc.server, config.setting_save.savePower, .{ source, key, value }, .{ .reload = true, .done = powerSaved });
+}
+
+fn powerSaved(server: *Server, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    if (result) |_| {
+        cc.power_settings.message = "";
+    } else |err| {
+        std.log.warn("saving power preferences: {}", .{err});
+        cc.power_settings.message = i18n.tr("Could not save power settings.");
+    }
+    cc.refresh();
 }

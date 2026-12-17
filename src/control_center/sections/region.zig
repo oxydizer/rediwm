@@ -1,4 +1,6 @@
 //! Personal session locale, timezone and shell clock preferences.
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
@@ -342,14 +344,8 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keybo
 
 fn save(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(config.loader.RegionConfig, key)) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    config.setting_save.saveRegion(gpa, cc.server.io, cc.server.config.path, key, value) catch {
-        cc.region.message = tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    @field(cc.server.config.region, key) = value;
-    cc.region.message = "";
-    @import("../../config_runtime/apply.zig").applyRegion(cc.server);
+    save_jobs.queue(cc.server, config.setting_save.saveRegion, .{ key, value }, .{ .reload = true, .done = regionSaved }) catch |err|
+        regionSaved(cc.server, err);
 }
 
 fn clockChanged(owner: ?*anyopaque, _: usize, on: bool) void {
@@ -363,4 +359,15 @@ fn dayChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 }
 fn firstDayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index < days.len) save(owner, "first_day_of_week", @enumFromInt(index));
+}
+
+fn regionSaved(server: *Server, result: anyerror!void) void {
+    if (server.input.open_control_center) |cc| {
+        if (result) |_| {
+            cc.region.message = "";
+        } else |_| {
+            cc.region.message = tr("Could not save. Check the configuration file and try again.");
+        }
+        cc.refresh();
+    }
 }

@@ -1,3 +1,5 @@
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 const std = @import("std");
 const panel = @import("../panel.zig");
@@ -56,18 +58,24 @@ fn save(owner: ?*anyopaque, comptime kind: defaults.Kind, index: usize) void {
     if (index >= values.len) return;
     const value = values[index];
     const key = "default_" ++ @tagName(kind);
-    @import("config").setting_save.saveCompositor(gpa, server.io, server.config.path, key, value) catch |err| {
-        std.log.warn("could not save default application: {}", .{err});
-        cc.default_apps.message = i18n.tr("Could not save the default application.");
-        cc.refresh();
-        return;
+    const Completion = struct {
+        fn done(target: *Server, saved: []const u8, result: anyerror!void) void {
+            result catch |err| {
+                std.log.warn("could not save default application: {}", .{err});
+                appSaveMessage(target, i18n.tr("Could not save the default application."));
+                return;
+            };
+            @field(target.config.compositor, key) = target.config.arena.allocator().dupe(u8, saved) catch return;
+            if (comptime kind == .file_manager) {
+                save_jobs.queue(target, associationWorker, .{saved}, .{ .path = ".", .done = associationSaved }) catch |err|
+                    associationSaved(target, err);
+            } else {
+                appSaveMessage(target, i18n.tr("Saved. Your choice applies immediately."));
+            }
+        }
     };
-    @field(server.config.compositor, key) = server.config.arena.allocator().dupe(u8, value) catch return;
-    cc.default_apps.message = i18n.tr("Saved. Your choice applies immediately.");
-    if (kind == .file_manager) setDirectoryDefault(value) catch {
-        cc.default_apps.message = i18n.tr("Saved for RediWM, but could not update the system folder association.");
-    };
-    cc.refresh();
+    save_jobs.queueWith(server, @import("config").setting_save.saveCompositor, .{ key, value }, .{}, value, Completion.done) catch |err|
+        Completion.done(server, value, err);
 }
 extern fn g_desktop_app_info_new(id: [*:0]const u8) ?*anyopaque;
 extern fn g_app_info_set_as_default_for_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
@@ -91,4 +99,19 @@ fn fileChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 }
 fn terminalChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     save(owner, .terminal, index);
+}
+
+fn appSaveMessage(server: *Server, message: []const u8) void {
+    if (server.input.open_control_center) |cc| {
+        cc.default_apps.message = message;
+        cc.refresh();
+    }
+}
+
+fn associationWorker(_: std.mem.Allocator, _: std.Io, _: []const u8, id: []const u8) !void {
+    try setDirectoryDefault(id);
+}
+
+fn associationSaved(server: *Server, result: anyerror!void) void {
+    appSaveMessage(server, if (result) |_| i18n.tr("Saved. Your choice applies immediately.") else |_| i18n.tr("Saved for RediWM, but could not update the system folder association."));
 }
