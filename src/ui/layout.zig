@@ -215,6 +215,8 @@ pub const pill_pad_y: f32 = 2;
 pub const TextStyle = struct {
     wrap: bool = false,
     right_aligned: bool = false,
+    /// Center a single-line label in its allotted width.
+    centered: bool = false,
     sensitive: bool = false,
     /// Passive secondary text can request backdrop contrast even in the faint palette color.
     contrast_faint: bool = false,

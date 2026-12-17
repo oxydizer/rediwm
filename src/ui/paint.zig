@@ -745,6 +745,8 @@ fn paintLabel(widget: *const Widget, style: TextStyle, renderer: *Renderer) void
             line_style.content = line;
             renderer.drawText(x, top, width, lines.line_height, line_style);
         }
+    } else if (style.centered) {
+        renderer.drawTextCentered(x, y, width, widget.computed_height, style);
     } else {
         const inset = if (style.right_aligned) @max(0, width - renderer.textWidth(style)) else 0;
         renderer.drawText(x + inset, y, width - inset, widget.computed_height, style);
