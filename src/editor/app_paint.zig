@@ -485,17 +485,8 @@ pub fn paintLineNumber(self: *App, cr: *c.cairo_t, row: view.Row, number: usize,
 }
 
 pub fn paintClose(self: *App, cr: *c.cairo_t) void {
-    fill(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h), .{ 0, 0, 0, 0.45 });
-    const x: f32 = @as(f32, @floatFromInt(self.w - 420)) / 2;
-    const y: f32 = @as(f32, @floatFromInt(self.h - 170)) / 2;
-    if (ui.Layer.begin(cr, .{ .x = x, .y = y, .w = 420, .h = 170 })) |layer_value| {
-        var layer = layer_value;
-        dialog.paintFrame(&layer.renderer, layer.local());
-        layer.finish();
-    }
-    ui.setSource(cr, theme.global.window_fg);
-    ui.drawText(cr, tr("Save changes before closing?"), x + 20, y + 36, ui.textSize(), true);
-    ui.drawText(cr, tr("Your unsaved changes will be lost if you discard them."), x + 20, y + 72, ui.textSize(), false);
+    const prompt = dialog.Confirmation.centered(self.w, self.h);
+    prompt.paint(cr, tr("Save changes before closing?"), tr("Your unsaved changes will be lost if you discard them."));
     const placed = self.closeFooter();
     for (placed.displayed()) |slot| self.paintButton(cr, slot.rect, switch (slot.action.id) {
         .cancel => tr("Cancel"),

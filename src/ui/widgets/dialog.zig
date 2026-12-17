@@ -55,6 +55,45 @@ pub const Placement = struct {
 pub fn backdropColor() [4]f32 {
     return theme.global.dialog_backdrop;
 }
+
+/// An embedded confirmation with a question, a consequence and a row of actions.
+/// Short windows give up space between lines before shrinking the action row.
+pub const Confirmation = struct {
+    frame: Rect,
+    footer: Rect,
+
+    pub const options = @import("dialog_footer.zig").Options{ .arrangement = .fill, .gap = 10, .height = 38 };
+
+    pub fn centered(width: i32, height: i32) Confirmation {
+        const w: f32 = @floatFromInt(width);
+        const h: f32 = @floatFromInt(height);
+        const card_w = std.math.clamp(w - 16, 0, 420);
+        const card_h = std.math.clamp(h - 16, 0, 170);
+        const x = (w - card_w) / 2;
+        const y = (h - card_h) / 2;
+        const inset = @min(20, card_h / 10 + 3);
+        return .{
+            .frame = .{ .x = x, .y = y, .w = card_w, .h = card_h },
+            .footer = .{ .x = x + inset, .y = y + card_h - inset - options.height, .w = @max(0, card_w - 2 * inset), .h = options.height },
+        };
+    }
+
+    pub fn paint(self: Confirmation, cr: *anyopaque, title: []const u8, message: []const u8) void {
+        const cairo = @import("../cairo.zig");
+        const c = @import("c_gfx");
+        cairo.setSource(cr, backdropColor());
+        c.cairo_paint(@ptrCast(cr));
+        var layer = cairo.Layer.beginVisible(cr, self.frame) orelse return;
+        paintFrame(&layer.renderer, layer.local());
+        layer.finish();
+
+        const spacing = @min(36, (self.footer.y - self.frame.y) / 2.5);
+        cairo.setSource(cr, theme.global.window_fg);
+        cairo.drawEllipsis(cr, title, self.footer.x, self.frame.y + spacing, self.footer.w, cairo.textSize(), true);
+        cairo.drawEllipsis(cr, message, self.footer.x, self.frame.y + 2 * spacing, self.footer.w, cairo.textSize(), false);
+    }
+};
+
 pub const badge: f32 = 66;
 /// Badge's right edge to the title.
 pub const title_gap: f32 = 22;

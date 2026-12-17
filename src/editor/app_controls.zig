@@ -22,14 +22,14 @@ pub const CloseFooter = dialog_footer.Footer(CloseAction);
 /// The close prompt's buttons, in the user's order. Painting, pointer hits,
 /// hover, glow and keyboard focus all read this one layout.
 pub fn closeFooter(self: *const App) CloseFooter.Layout {
-    const x: f32 = @as(f32, @floatFromInt(self.w - 420)) / 2;
-    const y: f32 = @as(f32, @floatFromInt(self.h - 170)) / 2;
+    const Confirmation = @import("ui").widgets.dialog.Confirmation;
+    const prompt = Confirmation.centered(self.w, self.h);
     const actions = [_]CloseFooter.Action{
         .{ .id = .save, .role = .primary },
         .{ .id = .discard, .role = .secondary, .destructive = true },
         .{ .id = .cancel, .role = .cancel },
     };
-    return CloseFooter.layout(&actions, dialog_footer.preferred, .{ .x = x + 20, .y = y + 112, .w = 380, .h = 38 }, .{ .arrangement = .fill, .gap = 10, .height = 38 });
+    return CloseFooter.layout(&actions, dialog_footer.preferred, prompt.footer, Confirmation.options);
 }
 
 pub fn buttonProximity(self: *const App, box: Rect) button.ProximitySample {
