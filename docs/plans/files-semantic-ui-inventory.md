@@ -373,11 +373,20 @@ The selected mechanism landed as designed in §4:
   clipping, state, transforms, multiple windows, close/relaunch and
   malformed or unauthorized requests; `files_layout_visual.py` (the
   layout's pixel spec) re-verifies the refactored crumb painting; the
-  Stage 0 baseline suites were re-run with unchanged results (the
-  recorded failures fail at the same points; a transient
+  Stage 0 baseline suites were re-run with unchanged results — **all
+  seven recorded failures fail at the same points as §6**
+  (`files_relaunch_input` at its stale first-window coordinates, never
+  reaching the #287 step; `files_folder_sizes` at the app-menu toggle
+  that never persists; `files_controls` at the Empty Trash step;
+  `files_associations` at the picker titlebar-drag pixel assertion;
+  `files_trash` at the coupled sidebar Trash right-click; `files_fixes`
+  at the cancelled-move conflict scenario; `files_decoration` at its own
+  harness's missing automation flag). An earlier Stage 1 summary counted
+  only five because two suites had not been re-run in that batch; the
+  later run re-verified both at their baseline points. A transient
   `files_thumbnails` idle-wakeup excursion was shown to be batch-run
   contention by isolated repeats on this branch and a clean base
-  worktree).
+  worktree.
 
 Known Stage 1 limitations, for the stages that need them: the dialog
 section describes the shared small-dialog footers only (Properties,
@@ -389,6 +398,51 @@ the fixed controls and choice rows, qualified only through its geometry
 functions so far (`file_chooser.py` migration will exercise it
 end-to-end); scale qualification beyond 1 follows in Stage 5 with the
 rest of the two-configuration gate.
+
+### Stage 2 record (implemented)
+
+The strict helpers live in `tests/ui_driver.py` as a new `client_*`
+section; the legacy panel methods and their documented leniency are
+untouched (verified by `tests/settings_layout.py` at scales 1 and 1.5).
+
+- Resolution: a target names a region and an identity (`"back"`,
+  `{"sidebar": {"id": path}}`, `{"entry": {"name": ...}}`, `{"menu":
+  "rename"}`, `{"dialog": "cancel"}`, `{"player": "play"}`, `{"crumb":
+  index}`, `{"playlist": {...}}`, `{"chooser"/"status"/"terminal": id}`).
+  Zero matches, several matches, a disabled or clipped target are errors
+  that list what was present or what matched; window resolution is
+  equally strict (`client_window` refuses ambiguity with a bounded
+  wait for mapping).
+- Freshness: interactions always re-read the snapshot; nothing caches a
+  rect across interactions, and there is no coordinate fallback anywhere
+  in the new API (the legacy `fallback_simulated` path exists only in the
+  untouched legacy methods).
+- Obscuring: every resolved point is verified through `hit_test` to
+  belong to the intended window before any button goes down; an occluded
+  point names the occluder.
+- Reveal: an entry outside the described window is located by bounded
+  explicit-range queries and scrolled into view with real wheel input;
+  the wheel's direction is learned from the listing's motion (never
+  assumed — this surface scrolls toward its end on positive dy), a stall
+  at a clamped edge flips once, and no progress is an error.
+- Waits: `wait_client` is a deadline-bounded poll of fresh snapshots; a
+  window that closes or stops answering during the wait fails fast with
+  a diagnostic instead of spinning to the deadline.
+- Input: every interaction goes through the real compositor paths
+  (`move_cursor`, `pointer_button`, `drag`, `scroll`, `key`).
+- Qualification: `tests/ui_semantic_helpers.py` — 14 sections covering
+  positive interactions, missing/unknown/malformed/ambiguous/disabled/
+  not-visible/obscured refusals, scroll-reveal in a 2000-entry folder,
+  semantic drags (a dropped file appears as a pin), transport failures
+  (a non-publishing application, a frozen client timing out), window
+  destruction mid-interaction and mid-wait, bounded-wait timing, and the
+  legacy helpers working beside the new ones.
+
+Two qualification findings worth keeping: Files' `single_click_open`
+defaults to on (a bare file-row click opens; Ctrl+click selects), and
+bookmarks are locked by default (a locked Places silently refuses pin
+drops — unlock through the `bookmark_lock` target first). Both were
+handled as real application semantics, not test bugs.
 
 ### Coordination and migration notes
 

@@ -329,6 +329,17 @@ a 2000-entry folder, malformed requests, and the automation gate. Pass the
 the first argument to also qualify the player section controls and
 playlist rows through the paced null-device player; without it those
 sections are skipped.
+
+Run `python3 tests/ui_semantic_helpers.py` to qualify UIDriver's strict
+`client_*` helpers over the same transport: identity resolution inside a
+named window, fresh geometry before every interaction, and explicit
+refusals for missing, ambiguous, disabled, clipped and obscured targets
+with actionable diagnostics. The suite also proves bounded state waits
+(no sleeps), wheel scroll-reveal of off-screen entries with direction
+learning, semantic drags, transport failures (an application that
+publishes nothing, a frozen client timing out), window destruction during
+interaction, and that the legacy shell-panel helpers keep working beside
+the new ones.
 for legacy fields, v3 coexistence, IME reconnect and lock isolation.
 
 Application colors: `python3 tests/app_colors.py` checks snapshot exports and

@@ -2,10 +2,18 @@
 
 Provides helper methods for finding widgets, clicking, hovering, and waiting
 deterministically for widget state changes and panel settlement barriers.
+
+The `client_*` methods at the bottom are the strict semantic helpers for
+application windows (issue #338): targets are resolved by identity inside a
+named window through the client inspection snapshot, geometry is fresh at
+every interaction, ambiguity and obstruction are errors (never first-match,
+never a coordinate fallback), and input goes through the real compositor
+pointer path. The earlier methods drive compositor panels and keep their
+documented lenient behavior for the existing shell suites.
 """
 import time
-from typing import Any, Dict, List, Optional, Union
-from ipc_client import IPCClient
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from ipc_client import IPCClient, IPCError
 
 
 class UIDriver:
@@ -296,3 +304,423 @@ class UIDriver:
     def wait_settled(self, panel: str, timeout_ms: int = 5000) -> Dict[str, Any]:
         """Wait until the specified panel has settled."""
         return self.ipc.wait_for_panel_settled(panel=panel, timeout_ms=timeout_ms)
+
+    # ------------------------------------------------------------------
+    # Strict semantic helpers for application windows (issue #338).
+    #
+    # A target names a region and an identity: `"back"` is the toolbar
+    # control with that id; `{"sidebar": {"kind": "builtin", "id": "Home"}}`
+    # is that place row; `{"entry": {"name": "song.wav"}}` is that file;
+    # `{"menu": "rename"}`, `{"dialog": "cancel"}`, `{"player": "play"}`,
+    # `{"playlist": {"path": "..."}}`, `{"crumb": 2}`, `{"chooser": "accept"}`,
+    # `{"status": "playlist_media"}`, `{"terminal": "terminal_toggle"}`.
+    # Resolution is strict: zero matches, several matches, a disabled,
+    # clipped or obscured target, and a window that stops answering are
+    # all errors that say what was tried and what was found instead.
+    # ------------------------------------------------------------------
+
+    def client_window(self, app_id: Optional[str] = None, title_prefix: Optional[str] = None,
+                      timeout_ms: int = 10000) -> Dict[str, Any]:
+        """The toplevel to drive. Strict: ambiguity is an error, never the
+        first match. Bounded: a window that is still mapping gets the
+        deadline, one that never appears or stays ambiguous does not."""
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        ambiguous: List[Dict[str, Any]] = []
+        while True:
+            windows = self.ipc.get_windows()
+            if app_id is not None:
+                windows = [w for w in windows if w.get("app_id") == app_id]
+            if title_prefix is not None:
+                windows = [w for w in windows if str(w.get("title", "")).startswith(title_prefix)]
+            if not windows:
+                if time.monotonic() >= deadline:
+                    raise ClientTargetError(
+                        f"no window for app_id={app_id!r} title_prefix={title_prefix!r} "
+                        f"within {timeout_ms}ms: open windows are {self._window_names(self.ipc.get_windows())}")
+            elif len(windows) > 1:
+                ambiguous = windows
+                if time.monotonic() >= deadline:
+                    raise ClientTargetError(
+                        f"ambiguous window for app_id={app_id!r} title_prefix={title_prefix!r}: "
+                        f"{self._window_names(ambiguous)}; pass a title_prefix or an id")
+            else:
+                return windows[0]
+            time.sleep(.05)
+
+    def client_snapshot(
+        self,
+        window: Union[int, Dict[str, Any]],
+        entry_offset: int = 0,
+        entry_count: int = 0,
+        timeout_ms: int = 4000,
+    ) -> Dict[str, Any]:
+        """A fresh snapshot of the window's actionable regions. Never
+        cached: every interaction re-reads its geometry through this."""
+        window_id = window["id"] if isinstance(window, dict) else window
+        return self.ipc.get_client_tree(
+            window_id, entry_offset=entry_offset, entry_count=entry_count, timeout_ms=timeout_ms
+        )["snapshot"]
+
+    def client_locate(
+        self,
+        window: Union[int, Dict[str, Any]],
+        target: Union[str, Dict[str, Any]],
+        snapshot: Optional[Dict[str, Any]] = None,
+        reveal: bool = True,
+    ) -> Dict[str, Any]:
+        """Resolve `target` to exactly one described item, or explain.
+
+        The returned item is a snapshot region entry (with its `rect`);
+        the geometry is as fresh as the snapshot passed in, and
+        interactions always fetch their own.
+        """
+        window_id = window["id"] if isinstance(window, dict) else window
+        region, identity = self._client_target_parts(target)
+        snap = snapshot if snapshot is not None else self.client_snapshot(window)
+        items = self._client_region(snap, region)
+        if items is None:
+            raise ClientTargetError(
+                f"unknown target region {region!r} in {self._window_where(window_id, snap)}; "
+                f"target was {target!r}")
+        matches = [i for i in items if self._identity_matches(region, i, identity)]
+        where = f"{self._window_where(window_id, snap)} target={target!r}"
+        if not matches:
+            # An entry outside the described window is not missing from the
+            # folder: locate it by bounded explicit ranges and scroll it
+            # into view, unless the caller asked for strict visibility.
+            if region == "entry" and reveal and snap.get("entries_total", 0) > len(items) \
+                    and (isinstance(identity, str) or "name" in identity):
+                return self._client_reveal_entry(window, snap, identity)
+            raise ClientTargetError(f"missing target in region '{region}': {where}; "
+                                     f"present: {self._item_summaries(region, items)}")
+        if len(matches) > 1:
+            raise ClientTargetError(f"ambiguous target in region '{region}': {where}; "
+                                     f"matched {self._item_summaries(region, matches)}")
+        item = matches[0]
+        if not item.get("enabled", True):
+            raise ClientTargetError(f"disabled target in region '{region}': {where}; "
+                                    f"matched {self._item_summaries(region, [item])}")
+        if not item.get("visible", True):
+            if region == "entry" and reveal:
+                return self._client_reveal_entry(window, snap, identity)
+            raise ClientTargetError(f"target not visible in region '{region}': {where}; "
+                                    f"matched {self._item_summaries(region, [item])}")
+        return item
+
+    def client_point(
+        self,
+        window: Union[int, Dict[str, Any]],
+        item: Dict[str, Any],
+        at: Optional[Dict[str, float]] = None,
+    ) -> Tuple[int, int]:
+        """The item's interaction point in compositor coordinates, verified
+        to belong to the intended window. An obscured target is an error
+        that names the occluder, not a click into another window."""
+        window_id = window["id"] if isinstance(window, dict) else window
+        box = self.ipc.get_window_debug(window_id)["client_box"]
+        rect = item["rect"]
+        fx = at["x"] if at and "x" in at else 0.5
+        fy = at["y"] if at and "y" in at else 0.5
+        x = int(round(box["x"] + rect["x"] + rect["w"] * fx))
+        y = int(round(box["y"] + rect["y"] + rect["h"] * fy))
+        hit = self.ipc.hit_test(x, y)
+        occluder = hit.get("occluded_by")
+        if hit.get("window_id") != window_id or occluder is not None:
+            raise ClientTargetError(
+                f"obscured target: the resolved point ({x},{y}) belongs to window "
+                f"{hit.get('window_id')} (occluded_by={occluder}), not {window_id}; "
+                f"window {window_id} is at client_box={box}, the target's rect is {rect}")
+        return x, y
+
+    def client_click(
+        self,
+        window: Union[int, Dict[str, Any]],
+        target: Union[str, Dict[str, Any]],
+        times: int = 1,
+        button: int = 0x110,
+        at: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        """Click a target by identity: fresh geometry, verified ownership,
+        real compositor button events. A double click is `times=2`."""
+        window_id = window["id"] if isinstance(window, dict) else window
+        item = self.client_locate(window, target)
+        x, y = self.client_point(window, item, at=at)
+        self.ipc.move_cursor(x, y)
+        time.sleep(.15)
+        for _ in range(times):
+            self.ipc.pointer_button(button, True)
+            time.sleep(.08)
+            self.ipc.pointer_button(button, False)
+            time.sleep(.08)
+        time.sleep(.1)
+        return item
+
+    def client_double_click(self, window: Union[int, Dict[str, Any]], target: Union[str, Dict[str, Any]]) -> Dict[str, Any]:
+        return self.client_click(window, target, times=2)
+
+    def client_hover(
+        self,
+        window: Union[int, Dict[str, Any]],
+        target: Union[str, Dict[str, Any]],
+        at: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        """Hover a target by identity (real compositor motion)."""
+        item = self.client_locate(window, target)
+        x, y = self.client_point(window, item, at=at)
+        self.ipc.move_cursor(x, y)
+        time.sleep(.1)
+        return item
+
+    def client_drag(
+        self,
+        window: Union[int, Dict[str, Any]],
+        from_target: Union[str, Dict[str, Any]],
+        to_target: Union[str, Dict[str, Any]],
+        button: int = 0x110,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Drag one target onto another through the compositor's real drag
+        path. Both endpoints are resolved semantically and verified before
+        any button goes down."""
+        from_item = self.client_locate(window, from_target)
+        to_item = self.client_locate(window, to_target)
+        x0, y0 = self.client_point(window, from_item)
+        x1, y1 = self.client_point(window, to_item)
+        self.ipc.drag(x0, y0, x1, y1, button=button)
+        time.sleep(.2)
+        return from_item, to_item
+
+    def client_scroll(
+        self,
+        window: Union[int, Dict[str, Any]],
+        target: Optional[Union[str, Dict[str, Any]]] = None,
+        dy: float = 120,
+        steps: int = 1,
+    ) -> None:
+        """Wheel input over a target (the content viewport by default)."""
+        if target is not None:
+            item = self.client_locate(window, target)
+            x, y = self.client_point(window, item)
+        else:
+            snap = self.client_snapshot(window)
+            viewport = snap["viewport"]
+            x, y = self.client_point(window, {"rect": viewport})
+        for _ in range(steps):
+            self.ipc.move_cursor(x, y)
+            time.sleep(.05)
+            self.ipc.scroll(0, dy)
+            time.sleep(.15)
+
+    def client_focus(self, window: Union[int, Dict[str, Any]], timeout_ms: int = 5000) -> None:
+        """Give the window the keyboard, and wait until it has it."""
+        window_id = window["id"] if isinstance(window, dict) else window
+        self.ipc.focus_window(window_id)
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        while time.monotonic() < deadline:
+            for w in self.ipc.get_windows():
+                if w["id"] == window_id and w.get("is_focused"):
+                    return
+            time.sleep(.05)
+        raise TimeoutError(f"window {window_id} never received keyboard focus")
+
+    def wait_client(
+        self,
+        window: Union[int, Dict[str, Any]],
+        predicate: Callable[[Dict[str, Any]], Any],
+        timeout_ms: int = 10000,
+        what: str = "client state",
+        poll_ms: int = 100,
+    ) -> Dict[str, Any]:
+        """Wait, bounded, until the window's snapshot satisfies `predicate`.
+
+        Unlike a sleep this is a deadline-bounded poll of fresh snapshots;
+        a window that closes (or whose application stops answering) during
+        the wait raises immediately instead of spinning to the timeout.
+        """
+        window_id = window["id"] if isinstance(window, dict) else window
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        last: Dict[str, Any] = {}
+        while True:
+            try:
+                last = self.client_snapshot(window)
+            except IPCError as err:
+                text = str(err)
+                if "UnknownWindow" in text:
+                    raise ClientTargetError(f"window {window_id} closed while waiting for {what}") from err
+                if "ClientInspectionUnavailable" in text:
+                    raise ClientTargetError(
+                        f"window {window_id}'s application stopped answering while waiting for {what}") from err
+                if "ClientInspectionTimeout" in text and time.monotonic() < deadline:
+                    time.sleep(poll_ms / 1000.0)
+                    continue
+                raise
+            if predicate(last):
+                return last
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"timed out after {timeout_ms}ms waiting for {what} in window {window_id}; "
+                    f"last snapshot: {self._client_state_summary(last)}")
+            time.sleep(poll_ms / 1000.0)
+
+    # --- target parsing and matching -----------------------------------
+
+    def _client_target_parts(self, target: Union[str, Dict[str, Any]]) -> Tuple[str, Any]:
+        if isinstance(target, str):
+            return "toolbar", target
+        if isinstance(target, dict) and len(target) == 1:
+            region, identity = next(iter(target.items()))
+            return str(region), identity
+        raise ClientTargetError(f"a target is either a string (a toolbar control id) "
+                                 f"or a one-key dict like {{'entry': {{'name': 'a.txt'}}}}: got {target!r}")
+
+    # Region name -> snapshot key (see ui/client_inspection.zig's Snapshot).
+    _client_region_keys = {
+        "toolbar": "toolbar",
+        "sidebar": "sidebar_rows",
+        "entry": "entries",
+        "crumb": "breadcrumbs",
+        "player": "player_controls",
+        "playlist": "playlist",
+        "status": "status_segments",
+        "terminal": "terminal_controls",
+    }
+
+    def _client_region(self, snapshot: Dict[str, Any], region: str) -> Optional[List[Dict[str, Any]]]:
+        if region == "menu":
+            return snapshot.get("menu", {}).get("rows") if snapshot.get("menu") else None
+        if region == "dialog":
+            return snapshot.get("dialog", {}).get("buttons") if snapshot.get("dialog") else None
+        if region == "chooser":
+            return snapshot.get("chooser", {}).get("controls") if snapshot.get("chooser") else None
+        key = self._client_region_keys.get(region)
+        return snapshot.get(key) if key is not None else None
+
+    def _identity_matches(self, region: str, item: Dict[str, Any], identity: Any) -> bool:
+        if isinstance(identity, dict):
+            return all(item.get(k) == v for k, v in identity.items())
+        if region == "entry":
+            return item.get("name") == identity
+        if region == "crumb":
+            return item.get("index") == identity
+        return item.get("id") == identity
+
+    def _item_summaries(self, region: str, items: List[Dict[str, Any]]) -> str:
+        shown = []
+        for i in items[:12]:
+            label = i.get("id") or i.get("name") or i.get("path") or "?"
+            state = "" if i.get("enabled", True) else " (disabled)"
+            if not i.get("visible", True):
+                state += " (not visible)"
+            shown.append(f"{region}:{label}{state}")
+        if len(items) > 12:
+            shown.append(f"… and {len(items) - 12} more")
+        return "[" + ", ".join(shown) + "]" if shown else "[]"
+
+    def _window_where(self, window_id: int, snapshot: Dict[str, Any]) -> str:
+        return f"window {window_id} (folder={snapshot.get('folder', '?')})"
+
+    def _window_names(self, windows: List[Dict[str, Any]]) -> str:
+        return str([(w["id"], w.get("app_id"), w.get("title")) for w in windows[:8]])
+
+    def _client_state_summary(self, snapshot: Dict[str, Any]) -> str:
+        parts = [f"folder={snapshot.get('folder')}"]
+        if snapshot.get("list_view") is not None:
+            parts.append(f"view={'list' if snapshot.get('list_view') else 'grid'}")
+        parts.append(f"entries={snapshot.get('entries_total')}")
+        selected = [e["name"] for e in snapshot.get("entries", []) if e.get("selected")]
+        if selected:
+            parts.append(f"selected={selected[:4]}")
+        if snapshot.get("menu"):
+            parts.append(f"menu={snapshot['menu'].get('kind')}")
+        if snapshot.get("dialog"):
+            parts.append(f"dialog={snapshot['dialog'].get('kind')}")
+        return ", ".join(parts)
+
+    def _client_reveal_entry(
+        self,
+        window: Union[int, Dict[str, Any]],
+        snapshot: Dict[str, Any],
+        identity: Any,
+    ) -> Dict[str, Any]:
+        """Scroll the entry into view, then return its fresh description.
+
+        The index is located by bounded explicit-range queries (never a
+        scan of an unbounded listing), the viewport is scrolled with real
+        wheel input until the snapshot shows the entry, and a scroll that
+        stops making progress is an error, not a loop."""
+        window_id = window["id"] if isinstance(window, dict) else window
+        total = snapshot["entries_total"]
+        index: Optional[int] = None
+        step = 256
+        for offset in range(0, total, step):
+            window_snap = self.client_snapshot(window, entry_offset=offset, entry_count=step)
+            for i, entry in enumerate(window_snap["entries"]):
+                if self._identity_matches("entry", entry, identity):
+                    index = offset + i
+                    break
+            if index is not None:
+                break
+        if index is None:
+            raise ClientTargetError(
+                f"entry {identity!r} vanished from the folder while scrolling "
+                f"(total={total}) in window {window_id}")
+        # Wheel direction is learned, not assumed: a step that moves the
+        # listing away from the target flips the sign once; a clamped edge
+        # with no movement flips it too. Correctness is measured as the
+        # distance from the window offset to the target index.
+        toward_end = index >= snapshot["entries_offset"] + len(snapshot["entries"])
+        dy = 2400 if toward_end else -2400
+        probe = self.client_snapshot(window)
+        x, y = self.client_point(window, {"rect": probe["viewport"]})
+        self.ipc.move_cursor(x, y)
+        time.sleep(.1)
+        flipped = False
+        stall = 0
+        last_offset = snapshot["entries_offset"]
+        for _ in range(120):
+            self.ipc.scroll(0, dy)
+            time.sleep(.1)
+            fresh = self.client_snapshot(window)
+            for entry in fresh["entries"]:
+                if self._identity_matches("entry", entry, identity):
+                    if entry.get("visible", False):
+                        return entry
+                    break
+            moved = fresh["entries_offset"] - last_offset
+            closer = abs(index - fresh["entries_offset"]) < abs(index - last_offset)
+            last_offset = fresh["entries_offset"]
+            if moved != 0 and not closer:
+                if flipped:
+                    raise ClientTargetError(
+                        f"entry {identity!r} (index {index}) cannot be revealed in window "
+                        f"{window_id}: scrolling moved the listing away from it in both directions")
+                dy = -dy
+                flipped = True
+                continue
+            if moved == 0:
+                stall += 1
+                if stall >= 2:
+                    # Clamped at an edge: the wheel's sign may be wrong for
+                    # this surface; one flip before giving up.
+                    if not flipped:
+                        dy = -dy
+                        flipped = True
+                        stall = 0
+                        continue
+                    raise ClientTargetError(
+                        f"entry {identity!r} (index {index}) cannot be scrolled into view "
+                        f"in window {window_id}: the listing did not move past offset {last_offset}")
+            else:
+                stall = 0
+            snapshot = fresh
+        raise ClientTargetError(
+            f"entry {identity!r} (index {index}) was not revealed within the "
+            f"bounded scroll budget in window {window_id}")
+
+
+class ClientTargetError(Exception):
+    """A semantic target could not be resolved or interacted with.
+
+    The message always names the window, the target that was tried, the
+    failure mode and what was found instead, so a failing test can be
+    acted on without opening a debugger.
+    """

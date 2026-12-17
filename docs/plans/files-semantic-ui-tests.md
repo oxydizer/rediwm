@@ -1,6 +1,6 @@
 # Files semantic UI integration tests
 
-Status: Stages 0 and 1 complete. The [inventory, transport selection and
+Status: Stages 0, 1 and 2 complete. The [inventory, transport selection and
 inspection contract](files-semantic-ui-inventory.md) are audited and
 committed; the baseline qualification record lives there. Stage 1 landed
 the inspection transport: `protocol/rediwm-client-inspection-v1.xml`
@@ -8,10 +8,15 @@ the inspection transport: `protocol/rediwm-client-inspection-v1.xml`
 `src/ClientInspection.zig` (window-scoped `get_client_tree` IPC query,
 automation-gated, deferred-response with bounded timeouts), and
 `src/files/app_snapshot.zig` (snapshots built from the same geometry
-painting and hit-testing use). Qualification: `zig build test` and
-`tests/files_client_inspection.py` (with and without the audio fixture);
-existing suites re-verified against the Stage 0 baseline. Stage 2 (strict
-interaction helpers) is next. Tracking: #338. First regression
+painting and hit-testing use). Stage 2 landed UIDriver's strict semantic
+helpers (`tests/ui_driver.py` `client_*` methods): identity resolution in
+a named window, fresh geometry per interaction, no coordinate fallback,
+explicit refusal of missing, ambiguous, disabled, clipped and obscured
+targets, bounded state waits, and unchanged legacy shell-panel methods.
+Qualification: `zig build test`, `tests/files_client_inspection.py`
+(with and without the audio fixture) and `tests/ui_semantic_helpers.py`;
+`tests/settings_layout.py` re-verifies the legacy driver paths. Stage 3
+(audio and relaunch migration) is next. Tracking: #338. First regression
 qualification: #287.
 
 ## Objective
