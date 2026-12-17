@@ -259,30 +259,54 @@ def run_pin():
                                   for delta in range(-3, 4)]
                     return any(r > 180 and g < 90 and b < 110 for r, g, b in pixels)
 
+                def drag_events():
+                    # Source callbacks are the authority for gesture teardown:
+                    # the bookmark file may be written before the DnD grab
+                    # finishes. Never start the next drag into that grab.
+                    lines = (tmp / "files.log").read_text(errors="replace").splitlines()
+                    started = sum("-> wl_data_device#" in line and ".start_drag(" in line for line in lines)
+                    finished = sum("wl_data_source#" in line and
+                                   (".dnd_finished(" in line or ".cancelled(" in line)
+                                   for line in lines)
+                    return started, finished
+
+                def selected_source(name):
+                    return [entry["name"] for entry in ui.client_snapshot(win)["entries"]
+                            if entry.get("selected", False)] == [name]
+
                 def drag(source, destination, line=None):
-                    sx, sy = point({"entry": {"name": source.name}})
+                    entry = ui.client_locate(win, {"entry": {"name": source.name}})
+                    # Use the icon side of the semantic card: it is inside
+                    # itemAt's hit region and avoids any row accessory.
+                    sx, sy = ui.client_point(win, entry, at={"x": .13, "y": .35})
                     tx, ty = destination if isinstance(destination, tuple) else point(destination)
-                    # A held press selects the card; a completed click might
-                    # open it under the single-click-open preference.
+                    began, ended = drag_events()
                     move(sx, sy)
                     button(True)
-                    time.sleep(.1)
-                    for step in range(1, 11):
-                        move(sx + (tx - sx) * step / 10, sy + (ty - sy) * step / 10)
-                        time.sleep(.04)
-                    time.sleep(.25)
-                    if line is not None:
-                        try:
-                            wait_for(lambda: accent_at(*line), "no insertion line while hovering PLACES")
-                        except TimeoutError:
-                            print(f"drag source={source} origin={(sx, sy)} destination={(tx, ty)} probe={line}", flush=True)
-                            print("live sidebar:", ui.client_snapshot(win)["sidebar_rows"], flush=True)
-                            diagnostic = Path.home() / "rediwm-pin-failure.png"
-                            ipc.screenshot(path=str(diagnostic))
-                            print(f"Failure screenshot: {diagnostic}", flush=True)
-                            raise
-                    button(False)
-                    time.sleep(.5)
+                    try:
+                        wait_for(lambda: selected_source(source.name),
+                                 f"file press did not select {source.name}; previous DnD grab may be active")
+                        for step in range(1, 11):
+                            move(sx + (tx - sx) * step / 10, sy + (ty - sy) * step / 10)
+                            time.sleep(.04)
+                        wait_for(lambda: drag_events()[0] > began,
+                                 f"Wayland drag did not start for {source.name}")
+                        if line is not None:
+                            wait_for(lambda: accent_at(*line),
+                                     f"no insertion line while dragging {source.name} onto PLACES")
+                    except (TimeoutError, AssertionError):
+                        print(f"drag source={source} origin={(sx, sy)} destination={(tx, ty)} probe={line}", flush=True)
+                        print("selection:", [(e["name"], e.get("selected")) for e in ui.client_snapshot(win)["entries"]], flush=True)
+                        print("drag events:", drag_events(), "before:", (began, ended), flush=True)
+                        print("live sidebar:", ui.client_snapshot(win)["sidebar_rows"], flush=True)
+                        diagnostic = Path.home() / "rediwm-pin-failure.png"
+                        ipc.screenshot(path=str(diagnostic))
+                        print(f"Failure screenshot: {diagnostic}", flush=True)
+                        raise
+                    finally:
+                        button(False)
+                    wait_for(lambda: drag_events()[1] > ended,
+                             f"Wayland drag for {source.name} did not finish or cancel")
 
                 def key(code, ctrl=False):
                     if ctrl:
