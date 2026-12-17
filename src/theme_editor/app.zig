@@ -320,6 +320,7 @@ pub const App = struct {
     pub const handleMotion = app_input.handleMotion;
     pub const handleButton = app_input.handleButton;
     pub const chromeHit = app_input.chromeHit;
+    pub const chromeListOpen = app_input.chromeListOpen;
     pub const handleAxis = app_input.handleAxis;
     pub const afterInput = app_input.afterInput;
     pub const handleKey = app_input.handleKey;

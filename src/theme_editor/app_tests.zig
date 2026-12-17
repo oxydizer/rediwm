@@ -117,3 +117,46 @@ test "theme editor: the TOML tab applies a valid text and names the line of an e
     app.undo();
     try std.testing.expectEqual(ui.theme.Relief.flat, app.draft.tokens.field_relief);
 }
+
+test "theme editor: a click on another theme in the scheme picker opens it" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const env = try sandboxEnv(arena.allocator(), try tmp.dir.realPathFileAlloc(io, ".", arena.allocator()));
+
+    var app = App.init(io, env);
+    app.start("rediwm-dark");
+    defer app.deinit();
+    try renderOnce(&app);
+    const left_button: u32 = 0x110;
+    const picker = for (app.chrome_widgets.items) |*widget| {
+        if (widget.kind == .select) break widget;
+    } else return error.NoSchemePicker;
+    const other = 1 - picker.kind.select.selected.?;
+    const wanted = app.list[other].id;
+    // Open the list.
+    const cx: f64 = picker.computed_x + picker.computed_width / 2;
+    const cy: f64 = picker.computed_y + picker.computed_height / 2;
+    app.handleMotion(cx, cy);
+    app.handleButton(left_button, true);
+    app.handleButton(left_button, false);
+    try renderOnce(&app);
+    const open_picker = for (app.chrome_widgets.items) |*widget| {
+        if (widget.kind == .select) break widget;
+    } else return error.NoSchemePicker;
+    try std.testing.expect(open_picker.kind.select.open);
+    // Click the other theme's row: it lies over the panel, which must not
+    // take the click.
+    const list = ui.widgets.select.popupBounds(open_picker);
+    const row = @as(f32, @floatFromInt(other - open_picker.kind.select.first_visible));
+    const ox: f64 = list.x + list.w / 2;
+    const oy: f64 = list.y + ui.widgets.select.padding + (row + 0.5) * ui.widgets.select.rowHeight();
+    try std.testing.expect(app.inPanel(@floatCast(ox), @floatCast(oy)));
+    app.handleMotion(ox, oy);
+    app.handleButton(left_button, true);
+    app.handleButton(left_button, false);
+    try std.testing.expectEqualStrings(wanted, app.source.?.meta.id);
+    try std.testing.expect(!app.draft.canUndo());
+}

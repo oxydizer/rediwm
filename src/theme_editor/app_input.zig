@@ -61,12 +61,13 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.py = @floatCast(y);
     self.chrome.pointerMotion(&self.chrome_root, self.px, self.py);
     const dragging = self.panel.dispatcher.pressed != null or self.panel.dispatcher.slider_drag != null;
-    if (self.tab != .toml and (self.inPanel(self.px, self.py) or dragging))
+    const covered = self.chromeListOpen();
+    if (self.tab != .toml and !covered and (self.inPanel(self.px, self.py) or dragging))
         self.panel.dispatcher.pointerMotion(&self.panel.root, self.px, self.py)
     else
         self.panel.dispatcher.pointerLeave(&self.panel.root);
     if (self.preview_page) |page| {
-        if (self.inPreview(self.px, self.py) or self.preview_input.pressed != null or self.preview_input.slider_drag != null)
+        if ((!covered and self.inPreview(self.px, self.py)) or self.preview_input.pressed != null or self.preview_input.slider_drag != null)
             self.preview_input.pointerMotion(&page.live_root, self.px, self.py)
         else
             self.preview_input.pointerLeave(&page.live_root);
@@ -77,15 +78,18 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     self.ensure();
     if (code != 0x110) return;
-    const in_toml = self.tab == .toml and self.toml.contains(self.px, self.py);
+    // An open list of the toolbar (the scheme picker) lies over the panel:
+    // its clicks are the toolbar's alone.
+    const toolbar = self.chromeHit() or self.chromeListOpen();
+    const in_toml = !toolbar and self.tab == .toml and self.toml.contains(self.px, self.py);
     if (pressed) {
         self.toml.focused = in_toml;
         if (in_toml) self.toml.click(self.px, self.py);
         self.chrome.pointerButtonDown(&self.chrome_root, self.px, self.py);
-        if (self.tab != .toml and self.inPanel(self.px, self.py)) self.panel.dispatcher.pointerButtonDown(&self.panel.root, self.px, self.py) else self.panel.dispatcher.focus(&self.panel.root, null);
-        if (self.preview_page) |page| if (self.inPreview(self.px, self.py)) self.preview_input.pointerButtonDown(&page.live_root, self.px, self.py);
+        if (!toolbar and self.tab != .toml and self.inPanel(self.px, self.py)) self.panel.dispatcher.pointerButtonDown(&self.panel.root, self.px, self.py) else self.panel.dispatcher.focus(&self.panel.root, null);
+        if (self.preview_page) |page| if (!toolbar and self.inPreview(self.px, self.py)) self.preview_input.pointerButtonDown(&page.live_root, self.px, self.py);
         // One keyboard focus at a time.
-        if (self.chrome.focused != null and !self.chromeHit()) self.chrome.focus(&self.chrome_root, null);
+        if (self.chrome.focused != null and !toolbar) self.chrome.focus(&self.chrome_root, null);
     } else {
         self.chrome.pointerButtonUp(&self.chrome_root, self.px, self.py);
         if (self.tab != .toml) self.panel.dispatcher.pointerButtonUp(&self.panel.root, self.px, self.py);
@@ -96,6 +100,12 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
 
 pub fn chromeHit(self: *const App) bool {
     for (self.chrome_boxes.items) |box| if (self.px >= box.x and self.px < box.x + box.w and self.py >= box.y and self.py < box.y + box.h) return true;
+    return false;
+}
+
+/// Whether a dropdown of the toolbar is open.
+pub fn chromeListOpen(self: *const App) bool {
+    for (self.chrome_widgets.items) |widget| if (widget.kind == .select and widget.kind.select.open) return true;
     return false;
 }
 
