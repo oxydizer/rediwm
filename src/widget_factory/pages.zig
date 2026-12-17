@@ -122,7 +122,7 @@ const Builder = struct {
     fn row(b: *Builder, data: ui.layout.RowData, label: []const u8) !W {
         const pal = theme.global;
         const children = try b.arena.alloc(W, 1);
-        children[0] = .{ .kind = .{ .text = .{ .content = label, .font_size = pal.app_text_size, .color = if (data.state == .disabled) pal.faint else pal.fg } } };
+        children[0] = .{ .kind = .{ .text = .{ .content = label, .font_size = pal.app_text_size, .color = if (data.state == .disabled) pal.faint else pal.window_fg } } };
         return .{ .kind = .{ .row = data }, .children = children, .@"align" = .center, .padding = .{ .left = if (data.radio) 34 else 12, .right = 10 } };
     }
 };
@@ -392,7 +392,7 @@ fn scrollCell(b: *Builder, state: State, _: void) !?Cell {
     const items = try b.arena.alloc(W, 8);
     const pal = theme.global;
     for (items, 0..) |*item, i| item.* = .{
-        .kind = .{ .text = .{ .content = try std.fmt.allocPrint(b.arena, "{s} {d}", .{ tr("Item"), i + 1 }), .font_size = pal.app_text_size, .color = pal.fg } },
+        .kind = .{ .text = .{ .content = try std.fmt.allocPrint(b.arena, "{s} {d}", .{ tr("Item"), i + 1 }), .font_size = pal.app_text_size, .color = pal.window_fg } },
         .height = .{ .fixed = 26 },
         .padding = .{ .left = 8 },
     };
@@ -412,7 +412,7 @@ fn misc(b: *Builder) !void {
     try b.section(tr("Colour swatches"), tr("Click a swatch to select it."));
     var swatches: [4]?Cell = undefined;
     const pal = theme.global;
-    for (&swatches, [_][4]f32{ pal.accent, pal.danger, pal.surface_hover, pal.fg }, 0..) |*slot, color, i| {
+    for (&swatches, [_][4]f32{ pal.accent, pal.danger, pal.surface_hover, pal.window_fg }, 0..) |*slot, color, i| {
         const widget: W = .{ .kind = .{ .swatch = .{ .owner = b.page, .id = i, .color = color, .selected = i == 0, .on_select = pickSwatch } } };
         try b.live.append(b.arena, widget);
         slot.* = .{ .live = b.live.items.len - 1, .width = 32 };

@@ -85,7 +85,7 @@ pub const App = struct {
             self.nav_built = true;
             const pal = theme.global;
             for (&self.nav_rows, &self.nav_labels, page_ids, 0..) |*row, *label, id, index| {
-                label.* = .{.{ .kind = .{ .text = .{ .content = id.title(), .font_size = pal.app_text_size, .color = pal.fg } } }};
+                label.* = .{.{ .kind = .{ .text = .{ .content = id.title(), .font_size = pal.app_text_size, .color = pal.sidebarForeground() } } }};
                 row.* = .{ .kind = .{ .row = .{
                     .label = id.title(),
                     .selected = id == self.current,
@@ -140,6 +140,8 @@ pub const App = struct {
     /// Lays out the sidebar and the page, keeping the scroll in range.
     fn layout(self: *App) void {
         const page = self.page orelse return;
+        // The sidebar outlives theme reloads: take its ink from the theme now.
+        for (&self.nav_labels) |*label| label[0].kind.text.color = theme.global.sidebarForeground();
         for (&self.nav_rows, 0..) |*row, index| {
             ui.measure.measure(row, sidebar_width - 24, nav_row_height);
             ui.arrange.arrange(row, 12, header_height + @as(f32, @floatFromInt(index)) * (nav_row_height + 2), sidebar_width - 24, nav_row_height);
@@ -296,13 +298,13 @@ pub const App = struct {
         c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
         c.cairo_paint(cr);
         c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
-        cairo.setSource(cr, pal.surface);
+        cairo.setSource(cr, pal.app_sidebar);
         c.cairo_rectangle(cr, 0, 0, sidebar_width, height);
         c.cairo_fill(cr);
-        cairo.setSource(cr, pal.dim);
+        cairo.setSource(cr, pal.sidebarForeground());
         cairo.drawText(cr, i18n.tr("Widget Factory"), 26, 40, cairo.headingSize(), true);
         if (self.page) |page| {
-            cairo.setSource(cr, pal.fg);
+            cairo.setSource(cr, pal.window_fg);
             cairo.drawText(cr, page.title, sidebar_width + margin, 42, pal.settings_title_size * 1.3, true);
         }
         const layer_value = cairo.Layer.begin(cr, .{ .x = 0, .y = 0, .w = width, .h = height }) orelse return;
@@ -331,4 +333,55 @@ test "pages switch from the sidebar only after the click returns" {
     app.applyPending();
     try std.testing.expectEqual(pages.Id.choice, app.current);
     try std.testing.expect(app.nav_rows[2].kind.row.selected and !app.nav_rows[0].kind.row.selected);
+}
+
+/// WCAG contrast ratio of two opaque colours.
+fn contrast(first: [4]f32, second: [4]f32) f32 {
+    const luminance = struct {
+        fn of(color: [4]f32) f32 {
+            var sum: f32 = 0;
+            for (color[0..3], [_]f32{ 0.2126, 0.7152, 0.0722 }) |channel, weight| {
+                const linear = if (channel <= 0.04045) channel / 12.92 else std.math.pow(f32, (channel + 0.055) / 1.055, 2.4);
+                sum += weight * linear;
+            }
+            return sum;
+        }
+    }.of;
+    const x = luminance(first);
+    const y = luminance(second);
+    return (@max(x, y) + 0.05) / (@min(x, y) + 0.05);
+}
+
+test "the sidebar takes its colours from the theme in use, also after a reload" {
+    const saved = theme.global;
+    defer theme.global = saved;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var app: App = .{};
+    defer app.deinit();
+    // A dark theme first, then a live switch to a light one: the labels built
+    // under the first must not keep its ink.
+    for ([_][]const u8{ "rediwm-dark", "rediwm-light" }) |id| for (ui.theme_presets.every) |preset| if (std.mem.eql(u8, preset.id, id)) {
+        theme.global = (try theme.parse(arena.allocator(), preset.bytes)).forApp();
+        app.themeChanged();
+        app.ensure();
+        app.layout();
+        for (app.nav_labels) |label| try std.testing.expectEqual(theme.global.sidebarForeground(), label[0].kind.text.color);
+    };
+    // Every shipped theme keeps the sidebar and page text readable.
+    for (ui.theme_presets.every) |preset| {
+        const palette = (try theme.parse(arena.allocator(), preset.bytes)).forApp();
+        var sidebar = palette.app_sidebar;
+        var page = palette.app_bg;
+        sidebar[3] = 1;
+        page[3] = 1;
+        std.testing.expect(contrast(palette.sidebarForeground(), sidebar) >= 3) catch |err| {
+            std.debug.print("{s}: sidebar text contrast {d:.2}\n", .{ preset.id, contrast(palette.sidebarForeground(), sidebar) });
+            return err;
+        };
+        std.testing.expect(contrast(palette.window_fg, page) >= 3) catch |err| {
+            std.debug.print("{s}: page text contrast {d:.2}\n", .{ preset.id, contrast(palette.window_fg, page) });
+            return err;
+        };
+    }
 }
