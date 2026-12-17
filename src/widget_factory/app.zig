@@ -69,7 +69,7 @@ pub const App = struct {
         self.dirty = true;
     }
     /// A theme reload rebuilds the page: cells copy palettes (Relief) and
-    /// colours (swatches) from the theme.
+    /// colors (swatches) from the theme.
     pub fn themeChanged(self: *App) void {
         self.showPage(self.current);
     }

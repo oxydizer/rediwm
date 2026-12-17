@@ -141,7 +141,7 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   hook in `ui/`. The other states are widget data (`ButtonData.state`,
   `selected`, `disabled`, `SliderData.hovered`/`dragging` with a still
   `feel`, an open select, `ScrollState.thumb_hover`/`drag`); hover that only
-  shows as the proximity glow is a pointer sample at the cell's centre. Cells
+  shows as the proximity glow is a pointer sample at the cell's center. Cells
   hang from a page `frame` sized to the visible content, since a dropdown's
   list fits itself inside its tree's root.
 - Columns: Try it (live, the host's dispatcher over `Page.live_root`),
@@ -159,7 +159,7 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   graphite-scarlet and classic-95 (a throwaway test).
 - Not yet: secret field, multi-line text area, dialogs (card, footer order,
   badge), title tabs/rail, tooltip, progress ring, clock face; Inspect mode
-  (click a control → token group) waits for Stage 2's catalogue.
+  (click a control → token group) waits for Stage 2's catalog.
 - Fix (on the Stage 2 branch, as asked): the sidebar labels kept the ink of
   the theme they were built under, so a live dark → light switch left them
   white on a light sidebar; and the factory used shell tokens (`fg`, `dim`,
@@ -167,21 +167,21 @@ Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
   layout) and `window_fg` / `window_dim`, with a test that switches themes and
   checks 3:1 contrast for every shipped theme.
 
-### Stage 2 — token catalogue (branch `feat/token-catalogue`)
+### Stage 2 — token catalog (branch `feat/token-catalogue`)
 
 - `ui/theme_catalogue.zig`: `entries`, one `Entry` per `Theme` field, built at
   compile time from the struct: `group` (19 groups named for what people see:
-  core colours, fonts and sizes, title bar, window frame, light/relief/glow,
+  core colors, fonts and sizes, title bar, window frame, light/relief/glow,
   controls, dialogs, taskbar, start menu, dock, switcher and overview, popups,
   notifications, apps, settings, desktop, lock screen, screenshots, terminal
-  colours), `kind` (colour, optional colour, number, boolean, relief, text,
+  colors), `kind` (color, optional color, number, boolean, relief, text,
   font rendering), a `label` derived from the key, and for numbers `unit`,
   `min`/`max`, `slider_max` and `step`. `find(key)`, `keysOf(group, buf)`.
 - Groups come from ordered rules (exact keys, then prefixes, then plain
-  colours to the core palette). A token no rule places is a compile error, so
+  colors to the core palette). A token no rule places is a compile error, so
   a new token cannot be missing from the editor.
 - Ranges: `theme_file.numberRange(name)` now holds the limits `applyKey`
-  enforced inline, and both use it (no behaviour change). A test applies every
+  enforced inline, and both use it (no behavior change). A test applies every
   number's min and max and expects ±0.5 outside them to be rejected.
 - Tests: every field in exactly one group, no empty group, ranges match
   `applyKey`, defaults inside, spot checks of groups, units and labels.

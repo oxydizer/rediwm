@@ -7,7 +7,7 @@
 //! control (a focused field even gets its own caret); the other states are
 //! plain widget data (`ButtonData.state`, `selected`, `disabled`, an open
 //! select). Hover on controls that show it only as a proximity glow is a
-//! pointer sample at the cell's centre. A cell may also carry its own palette
+//! pointer sample at the cell's center. A cell may also carry its own palette
 //! (the Relief page). The live column is ordinary: its controls sit under one
 //! root, `Page.live_root`, which the host's dispatcher drives.
 //!
@@ -25,7 +25,7 @@ pub const Cell = struct {
     live: ?usize = null,
     /// Painted as keyboard focus would show it.
     focus: bool = false,
-    /// Painted as the pointer would show it over the cell's centre.
+    /// Painted as the pointer would show it over the cell's center.
     hover: bool = false,
     /// The theme this cell paints with; null is the page's.
     palette: ?theme.Theme = null,
@@ -145,7 +145,7 @@ pub const Page = struct {
                     const widget = cell.control(page);
                     ui.measure.measure(widget, cell.box.w, cell.box.h);
                     ui.arrange.arrange(widget, cell.box.x, cell.box.y, cell.box.w, cell.box.h);
-                    if (cell.hover) pointAtCentre(target(widget));
+                    if (cell.hover) pointAtCenter(target(widget));
                 }
                 top += row.height + metrics.row_gap;
             }
@@ -201,8 +201,8 @@ fn target(widget: *W) *W {
     return widget;
 }
 
-/// A pointer sample at the widget's centre, as `ui.input` records one.
-fn pointAtCentre(widget: *W) void {
+/// A pointer sample at the widget's center, as `ui.input` records one.
+fn pointAtCenter(widget: *W) void {
     const w = widget.computed_width;
     const h = widget.computed_height;
     widget.proximity = .{ .rect = .{ .x = widget.computed_x, .y = widget.computed_y, .w = w, .h = h }, .distance = 0, .x = w / 2, .y = h / 2 };

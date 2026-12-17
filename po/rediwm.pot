@@ -1936,16 +1936,16 @@ msgstr ""
 msgid "Color"
 msgstr ""
 
+#: src/widget_factory/pages.zig
+msgid "Color swatches"
+msgstr ""
+
 #: src/control_center/sections/display.zig
 msgid "Color temperature"
 msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Color: {color}"
-msgstr ""
-
-#: src/widget_factory/pages.zig
-msgid "Colour swatches"
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
