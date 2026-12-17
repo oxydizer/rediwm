@@ -334,11 +334,11 @@ fn legacyId(a: A, name: []const u8) ![]const u8 {
     return id;
 }
 
-test "embedded packs retain their palettes and saving keeps only overrides" {
+test "shipped packs retain their palettes and saving keeps only overrides" {
     const a = std.testing.allocator;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    for (presets.bundled) |b| {
+    for (presets.every) |b| {
         const p = try parse(arena.allocator(), b.bytes, b.id, "");
         try std.testing.expect(@import("loader.zig").themeEql(try theme.parse(arena.allocator(), b.bytes), p.tokens));
         var edited = p.tokens;

@@ -358,13 +358,13 @@ colour tokens.
 
 **Revised with the owner (2026-12-15): two grids, no action in a centre.**
 The first grid's centre is "More": it opens a second grid of window
-actions, whose centre ("Back") returns. Second grid: 1 Always on top,
-2 Fullscreen, 3 Close (where a close button sits), 4 / 6 previous / next
-workspace, 7 Float / Tile, 8 Always float (or tile) this app, 9 Undo (the
+actions, whose centre ("Back") returns. Second grid: 7 Always on top,
+8 Fullscreen, 9 Close (where a close button sits), 4 / 6 previous / next
+workspace, 1 Float / Tile, 2 Always float (or tile) this app, 3 Undo (the
 `undo` action: reverts the last layout change; it cannot reopen a closed
 window). Every cell flicks, Close included: no click guard, fewest clicks.
-No right-click meaning, no window menu or Force close (those stay on the
-taskbar chip). Super+G and the Menu key open the grid at the pointer over a
+Right-click dismisses either grid without running a command. Window menu
+and Force close stay on the taskbar chip. Super+G and the Menu key open the grid at the pointer over a
 window and behave as Super+click, flicks included (Super+click itself is
 taken by a host session when nested).
 
@@ -396,6 +396,16 @@ A window explicitly set to Float is the exception: its quarter control uses
 the screen quadrant without entering the strip, and a second click on that
 corner restores the original floating frame. Half, keyboard, and drag snaps
 keep their existing routes.
+
+**Neighbour swaps.** The grid, live window border and Start/Launcher
+preview rims share `window_commands.forSlot` and
+`window_command_swaps.zig`. In a horizontal scrolling strip, a middle
+side cell (4 or 6) swaps the source column with the visible adjacent
+column. A corner cell selects the top or bottom member of a split
+neighbour and exchanges those two windows without moving the remaining
+members. The grid shows a swap icon and previews the destination. One
+Undo restores the whole exchange. A side with no visible neighbour keeps
+the ordinary snap rules.
 
 **Client-drawn titlebars.** With Border controls and Other applications set
 to Always, a forced frame around a client-drawn window keeps only the rim.
@@ -432,8 +442,8 @@ showing, so outlines follow theme changes.
 
 ### Choosing
 
-* Click a cell → its command (`window_commands.forSlot`, `secondary` for a
-  right click; only cell 5 distinguishes).
+* Left-click a cell to run its command (`window_commands.forSlot`).
+  Right-click dismisses either grid.
 * **Leave the centre** (`window_grid_flick`, default on, Lattice behaviour):
   once the pointer is more than half a cell from cell 5's centre, the
   direction picks the cell, by angle: 8 sectors with corner sectors 50° and
@@ -441,9 +451,10 @@ showing, so outlines follow theme changes.
   crossed. Pure function `sectorAt(dx, dy, cell) ?Slot`.
 * Cell 5 primary = close, guarded: ignored within `snap.double_click_ms` of
   the opening click. Secondary = toggle floating.
-* Keys: digits 1–9 (labels, phone order: 1 = top left). Keypad keys by
-  position (KP_7 = top left). Arrows move a highlight, Return/Space activate,
-  Escape, a click outside, a workspace switch or the target closing cancels.
+* Keys: main-row digits and keypad keys use the displayed keypad order
+  (7 = top left and 1 = bottom left). Arrows move a highlight. Return/Space
+  activate. Escape, right-click, a click outside, a workspace switch or the
+  target closing cancels.
 * The grid owns the pointer while open, like the switcher and window menu:
   add it to the early "open popup" checks in `buttons.zig` and to
   `motionReachesClient`/`pointer_constraints.candidate` so a constrained
@@ -541,7 +552,7 @@ tests only where named. Owner does strict QC on the real machine.
   click `left` → half-left; click `left` again → floating at the old rect;
   click `top` on a tiled window → maximized; click `top` → back to the tile
   ; press `right` and drag 40 px → moved and floating; click `bottom` →
-  minimized; Super+click → grid open; key `3` → top-right; Super+click, click
+  minimized; Super+click → grid open; key `9` → top-right; Super+click, click
   5 at once → not closed (guard).
 * `tests/window_snapping.py` and `tests/appearance_chrome.py` must pass
   unchanged in buttons mode.

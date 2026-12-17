@@ -2,13 +2,14 @@
 //! a window opens a 3 × 3 grid with its centre under the pointer. The eight
 //! outer cells are the control band's commands (tile, maximize, minimize,
 //! or Restore when the window is already there); the centre opens a second
-//! grid of window actions (Close at 3, where a close button sits, and Undo
-//! at 9), whose centre leads back. No action sits in a centre, so no click
-//! lands on one by accident. The cell under the pointer shows where the window
+//! grid of window actions (Close at 9, where a close button sits, and Undo
+//! at 3), whose centre leads back. No action sits in a centre, so no click
+//! lands on one by accident. Right-click dismisses either page.
+//! The cell under the pointer shows where the window
 //! would land; leaving the grid through a cell runs it (`window_grid_flick`),
 //! so a diagonal stroke that grazes a side cell still ends in the corner. A
-//! click picks a cell, digits 1–9 and the keypad pick by position. Input
-//! owns one grid.
+//! click picks a cell. Main-row digits and the keypad pick the same numbered
+//! cell. Input owns one grid.
 const std = @import("std");
 const i18n = @import("i18n");
 const wlr = @import("wlroots");
@@ -38,8 +39,9 @@ const padding = 8;
 const gap = 4;
 const header = 26;
 
-/// Cells in reading order, as the digits 1–9 name them.
+/// Cells in drawing order. Labels follow the physical numeric keypad.
 const slots = [9]Slot{ .top_left, .top, .top_right, .left, .center, .right, .bottom_left, .bottom, .bottom_right };
+const digits = "789456123";
 
 pub const Grid = struct {
     server: ?*Server = null,
@@ -169,13 +171,14 @@ pub const Grid = struct {
     }
 
     pub fn press(self: *Grid, x: f64, y: f64, button: u32) void {
+        if (button == btn_right) return self.close();
         const slot = cellAt(x - self.centerX(), y - self.centerY(), @floatFromInt(self.cell), gap) orelse {
             const inside = x >= @as(f64, @floatFromInt(self.box.x)) and x < @as(f64, @floatFromInt(self.box.x + self.box.width)) and
                 y >= @as(f64, @floatFromInt(self.box.y)) and y < @as(f64, @floatFromInt(self.box.y + self.box.height));
             if (!inside) self.close();
             return;
         };
-        if (button != btn_left and button != btn_right) return;
+        if (button != btn_left) return;
         self.choose(slot);
     }
 
@@ -256,9 +259,10 @@ pub const Grid = struct {
                 .proximity_y = sample.y,
             });
             const ink = if (!face.enabled) withAlpha(palette.window_fg, 0.35) else if (face.danger) palette.danger else palette.window_fg;
-            const digit = [1]u8{'1' + @as(u8, @intCast(index))};
-            renderer.drawText(x + 5, y + 2, 12, 14, .{ .content = &digit, .font_size = palette.font_size * 0.8, .color = withAlpha(palette.window_fg, 0.45) });
+            const digit = digits[index .. index + 1];
+            renderer.drawText(x + 5, y + 2, 12, 14, .{ .content = digit, .font_size = palette.font_size * 0.8, .color = withAlpha(palette.window_fg, 0.45) });
             switch (face.glyph) {
+                .swap => drawSwap(&renderer, x + cell / 2, y + cell * 0.42, ink),
                 .screen => |part| drawScreen(&renderer, part, x + cell / 2, y + cell * 0.42, ink),
                 .icon => |id| renderer.drawIcon(x + cell / 2 - 9, y + cell * 0.42 - 9, 18, 18, .{ .id = id, .color = ink }),
             }
@@ -317,6 +321,7 @@ pub const Grid = struct {
 const Face = struct {
     label: []const u8,
     glyph: union(enum) {
+        swap,
         /// A small screen with this part (x, y, w, h as fractions) filled.
         screen: [4]f32,
         icon: ui.layout.IconId,
@@ -400,6 +405,10 @@ fn actionFace(server: *Server, target: *Toplevel, slot: Slot) Face {
 }
 
 fn layoutFace(slot: Slot, command: ?window_commands.Command) Face {
+    if (command) |chosen| if (chosen == .swap) return .{
+        .label = if (chosen.swap.side == .before) i18n.tr("Swap Left") else i18n.tr("Swap Right"),
+        .glyph = .swap,
+    };
     const restore = if (command) |chosen| chosen == .restore or (chosen == .layout and chosen.layout == .floating) else false;
     const part: [4]f32 = if (restore) .{ 0.3, 0.3, 0.4, 0.4 } else switch (slot) {
         .top => .{ 0, 0, 1, 1 },
@@ -419,6 +428,14 @@ fn layoutFace(slot: Slot, command: ?window_commands.Command) Face {
         else => i18n.tr("Quarter"),
     };
     return .{ .label = label, .glyph = .{ .screen = part }, .enabled = command != null };
+}
+
+/// Two opposed arrows, using the same theme ink as the other cell icons.
+fn drawSwap(renderer: *ui.paint.Renderer, x: f32, y: f32, ink: [4]f32) void {
+    renderer.fillRect(x - 9, y - 4, 16, 1.5, .{ .color = ink });
+    renderer.drawIcon(x + 3, y - 9, 11, 11, .{ .id = .chevron_right, .color = ink });
+    renderer.fillRect(x - 7, y + 3, 16, 1.5, .{ .color = ink });
+    renderer.drawIcon(x - 14, y - 2, 11, 11, .{ .id = .chevron_left, .color = ink });
 }
 
 /// A small screen with `part` of it filled in.
@@ -482,10 +499,10 @@ pub fn exitSlot(from_dx: f64, from_dy: f64, dx: f64, dy: f64, cell: f64, spacing
     return slots[row * 3 + column];
 }
 
-/// Digits 1–9 by their labels (1 is top left); the keypad by position
-/// (KP 7 is top left), with or without Num Lock.
+/// Main-row digits and the keypad follow the same labels (7 is top left).
+/// The keypad works with or without Num Lock.
 pub fn slotForKey(sym: u32) ?Slot {
-    if (sym >= '1' and sym <= '9') return slots[sym - '1'];
+    if (sym >= '1' and sym <= '9') return slots[std.mem.indexOfScalar(u8, digits, @intCast(sym)).?];
     const keypad = [_]struct { syms: [2]u32, slot: Slot }{
         .{ .syms = .{ 0xffb7, 0xff95 }, .slot = .top_left },
         .{ .syms = .{ 0xffb8, 0xff97 }, .slot = .top },
@@ -540,11 +557,26 @@ test "window grid flicks run the cell they leave through" {
 }
 
 test "window grid keys: digits by label, keypad by position" {
-    try std.testing.expectEqual(@as(?Slot, .top_left), slotForKey('1'));
-    try std.testing.expectEqual(@as(?Slot, .bottom_right), slotForKey('9'));
+    for (digits, slots) |digit, slot| {
+        try std.testing.expectEqual(@as(?Slot, slot), slotForKey(digit));
+        try std.testing.expectEqual(@as(?Slot, slot), slotForKey(@as(u32, 0xffb0) + (digit - '0')));
+    }
+    try std.testing.expectEqual(@as(?Slot, .bottom_left), slotForKey('1'));
+    try std.testing.expectEqual(@as(?Slot, .top_right), slotForKey('9'));
     try std.testing.expectEqual(@as(?Slot, .top_left), slotForKey(0xffb7)); // KP_7
     try std.testing.expectEqual(@as(?Slot, .bottom_left), slotForKey(0xff9c)); // KP_End
     try std.testing.expectEqual(@as(?Slot, null), slotForKey('0'));
     try std.testing.expectEqual(Slot.top, step(.center, 0xff52));
     try std.testing.expectEqual(Slot.top_left, step(.top_left, 0xff51));
+}
+
+
+test "right-click dismisses either grid without choosing the cell" {
+    for ([_]Level{ .layout, .actions }) |level| {
+        var grid: Grid = .{ .level = level, .hover = .top_right, .armed = true };
+        grid.press(100, 100, btn_right);
+        try std.testing.expectEqual(Level.layout, grid.level);
+        try std.testing.expectEqual(@as(?Slot, null), grid.hover);
+        try std.testing.expect(!grid.armed);
+    }
 }

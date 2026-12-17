@@ -1,0 +1,129 @@
+# Theme editor and installed theme packs
+
+Target: **rediwm 0.5.0**. Planned 2026-12-17 against master 0da7c58.
+
+## Goal
+
+1. Ship every theme except **RediWM Dark** and **RediWM Light** as installed packs in
+   `share/rediwm/themes/<id>/theme.toml`; keep those two embedded as the fallback.
+2. Global lighting is really global: everything follows `relief_light_angle`.
+3. `rediwm-widget-factory`: a native demo of every control, every state at once.
+4. A native theme editor (`app_kit`) that writes packs RediWM already reads, with a
+   nested rediwm session as its full-size live preview (never the live desktop).
+
+## Decisions
+
+- Native Zig app on `app_kit`, not a web prototype.
+- The editor edits the **existing** `[theme]` tokens (`ui/theme.zig` `Theme`); no new
+  schema. Packs keep `[meta] format = 1`.
+- Preview: nested `rediwm` with private `XDG_CONFIG/DATA/STATE/CACHE_HOME` and its own
+  `REDIWM_SOCKET`; the draft is written as pack `editor-draft` and `config.toml` has
+  `[theme] base = "editor-draft"`; the existing config watcher reloads. No new IPC.
+- The light angle is global only; items choose a Shape (raised / inset / flat).
+  Flat ↔ Neumorphic is reversible (Flat = `relief_depth = 0`, shapes kept).
+- No per-item fonts.
+
+## What rediwm already has
+
+| Area | Reality |
+| :--- | :--- |
+| Format | Pack TOML: `[meta]`, `[theme]` (flat tokens), `[taskbar_theme]`, `[layout]`, `[assets]`. Parsed by `config/theme_pack.zig` + `ui/theme_file.zig`. |
+| Tokens | `ui/theme.zig` `Theme`: 384 typed tokens; key lists derive from the struct (`keysOf`). |
+| Discovery | `theme_pack.list`: `$XDG_DATA_HOME/rediwm/themes/<id>/` → legacy `~/.config/rediwm/themes/*.toml` → `<exe>/../share/rediwm/themes` → each `$XDG_DATA_DIRS/rediwm/themes` → embedded. First ID wins. |
+| Active theme | `config.toml` `[theme] base = "<id>"` plus overrides (`writeOverrides` keeps the diff). |
+| Live editing | Settings → Appearance edits tokens live and reloads through `applyLoadedConfig`. |
+| Packs | `rediwm-theme` helper installs `.rediwm-theme` ZIPs; IPC `theme.list`, `theme.apply`, `theme.install`. |
+| Neumorphism | `ui/relief.zig`: `relief_depth`, `relief_softness`, `relief_light_angle`, `relief_dark`, `relief_light` + per-control `*_relief`. |
+
+## Stages
+
+1. **Stage 1 — themes to `share/rediwm/themes`.**
+2. **Stage 1a — the light follows the angle.** Today only `ui/relief.zig`,
+   `taskbar/chip_button.zig` and `toplevel/control_band.zig` read
+   `relief_light_angle`. Fixed direction: `button_edge_shading`
+   (`widgets/button.zig`), `toggle_shaded` (`widgets/toggle.zig` `paintShaded`),
+   `slider_shaded` (`widgets/slider.zig`, to confirm), the window drop shadow
+   (`shadow_offset_y` only: `chrome.zig`, `toplevel/chrome_sync.zig`,
+   `screenshot/capture.zig`). Must render identically at 135°; a light-following
+   shadow direction is opt-in.
+3. **Stage 1b — widget factory** (`rediwm-widget-factory`): pages per token group,
+   each control in Default / Hover / Pressed / Focused / Disabled / Selected at once
+   (forced states), page builders in a shared module the editor can reuse.
+4. **Stage 2 — token catalogue:** comptime key → group, label, description,
+   range/step, preview surface. Test: every `Theme` field in exactly one group.
+5. **Editor MVP:** scheme row (open / Save As / Delete), Material layer (Flat /
+   Neumorphic, light dial, depth, softness, shadow colours), Item dropdown + panel,
+   All tokens list + TOML drawer, undo, save to `$XDG_DATA_HOME/rediwm/themes/<id>/`,
+   nested-preview launcher.
+6. **Later:** clickable miniature scene (real `chrome_paint`), Inspect mode from the
+   widget factory, contrast/fill warnings, `.rediwm-theme` export button.
+
+## As built
+
+### Stage 1 — themes to `share/rediwm/themes` (branch `feat/theme-packs-share`)
+
+- `ui/theme_presets.zig` `bundled` holds only `rediwm-dark` and `rediwm-light`;
+  `fallback(dark)` picks one.
+- `build.zig`: `embedded_themes` (the two above, embedded in `ui`) and
+  `installed_themes` (the other 17) installed as
+  `share/rediwm/themes/<id>/theme.toml`. Gold and Blackout still install their
+  asset directories and Gold its wallpaper copy. `chamfer-blue` is neither
+  embedded nor installed, as before (it was embedded but unreachable).
+  `picker_hidden` is unchanged.
+- Discovery needed no change. Packaging needed none either: the Arch PKGBUILD
+  and `scripts/install-session-root.sh` copy every `share/rediwm/themes/*`,
+  Nix adds `$out/share` to `XDG_DATA_DIRS`, and `<exe>/../share` covers
+  nested sessions from `zig-out` and the SteamOS bundle. The greeter reads a
+  flattened theme, not packs.
+- **Wallpapers:** a rooted pack's `wallpaper` is looked up in
+  `<root>/wallpapers/` first, then, for a bare file name that exists there, in
+  RediWM's shared wallpapers (`config_runtime/theme_pack.zig` `wallpaperPath`).
+  Redi Blue, Arctic Blue and Redi-Mocha keep naming the shared files; no copies.
+- **Missing pack:** `loader.loadFromBytes` falls back to RediWM Light when the
+  user's `[compositor] dark_mode = false`, otherwise RediWM Dark.
+  `Config.theme_missing` keeps the ID that was asked for and `theme_base` names
+  the fallback in use, so saving a theme change saves it on the fallback.
+  Appearance shows a notice (`theme_missing_notice`) under the theme actions.
+  Installing the missing pack through the helper reloads the config
+  (`theme_job.zig`).
+- **Tests:** a test-only module `theme-packs-all` (generated in `build.zig` by
+  `allThemePacks`) embeds every shipped pack; `ui.theme_presets.every` lists
+  them in tests and is empty otherwise. The theme, lock, start-menu and
+  `theme_pack` tests iterate it. The Gold layout test now installs Gold into a
+  private `XDG_DATA_HOME`; a new loader test covers the Dark/Light fallback.
+- `po/rediwm.pot` gained the notice string only. The template was already stale
+  on master (`zig build i18n-check` fails there with
+  `StaleTemplateRunI18nExtract`); a full `i18n-extract` belongs in its own commit.
+- Docs: `docs/wiki/Theme.md` ("Theme packs and the picker").
+- Sandbox: `zig build` and `zig build test` pass except three failures that are
+  also on master: `files.dirsize_tests` (root), `files.app_tests` "address
+  search…" (118 vs 166) and `desktop.app_tests` "desktop shortcut picker…"
+  (expects 8 menu entries; #344 removed Refresh).
+
+### Stage 1a — the light reaches every control (branch `feat/relief-light-angle`)
+
+- `ui/light.zig` `Rig`: the hand-made lighting was designed for a light
+  straight above, alongside relief lit from 135°. `Rig.of(relief_light_angle)`
+  turns it by `angle - 135`, so both kinds of shading keep their relationship
+  as the light moves. At 135° the rotation is exactly the identity (quarter
+  turns are snapped exact), and its helpers (`offset`, `local`, `fall`,
+  `facing`) reduce to the expressions the painters used before.
+- Users: button edge lines (`button.zig` `paintEdgeShading`: one strip per edge,
+  highlight on edges facing the light, dark on edges facing away, weighted by
+  how squarely they face it; only top and bottom draw at 135°), the shaded
+  toggle (track and knob gradients, knob cast shadow) and the shaded slider
+  (knob shading, metal reflection, contact shadow, the specular streak; the
+  rail is a long groove, so only the light's share across it shades it).
+  Taskbar chips reuse the button painter.
+- Window drop shadow: `shadow_follows_light` (default false) turns
+  `shadow_offset_y` with the rig (`Theme.shadowOffset`). `ShadowMemo` and
+  `syncShadow` carry an x offset (the C shadow already had one), and the window
+  screenshot crop grows on whichever side the shadow falls.
+- Checked byte for byte: a throwaway test hashed every shipped theme (plus each
+  with `toggle_shaded`, `slider_shaded` and `button_edge_shading` forced on) at
+  scales 1–2 across button, toggle and slider states; master and the branch gave
+  identical hashes. Kept: `light.zig` unit tests (identity, quarter turns) and
+  `widgets/lighting_tests.zig` (a full turn changes nothing, other angles do;
+  the shadow follows only when asked).
+- Not done: Appearance has no control for the angle or the shadow switch; the
+  editor's Material layer will.

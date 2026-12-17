@@ -64,7 +64,7 @@ fn renderAt(name: []const u8, s: view.Spec, theme_id: []const u8, hover: ?usize,
     defer arena.deinit();
     const a = arena.allocator();
     var t = ui.theme.shellPalette();
-    for (ui.theme_presets.bundled) |preset| if (std.mem.eql(u8, preset.id, theme_id)) {
+    for (ui.theme_presets.every) |preset| if (std.mem.eql(u8, preset.id, theme_id)) {
         t = try ui.theme.parse(a, preset.bytes);
     };
     const saved = ui.theme.global;

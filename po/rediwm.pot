@@ -9724,6 +9724,10 @@ msgstr ""
 msgid "The taskbar shows the active source. Click it, or press Super+Shift+Space, to switch."
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "The theme “{missing}” is not installed, so {fallback} is shown. Install it again or pick another theme."
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."
 msgstr ""

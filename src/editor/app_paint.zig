@@ -147,17 +147,21 @@ pub fn dismissMenu(self: *App) void {
     self.dirty = true;
 }
 
-pub fn toggleMenu(self: *App, anchor: f64) void {
+pub fn toggleMenu(self: *App, anchor: f64, from_left: bool) void {
     if (self.close_tab != null) return;
     self.cancelDrag();
     self.menu_anchor = anchor;
+    self.menu_anchor_left = from_left;
     self.menu_open = !self.menu_open;
     self.menu_selected = null;
     self.sub_open = false;
     self.sub_selected = null;
     self.menu_glide.reset();
     self.sub_glide.reset();
-    if (self.menu_open) self.refreshRecent();
+    if (self.menu_open) {
+        self.menu_preferred_width = preferredMenuWidth(self);
+        self.refreshRecent();
+    }
     self.dirty = true;
 }
 
@@ -189,7 +193,7 @@ pub fn menusAnimating(self: *const App, now: i64) bool {
 /// Opens the menu with its left edge at `left`, under the leading button of the
 /// compositor's titlebar.
 pub fn openMenuAt(self: *App, left: f64) void {
-    self.toggleMenu(left + menu.width);
+    self.toggleMenu(left, true);
 }
 
 /// How many rows of `menu_rows` the menu shows: those needing the window's
@@ -225,13 +229,23 @@ fn menuChecked(self: *const App, action: app_mod.Action) bool {
     };
 }
 
+pub fn preferredMenuWidth(self: *const App) f64 {
+    var width: f64 = menu.width;
+    const scale: f32 = @floatFromInt(@max(1, self.scale));
+    for (menu_rows[0..self.menuCount()], 0..) |entry, index|
+        width = @max(width, menu.preferredRowWidth(entry.label.get(), entry.hint, index == recent_row, true, scale));
+    return width;
+}
+
 pub fn menuBox(self: *const App) menu.Rect {
     const count = self.menuCount();
     const height: f64 = @floatFromInt(count * menu.row_height + 2 * menu.padding + separatorsBefore(count - 1) * menu.separator_space);
+    const width = @min(self.menu_preferred_width, @as(f64, @floatFromInt(@max(1, self.w - 12))));
+    const anchor = if (self.menu_anchor_left) self.menu_anchor else self.menu_anchor - width;
     return .{
-        .x = std.math.clamp(self.menu_anchor - menu.width, 6, @max(6, @as(f64, @floatFromInt(self.w)) - menu.width - 6)),
+        .x = std.math.clamp(anchor, 6, @max(6, @as(f64, @floatFromInt(self.w)) - width - 6)),
         .y = @min(if (self.strip_in_titlebar) @as(f64, 6) else self.topInset() + 4, @max(6, @as(f64, @floatFromInt(self.h)) - height - 6)),
-        .w = menu.width,
+        .w = width,
         .h = height,
     };
 }
@@ -258,25 +272,17 @@ pub fn paintMenu(self: *App, cr: *c.cairo_t) void {
     paintIndexed(self, cr, self.menuCount(), self.menu_glide.frame, menuRow);
     for (menu_rows[0..self.menuCount()], 0..) |entry, i| menu.row(cr, self.menuRow(i), .{
         .label = entry.label.get(),
-        .hint = entry.hint,
+        .shortcut = entry.hint,
         .icon = switch (entry.icon) {
             .none => null,
             .fixed => |id| id,
             .check => if (menuChecked(self, entry.action)) .checkmark else null,
         },
         .selected = false,
+        .submenu = i == recent_row,
         .separator = entry.separator,
         .disabled = i == recent_row and !self.recentEnabled(),
     }, true);
-    // The chevron says the row opens a submenu.
-    const row = self.menuRow(recent_row);
-    if (ui.Layer.begin(cr, .{ .x = @floatCast(row.x + row.w - 24), .y = @floatCast(row.y + (row.h - 14) / 2), .w = 14, .h = 14 })) |layer_value| {
-        var layer = layer_value;
-        var color = theme.global.app_fg orelse theme.global.window_fg;
-        color[3] *= if (self.recentEnabled()) 0.6 else 0.25;
-        layer.renderer.drawIcon(0, 0, 14, 14, .{ .id = .chevron_right, .color = color });
-        layer.finish();
-    }
     if (self.sub_open) @import("app_recent.zig").paint(self, cr);
 }
 

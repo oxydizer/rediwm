@@ -251,7 +251,8 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     }
     if (sym == c.XKB_KEY_F10 and !self.ctrl and !self.alt) {
         // Under the compositor's titlebar the menu hangs from the leading button.
-        self.toggleMenu(if (self.strip_in_titlebar) self.menu_anchor else @as(f64, @floatFromInt(self.w)) - 8);
+        const anchor = if (self.strip_in_titlebar) self.menu_anchor else @as(f64, @floatFromInt(self.w)) - 8;
+        self.toggleMenu(anchor, self.strip_in_titlebar);
         return;
     }
     if (self.menu_open and self.sub_selected != null) {

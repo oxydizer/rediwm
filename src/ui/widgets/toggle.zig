@@ -9,6 +9,7 @@ const anim = @import("../anim.zig");
 const theme = @import("../theme.zig");
 const Rect = @import("field.zig").Rect;
 const sdf = @import("../sdf.zig");
+const lighting = @import("../light.zig");
 const text = @import("../text.zig");
 
 /// Natural switch size, shared by widget trees (measure.zig) and hand-laid panels.
@@ -86,21 +87,24 @@ fn paintShaded(renderer: *Renderer, box: Rect, opts: Options, tokens: theme.Them
     const thumb_relief: layout.Relief = if (opts.disabled) .flat else tokens.toggle_thumb_relief;
     const rim_weight: f32 = if (renderer.reliefActive(track_relief)) 0 else 1;
     const cast_weight: f32 = if (renderer.reliefActive(thumb_relief)) 0 else 1;
+    // The hand-made lighting turns with `relief_light_angle` (`ui/light.zig`).
+    const rig = lighting.Rig.of(tokens.relief_light_angle);
+    const drop = rig.offset(0, 0.8);
     var py = y0;
     while (py < y1) : (py += 1) {
         const y = (@as(f32, @floatFromInt(py)) + 0.5) / scale - box.y;
-        const vertical = std.math.clamp(y / box.h, 0, 1);
         var px = x0;
         while (px < x1) : (px += 1) {
             const x = (@as(f32, @floatFromInt(px)) + 0.5) / scale - box.x;
+            const vertical = std.math.clamp(rig.fall(x, y, box.w, box.h), 0, 1);
             const distance = sdf.sdRoundedBox(x, y, 0, 0, box.w, box.h, radius);
             const coverage = sdf.coverage(distance * scale);
             if (coverage <= 0) continue;
-            // Dark upper lip fades into the track; the lower lip catches light.
+            // Dark lit-side lip fades into the track; the far lip catches light.
             const rim = 1 - std.math.clamp(-distance / 1.4, 0, 1);
             var color = shade(track, -0.07 + 0.10 * vertical + rim * rim_weight * (-0.22 + 0.32 * vertical));
-            // The knob casts a short, soft shadow down into the recess.
-            const shadow_distance = sdf.sdRoundedBox(x, y, thumb_x, inset + 0.8, side, side, thumb_radius);
+            // The knob casts a short, soft shadow away from the light.
+            const shadow_distance = sdf.sdRoundedBox(x, y, thumb_x + drop[0], inset + drop[1], side, side, thumb_radius);
             const shadow = std.math.clamp(1 - shadow_distance / 1.6, 0, 1);
             color = shade(color, -0.24 * cast_weight * shadow * shadow);
             if (opts.focused and !opts.disabled) {
@@ -109,7 +113,7 @@ fn paintShaded(renderer: *Renderer, box: Rect, opts: Options, tokens: theme.Them
             }
             const knob_distance = sdf.sdRoundedBox(x, y, thumb_x, inset, side, side, thumb_radius);
             const knob_coverage = sdf.coverage(knob_distance * scale);
-            const knob_y = std.math.clamp((y - inset) / side, 0, 1);
+            const knob_y = std.math.clamp(rig.fall(x - thumb_x, y - inset, side, side), 0, 1);
             const knob_rim = 1 - std.math.clamp(-knob_distance / 0.7, 0, 1);
             const knob = shade(thumb, 0.10 * (1 - knob_y) - 0.04 * knob_y - 0.09 * knob_rim * knob_y);
             // Mix premultiplied layers before applying disabled opacity once.

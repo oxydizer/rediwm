@@ -365,3 +365,63 @@ test "allocation failures leave the strip intact" {
     };
     try testing.checkAllAllocationFailures(testing.allocator, Case.run, .{});
 }
+
+test "grid swaps a split column as a unit or exchanges just its chosen member" {
+    var strip: Strip = .{};
+    defer strip.deinit(testing.allocator);
+    const a = member(1);
+    const b = member(2);
+    const c = member(3);
+    const offscreen = member(4);
+    const members = [_]Member{ a, b, c, offscreen };
+    try strip.sync(testing.allocator, &members, screen, 10, .{});
+    strip.remove(testing.allocator, c.key);
+    try testing.expect(try strip.insertDrop(testing.allocator, c, .{ .join = .{ .anchor = b.key, .side = .after } }, 0.5));
+    strip.setWeight(b.key, 2);
+    try strip.rearrange(testing.allocator);
+
+    const right = strip.adjacentWindows(a.key, .after).?;
+    try testing.expectEqual(b.key, right.first);
+    try testing.expectEqual(c.key, right.last);
+    try testing.expectEqual(a.key, strip.adjacentWindows(b.key, .before).?.first);
+    try testing.expect(strip.adjacentWindows(c.key, .after) == null);
+
+    var columns = try strip.clone(testing.allocator);
+    defer columns.deinit(testing.allocator);
+    try testing.expect(columns.moveColumn(a.key, .after));
+    try columns.rearrange(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), columns.locate(b.key).?.column);
+    try testing.expectEqual(@as(usize, 0), columns.locate(c.key).?.column);
+    try testing.expectEqual(@as(usize, 1), columns.locate(a.key).?.column);
+
+    for ([_]Key{ b.key, c.key }) |selected| {
+        var individual = try strip.clone(testing.allocator);
+        defer individual.deinit(testing.allocator);
+        const selected_box = individual.rectangle(selected).?;
+        const a_box = individual.rectangle(a.key).?;
+        const untouched = if (selected.id == b.key.id) c.key else b.key;
+        const untouched_box = individual.rectangle(untouched).?;
+        try testing.expect(individual.swapMembers(a.key, selected));
+        try individual.rearrange(testing.allocator);
+        try testing.expectEqual(selected_box, individual.rectangle(a.key).?);
+        try testing.expectEqual(a_box, individual.rectangle(selected).?);
+        try testing.expectEqual(untouched_box, individual.rectangle(untouched).?);
+    }
+}
+
+test "grid swap refuses a member too large for the destination slot" {
+    var strip: Strip = .{};
+    defer strip.deinit(testing.allocator);
+    var a = member(1);
+    a.min_height = 450;
+    const b = member(2);
+    const c = member(3);
+    try strip.sync(testing.allocator, &.{ a, b, c }, screen, 10, .{});
+    strip.remove(testing.allocator, c.key);
+    try testing.expect(try strip.insertDrop(testing.allocator, c, .{ .join = .{ .anchor = b.key, .side = .after } }, 0.5));
+    try strip.rearrange(testing.allocator);
+    try testing.expect(!strip.swapMembers(a.key, b.key));
+    try testing.expect(!strip.swapMembers(a.key, c.key));
+    try testing.expectEqual(@as(usize, 0), strip.locate(a.key).?.column);
+    try testing.expectEqual(@as(usize, 1), strip.locate(b.key).?.column);
+}

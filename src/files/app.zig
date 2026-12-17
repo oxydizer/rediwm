@@ -267,6 +267,7 @@ pub const App = struct {
     menu: ?MenuKind = null,
     menu_run_first: bool = false,
     menu_x: f64 = 0,
+    menu_preferred_width: f64 = 0,
     menu_y: f64 = 0,
     menu_selected: usize = 0,
     /// Set when a file menu opens in the Trash: whether Restore applies.

@@ -342,6 +342,10 @@ pub const Theme = struct {
     border_glow_depth: f32 = 3.0, // how far it bleeds inward past the 1 px ring
     shadow_size: f32 = 24.0, // blur/softness radius, logical px
     shadow_offset_y: f32 = 8.0, // vertical offset, logical px
+    /// Drop the window shadow away from `relief_light_angle` instead of
+    /// straight down: `shadow_offset_y` turns with the light (`ui/light.zig`),
+    /// so at the default 135° the shadow is where it always was.
+    shadow_follows_light: bool = false,
     /// Neumorphic relief of buttons, fields and inset panels (`ui/relief.zig`):
     /// each casts a dark and a light shadow shifted `relief_depth` logical px
     /// from its edge, away from and toward the light. 0 turns relief off.
@@ -620,6 +624,12 @@ pub const Theme = struct {
 
     pub fn sidebarHover(theme: Theme) [4]f32 {
         return theme.app_sidebar_hover orelse theme.app_item_hover;
+    }
+
+    /// The window shadow's offset from the window, logical px (x, y).
+    pub fn shadowOffset(theme: Theme) [2]f32 {
+        if (!theme.shadow_follows_light) return .{ 0, theme.shadow_offset_y };
+        return @import("light.zig").Rig.of(theme.relief_light_angle).offset(0, theme.shadow_offset_y);
     }
 
     pub fn controlFocusColor(theme: Theme) [4]f32 {

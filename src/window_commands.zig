@@ -13,11 +13,13 @@ const undo = @import("undo.zig");
 const Slot = @import("ui").window_chrome.Slot;
 const wlr = @import("wlroots");
 const panorama = @import("world/panorama.zig");
+const swaps = @import("window_command_swaps.zig");
 
 /// What a control band segment (or a window grid cell) does.
 pub const Command = union(enum) {
     layout: snap.Layout,
     screen_tile: snap.Tile,
+    swap: swaps.Swap,
     minimize,
     restore,
 };
@@ -25,6 +27,7 @@ pub const Command = union(enum) {
 /// What `slot` does to `toplevel` now: its tile or maximize, or Restore
 /// (`.floating`) when the window is already there. `.bottom` toggles minimize.
 /// A minimized window only accepts Restore from that same bottom segment.
+/// A side or corner can swap with an occupied neighbour in a horizontal strip.
 /// Null when the slot does nothing for this window: a dialog or a
 /// fixed-size window cannot tile or maximize, and a scrolling strip snap
 /// that would not land on the tile's side (a lone window becomes the first
@@ -41,6 +44,10 @@ pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
         .top_right => .{ .tiled = .top_right },
         .bottom_left => .{ .tiled = .bottom_left },
         .bottom_right => .{ .tiled = .bottom_right },
+    };
+    if (swaps.resolve(toplevel, slot)) |result| return switch (result) {
+        .ready => |swap| .{ .swap = swap },
+        .unavailable => null,
     };
     if (!canTile(toplevel)) return null;
     if (toplevel.layout().eql(wanted)) return .{ .layout = .floating };
@@ -69,6 +76,7 @@ pub fn run(server: *Server, toplevel: *Toplevel, command: Command) void {
     switch (command) {
         .layout => |target| setLayout(server, toplevel, target),
         .screen_tile => |tile| setLayoutRouted(server, toplevel, .{ .tiled = tile }, false),
+        .swap => |swap| swaps.run(toplevel, swap),
         .minimize => toplevel.minimize(),
         .restore => toplevel.restore(),
     }
@@ -82,6 +90,7 @@ pub fn landing(server: *Server, toplevel: *Toplevel, command: Command) ?wlr.Box 
     if (!toplevel.in_world or toplevel.minimized or toplevel.isFullscreen()) return null;
     const target = switch (command) {
         .minimize, .restore => return null,
+        .swap => |swap| return swap.box,
         .screen_tile => |tile| return tileBox(toplevel, tile),
         .layout => |layout| layout,
     };
