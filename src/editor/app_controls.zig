@@ -58,8 +58,20 @@ fn nearestButton(self: *App, x: f64, y: f64) f32 {
         }
         return nearest;
     }
+    const resolved = self.editorLayout();
+    const rail = resolved.search_rail;
+    nearest = @min(nearest, button.sampleProximity(
+        .{ .x = @floatCast(rail.x), .y = @floatCast(rail.y), .w = @floatCast(rail.w), .h = @floatCast(rail.h) },
+        @floatCast(x), @floatCast(y),
+        .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) },
+    ).distance);
+    const drop = resolved.search_drop;
+    nearest = @min(nearest, button.sampleProximity(
+        .{ .x = @floatCast(drop.x), .y = @floatCast(drop.y), .w = @floatCast(drop.w), .h = @floatCast(drop.h) },
+        @floatCast(x), @floatCast(y),
+        .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) },
+    ).distance);
     if (self.find_open) {
-        const resolved = self.editorLayout();
         // Search fields use the same proximity reach as their adjacent buttons.
         for ([_]SearchControl{ .query, .replacement }) |control| {
             if (control == .replacement and !self.replace_open) continue;
@@ -72,7 +84,7 @@ fn nearestButton(self: *App, x: f64, y: f64) f32 {
             nearest = @min(nearest, sample.distance);
         }
 
-        const controls = [_]SearchControl{ .next, .toggle, .close, .replace, .replace_all };
+        const controls = [_]SearchControl{ .previous, .next, .toggle, .replace, .replace_all };
         for (controls) |control| {
             if (!self.replace_open and (control == .replace or control == .replace_all)) continue;
             const box = app_search.searchBoxInLayout(resolved, control);
@@ -144,7 +156,7 @@ pub fn hoverTarget(self: *App) Hover {
         return .none;
     }
     if (self.menu_open) return .none;
-    if (self.find_open) if (self.searchHit(self.px, self.py)) |hit| return .{ .search = hit };
+    if (self.searchHit(self.px, self.py)) |hit| return .{ .search = hit };
     return .none;
 }
 

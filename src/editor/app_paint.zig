@@ -314,7 +314,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     const geometry = self.editorLayout();
     fill(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h), tokens.app_bg);
     if (!self.strip_in_titlebar) paintStrip(self, cr);
-    if (self.find_open) self.paintSearch(cr);
+    self.paintSearch(cr, geometry);
+    @import("search_drawer.zig").paint(self, cr, geometry);
     self.layouts.beginFrame();
     const viewport = self.port();
     viewport.clamp();
@@ -392,6 +393,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         ui.statusSize(),
         false,
     );
+    @import("app_search.zig").paintTooltip(self, cr, geometry);
     if (self.menu_open) self.paintMenu(cr);
     if (self.close_tab != null) self.paintClose(cr);
 }
