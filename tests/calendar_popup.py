@@ -101,7 +101,9 @@ def run(scale, gold=False, top=False, popup_only=False):
                 clock_box = ui.panel_target("taskbar", "taskbar/clock")["global_box"]
                 clock = (clock_box["x"] + clock_box["width"] // 2, clock_box["y"] + clock_box["height"] // 2)
                 assert ipc.hit_test(*clock)["widget"] == "clock"
+                ipc.wait_for_widget_absent("calendar/today")
                 ui.panel_click("taskbar", "taskbar/clock")
+                ipc.wait_for_widget_state("calendar/today", "visible", True)
                 ipc.wait_for_frame()
                 point = (clock[0], bar["y"] + bar["height"] + 50 if top else bar["y"] - 50)
                 hit = ipc.hit_test(*point)
@@ -121,15 +123,17 @@ def run(scale, gold=False, top=False, popup_only=False):
                 assert ImageChops.difference(original, following).getbbox(), "month did not change"
                 ipc.key_down_up(105)
                 assert not ImageChops.difference(original, capture()).getbbox(), "previous month did not restore calendar"
-                # Mouse arrows, then header to return to today's month.
-                ipc.click_at(origin[0] + 330, origin[1] + 132)
-                assert ImageChops.difference(original, capture()).getbbox()
-                ipc.click_at(origin[0] + 100, origin[1] + 50)
-                # The header band lights while the pointer is over it, so
-                # park the cursor back where `original` was taken (on the
-                # taskbar clock) before comparing pixels.
-                ipc.move_cursor(*clock)
-                assert not ImageChops.difference(original, capture()).getbbox()
+                # The painted Calendar controls expose their own widget IDs.
+                # Park on the clock before image comparison to exclude hover glow.
+                for destination in ("previous_month", "today"):
+                    ui.panel_click("calendar", "next_month")
+                    ipc.move_cursor(*clock)
+                    assert ImageChops.difference(original, capture()).getbbox(), "Next did not change month"
+                    ui.panel_click("calendar", destination)
+                    ipc.move_cursor(*clock)
+                    assert not ImageChops.difference(original, capture()).getbbox(), (
+                        f"{destination} did not restore the original month"
+                    )
                 # Save an isolated output preview for visual inspection.
                 preview = Path(f"/tmp/rediwm-calendar-{'gold-' if gold else ''}{'top-' if top else ''}{scale}.png")
                 preview.unlink(missing_ok=True)
@@ -142,6 +146,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                     ipc.wait_for_frame()
                     assert ipc.hit_test(*point)["target_type"] == "calendar"
                 ipc.key_down_up(1)
+                ipc.wait_for_widget_absent("calendar/today")
                 # The calendar opens over the clock wherever the taskbar puts it.
                 cfg_path = tmp / "rediwm-config.toml"
                 plain_cfg = cfg_path.read_text()
@@ -438,7 +443,7 @@ if __name__ == "__main__":
     parser.add_argument("--scale", default="1")
     parser.add_argument("--gold", action="store_true")
     parser.add_argument("--top", action="store_true")
-    parser.add_argument("--popup-only", action="store_true")
+    parser.add_argument("--popup-only", action="store_true", help="Run popup checks without locale fixtures")
     parser.add_argument("--locale-only", action="store_true")
     parser.add_argument("--world-clocks-only", action="store_true")
     args = parser.parse_args()
@@ -449,4 +454,5 @@ if __name__ == "__main__":
         run(args.scale, args.gold, args.top, args.popup_only)
         if not args.popup_only:
             world_clocks()
-    regional_names(args.scale)
+    if not args.popup_only:
+        regional_names(args.scale)
