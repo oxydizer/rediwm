@@ -13,9 +13,13 @@ Built in Zig and C, with its own shell, toolkit, and apps.
 
 ![The RediWM desktop with Start projected over a group of Files, Editor, and Terminal tabs](docs/screenshots/hero.png)
 
-**Watch RediWM 0.4 in motion.** A 99-second tour by Alex.
+**Watch RediWM 0.4 in motion.**
 
-https://github.com/user-attachments/assets/fa91e35b-5c8f-4b50-9b56-be5c77af08da
+
+
+https://github.com/user-attachments/assets/c178aa61-dca9-4b3a-85f0-e080396f6baf
+
+
 
 <a name="whats-new"></a>
 <a name="features"></a>
