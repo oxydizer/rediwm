@@ -39,7 +39,7 @@ def run():
             'xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks" '
             'xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">' + entries + '</xbel>\n')
         config = tmp / "config.toml"
-        config.write_text('[compositor]\nxwayland = false\n')
+        config.write_text('[ipc]\\nautomation = true\\n[compositor]\nxwayland = false\n')
         env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory,
                    XDG_CONFIG_HOME=str(tmp / "config"), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CACHE_HOME=str(tmp / "cache"), XDG_STATE_HOME=str(tmp / "state"),
