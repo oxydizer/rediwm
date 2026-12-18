@@ -68,6 +68,7 @@ let
       ../build.zig
       ../build.zig.zon
       ../build
+      ../lib/widget_toolkit
       ../src
       ../protocol
       ../assets
