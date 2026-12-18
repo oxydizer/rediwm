@@ -21,7 +21,9 @@ def run(scale):
                    WLR_RENDERER_ALLOW_SOFTWARE="1", LANG="C", LC_ALL="C")
         compositor, log = spawn_compositor(
             tmp, scale=str(scale), env_extra=env,
-            config_content=('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
+            # The screenshot crop uses the static client box. Canvas mode
+            # projects that world-space box through an independent camera.
+            config_content=('[compositor]\nxwayland = false\ndesktop_mode = "classic"\nfocus_zoom = "keep"\n'
                             '[animations]\nenabled = false\n'
                             '[theme]\napp_bg = "#193151"\nwindow_fg = "#f0d86a"\n'),
             binary=os.environ.get("REDIWM_TEST_BINARY"))
@@ -76,7 +78,9 @@ def run(scale):
                         for pixel in frame.getdata()
                     ) else None
 
-                zero = wait_for(initial_readout, "initial zero was not painted")
+                zero = wait_for(initial_readout, lambda: (
+                    f"initial zero was not painted: box={box()}, center={readout().getpixel((2, 30))}"
+                ))
 
                 def clear():
                     assert ipc.get_input_state()["keyboard_focused_window_id"] == win["id"], "Calculator lost keyboard focus"
