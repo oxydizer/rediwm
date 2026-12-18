@@ -10,6 +10,7 @@ import time
 from PIL import Image
 
 from ipc_client import stop_process
+from terminal_menu import click_titlebar_option
 from ui_driver import UIDriver
 from xwayland_support import wait_for
 
@@ -131,13 +132,7 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         ipc.click_at(*two, button=0x112)
         wait_for(lambda: pasted() == b"twoother client", "middle click did not paste another client's selection")
 
-        debug = ipc.get_window_debug(wid)
-        chrome = debug["chrome_box"]
-        ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
-        ipc.wait_for_frame()
-        ipc.move_cursor(client["x"] + 55, client["y"] + 124)  # Options.
-        ipc.wait_for_frame()
-        ipc.click_at(client["x"] + 265, client["y"] + 124)  # Auto copy selection.
+        click_titlebar_option(ipc, wid, "auto_copy")
 
         state = tmp / "state/rediwm/terminal-auto-copy-selection"
         wait_for(lambda: state.exists() and state.read_text() == "false\n",
@@ -236,13 +231,7 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
 
     def toggle(wid, enabled):
         focus(wid)
-        debug = ipc.get_window_debug(wid)
-        chrome, client = debug["chrome_box"], debug["client_box"]
-        ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
-        ipc.wait_for_frame()
-        ipc.move_cursor(client["x"] + 55, client["y"] + 124)
-        ipc.wait_for_frame()
-        ipc.click_at(client["x"] + 265, client["y"] + 124)
+        click_titlebar_option(ipc, wid, "auto_copy")
         wait_for(lambda: state.read_text().strip() == str(enabled).lower(), "toggle was not saved")
 
     try:

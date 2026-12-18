@@ -186,7 +186,7 @@ fn disabled(self: *App, item: Item) bool {
     };
 }
 
-/// Describe the open terminal context menu using the same rows as hit testing.
+/// Describe the active RediTerm menu using the same rows as hit testing.
 pub fn inspectionSnapshot(self: *App, allocator: std.mem.Allocator, titlebar_height: i32, _: u32, _: u32) !ui.client_inspection.Snapshot {
     const inspection = ui.client_inspection;
     const title: f64 = @floatFromInt(titlebar_height);
@@ -206,9 +206,11 @@ pub fn inspectionSnapshot(self: *App, allocator: std.mem.Allocator, titlebar_hei
         .entries_offset = 0,
         .entries_total = 0,
     };
-    if (self.menu.kind != .terminal or self.close_dialog.target != null or self.suspended or self.closed) return result;
+    const kind = self.menu.kind orelse return result;
+    if (self.close_dialog.target != null or self.suspended or self.closed) return result;
 
-    const panel = mainPanel(self, .terminal);
+    const main = mainPanel(self, kind);
+    const panel = if (self.menu.options_open) optionsPanel(self, main).panel else main;
     const rows = try allocator.alloc(inspection.MenuRow, panel.items.len);
     for (panel.items, rows, 0..) |item, *row, i| {
         const box = rowFor(panel.box, panel.items.len, i);
@@ -218,7 +220,11 @@ pub fn inspectionSnapshot(self: *App, allocator: std.mem.Allocator, titlebar_hei
             .enabled = box.w > 0 and box.h > 0 and !disabled(self, item),
         };
     }
-    result.menu = .{ .kind = "terminal_context", .rows = rows };
+    const menu_kind: []const u8 = switch (kind) {
+        .terminal => "terminal_context",
+        .titlebar => if (self.menu.options_open) "terminal_options" else "terminal_titlebar",
+    };
+    result.menu = .{ .kind = menu_kind, .rows = rows };
     return result;
 }
 

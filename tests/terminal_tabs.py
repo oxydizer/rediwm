@@ -7,6 +7,7 @@ import sys
 
 from ipc_client import stop_process
 from screenshot_tool import screenshot_shortcut
+from terminal_menu import click_titlebar_option, open_titlebar_menu
 from xwayland_support import wait_for
 
 
@@ -94,21 +95,16 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
         return b["x"] + min(18, b["width"] // 2), b["y"] + b["height"] // 2
 
     def toggle_paste(wid, pointer=False):
-        b = ipc.get_window_debug(wid)
-        ipc.click_at(b["chrome_box"]["x"] + 18, b["chrome_box"]["y"] + b["titlebar_height"] // 2)
-        ipc.wait_for_frame()
         if pointer:
-            client = b["client_box"]
-            ipc.move_cursor(client["x"] + 55, client["y"] + 124)  # Options.
-            ipc.wait_for_frame()
-            ipc.click_at(client["x"] + 265, client["y"] + 156)  # Paste with Ctrl+V.
-        else:
-            for _ in range(4):
-                ipc.key_down_up(108)  # Down to Options.
-            ipc.key_down_up(106)  # Right opens the submenu.
-            ipc.key_down_up(108)
-            ipc.key_down_up(108)  # Down to Paste with Ctrl+V.
-            ipc.key_down_up(28)
+            click_titlebar_option(ipc, wid, "ctrl_v_paste")
+            return
+        open_titlebar_menu(ipc, wid)
+        for _ in range(4):
+            ipc.key_down_up(108)  # Down to Options.
+        ipc.key_down_up(106)  # Right opens the submenu.
+        ipc.key_down_up(108)
+        ipc.key_down_up(108)  # Down to Paste with Ctrl+V.
+        ipc.key_down_up(28)
 
     def expect_file(name, expected):
         path = work / name
