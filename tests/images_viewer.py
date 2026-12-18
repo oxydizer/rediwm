@@ -240,9 +240,16 @@ def run(scale):
                 key(1)    # Cancel
                 assert target.exists()
                 key(111)
-                key(15)   # Tab: permanent-delete checkbox
-                key(57)   # Space: check
-                key(15)   # Tab: confirm
+                key(15)   # Reveal keyboard focus on Cancel.
+                ipc.key(42, True)
+                try:
+                    key(15)  # Shift+Tab to the permanent-delete checkbox.
+                finally:
+                    ipc.key(42, False)
+                key(57)
+                assert target.exists(), "checking permanent deletion acted before confirmation"
+                key(15)   # Cancel.
+                key(15)   # Destructive action.
                 key(28)
                 wait_for(lambda: not target.exists(), "permanent delete did not remove fixture")
                 deleting.wait(timeout=5)
