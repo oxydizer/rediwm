@@ -4244,10 +4244,6 @@ msgstr ""
 msgid "Fixed desktop icons"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Flames while resizing windows"
-msgstr ""
-
 #: src/control_center/sections/desktop_panorama.zig
 msgid "Flat"
 msgstr ""
@@ -4614,6 +4610,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Glow while moving windows"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Glow while resizing windows"
 msgstr ""
 
 #: src/control_center/sections/network.zig
