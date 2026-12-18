@@ -566,9 +566,21 @@ enabled = false
                 wait_for(lambda: frame(a)[2] > halves[a][2], "resize split key")
                 action("resize_split_left", a)
                 expect(a, halves[a])
+                def focus_float_target():
+                    ipc.focus_window(a)
+                    wait_for(lambda: (ipc.get_focused_window() or {}).get("id") == a,
+                             "focus window A before toggling floating")
+
+                focus_float_target()
                 chord("v")
-                wait_for(lambda: ipc.get_window_debug(a)["client_box"]["width"] == 400, "float restore")
+                try:
+                    wait_for(lambda: ipc.get_window_debug(a)["client_box"]["width"] == 400, "float restore")
+                except AssertionError:
+                    raise AssertionError(("float restore", win(a), win(b),
+                                          ipc.get_window_debug(a)["client_box"],
+                                          ipc.get_input_state()["keyboard_focused_window_id"])) from None
                 wait_for(lambda: frame(b)[2] > halves[b][2], "remaining tile fills area")
+                focus_float_target()
                 chord("v")
                 expect(a, halves[a])
                 expect(b, halves[b])
