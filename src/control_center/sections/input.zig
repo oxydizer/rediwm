@@ -19,6 +19,8 @@ const gpa = @import("../../main.zig").gpa;
 const config = @import("config");
 const libinput = @import("../../libinput.zig");
 
+var next_touch_save_generation: u64 = 0;
+
 const bool_keys = [_][]const u8{ "natural_scroll", "left_handed", "tap_to_click", "tap_drag", "disable_while_typing" };
 
 const default_speed_step: f32 = 0.1;
@@ -54,6 +56,7 @@ pub const Section = struct {
     touch_children: [5]Widget = undefined,
     touch_header_children: [2]Widget = undefined,
     touch_output_row_children: [2]Widget = undefined,
+    touch_save_generation: u64 = 0,
     touch_status_buf: [192]u8 = undefined,
     touch_ids: []u64 = &.{},
     touch_labels: [][]const u8 = &.{},
@@ -686,6 +689,7 @@ fn enumerateTouch(section: *Section) void {
         if (std.mem.indexOfScalar(u64, section.touch_ids, token) != null) return;
     }
     section.touch_selected = if (found > 0) ids[0] else null;
+    section.touch_save_generation = 0;
     section.touch_status = .none;
 }
 
@@ -735,6 +739,7 @@ fn onTouchscreenPicked(owner: ?*anyopaque, generation: usize, index: usize) void
     const token = section.touch_ids[index];
     if (section.input.touch.findDevice(token) == null) return refresh(section);
     section.touch_selected = token;
+    section.touch_save_generation = 0;
     section.touch_status = .none;
     refresh(section);
 }
@@ -746,7 +751,7 @@ fn onTouchOutputPicked(owner: ?*anyopaque, id: usize, index: usize) void {
     const device = (if (section.touch_selected) |token| section.input.touch.findDevice(token) else null) orelse return refresh(section);
     const identity = device.persistentId() orelse return refresh(section);
     const chosen: ?[]const u8 = if (index == 0) null else section.touch_output_names[index];
-    saveTouchMapping(section, device.id, identity, chosen);
+    saveTouchMapping(section, identity, chosen);
 }
 
 fn onTouchReset(owner: ?*anyopaque, id: usize) void {
@@ -754,22 +759,25 @@ fn onTouchReset(owner: ?*anyopaque, id: usize) void {
     const device = selectedTouch(section, id) orelse return refresh(section);
     const identity = device.persistentId() orelse return refresh(section);
     if (device.configuredOutput() == null) return refresh(section);
-    saveTouchMapping(section, device.id, identity, null);
+    saveTouchMapping(section, identity, null);
 }
 
-fn saveTouchMapping(section: *Section, token: u64, identity: []const u8, output: ?[]const u8) void {
+fn saveTouchMapping(section: *Section, identity: []const u8, output: ?[]const u8) void {
     const server = section.input.server;
+    next_touch_save_generation += 1;
+    const generation = next_touch_save_generation;
+    section.touch_save_generation = generation;
     section.touch_status = .none;
-    config_apply.setTouchOutputForSettings(server, identity, output, token, touchMappingSaved) catch |err|
-        return touchMappingSaved(server, token, err);
+    config_apply.setTouchOutputForSettings(server, identity, output, generation, touchMappingSaved) catch |err|
+        return touchMappingSaved(server, generation, err);
     refresh(section);
 }
 
-fn touchMappingSaved(server: *Server, token: u64, result: anyerror!void) void {
-    // The panel may close or select another device while disk I/O runs.
+fn touchMappingSaved(server: *Server, generation: u64, result: anyerror!void) void {
+    // Ignore old completions after another request, device selection or panel close.
     const cc = server.input.open_control_center orelse return;
     const section = &cc.input;
-    if (section.touch_selected != token) return;
+    if (section.touch_save_generation != generation) return;
     section.touch_status = if (result) |_| .none else |err| if (err == error.UnknownOutput) .unknown_output else .save_failed;
     refresh(section);
 }
