@@ -71,9 +71,6 @@ def run():
                 ipc.action('open_control_center')
                 time.sleep(.3)
 
-                def widgets():
-                    return ipc.get_widget_tree("control_center")["widgets"]
-
                 def click(widget):
                     panel = ipc.get_shell_state()["control_center"]["box"]
                     box = widget["box"]
@@ -102,7 +99,8 @@ def run():
                 def loaded(name):
                     return f"Loaded cursor theme '{name}'" in (tmp / "compositor.log").read_text()
 
-                click(next(w for w in widgets() if w["label"] == "Appearance"))
+                UIDriver(ipc).click("control_center/settings_sidebar/nav/appearance", panel="control_center")
+                time.sleep(.2)
                 assert not cursor_select()["is_disabled"]
                 # System default, both bundled families, then third-party fixtures.
                 pick("default")

@@ -37,32 +37,27 @@ def run():
         process, log = spawn_compositor(tmp, config_content=config, env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
         try:
             with IPCClient(tmp, timeout=15) as ipc:
-                ipc.action('open_control_center')
-                time.sleep(0.3)
+                ui = UIDriver(ipc)
 
                 def widgets():
                     return ipc.get_widget_tree("control_center")["widgets"]
 
-                def click(widget):
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    box = widget["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(0.2)
+                def appearance():
+                    ipc.action("open_control_center")
+                    ui.wait_settled("control_center")
+                    ui.click("control_center/settings_sidebar/nav/appearance", panel="control_center")
 
                 def slider(name):
-                    ui = UIDriver(ipc)
                     ui.open_disclosure("window_chrome")
-                    return ui.scroll_into_view(name)
+                    ui.scroll_into_view(name)
+                    return ui.panel_target("control_center", f"control_center/settings_content/appearance/{name}")
 
                 def click_at_fraction(name, fraction):
                     target = slider(name)
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    box = target["box"]
-                    # The far end of the track is a hair inside its box.
-                    x = box["width"] - 2 if fraction >= 1 else box["width"] * fraction
-                    ipc.click_at(round(panel["x"] + box["x"] + x),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
+                    width = target["global_box"]["width"]
+                    # The endpoint is two logical pixels inside the fresh box.
+                    at_x = (width - 2) / width if fraction == 1 else fraction
+                    ui.panel_click("control_center", target["path"], at={"x": at_x, "y": 0.5})
                     time.sleep(0.3)
 
                 def saved():
@@ -71,7 +66,7 @@ def run():
                 def has_label(text):
                     return any(w.get("label") == text for w in widgets())
 
-                click(next(w for w in widgets() if w["label"] == "Appearance"))
+                appearance()
 
                 # Both sliders live in the chrome card; darkness starts at 0% on the stock tint.
                 assert slider("chrome_opacity") is not None, "opacity slider missing"
@@ -125,9 +120,7 @@ def run():
                 # Persists across reopening.
                 ipc.close_panel("control_center")
                 ipc.wait_for("control_center_closed", timeout_ms=5000)
-                ipc.action('open_control_center')
-                time.sleep(0.3)
-                click(next(w for w in widgets() if w["label"] == "Appearance"))
+                appearance()
                 _ = slider("chrome_darkness")
                 assert has_label(shown), f"persisted {shown} darkness not shown on reopen"
 

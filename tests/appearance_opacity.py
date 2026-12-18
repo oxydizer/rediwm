@@ -33,26 +33,28 @@ def run(external_theme: bool):
         process, log = spawn_compositor(tmp, config_content=config, env_extra=env)
         try:
             with IPCClient(tmp, timeout=15) as ipc:
-                ipc.action('open_control_center')
-                time.sleep(0.3)
+                ui = UIDriver(ipc)
+                slider_path = "control_center/settings_content/appearance/chrome_opacity"
 
                 def widgets():
                     return ipc.get_widget_tree("control_center")["widgets"]
 
-                def click(widget):
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    box = widget["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(0.2)
-
                 def appearance():
-                    click(next(w for w in widgets() if w["label"] == "Appearance"))
+                    ipc.action("open_control_center")
+                    ui.wait_settled("control_center")
+                    ui.click("control_center/settings_sidebar/nav/appearance", panel="control_center")
 
                 def opacity_slider():
-                    ui = UIDriver(ipc)
                     ui.open_disclosure("window_chrome")
-                    return ui.scroll_into_view("chrome_opacity")
+                    ui.scroll_into_view("chrome_opacity")
+                    return ui.panel_target("control_center", slider_path)
+
+                def click_at_fraction(fraction):
+                    # The endpoint is two logical pixels inside the fresh box.
+                    width = opacity_slider()["global_box"]["width"]
+                    at_x = (width - 2) / width if fraction == 1 else fraction
+                    ui.panel_click("control_center", slider_path, at={"x": at_x, "y": 0.5})
+                    time.sleep(0.3)
 
                 def saved_window_bg():
                     raw = tomllib.loads(theme_path.read_text())["theme"]["window_bg"]
@@ -68,30 +70,21 @@ def run(external_theme: bool):
                 assert abs(saved_window_bg() - 0.98) < 0.02
 
                 # Click at ~50% of the slider track width
-                panel = ipc.get_shell_state()["control_center"]["box"]
-                sbox = slider["box"]
-                target_x = round(panel["x"] + sbox["x"] + sbox["width"] * 0.5)
-                target_y = round(panel["y"] + sbox["y"] + sbox["height"] / 2)
-                ipc.click_at(target_x, target_y)
-                time.sleep(0.3)
+                click_at_fraction(0.5)
 
                 alpha_50 = saved_window_bg()
                 assert 0.40 <= alpha_50 <= 0.60, f"Expected around 0.50, got {alpha_50}"
                 assert any(w.get("label") == f"{round(alpha_50 * 100)}%" for w in widgets()), "50% label not found"
 
                 # Click at ~75% of the slider track width
-                target_x_75 = round(panel["x"] + sbox["x"] + sbox["width"] * 0.75)
-                ipc.click_at(target_x_75, target_y)
-                time.sleep(0.3)
+                click_at_fraction(0.75)
 
                 alpha_75 = saved_window_bg()
                 assert 0.70 <= alpha_75 <= 0.80, f"Expected around 0.75, got {alpha_75}"
                 assert any(w.get("label") == f"{round(alpha_75 * 100)}%" for w in widgets()), "75% label not found"
 
-                # Drag all the way to 100%
-                target_x_100 = round(panel["x"] + sbox["x"] + sbox["width"] - 2)
-                ipc.click_at(target_x_100, target_y)
-                time.sleep(0.3)
+                # Click the far end of the track.
+                click_at_fraction(1.0)
 
                 alpha_100 = saved_window_bg()
                 assert abs(alpha_100 - 1.0) < 0.02, f"Expected 1.0, got {alpha_100}"
@@ -100,8 +93,6 @@ def run(external_theme: bool):
                 # Close and reopen Control Center, ensure setting persists
                 ipc.close_panel("control_center")
                 ipc.wait_for("control_center_closed", timeout_ms=5000)
-                ipc.action('open_control_center')
-                time.sleep(0.3)
                 appearance()
                 _ = opacity_slider()
                 assert any(w.get("label") == "100%" for w in widgets()), "Persisted 100% label not found on reopen"
