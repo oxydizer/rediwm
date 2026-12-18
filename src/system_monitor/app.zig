@@ -70,6 +70,7 @@ pub const App = struct {
     bar_drag: scrollbar.Drag = .{},
     last_scroll: f64 = 0,
     row_hover: ui.hover_glide.Glide = .{},
+    row_hover_sample_ms: i64 = 0,
     selections: std.ArrayList(Selection) = .empty,
 
     pub fn init(io: std.Io) !App {
@@ -529,6 +530,7 @@ pub const App = struct {
         self.row_hover.setTarget(now, hovered);
         const pixel = ui.anim.rasterPixelQuantum(@floatCast(self.density));
         if (self.row_hover.step(now, pixel, pixel / @as(f32, row_h))) self.dirty = true;
+        self.row_hover_sample_ms = now;
         if (self.model.selected) |identity| {
             const found = for (self.selections.items) |selection| {
                 if (selection.identity.eql(identity)) break true;
@@ -559,7 +561,9 @@ pub const App = struct {
     pub fn animationTimeout(self: *App, now: i64) ?u32 {
         if (self.suspended) return null;
         var timeout: ?u32 = if (self.bar.active) 16 else if (self.bar.deadline) |deadline| @intCast(@min(60000, @max(0, deadline - now))) else null;
-        if (self.row_hover.animating(now) or !self.card_anim.settled(now)) timeout = 16;
+        // Poll can read a later time than the paint loop sampled. Keep the
+        // timer alive until the sampled hover frame has reached its endpoint.
+        if (self.row_hover.animating(self.row_hover_sample_ms) or !self.card_anim.settled(now)) timeout = 16;
         for (self.selections.items) |selection| if (!selection.fade.animation.settled(now)) {
             timeout = if (timeout) |existing| @min(existing, 16) else 16;
             break;
