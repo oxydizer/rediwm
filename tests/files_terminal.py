@@ -16,6 +16,7 @@ import time
 
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from files_browser import wait_for
+from ui_driver import UIDriver
 
 MAGIC = 0x46543031
 VTERM_HASH = 'N-V-__8AAFwIBQAS1j3S14ozuJ18ebNtLQ-c5Kl6W4J7PoJt'
@@ -383,7 +384,7 @@ def ui_tests(tmp, home, env):
             # Default Files chrome: 42px above content, 26px footer.
             default_height = max(100, (box['height'] - 26 - 42) // 3)
             top = box['height'] - 26 - default_height
-            click(box['width'] - 49, top + 16)
+            UIDriver(ipc).client_click(ident, {'terminal': 'terminal_external'})
             wait_for(lambda: external_args.exists(), 'configured external terminal')
             assert external_cwd.read_text().strip() == str(target)
             assert external_args.read_bytes() == b'--flag\0two words\0'
@@ -595,8 +596,9 @@ def terminal_drop_test(tmp, home, env, list_view=False):
                 ipc.pointer_button(272, True)
                 ipc.pointer_button(272, False)
             if list_view:
-                width = ipc.get_window_debug(ident)['client_box']['width']
-                click(width - 144, 20)
+                ui = UIDriver(ipc)
+                ui.client_click(ident, 'list')
+                ui.wait_client(ident, lambda snap: snap['list_view'], what='Files List view')
             key(62)
             ready = home / (source.name + '-ready')
             ipc.type_text('printf ready > ' + shlex.quote(str(ready)))
