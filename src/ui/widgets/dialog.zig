@@ -62,7 +62,7 @@ pub const Confirmation = struct {
     frame: Rect,
     footer: Rect,
 
-    pub const options = @import("dialog_footer.zig").Options{ .arrangement = .fill, .gap = 10, .height = 38 };
+    pub const options = @import("widget_toolkit").dialog_footer.Options{ .arrangement = .fill, .gap = 10, .height = 38 };
 
     pub fn centered(width: i32, height: i32) Confirmation {
         const w: f32 = @floatFromInt(width);

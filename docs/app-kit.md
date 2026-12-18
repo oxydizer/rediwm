@@ -9,6 +9,8 @@ the compositor doesn't decorate windows).
 
 For INI settings, localized desktop entries and MIME associations, the
 same package exports a standalone [key_file module](key-file.md).
+For the first compositor-free widget package, see the
+[toolkit extraction plan](plans/widget-library.md).
 
 ## What you get
 

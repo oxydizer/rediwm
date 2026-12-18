@@ -158,6 +158,9 @@ pub fn build(b: *std.Build) void {
     // package; see docs/app-kit.md.
     const key_file_mod = b.addModule("key_file", .{ .root_source_file = b.path("src/key_file/mod.zig"), .target = target, .optimize = optimize });
     const ui_mod = b.addModule("ui", .{ .root_source_file = b.path("src/ui/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const widget_toolkit = b.dependency("widget_toolkit", .{ .target = target, .optimize = optimize })
+        .module("widget_toolkit");
+    ui_mod.addImport("widget_toolkit", widget_toolkit);
     ui_mod.addImport("key_file", key_file_mod);
     ui_mod.addImport("border_glow", border_glow_mod);
     ui_mod.addImport("i18n", i18n_mod);
@@ -431,6 +434,9 @@ pub fn build(b: *std.Build) void {
     const session_supervisor = session.session_supervisor;
 
     const zig_tests = tests.addZig(ctx, session);
+    const widget_toolkit_tests = b.addTest(.{ .root_module = widget_toolkit });
+    const run_widget_toolkit_tests = b.addRunArtifact(widget_toolkit_tests);
+    zig_tests.test_step.dependOn(&run_widget_toolkit_tests.step);
     const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
     b.step("test-key-file", "Test INI, desktop entries and MIME associations").dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_key_file_tests.step);

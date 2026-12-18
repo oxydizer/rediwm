@@ -65,7 +65,7 @@ pub const scrollbar = @import("widgets/scrollbar.zig");
 const taps_strip = 64;
 
 /// A logical-pixel clip rectangle, intersected as scroll containers nest.
-pub const ClipRect = struct { x: f32, y: f32, w: f32, h: f32 };
+pub const ClipRect = @import("widget_toolkit").Rect;
 
 /// A rounded box in logical pixels: the shape, or a limit on where its relief
 /// may land, for `Renderer.paintShapeRelief`.

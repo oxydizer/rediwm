@@ -111,7 +111,7 @@ pub const FocusZoom = enum { keep, boost, camera };
 /// one wider than the screen, or always center it.
 pub const ScrollCenter = enum { never, on_overflow, always };
 pub const SwitcherStyle = enum { linear, circular, cover_flow };
-/// Where a dialog's primary action sits (`ui/widgets/dialog_footer.zig`).
+/// Where a dialog's primary action sits (`ui.widgets.dialog_footer`).
 pub const DialogButtonOrder = @import("ui").widgets.dialog_footer.Order;
 
 /// How server-decorated windows offer minimize, maximize and tiling: the
