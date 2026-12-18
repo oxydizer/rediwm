@@ -295,7 +295,8 @@ def run():
                     assert tomllib.loads(config_file.read_text())["compositor"]["taskbar_items"] == json.loads(default_items)
                     assert clock_x() > 900
                 reset_theme(ipc)
-                assert "taskbar_items" not in tomllib.loads(config_file.read_text())["compositor"]
+                wait_for(lambda: "taskbar_items" not in tomllib.loads(config_file.read_text()).get("compositor", {}),
+                         "theme reset removed the explicit taskbar items on disk")
                 wait_for(lambda: clock_x() < 300, "reset did not restore the pack arrangement")
                 assert "wallpaper" not in cfg["compositor"]
                 assert "dark_mode" not in cfg["compositor"]
