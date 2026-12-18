@@ -83,6 +83,7 @@ def run(scale, gold=False, top=False):
                     def capture(name):
                         ipc.wait_for_frame()
                         path = tmp / (name + ".png")
+                        path.unlink(missing_ok=True)
                         ipc.screenshot(str(path))
                         with Image.open(path) as image:
                             return image.convert("RGB").copy()
