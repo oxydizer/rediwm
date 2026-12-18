@@ -81,7 +81,7 @@ def run():
                     # The menu is Files' own: its rows carry action ids in
                     # the window's snapshot, so the toggle is chosen by
                     # identity, never by a row offset.
-                    ui.wait_client(window, lambda s: s.get("menu", {}).get("kind") == "app",
+                    ui.wait_client(window, lambda s: (s.get("menu") or {}).get("kind") == "app",
                                    what="the app menu to open")
                     ui.client_click(window, {"menu": "auto_sizes"})
                     ui.wait_client(window, lambda s: s.get("menu") is None,
