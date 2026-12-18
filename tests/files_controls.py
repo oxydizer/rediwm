@@ -11,6 +11,7 @@ import time
 import zipfile
 
 from files_browser import wait_for
+from files_trash import fake_gio_empty
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,14 +58,10 @@ def run():
         helpers.mkdir()
         marker = tmp / "opened"
         opener = helpers / "gio"
-        opener.write_text('#!/bin/sh\n[ "$1" = "open" ] || exit 1\nprintf "%s" "$2" > "' + str(marker) + '"\n')
-        # Never invoke the real trash backend: it could include mounted trash.
-        empty_marker = tmp / "trash-emptied"
-        opener.write_text(opener.read_text().replace(
-            '[ "$1" = "open" ] || exit 1',
-            '[ "$1" = "trash" ] && [ "$2" = "--empty" ] && '
-            '[ "$#" = "2" ] && { printf emptied > "' + str(empty_marker) + '"; exit 0; }\n'
-            '[ "$1" = "open" ] || exit 1'))
+        trash_files = data / "Trash" / "files"
+        opener.write_text(
+            '#!/bin/sh\n' + fake_gio_empty(trash_files) +
+            '[ "$1" = "open" ] || exit 1\nprintf "%s" "$2" > "' + str(marker) + '"\n')
         opener.chmod(0o755)
         applications = data / "applications"
         applications.mkdir()
@@ -180,6 +177,52 @@ def run():
                 def title(value):
                     wait_for(lambda: windows() and windows()[0]["title"] == value + " — RediWM Files",
                              "navigation did not reach " + value)
+
+                def check_empty_trash_sidebar():
+                    # Empty Trash works from the sidebar while Home stays open.
+                    payload = trash_files / "empty-trash-fixture.txt"
+                    payload.write_text("keep until confirmed")
+                    info = trash_files.parent / "info"
+                    info.mkdir(mode=0o700, exist_ok=True)
+                    for path in (trash_files.parent, trash_files, info):
+                        path.chmod(0o700)
+                    metadata = info / (payload.name + ".trashinfo")
+                    metadata.write_text(
+                        "[Trash Info]\nPath=" + (home / payload.name).as_uri().removeprefix("file://")
+                        + "\nDeletionDate=2026-11-03T12:00:00\n")
+                    original_metadata = metadata.read_text()
+
+                    def trash_entry_unchanged(message):
+                        assert payload.is_file() and payload.read_text() == "keep until confirmed", message
+                        assert metadata.is_file() and metadata.read_text() == original_metadata, message
+
+                    def empty_trash_dialog():
+                        click(70, TRASH, button=273)
+                        key(108)  # Down: Open in New Window
+                        key(108)  # Down: Empty Trash…
+                        key(28)   # Open the confirmation, without executing it.
+                        trash_entry_unchanged("Trash changed before confirmation")
+
+                    empty_trash_dialog()
+                    key(1)  # Escape cancels.
+                    trash_entry_unchanged("Cancel changed Trash")
+                    title("Home")
+                    empty_trash_dialog()
+                    key(28)  # Unfocused Enter confirms; the first Tab would expose Cancel.
+                    try:
+                        wait_for(lambda: not any(trash_files.iterdir()) and not metadata.exists(),
+                                 "Confirmed Empty Trash left payloads or their metadata")
+                    except TimeoutError:
+                        print(f"TRASH STATE: payload={payload.exists()} metadata={metadata.exists()}")
+                        raise
+                    title("Home")
+
+                if "--empty-trash-only" in sys.argv:
+                    title("Home")
+                    trash_files.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    check_empty_trash_sidebar()
+                    print("PASS: Sidebar Empty Trash cancel and confirm")
+                    return
 
                 def opened(name):
                     wait_for(lambda: marker.exists() and marker.read_text() == str(home / name),
@@ -577,29 +620,11 @@ def run():
                 # Trash below Home opens the local trash, even before its first use.
                 click(70, TRASH)
                 title("Trash")
-                trash = tmp / "data" / "Trash" / "files"
-                assert trash.is_dir(), "Trash shortcut did not create an empty location"
+                assert trash_files.is_dir(), "Trash shortcut did not create an empty location"
                 click(70, HOME)
                 title("Home")
 
-                # Empty Trash is a sidebar action independent of the current folder.
-                def empty_trash_dialog():
-                    click(70, TRASH, button=273)
-                    key(108)  # Down: Open in New Window
-                    key(108)  # Down: Empty Trash…
-                    key(28)   # Open the confirmation, without executing it.
-                    assert not empty_marker.exists(), "Trash emptied before confirmation"
-
-                empty_trash_dialog()
-                key(1)  # Escape cancels.
-                assert not empty_marker.exists(), "Cancel emptied Trash"
-                title("Home")
-                empty_trash_dialog()
-                key(15)  # Tab skips the unavailable permanent-delete toggle.
-                key(28)
-                wait_for(empty_marker.exists, "Empty Trash did not invoke gio trash --empty")
-                empty_marker.unlink()
-                title("Home")
+                check_empty_trash_sidebar()
 
                 # Recent below Trash uses shared history, newest opened first,
                 # and opens real paths (including spaces and Unicode).
@@ -676,7 +701,7 @@ def run():
                 title("Home")
 
                 # Toolbar New popup is actionable with the keyboard.
-                click(934, 20)
+                click(NEW_X, 20)
                 key(28)
                 text("Toolbar Folder")
                 key(28)
@@ -684,7 +709,7 @@ def run():
 
                 # The client repeats held keys itself, at the compositor's
                 # repeat_info (default 25/s after 400 ms): 1.2 s is ~21 "a"s.
-                click(934, 20)
+                click(NEW_X, 20)
                 key(28)
                 action('key', {"keycode": 30, "pressed": True})
                 time.sleep(1.2)
@@ -1040,7 +1065,7 @@ def run():
                             ["git", "-C", str(worktree), "branch", "--show-current"],
                             env=dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")).decode().strip()
                     assert worktree_branch() == "linked"
-                    click(934, 20)  # New
+                    click(NEW_X, 20)  # New
                     key(103)  # Up wraps to the last row: New Branch…
                     key(28)
                     text("topic")
