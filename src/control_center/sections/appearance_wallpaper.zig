@@ -190,6 +190,9 @@ pub fn buildStrip(out: *Section, arena: std.mem.Allocator, pal: theme.Theme, cur
     const none: [4]f32 = .{ 0, 0, 0, 0 };
     for (0..count) |i| {
         const is_current = current_tile == i;
+        // Key automation to the file, not its position in the strip. Do not
+        // put the original absolute path into the widget tree.
+        const identity = std.hash.Crc32.hash(out.strip_entries[i].path);
         const ring: layout.RectStyle = .{ .color = none, .radius = 8, .border_width = 2, .border_color = pal.accent };
         const hover: layout.RectStyle = .{ .color = none, .radius = 8, .border_width = 2, .border_color = pal.border_soft };
         images[i] = .{.{
@@ -210,12 +213,14 @@ pub fn buildStrip(out: *Section, arena: std.mem.Allocator, pal: theme.Theme, cur
         }};
         checks[i] = .{.{
             .name = std.fmt.allocPrint(arena, "wallpaper_check_{d}", .{i}) catch "wallpaper_check",
+            .automation_id = std.fmt.allocPrint(arena, "wallpaper_check_path_{x:0>8}", .{identity}) catch null,
             .kind = .{ .checkbox = .{ .label = "", .checked = is_current, .owner = out, .on_change = &onStripCheck, .id = i } },
             .width = .{ .fixed = check_size },
             .height = .{ .fixed = check_size },
         }};
         tiles[i] = .{
             .name = std.fmt.allocPrint(arena, "wallpaper_tile_{d}", .{i}) catch "wallpaper_tile",
+            .automation_id = std.fmt.allocPrint(arena, "wallpaper_tile_path_{x:0>8}", .{identity}) catch null,
             .kind = .{ .row = .{
                 .background = if (is_current) ring else .{ .color = none },
                 .hover_background = if (is_current) ring else hover,

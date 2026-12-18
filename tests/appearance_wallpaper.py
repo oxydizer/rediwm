@@ -7,9 +7,11 @@ when the chosen file is missing. A scrolling strip of thumbnails with a tick
 box on the current image selects too, shows the folder a path wallpaper lives
 in, and "Choose folder" picks another."""
 from pathlib import Path
+import os
 import tempfile
 import time
 import tomllib
+import zlib
 
 from PIL import Image
 
@@ -18,6 +20,12 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
+PANEL = "control_center"
+APPEARANCE = f"{PANEL}/settings_content/appearance"
+
+
+def wallpaper_target(kind, path):
+    return f"wallpaper_{kind}_path_{zlib.crc32(os.fsencode(path)):08x}"
 
 AQUA = (20, 200, 190)
 STRIPES = (200, 60, 30)
@@ -83,23 +91,25 @@ def run():
                 def widgets():
                     return ipc.get_widget_tree("control_center")["widgets"]
 
+                ui = UIDriver(ipc)
+
                 def ensure_visible(widget):
                     if not widget.get("name"):
                         return widget
                     name = widget["name"]
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    box = widget["box"]
-                    viewport = next(w for w in widgets() if w["role"] == "scroll_container")["global_box"]
-                    y = panel["y"] + box["y"] + box["height"] / 2
+                    identity = widget.get("semantic_id") or name
+                    box = widget["global_box"]
+                    viewport = named("settings_content")["global_box"]
+                    y = box["y"] + box["height"] / 2
                     is_tile = name.startswith(("wallpaper_tile_", "wallpaper_check_"))
                     if not viewport["y"] < y < viewport["y"] + viewport["height"]:
-                        UIDriver(ipc).scroll_into_view("wallpaper_strip" if is_tile else name)
+                        ui.scroll_into_view("wallpaper_strip" if is_tile else name)
                     step, previous = -180, None
                     for _ in range(20 if is_tile else 1):
-                        widget = next(w for w in widgets() if w["name"] == name)
+                        widget = named(identity)
                         if not is_tile:
                             return widget
-                        strip = next(w for w in widgets() if w["name"] == "wallpaper_strip")["global_box"]
+                        strip = named("wallpaper_strip")["global_box"]
                         box = widget["global_box"]
                         x = box["x"] + box["width"] / 2
                         if strip["x"] + 3 < x < strip["x"] + strip["width"] - 3:
@@ -113,16 +123,22 @@ def run():
                         time.sleep(.3)
                     raise AssertionError(f"could not scroll {name} into view")
 
-                def click(widget):
-                    widget = ensure_visible(widget)
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    box = widget["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
+                def click_thumbnail(widget):
+                    # The tile can be partly clipped by the strip: center it
+                    # within the live visible section before pressing.
+                    ipc.click_at(*center(widget))
                     time.sleep(.2)
 
-                def named(name):
-                    return next(w for w in widgets() if w["name"] == name)
+                def named(identity):
+                    matches = [w for w in widgets()
+                               if identity in (w.get("name"), w.get("semantic_id"))]
+                    assert len(matches) == 1, f"Wallpaper widget {identity!r}: {len(matches)} matches"
+                    return matches[0]
+
+                def click_control(name):
+                    ui.scroll_into_view(name)
+                    ui.panel_click(PANEL, f"{APPEARANCE}/{name}")
+                    time.sleep(.2)
 
                 def saved():
                     return tomllib.loads(config_path.read_text())["compositor"].get("wallpaper")
@@ -132,14 +148,13 @@ def run():
                                   key=lambda w: int(w["name"].rsplit("_", 1)[1]))
 
                 def ticked():
-                    return [w["name"] for w in prefixed("wallpaper_check_") if w["checked"]]
+                    return [w["semantic_id"] for w in prefixed("wallpaper_check_") if w["checked"]]
 
                 def center(widget):
                     widget = ensure_visible(widget)
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    box = widget["box"]
-                    return (round(panel["x"] + box["x"] + box["width"] / 2),
-                            round(panel["y"] + box["y"] + box["height"] / 2))
+                    box = widget["global_box"]
+                    return (round(box["x"] + box["width"] / 2),
+                            round(box["y"] + box["height"] / 2))
 
                 def pixel_at(x, y):
                     path = tmp / f"shot-{next(shots)}.png"
@@ -148,49 +163,60 @@ def run():
                         return image.convert("RGB").getpixel((x, y))
 
                 def pick(downs):
-                    click(named("wallpaper"))
+                    click_control("wallpaper")
                     ipc.key_press("Home")
                     for _ in range(downs):
                         ipc.key_press("Down")
                     ipc.key_press("Return")
                     time.sleep(.4)
 
-                click(next(w for w in widgets() if w["label"] == "Appearance"))
+                ui.panel_click(PANEL, f"{PANEL}/settings_sidebar/nav/appearance")
+                time.sleep(.2)
+                bundled = ROOT / "zig-out/share/rediwm/wallpapers"
+                default_path = bundled / "default.png"
+                aqua_path = user_dir / "aqua.png"
+                zebra_path = user_dir / "zebra_stripes.jpg"
+
+                def tile_for(path):
+                    return named(wallpaper_target("tile", path))
+
+                def check_for(path):
+                    return named(wallpaper_target("check", path))
+
                 assert ipc.get_shell_state()["control_center"]["box"]["x"] > 12
                 assert not named("wallpaper")["is_disabled"]
                 assert not prefixed("wallpaper_preview")
-                tile = named("wallpaper_tile_0")["box"]
-                check = named("wallpaper_check_0")["box"]
+                tile = tile_for(default_path)["box"]
+                check = check_for(default_path)["box"]
                 assert tile["width"] == 166 and tile["height"] == 96, tile
                 assert check["x"] == tile["x"] + tile["width"] - 29, (tile, check)
                 assert check["y"] == tile["y"] + tile["height"] - 29, (tile, check)
                 assert not named("wallpaper_folder")["is_disabled"]
                 # The strip lists the same images as the dropdown, ticking the
                 # bundled default; a tile or its tick box selects.
-                bundled = ROOT / "zig-out/share/rediwm/wallpapers"
                 bundled_count = sum(p.is_file() and not p.name.startswith(".") and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and p.name not in ("aqua.png", "zebra_stripes.jpg") for p in bundled.iterdir())
                 total_wallpapers = bundled_count + 2
                 aqua_index, zebra_index = bundled_count, bundled_count + 1
                 assert len(prefixed("wallpaper_tile_")) == total_wallpapers
-                assert ticked() == ["wallpaper_check_0"], ticked()
-                click(named(f"wallpaper_tile_{aqua_index}"))
+                assert ticked() == [wallpaper_target("check", default_path)], ticked()
+                click_thumbnail(tile_for(aqua_path))
                 assert saved() == "aqua.png", config_path.read_text()
                 wait_color(AQUA, "strip tile")
-                wait_for(lambda: ticked() == [f"wallpaper_check_{aqua_index}"], "tick follows the tile")
-                click(named(f"wallpaper_check_{zebra_index}"))
+                wait_for(lambda: ticked() == [wallpaper_target("check", aqua_path)], "tick follows the tile")
+                click_thumbnail(check_for(zebra_path))
                 assert saved() == "zebra_stripes.jpg"
                 wait_color(STRIPES, "strip tick box")
-                click(named(f"wallpaper_check_{zebra_index}"))
+                click_thumbnail(check_for(zebra_path))
                 assert saved() == "zebra_stripes.jpg"
-                wait_for(lambda: ticked() == [f"wallpaper_check_{zebra_index}"], "ticking the current image keeps it ticked")
-                click(named("wallpaper_tile_0"))
+                wait_for(lambda: ticked() == [wallpaper_target("check", zebra_path)], "ticking the current image keeps it ticked")
+                click_thumbnail(tile_for(default_path))
                 assert saved() == ""
                 wait_color(default, "bundled default from the strip")
                 # RediWM's own, then the user's by label: Aqua, Zebra stripes.
                 pick(aqua_index)
                 assert saved() == "aqua.png", config_path.read_text()
                 wait_color(AQUA, "user PNG")
-                wait_for(lambda: ticked() == [f"wallpaper_check_{aqua_index}"], "dropdown moves the tick")
+                wait_for(lambda: ticked() == [wallpaper_target("check", aqua_path)], "dropdown moves the tick")
                 pick(zebra_index)
                 assert saved() == "zebra_stripes.jpg"
                 wait_color(STRIPES, "user JPEG")
@@ -211,19 +237,19 @@ def run():
                 # current image ticked and scrolled into view.
                 config_path.write_text(f'[compositor]\nxwayland = false\nwallpaper = "{pictures}/img07.png"\n')
                 wait_color(colors[7], "picture in another folder")
-                wait_for(lambda: ticked() == ["wallpaper_check_7"], "current picture ticked")
+                wait_for(lambda: ticked() == [wallpaper_target("check", pictures / "img07.png")], "current picture ticked")
                 assert len(prefixed("wallpaper_tile_")) == 12
                 strip = named("wallpaper_strip")
                 assert strip["content_size"] > strip["box"]["width"], strip
                 offset = strip["scroll_offset"]
                 assert offset > 0, strip
-                tile = named("wallpaper_tile_6")
+                tile = tile_for(pictures / "img06.png")
                 x, y = center(tile)
                 wait_for(lambda: near(pixel_at(x, y), colors[6], 8), "thumbnail decoded")
-                click(tile)
+                click_thumbnail(tile)
                 assert saved() == f"{pictures}/img06.png", config_path.read_text()
                 wait_color(colors[6], "picture from the strip")
-                wait_for(lambda: ticked() == ["wallpaper_check_6"], "tick moves within the folder")
+                wait_for(lambda: ticked() == [wallpaper_target("check", pictures / "img06.png")], "tick moves within the folder")
                 assert abs(named("wallpaper_strip")["scroll_offset"] - offset) < 1, "strip keeps its place"
                 x, y = center(named("wallpaper_strip"))
                 ipc.move_cursor(x, y)
@@ -247,7 +273,7 @@ def run():
                     x, y = center(named("wallpaper"))
                     ipc.move_cursor(x, y)
                 assert not named("wallpaper_folder")["clipped"]
-                click(named("wallpaper_folder"))
+                click_control("wallpaper_folder")
 
                 def chooser():
                     return next((w for w in ipc.get_windows() if w["app_id"] == "rediwm-file-chooser"), None)
@@ -270,12 +296,12 @@ def run():
                 assert not named("wallpaper_folder")["is_disabled"]
                 assert saved() is None, config_path.read_text()
                 assert any(w["label"] == "Images in ~/pictures" for w in widgets()), [w["label"] for w in widgets() if w["label"]]
-                x, y = center(named("wallpaper_tile_3"))
+                x, y = center(tile_for(pictures / "img03.png"))
                 wait_for(lambda: near(pixel_at(x, y), colors[3], 8), "chosen folder thumbnails")
-                click(named("wallpaper_tile_3"))
+                click_thumbnail(tile_for(pictures / "img03.png"))
                 assert saved() == f"{pictures}/img03.png", config_path.read_text()
                 wait_color(colors[3], "picture from the chosen folder")
-                wait_for(lambda: ticked() == ["wallpaper_check_3"], "chosen folder's tick")
+                wait_for(lambda: ticked() == [wallpaper_target("check", pictures / "img03.png")], "chosen folder's tick")
                 config_path.write_text('[compositor]\nxwayland = false\nwallpaper = "missing.png"\n')
                 wait_color(default, "missing file fallback")
                 assert "missing.png" in (tmp / "compositor.log").read_text()
