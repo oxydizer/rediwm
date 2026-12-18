@@ -22,6 +22,7 @@ pub const View = enum { home, all, search };
 pub const Item = struct {
     /// Index into the model's results: what clicks, pins and drags act on.
     index: usize,
+    desktop_id: ?[]const u8 = null,
     name: []const u8,
     /// Secondary text for list rows, such as the application category.
     detail: []const u8 = "",
@@ -362,6 +363,7 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, theme
     try kids.append(a, emptySlot("slot_right"));
     return .{
         .name = "app_row",
+        .automation_id = if (item.desktop_id) |id| try std.fmt.allocPrint(a, "app_row_{s}", .{id}) else null,
         .kind = .{ .row = .{
             .owner = spec.callbacks.owner,
             .id = item.index,

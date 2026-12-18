@@ -157,9 +157,9 @@ const windows_callbacks: view.windows_view.Callbacks = .{ .back = noop, .focus =
 
 test "a running app's windows and actions lay out and paint" {
     const windows = [_]view.windows_view.Window{
-        .{ .title = "rediwm — ~/Projects/rediwm-start-menu", .detail = "WS 1 · Tiled · Focused", .focused = true, .floating = false },
-        .{ .title = "Downloads", .detail = "WS 1 · Floating", .floating = true },
-        .{ .title = "A window with a very long title that has to be shortened to fit", .detail = "WS 3 · Tiled" },
+        .{ .id = 101, .title = "rediwm — ~/Projects/rediwm-start-menu", .detail = "WS 1 · Tiled · Focused", .focused = true, .floating = false },
+        .{ .id = 102, .title = "Downloads", .detail = "WS 1 · Floating", .floating = true },
+        .{ .id = 103, .title = "A window with a very long title that has to be shortened to fit", .detail = "WS 3 · Tiled" },
     };
     const actions = [_]view.windows_view.ActionRow{
         .{ .action = .new_window, .label = "Open New Window" },
@@ -251,9 +251,9 @@ test "Start preview cards keep their layout through wheel and scrollbar movement
     defer arena.deinit();
     const a = arena.allocator();
     const windows = [_]view.windows_view.Window{
-        .{ .title = "First terminal", .detail = "WS 1 · Tiled", .floating = false },
-        .{ .title = "Second terminal", .detail = "WS 2 · Tiled", .floating = false },
-        .{ .title = "Third terminal", .detail = "WS 3 · Floating", .floating = true },
+        .{ .id = 201, .title = "First terminal", .detail = "WS 1 · Tiled", .floating = false },
+        .{ .id = 202, .title = "Second terminal", .detail = "WS 2 · Tiled", .floating = false },
+        .{ .id = 203, .title = "Third terminal", .detail = "WS 3 · Floating", .floating = true },
     };
     const fixture_width: f32 = 432;
     const fixture_height: f32 = 490;
@@ -301,8 +301,8 @@ test "Start preview controls align with a compact pinned app header" {
     defer arena.deinit();
     const a = arena.allocator();
     const windows = [_]view.windows_view.Window{
-        .{ .title = "First", .detail = "WS 1 · Tiled", .floating = false },
-        .{ .title = "Second", .detail = "WS 2 · Tiled" },
+        .{ .id = 301, .title = "First", .detail = "WS 1 · Tiled", .floating = false },
+        .{ .id = 302, .title = "Second", .detail = "WS 2 · Tiled" },
     };
     const actions = [_]view.windows_view.ActionRow{
         .{ .action = .new_window, .label = "Open New Window" },
@@ -442,9 +442,9 @@ test "centered launcher preview pairs keep their width while scrolling and fall 
     defer arena.deinit();
     const a = arena.allocator();
     const windows = [_]view.windows_view.Window{
-        .{ .title = "First", .detail = "WS 1 · Tiled", .floating = false },
-        .{ .title = "Second", .detail = "WS 1 · Floating", .floating = true },
-        .{ .title = "Third", .detail = "WS 2 · Tiled" },
+        .{ .id = 401, .title = "First", .detail = "WS 1 · Tiled", .floating = false },
+        .{ .id = 402, .title = "Second", .detail = "WS 1 · Floating", .floating = true },
+        .{ .id = 403, .title = "Third", .detail = "WS 2 · Tiled" },
     };
     var s = launcherSpec(.home, "");
     s.windows = .{
@@ -472,6 +472,11 @@ test "centered launcher preview pairs keep their width while scrolling and fall 
         try std.testing.expectEqual(@as(?usize, 0), view.windows_view.cardIndex(first));
         try std.testing.expectEqual(@as(?usize, 1), view.windows_view.cardIndex(second));
         try std.testing.expectEqual(@as(?usize, 2), view.windows_view.cardIndex(last));
+        try std.testing.expectEqualStrings("drill_window_401", first.automation_id.?);
+        try std.testing.expectEqualStrings("drill_window_402", second.automation_id.?);
+        try std.testing.expectEqualStrings("drill_window_403", last.automation_id.?);
+        try std.testing.expectEqualStrings("drill_window_402_close", find(second, "window_close").?.automation_id.?);
+        try std.testing.expectEqualStrings("drill_window_402_float", find(second, "window_float").?.automation_id.?);
         if (panel_width == 480) {
             try std.testing.expectEqual(first.computed_x, second.computed_x);
             try std.testing.expect(second.computed_y > first.computed_y);

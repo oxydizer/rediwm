@@ -11,6 +11,7 @@ const Widget = layout.Widget;
 const Theme = ui.theme.Theme;
 
 pub const Window = struct {
+    id: u64,
     title: []const u8,
     /// "WS 2 · Tiled · Focused".
     detail: []const u8,
@@ -246,18 +247,25 @@ fn windowCard(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, inde
     const styles = rowStyles(theme, selected);
     var controls: std.ArrayList(Widget) = .empty;
     try controls.append(a, .{ .kind = .container, .width = .{ .flex = 1 } });
-    if (window.floating) |floating| try controls.append(a, iconButton(
-        "window_float",
-        if (floating) .desktop_tiles else .desktop_canvas,
-        if (floating) i18n.tr("Tile window") else i18n.tr("Float window"),
-        owner,
-        index,
-        spec.callbacks.toggle_float,
-    ));
-    try controls.append(a, iconButton("window_close", .close, i18n.tr("Close window"), owner, index, spec.callbacks.close));
+    if (window.floating) |floating| {
+        var toggle = iconButton(
+            "window_float",
+            if (floating) .desktop_tiles else .desktop_canvas,
+            if (floating) i18n.tr("Tile window") else i18n.tr("Float window"),
+            owner,
+            index,
+            spec.callbacks.toggle_float,
+        );
+        toggle.automation_id = try std.fmt.allocPrint(a, "drill_window_{d}_float", .{window.id});
+        try controls.append(a, toggle);
+    }
+    var close = iconButton("window_close", .close, i18n.tr("Close window"), owner, index, spec.callbacks.close);
+    close.automation_id = try std.fmt.allocPrint(a, "drill_window_{d}_close", .{window.id});
+    try controls.append(a, close);
     for (controls.items[1..]) |*control| control.kind.button.variant = .secondary;
     return .{
         .name = "drill_window",
+        .automation_id = try std.fmt.allocPrint(a, "drill_window_{d}", .{window.id}),
         .kind = .{ .row = .{
             .owner = owner,
             .id = index,
@@ -302,6 +310,7 @@ fn actionButtons(a: Allocator, owner: ?*anyopaque, spec: Spec) !Widget {
         for (spec.actions, 0..) |row, index| {
             if (row.action != action) continue;
             var button = iconButton("drill_window_action", actionIcon(action), row.label, owner, index, spec.callbacks.action);
+            button.automation_id = try std.fmt.allocPrint(a, "drill_action_{s}", .{@tagName(action)});
             button.kind.button.variant = .secondary;
             button.kind.button.destructive = action == .close_all;
             button.kind.button.selected = spec.selected == spec.windows.len + index;

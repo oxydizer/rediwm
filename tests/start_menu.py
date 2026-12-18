@@ -1055,6 +1055,8 @@ def run_windows(controls="buttons", launcher=False):
             with IPCClient(tmp) as client:
                 client.wait_for("catalog_published", timeout_ms=10000)
                 display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                ui = UIDriver(client)
+                fixture_ids = {}
                 for title in ("Fixture A", "Fixture B"):
                     previous = {w["id"] for w in client.get_windows()}
                     window_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
@@ -1065,6 +1067,7 @@ def run_windows(controls="buttons", launcher=False):
                                                     env=window_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
                     window = wait_for(lambda: next((w for w in client.get_windows() if w["id"] not in previous), None),
                                       "fixture window")
+                    fixture_ids[title] = window["id"]
                     client.wait_for("window_geometry_settled", window_id=window["id"])
 
                 def widgets():
@@ -1077,6 +1080,14 @@ def run_windows(controls="buttons", launcher=False):
                     b = w["global_box"]
                     return round(b["x"] + b["width"] / 2), round(b["y"] + b["height"] / 2)
 
+                def by_id(identity):
+                    matches = [w for w in widgets() if w.get("semantic_id") == identity]
+                    assert len(matches) == 1, f"{mode} target {identity!r}: expected one node, got {len(matches)}"
+                    return matches[0]
+
+                def card_id(window_id):
+                    return f"drill_window_{window_id}"
+
                 def open_app():
                     if not client.get_shell_state()["start_menu"]:
                         if launcher:
@@ -1086,34 +1097,30 @@ def run_windows(controls="buttons", launcher=False):
                         else:
                             client.open_start_menu()
                     client.wait_for_panel_settled("start_menu")
-                    tree = widgets()
-                    text = next(w for w in tree if w["role"] == "text" and w["label"] == "Window Fixture")
-                    x, y = center(text)
-                    row = next(w for w in tree if w["role"] == "row" and w["global_box"]["x"] <= x < w["global_box"]["x"] + w["global_box"]["width"]
-                               and w["global_box"]["y"] <= y < w["global_box"]["y"] + w["global_box"]["height"])
-                    client.click_at(*center(row))
+                    ui.panel_click("start_menu", "app_row_start-windows.desktop")
                     wait_for(lambda: named("drill_back"), "a running app did not open to its windows")
 
-                def titles():
-                    return [w["label"] for w in widgets() if w["role"] == "text" and w["label"] in ("Fixture A", "Fixture B")]
-
-                def reveal(find):
-                    """Scroll a card control into its actual hit-test viewport."""
-                    def visible():
-                        viewport = named("results")[0]["global_box"]
-                        x, y = center(find())
-                        if viewport["y"] + 10 <= y < viewport["y"] + viewport["height"] - 10:
-                            return x, y
-                        client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
-                        client.scroll(0, 60 if y >= viewport["y"] + viewport["height"] - 10 else -60)
+                def reveal(identity, fully=False):
+                    """Scroll to an identified node, then let the click helper re-resolve it."""
+                    def in_view():
+                        node = by_id(identity)
+                        viewport = ui.panel_target("start_menu", "start_menu/results")["global_box"]
+                        x, y = center(node)
+                        if fully:
+                            if node["visible"] and not node.get("clipped"):
+                                return x, y
+                            below = node["global_box"]["y"] >= viewport["y"]
+                        else:
+                            if viewport["y"] + 10 <= y < viewport["y"] + viewport["height"] - 10:
+                                return x, y
+                            below = y >= viewport["y"] + viewport["height"] - 10
+                        client.move_cursor(*center({"global_box": viewport}))
+                        client.scroll(0, 60 if below else -60)
                         return None
-                    return wait_for(visible, "Start card did not scroll into view")
+                    return wait_for(in_view, f"{mode} target {identity!r} did not scroll into view")
 
                 def check_live_preview():
-                    def a_card():
-                        return named("drill_window")[titles().index("Fixture A")]
-
-                    x, y = reveal(a_card)
+                    x, y = reveal(card_id(fixture_ids["Fixture A"]))
                     # Do not move the pointer during the comparison. Keep the
                     # title and size identical so only the client buffer changes.
                     # The zoom fixture reads the new color on its next callback.
@@ -1169,52 +1176,91 @@ def run_windows(controls="buttons", launcher=False):
                 if launcher:
                     left, right = (w["global_box"] for w in named("drill_window"))
                     assert left["y"] == right["y"] and left["x"] + left["width"] < right["x"], (left, right)
-                title = titles()[int(launcher)]  # Exercise the right-hand rim in Launcher.
-                target = next(w["id"] for w in client.get_windows() if w["title"] == title)
+                # This is a geometry test: exercise the uppermost Start rim
+                # or the right-hand Launcher rim, independent of fixture order.
+                card_boxes = {wid: by_id(card_id(wid))["global_box"] for wid in fixture_ids.values()}
+                if launcher:
+                    target = max(card_boxes, key=lambda wid: card_boxes[wid]["x"])
+                else:
+                    target = min(card_boxes, key=lambda wid: (card_boxes[wid]["y"], card_boxes[wid]["x"]))
 
                 def maximized():
                     return next(w for w in client.get_windows() if w["id"] == target)["is_maximized"]
 
-                def top_rim():
-                    box = named("drill_window")[titles().index(title)]["global_box"]
-                    return round(box["x"] + box["width"] / 2), round(box["y"] + 2)
+                def click_top_rim():
+                    def visible_point():
+                        box = by_id(card_id(target))["global_box"]
+                        viewport = ui.panel_target("start_menu", "start_menu/results")["global_box"]
+                        x, y = round(box["x"] + box["width"] / 2), box["y"] + 2
+                        if viewport["y"] <= y < viewport["y"] + viewport["height"]:
+                            return x, y
+                        client.move_cursor(*center({"global_box": viewport}))
+                        client.scroll(0, 60 if y >= viewport["y"] + viewport["height"] else -60)
+                        return None
 
-                client.click_at(*top_rim())
+                    point = wait_for(visible_point, f"{mode} window {target}: top rim stayed outside its viewport")
+                    hit = client.hit_test(*point)
+                    assert hit["target_type"] == "start_menu", (mode, target, point, hit)
+                    client.click_at(*point)
+
+                click_top_rim()
                 wait_for(maximized, f"{mode} top rim did not maximize its window in {controls} mode")
                 assert client.get_shell_state()["start_menu"]["state"] == "open", "rim click fell through to activation"
                 client.wait_for("window_geometry_settled", window_id=target)
-                client.click_at(*top_rim())
+                click_top_rim()
                 wait_for(lambda: not maximized(), f"{mode} top rim did not restore its window in {controls} mode")
                 client.wait_for("window_geometry_settled", window_id=target)
                 assert client.get_shell_state()["start_menu"]["state"] == "open"
                 print(f"{mode} preview top rim maximizes and restores in {controls} mode without activating the card")
                 check_live_preview()
+                a_identity = card_id(fixture_ids["Fixture A"])
+                path_before = by_id(a_identity)["path"]
                 retitle("Fixture Updated")
                 assert any(w.get("label") == "Fixture Updated" for w in widgets()), "window list kept the old title"
+                assert by_id(a_identity)["path"] == path_before, "renaming changed the card path"
                 retitle("Fixture A")
-                assert any(w.get("label") == "Close All Windows" for w in widgets())
-                first = titles()[0]
-                client.key_down_up(28)  # Enter focuses the first window, which is preselected.
+                ui.panel_target("start_menu", "drill_action_close_all")
+                selected = [wid for wid in fixture_ids.values() if by_id(card_id(wid))["selected"]]
+                assert len(selected) == 1 and card_id(selected[0]) == named("drill_window")[0]["semantic_id"], (
+                    "the first preview should be selected by default", selected
+                )
+                first = selected[0]
+                second = next(wid for wid in fixture_ids.values() if wid != first)
+                client.key_down_up(28)  # Keep keyboard activation coverage for the preselected card.
                 client.wait_for("menu_closed", timeout_ms=5000)
-                wait_for(lambda: next((w for w in client.get_windows() if w["is_focused"]), {}).get("title") == first,
-                         "Enter did not focus the first window")
+                client.wait_for("window_focused", window_id=first)
 
                 open_app()
-                second = titles()[1]
-                client.click_at(*reveal(lambda: named("window_close")[1]))
-                wait_for(lambda: len(client.get_windows()) == 1, "Close did not close the window")
-                wait_for(lambda: len(named("drill_window")) == 1 and titles() == [first], "the closed window stayed listed")
-                assert second not in titles()
+                # A whole preview card can be clipped while its activation
+                # point is visible. Use its identified center, away from the
+                # rim and the corner controls.
+                point = reveal(card_id(second))
+                hit = client.hit_test(*point)
+                assert hit["target_type"] == "start_menu", (mode, second, point, hit)
+                client.click_at(*point)
+                client.wait_for("menu_closed", timeout_ms=5000)
+                client.wait_for("window_focused", window_id=second)
+
+                open_app()
+                close_identity = f"{card_id(second)}_close"
+                reveal(close_identity, fully=True)
+                close_path_for_second = by_id(card_id(second))["path"]
+                ui.panel_click("start_menu", close_identity)
+                client.wait_for("window_closed", window_id=second)
+                client.wait_for_widget_absent(close_path_for_second)
+                wait_for(lambda: {w["id"] for w in client.get_windows()} == {first}, "Close affected the wrong window")
+                wait_for(lambda: len(named("drill_window")) == 1, "the closed window stayed listed")
+                assert by_id(card_id(first))["visible"]
 
                 # The single remaining card stays clickable even while its
                 # actual desktop frame is hidden and its live preview pauses.
-                remaining = client.get_windows()[0]["id"]
+                remaining = first
 
                 def minimized():
                     return next(w for w in client.get_windows() if w["id"] == remaining)["is_minimized"]
 
                 def bottom_rim():
-                    box = named("drill_window")[0]["global_box"]
+                    box = by_id(card_id(remaining))["global_box"]
                     viewport = named("results")[0]["global_box"]
                     x, y = round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] - 2)
                     if viewport["y"] <= y < viewport["y"] + viewport["height"]:
@@ -1226,7 +1272,7 @@ def run_windows(controls="buttons", launcher=False):
                 client.click_at(*wait_for(bottom_rim, "Start bottom rim did not scroll into view"))
                 wait_for(minimized, f"{mode} bottom rim did not minimize its window in {controls} mode")
                 assert client.get_shell_state()["start_menu"]["state"] == "open"
-                wait_for(lambda: titles() == [first], "minimized window lost its Start card")
+                assert by_id(card_id(remaining))["visible"], "minimized window lost its Start card"
                 client.click_at(*wait_for(bottom_rim, "minimized card rim did not scroll into view"))
                 wait_for(lambda: not minimized(), f"{mode} bottom rim did not restore its window in {controls} mode")
                 assert client.get_shell_state()["start_menu"]["state"] == "open"
@@ -1240,13 +1286,13 @@ def run_windows(controls="buttons", launcher=False):
 
                 open_app()
                 def close_all_button():
-                    return next(w for w in named("drill_window_action") if w.get("label") == "Close All Windows")
+                    return ui.panel_target("start_menu", "drill_action_close_all")
 
                 before_scroll = close_all_button()["global_box"]
                 heading = named("drill_open_windows")[0]["global_box"]
                 back = named("drill_back")[0]["global_box"]
                 viewport = named("results")[0]["global_box"]
-                close = named("window_close")[0]["global_box"]
+                close = by_id(f"{card_id(remaining)}_close")["global_box"]
                 if not launcher:
                     assert before_scroll["x"] == close["x"], (before_scroll, close)
                 assert before_scroll["width"] == close["width"], (before_scroll, close)
@@ -1258,7 +1304,7 @@ def run_windows(controls="buttons", launcher=False):
                 client.wait_for_frame()
                 assert close_all_button()["global_box"] == before_scroll, "window actions moved while previews scrolled"
                 assert named("drill_open_windows")[0]["global_box"] == heading, "Open Windows heading scrolled with the previews"
-                client.click_at(*center(close_all_button()))
+                ui.panel_click("start_menu", "drill_action_close_all")
                 wait_for(lambda: not client.get_windows(), "Close All Windows left windows")
                 wait_for(lambda: not named("drill_back"), "the menu stayed on a closed app")
                 print("Running apps open to their windows: focus, close, back and close all")

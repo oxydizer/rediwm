@@ -103,7 +103,7 @@ pub fn walkWidgetTree(
 ) !void {
     var path: ?[]const u8 = null;
     var child_ancestor_path = ancestor_path;
-    if (w.name) |name| {
+    if (w.automation_id orelse w.name) |name| {
         if (ancestor_path.len > 0) {
             path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ ancestor_path, name });
         } else {
@@ -160,6 +160,7 @@ pub fn walkWidgetTree(
         .clipped = clipped,
     };
     try describe(w, &node, allocator);
+    if (w.automation_id) |id| node.semantic_id = id;
     try list.append(allocator, node);
 
     // Screens in an arrangement are painted, not child widgets: report each
