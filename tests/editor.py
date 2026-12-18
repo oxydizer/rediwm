@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 from ipc_client import IPCClient, ROOT
+from ui_driver import UIDriver
 from files_browser import wait_for
 
 
@@ -38,7 +39,7 @@ def run():
             'xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks" '
             'xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">' + entries + '</xbel>\n')
         config = tmp / "config.toml"
-        config.write_text('[compositor]\nxwayland = false\n')
+        config.write_text('[ipc]\nautomation = true\n[compositor]\nxwayland = false\ndesktop_mode = "classic"\n')
         env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory,
                    XDG_CONFIG_HOME=str(tmp / "config"), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CACHE_HOME=str(tmp / "cache"), XDG_STATE_HOME=str(tmp / "state"),
@@ -215,11 +216,7 @@ def run():
                 assert saved.read_text() == "external change"
                 title("* saved.txt")
                 key(17, ctrl=True)
-                box = ipc.get_window_debug(editor()["id"])["client_box"]
-                header = 46 if csd else 0
-                # Default (trailing) order: Discard · Cancel · Save, each 120 px
-                # from x+20 with 10 px gaps; Discard is the leftmost.
-                click(editor(), (box["width"]-420)/2+80, (box["height"]-header-170)/2+130+header)
+                UIDriver(ipc).client_click(editor(), {"dialog": "discard"})
                 title("beta.txt")
                 print("existing Save As dialog, close cancellation, discard and external-change protection", flush=True)
 
@@ -343,10 +340,25 @@ def run():
                 # the re-activated input receives.
                 wait_for(lambda: ime_events("im-done") > dones, "IME deactivation did not complete")
                 dones = ime_events("im-done")
-                ipc.focus_window(editor()["id"])
+                wid = editor()["id"]
+                ipc.focus_window(wid)
+                ipc.wait_for("window_focused", window_id=wid)
                 wait_for(lambda: ime_events("activate") > activations, "editor did not re-activate the IME after focus returned")
                 wait_for(lambda: ime_events("im-done") > dones, "IME state did not arrive after focus returned")
+                # Focus can publish multiple cursor rectangles in succession.
+                # Drain the fake peer's Wayland queue before it commits the
+                # latest state serial; the relay rejects superseded serials.
+                ipc.wait_for_frame()
+                im_send("sync")
                 im_send("commit-only")
+                # The IME fixture acknowledges sending, not Editor applying the commit.
+                try:
+                    title("* beta.txt")
+                except TimeoutError as error:
+                    raise AssertionError(("IME commit did not reach Editor after refocus",
+                                          ipc.get_input_state()["keyboard_focused_window_id"],
+                                          ipc.query("get_text_input"),
+                                          im_log.read_text().splitlines()[-16:])) from error
                 key(31, ctrl=True)
                 wait_for(lambda: second.read_text() == before_switch + "final", "IME commit after focus returned")
                 print("text-input-v3 re-activates after a window switch", flush=True)
@@ -439,11 +451,7 @@ def run():
 
                 # Discarding on purpose is the only way to lose it.
                 key(17, ctrl=True)
-                box = ipc.get_window_debug(editor()["id"])["client_box"]
-                header = 46 if csd else 0
-                # Default (trailing) order: Discard · Cancel · Save, each 120 px
-                # from x+20 with 10 px gaps; Discard is the leftmost.
-                click(editor(), (box["width"]-420)/2+80, (box["height"]-header-170)/2+130+header)
+                UIDriver(ipc).client_click(editor(), {"dialog": "discard"})
                 gone(proc)
                 assert kept() == [] and not list(drafts.glob("*.txt")), "discarded draft is removed"
                 proc = start("rediwm-editor")
@@ -522,10 +530,6 @@ def run():
                 ipc.wait_for("window_geometry_settled", window_id=win["id"])
                 ipc.wait_for_frame()
                 time.sleep(.15)
-                # The text starts below the Editor's own tab strip; under server-side
-                # decorations that strip is in the compositor's titlebar, so the text sits
-                # one titlebar higher than these offsets assume.
-                header = 46 if csd else -ipc.get_window_debug(win["id"])["titlebar_height"]
 
                 def save_input():
                     key(31, ctrl=True)
@@ -544,12 +548,22 @@ def run():
                 # Use the rendered glyphs to find its extent across fonts/scales.
                 from PIL import Image
                 preview = tmp / "word-selection.png"
+                # Find the text viewport through the live client cursor. Its
+                # top depends on the theme's tab strip and Find grip heights.
+                box = ipc.get_window_debug(win["id"])["client_box"]
+                for text_top in range(0, min(140, box["height"]), 2):
+                    ipc.move_cursor(box["x"] + 100, box["y"] + text_top)
+                    ipc.wait_for_frame()
+                    if ipc.get_input_state()["cursor_name"] == "text":
+                        break
+                else:
+                    raise AssertionError(("Editor text viewport not found", box, ipc.get_input_state()))
                 ipc.screenshot(path=str(preview))
                 image = Image.open(preview).convert("RGB")
                 factor = image.width / ipc.get_outputs()[0]["logical_width"]
                 box = ipc.get_window_debug(win["id"])["client_box"]
-                y0 = round((box["y"] + header + 40) * factor)
-                y1 = round((box["y"] + header + 64) * factor)
+                y0 = round((box["y"] + text_top + 1) * factor)
+                y1 = round((box["y"] + text_top + 23) * factor)
                 columns = []
                 for x in range(round((box["x"]+16)*factor), round((box["x"]+220)*factor)):
                     if any(min(image.getpixel((x, y))) > 155 for y in range(y0, y1)):
@@ -559,7 +573,7 @@ def run():
                 assert len(columns) >= 9, (columns, box)
                 cell = (columns[4][0] - columns[0][0]) / 4 / factor
                 x = 16 + cell * 8
-                y = header + 50
+                y = text_top + 9
                 click(win, x, y)
                 click(win, x+1, y)
                 key(45)  # replace selected café with x
