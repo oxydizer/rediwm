@@ -28,6 +28,7 @@ const rfkill = @import("platform").rfkill;
 pub const Section = struct {
     arena: std.heap.ArenaAllocator = .init(gpa),
     root: W = undefined,
+    overview_layout: ?struct { min_width: f32, stacked: bool } = null,
     ethernet_path: network.Path = .{},
     ethernet_paths: [16]network.Path = @splat(.{}),
     ethernet_count: usize = 0,
@@ -114,9 +115,19 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
             } else section.clearForm();
         }
     } else section.clearForm();
+    section.overview_layout = null;
     section.root = tree(section, cc, section.arena.allocator()) catch panel.outOfMemory();
     if (section.list) |list| list.kind.scroll_container = saved_scroll;
 }
+pub fn resizeNeedsTree(section: *const Section, cc: *const panel.ControlCenter) bool {
+    const overview = section.overview_layout orelse return false;
+    return overview.stacked != overviewStacked(cc, overview.min_width);
+}
+
+fn overviewStacked(cc: *const panel.ControlCenter, min_width: f32) bool {
+    return panel.contentWidth(cc) - 2 * panel.metrics.card_padding < min_width;
+}
+
 fn tree(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
     if (cc.firewall.managing) return wrapped(cc, a, try firewall.view(cc, a));
     const network_manager = cc.server.network;
@@ -141,10 +152,10 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
     const wifi_state: []const u8 = if (!available) i18n.tr("Unavailable") else if (!network_manager.?.hardware) i18n.tr("Hardware blocked") else if (!network_manager.?.enabled) i18n.tr("Turned off") else if (network_manager.?.device.len == 0) i18n.tr("No adapter") else if (connected_wifi != null) i18n.tr("Connected") else i18n.tr("Not connected");
     const eth_detail = if (eth) |wired| if (wired.connected() and wired.link.v4.address.len != 0) try std.fmt.allocPrint(a, "{s} · {s}", .{ try details.speed(a, wired.*), details.bareAddress(wired.link.v4.address.slice()) }) else try a.dupe(u8, wired.name.slice()) else i18n.tr("No wired adapter");
     const wifi_detail = if (connected_wifi) |net| try std.fmt.allocPrint(a, "{s} · {s}", .{ network.networkName(net), if (net.strength >= 80) @as([]const u8, i18n.tr("Excellent")) else if (net.strength >= 55) i18n.tr("Good") else i18n.tr("Weak") }) else i18n.tr("Wireless connections");
-    const overview_width = panel.contentWidth(cc) - 2 * panel.metrics.card_padding;
     var description_width: f32 = 0;
     for ([_][]const u8{ internet_detail, eth_detail, wifi_detail }) |value| description_width = @max(description_width, ui.measure.textNaturalAtScale(value, .sans, 400, 12, cc.toplevel.render_scale).w);
-    const stacked = overview_width < 3 * (@min(description_width, 260) + 74);
+    const min_width = 3 * (@min(description_width, 260) + 74);
+    const stacked = overviewStacked(cc, min_width);
     var overview = try card(a, &.{
         try summary(a, .globe, i18n.tr("Internet"), internet_state, internet_detail, online),
         divider(!stacked),
@@ -173,6 +184,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
     // Ethernet status and the Wi-Fi network list are used together. Their
     // controls fit at a smaller width than a general Settings card.
     grid.grid_breakpoint = 740;
+    section.overview_layout = .{ .min_width = min_width, .stacked = stacked };
     return grid;
 }
 
