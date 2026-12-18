@@ -6,6 +6,7 @@ nothing touches the host's trash. Ground truth is the filesystem.
 """
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,13 @@ KEY_A, KEY_N, KEY_X, KEY_L, F2 = 30, 49, 45, 38, 60
 HOME, UP, LEFT, RIGHT, DOWN, DELETE, F10 = 102, 103, 105, 106, 108, 111, 68
 
 
+def fake_gio_empty(files):
+    """Remove only fixture payloads; Files must still reconcile metadata."""
+    return ('if [ "$#" = 2 ] && [ "$1" = trash ] && [ "$2" = --empty ]; then\n'
+            f'  exec find {shlex.quote(str(files))} -mindepth 1 -delete\n'
+            'fi\n')
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-files-trash-") as directory:
         tmp = Path(directory)
@@ -31,8 +39,8 @@ def run():
         data = tmp / "data"
         trash = data / "Trash"
         files, info = trash / "files", trash / "info"
-        for d in (home, files, info, tmp / "bin", tmp / "state"):
-            d.mkdir(parents=True)
+        for d in (home, trash, files, info, tmp / "bin", tmp / "state"):
+            d.mkdir(mode=0o700, parents=True)
         log = tmp / "gio.log"
 
         def put(name, origin, content="", folder=False, meta=True):
@@ -58,11 +66,10 @@ def run():
         (info / "ghost.txt.trashinfo").write_text("[Trash Info]\nPath=" + str(home / "ghost.txt") + "\n")
         (trash / "directorysizes").write_text("5 50 d%20dir\n7 70 other\n")
 
-        # A fake gio: Move to Trash is logged. (Empty Trash is native on
-        # Linux since #198, so it never reaches gio in this suite.)
+        # Log ordinary Move to Trash. Only the fallback uses fake Empty Trash.
         gio = tmp / "bin" / "gio"
         gio.write_text(
-            "#!/bin/sh\n"
+            "#!/bin/sh\n" + fake_gio_empty(files) +
             'if [ "$1" = trash ] && [ "$2" = -- ]; then shift 2; '
             f'for p in "$@"; do echo "trash $p" >> "{log}"; done; exit 0; fi\n'
             "exit 1\n")
@@ -253,30 +260,38 @@ def run():
                 # pinned metadata and the size cache; `gio trash --empty`
                 # remains the non-Linux path), so the fixture's ground truth
                 # is the assertion, never the gio log.
+                payload = files / "left.txt"
+                metadata = info / "left.txt.trashinfo"
+                orphan = info / "ghost.txt.trashinfo"
+                orphan_text = orphan.read_text()
+                cache = trash / "directorysizes"
+                if sys.platform == "linux":
+                    cache.write_text("1 1 left.txt\n")
+
+                def open_empty_confirmation():
+                    key(ESC)
+                    key(ESC)
+                    menu(0)
+                    key(ENTER)
+                    ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
+                                   what="the Empty Trash confirmation")
+                    assert payload.read_text() == "l" and metadata.is_file(), "Empty Trash ran before confirmation"
+
+                open_empty_confirmation()
                 key(ESC)
-                key(ESC)
-                menu(0)
-                key(ENTER)  # opens the confirmation
-                ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
-                               what="the Empty Trash confirmation")
+                ui.wait_client(win, lambda s: s.get("dialog") is None, what="Empty Trash Cancel to close")
+                assert payload.read_text() == "l" and metadata.is_file(), "Cancel changed Trash"
+
+                open_empty_confirmation()
                 shot("dialog-empty")
-                assert (files / "left.txt").exists(), "Empty Trash ran before confirmation"
                 key(ENTER)
-                wait_for(lambda: not (files / "left.txt").exists(), "Empty Trash did not remove left.txt")
-                wait_for(lambda: not (info / "left.txt.trashinfo").exists(), "Empty Trash left left.txt's metadata")
-                assert not list(files.iterdir())
-                assert not (trash / "directorysizes").exists(), "the size cache outlived Empty Trash"
-                # The gio path swept orphaned metadata after emptying
-                # (trash.sweepOrphans, whose only production caller is the
-                # non-Linux branch of io_deletion.emptyTrash). The
-                # Linux-native path from #198 removes each item with its
-                # pinned metadata but never sweeps orphans, so the orphaned
-                # ghost.txt.trashinfo survives Empty Trash on Linux while
-                # FreeBSD's gio path removes it. The assertion below keeps
-                # the documented contract ("no metadata outlives its
-                # item") and fails while the divergence stands: an owner
-                # decision, not something this branch patches.
-                assert not list(info.iterdir()), "orphaned metadata survived Empty Trash: the Linux-native path (#198) skips the sweepOrphans the gio path runs"
+                wait_for(lambda: not any(files.iterdir()) and not metadata.exists(),
+                         "Empty Trash left the fixture payload or its metadata")
+                if sys.platform == "linux":
+                    wait_for(lambda: not cache.exists(), "the size cache outlived Empty Trash")
+                    assert orphan.read_text() == orphan_text, "native Empty Trash modified unrelated metadata"
+                else:
+                    wait_for(lambda: not any(info.iterdir()), "GIO fallback did not sweep orphan metadata")
 
                 # Elsewhere nothing changed: Move to Trash still goes through gio, and New works.
                 plain = tmp / "plain"

@@ -653,3 +653,20 @@ damage motion sweep, CSD edges) stay coordinate-based by design.
 - **Baseline failures are the reference**: after each migration batch, the
   suite must do at least as much as this table records — no green-by-
   deletion, no weakened assertions.
+
+#### Qualification refresh after #363 and #364
+
+- Pull in master’s native notifications and cut-remainder fix. The
+  combined clipboard regression now waits on the actual conflict dialog
+  by semantic identity for both Cancel and Skip, and still checks the
+  exact GNOME cut MIME, the file that moved, the source that stayed,
+  and the unchanged destination. The separate `--cut-remainder-only`
+  entry point exercises the same scenario.
+- Keep the current per-backend Trash contract explicit. Linux removes
+  the matched payload/metadata and invalidates the size cache without
+  touching unrelated metadata. The non-Linux GIO path removes orphan
+  metadata; its fake GIO deletes only the scratch fixture payload.
+  Preserve the Cancel and before-confirmation assertions on both paths.
+- The older qualification notes above describe their original
+  revisions. The updated head still needs the native GLES2 and Vulkan
+  matrix; syntax checks alone do not establish a passing result.

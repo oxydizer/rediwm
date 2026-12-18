@@ -186,6 +186,8 @@ pub const OwnedPayload = struct {
     /// For a transfer from an endpoint client: report what became of each
     /// source when it ends (`io_job_results.zig`).
     report_results: bool = false,
+    /// For a window cut: report only sources whose move committed.
+    report_cut_results: bool = false,
     data: union(enum) {
         transfer: TransferRequest,
         deletion: DeletionRequest,

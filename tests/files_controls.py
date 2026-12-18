@@ -11,6 +11,7 @@ import time
 import zipfile
 
 from files_browser import wait_for
+from files_trash import fake_gio_empty
 from ipc_client import IPCClient
 from ui_driver import UIDriver, ClientTargetError
 
@@ -59,14 +60,9 @@ def run():
         helpers.mkdir()
         marker = tmp / "opened"
         opener = helpers / "gio"
-        opener.write_text('#!/bin/sh\n[ "$1" = "open" ] || exit 1\nprintf "%s" "$2" > "' + str(marker) + '"\n')
-        # Never invoke the real trash backend: it could include mounted trash.
-        empty_marker = tmp / "trash-emptied"
-        opener.write_text(opener.read_text().replace(
-            '[ "$1" = "open" ] || exit 1',
-            '[ "$1" = "trash" ] && [ "$2" = "--empty" ] && '
-            '[ "$#" = "2" ] && { printf emptied > "' + str(empty_marker) + '"; exit 0; }\n'
-            '[ "$1" = "open" ] || exit 1'))
+        opener.write_text(
+            '#!/bin/sh\n' + fake_gio_empty(data / "Trash" / "files") +
+            '[ "$1" = "open" ] || exit 1\nprintf "%s" "$2" > "' + str(marker) + '"\n')
         opener.chmod(0o755)
         applications = data / "applications"
         applications.mkdir()
@@ -613,10 +609,16 @@ def run():
                 # Empty Trash is a sidebar action independent of the current
                 # folder. It is native on Linux (#198), so the observable is
                 # the fixture's ground truth, never the gio marker.
-                (tmp / "data" / "Trash" / "info").mkdir(parents=True, exist_ok=True)
-                (trash / "discarded.txt").write_text("discarded")
-                (tmp / "data" / "Trash" / "info" / "discarded.txt.trashinfo").write_text(
-                    "[Trash Info]\nPath=" + str(home / "discarded.txt") + "\nDeletionDate=2026-01-01T00:00:00Z\n")
+                trash_info = trash.parent / "info"
+                trash_info.mkdir(mode=0o700, parents=True, exist_ok=True)
+                for path in (trash.parent, trash, trash_info):
+                    path.chmod(0o700)
+                trash_payload = trash / "discarded.txt"
+                trash_payload.write_text("discarded")
+                trash_metadata = trash_info / "discarded.txt.trashinfo"
+                trash_metadata.write_text(
+                    "[Trash Info]\nPath=" + (home / "discarded.txt").as_uri().removeprefix("file://")
+                    + "\nDeletionDate=2026-01-01T00:00:00Z\n")
 
                 def empty_trash_dialog():
                     ui.client_click(win, TRASH_ROW, button=0x111)
@@ -624,19 +626,19 @@ def run():
                     menu_row("empty_trash")
                     ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
                                    what="the Empty Trash confirmation")
-                    assert (trash / "discarded.txt").exists(), "Trash emptied before confirmation"
+                    assert trash_payload.read_text() == "discarded" and trash_metadata.is_file(), "Trash emptied before confirmation"
 
                 empty_trash_dialog()
                 key(1)  # Escape cancels.
-                assert (trash / "discarded.txt").exists(), "Cancel emptied Trash"
+                assert trash_payload.read_text() == "discarded" and trash_metadata.is_file(), "Cancel emptied Trash"
                 title("Home")
                 empty_trash_dialog()
                 # Enter confirms directly: the permanent-delete toggle is
                 # unavailable for Empty Trash, and a Tab first would move
                 # focus off the confirming button.
                 key(28)
-                wait_for(lambda: not (trash / "discarded.txt").exists(), "Empty Trash did not remove the fixture entry")
-                wait_for(lambda: not (tmp / "data" / "Trash" / "info" / "discarded.txt.trashinfo").exists(),
+                wait_for(lambda: not trash_payload.exists(), "Empty Trash did not remove the fixture entry")
+                wait_for(lambda: not trash_metadata.exists(),
                          "Empty Trash left the fixture entry's metadata")
                 title("Home")
 

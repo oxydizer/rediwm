@@ -61,7 +61,7 @@ test "group move completion does not queue selection after a tab or folder chang
     try std.testing.expect(@import("app_transfers.zig").onRecord(&app, .{
         .submit_tag = tag,
         .state = .completed,
-    }));
+    }, &.{}));
     try std.testing.expectEqualStrings("/tmp", app.history.current);
     try std.testing.expect(!app.history.canBack());
     try std.testing.expect(app.grouped_folder_selection == null);
