@@ -295,9 +295,22 @@ def run(scale, workspace):
                 third_idle = row_pixel("third-idle", third)
                 move_row(third)
                 wait_for(lambda: row_pixel("third-hover", third) == (74, 96, 118), "third row hover")
-                ipc.move_cursor(0, 0)
-                wait_for(lambda: row_pixel("row-left", third) == third_idle,
-                         "third row did not return to its original fill")
+                # Move to a visible shell widget, outside the client's surface.
+                anchor = ui.panel_target("taskbar", "clock")["global_box"]
+                ipc.move_cursor(anchor["x"] + anchor["width"] // 2, anchor["y"] + anchor["height"] // 2)
+                wait_for(lambda: ipc.get_input_state()["pointer_focused_window_id"] != window_id,
+                         "pointer did not leave the Monitor surface")
+                last_fill = None
+
+                def hover_cleared():
+                    nonlocal last_fill
+                    last_fill = row_pixel("row-left", third)
+                    return last_fill == third_idle
+
+                try:
+                    wait_for(hover_cleared, "third row did not return to its original fill")
+                except TimeoutError as error:
+                    raise AssertionError(f"third row idle fill: expected {third_idle}, got {last_fill}") from error
                 assert row_pixel("row-selection-kept", second) == (98, 118, 138)
                 idle("row feedback settled")
 
