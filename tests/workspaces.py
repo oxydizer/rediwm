@@ -572,16 +572,18 @@ enabled = false
                              "focus window A before toggling floating")
 
                 focus_float_target()
-                chord("v")
+                chord("v", ctrl=True)
                 try:
-                    wait_for(lambda: ipc.get_window_debug(a)["client_box"]["width"] == 400, "float restore")
+                    wait_for(lambda: win(a)["floating_override"] is True and
+                             ipc.get_window_debug(a)["client_box"]["width"] == 400, "float restore")
                 except AssertionError:
                     raise AssertionError(("float restore", win(a), win(b),
                                           ipc.get_window_debug(a)["client_box"],
                                           ipc.get_input_state()["keyboard_focused_window_id"])) from None
                 wait_for(lambda: frame(b)[2] > halves[b][2], "remaining tile fills area")
                 focus_float_target()
-                chord("v")
+                chord("v", ctrl=True)
+                wait_for(lambda: win(a)["floating_override"] is False, "return to tiling")
                 expect(a, halves[a])
                 expect(b, halves[b])
                 chord("space", shift=True)
