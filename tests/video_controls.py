@@ -427,7 +427,15 @@ def drop_video(ipc, env, tmp, win, sender, movie_title):
                 ipc.action("move_window_to", {"id": target, "x": left, "y": 40})
                 ipc.wait_for("window_geometry_settled", window_id=target)
             src_box = ipc.get_window_debug(src)["client_box"]
-            dest = ipc.get_window_debug(win)["client_box"]
+            def picture_point():
+                dest = ipc.get_window_debug(win)["client_box"]
+                return (round(dest["x"] + dest["width"] * .27),
+                        round(dest["y"] + dest["height"] * .4))
+
+            # Verify the target is reachable before beginning the Wayland grab.
+            ipc.move_cursor(*picture_point())
+            wait(lambda: ipc.get_input_state()["pointer_focused_window_id"] == win,
+                 "pointer focuses the Video picture before dragging")
             # Drag from the source's content to the video's picture, not its controls.
             ipc.move_cursor(round(src_box["x"] + src_box["width"] * .35),
                             round(src_box["y"] + src_box["height"] * .4))
@@ -438,9 +446,26 @@ def drop_video(ipc, env, tmp, win, sender, movie_title):
                 # The client request is observable without assuming the compositor
                 # sends wl_pointer.leave before the pointer crosses into the player.
                 wait(lambda: ".start_drag(" in sender_log.read_text(), "client requests drag grab")
-                ipc.move_cursor(round(dest["x"] + dest["width"] * .27),
-                                round(dest["y"] + dest["height"] * .4))
-                wait(lambda: '.target("text/uri-list")' in sender_log.read_text(), "player accepts URI lists")
+                # The Wayland sender and the IPC connection are independent.
+                # Refresh drag motion if the first IPC move races start_drag.
+                offset = 0
+                def accepted():
+                    nonlocal offset
+                    if '.target("text/uri-list")' in sender_log.read_text():
+                        return True
+                    x, y = picture_point()
+                    ipc.move_cursor(x + offset, y)
+                    offset = 1 - offset
+                    return False
+
+                try:
+                    wait(accepted, f"player accepts URI lists from {uri}")
+                except AssertionError as error:
+                    tail = "\n".join(sender_log.read_text().splitlines()[-30:])
+                    raise AssertionError(
+                        f"{error}; Video picture={picture_point()}; "
+                        f"input state={ipc.get_input_state()}\n{tail}"
+                    ) from error
             finally:
                 ipc.pointer_button(272, False)
             wait(lambda: "transfer-sent" in sender_log.read_text(), "player receives the drop")
