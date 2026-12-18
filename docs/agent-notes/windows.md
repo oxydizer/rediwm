@@ -78,6 +78,12 @@ output placement, drags or Xwayland. General rules remain in
   Check `tests/decorations.py`, `tests/kde_decorations.py` and
   `tests/appearance_chrome.py`.
 
+* Border mode keeps one Close button at the right of a horizontal tab
+  strip, or just inside the upper rim if the window has no header. It
+  does not reserve client space or take over a rim segment. Its painted
+  box also supplies hit testing and the window widget tree. It uses the
+  same close request as Buttons mode, including for tab groups.
+
 ## Vertical titlebars
 
 * `ui/widgets/title_rail.zig` supplies frame-local control and tab geometry

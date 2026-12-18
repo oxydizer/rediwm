@@ -12,7 +12,10 @@ const xdg = @import("../xdg.zig");
 const fromSurface = Toplevel.fromSurface;
 
 pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
-    if (chrome.border_controls) return null;
+    if (chrome.border_controls) {
+        const bounds = toplevel.border_close.bounds orelse return null;
+        return if (bounds.contains(sx, sy)) .close else null;
+    }
     if (!toplevel.onTitle(sx, sy)) return null;
     if (toplevel.verticalChrome()) return toplevel.railLayout().action(sx, sy).controlKind();
     const width = toplevel.chrome_width - toplevel.controlInsets().right;

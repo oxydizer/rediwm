@@ -194,6 +194,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         try toplevel.syncInnerBorder();
         try toplevel.syncControlBand();
         try toplevel.syncCornerAccents();
+        try @import("border_close.zig").sync(toplevel);
         return;
     }
 
@@ -296,6 +297,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         else => {},
     }
     applySizeClip(toplevel);
+    try @import("border_close.zig").sync(toplevel);
 }
 
 fn publishTitlebar(toplevel: *Toplevel, memo: chrome.TitlebarMemo, rendered: anyerror!*chrome.ChromeBuffer) !void {
