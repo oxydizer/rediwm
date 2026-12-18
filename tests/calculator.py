@@ -7,6 +7,7 @@ import tempfile
 
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ui_driver import UIDriver
 from xwayland_support import wait_for
 
 
@@ -20,7 +21,11 @@ def run(scale):
                    WLR_RENDERER_ALLOW_SOFTWARE="1", LANG="C", LC_ALL="C")
         compositor, log = spawn_compositor(
             tmp, scale=str(scale), env_extra=env,
-            config_content='[compositor]\nxwayland = false\nfocus_zoom = "keep"\n[animations]\nenabled = false\n',
+            # The screenshot crop uses the static client box. Canvas mode
+            # projects that world-space box through an independent camera.
+            config_content=('[compositor]\nxwayland = false\ndesktop_mode = "classic"\nfocus_zoom = "keep"\n'
+                            '[animations]\nenabled = false\n'
+                            '[theme]\napp_bg = "#193151"\nwindow_fg = "#f0d86a"\n'),
             binary=os.environ.get("REDIWM_TEST_BINARY"))
         app = None
         try:
@@ -60,11 +65,39 @@ def run(scale):
                 def same(left, right):
                     return ImageChops.difference(left, right).getbbox() is None
 
-                zero = readout()
+                def initial_readout():
+                    frame = readout()
+                    # A mapped window can still show desktop pixels until its
+                    # first buffer arrives. Require both fixture colors.
+                    background = frame.getpixel((2, frame.height // 2))
+                    if any(abs(actual - expected) > 3 for actual, expected in zip(background, (25, 49, 81))):
+                        return None
+                    foreground = (240, 216, 106)
+                    return frame if any(
+                        all(abs(actual - expected) <= 8 for actual, expected in zip(pixel, foreground))
+                        for pixel in frame.getdata()
+                    ) else None
+
+                zero = wait_for(initial_readout, lambda: (
+                    f"initial zero was not painted: box={box()}, center={readout().getpixel((2, 30))}"
+                ))
 
                 def clear():
-                    ipc.key_down_up(1)  # Escape
-                    wait_for(lambda: same(zero, readout()), "clear did not reset the readout")
+                    assert ipc.get_input_state()["keyboard_focused_window_id"] == win["id"], "Calculator lost keyboard focus"
+                    ipc.key_press("Escape")
+                    last_delta = None
+
+                    def cleared():
+                        nonlocal last_delta
+                        last_delta = ImageChops.difference(zero, readout()).getbbox()
+                        return last_delta is None
+
+                    wait_for(cleared, lambda: f"Escape did not restore the zero readout; differing area: {last_delta}")
+
+                # Check a real state change before using Escape between cases.
+                ipc.type_text("7")
+                wait_for(lambda: not same(zero, readout()), "digit did not change the initial readout")
+                clear()
 
                 # Compare rendered results against directly entered reference
                 # values: no OCR, test-only app API or font-specific goldens.
@@ -96,20 +129,14 @@ def run(scale):
                 ipc.key_down_up(28)
                 wait_for(lambda: same(references["11"], readout()), "repeated Enter failed")
 
-                def click_button(row, column):
-                    b = box()
-                    cell_w = (b["width"] - 56) / 4
-                    cell_h = (b["height"] - 112 - 56) / 6
-                    ipc.click_at(round(b["x"] + 16 + column * (cell_w + 8) + cell_w / 2),
-                                 round(b["y"] + 112 + row * (cell_h + 8) + cell_h / 2))
-
+                ui = UIDriver(ipc)
                 clear()
-                for row, column in [(4, 0), (5, 0), (5, 0), (3, 3), (3, 1), (1, 1), (4, 3)]:
-                    click_button(row, column)  # 100+5%=
+                for key in ("digit_1", "digit_0", "digit_0", "add", "digit_5", "percent", "equals"):
+                    ui.client_click(win, key)  # 100+5%=
                 ipc.move_cursor(0, 0)
                 wait_for(lambda: same(references["105"], readout()), "keypad percentage failed")
                 for expected in ("110.25", "115.7625"):
-                    click_button(4, 3)
+                    ui.client_click(win, "equals")
                     ipc.move_cursor(0, 0)
                     wait_for(lambda: same(references[expected], readout()), "keypad repeated equals failed")
 

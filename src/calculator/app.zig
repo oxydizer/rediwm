@@ -17,26 +17,85 @@ fn keypadTheme() theme.Theme {
     return palette;
 }
 
-const labels = [_][]const u8{
-    "AC", "(", ")",
-    "⌫", // Clear and editing.
-    "±",
-    "%",
-    "÷",
-    "×", // Unary and multiplicative operators.
-    "7",
-    "8",
-    "9",
-    "−",
-    "4",
-    "5",
-    "6",
-    "+",
-    "1",
-    "2",
-    "3",
-    "=",
-    "0", ".", // Zero spans two columns; equals spans two rows.
+const Key = enum {
+    clear,
+    open_parenthesis,
+    close_parenthesis,
+    backspace,
+    negate,
+    percent,
+    divide,
+    multiply,
+    digit_7,
+    digit_8,
+    digit_9,
+    subtract,
+    digit_4,
+    digit_5,
+    digit_6,
+    add,
+    digit_1,
+    digit_2,
+    digit_3,
+    equals,
+    digit_0,
+    decimal,
+
+    fn apply(key: Key, model: *Model) void {
+        switch (key) {
+            .clear => model.clear(),
+            .backspace => model.backspace(),
+            .negate => model.negate(),
+            .equals => model.equals(),
+            else => model.input(switch (key) {
+                .open_parenthesis => '(',
+                .close_parenthesis => ')',
+                .percent => '%',
+                .divide => '/',
+                .multiply => '*',
+                .subtract => '-',
+                .add => '+',
+                .decimal => '.',
+                .digit_0 => '0',
+                .digit_1 => '1',
+                .digit_2 => '2',
+                .digit_3 => '3',
+                .digit_4 => '4',
+                .digit_5 => '5',
+                .digit_6 => '6',
+                .digit_7 => '7',
+                .digit_8 => '8',
+                .digit_9 => '9',
+                else => unreachable,
+            }),
+        }
+    }
+};
+
+const Button = struct { key: Key, label: []const u8 };
+const keypad = [_]Button{
+    .{ .key = .clear, .label = "AC" },
+    .{ .key = .open_parenthesis, .label = "(" },
+    .{ .key = .close_parenthesis, .label = ")" },
+    .{ .key = .backspace, .label = "⌫" },
+    .{ .key = .negate, .label = "±" },
+    .{ .key = .percent, .label = "%" },
+    .{ .key = .divide, .label = "÷" },
+    .{ .key = .multiply, .label = "×" },
+    .{ .key = .digit_7, .label = "7" },
+    .{ .key = .digit_8, .label = "8" },
+    .{ .key = .digit_9, .label = "9" },
+    .{ .key = .subtract, .label = "−" },
+    .{ .key = .digit_4, .label = "4" },
+    .{ .key = .digit_5, .label = "5" },
+    .{ .key = .digit_6, .label = "6" },
+    .{ .key = .add, .label = "+" },
+    .{ .key = .digit_1, .label = "1" },
+    .{ .key = .digit_2, .label = "2" },
+    .{ .key = .digit_3, .label = "3" },
+    .{ .key = .equals, .label = "=" },
+    .{ .key = .digit_0, .label = "0" },
+    .{ .key = .decimal, .label = "." },
 };
 
 pub const App = struct {
@@ -55,7 +114,7 @@ pub const App = struct {
     px: f32 = -1,
     py: f32 = -1,
     root: W = .{ .kind = .container },
-    buttons: [22]W = undefined,
+    buttons: [keypad.len]W = undefined,
     initialized: bool = false,
     dispatcher: ui.input.Dispatcher = .{},
 
@@ -76,14 +135,14 @@ pub const App = struct {
     fn ensureWidgets(self: *App) void {
         if (self.initialized) return;
         self.initialized = true;
-        for (&self.buttons, labels, 0..) |*button, label, id| {
-            button.* = .{ .kind = .{ .button = .{
-                .label = label,
-                .icon = if (id == 6) .divide else null,
+        for (&self.buttons, keypad) |*button, spec| {
+            button.* = .{ .name = @tagName(spec.key), .kind = .{ .button = .{
+                .label = spec.label,
+                .icon = if (spec.key == .divide) .divide else null,
                 .size = .lg,
-                .variant = if (id == 19) .primary else .secondary,
+                .variant = if (spec.key == .equals) .primary else .secondary,
                 .owner = self,
-                .id = id,
+                .id = @backingInt(spec.key),
                 .on_click = clicked,
             } } };
         }
@@ -102,21 +161,21 @@ pub const App = struct {
         const icon_size = ui.widgets.button.metrics(.lg, keypadTheme()).font_size;
         self.root.computed_width = width;
         self.root.computed_height = height;
-        for (&self.buttons, 0..) |*button, id| {
-            const row = id / 4;
-            const col = id % 4;
+        for (&self.buttons, keypad, 0..) |*button, spec, position| {
+            const row = position / 4;
+            const col = position % 4;
             var x = 16 + @as(f32, @floatFromInt(col)) * (cell_w + gap);
             var y = top + @as(f32, @floatFromInt(row)) * (cell_h + gap);
             var w = cell_w;
             var h = cell_h;
             // The final row gives zero a double width; equals spans two rows.
-            if (id == 19) h = cell_h * 2 + gap;
-            if (id == 20) {
+            if (spec.key == .equals) h = cell_h * 2 + gap;
+            if (spec.key == .digit_0) {
                 x = 16;
                 y = top + 5 * (cell_h + gap);
                 w = cell_w * 2 + gap;
             }
-            if (id == 21) {
+            if (spec.key == .decimal) {
                 x = 16 + 2 * (cell_w + gap);
                 y = top + 5 * (cell_h + gap);
             }
@@ -133,26 +192,45 @@ pub const App = struct {
     }
     fn clicked(owner: ?*anyopaque, id: usize) void {
         const self: *App = @ptrCast(@alignCast(owner.?));
-        switch (id) {
-            0 => self.model.clear(),
-            3 => self.model.backspace(),
-            4 => self.model.negate(),
-            19 => self.model.equals(),
-            else => self.model.input(switch (id) {
-                1 => '(',
-                2 => ')',
-                5 => '%',
-                6 => '/',
-                7 => '*',
-                11 => '-',
-                15 => '+',
-                20 => '0',
-                21 => '.',
-                else => labels[id][0],
-            }),
-        }
+        const key: Key = @fromBackingInt(@intCast(id));
+        key.apply(&self.model);
         self.dirty = true;
     }
+    pub fn inspectionSnapshot(self: *const App, allocator: std.mem.Allocator, titlebar_height: i32, _: u32, _: u32) !ui.client_inspection.Snapshot {
+        const title: f64 = @floatFromInt(titlebar_height);
+        const empty: ui.client_inspection.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 };
+        var controls: std.ArrayList(ui.client_inspection.Control) = .empty;
+        if (self.initialized and !self.suspended and !self.closed) {
+            for (&self.buttons) |widget| {
+                if (widget.computed_width <= 0 or widget.computed_height <= 0) continue;
+                try controls.append(allocator, .{
+                    .id = widget.name.?,
+                    .rect = .{
+                        .x = widget.computed_x,
+                        .y = widget.computed_y + title,
+                        .w = widget.computed_width,
+                        .h = widget.computed_height,
+                    },
+                });
+            }
+        }
+        return .{
+            .width = self.w,
+            .height = self.h + titlebar_height,
+            .scale = self.scale,
+            .folder = "",
+            .list_view = false,
+            .location_field = empty,
+            .toolbar = controls.items,
+            .breadcrumbs = &.{},
+            .sidebar_rows = &.{},
+            .viewport = empty,
+            .entries = &.{},
+            .entries_offset = 0,
+            .entries_total = 0,
+        };
+    }
+
     pub fn cancelDrag(self: *App) void {
         self.px = -1;
         self.py = -1;
