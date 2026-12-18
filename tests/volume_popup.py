@@ -168,14 +168,21 @@ def run(scale, top, theme):
                     click_main(first_slider)
                     wait(lambda: percentages(state(first)) != {"100%"}, "stream slider click changed volume")
                     ipc.key_press("End")
-                    def slider_at_full_volume():
-                        node = main_control(first_slider)
-                        return node.get("is_focused") and abs(node["value"] - 1) < .001
+                    def slider_and_backend_at(value, percent):
+                        return (percentages(state(first)) == {percent}
+                                and abs(main_control(first_slider)["value"] - value) < .001)
 
-                    wait(lambda: percentages(state(first)) == {"100%"} and slider_at_full_volume(),
-                         "End set the focused stream slider to 100%")
+                    # The popup owns its own keyboard dispatcher. The generic
+                    # widget tree reports the slider value, not that focus.
+                    wait(lambda: slider_and_backend_at(1, "100%"), "End set the stream to 100%")
                     ipc.key_press("Left")
-                    wait(lambda: percentages(state(first)) == {"95%"}, "Left set the first stream to 95%")
+                    try:
+                        wait(lambda: slider_and_backend_at(.95, "95%"), "Left set the stream to 95%")
+                    except AssertionError as error:
+                        shown = main_control(first_slider)["value"]
+                        raise AssertionError(
+                            f"Left did not set 95%: slider={shown}, backend={percentages(state(first))}"
+                        ) from error
                     click_main(f"stream_mute_{first}")
                     wait(lambda: state(first)["mute"], "first stream muted")
                     assert percentages(state(first)) == {"95%"}, state(first)
