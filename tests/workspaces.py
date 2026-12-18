@@ -10,6 +10,15 @@ import time
 
 from desktop_zoom import build_client, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
+
+
+DESKTOP_NAV = "control_center/settings_sidebar/nav/desktop"
+
+
+def desktop_settings(ui):
+    ui.click(DESKTOP_NAV, panel="control_center")
+    ui.wait_settled("control_center")
 
 
 def run(outputs=1):
@@ -240,8 +249,10 @@ desktop_switch_ms = 3000
 
                 # The taskbar item is opt-in; shown, its label and icon follow the
                 # mode and a click switches it.
+                ui = UIDriver(ipc)
+
                 def mode_item():
-                    return next((w for w in ipc.get_widget_tree("taskbar")["widgets"] if w["name"] == "desktop_mode"), None)
+                    return next((w for w in ui.widgets("taskbar") if w.get("semantic_id") == "tray_desktop_mode"), None)
                 assert mode_item() is None, "the desktop mode item defaults off"
                 if outputs == 1:
                     from PIL import Image, ImageChops
@@ -258,8 +269,7 @@ desktop_switch_ms = 3000
                     canvas_icon = icon("canvas")
                     assert item["label"] == "Canvas", item
                     for target, label in (("tiling", "Tiling"), ("canvas", "Canvas")):
-                        box = mode_item()["global_box"]
-                        ipc.click_at(round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2))
+                        ui.panel_click("taskbar", "tray_desktop_mode")
                         wait_for(lambda: (ipc.get_workspaces()[0]["name"] != "Canvas") == (target == "tiling"), "taskbar item to " + target)
                         wait_for(lambda: f'desktop_mode = "{target}"' in cfg.read_text(), target + " saved by the item")
                         assert mode_item()["label"] == label, mode_item()
@@ -277,19 +287,20 @@ desktop_switch_ms = 3000
                 ipc.action("open_control_center")
                 ipc.wait_for_panel_settled("control_center")
                 settings = ipc.get_focused_window()["id"]
-                def widget_click(widget, fraction=.5):
-                    box = widget["global_box"]
-                    ipc.click_at(round(box["x"] + box["width"] * fraction), round(box["y"] + box["height"] / 2))
-                widgets = ipc.get_widget_tree("control_center")["widgets"]
-                widget_click(next(w for w in widgets if w["label"] == "Desktop"))
+                desktop_settings(ui)
                 for fraction, name in [(0.625, "split"), (0.875, "scrolling"), (0.125, "Classic"), (0.375, "Canvas")]:
                     # A mode change queues a tiling reflow. After it runs, the
                     # Settings frame and its responsive widget tree settle separately.
                     ipc.wait_for_frame()
                     ipc.wait_for("window_geometry_settled", window_id=settings, timeout_ms=10000)
                     ipc.wait_for_panel_settled("control_center")
-                    widget = next(w for w in ipc.get_widget_tree("control_center")["widgets"] if (w["path"] or "").endswith("/desktop_mode"))
-                    widget_click(widget, fraction)
+                    # The four equal segments share a widget. Exercise the
+                    # actual segment hit geometry at its current bounds.
+                    matches = [w["path"] for w in ui.widgets("control_center")
+                               if w.get("name") == "desktop_mode"
+                               and (w.get("path") or "").startswith("control_center/settings_content/")]
+                    assert len(matches) == 1, matches
+                    ui.panel_click("control_center", matches[0], at={"x": fraction, "y": .5})
                     wait_for(lambda: name in (ipc.get_workspaces()[0].get("layout"), ipc.get_workspaces()[0]["name"]),
                              f"Settings mode control ({name})")
                     if name in ("Classic", "Canvas"):
@@ -1239,9 +1250,6 @@ def persistence_controls():
                         return tuple(box[k] for k in ("x", "y", "width", "height"))
                     def chord(key):
                         ipc.key(125, True); ipc.key_press(key); ipc.key(125, False)
-                    def click_global(x, y):
-                        out = next(o for o in ipc.get_outputs() if o["x"] <= x < o["x"] + o["logical_width"] and o["y"] <= y < o["y"] + o["logical_height"])
-                        ipc.click_at(round(x - out["x"]), round(y - out["y"]), output=out["name"])
                     if phase == 1:
                         ids = {title: launch("duplicate-app", title) for title in ("First", "Second")}
                         for index, (title, id) in enumerate(ids.items()):
@@ -1329,11 +1337,7 @@ def persistence_controls():
                         if outputs > 1: ipc.action("move_to_workspace", {"id": settings, "workspace": 3})
                         ipc.action("maximize_window", {"id": settings})
                         time.sleep(.3)
-                        def click(widget):
-                            box = widget["box"]; panel = ipc.get_shell_state()["control_center"]["box"]
-                            click_global(panel["x"] + box["x"] + box["width"] / 2, panel["y"] + box["y"] + box["height"] / 2)
-                        desktop = wait_for(lambda: next((w for w in ipc.get_widget_tree("control_center")["widgets"] if w["label"] == "Desktop"), None), "Desktop navigation")
-                        click(desktop)
+                        desktop_settings(UIDriver(ipc))
                         tree = ipc.get_widget_tree("control_center")["widgets"]
                         assert any((w["path"] or "").endswith("/workspace_layout") for w in tree)
                         assert any((w["path"] or "").endswith("/workspace_gap") for w in tree)
