@@ -185,9 +185,12 @@ def exercise(ipc, root, supply, pp, logind, pp_log, login_log, event_path, batte
     # Settings edits persist, and editing an inactive source has no side effects.
     ipc.open_control_center()
     ui = UIDriver(ipc)
-    ui.wait_settled('control_center')
-    ui.click(ui.find('power', panel='control_center'))
-    ui.wait_settled('control_center')
+    panel = 'control_center'
+    content = f'{panel}/settings_content'
+    ui.wait_settled(panel)
+    ui.scroll_into_view('power', panel=panel)
+    ui.panel_click(panel, f'{panel}/settings_sidebar/nav/power')
+    ui.wait_settled(panel)
     assert ui.find('power_brightness')['selected_index'] == 45
     # The tab follows the real source while Settings stays open.
     supply(True)
@@ -200,10 +203,13 @@ def exercise(ipc, root, supply, pp, logind, pp_log, login_log, event_path, batte
     ui.wait_settled('control_center')
     assert ui.find('power_source')['selected_index'] == 1
     assert ui.find('power_brightness')['selected_index'] == 45
-    ui.click(ui.find('power_source'), fraction=.2)
+    ui.scroll_into_view('power_source', panel=panel)
+    # Click within the Plugged in segment, retaining the real segment hit test.
+    ui.panel_click(panel, f'{content}/power_source', at={'x': .2, 'y': .5})
     ui.wait_settled('control_center')
     assert ui.find('power_brightness')['selected_index'] == 80
-    ui.click(ui.find('power_brightness'))
+    ui.scroll_into_view('power_brightness', panel=panel)
+    ui.panel_click(panel, f'{content}/power_brightness')
     ipc.key_down_up(102)
     ipc.key_down_up(108)
     ipc.key_down_up(28)
