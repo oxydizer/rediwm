@@ -32,9 +32,7 @@ def regional_names(scale):
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                bar = ipc.get_shell_state()["taskbars"][0]
-                clock = next(i["box"] for i in bar["right_items"] if i["name"] == "clock")
-                ipc.click_at(clock["x"] + clock["width"] // 2, clock["y"] + clock["height"] // 2)
+                UIDriver(ipc).panel_click("taskbar", "taskbar/clock")
                 ipc.wait_for_frame()
                 # Some months have identical names in English and German.
                 # February/Februar makes the name assertion independent of date.
@@ -99,10 +97,11 @@ def run(scale, gold=False, top=False, popup_only=False):
                 taskbar = ipc.get_shell_state()["taskbars"][0]
                 bar = taskbar["box"]
                 # Themes may move the clock (Gold centers it).
-                clock_box = next(i["box"] for i in taskbar["right_items"] if i["name"] == "clock")
-                clock = (clock_box["x"] + clock_box["width"] // 2, bar["y"] + bar["height"] // 2)
+                ui = UIDriver(ipc)
+                clock_box = ui.panel_target("taskbar", "taskbar/clock")["global_box"]
+                clock = (clock_box["x"] + clock_box["width"] // 2, clock_box["y"] + clock_box["height"] // 2)
                 assert ipc.hit_test(*clock)["widget"] == "clock"
-                ipc.click_at(*clock)
+                ui.panel_click("taskbar", "taskbar/clock")
                 ipc.wait_for_frame()
                 point = (clock[0], bar["y"] + bar["height"] + 50 if top else bar["y"] - 50)
                 hit = ipc.hit_test(*point)
@@ -135,11 +134,11 @@ def run(scale, gold=False, top=False, popup_only=False):
                 preview = Path(f"/tmp/rediwm-calendar-{'gold-' if gold else ''}{'top-' if top else ''}{scale}.png")
                 preview.unlink(missing_ok=True)
                 ipc.screenshot(str(preview))
-                for dismiss in (lambda: ipc.key_down_up(1), lambda: ipc.click_at(*clock), lambda: ipc.click_at(20, 20)):
+                for dismiss in (lambda: ipc.key_down_up(1), lambda: ui.panel_click("taskbar", "taskbar/clock"), lambda: ipc.click_at(20, 20)):
                     dismiss()
                     ipc.wait_for_frame()
                     assert ipc.hit_test(*point)["target_type"] != "calendar"
-                    ipc.click_at(*clock)
+                    ui.panel_click("taskbar", "taskbar/clock")
                     ipc.wait_for_frame()
                     assert ipc.hit_test(*point)["target_type"] == "calendar"
                 ipc.key_down_up(1)
@@ -215,7 +214,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ipc.screenshot(str(settings_preview))
                 ipc.close_window(window["id"])
                 ui.wait_absent("control_center")
-                ipc.click_at(*clock)
+                ui.panel_click("taskbar", "taskbar/clock")
                 ipc.wait_for_frame()
                 monday = capture()
                 hit = ipc.hit_test(*point)

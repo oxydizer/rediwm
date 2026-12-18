@@ -290,7 +290,7 @@ def popup_anchors():
                     assert 0 <= distance <= 48, (edge, gap, projected, bar, panel, distance)
                     # The layout is stable even when a parked bar has to reveal.
                     ui = UIDriver(ipc)
-                    button = ui.find("taskbar/start", panel="taskbar")["global_box"]
+                    button = ui.panel_target("taskbar", "taskbar/start")["global_box"]
                     start_hit = (button["x"] + button["width"] // 2,
                                  button["y"] + button["height"] // 2)
                     wait_for(lambda: ipc.hit_test(*start_hit)["widget"] == "start_button",
@@ -302,11 +302,11 @@ def popup_anchors():
                     edge_point = {"bottom": (width // 2, height - 1), "top": (width // 2, 0),
                                   "left": (0, height // 2), "right": (width - 1, height // 2)}[edge]
                     ipc.move_cursor(*edge_point)
-                    clock = ui.find("taskbar/clock", panel="taskbar")["global_box"]
+                    clock = ui.panel_target("taskbar", "taskbar/clock")["global_box"]
                     clock_hit = (clock["x"] + clock["width"] // 2,
                                  clock["y"] + clock["height"] // 2)
                     wait_for(lambda: ipc.hit_test(*clock_hit)["widget"] == "clock", "clock did not reveal")
-                    ipc.click_at(*clock_hit)
+                    ui.panel_click("taskbar", "taskbar/clock")
 
                     def inward(distance):
                         return {"bottom": (clock_hit[0], bar["y"] - distance),

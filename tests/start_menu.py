@@ -15,7 +15,11 @@ from PIL import Image, ImageChops
 from desktop_zoom import build_client
 from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 
+from ui_driver import UIDriver
+
 ROOT = Path(__file__).resolve().parents[1]
+START = "taskbar/start"
+SEARCH = "start_menu/search/search_input"
 
 
 def wait_for(check, message, timeout=15):
@@ -37,10 +41,10 @@ def run():
                 client.wait_for("catalog_published", timeout_ms=10000)
                 client.wait_for("wallpaper_presented", timeout_ms=10000)
 
+                ui = UIDriver(client)
+
                 def click():
-                    client.move_cursor(38, 685)
-                    for pressed in (True, False):
-                        client.pointer_button(272, pressed)
+                    ui.panel_click("taskbar", START)
 
                 def key(code):
                     client.key_down_up(code)
@@ -161,7 +165,7 @@ def run():
                 print(f"Start menu open/search/selection/scroll/close/reopen passed; cold open {elapsed:.3f}s")
 
                 # Leave the pointer off the panel so hover does not invalidate it.
-                client.move_cursor(38, 685)
+                ui.panel_hover("taskbar", START)
                 key(1)
                 client.wait_for("menu_closed", timeout_ms=5000)
 
@@ -316,7 +320,9 @@ def run_super_tap():
                 ))
 
                 # A physical pointer click invalidates the pending tap.
-                client.move_cursor(800, 400)
+                out = next(out for out in client.get_outputs() if out["enabled"])
+                client.move_cursor(out["x"] + out["logical_width"] // 2,
+                                   out["y"] + out["logical_height"] // 2)
 
                 def click():
                     client.pointer_button(272, True)
@@ -349,11 +355,15 @@ def run_super_tap():
 
                 # Pointer movement over the taskbar must cancel even though
                 # this location inhibits starting a camera pan.
-                client.move_cursor(640, 700)
-                assert_canceled(
-                    "pointer movement over taskbar",
-                    lambda: client.move_cursor(650, 700),
-                )
+                bar = UIDriver(client).panel_target("taskbar", "taskbar")["global_box"]
+                start = (bar["x"] + bar["width"] * 2 // 5, bar["y"] + bar["height"] // 2)
+                finish = (bar["x"] + bar["width"] * 3 // 5, bar["y"] + bar["height"] // 2)
+                for point in (start, finish):
+                    hit = client.hit_test(*point)
+                    assert hit["target_type"] == "taskbar", (point, hit)
+                client.move_cursor(*start)
+                assert_canceled("pointer movement over taskbar",
+                                lambda: client.move_cursor(*finish))
 
                 # A modal power menu retains keyboard ownership.
                 client.action("open_power_menu")
@@ -400,10 +410,10 @@ def run_reopen():
                 client.wait_for("catalog_published", timeout_ms=10000)
                 client.wait_for("wallpaper_presented", timeout_ms=10000)
 
+                ui = UIDriver(client)
+
                 def start_click():
-                    client.move_cursor(38, 685)
-                    for pressed in (True, False):
-                        client.pointer_button(272, pressed)
+                    ui.panel_click("taskbar", START)
 
                 def menu():
                     return client.get_shell_state()["start_menu"]
@@ -458,13 +468,12 @@ FIELD_TEXT_RIGHT = 12
 
 def caret_field_box(client):
     """Screen-space box of the text area inside the start menu's search field."""
-    panel = client.get_shell_state()["start_menu"]["box"]
-    for widget in client.get_widget_tree("start_menu")["widgets"]:
-        if widget.get("role") == "text_input":
-            box = widget["box"]
-            return (panel["x"] + box["x"] + FIELD_TEXT_LEFT, panel["y"] + box["y"],
-                    box["width"] - FIELD_TEXT_LEFT - FIELD_TEXT_RIGHT, box["height"])
-    raise AssertionError("start menu has no text input")
+    widget = UIDriver(client).panel_target("start_menu", SEARCH)
+    assert widget["role"] == "text_input", widget
+    box = widget["global_box"]
+    width = box["width"] - FIELD_TEXT_LEFT - FIELD_TEXT_RIGHT
+    assert width > 0, box
+    return box["x"] + FIELD_TEXT_LEFT, box["y"], width, box["height"]
 
 
 def run_selection():
@@ -502,11 +511,8 @@ def run_selection():
                     # An empty query serializes as null, not "".
                     return client.get_shell_state()["start_menu"]["search_text"] or ""
 
-                client.move_cursor(38, 685)
-                for pressed in (True, False):
-                    client.pointer_button(272, pressed)
-                client.wait_for("menu_opened", timeout_ms=5000)
-                box = caret_field_box(client)
+                UIDriver(client).panel_click("taskbar", START)
+                client.wait_for_panel_settled("start_menu")
 
                 client.type_text("hello world")
                 assert query() == "hello world", query()
@@ -535,15 +541,15 @@ def run_selection():
                 chord(KEY["a"], "ctrl")
                 client.wait_for_frame(timeout_ms=2000)
                 client.wait_for_frame(timeout_ms=2000)
-                x, y, w, h = box
+                x, y, w, h = caret_field_box(client)
                 res = client.action('sample_pixels', {"x": x, "y": y + h // 2, "width": w, "height": 1})
                 pixels = res.get("SamplePixels", res)["pixels"]
                 highlighted = [i for i, p in enumerate(pixels) if (p & 0xFFFFFF) == 0x00FF00]
                 assert highlighted, "selecting everything drew no highlight"
                 assert min(highlighted) < 20, f"highlight does not start at the text: {min(highlighted)}"
 
-                # Mouse: drag across part of the value, then double-click a word.
-                text_x = x
+                # Text selection is a geometry check within the current field.
+                text_x, y, _, h = caret_field_box(client)
                 client.move_cursor(text_x, y + h // 2)
                 client.pointer_button(272, True)
                 for step in range(0, 26, 5):

@@ -13,6 +13,14 @@ check Super+V, private history, PNG and file offers, and paste into Editor.
 Before opting in, the test pastes an unmarked one-shot offer with Ctrl+V.
 After opting in, it checks that marked sensitive offers remain available.
 
+For compositor panels, `UIDriver.panel_target`, `panel_click`, and
+`panel_hover` accept an exact widget path or semantic ID within a named
+panel. They resolve the live tree before each action and reject ambiguous,
+hidden, disabled, or clipped targets instead of guessing a coordinate.
+Run `python3 tests/ui_panel_targets.py` for the resolver checks, then
+`python3 tests/ui_panel_targets.py --live` after a Debug build to verify
+Start clicks and typing with a bottom taskbar at 1× and a left taskbar at 1.5×.
+
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.
