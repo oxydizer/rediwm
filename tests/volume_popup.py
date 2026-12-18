@@ -273,9 +273,14 @@ def run(scale, top, theme):
                                                        f"xwayland = false\ntaskbar_items = {json.dumps(layout)}"))
                     updated.replace(tmp / "rediwm-config.toml")
                     ipc.reload_config()
-                    wait(lambda: all(item["name"] != "volume" for item in
-                                     ipc.get_shell_state()["taskbars"][0]["right_items"]),
-                         "Volume anchor disappeared from the taskbar")
+                    def volume_anchor_hidden():
+                        bar = next(bar for bar in ipc.get_shell_state()["taskbars"]
+                                   if bar["output"] == primary_output)
+                        item = next(item for item in bar["right_items"] if item["name"] == "volume")
+                        # The state API lists configured items even when hidden.
+                        return not item["visible"] and item["box"] is None
+
+                    wait(volume_anchor_hidden, "Volume anchor disappeared from the taskbar")
                     wait(lambda: not opened(), "removing the anchor closes popup")
                     assert compositor.poll() is None
                 print(f"PASS: native volume mixer ({scale}x, {'top' if top else 'bottom'}, {theme})")
