@@ -540,12 +540,15 @@ def run(new_file_only=False, dialog_order="trailing"):
             action('type_text',{'text':'RediWM Test Fixture'})
             time.sleep(.8)
             assert not (desktop/'rediwm-test.desktop').exists()
-            key(15);key(28) # Tab from the list to Cancel.
+            key(1)  # Cancel regardless of the configured footer order.
             assert not (desktop/'rediwm-test.desktop').exists(), 'Cancel added a launcher'
+            before = set(desktop.glob('*.desktop'))
             click(800,150,273);menu("add_application")
             action('type_text',{'text':'No such installed application'})
+            ipc.wait_for_frame()
             key(28)
-            assert not list(desktop.glob('*.desktop')), 'empty search added an application'
+            ipc.wait_for_frame()
+            assert set(desktop.glob('*.desktop')) == before, 'empty search added an application'
             action('key', {'keycode':29,'pressed':True}) # Clear the search using Ctrl+A.
             key(30)
             action('key',{'keycode':29,'pressed':False})
