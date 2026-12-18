@@ -311,8 +311,9 @@ def run_session(fixture, ipc, restart):
     # Assign through the UI, then the Reset button restores automatic.
     select_option(ui, ipc, "touch_output", option_index(ui, "touch_output", "HEADLESS-2"))
     fixture.wait_mapped(0, "HEADLESS-2")
+    wait(lambda: not ui.find("touch_reset", panel="control_center")["is_disabled"],
+         "Reset became enabled after Settings rebuilt with explicit mapping")
     reset = ui.scroll_into_view("touch_reset", panel="control_center")
-    assert not reset["is_disabled"], reset
     ui.panel_click("control_center", reset["path"])
     fixture.wait_mapped(0, "HEADLESS-1")
     wait(lambda: ui.find("touch_reset", panel="control_center")["is_disabled"],
