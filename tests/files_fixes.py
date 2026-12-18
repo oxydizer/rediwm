@@ -300,9 +300,13 @@ def run(scale="1", cut_remainder_only=False):
                 assert paths() == selected, "Back lost selection"
 
                 # Repeated motion within one item must not repaint or allocate buffers.
+                ipc.wait_for("window_geometry_settled", window_id=first["id"])
                 move(first, 270, 175)
                 time.sleep(.3)
                 before = first_log.read_text()
+                root_surface = re.search(
+                    r"\.get_xdg_surface\(new id xdg_surface#\d+, (wl_surface#\d+)\)", before)
+                assert root_surface, "Files root surface missing from Wayland trace"
                 for x in (275, 280, 285, 290):
                     move(first, x, 178)
                 time.sleep(.2)
@@ -314,7 +318,12 @@ def run(scale="1", cut_remainder_only=False):
                 time.sleep(.2)
                 after = first_log.read_text()
                 assert after.count(".create_buffer(") <= creates + 1, "hover allocates fresh buffers"
-                assert after.count(".set_buffer_scale(") <= 3, "unchanged scale repeatedly sent"
+                # Startup scale changes and separate tooltip/drag surfaces
+                # are not redundant requests on the window being redrawn.
+                hover_trace = after[len(before):]
+                root_scale_calls = [line for line in hover_trace.splitlines()
+                                    if f"{root_surface[1]}.set_buffer_scale(" in line]
+                assert not root_scale_calls, ("unchanged window scale sent during hover", root_scale_calls)
                 # Any small hover damage must be narrower than the full client.
                 damage = re.findall(r"\.damage_buffer\((\d+), (\d+), (\d+), (\d+)\)", after)
                 assert any(int(w) < box(first)["width"] and int(h) < 100 for _, _, w, h in damage), "no partial damage observed"
