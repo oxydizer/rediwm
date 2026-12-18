@@ -17,25 +17,37 @@ const Line = struct {
 pub const State = struct {
     tree: ?*sn.Tree = null,
     lines: [2]?Line = @splat(null),
+    backing_tree: ?*sn.Tree = null,
+    backing: [4]?*sn.Rect = @splat(null),
 };
+
+fn createLayer(top: *Top) !*sn.Tree {
+    const layer = try top.frame_tree.createSceneTree();
+    errdefer layer.node.destroy();
+    if (!projection.setTreeUnclipped(&layer.node, true) or !projection.setTreeInert(&layer.node, true))
+        return error.OutOfMemory;
+    return layer;
+}
+
+fn createRect(tree: *sn.Tree) !*sn.Rect {
+    const transparent = col.Straight.fromRgba(.{ 0, 0, 0, 0 }).premultiply();
+    return col.createRect(tree, 1, 1, transparent);
+}
 
 fn create(top: *Top, box: scroll.Box) !Line {
     const state = &top.resize_seam_visual;
     const tree = state.tree orelse blk: {
-        const layer = try top.frame_tree.createSceneTree();
-        errdefer layer.node.destroy();
-        if (!projection.setTreeUnclipped(&layer.node, true) or !projection.setTreeInert(&layer.node, true))
-            return error.OutOfMemory;
+        const layer = try createLayer(top);
         state.tree = layer;
         break :blk layer;
     };
-    const transparent = col.Straight.fromRgba(.{ 0, 0, 0, 0 }).premultiply();
-    const base = try col.createRect(tree, 1, 1, transparent);
-    return .{ .box = box, .base = base };
+    return .{ .box = box, .base = try createRect(tree) };
 }
 
 pub fn hide(top: *Top) void {
-    if (top.resize_seam_visual.tree) |tree| tree.node.setEnabled(false);
+    const state = &top.resize_seam_visual;
+    if (state.tree) |tree| tree.node.setEnabled(false);
+    if (state.backing_tree) |tree| tree.node.setEnabled(false);
 }
 
 fn blend(base: [4]f32, over: [4]f32, amount: f32) col.Premul {
@@ -55,10 +67,45 @@ fn set(rect: *sn.Rect, box: scroll.Box, color: col.Premul) void {
     rect.node.setEnabled(true);
 }
 
-fn paint(line: *Line) void {
+fn seamColor() col.Premul {
     const tokens = theme.global;
     const fill = tokens.window_band_fill orelse tokens.window_fg;
-    set(line.base, line.box, blend(tokens.window_bg, fill, if (tokens.window_band_fill != null) fill[3] else 0.17));
+    return blend(tokens.window_bg, fill, if (tokens.window_band_fill != null) fill[3] else 0.17);
+}
+
+fn syncBacking(top: *Top, strip: *const scroll.Strip, key: scroll.Key, frame: scroll.Box, color: col.Premul) void {
+    const state = &top.resize_seam_visual;
+    const chrome = @import("../chrome.zig");
+    const radius = top.cornerRadius();
+    // Preserve custom outlines; this backing is for round clips only.
+    if (!chrome.shapes or radius <= 0 or strip.inner_gap > scroll.border_seam_width or
+        top.shapePolygon(frame.width, frame.height) != null)
+    {
+        if (state.backing_tree) |tree| tree.node.setEnabled(false);
+        return;
+    }
+    // Cover the antialiased edge as well as the transparent corner.
+    const depth: i32 = @as(i32, @intFromFloat(@ceil(radius))) + 1;
+    const boxes = seam.cornerBacking(strip, key, frame, depth);
+    var lit = false;
+    for (boxes, &state.backing) |maybe_box, *slot| {
+        if (maybe_box) |box| {
+            const tree = state.backing_tree orelse blk: {
+                const layer = createLayer(top) catch continue;
+                // Back each tile independently, behind its own clip and
+                // rim so focus order cannot put paint on top of either.
+                layer.node.lowerToBottom();
+                state.backing_tree = layer;
+                break :blk layer;
+            };
+            if (slot.* == null) slot.* = createRect(tree) catch continue;
+            set(slot.*.?, box, color);
+            lit = true;
+        } else if (slot.*) |rect| {
+            rect.node.setEnabled(false);
+        }
+    }
+    if (state.backing_tree) |tree| tree.node.setEnabled(lit);
 }
 
 pub fn sync(top: *Top) void {
@@ -74,6 +121,8 @@ pub fn sync(top: *Top) void {
     if (top.chrome_width != frame.width or top.chrome_height != frame.height) return hide(top);
 
     const state = &top.resize_seam_visual;
+    const color = seamColor();
+    syncBacking(top, strip, key, frame, color);
     for ([_]bool{ true, false }, &state.lines) |along, *slot| {
         if (seam.trailingLine(strip, key, along)) |world| {
             var box = world;
@@ -82,7 +131,7 @@ pub fn sync(top: *Top) void {
             if (slot.* == null) slot.* = create(top, box) catch continue;
             const line = &slot.*.?;
             line.box = box;
-            paint(line);
+            set(line.base, line.box, color);
         } else if (slot.*) |line| {
             line.base.node.setEnabled(false);
         }
