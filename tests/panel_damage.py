@@ -127,13 +127,29 @@ def settings_resize(ipc, tmp, scale):
             with Image.open(path) as image:
                 return image.convert("RGB").crop(tuple(round(v * float(scale)) for v in (
                     box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])))
+        def widget_layout():
+            return {node["path"]: (node["box"], node["visible"], node["clipped"])
+                    for node in ui.widgets("control_center") if node.get("path")}
+
         retained = pixels("resized")
+        retained_layout = widget_layout()
         # Selecting the same page forces a complete tree rebuild. Its pixels
         # must match the tree retained through all the resize breakpoints.
         ui.panel_click("control_center", settings_tab(page))
         ipc.move_cursor(2, 2)
         ui.wait_settled("control_center")
-        assert ImageChops.difference(retained, pixels("rebuilt")).getbbox() is None, (page, "resize differs from fresh layout")
+        rebuilt = pixels("rebuilt")
+        delta = ImageChops.difference(retained, rebuilt)
+        bounds = delta.getbbox()
+        if bounds is not None:
+            fresh_layout = widget_layout()
+            changed_paths = sorted(path for path in retained_layout.keys() | fresh_layout.keys()
+                                   if retained_layout.get(path) != fresh_layout.get(path))
+            raise AssertionError(
+                f"{page} resize differs from fresh layout: bbox={bounds}, "
+                f"changed_pixels={sum(pixel != (0, 0, 0) for pixel in delta.getdata())}, "
+                f"changed_widgets={len(changed_paths)} {changed_paths[:4]}"
+            )
     ipc.close_window(window["id"])
     ui.wait_absent("control_center")
 
