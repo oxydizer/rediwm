@@ -171,17 +171,36 @@ def run(scale, top, theme):
                     wait(lambda: state(first)["mute"] and percentages(state(first)) == {"95%"},
                          "first stream adjusted and muted")
                     assert not state(second)["mute"] and percentages(state(second)) == {"100%"}
-                    play("Mixer third")
-                    wait(lambda: len(stream_sliders() or {}) == 3, "third stream published")
-                    first_box = main_control(first_slider)["global_box"]
-                    ipc.move_cursor(*center(first_box))
-                    ipc.scroll(0, 22)
+                    third = play("Mixer third")
+                    fourth = play("Mixer fourth")
+                    last_slider = f"stream_volume_{fourth}"
+                    expected_streams = {f"stream_volume_{index}" for index in (first, second, third, fourth)}
+                    wait(lambda: set(stream_sliders() or ()) == expected_streams, "all four streams published")
+
+                    def applications():
+                        nodes = ipc.get_widget_tree("volume_popup")["widgets"]
+                        last = next(node for node in nodes if node.get("semantic_id") == last_slider)
+                        ancestor = last.get("parent_index")
+                        while ancestor is not None:
+                            node = nodes[ancestor]
+                            if node["role"] == "scroll_container":
+                                return node, last
+                            ancestor = node.get("parent_index")
+                        raise AssertionError(f"{last_slider} has no applications viewport")
+
+                    viewport, last = applications()
+                    assert viewport["content_size"] > viewport["box"]["height"], viewport
+                    assert not last["visible"] or last["clipped"], last
+                    offset = viewport["scroll_offset"]
+                    ipc.move_cursor(*center(viewport["global_box"]))
+                    ipc.scroll(0, round(viewport["box"]["height"]))
 
                     def scrolled():
-                        node = (stream_sliders() or {}).get(first_slider)
-                        return node is not None and node["global_box"]["y"] != first_box["y"]
+                        area, target = applications()
+                        return area["scroll_offset"] > offset and target["visible"] and not target["clipped"]
 
-                    wait(scrolled, "applications scroll")
+                    wait(scrolled, "applications viewport scrolled to reveal the fourth stream")
+                    stop_process(players.pop())
                     stop_process(players.pop())
                     stop_process(players.pop(0))
                     wait(lambda: set(stream_sliders() or ()) == {f"stream_volume_{second}"}, "second stream remains")
