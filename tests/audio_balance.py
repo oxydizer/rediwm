@@ -28,7 +28,7 @@ def run(scale):
                     ui = UIDriver(ipc)
                     ipc.open_control_center()
                     ui.wait_settled("control_center")
-                    ui.click(ui.find("Audio", panel="control_center"))
+                    ui.click("control_center/settings_sidebar/nav/audio", panel="control_center")
                     wait(lambda: ipc.get_shell_state()["control_center"]["category"] == "audio", "Audio page")
 
                     def sink(name="osd_test"):
@@ -147,7 +147,7 @@ def run(scale):
                     ui.wait_absent("control_center")
                     ipc.open_control_center()
                     ui.wait_settled("control_center")
-                    ui.click(ui.find("Audio", panel="control_center"))
+                    ui.click("control_center/settings_sidebar/nav/audio", panel="control_center")
                     balanced(-1)
                     adjust(.5)
                     balanced(0)

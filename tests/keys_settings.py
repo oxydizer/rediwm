@@ -165,7 +165,7 @@ def page_checks(root, env, binary):
 
             ipc.open_control_center()
             ui.wait_settled('control_center')
-            ui.click('keys', panel='control_center')
+            ui.click('control_center/settings_sidebar/nav/keys', panel='control_center')
             wait(lambda: any(w.get('name') == 'keys_item_0' for w in ui.widgets()) and idle(), 'key inventory')
             if preview := os.environ.get('REDIWM_KEYS_SETTINGS_PREVIEW'):
                 ui.wait_settled('control_center')
@@ -195,9 +195,9 @@ def page_checks(root, env, binary):
             assert result.returncode == 0, result.stderr
             assert not any(w.get('name') == 'keys_error' for w in ui.widgets()), ui.widgets()
             # Leaving and returning starts a fresh scan and keeps the section usable.
-            ui.click('general', panel='control_center')
+            ui.click('control_center/settings_sidebar/nav/general', panel='control_center')
             ui.wait_settled('control_center')
-            ui.click('keys', panel='control_center')
+            ui.click('control_center/settings_sidebar/nav/keys', panel='control_center')
             wait(lambda: idle() and any(w.get('label') == 'UI generated' for w in ui.widgets()), 'reopened inventory')
             click('keys_new')
             click('keys_new_passphrase')
@@ -234,10 +234,10 @@ def cancellation_check(root, env, binary):
             ui = UIDriver(ipc)
             ui.wait_settled('control_center')
             assert not pid_file.exists(), 'hidden section started its helper'
-            ui.click('keys', panel='control_center')
+            ui.click('control_center/settings_sidebar/nav/keys', panel='control_center')
             wait(pid_file.exists, 'fixture helper start')
             helper_pid, descendant = map(int, pid_file.read_text().split())
-            ui.click('general', panel='control_center')
+            ui.click('control_center/settings_sidebar/nav/general', panel='control_center')
             ui.wait_settled('control_center')
 
             def stopped(pid):

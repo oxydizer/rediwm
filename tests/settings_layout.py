@@ -60,7 +60,9 @@ def run(scale):
                 resize(420, 350)
                 # Scrolling to the last nav item does not scroll the current page.
                 viewport = ui.find("settings_content")
-                assert ui.scroll_into_view("keys")["visible"]
+                keys = ui.scroll_into_view("keys")
+                assert keys["path"] == "control_center/settings_sidebar/nav/keys"
+                assert keys["visible"]
                 assert ui.find("nav")["scroll_offset"] > 0
                 assert ui.find("settings_content")["scroll_offset"] == viewport["scroll_offset"]
 
@@ -91,7 +93,7 @@ def run(scale):
                 ui.wait_settled("control_center")
                 assert ui.find("chrome_height", role="slider")["value"] == height + 1
 
-                ui.click("displays", panel="control_center")
+                ui.click("control_center/settings_sidebar/nav/displays", panel="control_center")
                 ui.wait_settled("control_center")
                 assert not any(w["name"] == "allow_tearing" for w in ui.widgets())
                 search("Allow tearing in games")
