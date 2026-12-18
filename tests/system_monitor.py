@@ -288,11 +288,12 @@ def run(scale, workspace):
                 time.sleep(.6)
                 assert row_pixel("row-selected", second) == (98, 118, 138)
                 # Leaving the surface fades hover away without dropping selection.
+                third_idle = row_pixel("third-idle", third)
                 move_row(third)
-                time.sleep(.6)
+                wait_for(lambda: row_pixel("third-hover", third) == (74, 96, 118), "third row hover")
                 ipc.move_cursor(0, 0)
-                time.sleep(.6)
-                assert row_pixel("row-left", third) == (32, 48, 64)
+                wait_for(lambda: row_pixel("row-left", third) == third_idle,
+                         "third row did not return to its original fill")
                 assert row_pixel("row-selection-kept", second) == (98, 118, 138)
                 idle("row feedback settled")
 
