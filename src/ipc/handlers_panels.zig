@@ -31,9 +31,22 @@ pub const PanelRoot = struct {
     root: *ui.layout.Widget,
     box: wlr.Box,
     toplevel: ?*@import("../Toplevel.zig") = null,
+    /// Layout pixels per retained widget unit for a fitted or projected popup.
+    popup_scale: ?[2]f32 = null,
+    popup_clip: ?ClipRect = null,
 
     pub fn walk(resolved: PanelRoot, widgets: *std.ArrayList(protocol.WidgetNodeData), allocator: std.mem.Allocator, name: []const u8) !void {
-        try @import("widget_tree.zig").walkWidgetTree(resolved.root, widgets, allocator, name, null, resolved.box.x, resolved.box.y, null);
+        try @import("widget_tree.zig").walkWidgetTree(resolved.root, widgets, allocator, name, null, resolved.box.x, resolved.box.y, resolved.popup_clip);
+        if (resolved.popup_scale) |scale| {
+            for (widgets.items) |*widget| {
+                const box = widget.box;
+                const left: i32 = @intFromFloat(@round(asFloat(box.x) * scale[0]));
+                const top: i32 = @intFromFloat(@round(asFloat(box.y) * scale[1]));
+                const right: i32 = @intFromFloat(@round(asFloat(box.x + box.width) * scale[0]));
+                const bottom: i32 = @intFromFloat(@round(asFloat(box.y + box.height) * scale[1]));
+                widget.global_box = .{ .x = resolved.box.x + left, .y = resolved.box.y + top, .width = right - left, .height = bottom - top };
+            }
+        }
         const top = resolved.toplevel orelse return;
         const panorama = @import("../world/panorama.zig");
         if (panorama.membership(top) == .none and @import("../hybrid_zones.zig").forWindow(top) == null) return;
@@ -98,6 +111,43 @@ pub fn resolveInputSources(output: *Output) ?PanelRoot {
     return .{ .root = &menu.picker_root, .box = menu.box };
 }
 
+fn asFloat(value: i32) f32 {
+    return @floatFromInt(value);
+}
+
+pub fn resolveVolumePopup(out: *Output) ?PanelRoot {
+    const popup = out.server.input.open_volume orelse return null;
+    if (!popup.content_presented or popup.layout_dirty) return null;
+    const node = popup.buffer_node;
+    const width = node.dst_width;
+    const height = node.dst_height;
+    if (width <= 0 or height <= 0) return null;
+    var x: i32 = 0;
+    var y: i32 = 0;
+    if (!node.node.coords(&x, &y)) return null;
+    const factor = popup.placement.factor;
+    var scale: [2]f32 = .{ factor, factor };
+    const projector = &popup.projector;
+    // Inverse of Projector.localPoint and Popup.coordinate: grow scales the
+    // whole surface; scan-in instead clips the settled layout.
+    if (projector.on() and projector.opening != .scan_in and projector.final.width > 0 and projector.final.height > 0) {
+        scale[0] *= asFloat(width) / asFloat(projector.final.width);
+        scale[1] *= asFloat(height) / asFloat(projector.final.height);
+    }
+    const clip: ?ClipRect = if (projector.reveal) |shown| .{
+        .x = asFloat(shown.x) / factor,
+        .y = asFloat(shown.y) / factor,
+        .width = asFloat(shown.width) / factor,
+        .height = asFloat(shown.height) / factor,
+    } else null;
+    return .{
+        .root = &popup.tree.root,
+        .box = .{ .x = x, .y = y, .width = width, .height = height },
+        .popup_scale = scale,
+        .popup_clip = clip,
+    };
+}
+
 pub const panel_registry = [_]PanelRegistryEntry{
     .{ .name = "dock", .resolve = resolveDock },
     .{ .name = "window_picker", .resolve = resolveWindowPicker },
@@ -105,4 +155,5 @@ pub const panel_registry = [_]PanelRegistryEntry{
     .{ .name = "start_menu", .resolve = resolveStartMenu },
     .{ .name = "control_center", .resolve = resolveControlCenter },
     .{ .name = "power_menu", .resolve = resolvePowerMenu },
+    .{ .name = "volume_popup", .resolve = resolveVolumePopup },
 };
