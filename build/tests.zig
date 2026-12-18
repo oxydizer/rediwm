@@ -334,6 +334,26 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     chooser_integration.step.dependOn(b.getInstallStep());
     b.step("test-file-chooser", "Test Open/Save dialogs and portal preferences on a private bus").dependOn(&chooser_integration.step);
 
+    const gtk_controls_fixture = b.addExecutable(.{
+        .name = "gtk-window-controls-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/gtk_window_controls_fixture.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "gtk_window_controls", .module = b.createModule(.{
+                .root_source_file = b.path("src/config_runtime/gtk_window_controls.zig"),
+                .target = target,
+                .optimize = optimize,
+            }) }},
+        }),
+    });
+    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| gtk_controls_fixture.root_module.linkSystemLibrary(lib, .{});
+    const gtk_controls_integration = b.addSystemCommand(&.{"python3"});
+    gtk_controls_integration.addFileArg(b.path("tests/gtk_window_controls.py"));
+    gtk_controls_integration.addArtifactArg(gtk_controls_fixture);
+    b.step("test-gtk-window-controls", "Verify GTK window controls with an isolated GSettings backend").dependOn(&gtk_controls_integration.step);
+
     const settings_portal_integration = b.addSystemCommand(&.{"python3"});
     settings_portal_integration.addFileArg(b.path("tests/settings_portal.py"));
     const settings_portal_step = b.step("test-settings-portal", "Test the dark_mode Settings portal backend on a private bus");

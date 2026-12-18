@@ -83,6 +83,11 @@ output placement, drags or Xwayland. General rules remain in
   does not reserve client space or take over a rim segment. Its painted
   box also supplies hit testing and the window widget tree. It uses the
   same close request as Buttons mode, including for tab groups.
+* GTK apps that use the session's window button preference get Close
+  only in Border mode. Only the primary login session writes the setting;
+  the app settings worker owns the write. Buttons mode and normal logout
+  restore the prior GSettings override, if the setting still holds our
+  value. Apps that set their own layout are unchanged.
 
 ## Vertical titlebars
 

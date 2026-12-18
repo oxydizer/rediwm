@@ -7,8 +7,9 @@ const c = std.posix.system;
 const a = std.heap.c_allocator;
 
 /// `dialog_order` only writes the dialog button order for other toolkits
-/// (`config.app_dialog_order`); every other job writes it too, after colors.
-pub const Action = enum { gtk, qt, follow, dialog_order };
+/// (`config.app_dialog_order`); color jobs write it too, after colors.
+/// `gtk_window_controls` only applies the GTK window-button layout.
+pub const Action = enum { gtk, qt, follow, dialog_order, gtk_window_controls };
 pub const Result = struct {
     support: config.QtSupport = .{ .qt5 = false, .qt6 = false },
     gtk_slot: ?u1 = null,
@@ -61,15 +62,16 @@ pub const Job = struct {
     dark: bool,
     styles: [2]bool,
     dialog_order: @import("ui").widgets.dialog_footer.Order,
+    border_controls: bool,
     fd: c_int,
     thread: ?std.Thread = null,
     result: anyerror!Result = error.NotFinished,
 
-    pub fn create(io: std.Io, env: std.process.Environ, action: Action, palette: config.Palette, dark: bool, styles: [2]bool, dialog_order: @import("ui").widgets.dialog_footer.Order) !*Job {
+    pub fn create(io: std.Io, env: std.process.Environ, action: Action, palette: config.Palette, dark: bool, styles: [2]bool, dialog_order: @import("ui").widgets.dialog_footer.Order, border_controls: bool) !*Job {
         const self = try a.create(Job);
         errdefer a.destroy(self);
         const fd = platform.wake.create() orelse return error.EventFdFailed;
-        self.* = .{ .io = io, .env = env, .action = action, .palette = palette, .dark = dark, .styles = styles, .dialog_order = dialog_order, .fd = fd };
+        self.* = .{ .io = io, .env = env, .action = action, .palette = palette, .dark = dark, .styles = styles, .dialog_order = dialog_order, .border_controls = border_controls, .fd = fd };
         return self;
     }
 
@@ -97,6 +99,10 @@ pub const Job = struct {
     fn apply(self: *Job) !Result {
         const home = try config.configHome(a, self.env);
         defer a.free(home);
+        if (self.action == .gtk_window_controls) {
+            try @import("gtk_window_controls.zig").apply(self.io, home, self.border_controls);
+            return .{};
+        }
         const order = @import("config").app_dialog_order;
         if (self.action == .dialog_order) {
             try order.apply(a, self.io, home, self.dialog_order);

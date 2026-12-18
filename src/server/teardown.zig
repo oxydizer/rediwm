@@ -42,6 +42,7 @@ pub fn deinit(server: *Server) void {
     @import("../session/logout.zig").deinit();
     server.session_startup.deinit();
     server.app_colors.deinit();
+    @import("../config_runtime/app_colors.zig").restoreGtkWindowControls(server);
     server.app_float_jobs.finish(server);
     if (!already_terminating) {
         if (server.layout_autosave) |autosave| autosave.saveNow();

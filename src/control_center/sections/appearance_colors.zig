@@ -74,7 +74,7 @@ fn status(self: *Section) []const u8 {
                 i18n.tr("Qt 5 colors applied. Install qt6ct for Qt 6 apps. Restart apps; sign in again if their colors do not change."),
             .follow => return i18n.tr("Automatic updates are off. Applications keep the last applied colors."),
             // Never recorded as the shown action (`app_colors.syncDialogOrder`).
-            .dialog_order => {},
+            .dialog_order, .gtk_window_controls => {},
         }
     }
     return i18n.tr("Uses the main theme. Apply again after changing it; restart apps to see the colors.");
