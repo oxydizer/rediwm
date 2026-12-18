@@ -430,14 +430,17 @@ def run():
                 fg = tuple(round(c*255) for c in ipc.action("get_theme")["tokens"]["window_fg"][:3])
                 assert sum(color == fg for color in glyph.getdata()) > 275, "shell glyph override missing"
                 click_theme_action(ui, "theme_reset")
-                reset_config = tomllib.loads(config_file.read_text())
-                assert reset_config["theme"] == {"base": "test-pack"}
+                def saved_reset():
+                    config = tomllib.loads(config_file.read_text())
+                    return config if config.get("theme") == {"base": "test-pack"} else None
+
+                reset_config = wait_for(saved_reset, "theme reset did not clear the saved overrides")
                 assert "taskbar_theme" not in reset_config
                 assert "wallpaper" not in reset_config["compositor"]
                 assert "dark_mode" not in reset_config["compositor"]
                 assert "cursor_theme" not in reset_config["input"]
                 assert reset_config["input"]["pointer_speed"] == .4
-                assert ipc.action("get_theme")["dark_mode"]
+                wait_for(lambda: ipc.action("get_theme")["dark_mode"], "theme reset did not restore dark mode")
                 wait_for(lambda: (ipc.query("get_wallpaper")["displayed_path"] or "").endswith("/test.png"), "reset did not restore pack wallpaper")
                 assert ipc.query("theme.list")["active"] == "test-pack"
                 ipc.action("close_panel", {"panel": "control_center"})
