@@ -1231,8 +1231,13 @@ def run_windows(controls="buttons", launcher=False):
                 client.wait_for("window_focused", window_id=first)
 
                 open_app()
-                reveal(card_id(second), fully=True)
-                ui.panel_click("start_menu", card_id(second))
+                # A whole preview card can be clipped while its activation
+                # point is visible. Use its identified center, away from the
+                # rim and the corner controls.
+                point = reveal(card_id(second))
+                hit = client.hit_test(*point)
+                assert hit["target_type"] == "start_menu", (mode, second, point, hit)
+                client.click_at(*point)
                 client.wait_for("menu_closed", timeout_ms=5000)
                 client.wait_for("window_focused", window_id=second)
 
