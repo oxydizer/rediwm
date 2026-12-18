@@ -5,49 +5,94 @@
 # and moves the pointer. Use a nested session at REDIWM_SCALE=1 sized to the
 # shot (1920x1080 is a good default) or a spare account on real hardware.
 # The session's config needs `[ipc] automation = true` (screenshots and
-# synthetic input). Look changes are session-only; the script reloads the
-# config when it is done.
+# synthetic input). Use one output at (0,0), scale 1, Classic desktop mode,
+# and the default Super+G shortcut. Close open menus before starting.
+# Configure the look, notifications and Night Light in that session first.
+# The script does not change those settings or reload the configuration.
 #
 # Before running, set up what IPC cannot: a wallpaper you like, two or three
 # sticky notes on the desktop, a mounted USB drive (for the desktop shot),
 # and pinned apps in Start.
 #
-#   REDIWM_SOCKET=... ./scripts/readme-screenshots.sh            # every shot
-#   REDIWM_SOCKET=... ./scripts/readme-screenshots.sh tabs media # retakes
+#   REDIWM_SOCKET=... SHOT_IMAGE=... SHOT_TRACK=... ./scripts/readme-screenshots.sh
+#   REDIWM_SOCKET=... ./scripts/readme-screenshots.sh tabs settings theme-editor
 #
 # Optional: SHOT_DIR (a folder Files opens, default $HOME), SHOT_FILE (a text
-# or source file for the Editor), SHOT_IMAGE (an image for the viewer),
-# SHOT_TRACK (an audio file for the media shot), OUT (default
-# docs/screenshots).
+# or source file for the Editor), OUT (default docs/screenshots).
+# SHOT_IMAGE and SHOT_TRACK are required if viewer and media are requested,
+# including in the full batch. Files must be accessible in the capture session.
 #
 # Shots: hero start-menu launcher tabs window-grid media desktop files
 #        settings editor clock system-monitor viewer theme-editor themes
-set -euo pipefail
+set -Eeuo pipefail
+shopt -s inherit_errexit
 
-if [[ -z "${REDIWM_SOCKET:-}" && -z "${SHOT_ALLOW_ANY_SESSION:-}" ]]; then
-  echo "Set REDIWM_SOCKET to the screenshot session's socket." >&2
-  echo "(SHOT_ALLOW_ANY_SESSION=1 drives whichever session rediwm-msg finds.)" >&2
-  exit 2
-fi
-command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
+die() { printf 'Screenshot: %s\n' "$*" >&2; exit 1; }
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+[[ "${REDIWM_SOCKET:-}" == /* ]] ||
+  die "Set REDIWM_SOCKET to the absolute socket path of your dedicated capture session."
+export REDIWM_SOCKET
+for bin in rediwm-msg jq python3; do
+  command -v "$bin" >/dev/null || die "$bin is required."
+done
 
-OUT=$(realpath -m "${OUT:-docs/screenshots}")
-mkdir -p "$OUT"
+shots=("$@")
+[[ ${#shots[@]} -gt 0 ]] || shots=(hero start-menu launcher tabs window-grid media desktop files settings editor clock system-monitor viewer theme-editor themes)
+for scene in "${shots[@]}"; do
+  case "$scene" in
+    media) [[ -n "${SHOT_TRACK:-}" && -f "$SHOT_TRACK" && -r "$SHOT_TRACK" ]] || die "media needs a readable SHOT_TRACK." ;;
+    viewer) [[ -n "${SHOT_IMAGE:-}" && -f "$SHOT_IMAGE" && -r "$SHOT_IMAGE" ]] || die "viewer needs a readable SHOT_IMAGE." ;;
+    themes) [[ -t 0 ]] || die "themes needs a terminal so you can switch themes between shots." ;;
+    hero|start-menu|launcher|tabs|window-grid|desktop|files|settings|editor|clock|system-monitor|theme-editor) ;;
+    *) die "Unknown shot: $scene." ;;
+  esac
+done
 SHOT_DIR=${SHOT_DIR:-$HOME}
+[[ -d "$SHOT_DIR" ]] || die "SHOT_DIR must be a directory."
+if [[ -n "${SHOT_FILE:-}" ]]; then
+  [[ -f "$SHOT_FILE" && -r "$SHOT_FILE" ]] || die "SHOT_FILE must be readable."
+  SHOT_FILE=$(realpath -- "$SHOT_FILE")
+fi
+SHOT_DIR=$(realpath -- "$SHOT_DIR")
+[[ -z "${SHOT_TRACK:-}" ]] || SHOT_TRACK=$(realpath -- "$SHOT_TRACK")
+[[ -z "${SHOT_IMAGE:-}" ]] || SHOT_IMAGE=$(realpath -- "$SHOT_IMAGE")
+
+OUT=${OUT:-"$ROOT/docs/screenshots"}
+mkdir -p -- "$OUT"
+OUT=$(cd -- "$OUT" && pwd -P)
+STAGE=$(mktemp -d "$OUT/.readme-shots.XXXXXXXX")
+scene=preflight
+open_panel=
+escape_ui=false
+cleanup() {
+  if [[ -n "$open_panel" ]]; then
+    act close_panel "{\"panel\":\"$open_panel\"}" >/dev/null 2>&1 || :
+  fi
+  if [[ "$escape_ui" == true ]]; then
+    key Escape >/dev/null 2>&1 || :
+  fi
+  rm -rf -- "$STAGE"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'printf "Screenshot: %s failed (line %s): %s\n" "$scene" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
 # --- IPC helpers -------------------------------------------------------------
 q()   { rediwm-msg --json "$@"; }
-act() { rediwm-msg --json --raw "{\"version\":1,\"command\":\"$1\",\"params\":${2:-{\}}}" >/dev/null; }
+request() {
+  local cmd=$1 params=${2-'{}'}
+  rediwm-msg -t 20000 --json --raw "$(jq -cn --arg cmd "$cmd" --argjson params "$params" '{version:1,command:$cmd,params:$params}')"
+}
+act() { request "$@" >/dev/null; }
 ok()  { jq '(.Ok // .) | if type=="object" and (keys|length)==1 and (keys[0]|test("^[A-Z]")) then .[keys[0]] else . end'; }
 settle() { sleep "${1:-0.8}"; }   # let animations and projection finish
 
 wait_cond() {
-  rediwm-msg -t $(( ${2:-8000} + 2000 )) --json --raw \
-    "{\"version\":1,\"command\":\"wait_for\",\"params\":{\"condition\":$1,\"timeout_ms\":${2:-8000}}}" >/dev/null || true
+  act wait_for "$(jq -cn --argjson condition "$1" --argjson ms "${2:-10000}" '{condition:$condition,timeout_ms:$ms}')"
 }
-win_id() { q windows | ok | jq -r --arg a "$1" 'map(select(.app_id==$a)) | last | .id // empty'; }
+win_id() { q windows | ok | jq -r --arg a "$1" 'map(select(.app_id==$a and (.is_minimized|not))) | if length > 1 then error("multiple visible windows for " + $a) else .[0].id // empty end'; }
 shell()  { q shell-state | ok; }
-center() { jq -r '"\(.x + (.width/2|floor)) \(.y + (.height/2|floor))"'; }
 move()   { act move_cursor "{\"x\":$1,\"y\":$2}"; }
 key()    { act key_press "{\"key\":\"$1\"}"; }
 
@@ -60,39 +105,67 @@ launch() {   # launch <app-id> [args...]: prints the window id
   fi
   wait_cond "{\"window_mapped\":{\"app_id\":\"$app\"}}"
   local id; id=$(win_id "$app")
-  wait_cond "{\"window_geometry_settled\":{\"id\":${id:-0}}}" 3000
+  [[ "$id" =~ ^[0-9]+$ ]] || die "No visible $app window after launch."
+  wait_cond "{\"window_geometry_settled\":{\"id\":$id}}"
   echo "$id"
 }
 ensure() {   # ensure <app-id> [args...]: reuse an open window or launch one
   local id; id=$(win_id "$1"); [[ -n $id ]] && echo "$id" || launch "$@"
 }
 place() {    # place <id> x y w h
-  act set_window_size "{\"id\":$1,\"width\":$4,\"height\":$5}"
   act move_window_to "{\"id\":$1,\"x\":$2,\"y\":$3}"
-  wait_cond "{\"window_geometry_settled\":{\"id\":$1}}" 3000
+  act set_window_size "{\"id\":$1,\"width\":$4,\"height\":$5}"
+  wait_cond "{\"window_geometry_settled\":{\"id\":$1}}"
 }
 close_all() {
   local id
-  for id in $(q windows | ok | jq -r '.[] | select(.app_id|test("^rediwm-")) | .id'); do
+  local windows
+  windows=$(q windows | ok | jq -r '.[] | select((.app_id // "")|test("^rediwm-")) | .id')
+  while read -r id; do
+    [[ -n "$id" ]] || continue
     act close_window "{\"id\":$id}"
-  done
-  settle 0.6
+    wait_cond "{\"window_closed\":{\"id\":$id}}"
+  done <<<"$windows"
 }
-output_size() { q outputs | ok | jq -r '(.[0].logical_width // .[0].width) as $w | (.[0].logical_height // .[0].height) as $h | "\($w) \($h)"'; }
+output_size() {
+  q outputs | ok | jq -er '
+    map(select(.enabled == true)) |
+    if length == 1 and .[0].x == 0 and .[0].y == 0 and .[0].scale == 1
+    then .[0] | "\(.logical_width) \(.logical_height)"
+    else error("need exactly one enabled scale-1 output at (0,0)") end'
+}
+get_output_size() {
+  local dimensions
+  dimensions=$(output_size)
+  read -r W H <<<"$dimensions"
+  [[ "$W" =~ ^[1-9][0-9]*$ && "$H" =~ ^[1-9][0-9]*$ ]] || die "Invalid output dimensions."
+}
 
-shot() {     # shot <name> [window-id]
-  local path="$OUT/$1.png"
-  if [[ -n "${2:-}" ]]; then
-    act screenshot "{\"window_id\":$2,\"path\":\"$path\"}"
-  else
-    act screenshot "{\"path\":\"$path\"}"
-  fi
-  echo "  $path"
+shot() {     # shot <name> [window-id] [logical crop JSON]
+  local path="$STAGE/$1.png" params
+  params=$(jq -cn --arg path "$path" --arg id "${2:-}" --argjson crop "${3:-null}" '
+    {path:$path} + (if $id == "" then {} else {window_id:($id|tonumber)} end)
+    + (if $crop == null then {} else {crop:$crop,crop_space:"logical"} end)')
+  act screenshot "$params"
+  python3 - "$path" <<'PNG'
+from pathlib import Path
+import struct
+import sys
+p = Path(sys.argv[1])
+with p.open("rb") as f:
+    head = f.read(24)
+    if len(head) != 24 or head[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or not all(struct.unpack(">II", head[16:])):
+        raise SystemExit(f"Not a PNG with positive dimensions: {p}")
+    f.seek(-12, 2)
+    if f.read() != b"\x00\x00\x00\x00IEND\xae\x42\x60\x82":
+        raise SystemExit(f"Incomplete PNG: {p}")
+PNG
+  printf '  captured %s.png\n' "$1"
 }
 
 # A two-window arrangement used by several shots.
 arrange() {
-  read -r W H < <(output_size)
+  get_output_size
   FILES=$(ensure rediwm-files "$SHOT_DIR")
   EDITOR=$(ensure rediwm-editor ${SHOT_FILE:+"$SHOT_FILE"})
   place "$FILES"  $((W * 6 / 100)) $((H * 8 / 100)) $((W * 52 / 100)) $((H * 70 / 100))
@@ -103,80 +176,128 @@ arrange() {
 shot_hero() {      # tab group + Start projected over it
   arrange
   TERM_ID=$(ensure rediwm-terminal)
-  act tab_group_join "{\"id\":$TERM_ID,\"into\":$EDITOR}"; settle
-  act open_start_menu; wait_cond '{"menu_opened":{}}'; settle 1.2
-  local xy; xy=$(rediwm-msg --json widget-tree start_menu | ok |
-    jq -r '[(.widgets // [])[] | select(.global_box and ((.role // "")|test("tile|button")))][1].global_box // empty | "\(.x + (.width/2|floor)) \(.y + (.height/2|floor))"')
-  [[ -n $xy ]] && { move $xy; settle 0.8; }   # one projected tile
+  act tab_group_join "{\"id\":$FILES,\"into\":$EDITOR}"
+  act tab_group_join "{\"id\":$TERM_ID,\"into\":$EDITOR}"
+  act restore_window "{\"id\":$EDITOR}"
+  wait_cond "{\"window_focused\":{\"id\":$EDITOR}}"
+  wait_cond "{\"window_geometry_settled\":{\"id\":$EDITOR}}"
+  open_panel=start_menu
+  act open_start_menu
+  wait_cond '{"panel_settled":{"panel":"start_menu"}}'
   shot hero
-  key escape; settle
-  act tab_group_leave "{\"id\":$TERM_ID}"; act close_window "{\"id\":$TERM_ID}"; settle
+  act close_panel '{"panel":"start_menu"}'
+  wait_cond '"menu_closed"'
+  open_panel=
+  act tab_group_leave "{\"id\":$FILES}"
+  act tab_group_leave "{\"id\":$TERM_ID}"
+  act close_window "{\"id\":$TERM_ID}"
+  wait_cond "{\"window_closed\":{\"id\":$TERM_ID}}"
 }
 
 shot_start-menu() {
   arrange
-  act open_start_menu; wait_cond '{"menu_opened":{}}'; settle 1.2
+  open_panel=start_menu
+  act open_start_menu; wait_cond '{"panel_settled":{"panel":"start_menu"}}'
   shot start-menu
-  key escape; settle
+  act close_panel '{"panel":"start_menu"}'
+  wait_cond '"menu_closed"'
+  open_panel=
 }
 
 shot_launcher() {
   arrange
-  rediwm-msg open-launcher >/dev/null; settle
-  act type_text '{"text":"term"}'; settle 1.2
+  open_panel=start_menu
+  act open_launcher
+  wait_cond '{"panel_settled":{"panel":"start_menu"}}'
+  act type_text '{"text":"term"}'
+  local found=false
+  for ((i=0; i<40; i++)); do
+    if shell | jq -e '.start_menu | .search_text == "term" and .result_count > 0' >/dev/null; then
+      found=true
+      break
+    fi
+    sleep 0.1
+  done
+  [[ "$found" == true ]] || die "Launcher did not show results for term."
+  wait_cond '{"panel_settled":{"panel":"start_menu"}}'
   shot launcher
-  key escape; settle
+  act close_panel '{"panel":"start_menu"}'
+  wait_cond '"menu_closed"'
+  open_panel=
 }
 
 shot_tabs() {
-  read -r W H < <(output_size)
+  get_output_size
   FILES=$(ensure rediwm-files "$SHOT_DIR")
   EDITOR=$(ensure rediwm-editor ${SHOT_FILE:+"$SHOT_FILE"})
   TERM_ID=$(ensure rediwm-terminal)
   place "$FILES" $((W * 15 / 100)) $((H * 10 / 100)) $((W * 70 / 100)) $((H * 75 / 100))
   act tab_group_join "{\"id\":$EDITOR,\"into\":$FILES}"; settle
   act tab_group_join "{\"id\":$TERM_ID,\"into\":$FILES}"; settle
-  rediwm-msg restore "$EDITOR" >/dev/null; settle   # Editor in front, Files and Terminal tabs beside it
+  act restore_window "{\"id\":$EDITOR}"
+  wait_cond "{\"window_focused\":{\"id\":$EDITOR}}"
+  wait_cond "{\"window_geometry_settled\":{\"id\":$EDITOR}}"
   shot tabs
   act tab_group_leave "{\"id\":$TERM_ID}"; act tab_group_leave "{\"id\":$EDITOR}"; settle
 }
 
 shot_window-grid() {
   arrange
-  local xy; xy=$(q windows | ok | jq -r --argjson i "$EDITOR" '.[] | select(.id==$i) | "\(.x + (.width/2|floor)) \(.y + (.height/2|floor))"')
-  move $xy; settle 0.4
-  key super+g; settle 1
-  move $(awk '{print $1+40, $2-40}' <<<"$xy"); settle 0.8   # hover a cell: its landing preview shows
+  act focus_window "{\"id\":$EDITOR}"
+  wait_cond "{\"window_focused\":{\"id\":$EDITOR}}"
+  local xy x y
+  xy=$(q windows | ok | jq -er --argjson i "$EDITOR" '.[] | select(.id==$i) | "\(.x + (.width/2|floor)) \(.y + (.height/2|floor))"')
+  read -r x y <<<"$xy"
+  escape_ui=true
+  PYTHONPATH="$ROOT/tests" python3 - "$EDITOR" "$x" "$y" <<'GRID'
+import os
+import sys
+from ipc_client import IPCClient
+
+win, x, y = map(int, sys.argv[1:])
+with IPCClient(os.environ["REDIWM_SOCKET"]).connect() as ipc:
+    if ipc.hit_test(x, y).get("window_id") != win:
+        raise SystemExit("Window grid: pointer does not target Editor.")
+    ipc.move_cursor(x, y)
+    if ipc.query("get_input_state").get("pointer_focused_window_id") != win:
+        raise SystemExit("Window grid: Editor did not receive pointer focus.")
+    ipc.key(125, True)  # KEY_LEFTMETA
+    try:
+        ipc.key_down_up(34)  # KEY_G
+    finally:
+        ipc.key(125, False)
+    if ipc.query("get_input_state").get("pointer_focused_window_id") is not None:
+        raise SystemExit("Window grid did not take pointer focus. Check the Super+G binding.")
+GRID
+  settle 0.4
   shot window-grid
-  key escape; settle
+  key Escape; settle
+  escape_ui=false
 }
 
 shot_media() {
   arrange
-  if [[ -n "${SHOT_TRACK:-}" ]]; then
-    act spawn "$(jq -n --arg f "$SHOT_TRACK" '{argv:["rediwm-player",$f]}')"; settle 2.5
-  fi
-  local xy; xy=$(shell | jq -r '.taskbars[0].right_items[] | select(.name=="volume" and .visible) | .box' | center | head -1)
-  [[ -n $xy ]] || { echo "  no volume item on the taskbar; skipped" >&2; return; }
-  move $xy; act click '{}'; settle 1.5
+  act spawn "$(jq -cn --arg f "$SHOT_TRACK" '{argv:["rediwm-player",$f]}')"
+  escape_ui=true
+  act click_widget '{"path":"taskbar/tray/volume"}'
+  settle 1.5
   shot media
-  key escape; settle
+  key Escape; settle
+  escape_ui=false
 }
 
-shot_desktop() {   # sticky notes and drives, with the Clock kept on top
+shot_desktop() {   # sticky notes and drives, with Clock on the desktop
   close_all
-  read -r W H < <(output_size)
+  get_output_size
   CLOCK=$(ensure rediwm-clock)
-  rediwm-msg set-always-on-top "$CLOCK" on >/dev/null
   place "$CLOCK" $((W * 62 / 100)) $((H * 12 / 100)) $((W * 30 / 100)) $((H * 50 / 100))
   move $((W - 40)) $((H / 2)); settle
   shot desktop
-  rediwm-msg set-always-on-top "$CLOCK" off >/dev/null
 }
 
 app_shot() {       # app_shot <name> <app-id> [args...]
   local name=$1; shift
-  read -r W H < <(output_size)
+  get_output_size
   local id; id=$(ensure "$@")
   place "$id" $((W * 10 / 100)) $((H * 8 / 100)) $((W * 64 / 100)) $((H * 72 / 100))
   act focus_window "{\"id\":$id}"; move $((W - 20)) $((H - 200)); settle 1
@@ -188,13 +309,19 @@ shot_clock()          { app_shot clock rediwm-clock; }
 shot_theme-editor()   { app_shot theme-editor rediwm-theme-editor; }
 shot_system-monitor() { app_shot system-monitor rediwm-monitor; }
 shot_viewer() {
-  [[ -n "${SHOT_IMAGE:-}" ]] || { echo "  set SHOT_IMAGE for the viewer shot; skipped" >&2; return; }
   app_shot viewer rediwm-images "$SHOT_IMAGE"
 }
 shot_settings() {
+  open_panel=control_center
   act open_appearance
-  wait_cond '{"window_mapped":{"app_id":"rediwm-settings"}}'; settle 1
-  shot settings "$(win_id rediwm-settings)"
+  wait_cond '{"panel_settled":{"panel":"control_center"}}'
+  local bounds
+  bounds=$(shell | jq -ce '.control_center | select(.category == "appearance" and .state == "open" and .is_settled) |
+    .box | select(.width > 0 and .height > 0)')
+  shot settings "" "$bounds"
+  act close_panel '{"panel":"control_center"}'
+  wait_cond '"control_center_closed"'
+  open_panel=
 }
 
 shot_themes() {    # themes are switched by hand in Settings → Appearance
@@ -207,15 +334,30 @@ shot_themes() {    # themes are switched by hand in Settings → Appearance
 }
 
 # --- Run -----------------------------------------------------------------------
-rediwm-msg version >/dev/null || { echo "cannot reach the session; try: rediwm-msg doctor" >&2; exit 1; }
-act move_cursor '{"x":10,"y":10}' || { echo "automation is off: set [ipc] automation = true and restart the session" >&2; exit 1; }
-act set_dnd '{"enabled":true}'
-act set_night_light '{"enabled":false,"persist":false}'
+rediwm-msg version >/dev/null || die "Cannot reach the dedicated session."
+get_output_size
+# Validate that automation is enabled without moving the pointer.
+act move_cursor_relative '{"dx":0,"dy":0}' || die "Enable [ipc] automation in the capture session."
+for scene in "${shots[@]}"; do
+  printf '>> %s\n' "$scene"
+  "shot_$scene"
+done
 
-shots=("$@")
-[[ ${#shots[@]} -gt 0 ]] || shots=(hero start-menu launcher tabs window-grid media desktop files settings editor clock system-monitor viewer theme-editor themes)
-for s in "${shots[@]}"; do echo ">> $s"; "shot_$s"; done
+# Publish only after every scene succeeds. Retakes can replace old images;
+# the compositor itself never writes over an existing file.
+python3 - "$STAGE" "$OUT" <<'PUBLISH'
+from pathlib import Path
+import os
+import sys
 
-rediwm-msg reload >/dev/null
-act set_dnd '{"enabled":false}'
-echo "Done. Check the images, then: git add docs/screenshots"
+stage, out = map(Path, sys.argv[1:])
+images = sorted(stage.glob("*.png"))
+if not images:
+    raise SystemExit("No screenshots were captured.")
+for image in images:
+    if (out / image.name).is_dir():
+        raise SystemExit(f"Cannot replace a directory: {out / image.name}")
+for image in images:
+    os.replace(image, out / image.name)
+PUBLISH
+printf 'Done. Review the screenshots in %s before committing them.\n' "$OUT"
