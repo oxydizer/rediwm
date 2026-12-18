@@ -89,7 +89,7 @@ fn layout(top: *Toplevel) ?chrome.Rect {
     const preferred_side = @max(20, top.chromeMetrics().length(24));
     const side = @min(if (in_header) @min(preferred_side, header_room) else preferred_side, @min(top.chrome_width, top.chrome_height) - 2 * (border + padding));
     if (side < 12) return null;
-    const hover_header = if (vertical and top.rail.visibility == .on_hover)
+    const hover_header: i32 = if (vertical and top.rail.visibility == .on_hover)
         @import("ui").widgets.title_rail.header_height
     else
         0;
