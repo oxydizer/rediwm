@@ -197,15 +197,19 @@ def run(scale="1", cut_remainder_only=False):
                 wait_for(lambda: title_is("Home"), "path bar folder click did not navigate")
                 navigate(source)
                 wait_for(lambda: title_is("source"), "typed path did not navigate")
-                # The empty space between the last crumb and the field's
-                # embedded search control edits the path; both edges are
-                # published geometry, never a fixed offset.
+                # Search now sits at the left of the field. Click the empty
+                # span after both the Search controls and the last breadcrumb.
                 snap = ui.client_snapshot(first)
-                crumbs_end = max((c["rect"]["x"] + c["rect"]["w"] for c in snap["breadcrumbs"]),
-                                default=snap["location_field"]["x"])
-                search_start = next(c["rect"]["x"] for c in snap["toolbar"] if c["id"] == "search")
                 field = snap["location_field"]
-                click(first, round((crumbs_end + search_start) / 2), round(field["y"] + field["h"] / 2))
+                controls = [c["rect"] for c in snap["toolbar"] if c["id"] in ("search", "search_chevron")]
+                assert len(controls) == 2, ("incomplete Search control geometry", controls)
+                occupied = [c["rect"] for c in snap["breadcrumbs"]] + controls
+                start_x = max(r["x"] + r["w"] for r in occupied)
+                right_x = field["x"] + field["w"]
+                x = round((start_x + right_x) / 2)
+                assert start_x < x < right_x, ("no editable space after the breadcrumbs", field, occupied)
+                y = round(field["y"] + field["h"] / 2)
+                click(first, x, y)
                 key(30, ctrl=True)
                 key(46, ctrl=True)
                 assert clipboard() == str(source), "empty path bar space did not start editing"

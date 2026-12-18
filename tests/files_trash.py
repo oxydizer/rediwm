@@ -311,37 +311,38 @@ def run():
                 key(ENTER)
                 wait_for(lambda: (plain / "made").is_dir(), "New Folder no longer works outside the Trash")
 
-                # The sidebar's Trash row has its own Properties window (items, size, Open, Close),
+                # The sidebar's Trash row has its own Properties dialog (items, size, Open, Close),
                 # not the permissions sheet of its folder: Tab never reaches a permission cell, so
-                # Enter after two Tabs closes the window instead of changing the folder's mode.
+                # Enter after two Tabs closes the dialog instead of changing the folder's mode.
                 put("late.txt", home / "late.txt", "twelve chars")
                 mode = files.stat().st_mode
 
                 def trash_properties():
-                    """The sidebar's Trash row, its place menu and the
-                    Properties row, all resolved by identity; the window
-                    that opens is waited for, never slept past."""
                     ui.client_click(win, {"sidebar": {"kind": "builtin", "id": "Trash"}}, button=0x111)
                     ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "sidebar",
                                    what="the Trash row's place menu")
                     ui.client_click(win, {"menu": "properties"})
-                    wait_for(lambda: any("Properties" in w.get("title", "") for w in windows()),
-                             "Trash Properties did not open")
+                    ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_properties",
+                                   what="the in-window Trash Properties dialog")
+
+                def properties_closed():
+                    ui.wait_client(win, lambda s: s.get("dialog") is None,
+                                   what="Trash Properties to close")
 
                 trash_properties()
                 key(TAB)
                 key(TAB)
                 key(ENTER)
-                time.sleep(.4)
+                properties_closed()
                 assert files.stat().st_mode == mode, "Trash Properties offered permissions to change"
                 trash_properties()
                 key(ESC)
-                wait_for(lambda: not any("Properties" in w.get("title", "") for w in windows()),
-                         "Escape did not close Trash Properties")
-                assert windows()[0]["title"] == "plain — RediWM Files", "Escape in Trash Properties navigated away: " + windows()[0]["title"]
+                properties_closed()
+                title("plain")
                 trash_properties()
                 key(TAB)
                 key(ENTER)  # Open
+                properties_closed()
                 title("Trash")
         finally:
             for peer in peers:
