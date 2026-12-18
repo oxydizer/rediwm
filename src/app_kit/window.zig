@@ -68,6 +68,9 @@
 //!   composition(*App) ?Composition, commitComposition(*App, []const u8) and
 //!   setPreedit(*App, Preedit) for input methods (window_text_input.zig).
 //!   keyEvent(*App, KeyEvent): each press, repeat and release, before handleKey.
+//!   inspectionSnapshot(*App, Allocator, i32 titlebar_height, u32 offset, u32 count)
+//!   !ui.client_inspection.Snapshot for read-only, surface-local automation
+//!   geometry. The host passes the height of its own client-side titlebar.
 //! getTitle is read every loop iteration and the title resent when it changes.
 //! Set `dirty` to get a frame and `closed` to close the window.
 const std = @import("std");
@@ -152,6 +155,7 @@ pub fn Host(comptime App: type) type {
         decoration_mode: DecorationMode = .unknown,
         fullscreen: bool = false,
         tabs: ui.client_tabs = .{},
+        inspection: if (has_inspection) ui.client_inspection else void = if (has_inspection) .{} else {},
         pointer_x: f64 = 0,
         pointer_y: f64 = 0,
         cursor: ClientCursor = .{},
@@ -187,6 +191,7 @@ pub fn Host(comptime App: type) type {
         pub const has_file_drop = @hasDecl(App, "fileDropTarget") and @hasDecl(App, "receiveFileDrop");
         pub const has_primary = @hasDecl(App, "primarySelectionText");
         pub const primary_slots = if (has_primary) clipboard.slots else 0;
+        pub const has_inspection = @hasDecl(App, "inspectionSnapshot");
         pub const has_tabs = @hasDecl(App, "titlebarTabHandler");
         pub const has_text_input = @hasDecl(App, "composition");
         pub const poll_slots = if (@hasDecl(App, "poll_slots")) App.poll_slots else app_poll_slots;
@@ -249,6 +254,7 @@ pub fn Host(comptime App: type) type {
                 .global => |global| {
                     const iface = std.mem.span(global.interface);
                     self.cursor.bind(registry, global.name, iface, global.version);
+                    if (has_inspection) self.inspection.bind(registry, global.name, iface, global.version);
                     if (has_tabs) self.tabs.bind(registry, global.name, iface, global.version);
                     if (has_bell and std.mem.eql(u8, iface, "xdg_system_bell_v1")) self.system_bell = registry.bind(global.name, xdg.SystemBellV1, 1) catch null;
                     if (std.mem.eql(u8, iface, "wl_compositor")) {
@@ -641,6 +647,7 @@ pub fn Host(comptime App: type) type {
             if (self.system_bell) |bell| bell.destroy();
             if (has_text_input) self.text_input.deinit();
             if (has_tabs) self.tabs.deinit();
+            if (has_inspection) self.inspection.deinit();
             self.outputs.deinit();
             if (self.xkb_state) |state| c.xkb_state_unref(state);
             if (self.xkb_context) |context| c.xkb_context_unref(context);
@@ -659,6 +666,15 @@ pub fn Host(comptime App: type) type {
 
         pub fn run(app: *App, init: std.process.Init, options: Options) !void {
             return @import("window_loop.zig").run(App, Client, app, init, options);
+        }
+
+        fn onInspection(ctx: *anyopaque, serial: u32, offset: u32, count: u32) void {
+            const self: *Client = @ptrCast(@alignCast(ctx));
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const allocator = arena.allocator();
+            const snapshot = self.app.inspectionSnapshot(allocator, self.titlebarHeight(), offset, count) catch return;
+            _ = self.inspection.answer(serial, &snapshot, allocator);
         }
 
         pub fn create(display: *wl.Display, app: *App, options: Options, locale: []const u8, selections: *Selections, owned_app: bool) !*Client {
@@ -684,6 +700,8 @@ pub fn Host(comptime App: type) type {
             self.surface = try self.compositor.?.createSurface();
             errdefer self.surface.destroy();
             self.surface.setListener(*Client, surfaceEvent, self);
+            if (has_inspection) self.inspection.attach(self.surface, self, onInspection);
+            errdefer if (has_inspection) self.inspection.deinit();
 
             try self.cursor.createFallback(self.compositor.?, self.shm.?);
 
@@ -751,6 +769,7 @@ pub fn Host(comptime App: type) type {
             self.xdg_surface.destroy();
             if (self.fractional) |fractional| fractional.destroy();
             if (self.viewport) |viewport| viewport.destroy();
+            if (has_inspection) self.inspection.deinit();
             self.surface.destroy();
             self.deinit();
             if ((@hasDecl(App, "initDetached") or @hasDecl(App, "takeNewWindow")) and self.owned_app) {
