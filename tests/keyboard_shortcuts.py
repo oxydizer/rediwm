@@ -35,7 +35,10 @@ def run():
         original = '# preserved\n[input]\npointer_speed = 0.4\n[keybinds]\n"Super+q" = "close_window"\n"Super+f" = "toggle_fullscreen"\n'
         mode = desktop_mode()
         workspace_mode = mode in ("tiling", "scrolling")
-        original = f'[compositor]\ndesktop_mode = "{mode}"\n' + original
+        # Start with an already-migrated config. The checks below must still
+        # detect any write caused by search or Cancel.
+        original = (f'[compositor]\ndesktop_mode = "{mode}"\n'
+                    'taskbar_material = "clear"\ntaskbar_material_intensity = 0.65\n' + original)
         if workspace_mode:
             original = original.replace('[keybinds]', '[keybinds.workspace]')
             original += '"Super+c" = "noop"\n'

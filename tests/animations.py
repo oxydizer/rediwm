@@ -75,7 +75,7 @@ def check_camera_return(client, curve, start_ms):
     pin_time(client, start_ms + 2000)
     client.wait_for_frame()
     edge = client.action("get_camera")
-    assert edge["x"] == right, edge
+    assert math.isclose(edge["x"], right, abs_tol=1e-3), (right, edge)
     assert edge["zoom_percent"] == 100, edge
 
     # This is a geometry test: derive the drag from the output under test.
@@ -94,11 +94,12 @@ def check_camera_return(client, curve, start_ms):
         client.pointer_button(MIDDLE_BUTTON, False)
     release = find_site(client.action("get_animations"), "camera.pan_x")
     assert release is not None and release["curve"] == curve, (curve, release)
-    assert not release["settled"] and release["target"] == right, (curve, release)
+    # Animation targets use f32; the camera bounds returned by IPC use f64.
+    assert not release["settled"] and math.isclose(release["target"], right, abs_tol=1e-3), (curve, right, release)
     pin_time(client, start_ms + 4000)
     client.wait_for_frame()
     back = client.action("get_camera")
-    assert back["x"] == right, (curve, back)
+    assert math.isclose(back["x"], right, abs_tol=1e-3), (curve, back)
 
 
 def run():
