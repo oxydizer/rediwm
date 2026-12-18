@@ -13,6 +13,13 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 from ui_driver import UIDriver
 
 
+def click_editor(ui, name, fraction=0.5):
+    """Reveal a named Settings control, then click its fresh semantic path."""
+    panel = 'control_center'
+    widget = ui.scroll_into_view(name, panel=panel)
+    ui.panel_click(panel, widget['path'], at={'x': fraction, 'y': 0.5})
+
+
 def check_desktop_mode_menu(ipc, cfg):
     for edge in ('top', 'bottom'):
         cfg.write_text('[compositor]\nxwayland = false\ndesktop_mode = "canvas"\n'
@@ -118,8 +125,7 @@ def run():
                         return image.convert('RGB').crop(tuple(round(v * scale) for v in
                             (right - 180, b['y'], right + 2, b['y'] + b['height'])))
                 def style_toggle(name):
-                    toggle = ui.scroll_into_view(name)
-                    ipc.click_at(*center(toggle['global_box']))
+                    click_editor(ui, name)
                     ipc.wait_for_panel_settled('control_center')
                     ipc.wait_for_frame()
                 ui.open_disclosure('taskbar_clock')
@@ -148,8 +154,7 @@ def run():
                     assert zone_of(name) == expected, name
                 # Each row's Left/Center/Right buttons move the item like a drop.
                 for zone, fraction in ((0, 1 / 6), (1, 0.5), (2, 5 / 6)):
-                    segmented = ui.scroll_into_view('taskbar_wired_section')['global_box']
-                    ipc.click_at(int(segmented['x'] + segmented['width'] * fraction), int(segmented['y'] + segmented['height'] / 2))
+                    click_editor(ui, 'taskbar_wired_section', fraction)
                     ipc.wait_for_panel_settled('control_center')
                     assert zone_of('wired') == zone, f'wired moved to {zones[zone]} by its buttons'
                     assert f'{zones[zone]}:wired' in [entry.lstrip('-~') for entry in tomllib.loads(cfg.read_text())['compositor']['taskbar_items']]
@@ -157,13 +162,12 @@ def run():
                     assert not ui.scroll_into_view(f'taskbar_{name}_visible')['on'], f'{name} is off without its hardware'
                 toggle = ui.scroll_into_view('taskbar_capture_visible')
                 assert toggle['on'], 'Screen capture defaults on'
-                ipc.click_at(*center(toggle['global_box']))
+                click_editor(ui, 'taskbar_capture_visible')
                 ipc.wait_for_panel_settled('control_center')
                 assert '-right:capture' in tomllib.loads(cfg.read_text())['compositor']['taskbar_items']
                 assert 'not recommended' in ui.find('taskbar_capture_notice')['label']
                 # Power is opt-in, opens the existing modal, and can be hidden live.
-                toggle = ui.scroll_into_view('taskbar_power_visible')
-                ipc.click_at(*center(toggle['global_box']))
+                click_editor(ui, 'taskbar_power_visible')
                 wait_for(lambda: any(w['name'] == 'power' for w in bar()), 'Power enabled')
                 assert box('power')['x'] > box('clock')['x']
                 check_bounds()
@@ -173,11 +177,9 @@ def run():
                 ipc.key(1, True)
                 ipc.key(1, False)
                 ipc.wait_for('power_menu_closed')
-                toggle = ui.scroll_into_view('taskbar_power_visible')
-                ipc.click_at(*center(toggle['global_box']))
+                click_editor(ui, 'taskbar_power_visible')
                 wait_for(lambda: not any(w['name'] == 'power' for w in bar()), 'Power hidden')
-                toggle = ui.scroll_into_view('taskbar_power_visible')
-                ipc.click_at(*center(toggle['global_box']))
+                click_editor(ui, 'taskbar_power_visible')
                 wait_for(lambda: any(w['name'] == 'power' for w in bar()), 'Power restored')
                 def well_end(zone):
                     tree = ui.widgets()
@@ -255,8 +257,7 @@ def run():
                 dragged = tomllib.loads(cfg.read_text())['compositor']['taskbar_items']
                 def at(entries, name): return [entry.lstrip('-~') for entry in entries].index(name)
                 assert (at(dragged, 'right:wifi') > at(dragged, 'right:volume')) != (at(before, 'right:wifi') > at(before, 'right:volume')), dragged
-                handle = ui.scroll_into_view('taskbar_wifi_order')
-                ipc.click_at(*center(handle['global_box']))
+                click_editor(ui, 'taskbar_wifi_order')
                 # Down at the end of the last section has nowhere to go: step up there.
                 last = [e.lstrip('-~') for e in dragged if e.lstrip('-~').startswith('right:')][-1] == 'right:wifi'
                 if last: print('wifi is last in Right: keyboard step goes up', flush=True)
@@ -266,12 +267,10 @@ def run():
                 ipc.wait_for_panel_settled('control_center')
                 assert '# preserve me' in cfg.read_text()
                 # Hide and restore the window group without changing windows.
-                toggle = ui.scroll_into_view('taskbar_windows_visible')
-                ipc.click_at(*center(toggle['global_box']))
+                click_editor(ui, 'taskbar_windows_visible')
                 wait_for(lambda: not chips(), 'hidden window list')
                 assert len([w for w in ipc.get_windows() if w['app_id'].startswith('taskbar.section.')]) == 2
-                toggle = ui.scroll_into_view('taskbar_windows_visible')
-                ipc.click_at(*center(toggle['global_box']))
+                click_editor(ui, 'taskbar_windows_visible')
                 wait_for(lambda: chips(), 'window list restored')
                 ipc.action('close_panel', {'panel': 'control_center'})
                 ipc.wait_for_frame()
@@ -394,18 +393,18 @@ def check_side_taskbar():
                 ui.open_disclosure('taskbar_items')
                 assert {'TOP', 'CENTER', 'BOTTOM'}.issubset({w['label'] for w in ui.widgets() if 'label' in w})
                 assert ui.scroll_into_view('taskbar_width')['value'] == 196
-                ui.click(ui.scroll_into_view('taskbar_position'), fraction=0.875)
+                click_editor(ui, 'taskbar_position', 0.875)
                 right = wait_for(lambda: (b if (b := taskbar()['box'])['x'] == width - 196 else None), 'right edge')
                 ipc.wait_for_panel_settled('control_center')
                 ui.open_disclosure('taskbar_windows')
-                ui.click(ui.scroll_into_view('taskbar_icons_only'))
+                click_editor(ui, 'taskbar_icons_only')
                 compact = wait_for(lambda: (b if (b := taskbar()['box'])['width'] == 44 else None), 'icons-only width')
                 assert compact['x'] + compact['width'] == width
                 saved = tomllib.loads(cfg.read_text())
                 assert saved['compositor']['taskbar_position'] == 'right'
                 assert saved['compositor']['taskbar_icons_only']
                 assert saved['compositor']['taskbar_items'] == tomllib.loads(config)['compositor']['taskbar_items']
-                ui.click(ui.scroll_into_view('taskbar_width'), fraction=0.13)
+                click_editor(ui, 'taskbar_width', 0.13)
                 resized = wait_for(lambda: (b if (b := taskbar()['box'])['width'] != 44 else None), 'adjusted compact width')
                 assert resized['x'] + resized['width'] == width
                 assert tomllib.loads(cfg.read_text())['theme']['taskbar_icon_width'] == resized['width']
