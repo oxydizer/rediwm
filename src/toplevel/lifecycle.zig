@@ -73,7 +73,7 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
         }
     }
 
-    @import("paired_resize.zig").scrollingCommitted(toplevel);
+    @import("paired_resize.zig").automaticCommitted(toplevel);
     const previous_width = toplevel.chrome_width;
     const previous_height = toplevel.chrome_height;
     toplevel.syncChrome(true, nowMs()) catch |err| {
@@ -333,7 +333,7 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
     const was_focused = toplevel.server.world.toplevels.first() == toplevel;
     const was_activated = toplevel.activated;
     @import("../auto_tiling.zig").unmapped(toplevel);
-    _ = @import("paired_resize.zig").clearScrolling(toplevel);
+    _ = @import("paired_resize.zig").clearAutomatic(toplevel);
     toplevel.auto_target = null;
     toplevel.in_world = false;
     toplevel.needs_attention = false;

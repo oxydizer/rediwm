@@ -318,7 +318,7 @@ pub fn placeWindow(top: *Top, animate: bool) bool {
     if (top.maximized or top.fullscreen)
         top.setScrollingCover(box, glide)
     else
-        top.setAutoTile(box, glide, @import("toplevel/paired_resize.zig").scrollingEdge(top, strip));
+        top.setAutoTile(box, glide, @import("toplevel/paired_resize.zig").scrollingDirections(top, strip));
     carryDialogs(top, top.x - x, top.y - y, animate);
     return true;
 }

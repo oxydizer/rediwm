@@ -201,7 +201,7 @@ fn releaseScrollingCover(toplevel: *Toplevel, saved: ?RestoreGeometry) void {
 }
 
 pub fn setScrollingCover(toplevel: *Toplevel, rect: wlr.Box, animate: bool) void {
-    const was_previewing = @import("paired_resize.zig").clearScrolling(toplevel);
+    const was_previewing = @import("paired_resize.zig").clearAutomatic(toplevel);
     defer if (was_previewing) toplevel.syncChrome(true, Toplevel.nowMs()) catch {};
     const horizontal = if (toplevel.fullscreen) 0 else toplevel.horizontalFrame();
     const vertical = if (toplevel.fullscreen) 0 else toplevel.titlebarHeight() + toplevel.footerHeight();
@@ -288,7 +288,7 @@ pub fn setTiledOn(toplevel: *Toplevel, output: *Output, tile: tiling.Tile) void 
 /// replies to an earlier configure never trigger another layout pass.
 /// `animate` glides the frame to the tile like other compositor-owned geometry;
 /// a window still opening takes its first tile at once.
-pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool, seam_edge: ?@import("paired_resize.zig").Edge) void {
+pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool, preview: ?@import("paired_resize.zig").Directions) void {
     if (!toplevel.in_world or toplevel.fullscreen or toplevel.maximized) return;
     defer toplevel.syncXdgEdges();
     const footer = if (toplevel.hasServerDecorations()) chrome.frameBorder() else 0;
@@ -317,7 +317,7 @@ pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool, seam_edge:
         }
     }
     const paired = @import("paired_resize.zig");
-    const was_previewing = seam_edge == null and paired.clearScrolling(toplevel);
+    const was_previewing = preview == null and paired.clearAutomatic(toplevel);
     const was_tiled = toplevel.auto_target != null;
     const glide = animate and (was_tiled or !toplevel.map_motion.active());
     if (!glide) toplevel.finishSizeAnimation();
@@ -330,8 +330,8 @@ pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool, seam_edge:
     // never the old client buffer size, and already configures a moved window.
     if (glide) toplevel.setPositionAnimated(target.x, target.y) else toplevel.setPosition(target.x, target.y);
     const wait: ConfigureWait = if (toplevel.backend != .xwayland or !moved) toplevel.requestSize(target.width, target.height) else .x11_commit;
-    if (seam_edge) |edge| {
-        paired.startScrolling(toplevel, edge, wait);
+    if (preview) |directions| {
+        paired.startAutomatic(toplevel, directions, wait);
         toplevel.syncChrome(true, Toplevel.nowMs()) catch {};
     } else {
         if (glide) toplevel.animateChromeSize(target.width, target.height, wait);
@@ -341,7 +341,7 @@ pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool, seam_edge:
 }
 
 pub fn clearAutoTile(toplevel: *Toplevel, restore_floating: bool) void {
-    const was_previewing = @import("paired_resize.zig").clearScrolling(toplevel);
+    const was_previewing = @import("paired_resize.zig").clearAutomatic(toplevel);
     defer if (was_previewing) toplevel.syncChrome(true, Toplevel.nowMs()) catch {};
     @import("resize_seam_visual.zig").hide(toplevel);
     toplevel.strip_slot = null;

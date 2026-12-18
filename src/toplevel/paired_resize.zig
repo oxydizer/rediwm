@@ -1,4 +1,4 @@
-//! Present Classic half-tile and scrolling seam resizes without waiting for XDG clients.
+//! Present shared tile resizes without waiting for XDG clients.
 //! Keep client pixels at their native size, anchored at the fixed outer edge.
 const std = @import("std");
 const Top = @import("../Toplevel.zig");
@@ -10,8 +10,9 @@ const theme = @import("ui").theme;
 const Box = @import("wlroots").Box;
 const scroll = @import("../scroll_layout.zig");
 const Seam = @import("../scroll_resize_seam.zig").Seam;
+const auto = @import("../auto_layout.zig");
 
-pub const Edge = enum {
+const Edge = enum {
     left,
     right,
     top,
@@ -26,14 +27,43 @@ pub const Edge = enum {
     }
 };
 
+pub const Directions = struct {
+    width: ?Edge = null,
+    height: ?Edge = null,
+
+    fn fromEdge(edge: Edge) Directions {
+        return if (edge.horizontal()) .{ .width = edge } else .{ .height = edge };
+    }
+};
+
+/// Use the same split node that receives the drag ratio, including any
+/// nested windows on either side of it.
+pub fn splitDirections(top: *Top, tree: *const auto.Tree) ?Directions {
+    if (top.backend != .xdg) return null;
+    const grab = top.server.input.tiling_grab orelse return null;
+    if (grab.workspace != top.workspace_id or grab.kind != .resize or grab.strip != null or !grab.moved) return null;
+    const grabbed = top.server.findToplevelById(grab.id) orelse return null;
+    const key = @import("../auto_tiling.zig").key;
+    var directions: Directions = .{};
+    if (grab.horizontal != null) if (tree.splitSide(key(grabbed), key(top), .horizontal)) |side| {
+        directions.width = if (side == .left) .right else .left;
+    };
+    if (grab.vertical != null) if (tree.splitSide(key(grabbed), key(top), .vertical)) |side| {
+        directions.height = if (side == .up) .bottom else .top;
+    };
+    if (directions.width == null and directions.height == null) return null;
+    return directions;
+}
+
 /// A column-to-column seam resizes every cell along the two column rims.
 /// A seam inside a column affects only the two adjacent cells.
-pub fn scrollingEdge(top: *Top, strip: *const scroll.Strip) ?Edge {
+pub fn scrollingDirections(top: *Top, strip: *const scroll.Strip) ?Directions {
     if (top.backend != .xdg) return null;
     const grab = top.server.input.tiling_grab orelse return null;
     if (grab.workspace != top.workspace_id or grab.kind != .resize or !grab.moved) return null;
     const seam = (grab.strip orelse return null).seam orelse return null;
-    return edgeFor(strip, seam, @import("../auto_tiling.zig").key(top));
+    const edge = edgeFor(strip, seam, @import("../auto_tiling.zig").key(top)) orelse return null;
+    return Directions.fromEdge(edge);
 }
 
 fn edgeFor(strip: *const scroll.Strip, seam: Seam, key: scroll.Key) ?Edge {
@@ -52,48 +82,48 @@ fn edgeFor(strip: *const scroll.Strip, seam: Seam, key: scroll.Key) ?Edge {
 }
 
 const Pending = struct {
-    edge: Edge,
+    directions: Directions,
     wait: Top.ConfigureWait,
 };
 
-pub fn startScrolling(top: *Top, edge: Edge, wait: Top.ConfigureWait) void {
-    top.paired_resize_fill.scrolling = .{ .edge = edge, .wait = wait };
+pub fn startAutomatic(top: *Top, directions: Directions, wait: Top.ConfigureWait) void {
+    top.paired_resize_fill.automatic = .{ .directions = directions, .wait = wait };
 }
 
-pub fn scrollingCommitted(top: *Top) void {
-    const pending = top.paired_resize_fill.scrolling orelse return;
+pub fn automaticCommitted(top: *Top) void {
+    const pending = top.paired_resize_fill.automatic orelse return;
     const tile = top.auto_target orelse return;
     const client = top.clientGeometry();
     if ((client.width == tile.width and client.height == tile.height) or top.configureCompleted(pending.wait)) {
-        top.paired_resize_fill.scrolling = null;
+        top.paired_resize_fill.automatic = null;
     }
 }
 
-pub fn clearScrolling(top: *Top) bool {
-    if (top.paired_resize_fill.scrolling == null) return false;
-    top.paired_resize_fill.scrolling = null;
+pub fn clearAutomatic(top: *Top) bool {
+    if (top.paired_resize_fill.automatic == null) return false;
+    top.paired_resize_fill.automatic = null;
     top.paired_resize_fill.hide();
     return true;
 }
 
 const Presentation = struct {
     size: resize.ClientSize,
-    edge: Edge,
+    directions: Directions,
 };
 
 fn presentation(top: *const Top) ?Presentation {
-    if (top.paired_resize_fill.scrolling) |pending| {
+    if (top.paired_resize_fill.automatic) |pending| {
         if (top.auto_target) |tile| return .{
             .size = .{ .width = tile.width, .height = tile.height },
-            .edge = pending.edge,
+            .directions = pending.directions,
         };
     }
     const session = &(top.server.input.resize_session orelse return null);
     if (!session.presentsPair()) return null;
-    if (session.toplevel == top) return .{ .size = session.latest_desired_size, .edge = if (session.snapshot.edges.left) .left else .right };
+    if (session.toplevel == top) return .{ .size = session.latest_desired_size, .directions = .{ .width = if (session.snapshot.edges.left) .left else .right } };
     const peer = session.peer.?;
     if (peer.toplevel != top) return null;
-    return .{ .size = peer.latest_desired_size, .edge = if (peer.snapshot.edges.left) .left else .right };
+    return .{ .size = peer.latest_desired_size, .directions = .{ .width = if (peer.snapshot.edges.left) .left else .right } };
 }
 
 pub fn target(top: *const Top) ?resize.ClientSize {
@@ -107,10 +137,10 @@ fn offsetFor(toward_leading_edge: bool, desired: i32, committed: i32) i32 {
 
 pub fn contentOffset(top: *const Top, committed: Box) struct { x: i32 = 0, y: i32 = 0 } {
     const view = presentation(top) orelse return .{};
-    return if (view.edge.horizontal())
-        .{ .x = offsetFor(view.edge.leading(), view.size.width, committed.width) }
-    else
-        .{ .y = offsetFor(view.edge.leading(), view.size.height, committed.height) };
+    return .{
+        .x = if (view.directions.width) |edge| offsetFor(edge.leading(), view.size.width, committed.width) else 0,
+        .y = if (view.directions.height) |edge| offsetFor(edge.leading(), view.size.height, committed.height) else 0,
+    };
 }
 
 pub fn present(top: *Top, size: resize.ClientSize) void {
@@ -136,15 +166,25 @@ const Colors = struct {
     edge: Edge,
 };
 
-pub const Fill = struct {
+const Layer = struct {
     gap: ?*sn.Buffer = null,
     feather: ?*sn.Buffer = null,
     colors: ?Colors = null,
-    scrolling: ?Pending = null,
+
+    fn hide(layer: *Layer) void {
+        if (layer.gap) |node| node.node.setEnabled(false);
+        if (layer.feather) |node| node.node.setEnabled(false);
+    }
+};
+
+pub const Fill = struct {
+    horizontal: Layer = .{},
+    vertical: Layer = .{},
+    automatic: ?Pending = null,
 
     fn hide(fill: *Fill) void {
-        if (fill.gap) |node| node.node.setEnabled(false);
-        if (fill.feather) |node| node.node.setEnabled(false);
+        fill.horizontal.hide();
+        fill.vertical.hide();
     }
 };
 
@@ -207,34 +247,45 @@ fn bands(toward_leading_edge: bool, desired: i32, committed: i32) ?Bands {
 pub fn syncFill(top: *Top, committed: Box) !void {
     const fill = &top.paired_resize_fill;
     const view = presentation(top) orelse return fill.hide();
-    const horizontal = view.edge.horizontal();
-    const desired = if (horizontal) view.size.width else view.size.height;
-    const actual = if (horizontal) committed.width else committed.height;
-    const layout = bands(view.edge.leading(), desired, actual) orelse return fill.hide();
+    const offset = contentOffset(top, committed);
+    // At a two-axis corner the vertical band owns the corner. The horizontal
+    // one extends only across the rows that the old content still covers.
+    const staged_height = if (view.directions.height != null) @min(committed.height, view.size.height) else view.size.height;
+    if (view.directions.width) |edge| {
+        try syncLayer(top, &fill.horizontal, edge, view.size.width, committed.width, @max(0, offset.y), staged_height);
+    } else fill.horizontal.hide();
+    if (view.directions.height) |edge| {
+        try syncLayer(top, &fill.vertical, edge, view.size.height, committed.height, 0, view.size.width);
+    } else fill.vertical.hide();
+}
+
+fn syncLayer(top: *Top, layer: *Layer, edge: Edge, desired: i32, actual: i32, across_start: i32, across_size: i32) !void {
+    if (across_size <= 0) return layer.hide();
+    const layout = bands(edge.leading(), desired, actual) orelse return layer.hide();
     const colors: Colors = .{
         .body = theme.global.window_bg,
         .seam = @import("resize_seam_visual.zig").seamColor().rgba,
-        .edge = view.edge,
+        .edge = edge,
     };
-    if (fill.gap == null) fill.gap = try createStrip(top);
-    if (fill.feather == null) fill.feather = try createStrip(top);
-    if (fill.colors == null or !std.meta.eql(fill.colors.?, colors)) {
+    if (layer.gap == null) layer.gap = try createStrip(top);
+    if (layer.feather == null) layer.feather = try createStrip(top);
+    if (layer.colors == null or !std.meta.eql(layer.colors.?, colors)) {
         const gap = try stripTexture(colors, false);
         defer gap.base.drop();
         const feather = try stripTexture(colors, true);
         defer feather.base.drop();
-        fill.gap.?.setBuffer(&gap.base);
-        fill.feather.?.setBuffer(&feather.base);
-        fill.colors = colors;
+        layer.gap.?.setBuffer(&gap.base);
+        layer.feather.?.setBuffer(&feather.base);
+        layer.colors = colors;
     }
     const x = top.clientLeft();
     const y = top.titlebarHeight();
-    if (horizontal) {
-        place(fill.gap.?, x + layout.gap_x, y, layout.gap_width, view.size.height);
-        place(fill.feather.?, x + layout.feather_x, y, layout.feather_width, view.size.height);
+    if (edge.horizontal()) {
+        place(layer.gap.?, x + layout.gap_x, y + across_start, layout.gap_width, across_size);
+        place(layer.feather.?, x + layout.feather_x, y + across_start, layout.feather_width, across_size);
     } else {
-        place(fill.gap.?, x, y + layout.gap_x, view.size.width, layout.gap_width);
-        place(fill.feather.?, x, y + layout.feather_x, view.size.width, layout.feather_width);
+        place(layer.gap.?, x + across_start, y + layout.gap_x, across_size, layout.gap_width);
+        place(layer.feather.?, x + across_start, y + layout.feather_x, across_size, layout.feather_width);
     }
 }
 
