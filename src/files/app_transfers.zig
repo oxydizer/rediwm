@@ -11,6 +11,7 @@ const io_requests = @import("io_requests.zig");
 const io_coordinator = @import("io_coordinator.zig");
 const app_requests = @import("app_requests.zig");
 const ops_mod = @import("ops.zig");
+const job_results = @import("io_job_results.zig");
 
 /// A window cannot have more submits in flight than it has outcome slots.
 pub const max_transfers = io_service.outcome_slots_per_window;
@@ -84,8 +85,8 @@ pub fn submitFolderMove(self: *App, paths: []const []const u8, directory: []cons
     return submit(self, .move, paths, directory, .{ .folder_navigation = navigation });
 }
 
-pub fn submitPasteIntoFolder(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, cut_revision: ?usize) bool {
-    return submit(self, kind, paths, directory, .{ .resolve_destination = true, .cut_revision = cut_revision });
+pub fn submitClipboardPaste(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, cut_revision: ?usize, resolve_destination: bool) bool {
+    return submit(self, kind, paths, directory, .{ .resolve_destination = resolve_destination, .cut_revision = cut_revision });
 }
 
 /// Copies from this window's archive staging. The service takes ownership
@@ -126,6 +127,7 @@ fn submit(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory
         },
     };
     defer command.deinitPayload();
+    command.payload.?.report_cut_results = options.cut_revision != null;
     command.payload.?.data.transfer.create_destination = options.folder_navigation != null;
     command.payload.?.data.transfer.resolve_destination = options.resolve_destination;
     command.payload.?.data.transfer.staging_resource_id = options.staging_resource_id;
@@ -166,12 +168,12 @@ pub fn destinationOf(self: *App, job_id: io_service.JobId) ?[]const u8 {
 }
 
 /// A record of one of this window's jobs changed. Whether it was a transfer.
-pub fn onRecord(self: *App, record: io_service.JobRecord) bool {
+pub fn onRecord(self: *App, record: io_service.JobRecord, results: []const job_results.Result) bool {
     const list = &self.service.transfers;
     const transfer = list.find(record.submit_tag) orelse return false;
     transfer.job_id = record.id;
     if (record.state.isTerminal()) {
-        finish(self, transfer, record);
+        finish(self, transfer, record, results);
         transfer.deinit(self.allocator);
         list.remove(transfer);
         return true;
@@ -225,7 +227,7 @@ fn closeStaleConflict(self: *App) void {
     }
 }
 
-fn finish(self: *App, transfer: *Transfer, record: io_service.JobRecord) void {
+fn finish(self: *App, transfer: *Transfer, record: io_service.JobRecord, results: []const job_results.Result) void {
     const many = transfer.sources.len > 1;
     const move = transfer.move;
     switch (record.state) {
@@ -237,13 +239,10 @@ fn finish(self: *App, transfer: *Transfer, record: io_service.JobRecord) void {
             (if (move) tr("Could not move all items") else tr("Could not copy all items"))
         else if (move) tr("Move failed") else tr("Copy failed"), true),
     }
-    // A cut clipboard whose move finished has nothing left to paste. After
-    // a partial move it stays: what did move is no longer there to paste.
-    if (move and record.state == .completed and transfer.cut_revision != null and
-        transfer.cut_revision.? == self.clipboard_revision and self.clipboard_cut and !self.clipboard_is_text)
-    {
-        dropClipboardPaths(self, transfer.sources);
-    }
+    // The final job state does not tell us which sources moved. Keep all
+    // skipped, failed and canceled sources, and never replace a newer cut.
+    if (move and transfer.cut_revision == self.clipboard_revision and self.clipboard_cut and !self.clipboard_is_text)
+        dropClipboardPaths(self, results);
     if (transfer.folder_navigation) |navigation| {
         if (record.state == .completed and self.navigation_count == navigation and self.dialog == null) {
             self.refreshAndSelectFolder(transfer.destination);
@@ -271,21 +270,34 @@ fn rejection(code: u8) ?[]const u8 {
     };
 }
 
-fn dropClipboardPaths(self: *App, moved: []const []const u8) void {
-    var changed = false;
-    var index: usize = 0;
-    while (index < self.clipboard_paths.items.len) {
-        const path = self.clipboard_paths.items[index];
-        const gone = for (moved) |source| {
-            if (std.mem.eql(u8, source, path)) break true;
-        } else false;
-        if (gone) {
-            self.allocator.free(self.clipboard_paths.orderedRemove(index));
-            changed = true;
-        } else index += 1;
+fn dropClipboardPaths(self: *App, moved: []const job_results.Result) void {
+    if (moved.len == 0) return;
+    var removed: std.StringHashMapUnmanaged(void) = .empty;
+    defer removed.deinit(self.allocator);
+    removed.ensureTotalCapacity(self.allocator, @intCast(moved.len)) catch return;
+    for (moved) |source| removed.putAssumeCapacity(source.source, {});
+    const paths = self.clipboard_paths.items;
+    var kept: usize = 0;
+    for (paths) |path| {
+        if (removed.contains(path)) {
+            self.allocator.free(path);
+        } else {
+            paths[kept] = path;
+            kept += 1;
+        }
     }
-    if (self.clipboard_paths.items.len == 0) self.clipboard_cut = false;
-    if (changed) self.clipboard_revision += 1;
+    if (kept != paths.len) {
+        self.clipboard_paths.items.len = kept;
+        if (kept == 0) self.clipboard_cut = false;
+        const previous = self.clipboard_revision;
+        self.clipboard_revision += 1;
+        // Several pastes can share a cut selection. Pruning it isn't a new
+        // selection, so their completions may still prune what they moved.
+        const list = &self.service.transfers;
+        for (list.items[0..list.len]) |*transfer| {
+            if (transfer.cut_revision == previous) transfer.cut_revision = self.clipboard_revision;
+        }
+    }
 }
 
 /// The folder shown received the items or, for a move, lost them.

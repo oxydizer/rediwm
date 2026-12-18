@@ -79,6 +79,9 @@ pub const Published = struct {
     /// Submitted by an endpoint client: its per-source results are built
     /// when it ends (`io_coordinator_results.zig`).
     report_results: bool = false,
+    report_cut_results: bool = false,
+    /// Clipboard spellings in planned root order; execution may use resolved paths.
+    cut_sources: ?[][]u8 = null,
 
     /// Permit one retry before explicitly abandoning a missing terminal record.
     fn noteTerminalPublicationFailure(self: *Published) bool {
@@ -111,6 +114,11 @@ pub const Published = struct {
         if (self.destination_path) |path| allocator.free(path);
         self.source_path = null;
         self.destination_path = null;
+        if (self.cut_sources) |sources| {
+            for (sources) |source| allocator.free(source);
+            allocator.free(sources);
+            self.cut_sources = null;
+        }
     }
 };
 
@@ -544,6 +552,7 @@ pub const Coordinator = struct {
             .record = record,
             .conflict_policy = request.conflict_policy,
             .report_results = payload.report_results,
+            .report_cut_results = payload.report_cut_results,
             .staged_source = request.staging_resource_id,
         });
         self.published.getPtr(job_id).?.setPaths(self.allocator, if (request.sources.len > 0) request.sources[0].path else null, request.destination_path);
@@ -791,6 +800,8 @@ pub const Coordinator = struct {
                 // Before the final record is written, so the submitter
                 // finds them when it reads that record.
                 if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
+                if (entry.cut_sources) |sources|
+                    @import("io_coordinator_results.zig").storeCutResults(self, summary.id, next.origin_window_id, sources);
                 notify.jobEnded(self, next);
             }
             const previous = entry.record;

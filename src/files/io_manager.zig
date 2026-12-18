@@ -1655,6 +1655,7 @@ pub const Manager = struct {
 
     const outcomes = @import("io_manager_outcomes.zig");
     pub const RootOutcome = outcomes.RootOutcome;
+    pub const movedRootIndices = outcomes.movedRootIndices;
     pub const rootOutcomes = outcomes.rootOutcomes;
 
     /// Bytes done and total of an entry: over the subtree for a directory.
