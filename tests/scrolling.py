@@ -440,6 +440,48 @@ def border_unstack_half():
     print("PASS: Border right-half snap takes the leading member out of the quarter stack", flush=True)
 
 
+def border_tiled_drag():
+    """A tiled rim click still acts, but dragging it cannot move the tile."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-tiled-drag-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        s = Session(tmp, BASE.format(mode="scrolling") + 'window_controls = "border"\n' + MOTION_OFF)
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"border-drag-{name}") for name in "ab"]
+            ipc.focus_window(a)
+            s.settle_all()
+            frames = {win: s.frame(win) for win in (a, b)}
+            x, y, width, height = frames[a]
+            thickness = ipc.get_window_debug(a)["frame_border"]
+            assert thickness > 0
+            rim = (x + width // 2, y + max(1, thickness // 2))
+            hit = ipc.hit_test(*rim)
+            assert hit["window_id"] == a and hit["target_type"] == "chrome", hit
+            for button in (0x110, 0x111):
+                ipc.move_cursor(*rim)
+                ipc.pointer_button(button, True)
+                try:
+                    ipc.move_cursor(rim[0], y + height // 2)
+                    grab = ipc.get_input_state()
+                    assert grab["cursor_mode"] == "passthrough" and grab.get("grabbed_window_id") is None, grab
+                    # A drag that returns to the same rim must not become a click.
+                    ipc.move_cursor(*rim)
+                finally:
+                    ipc.pointer_button(button, False)
+                s.settle_all()
+                assert {win: s.frame(win) for win in (a, b)} == frames
+                assert not s.window(a)["is_maximized"], "the canceled drag acted as a click"
+            ipc.click_at(*rim)
+            wait_for(lambda: s.window(a)["is_maximized"], "a plain top rim click no longer maximizes")
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: a tiled Border rim cancels drags and still accepts clicks", flush=True)
+
+
 def floating_border_quarter():
     """An explicitly floating window uses a screen quarter, even with an empty strip."""
     with tempfile.TemporaryDirectory(prefix="rediwm-scroll-border-quarter-") as directory:
@@ -1123,6 +1165,7 @@ if __name__ == "__main__":
     if only in (None, "floating-snap"): floating_snap()
     if only in (None, "floating-border-quarter"): floating_border_quarter()
     if only in (None, "border-unstack-half"): border_unstack_half()
+    if only in (None, "border-tiled-drag"): border_tiled_drag()
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()

@@ -325,6 +325,9 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         if (dx * dx + dy * dy < snap.click_slop_px * snap.click_slop_px) return;
         input.band_press = null;
         press.toplevel.setBandPressed(null);
+        // A tile's rim is a control, not a move handle. Traveling past
+        // click slop cancels the rim action as well, even if released over it.
+        if (press.toplevel.tile != null or press.toplevel.auto_target != null) return;
         const below_title = switch (press.slot) {
             .left, .right, .bottom_left, .bottom, .bottom_right => true,
             .top_left, .top, .top_right, .center => false,
