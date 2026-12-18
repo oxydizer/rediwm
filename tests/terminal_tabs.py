@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-from ipc_client import IPCError, stop_process
+from ipc_client import stop_process
 from screenshot_tool import screenshot_shortcut
 from terminal_menu import click_titlebar_option, open_titlebar_menu
 from xwayland_support import wait_for
@@ -155,7 +155,7 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
     check_paste("detached-paste")
 
     # Give the strips different heights so the pointer is outside the source
-    # strip when it reaches the target tab. The last tab can rejoin a window.
+    # strip when it reaches the target tab. Its only tab moves the entire\n    # window into the compositor group, without transferring the PTY.
     ipc.action("move_window_to", {"id": detached, "x": 70, "y": output["logical_height"] // 2})
     ipc.wait_for("window_geometry_settled", window_id=detached)
     ipc.action("reset_camera")
@@ -174,21 +174,29 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
         ipc.wait_for_frame()
     finally:
         ipc.pointer_button(272, False)
+    def joined():
+        by_id = {w["id"]: w for w in windows()}
+        back = by_id.get(original, {})
+        front = by_id.get(detached, {})
+        return (len(by_id) == 2 and front.get("tab_group_front") == detached
+                and front.get("title") == "live tab" and not front.get("is_minimized")
+                and back.get("tab_group_front") == detached and back.get("is_minimized"))
+
     try:
-        ipc.wait_for("window_closed", window_id=detached)
-    except IPCError as error:
+        wait_for(joined, "the detached Terminal did not join the original titlebar group")
+    except (AssertionError, TimeoutError) as error:
         raise AssertionError(("terminal tab did not rejoin", source, target,
                               ipc.hit_test(*target), windows())) from error
-    wait_title(original, "live tab")
-    ipc.focus_window(original)
-    ipc.wait_for("window_focused", window_id=original)
+    ipc.wait_for("window_focused", window_id=detached)
     (work / "detached-paste").unlink()
     chord(29, 47)
     ipc.key_down_up(28)
     expect_file("detached-paste", "pasted")
     run("printf '%s %s' \"$$\" \"$tab_value\" > rejoined-tab; exit")
     expect_file("rejoined-tab", f"{pid} moved")
+    ipc.wait_for("window_closed", window_id=detached)
     wait_title(original, "original tab")
+    ipc.wait_for("window_focused", window_id=original)
     run("printf '%s' \"$tab_value\" > remaining-tab; exit")
     expect_file("remaining-tab", "original")
     assert app.wait(timeout=5) == 0
