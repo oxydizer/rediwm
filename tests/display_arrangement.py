@@ -123,8 +123,17 @@ def run_two_outputs():
                 moved = wait(lambda: outputs() if outputs()[R]["x"] == 0 else None, "rearranged outputs")
                 assert (moved[R]["x"], moved[R]["y"]) == (0, 0), moved
                 assert (moved[L]["x"], moved[L]["y"]) == (rw, 0), moved
-                after = wait(lambda: settings_box() if settings_box()["x"] != before["x"] else None, "settings window carried")
-                assert (after["x"] - before["x"], after["y"] - before["y"]) == (rw, 0), (before, after)
+                expected = (before["x"] + rw, before["y"])
+
+                def settings_carried():
+                    after = settings_box()
+                    return (after["x"], after["y"]) == expected
+
+                # The first changed position can be an intermediate frame.
+                try:
+                    wait(settings_carried, "settings window carried")
+                except AssertionError:
+                    raise AssertionError((expected, before, settings_box())) from None
                 saved = (tmp / "rediwm-config.toml").read_text()
                 for name, x in ((L, rw), (R, 0)):
                     section = saved.split(f'name = "{name}"', 1)[1].split("[[", 1)[0]
