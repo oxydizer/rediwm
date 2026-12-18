@@ -440,6 +440,81 @@ def border_unstack_half():
     print("PASS: Border right-half snap takes the leading member out of the quarter stack", flush=True)
 
 
+def border_inactive():
+    """An inactive tile's rim can swap or stack it without stealing focus."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-inactive-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        # Also exercise focus-follows-mouse: it must not activate a window
+        # when the pointer is over one of its compositor-owned rim controls.
+        config = BASE.format(mode="scrolling") + (
+            'window_controls = "border"\nfocus_follows_mouse = true\n') + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"border-inactive-{name}") for name in "ab"]
+            keys = {wid: s.window(wid)["workspace_order"] for wid in (a, b)}
+
+            def expect_columns(expected):
+                wanted = [[keys[wid] for wid in col] for col in expected]
+                wait_for(lambda: [[m["id"] for m in col["members"]]
+                                  for col in s.workspace(1)["columns"]] == wanted,
+                         f"expected strip columns {expected}")
+
+            def expect_focus():
+                state = ipc.get_input_state()
+                assert state["keyboard_focused_window_id"] == a, state
+
+            def click_inactive_rim(edge):
+                s.settle_all()
+                expect_focus()
+                x, y, width, height = s.frame(b)
+                rim = ipc.get_window_debug(b)["frame_border"]
+                assert rim > 0
+                inset = max(1, rim // 2)
+                # Test the actual rim; derive the segment from the live frame.
+                points = {
+                    "left": (x + inset, y + height // 2),
+                    "right": (x + width - 1 - inset, y + height // 2),
+                    "upper-left": (x + width // 8, y + inset),
+                    "lower-left": (x + width // 8, y + height - 1 - inset),
+                }
+                point = points[edge]
+                hit = ipc.hit_test(*point)
+                assert hit["window_id"] == b and hit["target_type"] == "chrome", (edge, hit)
+                ipc.move_cursor(*point)
+                state = ipc.get_input_state()
+                assert state["cursor_name"] == "pointer", (edge, state)
+                expect_focus()
+                ipc.pointer_button(0x110, True)
+                try:
+                    expect_focus()
+                finally:
+                    ipc.pointer_button(0x110, False)
+                expect_focus()
+
+            expect_columns([[a], [b]])
+            ipc.focus_window(a)
+            click_inactive_rim("left")
+            expect_columns([[b], [a]])
+            click_inactive_rim("right")
+            expect_columns([[a], [b]])
+            click_inactive_rim("upper-left")
+            expect_columns([[b, a]])
+            expect_focus()
+            s.chord("z")
+            expect_columns([[a], [b]])
+            click_inactive_rim("lower-left")
+            expect_columns([[a, b]])
+            expect_focus()
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: inactive Border rim swaps and stacks above or below without taking focus", flush=True)
+
+
 def border_tiled_drag():
     """A tiled rim click still acts, but dragging it cannot move the tile."""
     with tempfile.TemporaryDirectory(prefix="rediwm-border-tiled-drag-") as directory:
@@ -1166,6 +1241,7 @@ if __name__ == "__main__":
     if only in (None, "floating-border-quarter"): floating_border_quarter()
     if only in (None, "border-unstack-half"): border_unstack_half()
     if only in (None, "border-tiled-drag"): border_tiled_drag()
+    if only in (None, "border-inactive"): border_inactive()
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()
