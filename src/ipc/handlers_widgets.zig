@@ -67,6 +67,63 @@ pub const ResolveWidgetOutcome = union(enum) {
     disabled,
 };
 
+/// Calendar paints its controls in one buffer. Expose the same logical
+/// hit rectangles that drive its pointer handler, at the settled scale.
+pub fn buildCalendarWidgetTree(
+    cal: *const @import("../calendar.zig").Calendar,
+    widgets: *std.ArrayList(protocol.WidgetNodeData),
+    allocator: std.mem.Allocator,
+) !void {
+    const box = cal.panel_box;
+    const now = ui.anim.nowMs();
+    const settled = if (cal.projector.on()) cal.projector.settled(now) else cal.slide.settled(now);
+    const visible = box.width > 0 and box.height > 0 and cal.buffer_node.node.visible() and settled;
+    try widgets.append(allocator, .{
+        .id = 1,
+        .parent_index = null,
+        .role = "panel",
+        .name = "calendar",
+        .path = "calendar",
+        .box = .{ .x = 0, .y = 0, .width = box.width, .height = box.height },
+        .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+        .visible = visible,
+    });
+    for (@import("../calendar_controls.zig").controls, 0..) |control, index| {
+        const rect = control.rect();
+        const left: i32 = @intFromFloat(@round(rect.x * cal.factor));
+        const top: i32 = @intFromFloat(@round(rect.y * cal.factor));
+        const right: i32 = @intFromFloat(@round((rect.x + rect.w) * cal.factor));
+        const bottom: i32 = @intFromFloat(@round((rect.y + rect.h) * cal.factor));
+        const name = @tagName(control);
+        try widgets.append(allocator, .{
+            .id = index + 2,
+            .parent_index = 0,
+            .role = "button",
+            .name = name,
+            .path = try std.fmt.allocPrint(allocator, "calendar/{s}", .{name}),
+            .semantic_id = name,
+            .box = .{ .x = left, .y = top, .width = right - left, .height = bottom - top },
+            .global_box = .{ .x = box.x + left, .y = box.y + top, .width = right - left, .height = bottom - top },
+            .visible = visible and right > left and bottom > top,
+        });
+    }
+}
+
+fn isCalendarPath(path: []const u8) bool {
+    return std.mem.eql(u8, path, "calendar") or std.mem.startsWith(u8, path, "calendar/");
+}
+
+fn calendarNode(cal: *const @import("../calendar.zig").Calendar, path: []const u8, allocator: std.mem.Allocator) !?protocol.WidgetNodeData {
+    var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
+    defer widgets.deinit(allocator);
+    try buildCalendarWidgetTree(cal, &widgets, allocator);
+    // The paths are stable and scoped; do not fall back to label or index.
+    for (widgets.items) |node| {
+        if (std.mem.eql(u8, node.path.?, path)) return node;
+    }
+    return null;
+}
+
 pub fn buildTaskbarWidgetTree(
     server: *Server,
     bar: *Taskbar,
@@ -519,6 +576,11 @@ pub fn findWidgetNode(
     path: []const u8,
     allocator: std.mem.Allocator,
 ) !?protocol.WidgetNodeData {
+    if (isCalendarPath(path)) {
+        const cal = server.input.open_calendar orelse return null;
+        return calendarNode(cal, path, allocator);
+    }
+
     if (std.mem.eql(u8, path, "taskbar") or std.mem.startsWith(u8, path, "taskbar/") or
         std.mem.startsWith(u8, path, "tray/") or std.mem.eql(u8, path, "start") or
         std.mem.eql(u8, path, "window") or std.mem.startsWith(u8, path, "window/"))
@@ -598,6 +660,13 @@ pub fn resolveWidget(
     path: []const u8,
     allocator: std.mem.Allocator,
 ) !ResolveWidgetOutcome {
+    if (isCalendarPath(path)) {
+        const cal = server.input.open_calendar orelse return .panel_not_open;
+        const node = try calendarNode(cal, path, allocator) orelse return .not_found;
+        if (!node.visible) return .not_visible;
+        return .{ .ok = node };
+    }
+
     if (std.mem.eql(u8, path, "taskbar") or std.mem.startsWith(u8, path, "taskbar/") or
         std.mem.startsWith(u8, path, "tray/") or std.mem.eql(u8, path, "start") or
         std.mem.eql(u8, path, "window") or std.mem.startsWith(u8, path, "window/"))

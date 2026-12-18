@@ -28,6 +28,54 @@ class UIDriver:
         except Exception:
             return []
 
+    def panel_target(self, panel: str, identity: str) -> Dict[str, Any]:
+        """Resolve one enabled, unclipped shell widget by exact path or semantic ID.
+
+        Unlike find(), this never matches labels, chooses the first of
+        several nodes, or reuses a previously observed coordinate.
+        """
+        where = f"panel {panel!r}, target {identity!r}"
+        try:
+            nodes = self.ipc.get_widget_tree(panel)["widgets"]
+        except IPCError as exc:
+            raise PanelTargetError(f"{where}: could not inspect widget tree: {exc}") from exc
+        matches = [
+            node for node in nodes
+            if identity in (node.get("path"), node.get("semantic_id"))
+        ]
+        if not matches:
+            raise PanelTargetError(f"{where}: not found by path or semantic ID")
+        if len(matches) != 1:
+            raise PanelTargetError(f"{where}: ambiguous ({len(matches)} matches)")
+        node = matches[0]
+        path = node.get("path")
+        if not path or sum(other.get("path") == path for other in nodes) != 1:
+            raise PanelTargetError(f"{where}: widget has no unique IPC path ({path!r})")
+        if not node.get("visible") or node.get("clipped"):
+            raise PanelTargetError(f"{where}: widget is hidden or clipped")
+        if node.get("is_disabled"):
+            raise PanelTargetError(f"{where}: widget is disabled")
+        box = node.get("global_box") or {}
+        if box.get("width", 0) <= 0 or box.get("height", 0) <= 0:
+            raise PanelTargetError(f"{where}: widget has no positive global bounds")
+        return node
+
+    def panel_click(self, panel: str, identity: str, **kwargs: Any) -> Dict[str, Any]:
+        """Send a real pointer click to a freshly resolved shell widget."""
+        path = self.panel_target(panel, identity)["path"]
+        try:
+            return self.ipc.click_widget(path=path, **kwargs)
+        except IPCError as exc:
+            raise PanelTargetError(f"panel {panel!r}, target {identity!r}: click failed: {exc}") from exc
+
+    def panel_hover(self, panel: str, identity: str, **kwargs: Any) -> Dict[str, Any]:
+        """Move the pointer to a freshly resolved shell widget."""
+        path = self.panel_target(panel, identity)["path"]
+        try:
+            return self.ipc.hover_widget(path=path, **kwargs)
+        except IPCError as exc:
+            raise PanelTargetError(f"panel {panel!r}, target {identity!r}: hover failed: {exc}") from exc
+
     def scroll_into_view(self, name: str, panel: str = "control_center", attempts: int = 60) -> Dict[str, Any]:
         """Scroll the panel's content until the widget named `name` is fully
         visible, and return it with its new box."""
@@ -732,3 +780,7 @@ class ClientTargetError(Exception):
     failure mode and what was found instead, so a failing test can be
     acted on without opening a debugger.
     """
+
+
+class PanelTargetError(LookupError):
+    """A shell widget could not be safely resolved or interacted with."""

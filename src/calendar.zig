@@ -26,6 +26,7 @@ const slide_distance: f32 = 20;
 const WorldClocks = @import("calendar_world_clocks.zig");
 const clock_row_height: f32 = 23;
 const clock_section_height: f32 = 29;
+const calendar_controls = @import("calendar_controls.zig");
 
 pub const Calendar = struct {
     output: *Output,
@@ -146,16 +147,16 @@ pub const Calendar = struct {
     }
 
     pub fn press(self: *Calendar, sx: f64, sy: f64) void {
-        const x = sx / self.factor;
-        const y = sy / self.factor;
-        if (y >= 112 and y < 152) {
-            if (x >= 268 and x < 308) self.navigate(-1);
-            if (x >= 310 and x < 350) self.navigate(1);
-        } else if (y < 100) {
-            const local = localNow();
-            self.year = local.tm_year + 1900;
-            self.month = local.tm_mon + 1;
-            self.refresh();
+        const control = calendar_controls.at(sx / self.factor, sy / self.factor) orelse return;
+        switch (control) {
+            .previous_month => self.navigate(-1),
+            .next_month => self.navigate(1),
+            .today => {
+                const local = localNow();
+                self.year = local.tm_year + 1900;
+                self.month = local.tm_mon + 1;
+                self.refresh();
+            },
         }
     }
 
@@ -278,9 +279,10 @@ pub const Calendar = struct {
         viewed.tm_year = self.year - 1900;
         viewed.tm_mon = self.month - 1;
         label(&renderer, glyphs, 24, 116, 238, 32, formatDate(&title, i18n.trc("date", "%B %Y"), &viewed, locale), 16, tokens.text_secondary, true);
-        for ([_]struct { entry: usize, x: f32 }{ .{ .entry = 0, .x = 268 }, .{ .entry = 1, .x = 310 } }) |control| {
-            const entry = &self.glow[control.entry];
-            entry.rect = .{ .x = control.x, .y = 112, .w = 40, .h = 40 };
+        for ([_]calendar_controls.Control{ .previous_month, .next_month }, 0..) |control, index| {
+            const entry = &self.glow[index];
+            const rect = control.rect();
+            entry.rect = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h };
             entry.radius = 6;
             entry.enabled = true;
             const sample = interaction_surface.glowEntrySample(entry, self.pointer);
