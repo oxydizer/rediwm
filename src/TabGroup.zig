@@ -162,15 +162,24 @@ pub fn detach(member: *Toplevel) void {
 /// into its titlebar, as a torn-off tab's new window opens (`lifecycle.zig`).
 const grab_x = 100;
 
-/// Takes `member` out of its group as a window of its own under the pointer
-/// (`x`, `y`, layout coordinates), at the group's size, neither maximized nor
-/// fullscreen, and focuses it. Nothing for a window not in a group.
+/// Takes `member` out of its group and focuses it. A scrolling tile gets
+/// its own place in the strip; a floating tear-off appears at the pointer.
 pub fn detachAt(member: *Toplevel, x: f64, y: f64) void {
-    if (member.tab_group == null) return;
+    const group = member.tab_group orelse return;
+    const scrolling = @import("scroll_tiling.zig");
+    const from_strip = scrolling.isMember(group.front);
     detach(member);
     if (!member.in_world) return;
     if (member.fullscreen) member.setFullscreen(false);
     if (member.maximized) member.setMaximized(false);
+    if (from_strip and scrolling.managesCover(member)) {
+        // Keep the position and the cached tile target in agreement. A
+        // pointer move here bypasses the strip, and reflow may keep an
+        // unchanged target without placing the window again.
+        member.server.world.workspaces.tiler.flushNow(member.server);
+        member.server.world.focus(member);
+        return;
+    }
     const half_title = @as(f64, @floatFromInt(member.titlebarHeight())) / 2;
     member.setPosition(@intFromFloat(@round(x - grab_x)), @intFromFloat(@round(y - half_title)));
     member.server.world.focus(member);
