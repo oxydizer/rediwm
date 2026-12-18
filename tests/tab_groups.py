@@ -584,8 +584,12 @@ def scrolling_detach(ipc, window, start, chips, settled, tmp, process, clients):
     assert drop_y > y + 2 * tab["height"], (frame, tab)
     ipc.move_cursor(x, y)
     ipc.pointer_button(0x110, True)
-    ipc.move_cursor(x, y + 2 * tab["height"])
-    ipc.move_cursor(x, drop_y)
+    # Start the drag along the horizontal strip; vertical travel alone
+    # leaves the tab in its pressed (click) state.
+    drag_x = x + tab["width"] // 4
+    ipc.move_cursor(drag_x, y)
+    ipc.move_cursor(drag_x, y + 2 * tab["height"])
+    ipc.move_cursor(drag_x, drop_y)
     ipc.wait_for_frame()
     ipc.pointer_button(0x110, False)
     settled()
