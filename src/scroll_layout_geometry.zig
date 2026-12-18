@@ -52,7 +52,7 @@ pub fn arrange(strip: *Strip, viewport: Box, requested_gap: u32, direction: Dire
     strip.direction = direction;
     const max_gap = @max(0, @divTrunc(@min(viewport.width, viewport.height) - 1, 2));
     strip.gap = @intCast(@min(requested_gap, @as(u32, @intCast(max_gap))));
-    strip.inner_gap = if (strip.border_seams) @min(max_gap, @max(2, strip.gap)) else strip.gap;
+    strip.inner_gap = if (strip.border_seams) @min(max_gap, @max(scroll_layout_mod.border_seam_width, strip.gap)) else strip.gap;
     strip.content = @max(0, axes.mainLen(viewport) - 2 * strip.gap);
     const span = @as(f64, @floatFromInt(strip.content + strip.inner_gap)) * strip.width_scale;
     strip.column_span = span;

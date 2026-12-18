@@ -502,7 +502,7 @@ def border_inactive_with_gap(gap):
             s.settle_all()
             ax, _, aw, _ = s.frame(a)
             bx, _, _, _ = s.frame(b)
-            assert bx - (ax + aw) == max(2, gap), ("unexpected Border gutter", gap, ax, aw, bx)
+            assert bx - (ax + aw) == max(3, gap), ("unexpected Border gutter", gap, ax, aw, bx)
             ipc.focus_window(a)
             click_inactive_rim("left")
             expect_columns([[b], [a]])
@@ -546,12 +546,12 @@ def border_resize_seam():
                 ax, ay, aw, ah = s.frame(a)
                 bx, by, bw, bh = s.frame(b)
                 if horizontal:
-                    assert bx - ax - aw == 2, (s.frame(a), s.frame(b))
+                    assert bx - ax - aw == 3, (s.frame(a), s.frame(b))
                     x, y = ax + aw, ay + ah // 2
                     amount = aw // 8
                     target = (x + amount, y)
                 else:
-                    assert by - ay - ah == 2, (s.frame(a), s.frame(b))
+                    assert by - ay - ah == 3, (s.frame(a), s.frame(b))
                     x, y = ax + aw // 2, ay + ah
                     amount = ah // 8
                     target = (x, y + amount)
@@ -608,7 +608,7 @@ def border_resize_seam():
             def stacked_frames():
                 ax, ay, aw, ah = s.frame(a)
                 bx, by, bw, _ = s.frame(b)
-                return ax == bx and aw == bw and by - (ay + ah) == 2
+                return ax == bx and aw == bw and by - (ay + ah) == 3
 
             try:
                 wait_for(stacked_frames, "clients did not commit the two stacked sizes")

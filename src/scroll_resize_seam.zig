@@ -57,7 +57,7 @@ pub fn trailingLine(strip: *const Strip, owner: Key, along: bool) ?scroll.Box {
         }
     }
     const gap = result orelse return null;
-    const width = @min(2, strip.inner_gap);
+    const width = @min(scroll.border_seam_width, strip.inner_gap);
     const offset = @divTrunc(strip.inner_gap - width, 2);
     return if (along)
         axes.make(axes.main(gap) + offset, axes.cross(gap), width, axes.crossLen(gap))
@@ -224,16 +224,18 @@ test "zero-gap Border columns trade width without widening the outside edges" {
     try std.testing.expect(pick(&strip, a, 500, 350) == null);
     try strip.sync(std.testing.allocator, &members, viewport, 0, .{ .border_seams = true });
     try std.testing.expectEqual(@as(i32, 0), strip.gap);
-    try std.testing.expectEqual(@as(i32, 2), strip.inner_gap);
+    try std.testing.expectEqual(scroll.border_seam_width, strip.inner_gap);
     const first = strip.rectangle(a).?;
     const second = strip.rectangle(b).?;
     const gap = first.x + first.width;
-    try std.testing.expectEqual(scroll.Box{ .x = gap, .y = first.y, .width = 2, .height = first.height }, trailingLine(&strip, a, true).?);
+    try std.testing.expectEqual(scroll.Box{ .x = gap, .y = first.y, .width = scroll.border_seam_width, .height = first.height }, trailingLine(&strip, a, true).?);
     try std.testing.expect(trailingLine(&strip, b, true) == null);
     try std.testing.expect(pick(&strip, a, gap - 1, 350) == null);
     try std.testing.expect(pick(&strip, b, second.x, 350) == null);
     const pair = pick(&strip, a, gap, 350) orelse return error.MissingSeam;
-    try std.testing.expectEqual(pair, pick(&strip, b, gap + 1, 350).?);
+    for (0..@as(usize, @intCast(scroll.border_seam_width))) |pixel| {
+        try std.testing.expectEqual(pair, pick(&strip, b, gap + @as(i32, @intCast(pixel)), 350).?);
+    }
     try std.testing.expectEqual(pair, pickNear(&strip, a, gap - 14, 350, 56).?);
     try std.testing.expectEqual(pair, pickNear(&strip, b, gap + 14, 350, 56).?);
     try std.testing.expect(pickNear(&strip, a, gap - 56, 350, 56) == null);

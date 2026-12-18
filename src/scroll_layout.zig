@@ -40,6 +40,8 @@ pub const Options = struct {
 };
 
 pub const min_fraction = 0.05;
+/// Minimum interior gutter and painted divider in logical pixels.
+pub const border_seam_width: i32 = 3;
 const min_weight = 0.05;
 const max_weight = 20;
 
