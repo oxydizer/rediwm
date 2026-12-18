@@ -61,11 +61,30 @@ def run(scale):
                 def same(left, right):
                     return ImageChops.difference(left, right).getbbox() is None
 
-                zero = readout()
+                def initial_readout():
+                    frame = readout()
+                    # The window can be mapped before the first glyph is
+                    # presented. Do not use a blank screenshot as zero.
+                    return frame if any(low != high for low, high in frame.getextrema()) else None
+
+                zero = wait_for(initial_readout, "initial zero was not painted")
 
                 def clear():
-                    ipc.key_down_up(1)  # Escape
-                    wait_for(lambda: same(zero, readout()), "clear did not reset the readout")
+                    assert ipc.get_input_state()["keyboard_focused_window_id"] == win["id"], "Calculator lost keyboard focus"
+                    ipc.key_press("Escape")
+                    last_delta = None
+
+                    def cleared():
+                        nonlocal last_delta
+                        last_delta = ImageChops.difference(zero, readout()).getbbox()
+                        return last_delta is None
+
+                    wait_for(cleared, lambda: f"Escape did not restore the zero readout; differing area: {last_delta}")
+
+                # Check a real state change before using Escape between cases.
+                ipc.type_text("7")
+                wait_for(lambda: not same(zero, readout()), "digit did not change the initial readout")
+                clear()
 
                 # Compare rendered results against directly entered reference
                 # values: no OCR, test-only app API or font-specific goldens.
