@@ -62,12 +62,15 @@ def run(scale, top, theme):
                         box = next(item["box"] for item in bar["right_items"] if item["name"] == "volume")
                         return center(box)
 
+                    primary_output = ipc.get_shell_state()["taskbars"][0]["output"]
+                    primary_box = next(o for o in ipc.get_outputs() if o["name"] == primary_output)
                     volume = center(ui.panel_target("taskbar", "tray_volume")["global_box"])
                     direction = 1 if top else -1
                     sample = volume[0], volume[1] + direction * 65
+                    primary_sample = sample[0] - primary_box["x"], sample[1] - primary_box["y"]
 
                     def opened():
-                        return ipc.hit_test(*sample)["target_type"] == "volume_popup"
+                        return ipc.hit_test(*primary_sample, output=primary_output)["target_type"] == "volume_popup"
 
                     def published(kind):
                         return json.loads(pactl("--format=json", "list", kind))
@@ -157,6 +160,12 @@ def run(scale, top, theme):
                     first = play("Mixer first")
                     second = play("Mixer second")
                     first_slider = f"stream_volume_{first}"
+                    second_slider = f"stream_volume_{second}"
+                    # Both streams must be present in the compositor's tree
+                    # before clicking; adding a stream rebuilds the mixer.
+                    wait(lambda: set(stream_sliders() or ()) == {first_slider, second_slider},
+                         "both stream controls published before keyboard input")
+
                     def state(index):
                         return next(stream for stream in published("sink-inputs") if stream["index"] == index)
 
@@ -174,7 +183,13 @@ def run(scale, top, theme):
 
                     # The popup owns its own keyboard dispatcher. The generic
                     # widget tree reports the slider value, not that focus.
-                    wait(lambda: slider_and_backend_at(1, "100%"), "End set the stream to 100%")
+                    try:
+                        wait(lambda: slider_and_backend_at(1, "100%"), "End set the stream to 100%")
+                    except AssertionError as error:
+                        shown = main_control(first_slider)["value"]
+                        raise AssertionError(
+                            f"End did not set 100%: slider={shown}, backend={percentages(state(first))}"
+                        ) from error
                     ipc.key_press("Left")
                     try:
                         wait(lambda: slider_and_backend_at(.95, "95%"), "Left set the stream to 95%")
