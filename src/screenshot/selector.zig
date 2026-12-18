@@ -10,42 +10,12 @@ const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const ui = @import("ui");
 const Self = @This();
 const stats = @import("../ipc/stats.zig");
-const Mode = enum { screenshot, recording };
+const Toolbar = @import("toolbar.zig");
+const Mode = Toolbar.Mode;
 
-const Toolbar = struct {
-    const max_width = 400;
-    const button_height = 42;
-    const bar_height = 58;
-    const height = 88;
-
-    box: wlr.Box,
-    modes: [2]wlr.Box,
-    monitor: wlr.Box,
-    cancel: wlr.Box,
-
-    fn layout(output_width: i32) Toolbar {
-        const width = @min(max_width, output_width);
-        const gap: i32 = @min(8, @divTrunc(width, 12));
-        const usable = width - 5 * gap;
-        const close_width = @min(36, @divTrunc(usable, 5));
-        const mode_width = @divTrunc((usable - close_width) * 3, 10);
-        const monitor_width = usable - close_width - 2 * mode_width;
-        return .{
-            .box = .{ .x = @divTrunc(output_width - width, 2), .y = 20, .width = width, .height = bar_height },
-            .modes = .{ buttonBox(gap, mode_width), buttonBox(2 * gap + mode_width, mode_width) },
-            .monitor = buttonBox(3 * gap + 2 * mode_width, monitor_width),
-            .cancel = buttonBox(width - gap - close_width, close_width),
-        };
-    }
-
-    fn buttonBox(x: i32, width: i32) wlr.Box {
-        return .{ .x = x, .y = @divTrunc(bar_height - button_height, 2), .width = width, .height = button_height };
-    }
-
-    fn rect(box: wlr.Box) ui.widgets.button.Rect {
-        return .{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y), .w = @floatFromInt(box.width), .h = @floatFromInt(box.height) };
-    }
-};
+fn paintRect(box: Toolbar.Box) ui.widgets.button.Rect {
+    return .{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y), .w = @floatFromInt(box.width), .h = @floatFromInt(box.height) };
+}
 
 output: ?*Output = null,
 mode: Mode = .screenshot,
@@ -247,7 +217,7 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
     renderer.fillRect(0, 0, width, Toolbar.bar_height, .{ .color = palette.window_bg, .radius = 9, .border_width = 1, .border_color = palette.border_hover });
     const buttons = ui.widgets.button;
     for (layout.modes, std.enums.values(Mode)) |box, choice| {
-        buttons.paint(&renderer, Toolbar.rect(box), .{
+        buttons.paint(&renderer, paintRect(box), .{
             .variant = if (mode == choice) .primary else .ghost,
             .label = switch (choice) {
                 .screenshot => i18n.tr("Screenshot"),
@@ -256,12 +226,12 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
             .horizontal_padding = 8,
         }, .{});
     }
-    buttons.paint(&renderer, Toolbar.rect(layout.monitor), .{
+    buttons.paint(&renderer, paintRect(layout.monitor), .{
         .variant = .secondary,
         .label = if (mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen"),
         .horizontal_padding = 8,
     }, .{});
-    buttons.paint(&renderer, Toolbar.rect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
+    buttons.paint(&renderer, paintRect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
     renderer.drawText(12, 64, @max(0, width - 24), 22, .{ .content = if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
     self.toolbar.setBuffer(&image.base);
     stats.global_stats.screenshot_selection.toolbar_paints += 1;
@@ -305,15 +275,12 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
         const local_x = x - @as(f64, @floatFromInt(self.box.x));
         const local_y = y - @as(f64, @floatFromInt(self.box.y));
         if (layout.box.containsPoint(local_x, local_y)) {
-            const toolbar_x = local_x - @as(f64, @floatFromInt(layout.box.x));
-            const toolbar_y = local_y - @as(f64, @floatFromInt(layout.box.y));
-            for (layout.modes, std.enums.values(Mode)) |box, mode| {
-                if (box.containsPoint(toolbar_x, toolbar_y)) {
-                    self.selectMode(mode);
-                    return;
-                }
-            }
-            if (layout.monitor.containsPoint(toolbar_x, toolbar_y)) self.capture(null) else if (layout.cancel.containsPoint(toolbar_x, toolbar_y)) self.cancel();
+            if (layout.controlAt(local_x, local_y)) |control| switch (control) {
+                .screenshot => self.selectMode(.screenshot),
+                .video => self.selectMode(.recording),
+                .monitor => self.capture(null),
+                .cancel => self.cancel(),
+            };
             return;
         }
         if (lx < 0 or ly < 0 or lx >= self.box.width or ly >= self.box.height) return;

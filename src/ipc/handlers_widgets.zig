@@ -124,6 +124,68 @@ fn calendarNode(cal: *const @import("../calendar.zig").Calendar, path: []const u
     return null;
 }
 
+const CapturePicker = @import("../screenshot/selector.zig");
+const CaptureToolbar = @import("../screenshot/toolbar.zig");
+
+fn isCapturePickerPath(path: []const u8) bool {
+    return std.mem.eql(u8, path, "capture_picker") or std.mem.startsWith(u8, path, "capture_picker/");
+}
+
+pub fn capturePickerBox(picker: *const CapturePicker) ?protocol.RectData {
+    const tree = picker.tree orelse return null;
+    if (picker.output == null or !tree.node.visible()) return null;
+    const toolbar = picker.toolbar_layout.box;
+    return .{ .x = picker.box.x + toolbar.x, .y = picker.box.y + toolbar.y, .width = toolbar.width, .height = toolbar.height };
+}
+
+pub fn buildCapturePickerWidgetTree(
+    picker: *const CapturePicker,
+    box: protocol.RectData,
+    widgets: *std.ArrayList(protocol.WidgetNodeData),
+    allocator: std.mem.Allocator,
+) !void {
+    try widgets.append(allocator, .{
+        .id = 1,
+        .role = "panel",
+        .name = "capture_picker",
+        .path = "capture_picker",
+        .box = .{ .x = 0, .y = 0, .width = box.width, .height = box.height },
+        .global_box = box,
+        .visible = box.width > 0 and box.height > 0,
+    });
+    for (CaptureToolbar.controls, 0..) |control, index| {
+        const rect = picker.toolbar_layout.controlBox(control);
+        const name = @tagName(control);
+        try widgets.append(allocator, .{
+            .id = index + 2,
+            .parent_index = 0,
+            .role = "button",
+            .name = name,
+            .path = try std.fmt.allocPrint(allocator, "capture_picker/{s}", .{name}),
+            .semantic_id = name,
+            .box = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height },
+            .global_box = .{ .x = box.x + rect.x, .y = box.y + rect.y, .width = rect.width, .height = rect.height },
+            .visible = rect.width > 0 and rect.height > 0,
+            .is_disabled = picker.dragging,
+            .selected = switch (control) {
+                .screenshot => picker.mode == .screenshot,
+                .video => picker.mode == .recording,
+                .monitor, .cancel => null,
+            },
+        });
+    }
+}
+
+fn capturePickerNode(picker: *const CapturePicker, box: protocol.RectData, path: []const u8, allocator: std.mem.Allocator) !?protocol.WidgetNodeData {
+    var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
+    defer widgets.deinit(allocator);
+    try buildCapturePickerWidgetTree(picker, box, &widgets, allocator);
+    for (widgets.items) |node| {
+        if (std.mem.eql(u8, node.path.?, path)) return node;
+    }
+    return null;
+}
+
 pub fn buildTaskbarWidgetTree(
     server: *Server,
     bar: *Taskbar,
@@ -174,6 +236,22 @@ pub fn buildTaskbarWidgetTree(
             .visible = true,
             .is_disabled = false,
         });
+    }
+
+    if (bar.itemShown(.capture)) {
+        if (bar.captureIndicatorBox()) |box| {
+            try widgets.append(allocator, .{
+                .id = widgets.items.len + 1,
+                .parent_index = 0,
+                .role = "button",
+                .name = "capture",
+                .path = "taskbar/capture",
+                .semantic_id = "capture_indicator",
+                .box = .{ .x = box.x - bar.box.x, .y = box.y - bar.box.y, .width = box.width, .height = box.height },
+                .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+                .visible = bar.tree.node.visible() and box.width > 0 and box.height > 0,
+            });
+        }
     }
 
     // 3: Chips (taskbar/window/<id>)
@@ -576,6 +654,11 @@ pub fn findWidgetNode(
     path: []const u8,
     allocator: std.mem.Allocator,
 ) !?protocol.WidgetNodeData {
+    if (isCapturePickerPath(path)) {
+        const picker = &server.screenshot_selector;
+        const box = capturePickerBox(picker) orelse return null;
+        return capturePickerNode(picker, box, path, allocator);
+    }
     if (isCalendarPath(path)) {
         const cal = server.input.open_calendar orelse return null;
         return calendarNode(cal, path, allocator);
@@ -660,6 +743,14 @@ pub fn resolveWidget(
     path: []const u8,
     allocator: std.mem.Allocator,
 ) !ResolveWidgetOutcome {
+    if (isCapturePickerPath(path)) {
+        const picker = &server.screenshot_selector;
+        const box = capturePickerBox(picker) orelse return .panel_not_open;
+        const node = try capturePickerNode(picker, box, path, allocator) orelse return .not_found;
+        if (!node.visible) return .not_visible;
+        if (node.is_disabled) return .disabled;
+        return .{ .ok = node };
+    }
     if (isCalendarPath(path)) {
         const cal = server.input.open_calendar orelse return .panel_not_open;
         const node = try calendarNode(cal, path, allocator) orelse return .not_found;

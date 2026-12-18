@@ -204,6 +204,16 @@ pub fn handleInspectRequest(
             } } };
         },
         .get_widget_tree => |args| {
+            if (std.mem.eql(u8, args.panel, "capture_picker")) {
+                const picker = &server.screenshot_selector;
+                const box = handlers_widgets.capturePickerBox(picker) orelse return .{ .err = "PanelNotOpen" };
+                var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
+                try handlers_widgets.buildCapturePickerWidgetTree(picker, box, &widgets, allocator);
+                return .{ .ok = .{ .widget_tree = .{
+                    .panel = args.panel,
+                    .widgets = try widgets.toOwnedSlice(allocator),
+                } } };
+            }
             if (std.mem.eql(u8, args.panel, "calendar")) {
                 const cal = server.input.open_calendar orelse return .{ .err = "PanelNotOpen" };
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
@@ -254,7 +264,7 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, or window" };
+            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, or window" };
         },
         .get_client_tree => |args| {
             // Automation-gated (CommandSpec.automation), window-scoped and
@@ -292,6 +302,12 @@ pub fn handleInspectRequest(
                     .box = box,
                 });
             }
+            const capture_box = handlers_widgets.capturePickerBox(&server.screenshot_selector);
+            try panels.append(allocator, .{
+                .name = "capture_picker",
+                .open = capture_box != null,
+                .box = capture_box,
+            });
             const calendar_box: ?protocol.RectData = if (server.input.open_calendar) |cal| .{
                 .x = cal.panel_box.x,
                 .y = cal.panel_box.y,

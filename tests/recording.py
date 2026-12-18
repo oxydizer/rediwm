@@ -12,10 +12,11 @@ import time
 
 from PIL import Image, ImageChops, ImageStat
 
-from capture import get_capture_state, wait_for_capture_sessions
+from capture import wait_for_capture_sessions
 from capture_fixture import build_client
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
-from screenshot_tool import picker_button_x, screenshot_shortcut, wait_for
+from screenshot_tool import click_picker_button, screenshot_shortcut, wait_for
+from ui_driver import UIDriver
 
 
 def probe(path, minimum_duration=0):
@@ -626,7 +627,7 @@ def run_custom_dirs():
                 clean = Image.open(clean_path).convert("RGB")
                 shots = tmp / "My Films" / "Recordings"
                 recording_shortcut(ipc)
-                ipc.click_at(picker_button_x(clean.width, "monitor"), 45)
+                click_picker_button(ipc, "monitor")
                 wait_for_capture_sessions(ipc, 1, "recording session did not start")
                 wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
                 assert not (tmp / "Videos").exists(), "the default destination was created beside the configured one"
@@ -674,7 +675,7 @@ def run_intervening_writer():
                     time.sleep(2)
                     before = set(shots.glob("*.mp4"))
                     recording_shortcut(ipc)
-                    ipc.click_at(picker_button_x(clean.width, "monitor"), 45)
+                    click_picker_button(ipc, "monitor")
                     wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
                     # The staging file's own name reveals the intended
                     # destination; take it over as an unrelated writer.
@@ -781,10 +782,6 @@ def run_failed_cleanup():
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                output = ipc.get_outputs()[0]["name"]
-                clean_path = tmp / "screen.png"
-                ipc.screenshot(path=str(clean_path), output=output)
-                width = Image.open(clean_path).width
                 shots = tmp / "Videos" / "Recordings"
                 # Unrelated files squatting on the destination names the
                 # recording might take — this second's and the next's. An
@@ -797,7 +794,7 @@ def run_failed_cleanup():
                     (shots / name).write_bytes(b"someone else's bytes" if seconds_ahead else b"")
                     squatters[shots / name] = b"someone else's bytes" if seconds_ahead else b""
                 recording_shortcut(ipc)
-                ipc.click_at(picker_button_x(width, "monitor"), 45)
+                click_picker_button(ipc, "monitor")
                 wait_for(lambda: "The screen recorder did not save a video" in json.dumps(ipc.get_notifications()),
                          "the failed recording was not reported")
                 wait_for_capture_sessions(ipc, 0, "the failed recorder kept its capture session")
@@ -837,7 +834,6 @@ def run():
                 baseline = tmp / "baseline.png"
                 ipc.screenshot(path=str(baseline), output=output)
                 clean = Image.open(baseline).convert("RGB")
-                logical_width = round(clean.width / 1.5)
 
                 # An independent Wayland capture must outlive the taskbar stop
                 # button for the RediWM-owned recording.
@@ -855,7 +851,7 @@ def run():
                 ipc.key_press("Escape")
                 assert not shots.exists(), "cancel opened a recording"
                 screenshot_shortcut(ipc)
-                ipc.click_at(picker_button_x(logical_width, "video"), 45)
+                click_picker_button(ipc, "video")
                 assert not shots.exists(), "selecting Video started a recording"
                 ipc.move_cursor(120, 180, output=output)
                 ipc.pointer_button(272, True)
@@ -870,8 +866,7 @@ def run():
 
                 # Make sure the static scene stays on the movie timeline.
                 time.sleep(1.05)
-                box = get_capture_state(ipc)["indicator"]["box"]
-                ipc.click_at(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+                UIDriver(ipc).panel_click("taskbar", "capture_indicator")
                 region = wait_for(lambda: next(iter(published(shots)), None), "recording did not save")
                 assert RECORDING_NAME.match(region.name), region.name
                 assert probe(region, minimum_duration=0.95) == (360, 240), "fractional-scale region has the wrong dimensions"
@@ -893,7 +888,7 @@ def run():
                 # Lock while full-monitor recording. The compositor must stay
                 # responsive, and the encoder should finalize the existing clip.
                 recording_shortcut(ipc)
-                ipc.click_at(picker_button_x(logical_width, "monitor"), 45)
+                click_picker_button(ipc, "monitor")
                 wait_for_capture_sessions(ipc, 1, "full-monitor recording did not start")
                 wait_for(lambda: next(shots.glob("*.part-*"), None), "full-monitor recorder received no frames")
                 ipc.key(29, True)

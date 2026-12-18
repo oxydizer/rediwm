@@ -34,6 +34,14 @@ Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.
 
+Use `capture_picker/screenshot`, `capture_picker/video`, `capture_picker/monitor`,
+and `capture_picker/cancel` for the capture toolbar. Tests resolve the
+controls by identity and click through the normal pointer route.
+`taskbar/capture` is the recording-stop target. Region drags still use
+output-local coordinates because the selected area and saved pixels are under
+test. Run `python3 tests/screenshot_tool.py` for PNG, clipboard, fractional
+scale and second-output checks.
+
 Run `python3 tests/recording.py` to verify the recorder's picker, fractional-scale
 crop, per-recording stop and lock behavior. It uses FFmpeg and ffprobe to
 inspect the MP4s produced by a private headless session, saving under the
