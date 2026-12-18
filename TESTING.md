@@ -358,9 +358,12 @@ for legacy fields, v3 coexistence, IME reconnect and lock isolation.
 
 Application colors: `python3 tests/app_colors.py` checks snapshot exports and
 opt-in following with a private bus, scratch HOME/XDG directories, and real
-GTK3/GTK4/Qt5/Qt6 palette probes when installed. It keeps clients open across
-theme changes, closes Settings, checks portal publication and compositor restart,
-and verifies that disabling following stops exports. Qt probes that preload a
+GTK3/GTK4/Qt5/Qt6 palette probes when installed. Qt probes require the
+matching `qt5ct` or `qt6ct` platform plugin as well as Qt development files.
+Use `REDIWM_TEST_REQUIRE_QT6=1 python3 tests/app_colors.py --manual-only` to
+check snapshot exports and fail if the Qt6 probe cannot run. The full suite
+keeps clients open across theme changes, closes Settings, checks portal
+publication and compositor restart, and verifies that disabling following stops exports. Qt probes that preload a
 stand-in `libqt<N>_shim.so` check the Chromium colors, also after Dark mode is
 switched in Settings. Repeat with
 `REDIWM_TEST_SCALE=1.5`. Browser chrome still needs a visual check with isolated

@@ -10,8 +10,6 @@ import subprocess
 import tempfile
 import time
 
-from PIL import Image, ImageChops
-
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +37,8 @@ def build_client(tmp):
 
 
 def run():
+    from PIL import Image, ImageChops
+
     with tempfile.TemporaryDirectory(prefix="rediwm-zoom-test-") as tmp:
         tmp = Path(tmp)
         build_client(tmp)
