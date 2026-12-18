@@ -297,7 +297,9 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
                     const commands = @import("../window_commands.zig");
                     if (commands.forSlot(toplevel, press.slot)) |command| commands.run(input.server, toplevel, command);
                 }
-                input.processCursorMotion(time_msec);
+                // A snap or swap can put a different window under a stationary
+                // pointer. Refresh its cursor without following it with focus.
+                input.refreshPointer();
                 return;
             }
         }
@@ -600,8 +602,14 @@ pub fn processClientButton(
             return;
         },
         .chrome => |res| {
-            if (!res.toplevel.rail.parked) input.server.world.focus(res.toplevel);
-            // The band owns the frame's outer pixels, the rail's outer edge included.
+            // Close can float above client content in Border mode. Handle it
+            // before any title, rail or tab action.
+            if (chrome.border_controls and res.toplevel.controlAt(res.sx, res.sy) == .close) {
+                if (button == btn_left) res.toplevel.closeWindow();
+                return;
+            }
+            // The band acts on the window under the pointer without activating it.
+            // It owns the frame's outer pixels, the rail's outer edge included.
             const chrome_hit = res.toplevel.chromeHitAt(res.sx, res.sy);
             if (chrome_hit == .band and (button == btn_left or button == btn_right)) {
                 input.band_press = .{ .toplevel = res.toplevel, .slot = chrome_hit.band, .button = button, .x = input.cursor.x, .y = input.cursor.y };
@@ -610,6 +618,7 @@ pub fn processClientButton(
                 res.toplevel.setBandPressed(chrome_hit.band);
                 return;
             }
+            if (!res.toplevel.rail.parked) input.server.world.focus(res.toplevel);
             if (button == btn_left and @import("../toplevel/rail.zig").press(res.toplevel, res.sx, res.sy)) return;
             if (button == btn_left) {
                 if (chrome_hit == .resize) {

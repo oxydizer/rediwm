@@ -171,6 +171,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     @import("../config_runtime/app_colors.zig").sync(server);
     // Qt and GTK 3 apps follow the dialog button order too.
     @import("../config_runtime/app_colors.zig").syncDialogOrder(server);
+    @import("../config_runtime/app_colors.zig").syncGtkWindowControls(server);
 }
 
 fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {

@@ -154,6 +154,7 @@ frame_fills: [3]*sn.Rect,
 corner_accents: @import("toplevel/corner_accents.zig").State = .{},
 inner_border: @import("toplevel/inner_border.zig").State = .{},
 control_band: @import("toplevel/control_band.zig").State = .{},
+border_close: @import("toplevel/border_close.zig").State = .{},
 // The outline of a window that draws its own decorations.
 border_rects: [4]*sn.Rect,
 content_tree: *sn.Tree,

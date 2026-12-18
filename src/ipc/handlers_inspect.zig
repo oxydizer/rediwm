@@ -87,7 +87,7 @@ pub fn handleInspectRequest(
                     result.window_id = chrome.toplevel.id;
                     result.local_x = chrome.sx;
                     result.local_y = chrome.sy;
-                    result.widget = if (chrome.toplevel.hovered_control) |ctrl| @tagName(ctrl) else "titlebar";
+                    result.widget = if (chrome.toplevel.controlAt(chrome.sx, chrome.sy)) |ctrl| @tagName(ctrl) else "titlebar";
                 },
                 .surface => |surface| {
                     result.target_type = "window";

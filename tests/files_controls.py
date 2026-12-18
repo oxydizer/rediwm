@@ -60,8 +60,9 @@ def run():
         helpers.mkdir()
         marker = tmp / "opened"
         opener = helpers / "gio"
+        trash_files = data / "Trash" / "files"
         opener.write_text(
-            '#!/bin/sh\n' + fake_gio_empty(data / "Trash" / "files") +
+            '#!/bin/sh\n' + fake_gio_empty(trash_files) +
             '[ "$1" = "open" ] || exit 1\nprintf "%s" "$2" > "' + str(marker) + '"\n')
         opener.chmod(0o755)
         applications = data / "applications"
@@ -211,6 +212,54 @@ def run():
                 def title(value):
                     wait_for(lambda: windows() and windows()[0]["title"] == value + " — RediWM Files",
                              "navigation did not reach " + value)
+
+                def check_empty_trash_sidebar():
+                    # Empty Trash works from the sidebar while Home stays open.
+                    payload = trash_files / "empty-trash-fixture.txt"
+                    payload.write_text("keep until confirmed")
+                    info = trash_files.parent / "info"
+                    info.mkdir(mode=0o700, exist_ok=True)
+                    for path in (trash_files.parent, trash_files, info):
+                        path.chmod(0o700)
+                    metadata = info / (payload.name + ".trashinfo")
+                    metadata.write_text(
+                        "[Trash Info]\nPath=" + (home / payload.name).as_uri().removeprefix("file://")
+                        + "\nDeletionDate=2026-11-03T12:00:00\n")
+                    original_metadata = metadata.read_text()
+
+                    def trash_entry_unchanged(message):
+                        assert payload.is_file() and payload.read_text() == "keep until confirmed", message
+                        assert metadata.is_file() and metadata.read_text() == original_metadata, message
+
+                    def empty_trash_dialog():
+                        sidebar_click(TRASH_ROW, button=273)
+                        wait_menu("sidebar", "the Trash place menu")
+                        menu_row("empty_trash")
+                        ui.wait_client(win, lambda state: (state.get("dialog") or {}).get("kind") == "trash_confirm",
+                                       what="the Empty Trash confirmation")
+                        trash_entry_unchanged("Trash changed before confirmation")
+
+                    empty_trash_dialog()
+                    key(1)  # Escape cancels.
+                    ui.wait_client(win, lambda state: state.get("dialog") is None, what="Empty Trash Cancel to close")
+                    trash_entry_unchanged("Cancel changed Trash")
+                    title("Home")
+                    empty_trash_dialog()
+                    key(28)  # Unfocused Enter confirms; the first Tab would expose Cancel.
+                    try:
+                        wait_for(lambda: not any(trash_files.iterdir()) and not metadata.exists(),
+                                 "Confirmed Empty Trash left payloads or their metadata")
+                    except TimeoutError:
+                        print(f"TRASH STATE: payload={payload.exists()} metadata={metadata.exists()}")
+                        raise
+                    title("Home")
+
+                if "--empty-trash-only" in sys.argv:
+                    title("Home")
+                    trash_files.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    check_empty_trash_sidebar()
+                    print("PASS: Sidebar Empty Trash cancel and confirm")
+                    return
 
                 def opened(name):
                     wait_for(lambda: marker.exists() and marker.read_text() == str(home / name),
@@ -601,46 +650,11 @@ def run():
                 # Trash below Home opens the local trash, even before its first use.
                 sidebar_click(TRASH_ROW)
                 title("Trash")
-                trash = tmp / "data" / "Trash" / "files"
-                assert trash.is_dir(), "Trash shortcut did not create an empty location"
+                assert trash_files.is_dir(), "Trash shortcut did not create an empty location"
                 sidebar_click(HOME_ROW)
                 title("Home")
 
-                # Empty Trash is a sidebar action independent of the current
-                # folder. It is native on Linux (#198), so the observable is
-                # the fixture's ground truth, never the gio marker.
-                trash_info = trash.parent / "info"
-                trash_info.mkdir(mode=0o700, parents=True, exist_ok=True)
-                for path in (trash.parent, trash, trash_info):
-                    path.chmod(0o700)
-                trash_payload = trash / "discarded.txt"
-                trash_payload.write_text("discarded")
-                trash_metadata = trash_info / "discarded.txt.trashinfo"
-                trash_metadata.write_text(
-                    "[Trash Info]\nPath=" + (home / "discarded.txt").as_uri().removeprefix("file://")
-                    + "\nDeletionDate=2026-01-01T00:00:00Z\n")
-
-                def empty_trash_dialog():
-                    ui.client_click(win, TRASH_ROW, button=0x111)
-                    wait_menu("sidebar", "the Trash place menu")
-                    menu_row("empty_trash")
-                    ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
-                                   what="the Empty Trash confirmation")
-                    assert trash_payload.read_text() == "discarded" and trash_metadata.is_file(), "Trash emptied before confirmation"
-
-                empty_trash_dialog()
-                key(1)  # Escape cancels.
-                assert trash_payload.read_text() == "discarded" and trash_metadata.is_file(), "Cancel emptied Trash"
-                title("Home")
-                empty_trash_dialog()
-                # Enter confirms directly: the permanent-delete toggle is
-                # unavailable for Empty Trash, and a Tab first would move
-                # focus off the confirming button.
-                key(28)
-                wait_for(lambda: not trash_payload.exists(), "Empty Trash did not remove the fixture entry")
-                wait_for(lambda: not trash_metadata.exists(),
-                         "Empty Trash left the fixture entry's metadata")
-                title("Home")
+                check_empty_trash_sidebar()
 
                 # Recent below Trash uses shared history, newest opened first,
                 # and opens real paths (including spaces and Unicode).

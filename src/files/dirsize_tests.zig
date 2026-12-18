@@ -369,7 +369,7 @@ test "App folder size calculation and display lifecycle" {
     try std.testing.expectEqualStrings("22 B", disp.text);
 }
 
-test "App folder sizes are off by default and can be enabled on a local disk" {
+test "App folder sizes default on and honor an explicit opt-out" {
     const a = std.testing.allocator;
     var tmp_buf: [256]u8 = undefined;
     const tmp = try makeTestDir(&tmp_buf);
@@ -398,12 +398,15 @@ test "App folder sizes are off by default and can be enabled on a local disk" {
         .items_arena = std.heap.ArenaAllocator.init(a),
         .snapshot = &snap,
         .size_service = svc,
+        .auto_folder_sizes = @import("app_kit").settings.default_auto_folder_sizes,
     };
     defer app.deinit();
     defer app.snapshot = null;
     app.rebuildView();
 
     var buf: [64]u8 = undefined;
+    try std.testing.expect(app.auto_folder_sizes);
+    app.setAutoFolderSizes(false);
     app.syncVisibleFolderSizes();
     try std.testing.expectEqualStrings("—", app.itemSizeDisplay(app.items.items[0], &buf).text);
     try std.testing.expect(app.size_owner == null and !svc.busy());

@@ -325,6 +325,12 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         if (dx * dx + dy * dy < snap.click_slop_px * snap.click_slop_px) return;
         input.band_press = null;
         press.toplevel.setBandPressed(null);
+        // A tile's rim is a control, not a move handle. Traveling past
+        // click slop cancels the rim action as well, even if released over it.
+        if (press.toplevel.tile != null or press.toplevel.auto_target != null) return;
+        // Focus a floating window only when the rim press becomes a move.
+        if (!press.toplevel.rail.parked and @import("../workspaces.zig").visible(press.toplevel))
+            input.server.world.focus(press.toplevel);
         const below_title = switch (press.slot) {
             .left, .right, .bottom_left, .bottom, .bottom_right => true,
             .top_left, .top, .top_right, .center => false,
@@ -570,11 +576,11 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         .chrome => |hit_chrome| {
             input.clearTaskbarHover();
             const toplevel = hit_chrome.toplevel;
-            if (focus_follows_mouse and !toplevel.rail.parked) {
+            const chrome_hit = toplevel.chromeHitAt(hit_chrome.sx, hit_chrome.sy);
+            if (focus_follows_mouse and chrome_hit != .band and !toplevel.rail.parked) {
                 input.server.world.focus(toplevel);
             }
             toplevel.hoverTab(hit_chrome.sx, hit_chrome.sy);
-            const chrome_hit = toplevel.chromeHitAt(hit_chrome.sx, hit_chrome.sy);
             switch (chrome_hit) {
                 .resize => |edges| {
                     input.hovered_resize_edges = edges;

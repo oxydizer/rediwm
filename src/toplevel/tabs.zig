@@ -5,6 +5,7 @@ const Toplevel = @import("../Toplevel.zig");
 const geometry = @import("../geometry.zig");
 const nowMs = Toplevel.nowMs;
 
+const chrome = @import("../chrome.zig");
 const chrome_tabs = @import("../chrome_tabs.zig");
 const max_tabs = @import("ui").tab_strip.max_tabs;
 const title_tabs = @import("ui").widgets.title_tabs;
@@ -27,14 +28,13 @@ pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrom
         .hover = toplevel.tab_hover,
         .drag = toplevel.tab_drag,
         .drop_index = toplevel.tab_drop,
-        // With border controls the titlebar has no buttons to keep room for.
-        .controls = !@import("../chrome.zig").border_controls,
+        .controls = !chrome.border_controls and !toplevel.verticalChrome(),
+        .close_only = chrome.border_controls,
     };
     const tabs = storage orelse {
         toplevel.tab_first = 0;
         return strip;
     };
-    strip.controls = !toplevel.verticalChrome();
     const selected = fillTabs(toplevel, tabs, &strip);
     const geom = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, metrics.density, strip);
     if (selected < strip.first) strip.first = selected;

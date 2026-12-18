@@ -282,7 +282,7 @@ pub const CompositorConfig = struct {
     /// changed in Files (`files/folder_views.zig`).
     files_folders_first: bool = true,
     /// Files measures visible folders on supported local drives.
-    files_auto_folder_sizes: bool = false,
+    files_auto_folder_sizes: bool = true,
     /// Dialog footers: the primary action last (Cancel · OK) or first
     /// (OK · Cancel), for compositor and app dialogs alike. An interaction
     /// preference, not a theme property.
