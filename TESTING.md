@@ -30,6 +30,15 @@ card's bounds because rim geometry is under test. Run the two suites with
 `python3 tests/start_menu.py --window-band-only` and
 `python3 tests/start_menu.py --launcher-window-cards-only`.
 
+Desktop context-menu rows use action IDs such as `desktop_menu/new_file`
+and `desktop_menu/move_to_trash`. The inline name editor uses
+`desktop_inline/name`, `confirm`, and `cancel`. Desktop Trash and deletion
+prompts expose `desktop_delete/close`, `cancel`, `confirm`, and `permanent`
+(when present). The tree reports current projected bounds and rejects
+obscured controls. Run `python3 tests/desktop_icons.py` and repeat with
+`--dialog-order leading`. Keep icon placement, drag, and rubber-band geometry
+checks separate from popup control targeting.
+
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.

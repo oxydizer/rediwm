@@ -213,6 +213,16 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
+            const desktop_widgets = @import("desktop_widgets.zig");
+            if (std.meta.stringToEnum(desktop_widgets.Panel, args.panel)) |panel| {
+                const desktop = server.desktop orelse return .{ .err = "PanelNotOpen" };
+                var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
+                if (!try desktop_widgets.build(desktop, panel, &widgets, allocator)) return .{ .err = "PanelNotOpen" };
+                return .{ .ok = .{ .widget_tree = .{
+                    .panel = args.panel,
+                    .widgets = try widgets.toOwnedSlice(allocator),
+                } } };
+            }
             const def_out = server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
             for (panel_registry) |entry| {
                 if (std.mem.eql(u8, entry.name, args.panel)) {
@@ -254,7 +264,7 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, or window" };
+            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, desktop_menu, desktop_inline, desktop_delete, or window" };
         },
         .get_client_tree => |args| {
             // Automation-gated (CommandSpec.automation), window-scoped and

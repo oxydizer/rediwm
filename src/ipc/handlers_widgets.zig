@@ -571,6 +571,22 @@ pub fn findVirtualWidgetNode(
     return null;
 }
 
+const desktop_widgets = @import("desktop_widgets.zig");
+
+fn desktopWidgetNode(server: *Server, panel: desktop_widgets.Panel, path: []const u8, allocator: std.mem.Allocator) !ResolveWidgetOutcome {
+    const desktop = server.desktop orelse return .panel_not_open;
+    var nodes = std.ArrayList(protocol.WidgetNodeData).empty;
+    defer nodes.deinit(allocator);
+    if (!try desktop_widgets.build(desktop, panel, &nodes, allocator)) return .panel_not_open;
+    for (nodes.items) |node| {
+        if (!std.mem.eql(u8, node.path.?, path)) continue;
+        if (!node.visible or node.clipped) return .not_visible;
+        if (node.is_disabled) return .disabled;
+        return .{ .ok = node };
+    }
+    return .not_found;
+}
+
 pub fn findWidgetNode(
     server: *Server,
     path: []const u8,
@@ -580,6 +596,11 @@ pub fn findWidgetNode(
         const cal = server.input.open_calendar orelse return null;
         return calendarNode(cal, path, allocator);
     }
+
+    if (desktop_widgets.panelForPath(path)) |panel| return switch (try desktopWidgetNode(server, panel, path, allocator)) {
+        .ok => |node| node,
+        else => null,
+    };
 
     if (std.mem.eql(u8, path, "taskbar") or std.mem.startsWith(u8, path, "taskbar/") or
         std.mem.startsWith(u8, path, "tray/") or std.mem.eql(u8, path, "start") or
@@ -666,6 +687,8 @@ pub fn resolveWidget(
         if (!node.visible) return .not_visible;
         return .{ .ok = node };
     }
+
+    if (desktop_widgets.panelForPath(path)) |panel| return desktopWidgetNode(server, panel, path, allocator);
 
     if (std.mem.eql(u8, path, "taskbar") or std.mem.startsWith(u8, path, "taskbar/") or
         std.mem.startsWith(u8, path, "tray/") or std.mem.eql(u8, path, "start") or

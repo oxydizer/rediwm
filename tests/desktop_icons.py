@@ -10,6 +10,8 @@ import tempfile
 import time
 import tomllib
 from PIL import Image, ImageChops
+from ipc_client import IPCClient
+from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,7 +21,7 @@ def difference(expected, actual):
     # after camera changes, including on an unmodified compositor.
     return diff.point(lambda value: 0 if value <= 1 else value) if os.getenv('REDIWM_TEST_RENDERER', 'gles2') == 'gles2' else diff
 
-def run(new_file_only=False):
+def run(new_file_only=False, dialog_order="trailing"):
     with tempfile.TemporaryDirectory(prefix='rediwm-icons-') as directory:
         tmp = Path(directory)
         desktop = tmp / 'Desktop'
@@ -80,6 +82,7 @@ def run(new_file_only=False):
                 assert all(p.poll() is None for p in processes), 'process exited'
                 assert time.monotonic()<deadline, message
                 time.sleep(.05)
+        ui_client = None
         try:
             start('rediwm')
             wait_for(lambda: list(tmp.glob('rediwm-*.sock')), 'IPC unavailable')
@@ -87,6 +90,8 @@ def run(new_file_only=False):
             sock.settimeout(10)
             sock.connect(str(next(tmp.glob('rediwm-*.sock'))))
             reader = sock.makefile('r')
+            ui_client = IPCClient(tmp, timeout=10).__enter__()
+            ui = UIDriver(ui_client)
             def request(value):
                 sock.sendall((json.dumps(value)+'\n').encode())
                 result = json.loads(reader.readline())
@@ -103,6 +108,18 @@ def run(new_file_only=False):
                 button(True,code)
                 button(False,code)
                 time.sleep(.12)
+            def menu(identity):
+                ui.panel_click("desktop_menu", identity)
+                action("wait_for_frame")
+
+            def inline(identity):
+                ui.panel_click("desktop_inline", identity)
+                action("wait_for_frame")
+
+            def delete(identity):
+                ui.panel_click("desktop_delete", identity)
+                action("wait_for_frame")
+
             def key(code):
                 for state in (True,False): action('key',{'keycode':code,'pressed':state})
             def capture(name):
@@ -131,16 +148,16 @@ def run(new_file_only=False):
                 wait_for(lambda: layout.exists() and position in layout.read_text(), 'new file did not keep its preview cell')
                 created.unlink()
 
-                click(600,300,273);click(750,345)
+                click(600,300,273);menu("new_file")
                 action('type_text', {'text':'Escape Cancel.txt'})
                 key(1)
                 assert set(desktop.iterdir()) == before_create, 'Escape created a file'
-                click(600,300,273);click(750,345)
+                click(600,300,273);menu("new_file")
                 action('type_text', {'text':'Click Cancel.txt'})
-                click(737,327)
+                inline("cancel")
                 assert set(desktop.iterdir()) == before_create, 'X created a file'
-                click(600,300,273);click(750,345)
-                click(709,327)
+                click(600,300,273);menu("new_file")
+                inline("confirm")
                 default_file = desktop/'New file'
                 wait_for(default_file.is_file, 'checkmark did not create the default file')
                 default_file.unlink()
@@ -149,7 +166,7 @@ def run(new_file_only=False):
             # The desktop starts and stops with its config section, like any reload.
             fixed_icons = True
             def set_desktop(enabled):
-                config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ncanvas_scroll_grid = false\ndesktop_icons_fixed = %s\n[desktop]\nenabled = %s\n' % (str(fixed_icons).lower(), str(enabled).lower()))
+                config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ncanvas_scroll_grid = false\ndesktop_icons_fixed = %s\ndialog_button_order = %s\n[desktop]\nenabled = %s\n' % (str(fixed_icons).lower(), json.dumps(dialog_order), str(enabled).lower()))
                 action('reload_config')
             set_desktop(True)
             wait_for(desktop.exists,'desktop directory not created')
@@ -177,7 +194,7 @@ def run(new_file_only=False):
             dismiss_toasts()
             # Allow Launching, the last row of its menu, marks it executable.
             click(1200,60,273)
-            key(103);key(28)
+            menu("allow_launching")
             wait_for(lambda: os.access(launcher, os.X_OK), 'Allow Launching did not mark the launcher executable')
             click(600,400)
             icons=capture('icons')
@@ -263,7 +280,7 @@ def run(new_file_only=False):
             click(600,300,273)
             menu=capture('menu')
             assert difference(restored,menu).crop((590,290,810,480)).getbbox(), 'empty context menu missing'
-            move(650,345)
+            ui.panel_hover("desktop_menu", "new_file")
             hovered=capture('menu-hover')
             assert difference(menu,hovered).crop((600,300,800,540)).getbbox(), 'menu hover did not highlight a row'
             key(1)
@@ -287,10 +304,10 @@ def run(new_file_only=False):
             time.sleep(.4)
             click(1200,180,273)
             covered=capture('covered-before-trash')
-            click(1100,369)  # Move to Trash, in the icon's clamped context menu.
+            menu("move_to_trash")  # The row is in a clamped context menu.
             prompt=capture('trash-above-window')
             assert difference(covered,prompt).crop((400,250,880,440)).getbbox(), 'Trash dialog is hidden behind the client'
-            click(650,414)  # Cancel must reach the dialog, not the covered client.
+            delete("cancel")  # Cancel must reach the dialog, not the covered client.
             canceled=capture('trash-canceled')
             assert difference(prompt,canceled).crop((400,250,880,440)).getbbox(), 'Cancel did not dismiss the desktop dialog'
             assert launcher.exists(), 'Cancel removed the launcher'
@@ -303,10 +320,10 @@ def run(new_file_only=False):
             dialog_region = (*project(400,250), *project(880,440))
             click(*project(1200,180),273)
             zoom_covered=capture('zoom-covered-before-trash')
-            click(*project(1100,369))
+            menu("move_to_trash")
             zoom_prompt=capture('zoom-trash-above-window')
             assert difference(zoom_covered,zoom_prompt).crop(dialog_region).getbbox(), 'Zoomed Trash dialog is hidden'
-            click(*project(650,414))
+            delete("cancel")
             zoom_canceled=capture('zoom-trash-canceled')
             assert difference(zoom_prompt,zoom_canceled).crop(dialog_region).getbbox(), 'Zoomed Cancel missed the dialog'
             assert launcher.exists(), 'Zoomed Cancel removed the launcher'
@@ -326,12 +343,15 @@ def run(new_file_only=False):
             preview = capture('delete-dialog')
             preview.save('/tmp/rediwm-desktop-delete-dialog.png')
             assert launcher.exists()
+            close_before = ui.panel_target("desktop_delete", "close")["global_box"]
             move(600,230); button(True)
             move(660,280); button(False)
             moved = capture('delete-dialog-moved')
             assert difference(preview.crop((450,210,650,243)),
                                         moved.crop((510,260,710,293))).getbbox() is None, 'Desktop delete dialog did not move'
-            click(915,278)  # Close follows the moved titlebar.
+            close_after = ui.panel_target("desktop_delete", "close")["global_box"]
+            assert (close_after["x"] - close_before["x"], close_after["y"] - close_before["y"]) == (60, 50)
+            delete("close")
             assert launcher.exists()
             key(111)
             key(1)
@@ -339,13 +359,16 @@ def run(new_file_only=False):
             key(111)
             key(15)  # Reveal keyboard focus on Cancel.
             action('key',{'keycode':42,'pressed':True})
-            key(15)  # Shift+Tab to permanent checkbox.
+            key(15)  # From Cancel, move backward in the displayed order.
+            if dialog_order == "leading":
+                key(15)  # The confirm button lies between Cancel and the checkbox.
             action('key',{'keycode':42,'pressed':False})
             key(57)
             time.sleep(.15)
             assert launcher.exists(), 'Checkbox deleted without confirmation'
-            key(15)  # Cancel.
-            key(15)  # Destructive button.
+            key(15)  # First footer button after the checkbox.
+            if dialog_order == "trailing":
+                key(15)  # Move past Cancel to the destructive button.
             key(28)
             wait_for(lambda: not launcher.exists(), 'Desktop permanent deletion failed')
             time.sleep(.5)
@@ -407,12 +430,12 @@ def run(new_file_only=False):
             editor.save('/tmp/rediwm-desktop-rename.png')
             assert difference(before_rename,editor).crop((1040,94,1150,139)).getbbox(), 'rename editor clipped to icon bounds'
             action('type_text',{'text':'Preview'})
-            click(1228,116) # Checkmark is outside the text field.
+            inline("confirm")  # Checkmark is outside the text field.
             wait_for(lambda: (desktop/'Preview.txt').exists(), 'confirm button did not preserve the extension')
             time.sleep(.3)
             key(60)
             action('type_text',{'text':'Canceled'})
-            click(1256,116)
+            inline("cancel")
             assert (desktop/'Preview.txt').exists() and not (desktop/'Canceled.txt').exists(), 'cancel button renamed the file'
             time.sleep(.2)
             key(60)
@@ -445,7 +468,7 @@ def run(new_file_only=False):
             assert files_marker.read_text()==str(desktop/'Folder')
             # Creation is deferred until the inline editor is confirmed.
             before = set(desktop.iterdir())
-            click(600,300,273);click(640,315)
+            click(600,300,273);menu("new_folder")
             time.sleep(.3)
             assert set(desktop.iterdir()) == before, 'folder created before confirmation'
             action('type_text',{'text':'Created Folder'});key(28)
@@ -453,7 +476,7 @@ def run(new_file_only=False):
             assert set(desktop.iterdir()) == before | {desktop/'Created Folder'}
             # Canceling must leave the filesystem unchanged.
             before = set(desktop.iterdir())
-            click(300,300,273);click(340,315)
+            click(300,300,273);menu("new_folder")
             time.sleep(.3);key(1)
             time.sleep(.3)
             assert set(desktop.iterdir()) == before, 'Escape left an unwanted folder'
@@ -469,13 +492,13 @@ def run(new_file_only=False):
             assert set(desktop.iterdir()) == before | {desktop/'Another Folder'}
             # Add Application uses the shared Open With card: selecting a row
             # needs confirmation, and Cancel must not create a shortcut.
-            click(800,150,273);click(840,267)
+            click(800,150,273);menu("add_application")
             action('type_text',{'text':'RediWM Test Fixture'})
             time.sleep(.8)
             assert not (desktop/'rediwm-test.desktop').exists()
             key(15);key(28) # Tab from the list to Cancel.
             assert not (desktop/'rediwm-test.desktop').exists(), 'Cancel added a launcher'
-            click(800,150,273);click(840,267)
+            click(800,150,273);menu("add_application")
             action('type_text',{'text':'No such installed application'})
             key(28)
             assert not list(desktop.glob('*.desktop')), 'empty search added an application'
@@ -563,7 +586,7 @@ def run(new_file_only=False):
             key(1)
             # Escape releases keyboard focus, so use menu Paste to reacquire it.
             click(1000,400,273)
-            key(108);key(108);key(108);key(108);key(28) # Paste follows the four creation actions.
+            menu("paste")
             wait_for(lambda: (desktop/original.name).is_file(),'clipboard paste failed')
             assert not (desktop/original.name).is_symlink()
             assert (desktop/original.name).read_text()=='clipboard fixture'
@@ -654,6 +677,8 @@ def run(new_file_only=False):
             reader.close();sock.close()
             # Restart with built-ins in a scratch home. Mouse actions must map
             # real Files windows; keyboard wrapping checks the menu row counts.
+            ui_client.__exit__(None, None, None)
+            ui_client = None
             for p in reversed(processes):
                 p.terminate()
                 p.wait(timeout=3)
@@ -661,13 +686,15 @@ def run(new_file_only=False):
             home=tmp/'home';home.mkdir()
             env.update(HOME=str(home), REDIWM_DESKTOP_BUILTINS='1')
             fixed_icons=True
-            config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = true\n[desktop]\nenabled = true\n')
+            config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = true\ndialog_button_order = '+json.dumps(dialog_order)+'\n[desktop]\nenabled = true\n')
             start('rediwm')
             wait_for(lambda: list(tmp.glob('rediwm-*.sock')), 'built-in IPC unavailable')
             sock = socket.socket(socket.AF_UNIX)
             sock.settimeout(10)
             sock.connect(str(next(tmp.glob('rediwm-*.sock'))))
             reader = sock.makefile('r')
+            ui_client = IPCClient(tmp, timeout=10).__enter__()
+            ui = UIDriver(ui_client)
             action('wait_for', {'condition': 'wallpaper_presented', 'timeout_ms': 10000})
             action('wait_for', {'condition': 'catalog_published', 'timeout_ms': 10000})
             time.sleep(.6)
@@ -678,11 +705,11 @@ def run(new_file_only=False):
                 for window in action('windows')['Windows']:
                     if window['app_id']=='rediwm-files': action('close_window', {'id': window['id']})
                 wait_for(lambda: not action('windows')['Windows'], 'Files did not close')
-            click(48,60,273);click(200,82)
+            click(48,60,273);menu("open")
             wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(home), 'Home context-menu click did not open Home')
             close_files()
             files_marker.unlink()
-            click(48,172,273);click(200,194)
+            click(48,172,273);menu("open")
             wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(trash_dir), 'Trash context-menu click did not open Trash')
             close_files()
             real_files.unlink()
@@ -697,7 +724,7 @@ def run(new_file_only=False):
             # Properties is the Files window for the Trash itself: items and size, no permissions.
             card=(430,230,850,450)
             def trash_properties(name):
-                click(48,172,273);key(108);key(108);key(28)
+                click(48,172,273);menu("properties")
                 time.sleep(.5)
                 return capture(name)
             before_properties = capture('before-trash-properties')
@@ -715,17 +742,15 @@ def run(new_file_only=False):
             trashed_file=trash_dir/'empty-trash.txt';trashed_file.write_text('fixture')
             metadata = trash_info/'empty-trash.txt.trashinfo'
             metadata.write_text('[Trash Info]\nPath=/fixture/empty-trash.txt\nDeletionDate=2026-01-01T00:00:00\n')
-            click(48,172,273);key(108);key(28)
+            click(48,172,273);menu("empty_trash")
             time.sleep(.2)
             assert trashed_file.exists(), 'Desktop emptied Trash before confirmation'
             key(1)
             assert trashed_file.exists(), 'Canceling Empty Trash deleted contents'
-            click(48,172,273);click(200,224)
+            click(48,172,273);menu("empty_trash")
             time.sleep(.2)
             assert trashed_file.exists(), 'Clicking Empty Trash bypassed confirmation'
-            key(15)  # Reveal keyboard focus on Cancel.
-            key(15)  # Focus Empty Trash.
-            key(28)  # Confirm.
+            delete("confirm")  # Resolve the destructive action in either footer order.
             wait_for(lambda: not any(trash_dir.iterdir()), 'Empty Trash did not clear the scratch Trash')
             assert not metadata.exists(), 'Empty Trash left matching metadata'
             assert home.is_dir() and trash_dir.is_dir(), 'built-in action removed its folder'
@@ -735,6 +760,8 @@ def run(new_file_only=False):
             for log in tmp.glob('*.log'): print(log.name,log.read_text()[-12000:])
             raise
         finally:
+            if ui_client is not None:
+                ui_client.__exit__(None, None, None)
             for p in reversed(processes):
                 p.terminate()
                 try:p.wait(timeout=3)
@@ -743,4 +770,6 @@ def run(new_file_only=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--new-file-only', action='store_true')
-    run(new_file_only=parser.parse_args().new_file_only)
+    parser.add_argument('--dialog-order', choices=('trailing', 'leading'), default='trailing')
+    args = parser.parse_args()
+    run(new_file_only=args.new_file_only, dialog_order=args.dialog_order)

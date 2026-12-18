@@ -465,18 +465,22 @@ pub const Desktop = struct {
         return buffer;
     }
 
+    /// Project the same desktop coordinates used for painting and picking.
+    pub fn layoutPoint(self: *const Desktop, local_x: f64, local_y: f64) geometry.Vec2 {
+        const x = @as(f64, @floatFromInt(self.box.x)) + local_x;
+        const y = @as(f64, @floatFromInt(self.box.y)) + local_y;
+        if (self.server.config.compositor.desktop_icons_fixed) return .{ .x = x, .y = y };
+        const point = self.server.world.toLayout(x, y);
+        return .{ .x = point.x, .y = point.y };
+    }
+
     /// Follow the desktop's camera transform without rerasterizing its prompt.
     pub fn syncOverlayPosition(self: *Desktop) void {
         const rect = self.overlay_rect orelse return;
         if (self.output == null) return;
         const fixed = self.server.config.compositor.desktop_icons_fixed;
         const zoom = if (fixed) 1 else self.server.world.camera.zoom();
-        const x: f64 = @floatFromInt(self.box.x + rect.x);
-        const y: f64 = @floatFromInt(self.box.y + rect.y);
-        const origin = if (fixed) geometry.Vec2{ .x = x, .y = y } else blk: {
-            const point = self.server.world.toLayout(x, y);
-            break :blk geometry.Vec2{ .x = point.x, .y = point.y };
-        };
+        const origin = self.layoutPoint(@floatFromInt(rect.x), @floatFromInt(rect.y));
         const x0: i32 = @intFromFloat(@round(origin.x));
         const y0: i32 = @intFromFloat(@round(origin.y));
         self.overlay.node.setPosition(x0, y0);
