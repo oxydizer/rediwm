@@ -345,9 +345,20 @@ def run():
                 ipc.wait_for("window_focused", window_id=wid)
                 wait_for(lambda: ime_events("activate") > activations, "editor did not re-activate the IME after focus returned")
                 wait_for(lambda: ime_events("im-done") > dones, "IME state did not arrive after focus returned")
+                # Focus can publish multiple cursor rectangles in succession.
+                # Drain the fake peer's Wayland queue before it commits the
+                # latest state serial; the relay rejects superseded serials.
+                ipc.wait_for_frame()
+                im_send("sync")
                 im_send("commit-only")
                 # The IME fixture acknowledges sending, not Editor applying the commit.
-                title("* beta.txt")
+                try:
+                    title("* beta.txt")
+                except TimeoutError as error:
+                    raise AssertionError(("IME commit did not reach Editor after refocus",
+                                          ipc.get_input_state()["keyboard_focused_window_id"],
+                                          ipc.query("get_text_input"),
+                                          im_log.read_text().splitlines()[-16:])) from error
                 key(31, ctrl=True)
                 wait_for(lambda: second.read_text() == before_switch + "final", "IME commit after focus returned")
                 print("text-input-v3 re-activates after a window switch", flush=True)
