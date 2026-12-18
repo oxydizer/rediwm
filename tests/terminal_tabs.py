@@ -155,7 +155,8 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
     check_paste("detached-paste")
 
     # Give the strips different heights so the pointer is outside the source
-    # strip when it reaches the target tab. Its only tab moves the entire\n    # window into the compositor group, without transferring the PTY.
+    # strip when it reaches the target tab. Its only tab moves the entire
+    # window into the compositor group, without transferring the PTY.
     ipc.action("move_window_to", {"id": detached, "x": 70, "y": output["logical_height"] // 2})
     ipc.wait_for("window_geometry_settled", window_id=detached)
     ipc.action("reset_camera")
@@ -183,8 +184,8 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
                 and back.get("tab_group_front") == detached and back.get("is_minimized"))
 
     try:
-        wait_for(joined, "the detached Terminal did not join the original titlebar group")
-    except (AssertionError, TimeoutError) as error:
+        wait_for(joined, "the detached Terminal did not join the original titlebar group", timeout=5)
+    except AssertionError as error:
         raise AssertionError(("terminal tab did not rejoin", source, target,
                               ipc.hit_test(*target), windows())) from error
     ipc.wait_for("window_focused", window_id=detached)
