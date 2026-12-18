@@ -195,7 +195,10 @@ def run(scale):
         wallpaper = json.dumps(str(pictures / "wallpaper-0.png"))
         process, log = spawn_compositor(
             tmp, scale=scale,
-            config_content=f"[compositor]\nwallpaper = {wallpaper}\n[input]\n",
+            # Moving over padding can still light a nearby control. This
+            # fixture tests no-op motion and ordinary hover, not proximity.
+            config_content=(f"[compositor]\nwallpaper = {wallpaper}\n[input]\n"
+                            "[theme]\nbutton_hover_glow_enabled = false\n"),
             env_extra={"DBUS_SESSION_BUS_ADDRESS": ""},
         )
         try:
