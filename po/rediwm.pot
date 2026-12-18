@@ -4028,6 +4028,10 @@ msgstr ""
 msgid "Fewer"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Filament glow when minimizing windows"
+msgstr ""
+
 #: src/delete_dialog.zig
 msgid "File"
 msgstr ""
@@ -4238,14 +4242,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Flames when minimizing windows"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Flames while resizing windows"
 msgstr ""
 
 #: src/control_center/sections/desktop_panorama.zig
@@ -4614,6 +4610,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Glow while moving windows"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Glow while resizing windows"
 msgstr ""
 
 #: src/control_center/sections/network.zig
