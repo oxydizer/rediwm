@@ -280,7 +280,7 @@ def popup_anchors():
                     button = ui.find("taskbar/start", panel="taskbar")["global_box"]
                     start_hit = (button["x"] + button["width"] // 2,
                                  button["y"] + button["height"] // 2)
-                    wait_for(lambda: ipc.hit_test(*start_hit)["widget"] == "start",
+                    wait_for(lambda: ipc.hit_test(*start_hit)["widget"] == "start_button",
                              "Start did not reveal its taskbar")
                     assert start_box() == panel, (edge, panel, start_box())
                     ipc.close_panel("start_menu")
