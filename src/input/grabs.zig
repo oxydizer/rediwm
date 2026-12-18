@@ -228,16 +228,13 @@ pub fn heldGlass(input: *const Input) ?*glass.Effect {
 /// Only an unambiguous, geometrically adjacent pair is eligible.
 fn manualHalfPeer(input: *Input, toplevel: *Toplevel, edges: resize.Edges) ?*Toplevel {
     const tile = toplevel.tile orelse return null;
-    // Canvas also initiates resize from an interior quadrant (Alt+right
-    // drag); its vertical edge is not a split when both halves are tiled.
-    const corner = (edges.top or edges.bottom) and input.server.world.workspaces.mode != .canvas;
     const peer_tile: snap.Tile = switch (tile) {
         .left => blk: {
-            if (!edges.right or edges.left or corner) return null;
+            if (!edges.right or edges.left or edges.top or edges.bottom) return null;
             break :blk .right;
         },
         .right => blk: {
-            if (!edges.left or edges.right or corner) return null;
+            if (!edges.left or edges.right or edges.top or edges.bottom) return null;
             break :blk .left;
         },
         else => return null,
@@ -273,6 +270,10 @@ fn manualHalfPeer(input: *Input, toplevel: *Toplevel, edges: resize.Edges) ?*Top
             continue;
         }
 
+        // One pointer delta maps to one shared client-width delta only when
+        // both halves use the same presented client scale.
+        if (@abs(candidate.worldScale() - toplevel.worldScale()) > 0.0001) continue;
+
         const peer_target = candidate.tile_target.?;
         const peer_position = input.server.world.toLayout(
             @floatFromInt(peer_target.x),
@@ -289,19 +290,7 @@ fn manualHalfPeer(input: *Input, toplevel: *Toplevel, edges: resize.Edges) ?*Top
         else
             position.x - (peer_position.x + peer_width);
 
-        // Canvas snaps in output space, then rounds the world origin and the
-        // two client sizes independently. At different zooms the reported
-        // edges may differ by a projected client pixel.
-        const camera = input.server.world.camera.zoom();
-        const tolerance = @max(2, camera + @max(toplevel.zoom(), candidate.zoom()));
-        const canvas = input.server.world.workspaces.mode == .canvas;
-        const min_camera = @as(f64, @floatFromInt(input.server.config.compositor.minimumZoomPercent())) / 100;
-        // If the Canvas camera moved after the snap, the existing space
-        // between halves scales with it. Use the captured positions for the
-        // actual grab and allow the range a configured gap can project to.
-        const low_gap = if (canvas) gap * camera else gap;
-        const high_gap = if (canvas) gap * camera / @min(camera, min_camera) else gap;
-        if (vertical_error > tolerance or height_error > tolerance or separation < low_gap - tolerance or separation > high_gap + tolerance) continue;
+        if (vertical_error > 2 or height_error > 2 or @abs(separation - gap) > 2) continue;
 
         // Never couple an arbitrary window when more than one candidate fits.
         if (found != null) return null;
@@ -319,13 +308,9 @@ pub fn startResize(
 ) void {
     if (!@import("../workspaces.zig").visible(toplevel)) return;
     if (@import("../tiling_grab.zig").begin(input, toplevel, wlr_edges, initiating_button)) return;
-    var edges = resize.Edges.fromWlr(wlr_edges);
+    const edges = resize.Edges.fromWlr(wlr_edges);
     if (edges.isNone()) return;
     const peer = manualHalfPeer(input, toplevel, edges);
-    if (peer != null) {
-        edges.top = false;
-        edges.bottom = false;
-    }
 
     if (toplevel.minimized or toplevel.rail.parked or
         toplevel.isMaximized() or

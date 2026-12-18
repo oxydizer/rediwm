@@ -813,7 +813,6 @@ pub fn processResize(input: *Input) void {
             cursor_x,
             active_constraints,
             peer.toplevel.sizeConstraints(),
-            .{ .active = toplevel.worldScale(), .peer = peer.toplevel.worldScale() },
         )) |coupled| {
             desired = coupled.active;
             peer_desired = coupled.peer;
