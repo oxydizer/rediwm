@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the shared folder-size preference from Settings and the Files menu."""
 import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,7 +14,7 @@ from ui_driver import UIDriver
 SETTING = "files_auto_folder_sizes"
 
 
-def run():
+def run(default_only=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-files-folder-sizes-") as directory:
         tmp = Path(directory)
         home = tmp / "home"
@@ -80,8 +81,15 @@ def run():
                     # Fifth row, between Folders first and Terminal.
                     ipc.click_at(client["x"] + 90, client["y"] + 152)
 
-                off = settings_state(False)
+                on = settings_state(True)
                 assert SETTING not in tomllib.loads(config.read_text())["compositor"]
+                ui.click(on, panel="control_center")
+                persisted(False)
+                off = settings_state(False)
+                if default_only:
+                    print("PASS: automatic folder sizes default on and an explicit Off is saved.")
+                    return
+
                 ui.click(off, panel="control_center")
                 persisted(True)
 
@@ -97,7 +105,7 @@ def run():
                 toggle_files(second)
                 persisted(False)
                 settings_state(False)
-                print("PASS: automatic folder sizes default off and sync between Settings and both Files menus.")
+                print("PASS: automatic folder sizes default on and sync between Settings and both Files menus.")
         except Exception:
             print((tmp / "compositor.log").read_text()[-4000:])
             raise
@@ -110,4 +118,4 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    run(default_only="--default-only" in sys.argv[1:])
