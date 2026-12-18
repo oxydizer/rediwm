@@ -160,7 +160,12 @@ fn deviceList(section: *Section, cc: *panel.ControlCenter, a: A, enabled: bool) 
         var labels = try group(a, .column, &.{ text(try a.dupe(u8, device.title()), 14, false), try status(a, subtitle, device.connected) });
         labels.width = .{ .flex = 1 };
         labels.gap = 5;
-        try rows.append(a, .{ .name = try std.fmt.allocPrint(a, "bluetooth_device_{d}", .{count}), .kind = .{ .row = .{ .selected = selected, .owner = cc, .id = count, .on_click = selectedDevice } }, .height = .{ .fixed = 66 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(10, 0), .@"align" = .center, .gap = 12, .children = try a.dupe(W, &.{ icon(glyph(device), 26), labels, icon(.chevron_right, 12) }) });
+        // Key inspection to the full BlueZ path without publishing the raw
+        // address. The callback ID remains local to this tree.
+        const name = try std.fmt.allocPrint(a, "bluetooth_device_{x:0>8}", .{
+            std.hash.Crc32.hash(device.path.slice()),
+        });
+        try rows.append(a, .{ .name = name, .automation_id = name, .kind = .{ .row = .{ .selected = selected, .owner = cc, .id = count, .on_click = selectedDevice } }, .height = .{ .fixed = 66 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(10, 0), .@"align" = .center, .gap = 12, .children = try a.dupe(W, &.{ icon(glyph(device), 26), labels, icon(.chevron_right, 12) }) });
         count += 1;
     };
     if (count == 0) {

@@ -7,20 +7,23 @@ import select
 import subprocess
 import sys
 import tempfile
+import zlib
 
 from PIL import Image
 from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 from power_profiles import wait_for, read_line
 from ui_driver import UIDriver
 
+ADAPTER = '/org/bluez/hci0'
+HEADPHONES = ADAPTER + '/dev_11_22_33_44_55_66'
+KEYBOARD = ADAPTER + '/dev_AA_BB_CC_DD_EE_FF'
+
 FAKE = r'''
 import json, sys
 from gi.repository import Gio, GLib
 conn = Gio.bus_get_sync(Gio.BusType.SESSION)
 v = GLib.Variant
-A = '/org/bluez/hci0'
-D = A + '/dev_11_22_33_44_55_66'
-K = A + '/dev_AA_BB_CC_DD_EE_FF'
+A, D, K = sys.argv[1:]
 state = {'powered': True, 'scanning': False, 'paired': False, 'connected': True, 'trusted': True, 'blocked': False, 'battery': 80, 'removed': False, 'adapter': True, 'mode': 'confirm', 'fail': False, 'events': []}
 agent = None
 pending = None
@@ -102,7 +105,7 @@ GLib.MainLoop().run()
 
 
 def start_fake():
-    fake = subprocess.Popen([sys.executable, '-c', FAKE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    fake = subprocess.Popen([sys.executable, '-c', FAKE, ADAPTER, HEADPHONES, KEYBOARD], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert select.select([fake.stdout], [], [], 5)[0]
     assert fake.stdout.readline().strip() == 'ready'
     return fake
@@ -136,16 +139,25 @@ def run(scale):
                         path=tmp/(name+'.png')
                         ipc.screenshot(str(path))
                         with Image.open(path) as image: image.save(Path(dest)/(name+'-'+scale+'.png'))
-                def choose(label):
-                    title = find(label)
-                    row = next(w for w in ui.widgets('control_center') if w['role']=='row' and w['box']['y'] <= title['box']['y'] < w['box']['y']+w['box']['height'] and w['name'] and w['name'].startswith('bluetooth_device_'))
-                    click(row['name'])
+                def choose(object_path):
+                    identity = f'bluetooth_device_{zlib.crc32(object_path.encode()):08x}'
+
+                    def row_exists():
+                        matches = [w for w in ui.widgets('control_center')
+                                   if w.get('semantic_id') == identity]
+                        assert len(matches) <= 1, f'Ambiguous Bluetooth row {identity}'
+                        return bool(matches)
+
+                    wait_for(row_exists, f'Bluetooth row {identity}')
+                    ui.scroll_into_view(identity, panel='control_center')
+                    ui.panel_click('control_center', identity)
+                    ui.wait_settled('control_center')
                 def type_field(name, value):
                     click(name);ipc.type_text(value);ui.wait_settled('control_center')
                 ipc.open_control_center();ui.wait_settled('control_center')
                 assert 'RegisterAgent' not in state()['events'], 'Bluetooth should be lazy'
                 click('bluetooth');wait_label('WH-1000XM5')
-                choose('WH-1000XM5')
+                choose(HEADPHONES)
                 wait_label('Audio (A2DP) · High quality audio')
                 assert find('bluetooth_battery')['role']=='battery'
                 # The connected indicator follows TOML across a live reload.
@@ -172,7 +184,7 @@ def run(scale):
                 type_field('bluetooth_search','does not exist');wait_label('No matching devices')
                 ipc.key(29,True);ipc.key_down_up(30);ipc.key(29,False);ipc.key_down_up(14);ui.wait_settled('control_center')
                 wait_label('WH-1000XM5')
-                click('bluetooth_scan');wait_label('Keychron K2');choose('Keychron K2')
+                click('bluetooth_scan');wait_label('Keychron K2');choose(KEYBOARD)
                 click('bluetooth_connect');wait_label('Does this code match the code on your device?')
                 wait_label('123456');capture('bluetooth-pairing')
                 click('bluetooth_pair_cancel');wait_for(lambda:not state()['paired'],'cancel pairing')
@@ -183,13 +195,13 @@ def run(scale):
                 type_field('bluetooth_pin','1234');ipc.key_down_up(28)
                 wait_for(lambda:state()['paired'] and state().get('key_connected'),'PIN pairing and connect')
                 click('general');wait_for(lambda:not state()['scanning'],'stop discovery on leave')
-                click('bluetooth');wait_label('Keychron K2');choose('Keychron K2')
+                click('bluetooth');wait_label('Keychron K2');choose(KEYBOARD)
                 fixture(paired=False,mode='passkey')
                 # Restart discovery so this unpaired device stays listed.
-                click('bluetooth_scan');wait_label('Keychron K2');choose('Keychron K2');click('bluetooth_connect')
+                click('bluetooth_scan');wait_label('Keychron K2');choose(KEYBOARD);click('bluetooth_connect')
                 wait_label("Enter the device's six-digit passkey");type_field('bluetooth_pin','123456');click('bluetooth_pair_accept')
                 wait_for(lambda:state()['paired'],'passkey pairing')
-                choose('WH-1000XM5');fixture(fail=True)
+                choose(HEADPHONES);fixture(fail=True)
                 click('bluetooth_connect');wait_label('Permission denied');assert state()['connected']
                 fixture(fail=False)
                 click('bluetooth_forget');wait_label('Forget this device? Pair it again to reconnect.')
@@ -206,7 +218,7 @@ def run(scale):
                 ipc.action('set_window_size',{'id':window['id'],'width':1120,'height':580});ui.wait_settled('control_center')
                 fake.terminate();fake.wait(timeout=5);wait_label('Bluetooth service is unavailable')
                 fake=start_fake();wait_label('WH-1000XM5')
-                choose('WH-1000XM5');capture('bluetooth-restarted')
+                choose(HEADPHONES);capture('bluetooth-restarted')
                 click('bluetooth_scan');wait_for(lambda:state()['scanning'],'discovery restarted')
                 # Search hides the page just like selecting another category:
                 # discovery must stop even though Bluetooth stays selected.
@@ -222,7 +234,7 @@ def run(scale):
                 sender,path=state()['agent']
                 spoof=subprocess.run(['busctl','--address='+os.environ['DBUS_SESSION_BUS_ADDRESS'],'call',sender,path,'org.bluez.Agent1','Cancel'],capture_output=True,text=True)
                 assert spoof.returncode != 0 and 'Unexpected sender' in spoof.stderr, spoof
-                click('bluetooth_scan');wait_label('Keychron K2');choose('Keychron K2');click('bluetooth_connect')
+                click('bluetooth_scan');wait_label('Keychron K2');choose(KEYBOARD);click('bluetooth_connect')
                 wait_label('Does this code match the code on your device?')
                 ipc.key(29,True);ipc.key(56,True);ipc.key(38,True)
                 wait_for(lambda:not state()['scanning'] and 'CancelPairing' in state()['events'],'lock cancels discovery and pairing')
