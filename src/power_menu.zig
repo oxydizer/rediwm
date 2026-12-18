@@ -238,6 +238,7 @@ pub const PowerMenu = struct {
             };
             menu.cards[i] = .{
                 .name = tile.name,
+                .automation_id = tile.name,
                 .kind = .{ .row = .{ .owner = menu, .id = i, .on_click = onTileClick, .background = base } },
                 .direction = .column,
                 .@"align" = .center,

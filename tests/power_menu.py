@@ -11,6 +11,7 @@ import tempfile
 
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 
 def closing_blur(scale):
@@ -27,7 +28,9 @@ def closing_blur(scale):
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                ipc.move_cursor(2, 2)
+                output = ipc.get_outputs()[0]
+                ipc.move_cursor(output["x"] + output["logical_width"] // 8,
+                                output["y"] + output["logical_height"] // 8)
 
                 def at(ms):
                     ipc.action('set_anim_time', {"ms": ms})
@@ -85,6 +88,8 @@ def run(scale):
             config_content=f'[compositor]\nwallpaper = "{wallpaper}"\n'
                            '[theme]\nwindow_bg = "rgba(24,30,40,0.70)"\n', env_extra={
             "DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": directory,
+            # A completed Log Out must only terminate this headless child.
+            "REDIWM_DM_READY_FD": "-1",
         })
         try:
             with IPCClient(tmp, timeout=15) as ipc:
@@ -93,6 +98,8 @@ def run(scale):
                 def at(ms):
                     ipc.action('set_anim_time', {"ms": ms})
                     ipc.wait_for_frame()
+
+                ui = UIDriver(ipc)
 
                 def rows():
                     return [w for w in ipc.get_widget_tree("power_menu")["widgets"] if w["role"] == "row"]
@@ -110,8 +117,10 @@ def run(scale):
                     at(2000)
                     box = ipc.get_shell_state()["power_menu"]["box"]
                     cards = rows()
-                    assert len(cards) == 5
-                    card = next(w for w in cards if w["semantic_id"] == "row_1")["box"]
+                    assert [w["semantic_id"] for w in cards] == [
+                        "lock", "logout", "restart", "suspend", "poweroff",
+                    ], cards
+                    card = ui.panel_target("power_menu", "logout")["box"]
                     assert not any(w["is_focused"] for w in cards), "default selection"
                     assert 0.8 * 956 <= box["width"] <= 0.85 * 956, box
                     assert 0.8 * 268 <= box["height"] <= 0.85 * 268, box
@@ -141,10 +150,7 @@ def run(scale):
                     # One red outline follows the pointer with the chrome
                     # spring, passes through intermediate positions, then
                     # fades away without leaving pixels in recycled buffers.
-                    first = cards[0]["box"]
-                    def hover(target):
-                        ipc.move_cursor(box["x"] + target["x"] + target["width"] // 2,
-                                        box["y"] + target["y"] + target["height"] // 2)
+                    first = ui.panel_target("power_menu", "lock")["box"]
 
                     def outline_left(image):
                         y = round((box["y"] + first["y"] + 1) * s)
@@ -155,10 +161,10 @@ def run(scale):
                         assert points, "hover outline not visible"
                         return min(points)
 
-                    hover(first)
+                    ui.panel_hover("power_menu", "lock")
                     at(2600)
                     origin = outline_left(capture("hover-first"))
-                    hover(card)
+                    ui.panel_hover("power_menu", "logout")
                     at(2660)
                     middle_x = outline_left(capture("hover-gliding"))
                     at(3300)
@@ -174,8 +180,8 @@ def run(scale):
                     assert len(rows()) == 5
                     if cancel:
                         # Navigation starts at either end and wraps both ways.
-                        for key, expected in ((105, "row_4"), (106, "row_0"),
-                                              (105, "row_4"), (106, "row_0"), (106, "row_1")):
+                        for key, expected in ((105, "poweroff"), (106, "lock"),
+                                              (105, "poweroff"), (106, "lock"), (106, "logout")):
                             ipc.key_down_up(key)
                             focused = [w["semantic_id"] for w in rows() if w["is_focused"]]
                             assert focused == [expected], focused
@@ -184,25 +190,23 @@ def run(scale):
                         ipc.key_down_up(106)
                         ipc.move_cursor(box["x"] + 10, box["y"] + 10)
                         assert not any(w["is_focused"] for w in rows()), "pointer did not clear keyboard focus"
-                        ipc.click_at(box["x"] + card["x"] + card["width"] // 2,
-                                     box["y"] + card["y"] + card["height"] // 2)
+                        ui.panel_click("power_menu", "logout")
                     at(4000)
-                    assert len(rows()) == 1, "unselected cards remain visible"
+                    assert [w["semantic_id"] for w in rows()] == ["logout"], "unselected cards remain visible"
                     start = capture("start")
                     at(4090)
-                    middle = rows()[0]["box"]
+                    middle = ui.panel_target("power_menu", "logout")["box"]
                     assert card["x"] < middle["x"] < (box["width"] - card["width"]) / 2
                     assert ipc.get_shell_state()["power_menu"]["box"] == box
                     assert ImageChops.difference(start, capture("moving")).getbbox()
                     at(4180)
-                    end = rows()[0]["box"]
+                    end = ui.panel_target("power_menu", "logout")["box"]
                     assert abs(end["x"] + end["width"] / 2 - box["width"] / 2) <= 1
                     assert abs(end["y"] + end["height"] / 2 - box["height"] / 2) <= 1
                     assert ipc.get_shell_state()["power_menu"]["box"] == box
                     assert process.poll() is None, "action ran before the centered frame"
                     # Clicking the moving card again must not queue another action.
-                    ipc.click_at(box["x"] + end["x"] + end["width"] // 2,
-                                 box["y"] + end["y"] + end["height"] // 2)
+                    ui.panel_click("power_menu", "logout")
                     if cancel:
                         ipc.key_down_up(1)
                         at(5000)

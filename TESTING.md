@@ -571,6 +571,11 @@ verify that it returns to Default immediately while the others remain unchanged;
 then change a global default and check that the reset device inherits it after
 reload, reconnection and restart.
 
+Power menu: `python3 tests/power_menu.py` (repeat with `--scale 1.5`)
+checks blur, keyboard order, and the selection animation by stable action IDs.
+It only executes Log Out of its own headless compositor; it never executes a
+host power action.
+
 Power policy: `python3 tests/power_settings.py` uses private PowerProfiles and
 logind services, fake sysfs events, and a fake brightnessctl. Repeat with
 `REDIWM_TEST_SCALE=1.5`. Also run `tests/idle.py`, `tests/power.py`,
