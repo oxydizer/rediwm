@@ -16,6 +16,7 @@ from power_profiles import wait_for, read_line
 from ui_driver import UIDriver
 
 HERE = Path(__file__).resolve().parent
+HOME_NETWORK = "wifi_network_personal_" + b"REDI_Home".hex()
 
 
 def start_fake():
@@ -140,7 +141,7 @@ def details(page):
     wait_for(lambda: 'IPv4 Automatic · IPv6 Automatic' in page.labels(), 'Ethernet profile methods')
     print('Ethernet shows IPv4, IPv6, search domains and the profile methods', flush=True)
 
-    page.ui.click(page.find('wifi_network_0'), panel='control_center')
+    page.ui.panel_click("control_center", HOME_NETWORK)
     page.ui.wait_settled('control_center')
     wait_for(lambda: '10.0.0.23/24' in page.labels(), 'Wi-Fi IPv4 address')
     shown = page.labels()
@@ -213,7 +214,7 @@ def locked(page):
     page.open_network()
     wait_for(lambda: page.has('network_unlock'), 'Unlock prompt when polkit wants authentication')
     assert 'Unlock to change connection settings.' in page.labels()
-    page.ui.click(page.find('wifi_network_0'), panel='control_center')
+    page.ui.panel_click("control_center", HOME_NETWORK)
     page.ui.wait_settled('control_center')
     assert page.find('wifi_forget')['is_disabled'] and page.find('wifi_autoconnect')['is_disabled']
     page.click('network_unlock')

@@ -214,6 +214,15 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
+            if (std.mem.eql(u8, args.panel, "wifi_popup")) {
+                const popup = server.input.open_wifi orelse return .{ .err = "PanelNotOpen" };
+                var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
+                try @import("wifi_widgets.zig").build(popup, &widgets, allocator);
+                return .{ .ok = .{ .widget_tree = .{
+                    .panel = args.panel,
+                    .widgets = try widgets.toOwnedSlice(allocator),
+                } } };
+            }
             if (std.mem.eql(u8, args.panel, "calendar")) {
                 const cal = server.input.open_calendar orelse return .{ .err = "PanelNotOpen" };
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;

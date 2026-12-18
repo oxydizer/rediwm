@@ -290,7 +290,7 @@ fn wifiCard(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
         var glyph = icon(.wifi, 26, false);
         glyph.kind.icon.color[3] *= 0.45 + @as(f32, @floatFromInt(net.strength)) / 100 * 0.55;
         const children = try a.dupe(W, &.{ glyph, labels, if (net.security != .open) icon(.lock, 14, false) else .{ .kind = .container, .width = .{ .fixed = 14 } }, if (selected or net.connected) icon(if (selected) .chevron_up else .chevron_right, 12, false) else .{ .kind = .container, .width = .{ .fixed = 12 } } });
-        try rows.append(a, .{ .name = try std.fmt.allocPrint(a, "wifi_network_{d}", .{i}), .kind = .{ .row = .{ .owner = cc, .id = i, .on_click = networkClicked, .selected = selected or net.connected, .state = if (busy) .disabled else .idle } }, .height = .{ .fixed = 64 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(10, 0), .@"align" = .center, .gap = 10, .children = children });
+        try rows.append(a, .{ .name = try std.fmt.allocPrint(a, "wifi_network_{d}", .{i}), .automation_id = try @import("../../network/types.zig").networkWidgetId(a, net.ssid.slice(), net.security), .kind = .{ .row = .{ .owner = cc, .id = i, .on_click = networkClicked, .selected = selected or net.connected, .state = if (busy) .disabled else .idle } }, .height = .{ .fixed = 64 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(10, 0), .@"align" = .center, .gap = 10, .children = children });
         if (selected) try rows.append(a, try form(section, cc, a));
     }
     if (section.row_count == 0) {

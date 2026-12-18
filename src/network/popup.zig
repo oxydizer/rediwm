@@ -33,8 +33,8 @@ const width: f32 = 420;
 const header: f32 = 70;
 const footer: f32 = 64;
 const row_height: f32 = 64;
-const Focus = enum { toggle, row, hidden, ssid, security, security_option, password, reveal, autojoin, join, cancel, settings };
-const Hit = struct { box: Rect, focus: Focus, index: usize = 0 };
+pub const Focus = enum { toggle, row, hidden, ssid, security, security_option, password, reveal, autojoin, join, cancel, settings };
+pub const Hit = struct { box: Rect, focus: Focus, index: usize = 0, reveal: ?Rect = null };
 /// One inline form region (a network row's or the hidden-network form) and
 /// its eased height. `net == null` means the hidden-network form.
 const Expansion = struct {
@@ -85,6 +85,7 @@ pub const Popup = struct {
     item_hover: hover_glide.Glide = .{},
     hits: [280]Hit = undefined,
     hit_count: usize = 0,
+    form_reveal: ?Rect = null,
     /// Pointer position in logical popup coordinates; null once the pointer
     /// has left. Drives the shared proximity glow, never keyboard focus.
     pointer: ?[2]f32 = null,
@@ -168,7 +169,7 @@ pub const Popup = struct {
         // Opening Settings destroys this popup; do not touch self afterwards.
         output.openNetworkSettings();
     }
-    fn manager(self: *Popup) ?*network.Manager {
+    pub fn manager(self: *Popup) ?*network.Manager {
         return self.output.server.network;
     }
     pub fn tick(self: *Popup, now: i64) bool {
@@ -319,7 +320,7 @@ pub const Popup = struct {
     }
 
     /// The scrolled strip rows and forms are clipped to.
-    fn viewportClip(self: *Popup) Rect {
+    pub fn viewportClip(self: *Popup) Rect {
         return .{ .x = 12, .y = header, .w = width - 24, .h = self.height - header - footer - self.status_height };
     }
 
@@ -337,7 +338,7 @@ pub const Popup = struct {
         self.glow_count += 1;
         return interaction_surface.glowEntrySample(entry, self.pointer);
     }
-    fn hit(self: *Popup, x: f32, y: f32) ?usize {
+    pub fn hit(self: *Popup, x: f32, y: f32) ?usize {
         // Forms are clipped between the fixed header and settings footer.
         var cursor = self.hit_count;
         while (cursor > 0) {
@@ -394,7 +395,7 @@ pub const Popup = struct {
             break;
         }
     }
-    fn canUse(self: *Popup) bool {
+    pub fn canUse(self: *Popup) bool {
         const backend = self.manager() orelse return false;
         return backend.available and backend.hardware and backend.enabled and backend.device.len != 0 and !backend.busy;
     }
@@ -557,11 +558,11 @@ pub const Popup = struct {
     }
     fn addHit(self: *Popup, box: Rect, focus: Focus, index: usize) bool {
         const i = self.hit_count;
-        self.hits[i] = .{ .box = box, .focus = focus, .index = index };
+        self.hits[i] = .{ .box = box, .focus = focus, .index = index, .reveal = self.form_reveal };
         self.hit_count += 1;
         return self.hover == i;
     }
-    fn focused(self: *Popup, focus: Focus, index: usize) bool {
+    pub fn focused(self: *Popup, focus: Focus, index: usize) bool {
         return self.focus == focus and ((focus != .row and focus != .security_option) or self.focus_index == index);
     }
     fn networkRowY(self: *Popup, index: usize) ?f32 {
@@ -780,6 +781,8 @@ pub const Popup = struct {
         const y0 = @max(outer.y, top);
         const y1 = @min(outer.y + outer.h, top + shown);
         renderer.clip = .{ .x = outer.x, .y = y0, .w = outer.w, .h = @max(0, y1 - y0) };
+        self.form_reveal = renderer.clip;
+        defer self.form_reveal = null;
         self.paintForm(renderer, top);
     }
     fn paintForm(self: *Popup, renderer: *paint.Renderer, top: f32) void {

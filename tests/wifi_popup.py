@@ -11,9 +11,15 @@ import time
 
 from PIL import Image
 
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 from power_profiles import wait_for, read_line
 from ui_driver import UIDriver
+
+
+def network_id(ssid, security="personal"):
+    """A network key uses SSID bytes and security, not its displayed label."""
+    return f"wifi_network_{security}_{ssid.hex()}"
+
 
 FAKE = r"""
 import json, sys, warnings
@@ -163,31 +169,46 @@ def run(scale, gold=False, top=False):
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
-                bar = ipc.get_shell_state()['taskbars'][0]
-                boxes = {item['name']: item['box'] for item in bar['right_items']}
-                def center(box): return box['x']+box['width']//2, box['y']+box['height']//2
-                anchor = center(boxes['wifi'])
-                factor = min(1, (bar['box']['width']-24)/420)
-                available_h = ipc.get_outputs()[0]['logical_height'] - bar['box']['height'] - 24
-                point = (anchor[0], bar['box']['y'] + bar['box']['height'] + 40 if top else bar['box']['y']-40)
+                ui = UIDriver(ipc)
+                panel = "wifi_popup"
+
                 def settle():
                     ipc.wait_for_frame()
-                    time.sleep(.25) # panel animation, not network state polling
-                def origin():
-                    hit = ipc.hit_test(*point)
-                    assert hit['target_type'] == 'wifi_popup', hit
-                    return point[0]-hit['local_x'], point[1]-hit['local_y']
-                def at(x,y):
-                    ox,oy=origin()
-                    return round(ox+x*factor),round(oy+y*factor)
-                def click(x,y): ipc.click_at(*at(x,y)); settle()
-                def locate(widget):
-                    for y in range(75, int(available_h/factor)-64, 10):
-                        point=at(120,y)
-                        if ipc.hit_test(*point).get('widget')==widget: return point
-                    raise AssertionError(f'{widget} is not visible')
-                def open_menu(): ipc.click_at(*anchor); settle()
-                def close(): ipc.key_down_up(1); settle()
+                    time.sleep(.25) # visual animation, not network state polling
+
+                def popup_nodes():
+                    try:
+                        return ipc.get_widget_tree(panel)["widgets"]
+                    except IPCError as exc:
+                        if "PanelNotOpen" not in str(exc):
+                            raise
+                        return []
+
+                def widget(identity):
+                    found = [w for w in popup_nodes() if w.get("semantic_id") == identity]
+                    assert len(found) <= 1, (panel, identity, found)
+                    return found[0] if found else None
+
+                def ready(identity):
+                    node = widget(identity)
+                    return node and node["visible"] and not node["clipped"]
+
+                def click(identity):
+                    node = widget(identity)
+                    if node and node["role"] == "row" and not ready(identity):
+                        ui.scroll_into_view(identity, panel=panel)
+                    ui.panel_click(panel, identity)
+                    settle()
+
+                def open_menu():
+                    ui.panel_click("taskbar", "tray_network")
+                    wait_for(lambda: ready("toggle"), "Wi-Fi popup ready")
+                    settle()
+
+                def close():
+                    ipc.key_down_up(1)
+                    wait_for(lambda: not popup_nodes(), "Wi-Fi popup closed")
+
                 def command(**values):
                     fake.stdin.write(json.dumps(values)+'\n');fake.stdin.flush()
                     assert read_line(fake)=={'done':True}
@@ -197,12 +218,16 @@ def run(scale, gold=False, top=False):
                     target.unlink(missing_ok=True)
                     ipc.screenshot(str(target))
                     if gold and name == 'list':
-                        x, y = at(70, 90)
+                        box = ui.panel_target(panel, network_id(b"REDI_Home"))["global_box"]
+                        # Sample the quiet card fill, clear of the icon and text.
+                        x = box["x"] + box["width"] * 58 / 396
+                        y = box["y"] + box["height"] * 20 / 64
                         with Image.open(target) as image:
                             red, green, blue = image.convert('RGB').getpixel((round(x * float(scale)), round(y * float(scale))))
                         assert red > 190 and green > 180 and blue > 155, ('Gold network card', (red, green, blue))
                 def tray_red():
-                    box,raster,target=boxes['wifi'],float(scale),tmp/'tray.png'
+                    box = ui.panel_target('taskbar', 'tray_network')['global_box']
+                    raster, target = float(scale), tmp/'tray.png'
                     target.unlink(missing_ok=True)
                     ipc.screenshot(str(target))
                     with Image.open(target) as image:
@@ -226,42 +251,43 @@ def run(scale, gold=False, top=False):
                     command(global_state=10);assert True in tray_phases(), 'asleep: the wifi icon is not red'
                     command(global_state=70);assert not tray_red(), 'reconnected: the wifi icon is still red'
                 open_menu()
-                wait_for(lambda: ipc.hit_test(*at(100,100)).get('widget')=='row','network rows')
+                wait_for(lambda: ready(network_id(b"REDI_Home")), "initial network row")
                 screenshot('searching')
                 command(hold_scan=False, complete_scan=True)
-                assert ipc.hit_test(*at(100,100)).get('widget')=='row', 'search hid existing networks'
+                assert ready(network_id(b"REDI_Home")), "search hid existing networks"
                 screenshot('list')
                 command(count=6, active=1)
                 # Opening focuses the first network: Down/Enter opens the
                 # second (saved, secured) network without toggling the radio.
                 close();open_menu()
                 ipc.key_down_up(108);ipc.key_down_up(28);settle()
-                assert locate('password')
+                wait_for(lambda: ready("password"), "password field is visible")
                 assert not select.select([fake.stdout], [], [], .1)[0], 'opening toggled Wi-Fi'
                 close();open_menu()
                 # Unsaved secured row expands inline; invalid input never submits.
-                click(100,70+3*64+25)
-                assert locate('password')
+                click(network_id(b"Linksys_7432"))
+                wait_for(lambda: ready("password"), "password field is visible")
                 ipc.type_text('short'); ipc.key_down_up(28);settle()
                 assert not select.select([fake.stdout], [], [], .1)[0], 'invalid password submitted'
                 ipc.key(29, True);ipc.key_down_up(22);ipc.key(29, False) # Ctrl+U
                 ipc.type_text('test-password');settle()
+                assert 'test-password' not in json.dumps(popup_nodes()), "inspection exposed the password"
                 screenshot('password')
                 ipc.key_down_up(28)
                 assert read_line(fake)=={'join':'Linksys_7432','hidden':False,'auto':True,'security':'wpa-psk'}
                 settle()
                 # Saved credentials activate the existing profile.
-                close();open_menu();click(100,70+2*64+25);ipc.key_down_up(28)
+                close();open_menu();click(network_id(b"Studio_5G"));ipc.key_down_up(28)
                 assert read_line(fake)=={'activate':'saved'}
                 settle()
                 # Editing saved credentials preserves custom IP/DNS settings.
                 command(active=1)
-                close();open_menu();click(100,70+64+25)
+                close();open_menu();click(network_id(b"Studio_5G"))
                 ipc.type_text('test-password');ipc.key_down_up(28)
                 assert read_line(fake)=={'activate':'saved','updated':True}
                 settle()
                 # An open network sends no security settings; auto-join is editable.
-                close();open_menu();click(100,70+2*64+25)
+                close();open_menu();click(network_id(b"Cafe_WiFi", "open"))
                 # Default order: auto-join, Cancel, Join; focus starts on Join.
                 ipc.key(42,True);ipc.key_down_up(15);ipc.key_down_up(15);ipc.key(42,False)
                 ipc.key_down_up(57) # disable auto-join
@@ -269,7 +295,7 @@ def run(scale, gold=False, top=False):
                 assert read_line(fake)=={'join':'Cafe_WiFi','hidden':False,'auto':False,'security':'open'}
                 settle()
                 # Off/on is confirmed by the service, and closes the form.
-                click(369,36)
+                click("toggle")
                 assert read_line(fake)=={'enabled':False}
                 settle();screenshot('off')
                 # With no network list, opening still focuses the radio toggle.
@@ -289,19 +315,31 @@ def run(scale, gold=False, top=False):
                 assert read_line(fake)=={'join':'Hidden test','hidden':True,'auto':True,'security':'wpa-psk'}
                 settle();screenshot('error')
                 # Dismissals, radio block, adapter removal, service loss/restart.
-                close();open_menu();ipc.click_at(*center(boxes['clock']));settle()
-                assert ipc.hit_test(*point)['target_type']!='wifi_popup'
+                close();open_menu();ui.panel_click("taskbar", "clock");settle()
+                assert not popup_nodes(), "clock click did not dismiss Wi-Fi"
                 open_menu();command(hardware=False);screenshot('blocked')
                 command(hardware=True,device=False);screenshot('no-adapter')
-                assert ipc.hit_test(*at(100,100)).get('widget') != 'row', 'removed adapter still shown'
+                assert not any(w["role"] == "row" for w in popup_nodes()), "removed adapter still shown"
                 command(device=True,many=True,count=35);screenshot('many')
-                wait_for(lambda: ipc.hit_test(*at(100,100)).get('widget')=='row','adapter added')
-                ipc.move_cursor(*at(100,150));ipc.scroll(0,1000);settle();screenshot('scrolled')
+                end_network = network_id(b"Network_34")
+                wait_for(lambda: widget(end_network), "last network published after adapter hotplug")
+                assert not ready(end_network), "offscreen row is marked clickable before scrolling"
+                try:
+                    ipc.click_widget(path=f"{panel}/{end_network}")
+                except IPCError as exc:
+                    assert "NotVisible" in str(exc), exc
+                else:
+                    raise AssertionError("click_widget accepted an offscreen network")
+                ui.scroll_into_view(end_network, panel=panel)
+                ui.panel_target(panel, end_network)
+                screenshot('scrolled')
                 fake.terminate();fake.wait(timeout=5);settle();screenshot('unavailable')
                 fake=start_fake();settle()
-                wait_for(lambda: ipc.hit_test(*at(100,100)).get('widget')=='row','service restart')
-                ipc.click_at(20,200);settle()
-                assert ipc.hit_test(*point)['target_type']!='wifi_popup'
+                wait_for(lambda: widget(network_id(b"REDI_Home")), "network published after service restart")
+                # Exercise a real click outside the popup, derived from output bounds.
+                output = ipc.get_outputs()[0]
+                ipc.click_at(output["x"] + 20, output["y"] + output["logical_height"] // 2)
+                wait_for(lambda: not popup_nodes(), "outside click dismisses Wi-Fi")
                 open_menu()
                 # The footer opens the same Network page and retires the popup.
                 ipc.key(42, True); ipc.key_down_up(15); ipc.key_down_up(15); ipc.key(42, False)
@@ -313,7 +351,7 @@ def run(scale, gold=False, top=False):
                 UIDriver(ipc).wait_absent('control_center')
                 open_menu()
                 (tmp/'rediwm-config.toml').write_text('[compositor]\nxwayland = false\ntaskbar_items = ["battery", "volume", "-network", "clock"]\n')
-                wait_for(lambda: ipc.hit_test(*point)['target_type']!='wifi_popup','hidden anchor closes menu')
+                wait_for(lambda: not popup_nodes(), "hidden anchor closes menu")
                 print(f'PASS Wi-Fi menu: forms, joins, saved credentials, radio, lifecycle, scale={scale}')
         except Exception:
             print((tmp/'compositor.log').read_text()[-7000:])
@@ -338,7 +376,7 @@ def settings(scale):
                     for _ in range(12):
                         widget = find(name)
                         if widget['visible'] and not widget['clipped']:
-                            ui.click(widget, panel='control_center')
+                            ui.panel_click('control_center', name)
                             ui.wait_settled('control_center')
                             return
                         outer = next(w for w in ui.widgets() if w['role'] == 'scroll_container')
@@ -398,20 +436,17 @@ def settings(scale):
                 command(connectivity=4, complete_scan=True)
                 # Open, saved and password-protected joins use the same backend
                 # as the popup. A live update must preserve the draft and focus.
-                click('wifi_network_2')
+                click(network_id(b"Cafe_WiFi", "open"))
                 click('wifi_join')
                 assert read_line(fake) == {'join': 'Cafe_WiFi', 'hidden': False, 'auto': True, 'security': 'open'}
                 wait_for(lambda: 'Connecting…' not in labels(), 'open Wi-Fi join')
-                # Find rows by their displayed SSID, since connected rows sort first.
-                def network_row(ssid):
-                    widgets = ui.widgets()
-                    label = next(w for w in widgets if w['label'] == ssid)
-                    return next(w['name'] for w in widgets if w['role'] == 'row' and w['name'].startswith('wifi_network_') and w['box']['y'] <= label['box']['y'] < w['box']['y'] + w['box']['height'])
-                click(network_row('Studio_5G'))
+                # The just-joined row sorts first. Target Studio by its key,
+                # not its prior position in the list.
+                click(network_id(b"Studio_5G"))
                 click('wifi_join')
                 assert read_line(fake) == {'activate': 'saved'}
                 wait_for(lambda: 'Connecting…' not in labels(), 'saved Wi-Fi join')
-                click(network_row('REDI_Home'))
+                click(network_id(b"REDI_Home"))
                 ipc.type_text('test-')
                 command(strength=85)
                 wait_for(lambda: find('wifi_password')['is_focused'], 'password focus after refresh')
@@ -467,8 +502,7 @@ def settings(scale):
                 ui.wait_absent('control_center')
                 # The Ethernet item opens Settings on the Network page.
                 wait_for(lambda: shown('wifi', 'wired'), 'items after service restart')
-                box = taskbar_items()['wired']['box']
-                ipc.click_at(box['x'] + box['width'] // 2, box['y'] + box['height'] // 2)
+                ui.panel_click("taskbar", "tray_wired")
                 ui.wait_settled('control_center')
                 assert ipc.get_shell_state()['control_center']['category'] == 'network'
                 ipc.close_window(next(w for w in ipc.get_windows() if w['app_id'] == 'rediwm-settings')['id'])
@@ -517,13 +551,13 @@ projection_outline_trace = false
                     bar = ipc.get_shell_state()["taskbars"][0]["box"]
                     point = (anchor[0], bar["y"] - 45)
                     for i in range(3):
-                        ipc.click_at(*anchor)
+                        UIDriver(ipc).panel_click("taskbar", "tray_network")
                         wait_for(lambda: ipc.hit_test(*point)["target_type"] == "wifi_popup", "Wi-Fi popup opened")
                         # A screenshot ensures the body and neutral glyph atlas
                         # were submitted before the next click retires the popup.
                         time.sleep(.3)
                         ipc.screenshot(str(tmp / f"wifi-{i}.png"))
-                        ipc.click_at(*anchor)
+                        UIDriver(ipc).panel_click("taskbar", "tray_network")
                         wait_for(lambda: ipc.hit_test(*point)["target_type"] != "wifi_popup", "Wi-Fi popup retired")
                         time.sleep(.3)
                         assert process.poll() is None, "closing Wi-Fi stopped the compositor"

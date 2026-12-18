@@ -659,6 +659,10 @@ pub fn findWidgetNode(
         const box = capturePickerBox(picker) orelse return null;
         return capturePickerNode(picker, box, path, allocator);
     }
+    if (@import("wifi_widgets.zig").matches(path)) {
+        const popup = server.input.open_wifi orelse return null;
+        return @import("wifi_widgets.zig").find(popup, path, allocator);
+    }
     if (isCalendarPath(path)) {
         const cal = server.input.open_calendar orelse return null;
         return calendarNode(cal, path, allocator);
@@ -748,6 +752,13 @@ pub fn resolveWidget(
         const box = capturePickerBox(picker) orelse return .panel_not_open;
         const node = try capturePickerNode(picker, box, path, allocator) orelse return .not_found;
         if (!node.visible) return .not_visible;
+        if (node.is_disabled) return .disabled;
+        return .{ .ok = node };
+    }
+    if (@import("wifi_widgets.zig").matches(path)) {
+        const popup = server.input.open_wifi orelse return .panel_not_open;
+        const node = try @import("wifi_widgets.zig").find(popup, path, allocator) orelse return .not_found;
+        if (!node.visible or node.clipped) return .not_visible;
         if (node.is_disabled) return .disabled;
         return .{ .ok = node };
     }

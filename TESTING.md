@@ -30,6 +30,16 @@ card's bounds because rim geometry is under test. Run the two suites with
 `python3 tests/start_menu.py --window-band-only` and
 `python3 tests/start_menu.py --launcher-window-cards-only`.
 
+The `wifi_popup` tree uses the popup's current input boxes. Use `toggle`,
+`hidden`, `password`, `join`, and other control IDs within that panel.
+Both the popup and Settings use `wifi_network_<security>_<hex SSID bytes>`
+for network rows. These IDs survive changes in signal or connection order;
+the widget tree never returns typed passwords. Use the `networks` viewport
+to scroll a distant network into view before resolving it for a click.
+Run `python3 tests/wifi_popup.py` and `python3 tests/wifi_popup.py 1.5 --top --gold`
+with PyGObject, dbus-run-session, and Pillow. Use a Debug build; the tests
+create their own NetworkManager service on a private bus.
+
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.
