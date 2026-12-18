@@ -366,17 +366,26 @@ dnd_bypass = true
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 window = wait_for(lambda: next(iter(ipc.get_windows()), None), "game window mapped")
-                ipc.focus_window(window["id"])
-                ipc.fullscreen(window["id"])
-                wait_for(lambda: ipc.get_windows()[0]["placement"] == "fullscreen", "window fullscreen")
+                window_id = window["id"]
+                ipc.focus_window(window_id)
+
+                def fullscreen_committed(expected):
+                    # The pending placement changes before xdg-shell commits
+                    # fullscreen. Notification DND checks the committed state
+                    # of the keyboard-focused window, not the pending placement.
+                    focus = ipc.get_input_state()["keyboard_focused_window_id"]
+                    return focus == window_id and ipc.get_window_debug(window_id)["fullscreen"] is expected
+
+                ipc.fullscreen(window_id)
+                wait_for(lambda: fullscreen_committed(True), "focused game committed fullscreen")
                 bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "Game Chat", "held", 0, 0, 5000)
                 notifs = ipc.get_notifications()
                 assert not notifs["toasts"], notifs["toasts"]
                 assert any(h["summary"] == "Game Chat" for h in notifs["history"]), "held toast not in history"
                 bus_call("Notify", "susssasa{sv}i", "vip_app", 0, "", "Game VIP", "shown", 0, 0, 5000)
                 assert [t["summary"] for t in ipc.get_notifications()["toasts"]] == ["Game VIP"]
-                ipc.fullscreen(window["id"])
-                wait_for(lambda: ipc.get_windows()[0]["placement"] != "fullscreen", "window left fullscreen")
+                ipc.fullscreen(window_id)
+                wait_for(lambda: fullscreen_committed(False), "focused game committed leaving fullscreen")
                 bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "After Game", "shown", 0, 0, 5000)
                 assert "After Game" in [t["summary"] for t in ipc.get_notifications()["toasts"]]
             finally:
