@@ -74,8 +74,11 @@ def scenario(grow_left):
             fill_start = client_x + slow_before if grow_left else client_x
             inset = abs(delta) // 4
 
+            # Read away from the pointer and its resize glow, inside the body.
+            sample_y = y + left_h // 4
+
             def fill_pixels():
-                sample = ipc.sample_pixels(fill_start + inset, y, inset * 2 + 1)
+                sample = ipc.sample_pixels(fill_start + inset, sample_y, inset * 2 + 1)
                 pixels = sample.get("SamplePixels", sample)["pixels"]
                 return pixels[0], pixels[-1]
 
@@ -92,8 +95,29 @@ def scenario(grow_left):
             session.settled(fast_id)
             assert frames_follow(delta), (session.frame(left), session.frame(right))
             assert ipc.get_window_debug(slow_id)["client_box"]["width"] == slow_before + abs(delta)
-            near, far = fill_pixels()
-            assert near == far, "the fully committed solid client should replace the gradient"
+            # A client commit can settle geometry before the next output frame.
+            # Move the pointer well inside the opposite app first, so this
+            # samples the app rather than the cursor or resize hover feedback.
+            away_x = right_x + right_w // 2 if grow_left else left_x + left_w // 2
+            ipc.move_cursor(away_x, y)
+            ipc.wait_for_frame()
+
+            def client_pixels_replace_fill():
+                nonlocal after
+                after = fill_pixels()
+                return after[0] == after[1]
+
+            after = ()
+            try:
+                wait_for(client_pixels_replace_fill, "repaint of the former gradient", timeout=3)
+            except AssertionError as error:
+                before = (f"{near:08x}", f"{far:08x}")
+                current = tuple(f"{pixel:08x}" for pixel in after)
+                raise AssertionError(
+                    f"gradient pixels {before} did not settle to a solid fill: {current}; "
+                    f"sample origin={(fill_start + inset, sample_y)}, "
+                    f"client={ipc.get_window_debug(slow_id)['client_box']}"
+                ) from error
             print(f"PASS: {'left' if grow_left else 'right'} half grows in sync while its client is paused")
         except Exception:
             session.dump_log()
