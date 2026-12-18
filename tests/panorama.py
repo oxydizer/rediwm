@@ -483,9 +483,16 @@ def test_settings(s):
         return tomllib.loads(path.read_text()).get("compositor", {})
 
     def wait_slider(name, predicate):
-        return wait_for(lambda: predicate(persisted().get(name))
-                        and predicate(ui.find(name, panel="control_center").get("value")),
-                        f"{name} was not saved and applied")
+        def values():
+            node = ui.find(name, panel="control_center")
+            return persisted().get(name), node.get("value")
+
+        try:
+            wait_for(lambda: all(predicate(value) for value in values()),
+                     f"{name} was not saved and applied")
+        except AssertionError:
+            raise AssertionError((name, "saved/live", values(),
+                                  ui.find(name, panel="control_center"))) from None
 
     def set_slider(name, fraction, expected):
         click_setting(name, fraction=fraction)
@@ -523,6 +530,9 @@ def test_settings(s):
 
     path.write_text(path.read_text().replace("panorama_peripheral_height = 20", "panorama_peripheral_height = 100"))
     s.ipc.reload_config()
+    # Reload acknowledges the new model before Settings paints its rebuilt
+    # page. Do not find the next slider in the old page's layout.
+    wait_slider("panorama_peripheral_height", lambda value: value == 100)
 
     set_slider("panorama_zoom", 0.2, 73)
     set_slider("panorama_peripheral_zoom", 0.8, 112)
@@ -533,6 +543,7 @@ def test_settings(s):
 
     path.write_text(path.read_text().replace("panorama_height = 55", "panorama_height = 75"))
     s.ipc.reload_config()
+    wait_slider("panorama_height", lambda value: value == 75)
     screenshot(s, "reloaded-height")
     assert abs(top_border("reloaded-height", w // 10) - usable * .125 * device_scale) <= 3
 
