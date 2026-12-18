@@ -315,7 +315,10 @@ pub fn placeWindow(top: *Top, animate: bool) bool {
     if (top.maximized and !top.fullscreen) if (workspaces.outputFor(top)) |output| {
         box = @import("world/panorama.zig").maximizeBox(top, output, box);
     };
-    if (top.maximized or top.fullscreen) top.setScrollingCover(box, glide) else top.setAutoTile(box, glide);
+    if (top.maximized or top.fullscreen)
+        top.setScrollingCover(box, glide)
+    else
+        top.setAutoTile(box, glide, @import("toplevel/paired_resize.zig").scrollingDirections(top, strip));
     carryDialogs(top, top.x - x, top.y - y, animate);
     return true;
 }

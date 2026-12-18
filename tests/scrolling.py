@@ -2,6 +2,7 @@
 """The scrolling desktop mode, and the tiled layout kept across mode switches."""
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -573,13 +574,14 @@ def border_resize_seam():
         s = Session(tmp, config, env_extra={"REDIWM_THEME": str(tmp / "rediwm-config.toml")})
         try:
             ipc = s.ipc
-            a, b = [s.launch(f"resize-seam-{name}") for name in "ab"]
+            fixture = {"REDIWM_TEST_NO_CHILD": "1", "REDIWM_TEST_FILL": "ff2468ac"}
+            a, b = [s.launch(f"resize-seam-{name}", **fixture) for name in "ab"]
             ipc.focus_window(a)
 
             def focus():
                 assert ipc.get_input_state()["keyboard_focused_window_id"] == a
 
-            def drag(horizontal, cancel=False):
+            def drag(horizontal, cancel=False, pause_client=False):
                 s.settle_all()
                 ax, ay, aw, ah = s.frame(a)
                 bx, by, bw, bh = s.frame(b)
@@ -597,9 +599,18 @@ def border_resize_seam():
                 assert ipc.get_input_state()["cursor_name"] == "grab", ipc.get_input_state()
                 focus()
                 ipc.pointer_button(0x110, True)
+                slow = s.clients["resize-seam-a"]
+                paused = False
+                axis = "width" if horizontal else "height"
+                before = ipc.get_window_debug(a)["client_box"]
+                pixel_points = []
                 try:
                     assert ipc.get_input_state()["cursor_name"] == "grabbing", ipc.get_input_state()
                     focus()
+                    if pause_client:
+                        slow.send_signal(signal.SIGSTOP)
+                        paused = True
+                        os.waitid(os.P_PID, slow.pid, os.WSTOPPED)
                     ipc.move_cursor(*target)
                     if horizontal:
                         expected = ((ax, ay, aw + amount, ah), (bx + amount, by, bw - amount, bh))
@@ -607,13 +618,49 @@ def border_resize_seam():
                         expected = ((ax, ay, aw, ah + amount), (bx, by + amount, bw, bh - amount))
                     wait_for(lambda: (s.frame(a), s.frame(b)) == expected, "seam did not resize both tiles")
                     focus()
+                    if pause_client:
+                        assert ipc.get_window_debug(a)["client_box"][axis] == before[axis]
+                        # Sample inside the newly exposed body and away from
+                        # the pointer. Width and height drags use the same test.
+                        distances = (amount // 4, 3 * amount // 4)
+                        if horizontal:
+                            pixel_points = [(round(before["x"] + before["width"]) + delta, ay + 3 * ah // 4)
+                                            for delta in distances]
+                        else:
+                            pixel_points = [(ax + 3 * aw // 4, round(before["y"] + before["height"]) + delta)
+                                            for delta in distances]
+                        ipc.wait_for_frame()
+                        first, last = sample_pair(pixel_points)
+                        assert first != last, ("expected an unpainted-space gradient", horizontal, first, last)
                     if cancel:
                         ipc.key_press("Escape")
                         wait_for(lambda: (s.frame(a), s.frame(b)) == ((ax, ay, aw, ah), (bx, by, bw, bh)),
                                  "Escape did not restore both tile sizes")
                 finally:
-                    ipc.pointer_button(0x110, False)
+                    try:
+                        ipc.pointer_button(0x110, False)
+                    finally:
+                        if paused:
+                            slow.send_signal(signal.SIGCONT)
                 focus()
+                if pause_client:
+                    wait_for(lambda: ipc.get_window_debug(a)["client_box"][axis] == before[axis] + amount,
+                             "released client did not commit its final tile size")
+                    ipc.move_cursor(ax + aw // 4, ay + ah // 4)
+
+                    def repainted():
+                        ipc.wait_for_frame()
+                        first, last = sample_pair(pixel_points)
+                        return first == last
+
+                    wait_for(repainted, "client paint did not replace the scrolling resize gradient")
+
+            def sample_pair(points):
+                colors = []
+                for point in points:
+                    reply = ipc.sample_pixels(*point)
+                    colors.append(reply.get("SamplePixels", reply)["pixels"][0])
+                return colors
 
             s.settle_all()
             ax, ay, aw, ah = s.frame(a)
@@ -638,7 +685,7 @@ def border_resize_seam():
             wait_for(lambda: rim_glow(left_rim) <= left_rest + 5 and rim_glow(right_rim) <= right_rest + 5,
                      "the facing rims stayed lit")
 
-            drag(horizontal=True)
+            drag(horizontal=True, pause_client=True)
             drag(horizontal=True, cancel=True)
             ipc.action("tiling_action", {"action": "consume_left", "id": b})
             # Strip membership and frame positions update before both XDG
@@ -652,13 +699,13 @@ def border_resize_seam():
                 wait_for(stacked_frames, "clients did not commit the two stacked sizes")
             except AssertionError as error:
                 raise AssertionError(str(error), s.frame(a), s.frame(b), s.workspace(1)["columns"]) from error
-            drag(horizontal=False)
+            drag(horizontal=False, pause_client=True)
         except Exception:
             s.dump_log()
             raise
         finally:
             s.stop()
-    print("PASS: zero-gap Border seam resizes both tiles, preserves focus and cancels cleanly", flush=True)
+    print("PASS: zero-gap Border seam resizes both tiles, preserves focus, cancels cleanly and fills stale horizontal and vertical tiles", flush=True)
 
 
 def border_tiled_drag():

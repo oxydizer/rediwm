@@ -199,8 +199,11 @@ pub fn positionDuringResize(toplevel: *Toplevel) void {
         break :blk peer.snapshot;
     };
     const geom = toplevel.clientGeometry();
-    if (geom.width > 0 and geom.height > 0) {
-        const pos = resize.computeFramePosition(snapshot, geom.width, geom.height);
+    const preview = @import("paired_resize.zig").target(toplevel);
+    const width = if (preview) |size| size.width else geom.width;
+    const height = if (preview) |size| size.height else geom.height;
+    if (width > 0 and height > 0) {
+        const pos = resize.computeFramePosition(snapshot, width, height);
         const initial_x = snapshot.initial_frame_x;
         const initial_y = snapshot.initial_frame_y;
         // The fixed opposite edge is in displayed world coordinates.
@@ -214,8 +217,8 @@ pub fn positionDuringResize(toplevel: *Toplevel) void {
             if (toplevel.tile_target) |*target| {
                 target.x = toplevel.x;
                 target.y = toplevel.y;
-                target.width = geom.width;
-                target.height = geom.height;
+                target.width = width;
+                target.height = height;
             }
         }
     }

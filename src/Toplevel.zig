@@ -156,6 +156,7 @@ inner_border: @import("toplevel/inner_border.zig").State = .{},
 control_band: @import("toplevel/control_band.zig").State = .{},
 border_close: @import("toplevel/border_close.zig").State = .{},
 resize_seam_visual: @import("toplevel/resize_seam_visual.zig").State = .{},
+paired_resize_fill: @import("toplevel/paired_resize.zig").Fill = .{},
 // The outline of a window that draws its own decorations.
 border_rects: [4]*sn.Rect,
 content_tree: *sn.Tree,

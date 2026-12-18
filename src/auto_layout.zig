@@ -218,6 +218,15 @@ pub const Tree = struct {
     pub fn splitFor(tree: *const Tree, key: Key, axis: ?Axis) ?Split {
         return ((tree.root orelse return null).splitFor(key, axis) orelse return null).split;
     }
+    /// Which subtree of the grabbed split contains this member, if any.
+    pub fn splitSide(tree: *const Tree, grabbed: Key, member: Key, axis: Axis) ?Direction {
+        const split = (tree.root orelse return null).splitFor(grabbed, axis) orelse return null;
+        const children = split.children.?;
+        if (children.a.find(member) != null) return if (axis == .horizontal) .left else .up;
+        if (children.b.find(member) != null) return if (axis == .horizontal) .right else .down;
+        return null;
+    }
+
     pub fn setRatio(tree: *Tree, key: Key, axis: Axis, ratio: f64) void {
         if (!std.math.isFinite(ratio)) return;
         const node = (tree.root orelse return).splitFor(key, axis) orelse return;
@@ -446,6 +455,24 @@ test "stable splits, gaps, suspension, overflow and recovery" {
     try tree.sync(testing.allocator, members[0..1], screen, 8);
     try testing.expectEqual(screen.width - 16, tree.rectangle(members[0].key).?.width);
     try testing.expectEqual(std.EnumSet(Direction).full, tree.outerEdges(members[0].key));
+}
+
+test "a split drag identifies both complete subtrees without pulling in outsiders" {
+    var tree: Tree = .{};
+    defer tree.deinit(testing.allocator);
+    const left: Member = .{ .key = .{ .id = 1 } };
+    const upper: Member = .{ .key = .{ .id = 2 } };
+    const lower: Member = .{ .key = .{ .id = 3 } };
+    try tree.insert(testing.allocator, left, null, .horizontal);
+    try tree.insert(testing.allocator, upper, left.key, .horizontal);
+    try tree.insert(testing.allocator, lower, upper.key, .vertical);
+    tree.arrange(&.{ left, upper, lower }, screen, 8);
+    try testing.expectEqual(Direction.left, tree.splitSide(left.key, left.key, .horizontal).?);
+    try testing.expectEqual(Direction.right, tree.splitSide(left.key, upper.key, .horizontal).?);
+    try testing.expectEqual(Direction.right, tree.splitSide(left.key, lower.key, .horizontal).?);
+    try testing.expectEqual(Direction.up, tree.splitSide(upper.key, upper.key, .vertical).?);
+    try testing.expectEqual(Direction.down, tree.splitSide(upper.key, lower.key, .vertical).?);
+    try testing.expect(tree.splitSide(upper.key, left.key, .vertical) == null);
 }
 
 test "rotation, resizing, swapping and bounded clients" {

@@ -156,6 +156,9 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     const geometry_box = toplevel.clientGeometry();
     if (geometry_box.width <= 0 or geometry_box.height <= 0) return;
     defer toplevel.syncSidebarGlass(geometry_box.width, geometry_box.height);
+    const paired = @import("paired_resize.zig");
+    const offset = paired.contentOffset(toplevel, geometry_box);
+    defer paired.syncFill(toplevel, geometry_box) catch {};
 
     const decorated = toplevel.hasServerDecorations();
     const pinned = toplevel.rail.visibility == .always_visible;
@@ -179,7 +182,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         toplevel.last_titlebar = null;
         toplevel.shadow_tree.node.setEnabled(false);
         toplevel.resize_grab.node.setEnabled(false);
-        toplevel.content_tree.node.setPosition(0, 0);
+        toplevel.content_tree.node.setPosition(offset.x, offset.y);
         const animated = visualChromeSize(toplevel, now_ms, geometry_box.width, geometry_box.height);
         toplevel.chrome_width = animated.w;
         toplevel.chrome_height = animated.h;
@@ -291,7 +294,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     if (rebuild_shadow) try toplevel.syncShadow(width, height, radius);
 
     // wlr_scene_xdg_surface_create origin is the geometry top-left.
-    toplevel.content_tree.node.setPosition(toplevel.clientLeft(), toplevel.titlebarHeight());
+    toplevel.content_tree.node.setPosition(toplevel.clientLeft() + offset.x, toplevel.titlebarHeight() + offset.y);
     switch (toplevel.backend) {
         .placeholder => |*placeholder| placeholder.body_rect.setSize(geometry_box.width, geometry_box.height),
         else => {},
@@ -364,6 +367,10 @@ pub fn stretchesTitlebar(toplevel: *const Toplevel, raster: chrome.TitlebarMemo,
 }
 
 pub fn visualChromeSize(toplevel: *Toplevel, now_ms: i64, natural_w: i32, natural_h: i32) struct { w: i32, h: i32 } {
+    if (@import("paired_resize.zig").target(toplevel)) |size| {
+        const frame = toplevel.chromeSizeForClient(size.width, size.height);
+        return .{ .w = frame.w, .h = frame.h };
+    }
     if (toplevel.size_w.settle_ms == 0 and toplevel.size_h.settle_ms == 0) {
         return .{ .w = natural_w, .h = natural_h };
     }

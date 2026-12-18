@@ -216,6 +216,13 @@ fn updatePreview(input: *Input, session: *Self, top: *Top, force: bool) void {
 }
 
 pub fn finish(input: *Input, commit: bool) void {
+    if (commit and input.server.world.workspaces.tiler.idle != null) {
+        const pending = input.tiling_grab orelse return;
+        // The final motion and release can arrive in the same input batch.
+        // Apply the queued split while the grab still identifies the preview.
+        const shared_split = pending.isSeam() or (pending.strip == null and pending.kind == .resize);
+        if (pending.moved and shared_split) input.server.world.workspaces.tiler.flushNow(input.server);
+    }
     var session = input.tiling_grab orelse return;
     input.tiling_grab = null;
     input.cursor_mode = .passthrough;

@@ -110,6 +110,14 @@ pub const ResizeSession = struct {
         return peer.toplevel == toplevel;
     }
 
+    /// Native clients have independent configure/commit pacing. During a
+    /// Classic paired drag their frame geometry instead follows one pointer.
+    pub fn presentsPair(self: *const ResizeSession) bool {
+        if (self.toplevel.server.world.workspaces.mode == .canvas) return false;
+        const peer = self.peer orelse return false;
+        return self.toplevel.backend == .xdg and peer.toplevel.backend == .xdg;
+    }
+
     /// Whether either participant is still waiting for its client configure.
     pub fn hasOutstandingConfigure(self: *const ResizeSession) bool {
         if (self.outstanding_configure != .none) return true;
