@@ -124,6 +124,8 @@ fn calendarNode(cal: *const @import("../calendar.zig").Calendar, path: []const u
     return null;
 }
 
+const tray_menu_widgets = @import("tray_menu_widgets.zig");
+
 const CapturePicker = @import("../screenshot/selector.zig");
 const CaptureToolbar = @import("../screenshot/toolbar.zig");
 
@@ -401,10 +403,11 @@ pub fn buildTaskbarWidgetTree(
     }
 
     // App tray items
-    if (server.tray) |_| {
+    if (server.tray) |tray| {
         for (0..bar.appTrayCount()) |i| {
+            const item = tray.visibleItem(i) orelse continue;
             const abox = bar.appTrayBox(i);
-            const path_str = try std.fmt.allocPrint(allocator, "taskbar/tray/{d}", .{2 + i});
+            const path_str = try std.fmt.allocPrint(allocator, "taskbar/sni/{d}", .{item.id});
             const name_str = try std.fmt.allocPrint(allocator, "tray/{d}", .{2 + i});
             try widgets.append(allocator, .{
                 .id = widgets.items.len + 1,
@@ -412,6 +415,7 @@ pub fn buildTaskbarWidgetTree(
                 .role = "button",
                 .name = name_str,
                 .path = path_str,
+                .semantic_id = try std.fmt.allocPrint(allocator, "sni:{s}{s}", .{ item.owner, item.path }),
                 .box = .{ .x = abox.x - bar.box.x, .y = abox.y - bar.box.y, .width = abox.width, .height = abox.height },
                 .global_box = .{ .x = abox.x, .y = abox.y, .width = abox.width, .height = abox.height },
                 .visible = true,
@@ -659,6 +663,11 @@ pub fn findWidgetNode(
         const box = capturePickerBox(picker) orelse return null;
         return capturePickerNode(picker, box, path, allocator);
     }
+    if (tray_menu_widgets.isPath(path)) {
+        const tray = server.tray orelse return null;
+        if (tray.menu_node == null) return null;
+        return tray_menu_widgets.find(tray, path, allocator);
+    }
     if (isCalendarPath(path)) {
         const cal = server.input.open_calendar orelse return null;
         return calendarNode(cal, path, allocator);
@@ -747,6 +756,14 @@ pub fn resolveWidget(
         const picker = &server.screenshot_selector;
         const box = capturePickerBox(picker) orelse return .panel_not_open;
         const node = try capturePickerNode(picker, box, path, allocator) orelse return .not_found;
+        if (!node.visible) return .not_visible;
+        if (node.is_disabled) return .disabled;
+        return .{ .ok = node };
+    }
+    if (tray_menu_widgets.isPath(path)) {
+        const tray = server.tray orelse return .panel_not_open;
+        if (tray.menu_node == null) return .panel_not_open;
+        const node = try tray_menu_widgets.find(tray, path, allocator) orelse return .not_found;
         if (!node.visible) return .not_visible;
         if (node.is_disabled) return .disabled;
         return .{ .ok = node };

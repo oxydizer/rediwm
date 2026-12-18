@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Real SNI/DBusMenu traffic and taskbar input on an isolated session bus."""
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 
-from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 NAME = 'org.rediwm.TestTray'
 ITEM = '/CustomTray'
@@ -127,22 +129,41 @@ def test(scale):
                 def change(value):
                     subprocess.run(['busctl', '--user', 'call', NAME, ITEM, IFACE, 'Change', 's', value], check=True, capture_output=True)
                 def has_event(s): return events.exists() and s in events.read_text()
-                def click_icon(button=0x110):
-                    b = icons()[0]['box']
-                    ipc.click_at(b['x'] + b['width']//2, b['y'] + b['height']//2, button)
-                def menu_row(n, separators=0):
-                    # Context-menu geometry: 6 px padding, 32 px rows, and 7 px
-                    # for each separator above the row.
-                    b = wait(menu, 'menu is visible')
-                    ipc.click_at(b['x'] + 90, b['y'] + 6 + n * 32 + separators * 7 + 16)
                 wait(lambda: len(icons()) == 1, 'application registered in taskbar')
-                b = icons()[0]['box']
+                owner_type, owner = shlex.split(subprocess.check_output(
+                    ['busctl', '--user', 'call', 'org.freedesktop.DBus', '/org/freedesktop/DBus',
+                     'org.freedesktop.DBus', 'GetNameOwner', 's', NAME], text=True))
+                assert owner_type == 's' and owner.startswith(':'), (owner_type, owner)
+                icon_id = f'sni:{owner}{ITEM}'
+                ui = UIDriver(ipc)
+                output = ipc.get_outputs()[0]
+
+                def center(box):
+                    return box['x'] + box['width'] // 2, box['y'] + box['height'] // 2
+
+                def icon_box():
+                    return ui.panel_target('taskbar', icon_id)['global_box']
+
+                def click_icon(button=0x110):
+                    ui.panel_click('taskbar', icon_id, button=button)
+
+                def click_outside():
+                    # Top-left of this output is outside the bottom-anchored
+                    # tray menu, even while a delayed layout reply is pending.
+                    point = (output['x'] + output['logical_width'] // 8,
+                             output['y'] + output['logical_height'] // 8)
+                    if area := menu():
+                        assert not (area['x'] <= point[0] < area['x'] + area['width'] and
+                                    area['y'] <= point[1] < area['y'] + area['height']), area
+                    ipc.click_at(*point)
+
+                b = icon_box()
                 assert b['x'] + b['width'] <= min(i['box']['x'] for i in bar()['right_items'] if i['box'])
                 click_icon()
                 wait(lambda: has_event('Activate '), 'left click activates app')
                 click_icon(0x112)
                 wait(lambda: has_event('SecondaryActivate '), 'middle click activates secondary action')
-                ipc.move_cursor(b['x'] + 10, b['y'] + 10)
+                ui.panel_hover('taskbar', icon_id)
                 ipc.scroll(0, 30)
                 wait(lambda: has_event('Scroll '), 'scroll forwarded')
                 click_icon(0x111)
@@ -150,17 +171,28 @@ def test(scale):
                 assert menu()['height'] == 147, 'hidden entries excluded'
                 if os.environ.get('REDIWM_TRAY_PREVIEW'):
                     ipc.screenshot(os.environ['REDIWM_TRAY_PREVIEW'] + '-' + scale + '.png')
-                menu_row(1)
+                rows = ipc.get_widget_tree('tray_menu')['widgets']
+                by_id = {row['semantic_id']: row for row in rows if row.get('semantic_id')}
+                assert sorted(by_id) == ['item_1', 'item_2', 'item_4', 'item_5'], rows
+                assert by_id['item_4']['checked'] is True, rows
+                # Intentionally bypass the semantic helper's disabled guard:
+                # the real pointer click must not send an activation event.
+                disabled = by_id['item_2']
+                assert disabled['visible'] and disabled['is_disabled'], disabled
+                box = disabled['global_box']
+                assert box['width'] > 0 and box['height'] > 0, disabled
+                ipc.click_at(*center(box))
                 assert menu(), 'disabled row must leave menu open'
                 assert not has_event('Event '), events.read_text()
-                menu_row(2)
+                ui.panel_click('tray_menu', 'item_4')
                 wait(lambda: has_event("Event (4, 'clicked'"), 'checked action delivered')
                 assert menu() is None
                 click_icon(0x111)
-                menu_row(3, separators=1)
+                wait(menu, 'root menu reopens')
+                ui.panel_click('tray_menu', 'item_5')
                 wait(lambda: has_event('AboutToShow 5'), 'submenu about-to-show')
                 wait(lambda: menu() and menu()['height'] == 76, 'submenu layout')
-                menu_row(1)
+                ui.panel_click('tray_menu', 'item_10')
                 wait(lambda: has_event("Event (10, 'clicked'"), 'submenu action delivered')
                 click_icon(0x111)
                 wait(menu, 'menu reopen')
@@ -172,7 +204,7 @@ def test(scale):
                 time.sleep(.15)
                 click_icon()
                 wait(menu, 'ItemIsMenu opens on left click')
-                ipc.click_at(5, 5)
+                click_outside()
                 wait(lambda: menu() is None, 'outside click dismisses menu')
                 change('Passive')
                 wait(lambda: len(icons()) == 0, 'passive icon hidden')
@@ -183,7 +215,7 @@ def test(scale):
                 shot = runtime / 'tray.png'
                 ipc.screenshot(str(shot))
                 image = Image.open(shot).convert('RGB')
-                b = icons()[0]['box']
+                b = icon_box()
                 px = image.getpixel((round((b['x'] + b['width']/2) * float(scale)), round((b['y'] + b['height']/2) * float(scale))))
                 assert px[1] > 240 and px[0] < 15, px
                 change('fallback')
@@ -214,7 +246,7 @@ def test(scale):
                 change('delay')
                 time.sleep(.15)
                 click_icon(0x111)
-                ipc.click_at(5, 5)
+                click_outside()
                 time.sleep(.4)
                 assert menu() is None, 'late layout reply must not reopen dismissed menu'
                 click_icon(0x111)

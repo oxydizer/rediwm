@@ -571,6 +571,13 @@ verify that it returns to Default immediately while the others remain unchanged;
 then change a global default and check that the reset device inherits it after
 reload, reconnection and restart.
 
+StatusNotifier tray: `python3 tests/tray.py` runs at 1x and 1.5x with a
+private bus and a fixture application. The taskbar widget's semantic ID is
+`sni:<unique bus owner><object path>`. The open `tray_menu` exposes its live
+page by D-Bus menu item ID (for example, `item_4`), with `back` for the
+local submenu navigation row. The disabled-row check sends a real pointer
+click at that row's bounds to verify the fixture receives no event.
+
 Power policy: `python3 tests/power_settings.py` uses private PowerProfiles and
 logind services, fake sysfs events, and a fake brightnessctl. Repeat with
 `REDIWM_TEST_SCALE=1.5`. Also run `tests/idle.py`, `tests/power.py`,
