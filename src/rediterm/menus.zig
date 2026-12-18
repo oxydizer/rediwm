@@ -186,6 +186,42 @@ fn disabled(self: *App, item: Item) bool {
     };
 }
 
+/// Describe the open terminal context menu using the same rows as hit testing.
+pub fn inspectionSnapshot(self: *App, allocator: std.mem.Allocator, titlebar_height: i32, _: u32, _: u32) !ui.client_inspection.Snapshot {
+    const inspection = ui.client_inspection;
+    const title: f64 = @floatFromInt(titlebar_height);
+    const zero: inspection.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 };
+    var result: inspection.Snapshot = .{
+        .width = self.w,
+        .height = self.h + titlebar_height,
+        .scale = self.scale,
+        .folder = "",
+        .list_view = false,
+        .location_field = zero,
+        .toolbar = &.{},
+        .breadcrumbs = &.{},
+        .sidebar_rows = &.{},
+        .viewport = .{ .x = 0, .y = title, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) },
+        .entries = &.{},
+        .entries_offset = 0,
+        .entries_total = 0,
+    };
+    if (self.menu.kind != .terminal or self.close_dialog.target != null or self.suspended or self.closed) return result;
+
+    const panel = mainPanel(self, .terminal);
+    const rows = try allocator.alloc(inspection.MenuRow, panel.items.len);
+    for (panel.items, rows, 0..) |item, *row, i| {
+        const box = rowFor(panel.box, panel.items.len, i);
+        row.* = .{
+            .id = @tagName(item),
+            .rect = .{ .x = box.x, .y = box.y + title, .w = box.w, .h = box.h },
+            .enabled = box.w > 0 and box.h > 0 and !disabled(self, item),
+        };
+    }
+    result.menu = .{ .kind = "terminal_context", .rows = rows };
+    return result;
+}
+
 pub fn activate(self: *App, item: Item) void {
     if (disabled(self, item)) return;
     if (item == .options) return showOptions(self);

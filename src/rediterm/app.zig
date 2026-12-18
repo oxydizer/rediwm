@@ -34,6 +34,8 @@ pub const pad = 6;
 pub const wheel_step = 7.5;
 
 pub const App = struct {
+    pub const inspectionSnapshot = menus.inspectionSnapshot;
+
     // Read and written by the window host.
     w: i32 = 760,
     h: i32 = 460,

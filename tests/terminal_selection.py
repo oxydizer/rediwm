@@ -10,6 +10,7 @@ import time
 from PIL import Image
 
 from ipc_client import stop_process
+from ui_driver import UIDriver
 from xwayland_support import wait_for
 
 CTRL, SHIFT, SPACE, ESCAPE = 29, 42, 57, 1
@@ -148,16 +149,17 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         wait_for(lambda: read_selection(True) == b"three", "turning auto copy off changed primary selection")
         assert read_selection(False) == b"kept clipboard", "auto copy stayed enabled"
 
-        x, y = client["x"] + 160, client["y"] + 66
-        ipc.click_at(x, y, button=0x111)
+        # Open the context menu on the selected terminal cell.
+        ui = UIDriver(ipc)
+        ipc.click_at(*three, button=0x111)
         ipc.wait_for_frame()
-        ipc.click_at(x + 40, y + 22)  # Copy.
+        ui.client_click(wid, {"menu": "copy"})
         wait_for(lambda: read_selection(False) == b"three", "context menu did not copy the selection")
 
         before = pasted()
-        ipc.click_at(x, y, button=0x111)
+        ipc.click_at(*three, button=0x111)
         ipc.wait_for_frame()
-        ipc.click_at(x + 40, y + 54)  # Paste.
+        ui.client_click(wid, {"menu": "paste"})
         wait_for(lambda: pasted() == before + b"three", "context menu did not paste into the PTY")
 
         own_selection("other client", primary=True)
@@ -319,7 +321,7 @@ def check_links_and_scrollbar(ipc, work, launch, windows, title, env):
             ipc.wait_for_frame()
             ipc.click(button=0x111)  # Reopen without moving off the link.
             ipc.wait_for_frame()
-            ipc.click_at(point[0] + 40, point[1] + 86)
+            UIDriver(ipc).client_click(wid, {"menu": "copy_link"})
 
             def clipboard():
                 return subprocess.run(["wl-paste", "--no-newline"], env=env, capture_output=True, timeout=3).stdout
