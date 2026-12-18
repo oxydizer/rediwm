@@ -312,7 +312,7 @@ def run_session(fixture, restart):
         ui = UIDriver(ipc)
         ipc.action("open_control_center")
         ui.wait_settled("control_center")
-        ui.click("Input", panel="control_center")
+        ui.click("control_center/settings_sidebar/nav/input", panel="control_center")
         ui.wait_settled("control_center")
         fixture.select(ui, ipc, 0)
         state = fixture.state()

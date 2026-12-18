@@ -284,7 +284,7 @@ def run_session(fixture, ipc, restart):
     ui = UIDriver(ipc)
     ipc.action("open_control_center")
     ui.wait_settled("control_center")
-    ui.click("Input", panel="control_center")
+    ui.click("control_center/settings_sidebar/nav/input", panel="control_center")
     ui.wait_settled("control_center")
     assert ui.find("touch_device")["selected_index"] is not None
     select_option(ui, ipc, "touch_output", option_index(ui, "touch_output", "HEADLESS-1"))

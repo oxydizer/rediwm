@@ -293,7 +293,7 @@ def test_settings(tmp):
             assert indicator(ipc) is None, "one layout shows no automatic indicator"
             ipc.action("open_control_center")
             ui.wait_settled("control_center")
-            ui.click("Region & Language", panel="control_center")
+            ui.click("control_center/settings_sidebar/nav/region", panel="control_center")
             ui.wait_settled("control_center")
             ui.scroll_into_view("input_source_add")
             assert ui.find("input_source_0", panel="control_center")
