@@ -696,6 +696,7 @@ fn searchField(section: *Section, cc: *panel.ControlCenter) !W {
     section.search_field.kind.text_input.placeholder = i18n.tr("Search shortcuts…");
     section.search_field.kind.text_input.field.trailing = if (has_query) .accessory else .none;
     section.search_clear = button(cc, 0, i18n.tr("Clear shortcut search"), .close, clearSearch);
+    section.search_clear.automation_id = "shortcut_search_clear";
     section.search_field.children = if (has_query) (&section.search_clear)[0..1] else &.{};
     return .{ .kind = .container, .width = .{ .percent = 1 }, .children = (&section.search_field)[0..1] };
 }
@@ -847,7 +848,16 @@ fn appendSlotRow(
         .height = .{ .fixed = 1 },
         .width = .{ .percent = 1 },
     });
+    // A payload-free action needs no labels or user command data to scope
+    // its primary and alternate controls in the widget tree.
+    const automation_id: ?[]const u8 = switch (action_target.action) {
+        inline else => |payload, tag| if (@TypeOf(payload) == void)
+            try std.fmt.allocPrint(a, "shortcut_action_{s}", .{@tagName(tag)})
+        else
+            null,
+    };
     try rows.append(a, .{
+        .automation_id = automation_id,
         .kind = .container,
         .direction = .row,
         .height = .{ .fixed = 60 },

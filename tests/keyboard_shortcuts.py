@@ -8,6 +8,7 @@ import time
 import tomllib
 
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 
 def desktop_mode():
@@ -788,6 +789,23 @@ def run_reload_callbacks():
     print(f"PASS: {mode} shortcut callbacks preserve their targets across reload")
 
 
+def click_shortcut_control(ui, identity, *, action=None):
+    """Click an exact Settings control, optionally scoped to a shortcut action."""
+    panel = "control_center"
+    scope = "settings_sidebar" if identity in ("shortcuts", "general") else "settings_content"
+    parents = [scope]
+    if action is not None:
+        parents.append(f"shortcut_action_{action}")
+    candidates = [
+        node for node in ui.ipc.get_widget_tree(panel)["widgets"]
+        if identity in (node.get("name"), node.get("semantic_id"))
+        and all(parent in (node.get("path") or "").split("/")[:-1] for parent in parents)
+    ]
+    assert len(candidates) == 1, f"Expected one Settings control {identity!r} under {parents}, found {len(candidates)}"
+    ui.panel_click(panel, candidates[0]["path"])
+    time.sleep(.15)
+
+
 def run_text_shortcut_priority():
     mode = desktop_mode()
     workspace = mode in ("tiling", "scrolling")
@@ -809,13 +827,10 @@ def run_text_shortcut_priority():
                 def widgets():
                     return ipc.get_widget_tree("control_center")["widgets"]
 
-                def click(label):
-                    widget = next(w for w in widgets() if label in (w["label"], w["name"]))
-                    box = widget["box"]
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(.15)
+                ui = UIDriver(ipc)
+
+                def click(identity, *, action=None):
+                    click_shortcut_control(ui, identity, action=action)
 
                 def modified_key(modifier, key):
                     ipc.key(modifier, True)
@@ -855,7 +870,7 @@ def run_text_shortcut_priority():
                 assert modified.read_text() == "hit"
                 assert not marker.exists()
 
-                click("Clear shortcut search")
+                click("shortcut_search_clear")
                 ipc.type_text("original-marker")
                 time.sleep(.15)
                 click("shortcut_command")
@@ -871,15 +886,15 @@ def run_text_shortcut_priority():
                 click("shortcut_search")
                 assert tomllib.loads(path.read_text())["shortcut_commands"]["demo"] == "z"
 
-                click("Clear shortcut search")
+                click("shortcut_search_clear")
                 ipc.type_text("Alt+F12")
                 time.sleep(.15)
                 click("shortcut_command")
                 ipc.key_down_up(1)
                 time.sleep(.15)
                 assert any(w["name"] == "shortcut_command" for w in widgets())
-                click("Clear shortcut search")
-                click("Super+q")
+                click("shortcut_search_clear")
+                click("shortcut_primary", action="close_window")
                 modified_key(125, "z")
                 assert any(w["label"] == "Super+z" for w in widgets())
                 ipc.key_down_up(1)
@@ -925,14 +940,10 @@ def run_temporary_mode():
                         assert rows[0]["layout"] == "split", rows
                     assert disk()["compositor"]["desktop_mode"] == saved
 
-                def click(label):
-                    tree = ipc.get_widget_tree("control_center")["widgets"]
-                    widget = next(w for w in tree if label in (w["label"], w["name"]))
-                    box = widget["box"]
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(.15)
+                ui = UIDriver(ipc)
+
+                def click(identity, *, action=None):
+                    click_shortcut_control(ui, identity, action=action)
 
                 expect_mode(persisted, persisted)
                 ipc.action("set_desktop_mode", {"mode": temporary, "persist": False})
@@ -943,14 +954,14 @@ def run_temporary_mode():
                 time.sleep(.3)
                 click("shortcuts")
                 click("shortcut_search")
-                ipc.type_text("Close Window")
+                ipc.type_text("Super+q")
                 time.sleep(.15)
-                click("Super+q")
+                click("shortcut_primary", action="close_window")
                 ipc.key(125, True)
                 ipc.key_press("F12")
                 ipc.key(125, False)
                 time.sleep(.15)
-                click("Save shortcut")
+                click("save")
                 time.sleep(.6)
                 expect_mode(temporary, persisted)
 
