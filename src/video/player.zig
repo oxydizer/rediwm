@@ -328,11 +328,11 @@ const Player = struct {
         const pipe = self.pipe orelse return;
         if (input.audio_menu) {
             input.audio_menu = false;
-            var names: [max_audio_tracks][]const u8 = undefined;
+            var options: [max_audio_tracks]@import("subtitle_menu.zig").Track = undefined;
             const tracks = pipe.media.tracks;
-            const count = @min(tracks.len, names.len);
-            for (tracks[0..count], 0..) |*track, i| names[i] = track.name();
-            input.showAudioMenu(names[0..count], self.audio_track);
+            const count = @min(tracks.len, options.len);
+            for (tracks[0..count], 0..) |*track, i| options[i] = .{ .label = track.name(), .stream_index = track.index };
+            input.showAudioMenu(options[0..count], self.audio_track);
         }
         if (input.audio_pick) |index| {
             input.audio_pick = null;

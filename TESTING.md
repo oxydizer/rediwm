@@ -288,6 +288,10 @@ fallback, frame steps, keyframe scrubbing, volume and mute, playback rate
 and idle threads. It checks external SRT selection, multiline captions and
 cue changes between video frames. It drives the real Files chooser and a Wayland
 URI-list source, checks the fullscreen cursor and inspects the player’s idle inhibitor.
+Video controls use the client inspection tree: toolbar IDs include `seek`,
+`play`, `volume`, `fullscreen` and `open`; subtitle rows expose action IDs.
+Audio rows use the media stream ID (`stream_<index>` from FFmpeg), independent
+of their menu order. Repeat with `REDIWM_TEST_SCALE=1.5` for a fractional layout.
 Use `WLR_RENDER_DRM_DEVICE` to select each GPU on a hybrid system.
 `python3 tests/video.py` runs the silent subset with the installed player.
 

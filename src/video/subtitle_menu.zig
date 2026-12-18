@@ -7,6 +7,7 @@ const Widget = ui.layout.Widget;
 pub const Action = enum { menu, off, track, load };
 /// Audio tracks listed at most; the strip has little room above it.
 pub const max_audio_tracks = 8;
+pub const Track = struct { label: []const u8, stream_index: c_int };
 
 pub const Menu = struct {
     open: bool = false,
@@ -22,6 +23,7 @@ pub const Menu = struct {
     audio: bool = false,
     /// Index of the audio track picked.
     audio_choice: ?usize = null,
+    stream_indices: [max_audio_tracks]c_int = undefined,
 
     fn heading(title: []const u8) Widget {
         return .{
@@ -36,18 +38,20 @@ pub const Menu = struct {
         };
     }
 
-    /// `names` are the track labels; `selected` is the one in use.
-    pub fn showAudio(self: *Menu, names: []const []const u8, selected: ?usize) void {
+    /// `selected` is the track in use. Inspection identifies rows by stream.
+    pub fn showAudio(self: *Menu, tracks: []const Track, selected: ?usize) void {
         self.open = true;
         self.audio = true;
         self.rows[0] = heading(tr("Audio track"));
         var count: usize = 1;
-        if (names.len == 0) {
+        if (tracks.len == 0) {
             self.rows[count] = self.option(0, tr("No audio"), true, null);
+            self.stream_indices[0] = -1;
             count += 1;
         }
-        for (names[0..@min(names.len, max_audio_tracks)], 0..) |label, i| {
-            self.rows[count] = self.option(i, label, selected == i, null);
+        for (tracks[0..@min(tracks.len, max_audio_tracks)], 0..) |track, i| {
+            self.rows[count] = self.option(i, track.label, selected == i, null);
+            self.stream_indices[i] = track.stream_index;
             count += 1;
         }
         self.root.children = self.rows[0..count];

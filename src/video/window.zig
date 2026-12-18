@@ -7,6 +7,7 @@ const wp = @import("wayland").client.wp;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
 const zwp = @import("wayland").client.zwp;
+const Inspection = @import("ui").client_inspection;
 const Osd = @import("osd.zig").Osd;
 const Drop = @import("drop.zig").Drop;
 const Feedback = @import("feedback.zig").Feedback;
@@ -38,6 +39,7 @@ pub const Window = struct {
     ten_bit: bool = false,
     input: Input = .{},
     osd: Osd = .{},
+    inspection: Inspection = .{},
     subtitles: @import("subtitle_overlay.zig").Overlay = .{},
     drop: Drop = .{},
     scales: ?*wp.FractionalScaleManagerV1 = null,
@@ -104,6 +106,7 @@ pub const Window = struct {
     pub fn map(self: *Window, title: []const u8, app_id: [:0]const u8) !void {
         const compositor = self.compositor.?;
         self.root = try compositor.createSurface();
+        self.inspection.attach(self.root, self, onInspection);
         self.root_viewport = try self.viewporter.?.getViewport(self.root);
         self.black = try self.single_pixel.?.createU32RgbaBuffer(0, 0, 0, std.math.maxInt(u32));
         self.video = try compositor.createSurface();
@@ -166,6 +169,7 @@ pub const Window = struct {
         if (self.video_hint) |hint| hint.destroy();
         if (self.content_manager) |mgr| mgr.destroy();
         self.drop.deinit();
+        self.inspection.deinit();
         self.osd.deinit();
         self.subtitles.deinit();
         if (self.scales) |mgr| mgr.destroy();
@@ -267,10 +271,20 @@ pub const Window = struct {
         self.root.commit();
     }
 
+    fn onInspection(ctx: *anyopaque, serial: u32, _: u32, _: u32) void {
+        const self: *Window = @ptrCast(@alignCast(ctx));
+        var arena = std.heap.ArenaAllocator.init(a);
+        defer arena.deinit();
+        const allocator = arena.allocator();
+        const snapshot = self.osd.snapshot(allocator, self.width, self.height) catch return;
+        _ = self.inspection.answer(serial, &snapshot, allocator);
+    }
+
     fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Window) void {
         switch (event) {
             .global => |global| {
                 const iface = std.mem.span(global.interface);
+                self.inspection.bind(registry, global.name, iface, global.version);
                 self.input.cursor.bind(registry, global.name, iface, global.version);
                 if (std.mem.eql(u8, iface, "wp_content_type_manager_v1")) {
                     self.content_manager = registry.bind(global.name, wp.ContentTypeManagerV1, 1) catch null;

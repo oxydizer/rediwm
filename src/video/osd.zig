@@ -9,6 +9,7 @@ const BufferPool = @import("app_kit").window_buffer.Pool;
 const tr = @import("app_kit").i18n.tr;
 const now = @import("clock.zig").now;
 const Widget = ui.layout.Widget;
+const inspection = @import("ui").client_inspection;
 const subtitles = @import("subtitle_menu.zig");
 const ns = std.time.ns_per_s;
 const Item = enum(usize) { elapsed, seek, remaining, play, mute, volume, percent, open, subtitles, audio, fullscreen, notice };
@@ -226,11 +227,11 @@ pub const Osd = struct {
         ui.arrange.arrange(self.get(id), x, self.root.computed_y + y, @max(0, w), @max(0, h));
     }
 
-    fn menuSpace(self: *Osd) i32 {
+    fn menuSpace(self: *const Osd) i32 {
         return if (self.menu.open) @min(self.y, self.menu.height() + 5) else 0;
     }
 
-    pub fn top(self: *Osd) i32 {
+    pub fn top(self: *const Osd) i32 {
         return self.y - self.menuSpace();
     }
 
@@ -285,6 +286,70 @@ pub const Osd = struct {
         if (self.menu.open) self.menu.layout(if (self.menu.audio) audio_x + button_w else sub_x + sub_w, width, self.root.computed_y + height);
     }
 
+    /// Describe the retained dispatcher geometry in root-surface pixels.
+    /// While a menu owns input, report its choices instead of the toolbar.
+    pub fn snapshot(self: *const Osd, allocator: std.mem.Allocator, w: i32, h: i32) !inspection.Snapshot {
+        var result: inspection.Snapshot = .{
+            .width = w,
+            .height = h,
+            .scale = 1, // The root surface and all reported rects are logical.
+            .folder = "",
+            .list_view = false,
+            .location_field = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+            .toolbar = &.{},
+            .breadcrumbs = &.{},
+            .sidebar_rows = &.{},
+            .viewport = .{ .x = 0, .y = 0, .w = @floatFromInt(w), .h = @floatFromInt(h) },
+            .entries = &.{},
+            .entries_offset = 0,
+            .entries_total = 0,
+        };
+        if (!self.visible or !self.attached or self.position_dirty) return result;
+        const origin_x: f64 = @floatFromInt(self.x);
+        const origin_y: f64 = @floatFromInt(self.top());
+        if (self.menu.open) {
+            var rows: std.ArrayList(inspection.MenuRow) = .empty;
+            for (self.menu.root.children) |*row| {
+                if (row.kind != .button or row.computed_width <= 0 or row.computed_height <= 0) continue;
+                const action = row.kind.button;
+                const id = if (!self.menu.audio)
+                    @tagName(@as(subtitles.Action, @fromBackingInt(@intCast(action.id))))
+                else if (self.menu.stream_indices[action.id] < 0)
+                    "no_audio"
+                else
+                    try std.fmt.allocPrint(allocator, "stream_{d}", .{self.menu.stream_indices[action.id]});
+                try rows.append(allocator, .{ .id = id, .rect = widgetRect(row, origin_x, origin_y), .enabled = action.state != .disabled and !std.mem.eql(u8, id, "no_audio") });
+            }
+            result.menu = .{ .kind = if (self.menu.audio) "audio_tracks" else "subtitles", .rows = try rows.toOwnedSlice(allocator) };
+        } else {
+            var controls: std.ArrayList(inspection.Control) = .empty;
+            for (self.root.children) |*widget| {
+                const id = switch (widget.kind) {
+                    .button => |action| action.id,
+                    .slider => |slider| slider.id,
+                    else => continue,
+                };
+                if (widget.computed_width <= 0 or widget.computed_height <= 0) continue;
+                const enabled = switch (widget.kind) {
+                    .button => |action| action.state != .disabled,
+                    .slider => |slider| !slider.disabled,
+                    else => unreachable,
+                };
+                try controls.append(allocator, .{
+                    .id = @tagName(@as(Item, @fromBackingInt(id))),
+                    .rect = widgetRect(widget, origin_x, origin_y),
+                    .enabled = enabled,
+                });
+            }
+            result.toolbar = try controls.toOwnedSlice(allocator);
+        }
+        return result;
+    }
+
+    fn widgetRect(widget: *const Widget, x: f64, y: f64) inspection.Rect {
+        return .{ .x = x + widget.computed_x, .y = y + widget.computed_y, .w = widget.computed_width, .h = widget.computed_height };
+    }
+
     fn localX(self: *Osd) f32 {
         return self.mouse_x - @as(f32, @floatFromInt(self.x));
     }
@@ -310,10 +375,10 @@ pub const Osd = struct {
         self.reveal();
     }
 
-    pub fn showAudioMenu(self: *Osd, names: []const []const u8, selected: ?usize) void {
+    pub fn showAudioMenu(self: *Osd, tracks: []const subtitles.Track, selected: ?usize) void {
         self.cancelPress();
         self.click_at = null;
-        self.menu.showAudio(names, selected);
+        self.menu.showAudio(tracks, selected);
         self.position_dirty = true;
         self.layout();
         self.reveal();

@@ -1,4 +1,5 @@
 """Controls and local file handoff on the private compositor from video.py."""
+import json
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,7 @@ import time
 
 from PIL import ImageChops
 
+from ui_driver import UIDriver
 from video import BIN, ROOT, PLAYER, capture, check_idle, playing, reference, wait
 
 
@@ -25,6 +27,47 @@ def open_shortcut(ipc):
     ipc.key(29, True)
     ipc.key_down_up(24)
     ipc.key(29, False)
+
+
+def choose_file(ui, dialog, name):
+    wait(lambda: any(entry["name"] == name for entry in ui.client_snapshot(dialog)["entries"]),
+         f"{name!r} in the Files chooser")
+    ui.client_click(dialog, {"entry": {"name": name}})
+    ui.client_click(dialog, {"chooser": "accept"})
+
+
+class VideoControls:
+    def __init__(self, ipc, window):
+        self.ipc, self.window = ipc, window
+        self.ui = UIDriver(ipc)
+
+    def snapshot(self):
+        return self.ui.client_snapshot(self.window)
+
+    def picture_point(self, x=.18, y=.15):
+        # Motion or clicks on the picture (not the OSD) exercise video-area
+        # behavior. Resolve the content bounds again after a fullscreen change.
+        viewport = self.snapshot()["viewport"]
+        return self.ui.client_point(self.window, {"rect": viewport}, at={"x": x, "y": y})
+
+    def reveal(self):
+        if not self.snapshot()["toolbar"]:
+            # Send motion even if the pointer is still at an earlier reveal point.
+            self.ipc.move_cursor(*self.picture_point())
+            self.ipc.move_cursor(*self.picture_point(x=.24))
+            wait(lambda: self.snapshot()["toolbar"], "Video controls in the inspection tree")
+
+    def click(self, identity):
+        self.reveal()
+        self.ui.client_click(self.window, identity)
+
+    def open_menu(self, control, kind):
+        self.click(control)
+        wait(lambda: (self.snapshot().get("menu") or {}).get("kind") == kind,
+             f"Video {kind} menu in the inspection tree")
+
+    def choose(self, identity):
+        self.ui.client_click(self.window, {"menu": identity})
 
 
 def controls(ipc, env, tmp, fixture):
@@ -68,11 +111,10 @@ def controls(ipc, env, tmp, fixture):
         ipc.key_down_up(52)
         at(3)
         assert ".set_timestamp(" not in log.read_text(), "paused frame steps should be immediate"
-        box = ipc.get_window_debug(win)["client_box"]
-        x, y, w, h = [round(box[k]) for k in ("x", "y", "width", "height")]
+        osd = VideoControls(ipc, win)
         # A stopped video is flat. Painting the controls changes only the
         # bottom strip, and detaching the subsurface restores every pixel.
-        ipc.move_cursor(x + 50, y + 36)
+        ipc.move_cursor(*osd.picture_point())
         def bar_visible():
             im = shot()
             strip = im.crop((im.width // 8, im.height * 3 // 4, im.width * 7 // 8, im.height - 15))
@@ -84,35 +126,41 @@ def controls(ipc, env, tmp, fixture):
         ipc.key_down_up(108)
         wait(lambda: ImageChops.difference(base, shot()).getbbox(), "volume readout changed")
         wait(lambda: not bar_visible(), "OSD auto-hide", timeout=5)
-        ipc.move_cursor(x + w // 2, y + h - 56)
-        wait(bar_visible, "controls revealed")
-        ipc.click()
+        osd.click("seek")
         at(6)  # seek rail midpoint
+        osd.reveal()
+        rail = osd.ui.client_locate(win, "seek")
+        midpoint = osd.ui.client_point(win, rail)
+        toward_end = osd.ui.client_point(win, rail, at={"x": .65})
+        ipc.move_cursor(*midpoint)
         ipc.pointer_button(272, True)
-        ipc.move_cursor(x + w // 2 + 24, y + h - 56)
-        time.sleep(.15)
-        ipc.move_cursor(x + w // 2, y + h - 56)
-        ipc.pointer_button(272, False)
+        try:
+            ipc.move_cursor(*toward_end)
+            time.sleep(.15)
+            ipc.move_cursor(*midpoint)
+        finally:
+            ipc.pointer_button(272, False)
         at(6)
         before = shot().getpixel((base.width // 2, base.height // 3))
-        ipc.scroll(0, -10)
+        osd.reveal()
+        osd.ui.client_scroll(win, "seek", dy=-10)
         wait(lambda: abs(shot().getpixel((base.width // 2, base.height // 3))[0] - before[0]) > 12,
              "wheel over seek rail")
-        ipc.click_at(x + 38, y + h - 27)  # play button
+        osd.click("play")
         wait(lambda: inhibitor(ipc), "playing video idle inhibitor")
-        ipc.click_at(x + 50, y + 36)  # single click on picture
+        ipc.click_at(*osd.picture_point())  # single click on picture
         wait(lambda: not inhibitor(ipc), "pause releases inhibitor")
         ipc.click()
         ipc.click()
         wait(lambda: ipc.get_window_debug(win)["fullscreen"], "double click fullscreen")
         assert not inhibitor(ipc), "double click also toggled playback"
         wait(lambda: re.search(r'wl_pointer#\d+\.set_cursor\(\d+, (?:nil|null),', log.read_text()), "hidden fullscreen cursor", timeout=5)
-        ipc.move_cursor(150, 130)
+        ipc.move_cursor(*osd.picture_point())
         wait(lambda: 'set_shape' in log.read_text().rsplit('set_cursor', 1)[-1], "cursor restored on motion")
         ipc.key_down_up(1)
         wait(lambda: not ipc.get_window_debug(win)["fullscreen"], "Escape")
         ipc.wait_for("window_geometry_settled", window_id=win)
-        ipc.click_at(x + w - 31, y + h - 30)
+        osd.click("fullscreen")
         wait(lambda: ipc.get_window_debug(win)["fullscreen"], "fullscreen icon")
         ipc.key_down_up(1)
         wait(lambda: not ipc.get_window_debug(win)["fullscreen"], "return to window")
@@ -124,15 +172,11 @@ def controls(ipc, env, tmp, fixture):
         wait(lambda: not chooser(ipc), "canceled chooser closes")
         assert next(v["title"] for v in ipc.get_windows() if v["id"] == win) == clip.name
         ipc.focus_window(win)
-        box = ipc.get_window_debug(win)["client_box"]
-        ipc.move_cursor(round(box["x"] + box["width"] - 142), round(box["y"] + box["height"] - 27))
-        wait(bar_visible, "open button")
-        ipc.click()
+        osd.click("open")
         dialog = wait(lambda: chooser(ipc), "Open button launches chooser")
         ipc.focus_window(dialog)
         ipc.wait_for("window_geometry_settled", window_id=dialog)
-        ipc.key_down_up(108)  # first matching file in the movie's folder
-        ipc.key_down_up(28)
+        choose_file(osd.ui, dialog, chosen.name)
         try:
             wait(lambda: next(v["title"] for v in ipc.get_windows() if v["id"] == win) == chosen.name, "chosen video in same window")
         except AssertionError:
@@ -153,11 +197,11 @@ def controls(ipc, env, tmp, fixture):
             with playing(ipc, env, tmp, fixture, ["--hwdec=no", "--paused", clip]) as (win, _, log):
                 ipc.focus_window(win)
                 if mode == "boost":
-                    box = ipc.get_window_debug(win)["client_box"]
                     # Use the volume slider, then wheel outside the seek bar
                     # and press Up enough times to pass its upper limit.
-                    ipc.click_at(round(box["x"] + 125), round(box["y"] + box["height"] - 27))
-                    ipc.scroll(0, 10)
+                    osd = VideoControls(ipc, win)
+                    osd.click("volume")
+                    osd.ui.client_scroll(win, "volume", dy=10)
                     for _ in range(32):
                         ipc.key_down_up(103)
                 elif mode == "mute":
@@ -197,14 +241,12 @@ def check_audio_tracks(ipc, env, tmp, binary):
         assert m, log.read_text()[-2000:]
         return int(m[1])
 
-    def choose(win, row):
-        box = ipc.get_window_debug(win)["client_box"]
-        right = round(box["x"] + box["width"])
-        bottom = round(box["y"] + box["height"])
-        ipc.click_at(right - 68, bottom - 30)  # audio track button
-        time.sleep(.3)
-        ipc.click_at(right - 130, bottom - (145 if row == 0 else 111))
-        time.sleep(.2)
+    # Resolve the audible fixture stream from the container, not its row.
+    streams = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+         "stream=index:stream_tags=language", "-of", "json", clip], text=True)
+    [tone] = [stream["index"] for stream in json.loads(streams)["streams"]
+              if stream.get("tags", {}).get("language") == "spa"]
 
     for paused in (False, True):
         args = ["--hwdec=no", clip] if not paused else ["--hwdec=no", "--paused", clip]
@@ -213,7 +255,9 @@ def check_audio_tracks(ipc, env, tmp, binary):
             if not paused:
                 wait(lambda: inhibitor(ipc), "playing the silent default track")
                 time.sleep(.5)
-            choose(win, 1)
+            osd = VideoControls(ipc, win)
+            osd.open_menu("audio", "audio_tracks")
+            osd.choose(f"stream_{tone}")
             if paused:
                 ipc.key_down_up(57)
                 wait(lambda: inhibitor(ipc), "resume after choosing a track")
@@ -233,10 +277,7 @@ def check_empty_launch(ipc, env, tmp, binary, sender):
         assert not chooser(ipc) and not inhibitor(ipc)
         assert "decoding " not in log.read_text()
         check_idle(proc, .5)
-        box = ipc.get_window_debug(win)["client_box"]
-        # The empty window shows the usual bottom controls; Open File is the
-        # button left of Subtitles.
-        ipc.click_at(round(box["x"] + box["width"] / 2 + 120), round(box["y"] + box["height"] - 30))
+        VideoControls(ipc, win).click("open")
         dialog = wait(lambda: chooser(ipc), "Open File button in the empty window's controls")
         ipc.focus_window(dialog)
         ipc.key_down_up(1)
@@ -248,8 +289,7 @@ def check_empty_launch(ipc, env, tmp, binary, sender):
         dialog = wait(lambda: chooser(ipc), "Ctrl+O in empty window")
         ipc.focus_window(dialog)
         ipc.wait_for("window_geometry_settled", window_id=dialog)
-        ipc.key_down_up(108)
-        ipc.key_down_up(28)
+        choose_file(UIDriver(ipc), dialog, movie.name)
         wait(lambda: any(v["id"] == win and v["title"] == movie.name for v in ipc.get_windows()), "first movie in the launcher window")
         wait(lambda: inhibitor(ipc), "first movie plays")
 
@@ -295,25 +335,33 @@ def check_subtitles(ipc, env, tmp, binary):
             rows = center.point(lambda luma: 255 if luma > 185 else 0).getprojection()[1]
             return sum(bright and (y == 0 or not rows[y - 1]) for y, bright in enumerate(rows)), bar
 
-        box = ipc.get_window_debug(win)["client_box"]
-        right = round(box["x"] + box["width"])
-        bottom = round(box["y"] + box["height"])
+        osd = VideoControls(ipc, win)
 
         def menu_visible():
-            im = capture(ipc, win, tmp / "subtitle-menu.png")
-            return max(im.getpixel((im.width - round(126 * scale), im.height - round(111 * scale)))[:3]) > 12
+            return (osd.snapshot().get("menu") or {}).get("kind") == "subtitles"
 
         def open_menu():
-            ipc.click_at(right - 105, bottom - 30)
-            wait(menu_visible, "subtitle menu above the controls")
+            osd.open_menu("subtitles", "subtitles")
 
         assert lines()[0] == 0, "sidecar should start off"
         open_menu()
-        ipc.click_at(round(box["x"] + 40), round(box["y"] + 15))
-        wait(lambda: not menu_visible(), "outside click dismisses subtitle menu")
+        # Check painted visibility as well as input state. Sample the same
+        # point before and after dismissal, inside the live Off row.
+        row = osd.ui.client_locate(win, {"menu": "off"})
+        px, py = osd.ui.client_point(win, row, at={"x": .2})
+        out = ipc.get_outputs()[0]
+        def menu_painted():
+            sample = ipc.sample_pixels(round((px - out["x"]) * out["scale"]),
+                                       round((py - out["y"]) * out["scale"]), 3, 3)
+            return any(max((pixel >> shift) & 255 for shift in (0, 8, 16)) > 12
+                       for pixel in sample["pixels"])
+
+        wait(menu_painted, "subtitle menu painted above the controls")
+        ipc.click_at(*osd.picture_point())
+        wait(lambda: not menu_visible() and not menu_painted(), "outside click dismisses subtitle menu")
         check_idle(proc, .4)  # dismissal must not play the movie
         open_menu()
-        ipc.click_at(right - 130, bottom - 145)  # matching film.srt
+        osd.choose("track")  # matching film.srt
         wait(lambda: lines() == (2, True), "two subtitle lines above the controls")
         wait(lambda: lines() == (2, False), "subtitle persists after controls hide")
         check_idle(proc, .4)
@@ -328,18 +376,17 @@ def check_subtitles(ipc, env, tmp, binary):
         open_menu()
         if keep := os.environ.get("REDIWM_TEST_LOG_DIR"):
             capture(ipc, win, Path(keep) / "video-subtitle-menu.png")
-        ipc.click_at(right - 130, bottom - 178)  # Off
+        osd.choose("off")
         wait(lambda: lines()[0] == 0, "disable subtitles")
         ipc.key_down_up(37)
         wait(lambda: lines()[0] == 2, "K restores selected subtitles")
 
         open_menu()
-        ipc.click_at(right - 130, bottom - 111)
+        osd.choose("load")
         dialog = wait(lambda: chooser(ipc), "Load subtitle file opens the subtitle chooser")
         ipc.focus_window(dialog)
         ipc.wait_for("window_geometry_settled", window_id=dialog)
-        ipc.key_down_up(108)  # alternate.SRT sorts first
-        ipc.key_down_up(28)
+        choose_file(osd.ui, dialog, other.name)
         wait(lambda: lines()[0] == 1, "selected SRT replaces the current track")
         assert next(v["title"] for v in ipc.get_windows() if v["id"] == win) == clip.name
     print("SRT sidecar, chooser, paused and playing cue timing, and idle threads OK")
@@ -381,11 +428,14 @@ def drop_video(ipc, env, tmp, win, sender, movie_title):
                 ipc.wait_for("window_geometry_settled", window_id=target)
             src_box = ipc.get_window_debug(src)["client_box"]
             dest = ipc.get_window_debug(win)["client_box"]
-            ipc.move_cursor(round(src_box["x"] + 90), round(src_box["y"] + 80))
+            # Drag from the source's content to the video's picture, not its controls.
+            ipc.move_cursor(round(src_box["x"] + src_box["width"] * .35),
+                            round(src_box["y"] + src_box["height"] * .4))
             ipc.pointer_button(272, True)
             try:
                 wait(lambda: re.search(r"\.start_drag\([^\n]+\n.*?wl_pointer#\d+\.leave\(", sender_log.read_text(), re.S), "compositor starts drag grab")
-                ipc.move_cursor(round(dest["x"] + 85), round(dest["y"] + 78))
+                ipc.move_cursor(round(dest["x"] + dest["width"] * .27),
+                                round(dest["y"] + dest["height"] * .4))
                 wait(lambda: '.target("text/uri-list")' in sender_log.read_text(), "player accepts URI lists")
             finally:
                 ipc.pointer_button(272, False)
