@@ -4,6 +4,7 @@
 Every signal target is a child created here, selected by a unique comm value.
 Compositors, themes, state and application databases stay in a private session.
 """
+from itertools import count
 import os
 from pathlib import Path
 import signal
@@ -16,6 +17,7 @@ import time
 from PIL import Image, ImageChops
 from files_browser import wait_for
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 
 def switches(pid):
@@ -101,6 +103,8 @@ def run(scale, workspace):
         monitor_pid = None
         try:
             with IPCClient(tmp, timeout=20) as ipc:
+                ui = UIDriver(ipc)
+
                 def windows():
                     return [w for w in ipc.get_windows() if w["app_id"] == "rediwm-monitor"]
 
@@ -120,12 +124,14 @@ def run(scale, workspace):
                 def box():
                     return ipc.get_window_debug(monitor()["id"])["client_box"]
 
-                def click(x, y):
-                    b = box()
-                    ipc.click_at(round(b["x"] + x), round(b["y"] + y))
+                def click(target):
+                    ui.client_click(window_id, target)
+
+                shot_sequence = count()
 
                 def shot(name, graph=False):
-                    path = tmp / f"{name}.png"
+                    # Polling reuses the label; the screenshot IPC requires a new path.
+                    path = tmp / f"{name}-{next(shot_sequence)}.png"
                     ipc.wait_for_frame()
                     ipc.screenshot(path=str(path))
                     with Image.open(path) as image:
@@ -150,10 +156,12 @@ def run(scale, workspace):
 
                 def taskbar_popup(name, target):
                     bar = ipc.get_shell_state()["taskbars"][0]
-                    anchor = next(item["box"] for item in bar["right_items"] if item["name"] == name)
-                    x = anchor["x"] + anchor["width"] // 2
-                    ipc.click_at(x, anchor["y"] + anchor["height"] // 2)
-                    point = x, bar["box"]["y"] - 40
+                    identity = {"wifi": "tray_network", "clock": "clock"}[name]
+                    anchor = ui.panel_target("taskbar", identity)["global_box"]
+                    ui.panel_click("taskbar", identity)
+                    # Sample just inside the opened popup to check that it
+                    # disappears when the system shortcut takes focus.
+                    point = anchor["x"] + anchor["width"] // 2, bar["box"]["y"] - 40
                     assert ipc.hit_test(*point)["target_type"] == target
                     return point
 
@@ -208,20 +216,25 @@ def run(scale, workspace):
 
                 # A card expands to the full width over the gap between the two;
                 # clicking its body, its collapse button or Escape brings both back.
+                cards = [ui.client_locate(window_id, f"monitor_{name}_card")["rect"] for name in ("cpu", "ram")]
+                left, right = cards
+                gap_x = (left["x"] + left["w"] + right["x"]) / 2
+                gap_y = left["y"] + left["h"] / 2
+
                 def gap_pixel(name):
                     image = shot(name)
                     factor = image.width / box()["width"]
-                    return image.getpixel((round(box()["width"] / 2 * factor), round(75 * factor)))
+                    return image.getpixel((round(gap_x * factor), round(gap_y * factor)))
                 assert gap_pixel("cards") == (32, 48, 64)
-                for name, card_x in (("cpu", 120), ("ram", box()["width"] - 120)):
+                for name in ("cpu", "ram"):
                     for dismiss in ("pane", "button", "escape"):
-                        click(card_x, 75)
+                        click(f"monitor_{name}_card")
                         time.sleep(1)
                         assert gap_pixel(f"{name}-expanded-{dismiss}") != (32, 48, 64), f"{name} card did not expand"
                         if dismiss == "pane":
-                            click(box()["width"] / 2, 75)
+                            click(f"monitor_{name}_card")
                         elif dismiss == "button":
-                            click(box()["width"] - 42, 38)
+                            click("collapse_card")
                         else:
                             chord(1)
                         time.sleep(1)
@@ -239,7 +252,7 @@ def run(scale, workspace):
                 settled()
 
                 # Pause has no recurring worker or theme-stat timer.
-                click(box()["width"] - 80, 171)
+                click("pause_updates")
                 idle("paused")
                 assert gpu_trace.read_text().splitlines()[-1] == "shutdown", "paused monitor retained NVIDIA telemetry"
                 paused = shot("paused", True)
@@ -247,35 +260,58 @@ def run(scale, workspace):
                 assert ImageChops.difference(paused, shot("still-paused", True)).getbbox() is None
 
                 # Files' rounded hover and selection fills, with no idle timer.
-                def move(x, y):
-                    b = box()
-                    ipc.move_cursor(round(b["x"] + x), round(b["y"] + y))
+                # This is a spatial paint check: inspect the first three
+                # visible rows while paused, then target those exact identities.
+                rows = ui.client_snapshot(window_id)["entries"][:3]
+                assert len(rows) == 3 and all(row["visible"] for row in rows), rows
+                first, second, third = ({"entry": {"path": row["path"]}} for row in rows)
 
-                def row_pixel(name, y):
+                def move_row(target):
+                    item = ui.client_locate(window_id, target)
+                    ipc.move_cursor(*ui.client_point(window_id, item, at={"x": .03}))
+
+                def row_pixel(name, target):
                     image = shot(name)
                     factor = image.width / box()["width"]
-                    return image.getpixel((round(20 * factor), round(y * factor)))
+                    rect = ui.client_locate(window_id, target)["rect"]
+                    # Sample the fill just inside the row, left of its icon.
+                    return image.getpixel((round((rect["x"] + 3) * factor),
+                                           round((rect["y"] + rect["h"] / 2) * factor)))
 
-                assert row_pixel("row-idle", 252) == (32, 48, 64)
-                assert row_pixel("row-stripe", 284) == (34, 40, 46)
-                move(40, 252)
+                assert row_pixel("row-idle", first) == (32, 48, 64)
+                assert row_pixel("row-stripe", second) == (34, 40, 46)
+                move_row(first)
                 time.sleep(.6)
-                assert row_pixel("row-hover", 252) == (74, 96, 118)
+                assert row_pixel("row-hover", first) == (74, 96, 118)
                 idle("hover settled")
-                move(40, 284)
+                move_row(second)
                 time.sleep(.6)
-                assert row_pixel("row-glide", 284) == (74, 96, 118)
-                assert row_pixel("row-glide-old", 252) == (32, 48, 64)
-                click(40, 284)
+                assert row_pixel("row-glide", second) == (74, 96, 118)
+                assert row_pixel("row-glide-old", first) == (32, 48, 64)
+                click(second)
                 time.sleep(.6)
-                assert row_pixel("row-selected", 284) == (98, 118, 138)
+                assert row_pixel("row-selected", second) == (98, 118, 138)
                 # Leaving the surface fades hover away without dropping selection.
-                move(40, 316)
-                time.sleep(.6)
-                ipc.move_cursor(0, 0)
-                time.sleep(.6)
-                assert row_pixel("row-left", 316) == (32, 48, 64)
-                assert row_pixel("row-selection-kept", 284) == (98, 118, 138)
+                third_idle = row_pixel("third-idle", third)
+                move_row(third)
+                wait_for(lambda: row_pixel("third-hover", third) == (74, 96, 118), "third row hover")
+                # Move to a visible shell widget, outside the client's surface.
+                anchor = ui.panel_target("taskbar", "clock")["global_box"]
+                ipc.move_cursor(anchor["x"] + anchor["width"] // 2, anchor["y"] + anchor["height"] // 2)
+                wait_for(lambda: ipc.get_input_state()["pointer_focused_window_id"] != window_id,
+                         "pointer did not leave the Monitor surface")
+                last_fill = None
+
+                def hover_cleared():
+                    nonlocal last_fill
+                    last_fill = row_pixel("row-left", third)
+                    return last_fill == third_idle
+
+                try:
+                    wait_for(hover_cleared, "third row did not return to its original fill")
+                except TimeoutError as error:
+                    raise AssertionError(f"third row idle fill: expected {third_idle}, got {last_fill}") from error
+                assert row_pixel("row-selection-kept", second) == (98, 118, 138)
                 idle("row feedback settled")
 
                 # Atomic theme replacement still wakes a paused app.
@@ -283,7 +319,7 @@ def run(scale, workspace):
                 changed.write_text(config.replace("#203040", "#304050"))
                 changed.replace(tmp / "rediwm-config.toml")
                 wait_for(lambda: shot("theme").getpixel((4, 4)) == (48, 64, 80), "live app theme did not update")
-                click(box()["width"] - 80, 171)
+                click("pause_updates")
                 time.sleep(1.2)
                 assert gpu_trace.read_text().splitlines()[-1] == "temperature", "resumed monitor did not restart GPU telemetry"
                 gpu_state.write_text("-1\n")
@@ -344,19 +380,25 @@ def run(scale, workspace):
                     stat = Path(f"/proc/{child.pid}/stat").read_text().rsplit(")", 1)[1].split()
                     with targets.open("a") as allowed:
                         allowed.write(f"{child.pid} {stat[19]}\n")
-                    time.sleep(1.2)  # next collector snapshot contains this fixture
+                    identity = f"{child.pid}:{stat[19]}"
                     chord(29, 33)  # Ctrl+F
                     chord(29, 30)  # Ctrl+A
                     ipc.type_text(name)
-                    time.sleep(.2)
+
+                    def listed(selected=False):
+                        return any(row["path"] == identity and row["visible"] and
+                                   (not selected or row["selected"])
+                                   for row in ui.client_snapshot(window_id)["entries"])
+
+                    wait_for(listed, f"collector did not publish fixture {identity}")
                     chord(102)  # Home edits the field; Down transfers to the process list
                     chord(108)
-                    time.sleep(.15)
+                    wait_for(lambda: listed(selected=True), f"Down did not select fixture {identity}")
                     return child
 
                 normal = fixture(False)
                 shot("footer-selected")
-                click(box()["width"] - 224, box()["height"] - 61)
+                click("end_process")
                 wait_for(lambda: normal.poll() is not None, "End process did not terminate fixture")
                 assert normal.returncode == -signal.SIGTERM
 
@@ -364,9 +406,11 @@ def run(scale, workspace):
                 chord(111)
                 time.sleep(.25)
                 assert stubborn.poll() is None, "fixture did not ignore SIGTERM"
-                click(box()["width"] - 90, box()["height"] - 61)
+                click("force_quit")
                 time.sleep(.2)
                 confirmation = shot("force-confirm")
+                ui.client_locate(window_id, {"dialog": "force_quit"})
+                ui.client_locate(window_id, {"dialog": "cancel"})
                 assert stubborn.poll() is None, "force quit ran before confirmation"
                 chord(1)  # Escape cancels
                 time.sleep(.2)
@@ -422,7 +466,7 @@ def run(scale, workspace):
                 monitor_pid = monitor()["pid"]
                 wait_for(lambda: gpu_trace.read_text().splitlines()[-1] == "temperature",
                          "reopened monitor did not start collecting")
-                click(box()["width"] - 80, 171)
+                click("pause_updates")
                 wait_for(lambda: gpu_trace.read_text().splitlines()[-1] == "shutdown",
                          "monitor did not pause before minimizing")
                 ipc.minimize(window_id)

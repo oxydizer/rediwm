@@ -39,5 +39,9 @@
 * Minimize suspension comes from xdg-shell v6, not keyboard focus. Restore
   respects Pause. The client uses released shm buffers and fractional-scale +
   viewporter; theme watches remain live while sampling is stopped.
+* Monitor opts into app_kit client inspection for tests: controls have stable
+  names, and visible process rows use the PID/start pair, without process
+  names or command lines. Inspection reads the arranged input geometry and
+  only exposes the confirmation buttons while the modal owns input.
 * Tests: `zig build test-monitor`, `python3 tests/system_monitor.py`, and the
   latter with `REDIWM_TEST_SCALE=1.5`. User documentation: `docs/system-monitor.md`.
