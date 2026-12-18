@@ -119,18 +119,38 @@ def run(scale, gold=False, top=False):
                     wait_for(lambda: "changed to performance" in log_text(tmp), "selection confirmed")
                     ipc.move_cursor(*quiet_point)
                     pixelscale = initial.width / output["logical_width"]
+                    balanced_row = ui.panel_target("battery_popup", "balanced")["global_box"]
+                    # The checkbox starts 8 logical units inside the row and
+                    # is centered vertically. Sample its interior, not the
+                    # antialiased outline or neighboring pixels.
+                    row_scale = balanced_row["height"] / 32
                     check_box = tuple(round(v * pixelscale) for v in (
-                        origin[0] + 27 * factor, origin[1] + 403 * factor,
-                        origin[0] + 47 * factor, origin[1] + 425 * factor))
-                    def checkbox_changed(name):
-                        return ImageChops.difference(
-                            initial.crop(check_box), capture(name).crop(check_box)).getbbox()
+                        balanced_row["x"] + 12 * row_scale,
+                        balanced_row["y"] + 11 * row_scale,
+                        balanced_row["x"] + 23 * row_scale,
+                        balanced_row["y"] + 21 * row_scale))
+                    baseline_check = initial.crop(check_box)
 
-                    wait_for(lambda: checkbox_changed("selected"), "checkbox did not move")
+                    def distance(a, b):
+                        # Mean absolute difference per RGB channel. Require a
+                        # clear change; tiny fractional-scale raster changes
+                        # are not evidence that a checkbox changed state.
+                        bands = ImageChops.difference(a, b).split()
+                        return sum(sum(value * count for value, count in enumerate(band.histogram()))
+                                   for band in bands) / (a.width * a.height * len(bands))
+
+                    def deselected():
+                        sample = capture("selected").crop(check_box)
+                        return sample if distance(baseline_check, sample) >= 12 else None
+
+                    no_check = wait_for(deselected, "Balanced checkbox did not disappear")
                     command(fake, "external", "balanced")
                     wait_for(lambda: "changed to balanced" in log_text(tmp), "external update")
-                    wait_for(lambda: not checkbox_changed("external"),
-                             "external change did not restore checkbox")
+                    def restored():
+                        sample = capture("external").crop(check_box)
+                        return 2 * distance(baseline_check, sample) < distance(no_check, sample)
+
+                    wait_for(restored, "external change did not restore Balanced checkbox")
 
                     # Keyboard navigation uses the same confirmed selection path.
                     ipc.key_down_up(103)  # Up from the focused performance row.
