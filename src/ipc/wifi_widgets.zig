@@ -1,7 +1,8 @@
 //! Expose the Wi-Fi popup's painted input targets, not a second layout.
 const std = @import("std");
 const ui = @import("ui");
-const Popup = @import("../network/popup.zig").Popup;
+const wifi = @import("../network/popup.zig");
+const Popup = wifi.Popup;
 const types = @import("../network/types.zig");
 const protocol = @import("protocol.zig");
 const Rect = ui.widgets.field.Rect;
@@ -56,7 +57,7 @@ fn pixel(value: f32) i32 {
     return @intFromFloat(@round(value));
 }
 
-fn identity(popup: *Popup, hit: Popup.Hit, allocator: std.mem.Allocator) !?[]const u8 {
+fn identity(popup: *Popup, hit: wifi.Hit, allocator: std.mem.Allocator) !?[]const u8 {
     return switch (hit.focus) {
         .row => blk: {
             const manager = popup.manager() orelse return null;
