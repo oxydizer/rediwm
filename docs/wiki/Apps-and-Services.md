@@ -27,6 +27,10 @@ The file manager. Space opens images, PDFs and text files.
   their dialog. It opens over the app's window, and clicking the app brings it
   back to the front until you're done, unless the app asked for a non-modal
   dialog. Dialogs for X11 apps open as windows of their own.
+- **Search filters:** Press Ctrl+F, then use the funnel to filter by modified
+  date, location, or size. The name field is optional. Click a filter in the
+  status bar to edit it, or middle-click it to remove it. Automatic folder
+  sizes are on by default and can be turned off in Settings or the Files menu.
 - Drag a file out and the window slides aside (`dodge_file_drags`).
 - File and folder icons open with one click in list and icons view, with a hand
   cursor on hover. Names select; Ctrl/Shift clicks and dragging still work.
@@ -55,7 +59,9 @@ costs a few milliseconds per 100 MB per keystroke.
 | Ctrl+Shift+S | save as |
 | Ctrl+PageUp/Down | switch tabs |
 | Ctrl+W | close tab |
-| Ctrl+F, F3 | find |
+| Ctrl+F / Ctrl+H | open Find / Find and Replace |
+| F3 / Shift+F3 | next / previous match |
+| Ctrl+backtick | toggle the Find and Replace drawer |
 | F10 | menu (Open Recent is a submenu: Right opens it) |
 
 **Open Recent** (in the menu) lists the last ten text files that still exist,
@@ -76,6 +82,30 @@ copy their address instead of opening.
 Print (toolbar button or Ctrl+P) opens the print dialog of xdg-desktop-portal
 (GTK's, by default). A helper started before the sandbox hands the portal the
 file you opened; the sandboxed parser can only ask it to print.
+
+## Clock (`rediwm-clock`)
+
+Clock compares local times, schedules alarms, runs a countdown and records
+stopwatch laps. Open it from the application menu or run `rediwm-clock`.
+Press Ctrl+1 through Ctrl+4 to switch pages, Ctrl+F to find a city or Ctrl+N
+to create an alarm on the Alarms page. Timers keep running after the window
+closes until logout. Enabled alarms return at the next RediWM login. Clock
+does not wake a sleeping machine. If the helper crashes while Clock is
+closed, alerts pause until you reopen Clock. An overdue countdown then
+fires once. The taskbar calendar shows up to four configured world cities.
+
+After a manual or automatic clock step, alarms move to the next future
+local occurrence. A forward step skips crossed alarms. A backward step
+cannot repeat an alarm already delivered that day. Snoozes keep their
+absolute deadlines and countdowns continue measuring elapsed time.
+
+## Theme Editor (`rediwm-theme-editor`)
+
+Open **Theme Editor** from the launcher to create or edit a theme pack.
+Start from a built-in theme, adjust colors, materials and lighting, and save
+a copy with **Save As**. **Preview session** opens a separate RediWM desktop
+with your draft and leaves your active desktop theme alone. See the
+[theme guide](Theme.md#making-a-theme-the-theme-editor) for details.
 
 ## Network settings
 
@@ -120,6 +150,20 @@ Icons and wallpaper from `~/Desktop`, on by default (`[desktop] enabled`). A
 or an exact copy of an installed entry. Anything else shows as a plain file
 until you pick **Allow Launching** in its menu. The wallpaper comes from
 `wallpaper` in the config, Settings, or `set_wallpaper` over IPC.
+
+### Sticky notes
+
+Right-click empty desktop space and choose **New Sticky Note**. Start typing,
+double-click the header for a title, or drag the header to move the note.
+Drag an edge or corner to resize. The pin locks the position and size.
+Right-click a note to change its accent colour or background opacity.
+
+Notes stay below windows and out of the taskbar. They save automatically as plain text in
+`$XDG_DATA_HOME/rediwm/sticky-notes.json` (normally
+`~/.local/share/rediwm/sticky-notes.json`). Disabling the desktop hides them
+until you enable it again. If a write fails, the note headers show **Unsaved**
+and RediWM retries every five seconds. Check disk space and permissions
+before logging out. Closing the session while writes still fail can lose edits.
 
 ## Notifications
 

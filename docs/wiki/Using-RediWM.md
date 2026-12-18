@@ -10,6 +10,7 @@
 | Super+T / E / B | terminal / Files / browser |
 | Super+Q, Super+F, Super+M | close, fullscreen, maximize |
 | Super+Shift+arrows | tile halves and quarters |
+| Super+click, Super+G, Menu | window grid (Super+click: with Border controls, or `window_grid = true`) |
 | Super+Shift+W | switch between your last stacking and tiled modes |
 | Super+arrows | slide to the neighboring desktop |
 | Super+Ctrl+arrows | focus the window in that direction |
@@ -272,9 +273,9 @@ override the pan with `[animations.camera_reveal]`.
 
 ## Title bar tabs
 
-RediWM's own apps, such as Files and the Editor, show their tabs in the title
-bar. The app owns the tabs; RediWM only draws them. Windows of other apps are
-never grouped into tabs.
+RediWM's own apps, such as Files, the Editor and the Terminal, show their
+tabs in the title bar. The app owns the tabs; RediWM only draws them. Windows
+of other apps are never grouped into tabs.
 
 - The **+** button asks the app for a new tab. Each tab has its own close
   button, and a middle click on a tab also closes it.
@@ -282,6 +283,52 @@ never grouped into tabs.
   zooms the window.
 - Drag a tab to reorder it, out of the window to open it in a window of its
   own, or onto another window of the same app to move it there.
+
+### Tab groups
+
+Windows of different RediWM apps can share one frame, for example Files,
+Editor and Terminal tabs side by side. The group counts as one window in the
+taskbar, the switcher, the dock and the Start menu.
+
+- Drag a tab onto another app's tab strip to add it to that window. Drag a
+  window by its titlebar (or Super+drag) onto a strip to add all its tabs.
+- Drag a window's only tab out onto no strip to take it out of the group.
+- Clicks, the wheel and Ctrl+Tab past the last tab of one app move on to the
+  next app in the group.
+- Closing the group closes each app in turn. If an app asks about unsaved
+  work, answering its prompt stops there and the rest stay open.
+- Groups are not kept across restarts. From IPC, use `tab_group_join` and
+  `tab_group_leave` ([IPC commands](IPC-Commands.md)).
+
+## Border controls and the window grid
+
+Set **Settings → Appearance → Window Chrome → Window controls** to **Border**,
+or `window_controls = "border"` in `[compositor]`, and the titlebar buttons
+give way to a thin control band round each window:
+
+| Part of the band | Click |
+| --- | --- |
+| Top edge | maximize, or restore |
+| Left or right edge | tile to that half |
+| Corner | tile to that quarter |
+| Bottom edge | minimize |
+
+Drag the band to move a floating window. A tiled window’s border handles clicks, not window moves. RediWM-decorated windows keep a Close button; supported GTK apps draw their own Close button.
+Un-maximizing a window returns it to its tile. In scrolling mode, half and
+quarter snaps move a floating window into the strip; a window you set to
+float keeps its quarter snaps, and a second click on the same corner restores
+its frame. A segment that would not change anything shows a faint tint
+instead of the accent. In Scrolling mode, hover an inactive window’s rim to use its controls without taking keyboard focus. Facing rims can swap neighboring windows or columns; corner controls can also stack windows. Drag the divider between scrolling tiles to resize both together. Press Escape during the drag to restore the previous sizes.
+
+**The window grid** opens with Super+click on a window (on by default with
+Border controls; set `window_grid = true` to use it with buttons too), or with
+Super+G or the Menu key at the pointer. Its nine cells tile, maximize,
+minimize and close. The center cell, **More**, opens a second grid: Always on
+Top, Fullscreen, Close, previous and next workspace, Float or Tile, Always
+float this app, and Undo. Hovering a cell outlines where the window will land.
+Click a cell, press its keypad digit (7 is top left, 1 is bottom left), or move the pointer out of the
+grid through a cell (`window_grid_flick`). Right-click, Escape or returning to the center
+cancels.
 
 ## Settings
 
@@ -302,6 +349,35 @@ written to the config and your comments stay intact.
 - RediWM doesn't lock on idle by itself. Run swayidle from `[[autostart]]`:
   `swayidle -w timeout 300 'swaylock -f'`.
 - Lock-screen UI can't be driven by virtual input.
+
+## Touchscreens
+
+In Settings → Input, select a connected touchscreen and its display. Automatic
+mapping uses the backend association, then the built-in panel when applicable,
+otherwise the desktop layout. An explicit assignment persists across restarts.
+If its display is unavailable, touch delivery pauses until it returns.
+
+To inspect or change an assignment from the command line:
+
+```sh
+rediwm-msg touchscreens
+rediwm-msg touch-mapping <touchscreen-id> DP-1
+rediwm-msg touch-mapping <touchscreen-id> auto
+```
+
+Replace the placeholder with the stable id reported by `touchscreens` and use
+an available display name from `rediwm-msg outputs`. Devices without an
+unambiguous stable identity cannot store assignments. The equivalent TOML
+record is:
+
+```toml
+[[input_device]]
+id = "<touchscreen-id>"
+output = "DP-1"
+```
+
+Omit `output` to restore automatic mapping. The Settings and IPC commands save
+changes to the configuration automatically.
 
 ## Games, VMs, X11
 
