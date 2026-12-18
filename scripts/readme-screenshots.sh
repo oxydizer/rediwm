@@ -85,7 +85,15 @@ request() {
   rediwm-msg -t 20000 --json --raw "$(jq -cn --arg cmd "$cmd" --argjson params "$params" '{version:1,command:$cmd,params:$params}')"
 }
 act() { request "$@" >/dev/null; }
-ok()  { jq '(.Ok // .) | if type=="object" and (keys|length)==1 and (keys[0]|test("^[A-Z]")) then .[keys[0]] else . end'; }
+# Named rediwm-msg JSON queries normally print the payload directly.
+# Check the type before looking for an envelope: outputs/windows are arrays.
+ok() {
+  jq '
+    (if type == "object" then (.Ok // .) else . end) |
+    if type == "object" then
+      if (keys|length) == 1 and (keys[0]|test("^[A-Z]")) then .[keys[0]] else . end
+    else . end'
+}
 settle() { sleep "${1:-0.8}"; }   # let animations and projection finish
 
 wait_cond() {
