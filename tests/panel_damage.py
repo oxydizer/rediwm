@@ -39,6 +39,20 @@ def settings_glide(scale):
                         return image.convert("RGB").crop(tuple(round(v * float(scale)) for v in (
                             nav["x"], nav["y"], nav["x"] + nav["width"], nav["y"] + nav["height"])))
 
+                def navigation_animation(name):
+                    site = f"control_center.{name}"
+                    return next(a for a in ipc.action("get_animations") if a["site"] == site)
+
+                def navigation_row(page):
+                    widgets = ui.widgets("control_center")
+                    root_path = "control_center/settings_sidebar/nav"
+                    parent = next(i for i, node in enumerate(widgets) if node["path"] == root_path)
+                    children = [node for node in widgets if node.get("parent_index") == parent]
+                    return next(i for i, node in enumerate(children) if node["path"] == settings_tab(page))
+
+                input_row = navigation_row("input")
+                displays_row = navigation_row("displays")
+                selection_start = navigation_row(ipc.get_shell_state()["control_center"]["category"])
                 before_hover = navigation_image("baseline")
                 ui.panel_hover("control_center", settings_tab("input"))
                 ipc.action('set_anim_time', {"ms": 3000})
@@ -48,8 +62,10 @@ def settings_glide(scale):
                 ui.panel_hover("control_center", settings_tab("displays"))
                 ipc.action('set_anim_time', {"ms": 3020})
                 ipc.wait_for_frame()
-                moving = next(a for a in ipc.action('get_animations') if a["site"] == "control_center.hover")
-                assert 1 < moving["value"] < 2 and not moving["settled"], moving
+                moving = navigation_animation("hover")
+                assert moving["target"] == displays_row, moving
+                assert min(input_row, displays_row) < moving["value"] < max(input_row, displays_row), moving
+                assert not moving["settled"], moving
                 midway = navigation_image("mid-glide")
                 assert ImageChops.difference(first_hover, midway).getbbox()
                 ipc.action('reset_panel_stats')
@@ -63,15 +79,16 @@ def settings_glide(scale):
                 ui.panel_click("control_center", settings_tab("displays"))
                 ipc.action('set_anim_time', {"ms": 4020})
                 ipc.wait_for_frame()
-                moving = next(a for a in ipc.action('get_animations') if a["site"] == "control_center.selection")
-                assert 0 < moving["value"] < 2 and moving["target"] == 2, moving
+                moving = navigation_animation("selection")
+                assert moving["target"] == displays_row and not moving["settled"], moving
+                assert min(selection_start, displays_row) < moving["value"] < max(selection_start, displays_row), moving
                 # Live motion also settles immediately when disabled mid-glide.
                 (tmp / "rediwm-config.toml").write_text("[input]\n[animations]\nenabled = false\n")
                 ipc.reload_config()
                 ipc.wait_for_frame()
                 ui.wait_settled("control_center")
                 moving = next((a for a in ipc.action('get_animations') if a["site"] == "control_center.selection"), None)
-                assert moving is None or (moving["settled"] and moving["value"] == 2), moving
+                assert moving is None or (moving["settled"] and moving["value"] == displays_row), moving
             print(f"PASS: Settings hover and selection glides at scale {scale}")
         finally:
             stop_process(process)
