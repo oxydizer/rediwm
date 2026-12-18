@@ -15,10 +15,8 @@ Needs the audio player fixture (the same one tests/files_audio.py uses,
 built by `zig build test-files-audio`) as the first argument, because two
 of the views need a playback session. Screenshots land in --shots DIR.
 """
-import json
 import os
 import shutil
-import socket
 import struct
 import subprocess
 import sys
@@ -30,6 +28,8 @@ from pathlib import Path
 from PIL import Image
 
 from files_browser import wait_for
+from ipc_client import IPCClient
+from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -106,55 +106,30 @@ def run():
 
         try:
             start("rediwm")
-            paths = wait_for(lambda: list(tmp.glob("rediwm-*.sock")), "IPC unavailable")
-            with socket.socket(socket.AF_UNIX) as sock:
-                sock.settimeout(10)
-                sock.connect(str(paths[0]))
-                reader = sock.makefile("r")
-
-                def request(value):
-                    sock.sendall((json.dumps(value) + "\n").encode())
-                    result = json.loads(reader.readline())
-                    assert "Ok" in result, result
-                    return result["Ok"]
-
-                def action(name, params):
-                    return request({"version": 1, "command": name, "params": params})
+            path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
+            with IPCClient(path) as ipc:
+                ui = UIDriver(ipc)
 
                 def windows():
-                    return [w for w in request({"version": 1, "command": "windows"}).get("Windows", [])
-                            if w["app_id"] == "rediwm-files"]
+                    return [w for w in ipc.get_windows() if w["app_id"] == "rediwm-files"]
 
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
                 win = wait_for(lambda: next(iter(windows()), None), "file manager did not map")
-                action("focus_window", {"id": win["id"]})
+                ipc.focus_window(win["id"])
                 time.sleep(.5)
 
                 def box():
-                    return request({"version": 1, "command": "get_window_debug",
-                                    "params": {"id": win["id"]}})["WindowDebug"]["client_box"]
-
-                def move(x, y):
-                    b = box()
-                    action("move_cursor", {"x": b["x"] + x, "y": b["y"] + y})
-                    time.sleep(.15)
-
-                def click(x, y):
-                    move(x, y)
-                    for pressed in (True, False):
-                        action("pointer_button", {"button": 272, "pressed": pressed})
-                        time.sleep(.08)
-                    time.sleep(.3)
+                    return ipc.get_window_debug(win["id"])["client_box"]
 
                 def resize(width, height):
-                    action("set_window_size", {"id": win["id"], "width": width, "height": height})
+                    ipc.action("set_window_size", {"id": win["id"], "width": width, "height": height})
                     wait_for(lambda: box()["width"] == width, f"Files did not resize to {width}x{height}")
                     time.sleep(.5)
 
                 def shot(name):
                     path = tmp / (name + ".png")
-                    action("screenshot", {"path": str(path)})
+                    ipc.screenshot(str(path))
                     wait_for(path.exists, f"no screenshot {name}")
                     if shots:
                         shutil.copyfile(path, shots / (name + ".png"))
@@ -164,16 +139,9 @@ def run():
                     b = box()
                     return image.crop((b["x"], b["y"], b["x"] + b["width"], b["y"] + b["height"]))
 
-                # Start playback so the player section and the media segment
-                # exist: one click on the card's play overlay, resolved by
-                # the entry's identity from the window's snapshot. (The
-                # coordinate probes below are this suite's subject: they are
-                # the layout spec, kept explicit on purpose.)
-                tree = request({"version": 1, "id": 1, "command": "get_client_tree",
-                                "params": {"id": win["id"]}})["ClientTree"]["snapshot"]
-                overlay = next(b for b in tree["audio_buttons"] if b["name"] == "song.wav")
-                r = overlay["rect"]
-                click(round(r["x"] + r["w"] / 2), round(r["y"] + r["h"] / 2))
+                # Actions use the live targets; the fixed pixel probes below
+                # still define where the layout is expected to draw them.
+                ui.client_click(win, {"audio_button": {"name": "song.wav"}})
                 wait_for(lambda: status() == 's "Playing"', "playback did not start")
 
                 # 0. The default-width navigation row: New, Sort and the
@@ -234,7 +202,7 @@ def run():
                 assert header_left > 4, f"playlist toggle missing at the expanded header's left end ({header_left} px)"
                 assert header_right > 3, f"expand chevron missing at the expanded header's right end ({header_right} px)"
                 assert status() == 's "Playing"', "playback stopped while qualifying the section"
-                click(140, 358)  # collapse (the expand chevron, at the right end)
+                ui.client_click(win, {"player": "expand"})  # collapse
                 time.sleep(.4)
                 image = window_image(shot("player-160-collapsed"))
                 sidebar_bg = sidebar_background(image)
@@ -251,7 +219,7 @@ def run():
                 assert header_left > 5, f"collapsed header's left controls missing ({header_left} px)"
                 assert header_right > 3, f"collapsed expand chevron missing at the right end ({header_right} px)"
                 assert status() == 's "Playing"', "collapsing stopped playback"
-                click(140, 484)  # expand again (still the right end)
+                ui.client_click(win, {"player": "expand"})  # expand again
                 time.sleep(.4)
 
                 # 3. The hidden-sidebar status bar: the media segment at the
@@ -268,7 +236,7 @@ def run():
                 assert label_ink > 10, f"media label missing ({label_ink} px)"
                 assert terminal_ink > 4, f"terminal icon missing ({terminal_ink} px)"
                 assert status() == 's "Playing"', "the hidden sidebar interrupted playback"
-                click(13, 487)
+                ui.client_click(win, {"status": "playlist_media"})
                 time.sleep(.6)
                 image = window_image(shot("statusbar-460-revealed"))
                 sidebar_bg = image.getpixel((80, 100))
