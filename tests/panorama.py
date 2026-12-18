@@ -471,7 +471,7 @@ def test_settings(s):
     ui = UIDriver(s.ipc)
     s.ipc.action("open_control_center")
     s.ipc.wait_for_panel_settled("control_center")
-    ui.click("Desktop", panel="control_center")
+    ui.click("control_center/settings_sidebar/nav/desktop", panel="control_center")
     s.ipc.wait_for_panel_settled("control_center")
     assert ui.find("panorama_mode")["label"] == "Enter Panorama"
     path = s.tmp / "rediwm-config.toml"

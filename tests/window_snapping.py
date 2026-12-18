@@ -42,7 +42,7 @@ def workspace_chrome(ipc, tmp, window_id):
     ui = UIDriver(ipc)
     ipc.wait_for("window_geometry_settled", window_id=settings)
     ipc.wait_for_panel_settled("control_center")
-    ui.click(next(widget for widget in ui.widgets() if widget["label"] == "Desktop"))
+    ui.click("control_center/settings_sidebar/nav/desktop", panel="control_center")
 
     def chrome_checkbox():
         ipc.wait_for("window_geometry_settled", window_id=settings)

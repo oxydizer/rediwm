@@ -220,12 +220,14 @@ def run():
                 assert camera()["x"] == released["x"], "manual pan continued after release"
                 ipc.action("reset_camera")
                 wait(lambda: camera()["x"] == 0, "manual pan reset")
+                ui = UIDriver(ipc)
                 ipc.action("open_control_center")
+                ipc.wait_for_widget_present("control_center/settings_sidebar/nav/desktop")
+                ui.wait_settled("control_center")
+                ui.click("control_center/settings_sidebar/nav/desktop", panel="control_center")
+
                 def widgets():
                     return ipc.get_widget_tree("control_center")["widgets"]
-                desktop = wait_for(lambda: next((w for w in widgets() if w["label"] == "Desktop"), None), "Desktop page")
-                box = desktop["global_box"]
-                ipc.click_at(round(box["x"] + box["width"]/2), round(box["y"] + box["height"]/2), output=left["name"])
                 def reveal(name):
                     for _ in range(20):
                         widget = next(w for w in widgets() if w.get("name") == name)
@@ -258,8 +260,7 @@ def run():
                     box = toggle["global_box"]
                     ipc.click_at(round(box["x"] + box["width"]/2), round(box["y"] + box["height"]/2), output=left["name"])
                     wait(lambda: f"desktop_icons_fixed = {str(enabled).lower()}" in path.read_text(), f"icon setting {enabled}")
-                ui = UIDriver(ipc)
-                ui.click("Input", panel="control_center")
+                ui.click("control_center/settings_sidebar/nav/input", panel="control_center")
                 ui.wait_settled("control_center")
                 pan_toggle = ui.scroll_into_view("canvas_three_finger_pan")
                 assert pan_toggle["checked"], "three-finger pan should default on"
