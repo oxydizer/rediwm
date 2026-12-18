@@ -746,13 +746,7 @@ fn onTouchOutputPicked(owner: ?*anyopaque, id: usize, index: usize) void {
     const device = (if (section.touch_selected) |token| section.input.touch.findDevice(token) else null) orelse return refresh(section);
     const identity = device.persistentId() orelse return refresh(section);
     const chosen: ?[]const u8 = if (index == 0) null else section.touch_output_names[index];
-    config_apply.setTouchOutput(section.input.server, identity, chosen) catch |err| {
-        std.log.warn("could not save touchscreen mapping: {}", .{err});
-        section.touch_status = if (err == error.UnknownOutput) .unknown_output else .save_failed;
-        return refresh(section);
-    };
-    section.touch_status = .none;
-    refresh(section);
+    saveTouchMapping(section, device.id, identity, chosen);
 }
 
 fn onTouchReset(owner: ?*anyopaque, id: usize) void {
@@ -760,12 +754,23 @@ fn onTouchReset(owner: ?*anyopaque, id: usize) void {
     const device = selectedTouch(section, id) orelse return refresh(section);
     const identity = device.persistentId() orelse return refresh(section);
     if (device.configuredOutput() == null) return refresh(section);
-    config_apply.setTouchOutput(section.input.server, identity, null) catch |err| {
-        std.log.warn("could not restore automatic touchscreen mapping: {}", .{err});
-        section.touch_status = .save_failed;
-        return refresh(section);
-    };
+    saveTouchMapping(section, device.id, identity, null);
+}
+
+fn saveTouchMapping(section: *Section, token: u64, identity: []const u8, output: ?[]const u8) void {
+    const server = section.input.server;
     section.touch_status = .none;
+    config_apply.setTouchOutputForSettings(server, identity, output, token, touchMappingSaved) catch |err|
+        return touchMappingSaved(server, token, err);
+    refresh(section);
+}
+
+fn touchMappingSaved(server: *Server, token: u64, result: anyerror!void) void {
+    // The panel may close or select another device while disk I/O runs.
+    const cc = server.input.open_control_center orelse return;
+    const section = &cc.input;
+    if (section.touch_selected != token) return;
+    section.touch_status = if (result) |_| .none else |err| if (err == error.UnknownOutput) .unknown_output else .save_failed;
     refresh(section);
 }
 
