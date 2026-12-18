@@ -7,6 +7,7 @@ import tempfile
 
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ui_driver import UIDriver
 from xwayland_support import wait_for
 
 
@@ -96,20 +97,14 @@ def run(scale):
                 ipc.key_down_up(28)
                 wait_for(lambda: same(references["11"], readout()), "repeated Enter failed")
 
-                def click_button(row, column):
-                    b = box()
-                    cell_w = (b["width"] - 56) / 4
-                    cell_h = (b["height"] - 112 - 56) / 6
-                    ipc.click_at(round(b["x"] + 16 + column * (cell_w + 8) + cell_w / 2),
-                                 round(b["y"] + 112 + row * (cell_h + 8) + cell_h / 2))
-
+                ui = UIDriver(ipc)
                 clear()
-                for row, column in [(4, 0), (5, 0), (5, 0), (3, 3), (3, 1), (1, 1), (4, 3)]:
-                    click_button(row, column)  # 100+5%=
+                for key in ("digit_1", "digit_0", "digit_0", "add", "digit_5", "percent", "equals"):
+                    ui.client_click(win, key)  # 100+5%=
                 ipc.move_cursor(0, 0)
                 wait_for(lambda: same(references["105"], readout()), "keypad percentage failed")
                 for expected in ("110.25", "115.7625"):
-                    click_button(4, 3)
+                    ui.client_click(win, "equals")
                     ipc.move_cursor(0, 0)
                     wait_for(lambda: same(references[expected], readout()), "keypad repeated equals failed")
 
