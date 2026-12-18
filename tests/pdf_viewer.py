@@ -489,13 +489,8 @@ def run(scale: int = 1):
                 wait_for(lambda: not viewer(), "Space-opened PDF did not close")
 
                 ipc.focus_window(file_win["id"])
-                time.sleep(.4)
-                box = ipc.get_window_debug(file_win["id"])["client_box"]
-                ipc.move_cursor(int(box["x"] + 260), int(box["y"] + 160))
-                for _ in range(2):
-                    for pressed in (True, False):
-                        ipc.action('pointer_button', {"button": 272, "pressed": pressed})
-                    time.sleep(.08)
+                files_ui = UIDriver(ipc)
+                files_ui.client_double_click(file_win["id"], {"entry": {"name": selected_pdf.name}})
                 win = expect_title(selected_pdf.name)
                 assert win["sandbox"]["engine"] == "org.rediwm.pdf", win
                 ipc.focus_window(win["id"])
