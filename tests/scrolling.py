@@ -398,11 +398,11 @@ def lattice_swaps():
 
 
 def border_unstack_half():
-    """The leading member can leave a quarter stack for the empty half."""
+    """Side commands and repeated quarter commands return a tile to its column."""
     with tempfile.TemporaryDirectory(prefix="rediwm-border-unstack-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        config = BASE.format(mode="scrolling") + 'window_controls = "border"\n' + MOTION_OFF
+        config = BASE.format(mode="scrolling") + 'window_controls = "border"\nwindow_grid_flick = false\n' + MOTION_OFF
         s = Session(tmp, config)
         try:
             ipc = s.ipc
@@ -422,8 +422,13 @@ def border_unstack_half():
                 rim = ipc.get_window_debug(window)["frame_border"]
                 assert rim > 0
                 inset = max(1, rim // 2)
-                point = (x + width // 8, y + inset) if edge == "upper-left" else (
-                    x + width - 1 - inset, y + height // 2)
+                # These clicks exercise the physical rim; all points come
+                # from the current frame and are checked against hit testing.
+                point = {
+                    "upper-left": (x + width // 8, y + inset),
+                    "lower-left": (x + width // 8, y + height - 1 - inset),
+                    "right": (x + width - 1 - inset, y + height // 2),
+                }[edge]
                 assert ipc.hit_test(*point)["window_id"] == window
                 ipc.click_at(*point)
 
@@ -432,12 +437,29 @@ def border_unstack_half():
             expect_columns([[b, a]])
             click_rim(b, "right")
             expect_columns([[a], [b]])
+            for edge, stack in (("upper-left", [b, a]), ("lower-left", [a, b])):
+                click_rim(b, edge)
+                expect_columns([stack])
+                click_rim(b, edge)
+                expect_columns([[a], [b]])
+                assert s.window(b)["placement"] == "automatic"
+
+            # The numbered grid must send the same command as the rim.
+            for digit, stack in (("7", [b, a]), ("1", [a, b])):
+                for expected in ([stack], [[a], [b]]):
+                    ipc.focus_window(b)
+                    s.settle_all()
+                    x, y, width, height = s.frame(b)
+                    ipc.move_cursor(x + width // 2, y + height // 2)
+                    s.chord("g")
+                    ipc.key_press(digit)
+                    expect_columns(expected)
         except Exception:
             s.dump_log()
             raise
         finally:
             s.stop()
-    print("PASS: Border right-half snap takes the leading member out of the quarter stack", flush=True)
+    print("PASS: Border and grid return a stacked tile to its own column", flush=True)
 
 
 def border_inactive():

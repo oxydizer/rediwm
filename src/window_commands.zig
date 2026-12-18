@@ -19,6 +19,7 @@ const swaps = @import("window_command_swaps.zig");
 pub const Command = union(enum) {
     layout: snap.Layout,
     screen_tile: snap.Tile,
+    restore_strip_column,
     swap: swaps.Swap,
     minimize,
     restore,
@@ -45,6 +46,13 @@ pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
         .bottom_left => .{ .tiled = .bottom_left },
         .bottom_right => .{ .tiled = .bottom_right },
     };
+    // A repeated quarter restores a former strip column, not floating
+    // geometry. Do this before swap resolution can claim the same corner.
+    if (toplevel.layout() == .automatic and wanted == .tiled and toplevel.strip_slot == wanted.tiled and
+        toplevel.strip_column_return != null)
+    {
+        return if (canTile(toplevel) and auto_tiling.stripColumnRestorePreview(toplevel) != null) .restore_strip_column else null;
+    }
     if (swaps.resolve(toplevel, slot)) |result| return switch (result) {
         .ready => |swap| .{ .swap = swap },
         .unavailable => null,
@@ -77,6 +85,7 @@ pub fn run(server: *Server, toplevel: *Toplevel, command: Command) void {
         .layout => |target| setLayout(server, toplevel, target),
         .screen_tile => |tile| setLayoutRouted(server, toplevel, .{ .tiled = tile }, false),
         .swap => |swap| swaps.run(toplevel, swap),
+        .restore_strip_column => auto_tiling.restoreStripColumn(toplevel),
         .minimize => toplevel.minimize(),
         .restore => toplevel.restore(),
     }
@@ -91,6 +100,7 @@ pub fn landing(server: *Server, toplevel: *Toplevel, command: Command) ?wlr.Box 
     const target = switch (command) {
         .minimize, .restore => return null,
         .swap => |swap| return swap.box,
+        .restore_strip_column => return auto_tiling.stripColumnRestorePreview(toplevel),
         .screen_tile => |tile| return tileBox(toplevel, tile),
         .layout => |layout| layout,
     };

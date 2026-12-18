@@ -59,6 +59,8 @@ fn captureOwned(server: *Server, ids: []const u8) !*Snapshot {
             .tile_restore = top.tile_restore,
             .maximize_restore = top.maximize_restore,
             .reinsert = top.auto_reinsert,
+            .strip_slot = top.strip_slot,
+            .strip_column_return = top.strip_column_return,
             .group_hidden = TabGroup.hidden(top),
         });
     }
@@ -276,6 +278,10 @@ pub fn apply(server: *Server, snapshot: *Snapshot) bool {
             top.auto_float = saved.floating;
             top.auto_float_override = saved.floating_override; // leaveLayout opts out internally
             top.auto_restore = saved.auto_restore;
+            if (saved.layout == .automatic) {
+                top.strip_slot = saved.strip_slot;
+                top.strip_column_return = saved.strip_column_return;
+            }
             if (saved.layout == .floating) {
                 var floating = saved.geometry;
                 const limits = top.sizeConstraints();

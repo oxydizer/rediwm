@@ -333,6 +333,7 @@ pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool) void {
 pub fn clearAutoTile(toplevel: *Toplevel, restore_floating: bool) void {
     @import("resize_seam_visual.zig").hide(toplevel);
     toplevel.strip_slot = null;
+    toplevel.strip_column_return = null;
     if (toplevel.auto_target == null) return;
     const saved = toplevel.auto_restore;
     toplevel.auto_target = null;

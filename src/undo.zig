@@ -36,6 +36,8 @@ pub const LayoutSnapshot = struct {
         auto_restore: ?Geometry,
         tile_restore: ?Geometry,
         reinsert: ?@import("auto_layout.zig").Placement,
+        strip_slot: ?@import("snap.zig").Tile = null,
+        strip_column_return: ?@import("scroll_quarter_restore.zig").Saved = null,
         /// Hidden behind the front of a tab group: it had no layout of its
         /// own, the front held the group's (`layout_undo.find`).
         group_hidden: bool = false,
