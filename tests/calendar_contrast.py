@@ -8,6 +8,7 @@ import time
 from PIL import Image
 
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 
 CONFIG = """[compositor]
@@ -44,8 +45,7 @@ def run(binary, scale, projected, captures):
                 taskbar = ipc.get_shell_state()["taskbars"][0]
                 bar = taskbar["box"]
                 clock = next(item["box"] for item in taskbar["right_items"] if item["name"] == "clock")
-                center = (clock["x"] + clock["width"] // 2, clock["y"] + clock["height"] // 2)
-                probe = (center[0], bar["y"] - 50)
+                probe = (clock["x"] + clock["width"] // 2, bar["y"] - 50)
 
                 errors = []
 
@@ -85,7 +85,7 @@ def run(binary, scale, projected, captures):
                 # Calendar. A raw wallpaper channel value is not a screen value.
                 solid(24)
                 dark_before = screenshot("before-calendar")
-                ipc.click_at(*center)
+                UIDriver(ipc).panel_click("taskbar", "taskbar/clock")
                 ipc.move_cursor(2, 2)
                 settle()
                 hit = ipc.hit_test(*probe)

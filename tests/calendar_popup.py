@@ -151,9 +151,9 @@ def run(scale, gold=False, top=False, popup_only=False):
                 cfg_path = tmp / "rediwm-config.toml"
                 plain_cfg = cfg_path.read_text()
 
-                def clock_center():
+                def clock_center_x():
                     box = next(i["box"] for i in ipc.get_shell_state()["taskbars"][0]["right_items"] if i["name"] == "clock")
-                    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                    return box["x"] + box["width"] / 2
 
                 def calendar_left(x):
                     probe = (round(x), bar["y"] + bar["height"] + 50 if top else bar["y"] - 50)
@@ -171,8 +171,8 @@ def run(scale, gold=False, top=False, popup_only=False):
                     cfg_path.write_text(plain_cfg.replace("[compositor]\n", f"[compositor]\ntaskbar_items = {items}\n"))
                     ipc.reload_config()
                     ipc.wait_for_frame()
-                    x, y = clock_center()
-                    ipc.click_at(round(x), round(y))
+                    x = clock_center_x()
+                    ui.panel_click("taskbar", "taskbar/clock")
                     ipc.wait_for_frame()
                     left = calendar_left(x)
                     # Centered over the clock unless the output edge stops it.
@@ -190,7 +190,8 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ui = UIDriver(ipc)
                 ipc.action("open_control_center")
                 ui.wait_settled("control_center")
-                ui.click("region", panel="control_center")
+                ui.scroll_into_view("region", panel="control_center")
+                ui.panel_click("control_center", "control_center/settings_sidebar/nav/region")
                 ui.wait_settled("control_center")
                 assert not any(w["label"] == "Preferred Languages" for w in ui.widgets())
                 assert ui.find("clock_show_seconds")["on"] is False
@@ -250,7 +251,8 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ipc.key_down_up(1)
                 ipc.action("open_control_center")
                 ui.wait_settled("control_center")
-                ui.click("region", panel="control_center")
+                ui.scroll_into_view("region", panel="control_center")
+                ui.panel_click("control_center", "control_center/settings_sidebar/nav/region")
                 ui.wait_settled("control_center")
                 assert ui.find("first_day_of_week", panel="control_center")["selected_index"] == 0
                 assert any(w["label"] == "3:24 PM" for w in ui.widgets())
@@ -299,7 +301,8 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ui.wait_absent("control_center")
                 ipc.open_control_center()
                 ui.wait_settled("control_center")
-                ui.click("region", panel="control_center")
+                ui.scroll_into_view("region", panel="control_center")
+                ui.panel_click("control_center", "control_center/settings_sidebar/nav/region")
                 wait(lambda: not ui.find("language")["is_disabled"], "locales after reopen")
                 for name in ("timezone", "language", "formats"):
                     assert ui.find(name)["selected_index"] > 0
@@ -349,7 +352,8 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ipc.reload_config()
                 ipc.open_control_center()
                 ui.wait_settled("control_center")
-                ui.click("region", panel="control_center")
+                ui.scroll_into_view("region", panel="control_center")
+                ui.panel_click("control_center", "control_center/settings_sidebar/nav/region")
                 ui.wait_settled("control_center")
                 assert ui.find("clock_show_seconds")["on"] is True
                 assert ui.find("clock_show_day")["on"] is False
@@ -401,6 +405,7 @@ def world_clocks():
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                ui = UIDriver(ipc)
                 taskbar = ipc.get_shell_state()["taskbars"][0]
                 clock_box = next(item["box"] for item in taskbar["right_items"] if item["name"] == "clock")
                 x = clock_box["x"] + clock_box["width"] // 2
@@ -410,7 +415,7 @@ def world_clocks():
 
                 def top_with(places):
                     state.write_text(json.dumps({"version": 1, "places": places}))
-                    ipc.click_at(x, y)
+                    ui.panel_click("taskbar", "taskbar/clock")
                     ipc.wait_for_frame()
                     probe_y = base_y - 50
                     hit = ipc.hit_test(x, probe_y)
