@@ -297,8 +297,9 @@ def run_session(fixture, ipc, restart):
     fixture.config_file.mkdir()
     try:
         select_option(ui, ipc, "touch_output", option_index(ui, "touch_output", "HEADLESS-2"), expect_change=False)
+        wait(lambda: any(w["label"] == "Could not save. The previous settings were restored."
+                         for w in ui.widgets()), "failed touchscreen save status")
         assert fixture.mapped(0) == "HEADLESS-1", "mapping changed despite a failed save"
-        assert any(w["label"] == "Could not save. The previous settings were restored." for w in ui.widgets())
     finally:
         fixture.config_file.rmdir()
         backup.rename(fixture.config_file)
