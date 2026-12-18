@@ -600,6 +600,12 @@ pub fn processClientButton(
             return;
         },
         .chrome => |res| {
+            // Close can float above client content in Border mode. Handle it
+            // before any title, rail or tab action.
+            if (chrome.border_controls and res.toplevel.controlAt(res.sx, res.sy) == .close) {
+                if (button == btn_left) res.toplevel.closeWindow();
+                return;
+            }
             if (!res.toplevel.rail.parked) input.server.world.focus(res.toplevel);
             // The band owns the frame's outer pixels, the rail's outer edge included.
             const chrome_hit = res.toplevel.chromeHitAt(res.sx, res.sy);

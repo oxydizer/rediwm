@@ -17,7 +17,7 @@ const plate = @import("chrome_plate.zig");
 // App dialogs use these same decoration metrics and control hit targets.
 const window_chrome = @import("ui").window_chrome;
 /// True when `[compositor] window_controls = "border"`: server-decorated
-/// windows get the control band inside their frame and no titlebar buttons.
+/// windows get the control band and a standalone Close button.
 /// Set at startup and on reload (`config_runtime/apply.zig`).
 pub var border_controls: bool = false;
 
@@ -108,7 +108,7 @@ pub const ChromeState = struct {
     // drawn at the titlebar's top-left in place of nothing at all. Absent
     // clients just get the title text starting further left, same as today.
     icon: ?icon_service.Entry = null,
-    // False with border controls: no minimize, maximize and close buttons.
+    // Border mode paints its only button separately.
     controls: bool = true,
     // Logical px the icon and title keep in from the left, and the controls from the
     // right, so a polygon outline's slanted ends do not cut them (`Toplevel.controlInsets`).
@@ -466,8 +466,8 @@ pub const ChromeBuffer = struct {
     fn titleRect(logical_width: i32, state: ChromeState) text.Rect {
         const sizes = state.metrics();
         const title_left: i32 = state.inset_left + sizes.titleInset() + if (state.icon != null) sizes.iconSize() + sizes.length(title_icon_gap) else 0;
-        // Without buttons the title keeps the same margin on the right as on the left.
-        const controls_left = if (state.controls) controlRectFor(state.controlsWidth(logical_width), .minimize, sizes).x else state.controlsWidth(logical_width) - sizes.titleInset();
+        // Leave room for Close in Border mode, even without the full button group.
+        const controls_left = controlRectFor(state.controlsWidth(logical_width), if (state.controls) .minimize else .close, sizes).x;
         const title_right = @min(controls_left, plate.titleRight(logical_width, state) orelse std.math.maxInt(i32));
         return .{ .x = title_left, .y = 0, .w = @max(0, title_right - title_left), .h = sizes.titlebarHeight() - window_chrome.frameBorder() };
     }

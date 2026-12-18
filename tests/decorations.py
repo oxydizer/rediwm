@@ -171,10 +171,23 @@ def border_only():
                         (tmp / "rediwm-config.toml").write_text(config("buttons"))
                         ipc.action("reload_config")
                         wait_for(has_extra_header, "Buttons did not restore the server titlebar")
+                        points = ipc.get_widget_tree(f"window/{wid}")["widgets"]
+                        assert {w["name"] for w in points if w["role"] == "button"} == {"close", "minimize", "maximize"}, points
                         (tmp / "rediwm-config.toml").write_text(config("border"))
                         ipc.action("reload_config")
                         wait_for(has_border_only, "Border did not remove the duplicate titlebar")
-                    ipc.action("close_window", {"id": wid})
+                    ipc.wait_for("window_geometry_settled", window_id=wid)
+                    tree = ipc.get_widget_tree(f"window/{wid}")["widgets"]
+                    buttons = {w["name"] for w in tree if w["role"] == "button"}
+                    if mode == "server":
+                        assert buttons == {"close"}, tree
+                        close = f"window/{wid}/close"
+                        ipc.click_widget(close, button=0x111)
+                        assert window() is not None, "secondary click closed the window"
+                        ipc.click_widget(close)
+                    else:
+                        assert not buttons, ("the compositor rim added a button over client chrome", tree)
+                        ipc.action("close_window", {"id": wid})
                     wait_for(lambda: window() is None, f"{mode} window did not close")
                     client.wait(timeout=3)
                     print(f"PASS: Border chrome on {mode} decorations")

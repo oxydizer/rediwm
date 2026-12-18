@@ -194,6 +194,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         try toplevel.syncInnerBorder();
         try toplevel.syncControlBand();
         try toplevel.syncCornerAccents();
+        try @import("border_close.zig").sync(toplevel, now_ms);
         return;
     }
 
@@ -214,7 +215,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         .missing => fallbackIcon(geometry.devicePixels(icon_side, toplevel.render_scale)),
     };
     const hover = toplevel.hover_anim.value(now_ms);
-    const chip_alpha = if (border_only) 0 else toplevel.chip_alpha.value(now_ms);
+    const chip_alpha = if (chrome.border_controls) 0 else toplevel.chip_alpha.value(now_ms);
     // Only a window with published tabs has a strip. Others skip the 4 KiB scratch, which
     // ReleaseSafe would fill on every client commit.
     const tab_storage = if (toplevel.hasTabStrip()) try gpa.create([@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab) else null;
@@ -296,6 +297,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         else => {},
     }
     applySizeClip(toplevel);
+    try @import("border_close.zig").sync(toplevel, now_ms);
 }
 
 fn publishTitlebar(toplevel: *Toplevel, memo: chrome.TitlebarMemo, rendered: anyerror!*chrome.ChromeBuffer) !void {

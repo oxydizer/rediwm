@@ -561,6 +561,25 @@ def maximized_handoff(ipc, window, start, chips, settled, tmp, process, clients)
     print("PASS: maximized tab handoff waits for size, keeps the frame, and ignores a timed-out commit")
 
 
+def border_close(ipc, window, start, chips, settled, tmp, process, clients):
+    """Close is separate from the tab targets and uses normal group close."""
+    first = start("tabs.border-first", strip="First Second Third Fourth")
+    second = start("tabs.border-second", strip="Another")
+    ipc.action("tab_group_join", {"id": second, "into": first})
+    ipc.focus_window(first)
+    settled()
+    nodes = ipc.get_widget_tree(f"window/{first}")["widgets"]
+    close = next(w for w in nodes if w["name"] == "close" and w["visible"])
+    tabs = [w for w in nodes if w["name"].startswith(("tab/", "tab_")) and w["visible"]]
+    assert tabs, nodes
+    assert all(w["box"]["x"] + w["box"]["width"] <= close["box"]["x"] for w in tabs), nodes
+    assert not any(w["name"] in {"maximize", "minimize", "restore"} for w in nodes), nodes
+    ipc.click_widget(close["path"])
+    wait_for(lambda: not window("tabs.border-first") and not window("tabs.border-second"),
+             "the Border close button did not close the window group")
+    print("PASS: Border close stays to the right of the tabs and closes the group")
+
+
 def run():
     run_session("rediwm-tab-groups-", "", canvas)
     run_session("rediwm-tab-groups-between-", "", between_apps)
@@ -569,7 +588,9 @@ def run():
 
 
 if __name__ == "__main__":
-    if "--maximized-handoff-only" in sys.argv:
+    if "--border-close-only" in sys.argv:
+        run_session("rediwm-tab-groups-border-close-", 'desktop_mode = "classic"\nwindow_controls = "border"\n', border_close)
+    elif "--maximized-handoff-only" in sys.argv:
         run_session("rediwm-tab-groups-maximized-", 'desktop_mode = "canvas"\n', maximized_handoff)
     else:
         run()
