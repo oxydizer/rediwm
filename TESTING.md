@@ -44,6 +44,13 @@ A volume uses its current mount ID and encoded path. The icon tree reads
 the real input cell, including fixed or camera-projected placement.
 Re-read it after a move or rename; a rename gives the icon a new path ID.
 
+Sticky Notes expose `desktop_notes/note_<id>/<control>`, where the ID
+comes from the note record and the controls are `accent`, `title`, `body`,
+`pin`, and `close`. The tree carries bounds and pin state, not note text.
+Run `python3 tests/desktop_notes.py` for editing, two-display moves,
+fractional scaling, dialog input, pinning, and persistence. The resize and
+placement checks still use live geometry.
+
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.

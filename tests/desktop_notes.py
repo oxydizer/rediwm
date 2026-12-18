@@ -2,6 +2,7 @@
 """Desktop note editing, damage and persistence across headless sessions."""
 from contextlib import closing, contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -12,6 +13,7 @@ from PIL import Image, ImageChops
 import dead_keys
 from desktop_zoom import wait_for
 from scrolling import Session
+from ui_driver import UIDriver
 
 PRIMARY = "HEADLESS-1"
 SECONDARY = "HEADLESS-2"
@@ -83,6 +85,43 @@ def saved(path, **expected):
     return wait_for(matches, f"expected one saved note with {expected}")
 
 
+def note_key(note_id, part=None):
+    root = f"note_{note_id}"
+    return f"{root}/{part}" if part else root
+
+
+def note_box(ipc, note_id, part=None):
+    identity = note_key(note_id, part)
+    ui = UIDriver(ipc)
+    wait_for(lambda: any(w.get("semantic_id") == identity for w in ui.widgets("desktop_notes")),
+             f"{identity} published")
+    return ui.panel_target("desktop_notes", identity)["global_box"]
+
+
+def click_note(ipc, note_id, part, button=LEFT):
+    note_box(ipc, note_id, part)
+    UIDriver(ipc).panel_click("desktop_notes", note_key(note_id, part), button=button)
+
+
+def output_box(ipc, output):
+    return next(candidate for candidate in ipc.get_outputs() if candidate["name"] == output)
+
+
+def title_point(ipc, note_id, output):
+    box = note_box(ipc, note_id, "title")
+    screen = output_box(ipc, output)
+    return (math.floor(box["x"] + box["width"] / 2 + .5) - screen["x"],
+            math.floor(box["y"] + box["height"] / 2 + .5) - screen["y"])
+
+
+def resize_corner(ipc, note_id, output):
+    # This is an actual resize-edge test; take the corner from the current
+    # note bounds and use the mouse path, not a direct resize command.
+    box = note_box(ipc, note_id)
+    screen = output_box(ipc, output)
+    return box["x"] + box["width"] - screen["x"] - 2, box["y"] + box["height"] - screen["y"] - 2
+
+
 def new_note(ipc, output, x, y):
     ipc.click_at(x, y, RIGHT, output)
     ipc.key_press("Down")
@@ -114,7 +153,7 @@ def edit_and_move(tmp, path):
         ipc.key(CTRL, False)
         saved(path, body=body)
         for _ in range(2):
-            ipc.click_at(175, 127, output=PRIMARY)
+            click_note(ipc, original["id"], "title")
         ipc.type_text("Today")
         ipc.key_press("Return")
         ipc.key_press("Escape")
@@ -122,37 +161,43 @@ def edit_and_move(tmp, path):
 
         # Cancel a live move before changing the color and opacity.
         before = frame(tmp, ipc, PRIMARY)
-        ipc.move_cursor(230, 127, PRIMARY)
+        x, y = title_point(ipc, original["id"], PRIMARY)
+        ipc.move_cursor(x, y, PRIMARY)
         ipc.pointer_button(LEFT, True)
-        ipc.move_cursor(400, 200, PRIMARY)
+        ipc.move_cursor(x + 170, y + 73, PRIMARY)
         assert changed(before, frame(tmp, ipc, PRIMARY)), "drag did not move note"
         ipc.key_press("Escape")
         ipc.pointer_button(LEFT, False)
         assert not changed(before, frame(tmp, ipc, PRIMARY)), "cancel left stale pixels"
-        ipc.click_at(122, 118, LEFT, PRIMARY)  # Accent dot opens the note menu.
+        click_note(ipc, original["id"], "accent")  # Keep keyboard submenu coverage.
         ipc.key_press("Right")
         ipc.key_press("Down")
         ipc.key_press("Return")
-        ipc.click_at(150, 200, RIGHT, PRIMARY)
+        click_note(ipc, original["id"], "body", RIGHT)
         ipc.key_press("Down")
         ipc.key_press("Return")
         ipc.key_press("Return")
         saved(path, accent="red", opacity=40)
         assert changed(before, frame(tmp, ipc, PRIMARY)), "style changes invisible"
 
-        ipc.move_cursor(230, 127, PRIMARY)
+        x, y = title_point(ipc, original["id"], PRIMARY)
+        ipc.move_cursor(x, y, PRIMARY)
         ipc.pointer_button(LEFT, True)
-        ipc.move_cursor(329, 174, SECONDARY)
+        # Preserve the pointer's offset in the dragged title.
+        ipc.move_cursor(x - original["x"] + 200, y - original["y"] + 150, SECONDARY)
         ipc.pointer_button(LEFT, False)
         saved(path, output=SECONDARY, x=200, y=150)
         assert not changed(clean, frame(tmp, ipc, PRIMARY)), "moving left a ghost behind"
-        ipc.drag(558, 328, 608, 368, output=SECONDARY)
+        x, y = resize_corner(ipc, original["id"], SECONDARY)
+        ipc.drag(x, y, x + 50, y + 40, output=SECONDARY)
         saved(path, w=410, h=220)
-        ipc.click_at(559, 165, output=SECONDARY)
+        click_note(ipc, original["id"], "pin")
         saved(path, pinned=True)
-        ipc.drag(300, 174, 420, 206, output=SECONDARY)
-        ipc.drag(608, 368, 680, 410, output=SECONDARY)
-        ipc.click_at(300, 300, output=SECONDARY)
+        x, y = title_point(ipc, original["id"], SECONDARY)
+        ipc.drag(x, y, x + 120, y + 32, output=SECONDARY)
+        x, y = resize_corner(ipc, original["id"], SECONDARY)
+        ipc.drag(x, y, x + 72, y + 42, output=SECONDARY)
+        click_note(ipc, original["id"], "body")
         ipc.key_press("End")
         ipc.type_text("!")
         # Clean shutdown immediately, before the typing debounce expires.
@@ -171,7 +216,7 @@ def run(tmp):
     # A missing output temporarily brings the card home. Editing the note on
     # that display must preserve its preferred output and position.
     with desktop(tmp, 1, fixed=False) as ipc:
-        ipc.click_at(300, 300, output=PRIMARY)
+        click_note(ipc, record["id"], "body")
         ipc.key_press("End")
         ipc.type_text("?")
         record["body"] += "?"
@@ -182,14 +227,14 @@ def run(tmp):
         ipc.move_cursor(80, 80, PRIMARY)
         primary = frame(tmp, ipc, PRIMARY)
         before = frame(tmp, ipc, SECONDARY)
-        ipc.click_at(589, 165, output=SECONDARY)
+        click_note(ipc, record["id"], "close")
         ipc.move_cursor(80, 80, PRIMARY)
         assert changed(primary, frame(tmp, ipc, PRIMARY)) or changed(before, frame(tmp, ipc, SECONDARY)), \
             "closing a nonempty note skipped confirmation"
         ipc.key_press("Escape")
         assert not changed(primary, frame(tmp, ipc, PRIMARY)), "cancel left the dialog visible"
         assert not changed(before, frame(tmp, ipc, SECONDARY)), "cancel changed note"
-        ipc.click_at(300, 300, RIGHT, SECONDARY)
+        click_note(ipc, record["id"], "body", RIGHT)
         ipc.key_press("Up")  # Delete Note
         ipc.key_press("Return")
         ipc.key_press("Tab")  # Cancel is initially focused.
@@ -206,9 +251,10 @@ def run(tmp):
         right = output["logical_width"]
         bottom = output["logical_height"] - output["bottom_exclusion"]
         ipc.click_at(right - 26, bottom - 66, RIGHT, SECONDARY)
-        ipc.click_at(right - 90, bottom - 164, output=SECONDARY)  # New Sticky Note
+        ipc.wait_for_frame(output=SECONDARY)
+        UIDriver(ipc).panel_click("desktop_menu", "new_note")
         empty = saved(path, output=SECONDARY, x=right - 360, y=bottom - 180, title="", body="")
-        ipc.click_at(right - 21, empty["y"] + 15, output=SECONDARY)
+        click_note(ipc, empty["id"], "close")
         wait_for(lambda: notes(path) == [], "empty note required confirmation")
     assert notes(path) == []
 

@@ -18,7 +18,7 @@ pub const min_height: i32 = 100;
 pub const Field = enum { title, body };
 pub const Hit = enum { none, header, dot, title, body, pin, close };
 
-const Geometry = struct {
+pub const Geometry = struct {
     panel: Rect,
     header: Rect,
     dot: Rect,
@@ -28,7 +28,7 @@ const Geometry = struct {
     close: Rect,
     body: area.Rect,
 
-    fn init(w: i32, h: i32) Geometry {
+    pub fn init(w: i32, h: i32) Geometry {
         const bar = @min(30, h);
         const side = @min(26, bar);
         const close_x = w - 8 - side;
