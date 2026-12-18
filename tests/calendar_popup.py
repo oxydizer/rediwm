@@ -117,23 +117,36 @@ def run(scale, gold=False, top=False, popup_only=False):
                     with Image.open(path) as image:
                         return image.convert("RGB").copy()
 
+                def month_title():
+                    # Use the current popup origin: a different month can change
+                    # the popup height. Exclude the wall clock and hover controls.
+                    frame = capture()
+                    target = ipc.hit_test(*point)
+                    assert target["target_type"] == "calendar", target
+                    x = point[0] - target["local_x"]
+                    y = point[1] - target["local_y"]
+                    return frame.crop(tuple(round(v * float(scale)) for v in
+                                            (x + 24, y + 116, x + 262, y + 148)))
+
+                ipc.move_cursor(*clock)
                 original = capture()
+                current_title = month_title()
+
+                def month_changed():
+                    return bool(ImageChops.difference(current_title, month_title()).getbbox())
+
                 ipc.key_down_up(106)
-                following = capture()
-                assert ImageChops.difference(original, following).getbbox(), "month did not change"
+                wait(month_changed, "Right did not change the displayed month")
                 ipc.key_down_up(105)
-                assert not ImageChops.difference(original, capture()).getbbox(), "previous month did not restore calendar"
+                wait(lambda: not month_changed(), "previous month did not restore calendar")
                 # The painted Calendar controls expose their own widget IDs.
-                # Park on the clock before image comparison to exclude hover glow.
                 for destination in ("previous_month", "today"):
                     ui.panel_click("calendar", "next_month")
                     ipc.move_cursor(*clock)
-                    assert ImageChops.difference(original, capture()).getbbox(), "Next did not change month"
+                    wait(month_changed, "Next did not change the displayed month")
                     ui.panel_click("calendar", destination)
                     ipc.move_cursor(*clock)
-                    assert not ImageChops.difference(original, capture()).getbbox(), (
-                        f"{destination} did not restore the original month"
-                    )
+                    wait(lambda: not month_changed(), f"{destination} did not restore the original month")
                 # Save an isolated output preview for visual inspection.
                 preview = Path(f"/tmp/rediwm-calendar-{'gold-' if gold else ''}{'top-' if top else ''}{scale}.png")
                 preview.unlink(missing_ok=True)
@@ -257,22 +270,39 @@ def run(scale, gold=False, top=False, popup_only=False):
                 assert ui.find("first_day_of_week", panel="control_center")["selected_index"] == 0
                 assert any(w["label"] == "3:24 PM" for w in ui.widgets())
                 assert any("session only; system defaults are unchanged" in (w["label"] or "") for w in ui.widgets())
-                wait(lambda: not ui.find("language")["is_disabled"], "installed locales")
-                language_choice = None
-                for name in ("language", "formats"):
-                    ui.click(ui.scroll_into_view(name), panel="control_center")
+                wait(lambda: not ui.find("formats")["is_disabled"], "installed locales")
+                ui.click(ui.scroll_into_view("language"), panel="control_center")
+                ipc.key_press("Home")
+                ipc.key_press("Down")
+                ipc.key_press("Return")
+                ui.wait_settled("control_center")
+                language_choice = tomllib.loads(cfg_path.read_text())["region"]["language"]
+                # Catalog languages are offered before installed glibc
+                # locales, including drafts with English fallback.
+                assert language_choice in {"de_DE.UTF-8", "es_ES.UTF-8", "fr_FR.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8"}, language_choice
+
+                formats = ui.scroll_into_view("formats")
+                assert formats["selected_index"] == 0, formats
+                if len(formats["options"]) > 1:
+                    # The formats menu lists installed regional locales, not C
+                    # or POSIX. Match the option exposed by this host's tree.
+                    label = formats["options"][1]
+                    formats_choice = label.rsplit(" (", 1)[1][:-1] if " (" in label else label
+                    ui.click(formats, panel="control_center")
                     ipc.key_press("Home")
                     ipc.key_press("Down")
                     ipc.key_press("Return")
                     ui.wait_settled("control_center")
-                    selected = tomllib.loads(cfg_path.read_text())["region"][name]
-                    if name == "language":
-                        # Catalog languages are offered before installed glibc
-                        # locales, including drafts with English fallback.
-                        assert selected in {"de_DE.UTF-8", "es_ES.UTF-8", "fr_FR.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8"}, selected
-                        language_choice = selected
-                    else:
-                        assert selected == "C"
+                else:
+                    # A minimal host has no selectable regional formats. Use
+                    # an explicit C override to still exercise child inheritance.
+                    assert formats["options"][0].startswith("Inherited from login ("), formats
+                    formats_choice = "C"
+                    cfg_path.write_text(cfg_path.read_text().replace(
+                        "[region]\n", '[region]\nformats = "C"\n', 1))
+                    ipc.reload_config()
+                    ui.wait_settled("control_center")
+                assert tomllib.loads(cfg_path.read_text())["region"]["formats"] == formats_choice
                 # UTC is the last sorted zone. Changing it must refresh the
                 # existing clock without modifying the host's timezone files.
                 before_zone = capture()
@@ -293,7 +323,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                 child_env = json.loads(marker.read_text())
                 assert child_env["TZ"] == "UTC", child_env
                 assert child_env["LANG"] == child_env["LC_MESSAGES"] == language_choice
-                assert child_env["LC_TIME"] == child_env["LC_NUMERIC"] == child_env["LC_MONETARY"] == "C"
+                assert child_env["LC_TIME"] == child_env["LC_NUMERIC"] == child_env["LC_MONETARY"] == formats_choice, child_env
                 assert "LC_ALL" not in child_env and "LANGUAGE" not in child_env
                 # Reopen Settings to prove that choices survive its arenas.
                 window = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
@@ -303,7 +333,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ui.wait_settled("control_center")
                 ui.scroll_into_view("region", panel="control_center")
                 ui.panel_click("control_center", "control_center/settings_sidebar/nav/region")
-                wait(lambda: not ui.find("language")["is_disabled"], "locales after reopen")
+                wait(lambda: not ui.find("formats")["is_disabled"], "locales after reopen")
                 for name in ("timezone", "language", "formats"):
                     assert ui.find(name)["selected_index"] > 0
                     ui.click(ui.scroll_into_view(name), panel="control_center")
