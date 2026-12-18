@@ -13,6 +13,10 @@ Built in Zig and C, with its own shell, toolkit, and apps.
 
 ![The RediWM desktop with Start projected over a group of Files, Editor, and Terminal tabs](docs/screenshots/hero.png)
 
+**Watch RediWM 0.4 in motion.** A 99-second tour by Alex.
+
+https://github.com/user-attachments/assets/fa91e35b-5c8f-4b50-9b56-be5c77af08da
+
 <a name="whats-new"></a>
 <a name="features"></a>
 
@@ -194,8 +198,6 @@ For alternative prefixes and distribution packages, refer to [installation layou
 <a name="community"></a>
 
 **Running RediWM on your machine?** [Show us your desktop](https://github.com/oxydizer/rediwm/discussions/categories/show-and-tell), [ask a question](https://github.com/oxydizer/rediwm/discussions/categories/q-a), or [report a bug](https://github.com/oxydizer/rediwm/issues). For bugs, the OS, GPU, RediWM version, and steps to reproduce help most. Development is AI-assisted; contributions and testing are welcome.
-
-[Watch the previous project demo](https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f)
 
 <a name="license"></a>
 
