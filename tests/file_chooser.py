@@ -308,7 +308,7 @@ def run():
 
                 request = start("OpenFile", {"directory": GLib.Variant("b", True)})
                 # Breadcrumb Home goes up without typing.
-                click(request[3], 144, 28)
+                click(request[3], 192, 28)
                 key(28)
                 code, result = finish(request)
                 assert code == 0 and result["uris"] == [home.as_uri()], result
@@ -345,7 +345,7 @@ def run():
                 outsider = Gio.DBusConnection.new_for_address_sync(os.environ["DBUS_SESSION_BUS_ADDRESS"], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
                 try:
                     outsider.call_sync(BACKEND, request[0], "org.freedesktop.impl.portal.Request", "Close", None, None, Gio.DBusCallFlags.NONE, 2000, None)
-                    raise AssertionError("foreign caller cancelled the request")
+                    raise AssertionError("foreign caller canceled the request")
                 except GLib.Error as error:
                     assert "AccessDenied" in str(error), error
                 outsider.close_sync(None)

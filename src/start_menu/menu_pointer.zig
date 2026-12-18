@@ -98,6 +98,11 @@ pub fn cancelPress(menu: *StartMenu) void {
 pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64, shift: bool, primary: bool) void {
     if (@import("menu_preview_band.zig").press(menu, @floatCast(sx), @floatCast(sy), primary)) return;
     menu.dispatcher.pointerButtonDownWithMods(&menu.root, @floatCast(sx), @floatCast(sy), .{ .shift = shift });
+    if (menu.mode == .clipboard) {
+        if (menu.dispatcher.pressed) |target| {
+            if (target.kind == .text_input) menu.clipboard_picker.searching = true;
+        }
+    }
     syncFocus(menu, anim.nowMs());
     // A click or a drag-select moves the caret, and the next
     // rebuild would otherwise put it back at the end.

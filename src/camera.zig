@@ -283,7 +283,7 @@ test {
     _ = @import("camera_tests.zig");
 }
 
-/// Independent screen counts, centred on the original output layout.
+/// Independent screen counts, centered on the original output layout.
 pub fn computeGridBounds(x: i32, y: i32, width: i32, height: i32, columns: u32, rows: u32) Bounds {
     var bounds = computeBounds(x, y, width, height, @floatFromInt(columns));
     bounds.max_y = bounds.height * @as(f64, @floatFromInt(rows -| 1)) / 2;
@@ -402,7 +402,7 @@ pub fn worldToLayout(
 /// Compute the camera offset delta needed to bring the frame (wx,wy,w,h) into
 /// the usable output area (usable_x,usable_y,usable_w,usable_h).
 ///
-/// Prioritises making the top-left corner of the frame visible (titlebar and
+/// Prioritizes making the top-left corner of the frame visible (titlebar and
 /// controls). Maximized windows are aligned directly to the usable origin.
 /// The returned delta is clamped so the resulting offset stays within `bounds`.
 ///

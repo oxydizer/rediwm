@@ -183,6 +183,7 @@ test "ShadowMemo.eql ignores geometry while the shadow is disabled" {
         .radius = 0,
         .color = .{ 0, 0, 0, 0 },
         .softness = 0,
+        .offset_x = 0,
         .offset_y = 0,
         .scale = 1,
         .disabled = true,
@@ -202,6 +203,7 @@ test "ShadowMemo.eql is false when softness changes" {
         .radius = 10,
         .color = .{ 0, 0, 0, 0.35 },
         .softness = 24,
+        .offset_x = 0,
         .offset_y = 8,
         .scale = 1,
         .disabled = false,
@@ -268,7 +270,7 @@ fn checkCachedChromeUpdates() !void {
     }
 }
 
-test "tab title updates preserve neighbouring pixels and match a full raster" {
+test "tab title updates preserve neighboring pixels and match a full raster" {
     const Tab = @import("chrome_tabs.zig").Tab;
     for ([_]f32{ 1, 1.5, 2 }) |scale| {
         const before = [_]Tab{ .{ .id = 1, .title = "A longer title", .active = true, .attention = false }, .{ .id = 2, .title = "Untouched", .active = false, .attention = false } };

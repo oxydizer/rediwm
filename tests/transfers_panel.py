@@ -245,7 +245,7 @@ def run(scale, theme=None):
                 cancel = find("cancel")
                 ipc.click_at(*cancel)
                 capture("cancel-armed")
-                assert not any(c == "CancelJob" for c, _ in fake.commands()), "one press cancelled"
+                assert not any(c == "CancelJob" for c, _ in fake.commands()), "one press canceled"
                 ipc.click_at(*cancel)
                 wait_for(lambda: any(c == "CancelJob" for c, _ in fake.commands()), "CancelJob")
                 resolve = find("resolve")

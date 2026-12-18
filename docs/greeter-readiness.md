@@ -48,9 +48,11 @@ python3 tests/readiness_input.py
 `readiness_input.py` runs private compositors and a fake DM, not PAM. It verifies
 that a displayed headless greeter without input stays unready, then uses actual
 nested Wayland keyboard and pointer events to select a session, enter a dummy
-password and submit it. The DM tests separately exercise PAM with private test
-stacks and verify notification sender credentials. Neither substitutes for a
-physical/VM libinput, logind and real-PAM login acceptance check.
+password and submit it. The fake DM accepts the session, checks the final
+`quiet` notification and releases the greeter. The DM tests separately
+exercise PAM with private test stacks and verify notification sender
+credentials. A physical or VM login is still needed to check libinput,
+logind and the configured PAM stack together.
 
 ## Where the time goes
 

@@ -66,7 +66,7 @@ test "parse reads the spec's example theme file" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.40), t.border_focus[3], 1e-6);
 }
 
-test "desktop selection inherits the shell accent and preserves explicit colours" {
+test "desktop selection inherits the shell accent and preserves explicit colors" {
     var t: Theme = .{};
     try std.testing.expectEqual([4]f32{ 237.0 / 255.0, 27.0 / 255.0, 46.0 / 255.0, 1 }, t.desktopSelectionBorder());
     t.start_menu_selected_marker = .{ 0, 1, 0, 1 };
@@ -181,7 +181,7 @@ test "floating taskbar tokens check their ranges and sit outside the radius pres
         try std.testing.expectError(error.InvalidSize, applyKey(std.testing.allocator, &t, bad[0], bad[1]));
     }
     // A preset rescales window radii; the taskbar's own corner is neither
-    // reset by it nor stops the preset from being recognised.
+    // reset by it nor stops the preset from being recognized.
     applyRadiusPreset(&t, .round);
     try std.testing.expectEqual(@as(f32, 22), t.taskbar_radius);
     try std.testing.expectEqual(RadiusPreset.round, radiusPreset(t).?);
@@ -192,7 +192,7 @@ test "floating taskbar tokens check their ranges and sit outside the radius pres
     try std.testing.expectEqual(@as(f32, 0), flush.taskbar_radius);
 }
 
-test "caret colour follows the accent in effect until the file sets one" {
+test "caret color follows the accent in effect until the file sets one" {
     var t: Theme = .{};
     // Panels remap `accent` for their own palette; an unset caret has to
     // follow that, which is what it did before the token existed.
@@ -203,7 +203,7 @@ test "caret colour follows the accent in effect until the file sets one" {
     try std.testing.expectEqual([4]f32{ 0, 1, 0, 1 }, t.caretColor());
 
     // Round-trips only once set, so saving a theme cannot freeze "follow the
-    // accent" into a literal colour.
+    // accent" into a literal color.
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(std.testing.allocator);
     try writeInto(std.testing.allocator, &buf, .{});
@@ -216,7 +216,7 @@ test "caret colour follows the accent in effect until the file sets one" {
     try std.testing.expectEqual([4]f32{ 0, 1, 0, 1 }, parsed.caret.?);
 }
 
-test "bundled RediWM Dark preset matches default colours and sizes" {
+test "bundled RediWM Dark preset matches default colors and sizes" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.80), (Theme{}).window_bg[3], 1e-5);
     try std.testing.expectApproxEqAbs(@as(f32, 0.80), chromeDarkness((Theme{}).window_bg), 1e-5);
     const bytes = @embedFile("theme-rediwm-dark");
@@ -238,7 +238,7 @@ test "bundled RediWM Dark preset matches default colours and sizes" {
 test "only the RediWM Dark and Light presets disable button edge shading" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    for (@import("theme_presets.zig").bundled) |preset| {
+    for (@import("theme_presets.zig").every) |preset| {
         const tokens = try parse(arena.allocator(), preset.bytes);
         const flat = std.mem.eql(u8, preset.id, "rediwm-dark") or std.mem.eql(u8, preset.id, "rediwm-light");
         try std.testing.expectEqual(!flat, tokens.button_edge_shading);
@@ -248,7 +248,7 @@ test "only the RediWM Dark and Light presets disable button edge shading" {
 test "only the selected light presets opt into soft taskbar chips" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    for (@import("theme_presets.zig").bundled) |preset| {
+    for (@import("theme_presets.zig").every) |preset| {
         const tokens = try parse(arena.allocator(), preset.bytes);
         const soft = for ([_][]const u8{ "amber-dawn", "arctic-blue", "classic-95", "paper-slate", "rediwm-light" }) |id| {
             if (std.mem.eql(u8, preset.id, id)) break true;
@@ -276,7 +276,7 @@ test "scrollbar width validates and survives theme serialization" {
 test "chrome darkness scales the tint's brightness and keeps its hue and alpha" {
     const stock = chrome_base;
     try std.testing.expectEqual(@as(f32, 0), chromeDarkness(stock));
-    // Zero darkness is the stock colour exactly, at whatever opacity it had.
+    // Zero darkness is the stock color exactly, at whatever opacity it had.
     const untouched = withChromeDarkness(.{ stock[0], stock[1], stock[2], 0.37 }, 0);
     try std.testing.expectEqual(stock[0], untouched[0]);
     try std.testing.expectEqual(stock[1], untouched[1]);
@@ -307,11 +307,11 @@ test "chrome darkness follows a custom tint and survives 8-bit storage" {
     const moved = withChromeDarkness(custom, 0.5);
     try std.testing.expectApproxEqAbs(custom[0] / custom[2], moved[0] / moved[2], 1e-5);
     try std.testing.expectEqual(@as(f32, 0.98), moved[3]);
-    // A lighter-than-stock colour reads 0 and is never pushed past white.
+    // A lighter-than-stock color reads 0 and is never pushed past white.
     try std.testing.expectEqual(@as(f32, 0), chromeDarkness(.{ 1, 1, 1, 1 }));
     const white = withChromeDarkness(.{ 1, 1, 1, 1 }, 0);
     try std.testing.expect(white[0] <= 1 and white[1] <= 1 and white[2] <= 1);
-    // Reloading from the theme file quantises to 8 bits; the readout stays put.
+    // Reloading from the theme file quantizes to 8 bits; the readout stays put.
     const stored: [4]f32 = .{ @round(moved[0] * 255) / 255.0, @round(moved[1] * 255) / 255.0, @round(moved[2] * 255) / 255.0, moved[3] };
     try std.testing.expectApproxEqAbs(chromeDarkness(moved), chromeDarkness(stored), 0.01);
 }

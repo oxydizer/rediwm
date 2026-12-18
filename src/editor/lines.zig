@@ -40,7 +40,7 @@ fn continuation(byte: u8) bool {
 }
 
 /// Start of the line containing `pos`: just after the last line break before it.
-/// Scans backwards 32 bytes at a time, as a line can be megabytes long.
+/// Scans backward 32 bytes at a time, as a line can be megabytes long.
 pub fn lineStart(text: []const u8, pos: usize) usize {
     const V = @Vector(32, u8);
     const newline: V = @splat('\n');

@@ -88,6 +88,10 @@ pub fn paint(self: *Desktop, now: i64) !void {
         note.dirty = false;
     }
     board.pending = false;
+    if (board.focus != null and board.front().card.glide.active) {
+        board.damageFront();
+        self.animating = true;
+    }
 }
 
 pub fn draw(self: *Desktop, cr: *c.cairo_t, note: *Note, trace_phase: ?f32) void {

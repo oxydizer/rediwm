@@ -221,7 +221,7 @@ pub const DrawOptions = struct {
     center_ink: bool = false,
     /// Synthetic italic; callers allow for horizontal ink overhang in `clip`.
     italic: bool = false,
-    /// Buffer-pixel row of the baseline, instead of centring the line in
+    /// Buffer-pixel row of the baseline, instead of centering the line in
     /// `rect`: for callers that place text by baseline (the Cairo clients,
     /// through ui/cairo.zig).
     baseline: ?i32 = null,
@@ -258,7 +258,7 @@ pub fn drawOpts(
     else
         devicePixels(rect.x, scale) * 64;
     const y0 = devicePixels(rect.y, scale);
-    // Clamped to the buffer, as it always was: the baseline is centred in
+    // Clamped to the buffer, as it always was: the baseline is centered in
     // `y0..y1`, and changing that would move every existing caller's text.
     const y1 = @min(height, devicePixels(rect.y + rect.h, scale));
 
@@ -369,7 +369,7 @@ pub fn drawOpts(
     }
 }
 
-/// Buffer-pixel baseline row that centres the visible glyph bounds of `run`
+/// Buffer-pixel baseline row that centers the visible glyph bounds of `run`
 /// between rows `y0` and `y1`; null when nothing in it has ink.
 fn inkCenteredBaseline(run: Run, size: c.FT_F26Dot6, y0: i32, y1: i32, start_x: i32, italic: bool, subpixel: bool) ?i32 {
     var top: i32 = std.math.maxInt(i32);
@@ -395,7 +395,7 @@ fn inkCenteredBaseline(run: Run, size: c.FT_F26Dot6, y0: i32, y1: i32, start_x: 
 
 /// The `DrawOptions.baseline` that `center_ink` would pick for `sample` in
 /// `rect` (which must lie inside the buffer). A line drawn in pieces, such as
-/// tabular digits, gives every piece this row: centring each piece on its own
+/// tabular digits, gives every piece this row: centering each piece on its own
 /// ink would lift a colon to mid-height and let a flat "1" sit a row off a
 /// round "0".
 pub fn inkBaseline(sample: []const u8, font: Font, size_px: f32, scale: f32, rect: Rect) !i32 {

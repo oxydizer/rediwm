@@ -168,7 +168,7 @@ def run():
                     ui.client_click(win, row, button=0x110 if button == 272 else button)
 
                 def wait_menu(kind, what="the menu"):
-                    return ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == kind, what=what)
+                    return ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == kind, what=what)
 
                 def menu_row(row_id):
                     """Run the open menu's row chosen by its action id."""
@@ -622,7 +622,7 @@ def run():
                     ui.client_click(win, TRASH_ROW, button=0x111)
                     wait_menu("sidebar", "the Trash place menu")
                     menu_row("empty_trash")
-                    ui.wait_client(win, lambda s: s.get("dialog", {}).get("kind") == "trash_confirm",
+                    ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
                                    what="the Empty Trash confirmation")
                     assert (trash / "discarded.txt").exists(), "Trash emptied before confirmation"
 
@@ -1046,7 +1046,7 @@ def run():
                     (repo / "alpha.txt").write_text("modified\n" * 28)
                     wait_for(lambda: count_pixels(git_shot()) == counts_before, "line counts did not return after editing")
                     # No folder row precedes the files (they would push the badges down), and the
-                    # nested file is the fourth row, labelled with its path from the folder.
+                    # nested file is the fourth row, labeled with its path from the folder.
                     def nested_row():
                         image = git_shot()
                         rows = entry_row_rects(4)

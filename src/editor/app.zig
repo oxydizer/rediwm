@@ -149,6 +149,7 @@ pub const App = struct {
     glow_dirty: bool = false,
     search_trace_phase: ?f32 = null,
     search_trace_dirty: bool = false,
+    drawer_dirty: bool = false,
     caret_activity: usize = 0,
     /// Lines an edit moved, gliding to their new places (see `reflow.zig`).
     reflow: reflow_mod.Reflow = .{},
@@ -159,6 +160,8 @@ pub const App = struct {
     menu_open: bool = false,
     menu_selected: ?usize = null,
     menu_anchor: f64 = 0,
+    menu_anchor_left: bool = false,
+    menu_preferred_width: f64 = menu.width,
     menu_glide: @import("ui").menu_glide.Glide = .{},
     /// The Open Recent submenu is showing; `sub_selected` is its highlighted row.
     sub_open: bool = false,
@@ -204,7 +207,9 @@ pub const App = struct {
     notice_len: usize = 0,
     title: [1024:0]u8 = @splat(0),
     find_open: bool = false,
+    drawer_motion: @import("drawer_motion.zig").Motion = .{},
     replace_open: bool = false,
+    replace_motion: @import("drawer_motion.zig").Motion = .{},
     search_focus: app_search.Control = .query,
     search_dragging: bool = false,
     query: @import("../files/editor.zig").Editor = .{},

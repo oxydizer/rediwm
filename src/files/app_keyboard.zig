@@ -31,6 +31,7 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
         typing or vertical or sym == c.XKB_KEY_Return
     else
         dlg.kind != .properties and dlg.kind != .trash_properties and dlg.kind != .trash_confirm and dlg.kind != .conflict and dlg.kind != .terminal_close and dlg.kind != .quit_jobs and dlg.kind != .git_switch and typing;
+    if (@import("app_search_filter_ui.zig").popupOpen(self)) return @import("app_search_filter_ui.zig").activeEditor(@constCast(self)) != null and typing;
     if (self.menu != null) return vertical;
     if (self.focus == .playlist) return vertical;
     if (self.focus == .search or self.focus == .location_bar or self.focus == .filename) return typing;
@@ -113,6 +114,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     }
     self.cancelDrag();
     self.edit_revision += 1;
+    if (@import("app_search_filter_ui.zig").handleKey(self, sym, utf8)) return;
     if (self.dialog != null) {
         @import("app_chooser_completion.zig").dismiss(self);
         self.handleDialogKey(sym, utf8);
@@ -161,11 +163,13 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     if (self.ctrl and (sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) {
         self.search_visible = true;
         self.focus = .search;
+        @import("app_search_filter_ui.zig").focusName(self);
         self.search.select_all = true;
         self.invalidate();
         return;
     }
     if (self.ctrl and (sym == c.XKB_KEY_l or sym == c.XKB_KEY_L)) {
+        @import("app_search_filter_ui.zig").clear(self);
         self.restored_search_scope = null;
         self.search_visible = false;
         self.search.text.clearRetainingCapacity();
@@ -407,6 +411,11 @@ pub fn handleLocationKey(self: *App, sym: u32, utf8: []const u8) void {
 }
 
 pub fn activeEditor(self: *App) ?*Editor {
+    const filter_ui = @import("app_search_filter_ui.zig");
+    if (self.dialog == null and self.menu == null) {
+        if (filter_ui.popupOpen(self)) return filter_ui.activeEditor(self);
+        if (filter_ui.hasControlFocus(self)) return null;
+    }
     if (self.dialog) |*dlg| return switch (dlg.kind) {
         .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination => &dlg.edit,
         .create_archive => if (dlg.archive_create.?.input_focus == .name) &dlg.edit else null,
@@ -462,7 +471,7 @@ pub fn pasteText(self: *App, bytes: []const u8) void {
     self.edit_revision += 1;
     if (edit == &self.filename) @import("app_chooser_completion.zig").noteCaret(self);
     if (self.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
-    if (self.focus == .search and self.dialog == null) self.rebuildView();
+    if (edit == &self.search and self.focus == .search and self.dialog == null) self.rebuildView();
     self.invalidate();
 }
 
@@ -475,6 +484,7 @@ pub fn hasSelection(self: *App) bool {
 
 pub fn handleSearchKey(self: *App, sym: u32, utf8: []const u8) void {
     if (sym == c.XKB_KEY_Escape) {
+        @import("app_search_filter_ui.zig").clear(self);
         self.restored_search_scope = null;
         self.search.text.clearRetainingCapacity();
         self.search.cursor = 0;

@@ -47,6 +47,16 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const session_supervisor = session.session_supervisor;
     const dm_ipc_mod = session.dm_ipc_mod;
     const ws_mod = session.ws_mod;
+    const state_write_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/compositor_state_writes.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    const run_state_write_tests = b.addRunArtifact(state_write_tests);
+    b.step("test-desktop-state-writes", "Test asynchronous desktop state persistence").dependOn(&run_state_write_tests.step);
     const volume_monitor_test = b.addExecutable(.{
         .name = "test-desktop-volume-monitor",
         .root_module = b.createModule(.{
@@ -116,6 +126,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    test_step.dependOn(&run_state_write_tests.step);
     const hover_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/preview_hover.zig"), .target = target, .optimize = optimize }) });
     const run_hover_tests = b.addRunArtifact(hover_tests);
     test_step.dependOn(&run_hover_tests.step);
@@ -413,7 +424,9 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     b.step("test-taskbar-chip-look", "Check the soft taskbar chip raster").dependOn(&b.addRunArtifact(chip_look_tests).step);
     const panel_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{"transfers panel"} });
     b.step("test-transfers-panel", "Paint the Transfers panel and icon off screen").dependOn(&b.addRunArtifact(panel_tests).step);
-    const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centred launcher", "Start preview" } });
+    const theme_editor_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "theme_editor.", "widget_factory." } });
+    b.step("test-theme-editor", "Test the theme editor and the widget factory").dependOn(&b.addRunArtifact(theme_editor_tests).step);
+    const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centered launcher", "Start preview" } });
     b.step("test-start-menu-view", "Paint the start menu's views off screen").dependOn(&b.addRunArtifact(start_menu_view_tests).step);
     const lock_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "lock ", "greeter " } });
     const run_lock_tests = b.addRunArtifact(lock_tests);
@@ -515,6 +528,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     // Files plays audio in rediwm-player: the real player, with a fixture build
     // whose output is a paced null device, so no host audio is touched.
     const audio_fixture = @import("player.zig").executable(ctx, "rediwm-player-test", true);
+    const install_audio_fixture = b.addInstallArtifact(audio_fixture, .{});
+    b.step("files-test-fixture", "Install just the paced null-output player for Files tests").dependOn(&install_audio_fixture.step);
     const audio_integration = b.addSystemCommand(&.{"python3"});
     audio_integration.addFileArg(b.path("tests/files_audio.py"));
     audio_integration.addArtifactArg(audio_fixture);
@@ -693,8 +708,8 @@ fn addScenePassTests(ctx: Context) void {
         run_vk.addArg("--vulkan");
         run_vk.setEnvironmentVariable("WLR_RENDERER", "vulkan");
         if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| run_vk.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
-        b.step("test-vulkan", "Check Vulkan scene pixels, effects, colour and synchronization").dependOn(&run_vk.step);
+        b.step("test-vulkan", "Check Vulkan scene pixels, effects, color and synchronization").dependOn(&run_vk.step);
     }
-    b.step("test-hdr", "Check client colour, HDR10 encoding and YCbCr pixels on a headless GPU").dependOn(&run_hdr_tests.step);
+    b.step("test-hdr", "Check client color, HDR10 encoding and YCbCr pixels on a headless GPU").dependOn(&run_hdr_tests.step);
     b.step("test-scene-pass", "Compare the owned GLES2 pass with wlroots on a headless renderer").dependOn(&run_scene_pass_tests.step);
 }

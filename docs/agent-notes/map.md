@@ -28,13 +28,14 @@ its methods in a lowercase directory: `Toplevel.zig` (`toplevel/`),
 `Output.zig` (`output/`), `World.zig` (`world/`), `Dock.zig` (`dock/`),
 `Keyboard.zig` (`keyboard/`). Other hosts keep them beside them under a
 prefix: `files/app.zig`, `pdf/app.zig`, `desktop/app.zig`, `images/app.zig`,
-`editor/app.zig` (`app_*.zig`); `files/Client.zig` and the `Client` in
+`editor/app.zig`, `theme_editor/app.zig` (`app_*.zig`); `files/Client.zig` and the `Client` in
 `editor/main.zig` and `pdf/main.zig` (`client_*.zig`); the `Desktop` in
 `desktop/embedded.zig` (`embedded_tiles.zig`, `embedded_wallpaper.zig`,
 `embedded_properties.zig`, `embedded_notes.zig`), its worker
 (`desktop/watcher.zig` and `desktop/watcher_commands.zig`);
 `control_center/ControlCenter.zig` (`tree`, `keys`, `relayout`, `paint.zig`);
-`start_menu/StartMenu.zig` (`menu_*.zig`); `session/lock.zig`, `power.zig`
+`start_menu/StartMenu.zig` (`menu_*.zig`); `dm/daemon.zig` (`daemon_workers.zig`);
+`session/lock.zig`, `power.zig`
 (`lock_*`, `power_*.zig`); `systemd.zig` (`systemd/`); `network/manager.zig`,
 `dbus/connection.zig`, `ipc/wait.zig`, `ui/input.zig` (`<name>_*.zig`).
 `ipc/protocol_*.zig`, `ipc/handlers_*.zig`,
@@ -71,6 +72,8 @@ around `helper.hpp`, all in `namespace helper`.
 | `rediwm-video` | `src/video_main.zig` | `video/`: video player on FFmpeg (`c_av`, `src/c/av.h`); workers `pipeline.zig` and `decode.zig`, audio `audio.zig` and `audio_out.c`, VAAPI export `hw.zig`, presentation `player.zig`, `buffers.zig` and `software.zig`; build in `build/video.zig` |
 | `rediwm-monitor` | `src/system_monitor_main.zig` | `system_monitor/` |
 | `rediwm-calculator` | `src/calculator_main.zig` | `calculator/` (window from `app_kit/window.zig`) |
+| `rediwm-widget-factory` | `src/widget_factory_main.zig` | `widget_factory/` (every control in every state; `gallery.zig` + `pages.zig` reusable by a theme editor) |
+| `rediwm-theme-editor` | `src/theme_editor_main.zig` | `theme_editor/` (theme packs: `draft`, `material`, `items`, `panel`, `toml_view` depend only on `ui`; `packs` and `preview_session` add `config`/`platform`) |
 | `rediwm-clock` | `src/clock_main.zig` | `clock/` (app kit window, `world.zig`, `timezone.zig`, `stopwatch.zig` and the session alarm and timer owner in `alert_service.zig`) |
 | `rediwm-terminal` | `src/rediterm_main.zig` | RediTerm: `rediterm/` (`app.zig`, `input.zig`) in the app kit's window, on the Files terminal engine (`files/terminal/`: `engine.c`, `paint.zig`) and its `rediwm-files-terminal` helper |
 | `rediwm-share-picker` | `src/share_picker_main.zig` | `share_picker/` |
@@ -91,7 +94,7 @@ around `helper.hpp`, all in `namespace helper`.
 ## Shared modules
 
 The public [key_file module](../key-file.md) in `src/key_file/` handles INI
-edits, desktop entries, localised fields, escaped lists and MIME associations.
+edits, desktop entries, localized fields, escaped lists and MIME associations.
 
 No compositor imports (`build.zig` enforces the direction): `ui` (`src/ui/`:
 widgets, layout, text, theme, animation), `config` (`src/config/`: parsing and
@@ -163,17 +166,23 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
 * **Start menu** (`start_menu/`): `panel.zig` re-exports `StartMenu`
   (`StartMenu.zig` + `menu_*.zig`); the app catalog is `applications.zig`
   with `key_file/desktop.zig` and `scan.zig`; `launch.zig`, `search.zig`.
-  The start menu and the centred launcher (`Mode.launcher`: wider, 6 tile
+  The start menu and the centered launcher (`Mode.launcher`: wider, 6 tile
   columns, All two by two) are one tree, built by `menu_view.zig`, which
   knows nothing of the compositor and is painted off screen by
   `menu_view_tests.zig` (`zig build test-start-menu-view`,
   `REDIWM_START_MENU_PREVIEW=<dir>` keeps the pictures). `menu_start.zig`
   feeds it pins, recents (`history.zig`) and open windows; `menu_list.zig`
   the list, whose rows are apps, windows found by title and WM commands
-  (`menu_commands.zig`, the Shortcuts catalogue; `>` lists only them).
+  (`menu_commands.zig`, the Shortcuts catalog; `>` lists only them).
   Opening a running app shows its windows and actions
   (`menu_view_windows.zig`, fed by `menu_windows.zig`); `refreshTaskbars`
   tells the open menu when windows change.
+* **Clipboard history** is opt-in and uses the centered menu host in clipboard mode.
+  `clipboard_history.zig` watches seat selections with `clipboard.zig`'s
+  asynchronous reader and builds PNG previews off-thread.
+  `start_menu/menu_clipboard.zig` owns input and `clipboard_view.zig` the
+  shared widget tree. Keep queries outside the launcher model and exclude
+  this tree from IPC inspection.
 * **Settings** (`control_center/`, `AGENTS.md` there): the window is
   `ControlCenter.zig` (+ `tree`, `keys`, `relayout`, `paint.zig`); `panel.zig`
   has shared helpers; one `sections/*.zig` per page, the big ones split into

@@ -13,7 +13,7 @@ const line_height: f32 = 18;
 
 pub const Look = struct { fill: [4]f32, border: [4]f32, ink: [4]f32 };
 
-/// The look over the host's own `surface` and `ink` colours. With `backed`, a
+/// The look over the host's own `surface` and `ink` colors. With `backed`, a
 /// blur sits behind the card, so its fill lets that through.
 pub fn look(surface: [4]f32, ink: [4]f32, accent: [4]f32, backed: bool) Look {
     var fill = surface;
@@ -41,7 +41,7 @@ pub fn height(lines: usize) f32 {
 pub fn paint(renderer: *Renderer, box: Rect, lines: []const []const u8, style: Look, font_size: f32) void {
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = style.fill, .radius = radius, .border_width = 1, .border_color = style.border });
     for (lines, 0..) |line, i| {
-        // A lone line centres in the whole card; several stack.
+        // A lone line centers in the whole card; several stack.
         const y = if (lines.len == 1) box.y else box.y + padding_y + line_height * @as(f32, @floatFromInt(i));
         const h = if (lines.len == 1) box.h else line_height;
         renderer.drawText(box.x + padding_x, y, textWidth(box.w), h, .{ .content = line, .font_size = font_size, .color = style.ink });

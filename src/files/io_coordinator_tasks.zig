@@ -277,10 +277,10 @@ fn collect(self: *Coordinator, from: Lane) void {
 }
 
 /// Applies a prepared plan to its planning job, unless the job was
-/// cancelled meanwhile or the plan failed.
+/// canceled meanwhile or the plan failed.
 fn applyPrepared(self: *Coordinator, job_id: JobId, plan_result: *anyerror!io_transfer_plan.TransferPlan) void {
     const entry = self.preparing.fetchRemove(job_id) orelse return;
-    if (entry.value.cancelled) return self.endPlanningJob(job_id, .cancelled, null);
+    if (entry.value.canceled) return self.endPlanningJob(job_id, .canceled, null);
     const plan = if (plan_result.*) |*plan| plan else |err| return self.endPlanningJob(job_id, .failed, err);
     self.applyTransferPlan(job_id, entry.value.mode, plan) catch |err|
         return self.endPlanningJob(job_id, .failed, err);

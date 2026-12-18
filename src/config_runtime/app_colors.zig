@@ -16,7 +16,7 @@ pub const State = struct {
     result: ?worker.Result = null,
     failure: ?anyerror = null,
     palette: ?app.Palette = null,
-    /// The preference the last follow export chose Chromium's Qt colours for.
+    /// The preference the last follow export chose Chromium's Qt colors for.
     exported_dark: ?bool = null,
     gtk_slot: ?u1 = null,
     qt_styles: worker.QtStyles = .{},
@@ -36,7 +36,7 @@ pub fn gtkTheme(server: *Server) ?[]const u8 {
     return if (server.app_colors.gtk_slot) |slot| app.follow.name(slot) else null;
 }
 
-/// `dark_mode` also picks the Chromium colours exported while following
+/// `dark_mode` also picks the Chromium colors exported while following
 /// (`app.browserPalette`), so a change to it exports again.
 pub fn sync(server: *Server) void {
     const state = &server.app_colors;
@@ -60,7 +60,7 @@ pub fn sync(server: *Server) void {
 
 /// Writes `dialog_button_order` for Qt and GTK 3 apps
 /// (`config.app_dialog_order`) on the same serialized worker, so it never
-/// races a colour export over qt5ct/qt6ct.conf.
+/// races a color export over qt5ct/qt6ct.conf.
 pub fn syncDialogOrder(server: *Server) void {
     if (server.greeter_mode) return;
     const state = &server.app_colors;

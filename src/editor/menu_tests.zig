@@ -47,3 +47,43 @@ test "menu rows, geometry, hits and actions come from one table" {
         try std.testing.expect(last.separator);
     }
 }
+
+test "New Window and its shortcut fit together without moving the leading anchor" {
+    var app = try App.init(io);
+    defer app.deinit();
+    const ui = @import("ui");
+    const previous_theme = ui.theme.global;
+    defer ui.theme.global = previous_theme;
+    ui.theme.global.app_text_size = 16;
+    ui.theme.global.app_status_size = 14;
+    app.w = 500;
+    app.h = 700;
+    app.scale = 1;
+
+    const entry = app_mod.menu_rows[1];
+    try std.testing.expectEqual(app_mod.Action.new_window, entry.action);
+    app.menu_anchor = 74;
+    app.menu_anchor_left = true;
+    app.menu_preferred_width = @import("app_paint.zig").preferredMenuWidth(&app);
+    const box = app.menuBox();
+    const row = app.menuRow(1);
+    const label_width = try ui.text.measureWidthF(entry.label.get(), .manrope, ui.cairo.textSize(), 1);
+    var shortcut_buffer: menu.ShortcutBuffer = undefined;
+    try std.testing.expectEqualStrings("CTRL+SHIFT+N", entry.hint.?);
+    const hint = menu.shortcutLabel(entry.hint.?, 1, &shortcut_buffer);
+    const hint_width = try ui.text.measureWidthF(hint, .manrope, ui.cairo.statusSize(), 1);
+    const full_hint_width = try ui.text.measureWidthF(entry.hint.?, .manrope, ui.cairo.statusSize(), 1);
+    try std.testing.expect(hint_width < full_hint_width);
+    try std.testing.expectEqual(@as(f64, 74), box.x);
+    try std.testing.expect(box.w >= menu.width);
+    try std.testing.expect(menu.textColumns(row.w, label_width, hint_width, false, true).hint_x != null);
+    try std.testing.expectEqual(@as(?usize, 1), app.menuHit(row.x + row.w - 1, row.y + row.h / 2));
+
+    app.w = 180;
+    const narrow = app.menuBox();
+    try std.testing.expectEqual(@as(f64, 168), narrow.w);
+    try std.testing.expect(narrow.x + narrow.w <= 180);
+    const columns = menu.textColumns(app.menuRow(1).w, label_width, hint_width, false, true);
+    try std.testing.expect(columns.hint_x == null);
+    try std.testing.expect(columns.label_width >= label_width);
+}

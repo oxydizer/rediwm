@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Widget Factory
+Comment=Every RediWM control in every state, for checking themes
+Exec=@BINDIR@/rediwm-widget-factory
+Icon=rediwm-widget-factory
+Terminal=false
+NoDisplay=true
+Categories=Development;
+Keywords=theme;controls;widgets;preview;
+StartupWMClass=rediwm-widget-factory

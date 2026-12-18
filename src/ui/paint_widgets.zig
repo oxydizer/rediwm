@@ -230,7 +230,7 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
         renderer.drawTextScrolled(run);
     }
 
-    // Selected text in its own colour, if the theme asks for one: the same run
+    // Selected text in its own color, if the theme asks for one: the same run
     // again, clipped to the highlight, so nothing is reshaped or re-measured
     // and the two passes cannot disagree about where a glyph sits.
     if (palette.selection_fg) |selected_color| {
@@ -262,11 +262,13 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
 
 pub fn paintToggle(widget: *const Widget, data: ToggleData, renderer: *Renderer) void {
     const toggle = @import("widgets/toggle.zig");
+    // Keep larger hit targets while centering the natural switch inside them.
+    const width = if (data.style == .settings) @min(toggle.width, widget.computed_width) else widget.computed_width;
     const height = if (data.style == .settings) @min(toggle.height, widget.computed_height) else widget.computed_height;
     toggle.paint(renderer, .{
-        .x = widget.computed_x,
+        .x = widget.computed_x + (widget.computed_width - width) / 2,
         .y = widget.computed_y + (widget.computed_height - height) / 2,
-        .w = widget.computed_width,
+        .w = width,
         .h = height,
     }, .{
         .on = data.on,
@@ -341,7 +343,7 @@ fn disabledSliderPalette(palette: theme.Theme) theme.Theme {
     return dimmed;
 }
 
-/// A slider's value readout: the text centred in a rounded label that fades
+/// A slider's value readout: the text centered in a rounded label that fades
 /// toward the accent while the slider is dragged (`style.glow`).
 pub fn paintPill(widget: *const Widget, style: TextStyle, renderer: *Renderer) void {
     const palette = renderer.palette orelse theme.global;

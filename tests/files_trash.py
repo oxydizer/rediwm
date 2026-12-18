@@ -120,7 +120,7 @@ def run():
                 def delete_key():
                     """Delete opens a confirmation; Enter before it is up would open the item instead."""
                     key(DELETE)
-                    ui.wait_client(win, lambda s: s.get("dialog", {}).get("kind") == "trash_confirm",
+                    ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
                                    what="the delete confirmation")
 
                 def select(index):
@@ -257,7 +257,7 @@ def run():
                 key(ESC)
                 menu(0)
                 key(ENTER)  # opens the confirmation
-                ui.wait_client(win, lambda s: s.get("dialog", {}).get("kind") == "trash_confirm",
+                ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
                                what="the Empty Trash confirmation")
                 shot("dialog-empty")
                 assert (files / "left.txt").exists(), "Empty Trash ran before confirmation"
@@ -307,7 +307,7 @@ def run():
                     Properties row, all resolved by identity; the window
                     that opens is waited for, never slept past."""
                     ui.client_click(win, {"sidebar": {"kind": "builtin", "id": "Trash"}}, button=0x111)
-                    ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "sidebar",
+                    ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "sidebar",
                                    what="the Trash row's place menu")
                     ui.client_click(win, {"menu": "properties"})
                     wait_for(lambda: any("Properties" in w.get("title", "") for w in windows()),

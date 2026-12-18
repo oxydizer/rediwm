@@ -183,13 +183,13 @@ def run():
                 image = window_image(shot("nav-960"))
                 toolbar_bg = image.getpixel((60, 2))
                 field_ink = probe(image, (110, 8, 600, 34), toolbar_bg)
-                search_ink = probe(image, (746, 8, 788, 34), toolbar_bg)
+                search_ink = probe(image, (112, 9, 160, 32), toolbar_bg)
                 field_edge = probe(image, (780, 8, 792, 34), toolbar_bg)
                 group_ink = probe(image, (872, 8, 898, 34), toolbar_bg)
                 details_ink = probe(image, (900, 8, 948, 34), toolbar_bg)
                 assert field_ink > 60, f"960 px field frame missing ({field_ink} px)"
                 assert search_ink > 4, f"embedded Search missing at 960 px ({search_ink} px)"
-                assert field_edge > 2, f"field border does not wrap the Search control ({field_edge} px)"
+                assert field_edge > 2, f"field right edge missing ({field_edge} px)"
                 assert group_ink > 4, f"Grid half of the view group missing ({group_ink} px)"
                 assert details_ink > 8, f"Details half of the view group missing ({details_ink} px)"
 
@@ -200,13 +200,13 @@ def run():
                 image = window_image(shot("nav-360"))
                 toolbar_bg = image.getpixel((160, 2))
                 field_ink = probe(image, (110, 8, 280, 34), toolbar_bg)
-                search_ink = probe(image, (270, 8, 306, 34), toolbar_bg)
+                search_ink = probe(image, (112, 9, 160, 32), toolbar_bg)
                 field_edge = probe(image, (305, 8, 312, 34), toolbar_bg)
                 overflow_ink = probe(image, (322, 8, 346, 34), toolbar_bg)
                 gap_ink = probe(image, (314, 8, 319, 34), toolbar_bg)
                 assert field_ink > 60, f"360 px field frame missing ({field_ink} px)"
                 assert search_ink > 4, f"embedded Search missing at 360 px ({search_ink} px)"
-                assert field_edge > 2, f"field border does not wrap the Search control at 360 px ({field_edge} px)"
+                assert field_edge > 2, f"field right edge missing at 360 px ({field_edge} px)"
                 assert overflow_ink > 4, f"overflow chevron missing ({overflow_ink} px)"
                 assert gap_ink <= 2, f"unexpected ink between field and overflow at 360 px ({gap_ink} px)"
 

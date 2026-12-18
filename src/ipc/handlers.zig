@@ -224,6 +224,11 @@ pub fn handleRequest(
     }
 }
 
+pub fn settingsReply(client: ?*Client, request_id: ?protocol.RequestId) ?@import("../config_runtime/save_jobs.zig").Reply {
+    const target = client orelse return null;
+    return .{ .client_id = target.id, .request_id = request_id };
+}
+
 pub fn handleAction(
     server: *Server,
     request_id: ?protocol.RequestId,
@@ -242,24 +247,28 @@ pub fn handleAction(
             return .{ .ok = .{ .sound_playback = .{ .event = args.event, .pid = pid } } };
         },
         .theme_apply => |args| {
-            @import("../config_runtime/theme_pack.zig").apply(server, args.id) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .handled };
+            const reply = settingsReply(client, request_id);
+            @import("../config_runtime/theme_pack.zig").request(server, args.id, false, reply) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = if (reply != null) .async_pending else .handled };
         },
         .theme_install => |args| {
             @import("../config_runtime/theme_job.zig").start(server, if (args.replace) &.{ "install", args.path, "--replace" } else &.{ "install", args.path }, client, request_id) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .async_pending };
         },
         .set_wallpaper => |args| {
-            @import("settings.zig").setWallpaper(server, args.path, args.persist) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .handled };
+            const reply = settingsReply(client, request_id);
+            const pending = @import("settings.zig").setWallpaper(server, args.path, args.persist, reply) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = if (pending and reply != null) .async_pending else .handled };
         },
         .set_accent_color => |args| {
-            @import("settings.zig").setAccent(server, args.color, args.persist) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .handled };
+            const reply = settingsReply(client, request_id);
+            const pending = @import("settings.zig").setAccent(server, args.color, args.persist, reply) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = if (pending and reply != null) .async_pending else .handled };
         },
         .set_night_light => |args| {
-            @import("settings.zig").setNightLight(server, args.enabled, args.temperature, args.persist) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .handled };
+            const reply = settingsReply(client, request_id);
+            const pending = @import("settings.zig").setNightLight(server, args.enabled, args.temperature, args.persist, reply) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = if (pending and reply != null) .async_pending else .handled };
         },
         .open_appearance => {
             server.openAppearance();
@@ -396,8 +405,12 @@ pub fn handleAction(
             return .{ .ok = .handled };
         },
         .reload_config => {
-            @import("../config_runtime/watcher.zig").reloadConfig(server);
-            return .{ .ok = .handled };
+            const peer = client orelse return .{ .err = "MissingClient" };
+            @import("../config_runtime/watcher.zig").reloadForClient(server, .{
+                .client_id = peer.id,
+                .request_id = request_id,
+            }) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = .async_pending };
         },
         .launch_app => |args| {
             const launch_mod = @import("../start_menu/launch.zig");
@@ -416,8 +429,10 @@ pub fn handleAction(
         },
         .set_output_config => |args| {
             const output = findOutputByName(server, args.output) orelse return .{ .err = "UnknownOutput" };
-            output.applyAndPersist(args) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .handled };
+            const caller = client orelse return .{ .err = "ClientRequired" };
+            output.applyAndPersist(args, .{ .ipc = .{ .client_id = caller.id, .request_id = request_id } }) catch |err|
+                return .{ .err = @errorName(err) };
+            return .{ .ok = .async_pending };
         },
         .set_touch_mapping => |args| {
             const touch = @import("../input/touch.zig");
@@ -433,14 +448,9 @@ pub fn handleAction(
             }
             _ = found orelse return .{ .err = "UnknownTouchscreen" };
             const output: ?[]const u8 = if (std.mem.eql(u8, args.output, "auto")) null else args.output;
-            @import("../config_runtime/apply.zig").setTouchOutput(server, args.id, output) catch |err| return .{
-                .err = switch (err) {
-                    error.InvalidConfig => "AmbiguousTouchIdentity",
-                    error.UnknownOutput => "UnknownOutput",
-                    else => @errorName(err),
-                },
-            };
-            return .{ .ok = .handled };
+            const reply = settingsReply(client, request_id);
+            @import("../config_runtime/apply.zig").requestTouchOutput(server, args.id, output, reply) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = if (reply != null) .async_pending else .handled };
         },
         .set_idle_config => |args| {
             if (server.idle) |idle| {

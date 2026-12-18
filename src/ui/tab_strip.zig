@@ -3,7 +3,7 @@
 //! decorates itself). It is the titlebar strip: the same geometry, hit testing
 //! and painter (`widgets/title_tabs*.zig`), without window controls beside it.
 //! An app lists its tabs as it publishes them (`client_tabs.Tab`) and acts on
-//! what `press` returns; the arrows select the neighbouring tab, as in the
+//! what `press` returns; the arrows select the neighboring tab, as in the
 //! titlebar.
 const std = @import("std");
 const c = @import("c_gfx");
@@ -110,7 +110,7 @@ pub fn press(self: *Self, width: f64, tabs: []const Tab, selected: u32, x: f64, 
     };
 }
 
-/// A wheel turn over the strip selects the neighbouring tab.
+/// A wheel turn over the strip selects the neighboring tab.
 pub fn scroll(self: *Self, width: f64, tabs: []const Tab, selected: u32, dy: f64) Action {
     if (dy == 0) return .none;
     var storage: Storage = undefined;

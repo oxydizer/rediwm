@@ -1,3 +1,4 @@
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 // Pointer controls read and change only the selected live device. Its stable
 // identity selects a partial configuration record; keyboard and canvas controls
@@ -11,6 +12,7 @@ const panel = @import("../panel.zig");
 const Widget = layout.Widget;
 const Input = @import("../../Input.zig");
 const Pointer = @import("../../Pointer.zig");
+const Server = @import("../../Server.zig");
 const touch_mod = @import("../../input/touch.zig");
 const config_apply = @import("../../config_runtime/apply.zig");
 const gpa = @import("../../main.zig").gpa;
@@ -72,6 +74,7 @@ pub const Section = struct {
     device_icons: []layout.IconId = &.{},
     show_all_devices: bool = false,
     selected_id: ?u64 = null,
+    device_save_pending: ?u64 = null,
     status: enum { none, unavailable, apply_failed, save_failed, rollback_failed, reset_failed, reset_restore_failed } = .none,
     input: *Input = undefined,
 };
@@ -178,6 +181,9 @@ fn enumerate(section: *Section) void {
 }
 
 fn statusText(section: *Section, pointer: ?*Pointer) []const u8 {
+    if (pointer) |device| {
+        if (section.device_save_pending == device.id) return i18n.tr("Saving…");
+    }
     return switch (section.status) {
         .apply_failed => i18n.tr("The device could not apply this setting."),
         .reset_failed => i18n.tr("Could not reset. The previous settings were restored."),
@@ -207,6 +213,8 @@ fn buildSelector(section: *Section, row_count: *usize) ?*Pointer {
             .state = if (config.input_device.hasOverrides(section.input.server.config.input_devices, identity)) .idle else .disabled,
         } }, .height = .{ .fixed = 32 } },
     };
+    var status = dimLabel(statusText(section, pointer));
+    status.name = "pointer_settings_status";
     section.selector_children = .{
         row(&section.selector_header_children),
         .{
@@ -227,7 +235,7 @@ fn buildSelector(section: *Section, row_count: *usize) ?*Pointer {
             },
             .width = .{ .percent = 1 },
         },
-        dimLabel(statusText(section, pointer)),
+        status,
         .{ .name = "pointer_show_all", .kind = .{ .checkbox = .{
             .label = i18n.tr("Show all devices"),
             .checked = section.show_all_devices,
@@ -354,29 +362,115 @@ fn changeDevice(section: *Section, id: usize, comptime key: []const u8, value: c
         return false;
     };
     const server = section.input.server;
-    const prepared = config.input_device.prepareSet(&server.config, identity, key, value) catch {
-        section.status = .apply_failed;
+    const disk = server.config_disk orelse {
+        section.status = .save_failed;
         refresh(section);
         return false;
     };
+    const lease = disk.beginExclusive() catch {
+        section.status = .save_failed;
+        refresh(section);
+        return false;
+    };
+    var transferred = false;
+    defer if (!transferred) disk.endExclusive(lease);
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer if (!transferred) arena.deinit();
+    const owned = arena.allocator();
+    const path = owned.dupe(u8, server.config.path) catch return false;
+    const stable_id = owned.dupe(u8, identity) catch return false;
     const result = setter(pointer.device, value);
     if (result != .applied) {
         section.status = if (result == .unsupported) .unavailable else .apply_failed;
         refresh(section);
         return false;
     }
-    config.setting_save.saveInputDevice(gpa, server.io, server.config.path, identity, key, value) catch |err| {
-        std.log.warn("could not save device setting '{s}': {}", .{ key, err });
+    const Job = struct {
+        pub const finish_on_shutdown = true;
+        const Value = config.input_device.Value(key);
+        arena: std.heap.ArenaAllocator,
+        stable_id: []const u8,
+        path: []const u8,
+        pointer_id: u64,
+        generation: u64,
+        previous: @TypeOf(previous),
+        value: Value,
+        lease: u64,
+        result: anyerror!void = error.NotFinished,
+
+        pub fn run(job: *@This(), io: std.Io) void {
+            job.result = config.setting_save.saveInputDevice(std.heap.c_allocator, io, job.path, job.stable_id, key, job.value);
+        }
+
+        pub fn complete(job: *@This(), target: *Server) void {
+            defer target.config_disk.?.endExclusive(job.lease);
+            const live = findPointer(target, job.pointer_id, job.stable_id);
+            const current_section = editSection(target, job.pointer_id);
+            pointerSaveEnded(target, job.pointer_id);
+            job.result catch |err| {
+                std.log.warn("could not save device setting '{s}': {}", .{ key, err });
+                var restored = true;
+                if (live) |device| {
+                    if (job.generation == target.config_generation) {
+                        restored = setter(device.device, job.previous) == .applied;
+                    } else {
+                        config_apply.applyPointerDevice(device);
+                    }
+                }
+                if (current_section) |current| {
+                    current.status = if (restored) .save_failed else .rollback_failed;
+                    refresh(current);
+                }
+                return;
+            };
+            const prepared = config.input_device.prepareSet(&target.config, job.stable_id, key, job.value) catch {
+                // The file was saved; normal reload can still install it.
+                @import("../../config_runtime/watcher.zig").reloadConfig(target);
+                return;
+            };
+            prepared.commit(&target.config);
+            if (job.generation != target.config_generation) {
+                if (live) |device| config_apply.applyPointerDevice(device);
+            }
+            if (current_section) |current| {
+                markCustom(current, key);
+                current.status = .none;
+                refresh(current);
+            }
+        }
+
+        pub fn deinit(job: *@This()) void {
+            job.arena.deinit();
+        }
+    };
+    disk.submitExclusive(lease, Job, .{
+        .arena = arena,
+        .stable_id = stable_id,
+        .path = path,
+        .pointer_id = pointer.id,
+        .generation = server.config_generation,
+        .previous = previous,
+        .value = value,
+        .lease = lease,
+    }) catch |err| {
+        std.log.warn("could not queue device setting '{s}': {}", .{ key, err });
         section.status = if (setter(pointer.device, previous) == .applied) .save_failed else .rollback_failed;
         refresh(section);
         return false;
     };
-    prepared.commit(&server.config);
-    markCustom(section, key);
-    const clear_error = section.status != .none;
-    section.status = .none;
-    if (clear_error) refresh(section);
+    transferred = true;
+    pointerSaveStarted(section, pointer);
     return true;
+}
+
+fn findPointer(server: *Server, id: u64, stable: []const u8) ?*Pointer {
+    const device = Pointer.find(&server.input, id) orelse return null;
+    return if (std.mem.eql(u8, device.persistentId() orelse return null, stable)) device else null;
+}
+
+fn editSection(server: *Server, id: u64) ?*Section {
+    const cc = server.input.open_control_center orelse return null;
+    return if (cc.input.selected_id == id) &cc.input else null;
 }
 
 const reset_fields = .{
@@ -413,10 +507,21 @@ fn onResetDevice(owner: ?*anyopaque, id: usize) void {
     const identity = pointer.persistentId() orelse return refresh(section);
     const server = section.input.server;
     if (!config.input_device.hasOverrides(server.config.input_devices, identity)) return refresh(section);
-    const prepared = config.input_device.prepareReset(&server.config, identity) catch {
-        section.status = .apply_failed;
+    const disk = server.config_disk orelse {
+        section.status = .save_failed;
         return refresh(section);
     };
+    const lease = disk.beginExclusive() catch {
+        section.status = .save_failed;
+        return refresh(section);
+    };
+    var transferred = false;
+    defer if (!transferred) disk.endExclusive(lease);
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer if (!transferred) arena.deinit();
+    const owned = arena.allocator();
+    const path = owned.dupe(u8, server.config.path) catch return;
+    const stable_id = owned.dupe(u8, identity) catch return;
     var previous: DeviceSnapshot = .{};
     inline for (reset_fields) |field| @field(previous, field[0]) = field[1](pointer.device);
     const defaults = config.input_device.resolve(server.config.input, &.{}, null, libinput.isTouchpad(pointer.device));
@@ -433,15 +538,88 @@ fn onResetDevice(owner: ?*anyopaque, id: usize) void {
             }
         }
     }
-    config.setting_save.resetInputDevice(gpa, server.io, server.config.path, identity) catch |err| {
-        std.log.warn("could not reset device settings: {}", .{err});
+    disk.submitExclusive(lease, ResetDevice, .{
+        .arena = arena,
+        .stable_id = stable_id,
+        .path = path,
+        .pointer_id = pointer.id,
+        .generation = server.config_generation,
+        .previous = previous,
+        .changed = changed,
+        .lease = lease,
+    }) catch |err| {
+        std.log.warn("could not queue device reset: {}", .{err});
         section.status = if (restoreDevice(pointer, previous, changed)) .save_failed else .rollback_failed;
         return refresh(section);
     };
-    prepared.commit(&server.config);
-    section.status = .none;
-    refresh(section);
+    transferred = true;
+    pointerSaveStarted(section, pointer);
 }
+
+fn pointerSaveStarted(section: *Section, pointer: *Pointer) void {
+    section.device_save_pending = pointer.id;
+    section.selector_children[2].kind.text.content = statusText(section, pointer);
+    section.selector_children[2].markDirty();
+}
+
+fn pointerSaveEnded(server: *Server, id: u64) void {
+    const cc = server.input.open_control_center orelse return;
+    if (cc.input.device_save_pending == id) cc.input.device_save_pending = null;
+}
+
+const ResetDevice = struct {
+    pub const finish_on_shutdown = true;
+    arena: std.heap.ArenaAllocator,
+    stable_id: []const u8,
+    path: []const u8,
+    pointer_id: u64,
+    generation: u64,
+    previous: DeviceSnapshot,
+    changed: u8,
+    lease: u64,
+    result: anyerror!void = error.NotFinished,
+
+    pub fn run(job: *ResetDevice, io: std.Io) void {
+        job.result = config.setting_save.resetInputDevice(std.heap.c_allocator, io, job.path, job.stable_id);
+    }
+
+    pub fn complete(job: *ResetDevice, server: *Server) void {
+        defer server.config_disk.?.endExclusive(job.lease);
+        const live = findPointer(server, job.pointer_id, job.stable_id);
+        const current_section = editSection(server, job.pointer_id);
+        pointerSaveEnded(server, job.pointer_id);
+        job.result catch |err| {
+            std.log.warn("could not reset device settings: {}", .{err});
+            var restored = true;
+            if (live) |device| {
+                if (job.generation == server.config_generation) {
+                    restored = restoreDevice(device, job.previous, job.changed);
+                } else {
+                    config_apply.applyPointerDevice(device);
+                }
+            }
+            if (current_section) |current| {
+                current.status = if (restored) .save_failed else .rollback_failed;
+                refresh(current);
+            }
+            return;
+        };
+        const prepared = config.input_device.prepareReset(&server.config, job.stable_id) catch {
+            @import("../../config_runtime/watcher.zig").reloadConfig(server);
+            return;
+        };
+        prepared.commit(&server.config);
+        if (live) |device| config_apply.applyPointerDevice(device);
+        if (current_section) |current| {
+            current.status = .none;
+            refresh(current);
+        }
+    }
+
+    pub fn deinit(job: *ResetDevice) void {
+        job.arena.deinit();
+    }
+};
 
 fn onSpeedChanged(owner: ?*anyopaque, id: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
@@ -817,7 +995,7 @@ fn persist(section: *Section, comptime key: []const u8, value: @FieldType(@impor
     const server = section.input.server;
     // Keep hotplug and panel rebuilds consistent with the live setting too.
     @field(server.config.input, key) = value;
-    @import("config").setting_save.saveInput(@import("../../main.zig").gpa, server.io, server.config.path, key, value) catch |err| {
+    save_jobs.queue(server, config.setting_save.saveInput, .{ key, value }, .{}) catch |err| {
         std.log.warn("could not save input setting '{s}': {}", .{ key, err });
     };
 }

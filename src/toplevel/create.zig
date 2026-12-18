@@ -19,7 +19,6 @@ const events = @import("../ipc/events.zig");
 const xdg = @import("../xdg.zig");
 const gpa = @import("../main.zig").gpa;
 const window_rules = @import("config").window_rules;
-const window_sizes = @import("../window_sizes.zig");
 const placeholder_match = @import("../placeholder_match.zig");
 const applications = @import("../start_menu/applications.zig");
 const ChromeNodes = Toplevel.ChromeNodes;
@@ -188,7 +187,7 @@ pub fn handleDelayTimeout(toplevel: *Toplevel) c_int {
         timer.remove();
         placeholder.delay_timer = null;
     }
-    if (!placeholder.matched and !placeholder.cancelled and toplevel.in_world) {
+    if (!placeholder.matched and !placeholder.canceled and toplevel.in_world) {
         toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
         toplevel.server.scheduleFrames();
     }
@@ -202,7 +201,7 @@ pub fn handleLaunchTimeout(toplevel: *Toplevel) c_int {
         timeout_timer.remove();
         placeholder.timeout_timer = null;
     }
-    if (!placeholder.matched and !placeholder.cancelled) {
+    if (!placeholder.matched and !placeholder.canceled) {
         if (toplevel.server.ipc) |ipc| {
             events.onLaunchTimeout(ipc, placeholder.desktop_id, placeholder.pid);
         }
@@ -218,7 +217,7 @@ pub fn handleChildExit(owner: ?*anyopaque, _: *Child, _: ?u32) void {
     if (toplevel.backend != .placeholder) return;
     const placeholder = &toplevel.backend.placeholder;
     placeholder.child = null;
-    if (!placeholder.matched and !placeholder.cancelled) {
+    if (!placeholder.matched and !placeholder.canceled) {
         if (toplevel.server.ipc) |ipc| events.onLaunchTimeout(ipc, placeholder.desktop_id, placeholder.pid);
         toplevel.destroyNow();
     }
@@ -239,7 +238,7 @@ pub fn createPlaceholder(
 
     var init_w: i32 = 640;
     var init_h: i32 = 480;
-    if (window_sizes.load(server.io, server.environ, entry.id)) |saved| {
+    if (server.window_sizes.get(entry.id)) |saved| {
         init_w = saved.width;
         init_h = saved.height;
     }
@@ -420,7 +419,7 @@ pub fn createShell(server: *Server, cc: *ControlCenter, width: i32, height: i32)
 }
 
 /// Maps a `createShell` window like a client's first map: rules, placement
-/// (centred on the target output unless a rule places it), focus, taskbar,
+/// (centered on the target output unless a rule places it), focus, taskbar,
 /// foreign-toplevel handle and the open animation.
 pub fn mapShell(toplevel: *Toplevel) void {
     toplevel.resolveInitialRules();
@@ -436,7 +435,7 @@ pub fn findMatchingPlaceholder(toplevel: *Toplevel) ?*Toplevel {
     while (iterator.next()) |candidate| {
         if (candidate.backend != .placeholder) continue;
         const placeholder = &candidate.backend.placeholder;
-        if (placeholder.matched or placeholder.cancelled) continue;
+        if (placeholder.matched or placeholder.canceled) continue;
 
         if (toplevel.clientPid()) |cpid| {
             if (placeholder.pid) |ppid| {

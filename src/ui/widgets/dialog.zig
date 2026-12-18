@@ -55,6 +55,45 @@ pub const Placement = struct {
 pub fn backdropColor() [4]f32 {
     return theme.global.dialog_backdrop;
 }
+
+/// An embedded confirmation with a question, a consequence and a row of actions.
+/// Short windows give up space between lines before shrinking the action row.
+pub const Confirmation = struct {
+    frame: Rect,
+    footer: Rect,
+
+    pub const options = @import("dialog_footer.zig").Options{ .arrangement = .fill, .gap = 10, .height = 38 };
+
+    pub fn centered(width: i32, height: i32) Confirmation {
+        const w: f32 = @floatFromInt(width);
+        const h: f32 = @floatFromInt(height);
+        const card_w = std.math.clamp(w - 16, 0, 420);
+        const card_h = std.math.clamp(h - 16, 0, 170);
+        const x = (w - card_w) / 2;
+        const y = (h - card_h) / 2;
+        const inset = @min(20, card_h / 10 + 3);
+        return .{
+            .frame = .{ .x = x, .y = y, .w = card_w, .h = card_h },
+            .footer = .{ .x = x + inset, .y = y + card_h - inset - options.height, .w = @max(0, card_w - 2 * inset), .h = options.height },
+        };
+    }
+
+    pub fn paint(self: Confirmation, cr: *anyopaque, title: []const u8, message: []const u8) void {
+        const cairo = @import("../cairo.zig");
+        const c = @import("c_gfx");
+        cairo.setSource(cr, backdropColor());
+        c.cairo_paint(@ptrCast(cr));
+        var layer = cairo.Layer.beginVisible(cr, self.frame) orelse return;
+        paintFrame(&layer.renderer, layer.local());
+        layer.finish();
+
+        const spacing = @min(36, (self.footer.y - self.frame.y) / 2.5);
+        cairo.setSource(cr, theme.global.window_fg);
+        cairo.drawEllipsis(cr, title, self.footer.x, self.frame.y + spacing, self.footer.w, cairo.textSize(), true);
+        cairo.drawEllipsis(cr, message, self.footer.x, self.frame.y + 2 * spacing, self.footer.w, cairo.textSize(), false);
+    }
+};
+
 pub const badge: f32 = 66;
 /// Badge's right edge to the title.
 pub const title_gap: f32 = 22;
@@ -129,6 +168,8 @@ pub const Header = struct {
     icon: layout.IconId,
     title: []const u8,
     subtitle: []const u8 = "",
+    /// Body-sized heading and subtitle, with room for a second title line.
+    compact: bool = false,
     /// Null is the palette's muted `dim`.
     subtitle_color: ?[4]f32 = null,
 };
@@ -143,8 +184,43 @@ pub fn paintHeader(renderer: *Renderer, x: f32, y: f32, w: f32, header: Header) 
     renderer.drawIcon(x + 15, y + 14, 36, 36, .{ .id = header.icon, .color = glyph });
     const tx = x + badge + title_gap;
     const title_width = @max(0, w - badge - title_gap);
+    if (header.compact) {
+        paintTwoLines(renderer, .{ .x = tx, .y = y, .w = title_width, .h = badge }, .{
+            .content = header.title,
+            .font_size = palette.font_size,
+            .weight = 600,
+            .color = palette.fg,
+        }, .{
+            .content = header.subtitle,
+            .font_size = palette.font_size,
+            .color = header.subtitle_color orelse palette.dim,
+        });
+        return;
+    }
     renderer.drawText(tx, y, title_width, 38, .{ .content = header.title, .font_size = palette.dialog_title_size, .weight = 600, .color = palette.fg });
     if (header.subtitle.len > 0) renderer.drawText(tx, y + 39, title_width, 26, .{ .content = header.subtitle, .font_size = palette.dialog_subtitle_size, .color = header.subtitle_color orelse palette.dim });
+}
+
+/// Centre up to two lines of text and an optional subtitle in a dialog row.
+pub fn paintTwoLines(renderer: *Renderer, box: Rect, style: layout.TextStyle, subtitle: ?layout.TextStyle) void {
+    var lines = @import("../measure.zig").TextLines.init(style, box.w, renderer.scale);
+    const first = lines.next() orelse "";
+    const second = lines.next();
+    var count: f32 = 1;
+    if (second != null) count += 1;
+    if (subtitle != null) count += 1;
+    const line_height = @min(box.h / count, lines.line_height + 4);
+    var top = box.y + (box.h - line_height * count) / 2;
+    var title = style;
+    title.content = first;
+    renderer.drawText(box.x, top, box.w, line_height, title);
+    top += line_height;
+    if (second) |line| {
+        title.content = line;
+        renderer.drawText(box.x, top, box.w, line_height, title);
+        top += line_height;
+    }
+    if (subtitle) |caption| renderer.drawText(box.x, top, box.w, line_height, caption);
 }
 
 /// The panel holding what the dialog is about (an account, a file).
@@ -153,7 +229,7 @@ pub fn paintInset(renderer: *Renderer, box: Rect) void {
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = palette.surface, .radius = palette.dialog_inset_radius, .relief = palette.dialog_inset_relief });
 }
 
-test "header badge takes an accent tint and the frame opaque app colours" {
+test "header badge takes an accent tint and the frame opaque app colors" {
     var pixels: [200 * 100]u32 = @splat(0);
     var r = Renderer.init(&pixels, 200, 100, 1);
     var t: theme.Theme = .{};

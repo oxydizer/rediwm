@@ -130,8 +130,8 @@ test "replacement fills preserve alpha, rounded corners and damage clips" {
         var r = Renderer.init(&pixels, 30, 30, scale);
         const style: RectStyle = .{ .color = .{ 0.4, 0.2, 0.1, 0.5 }, .radius = 4, .replace = true };
         r.fillRect(2, 2, 16, 16, style);
-        const centre: usize = @intFromFloat(10 * scale);
-        try std.testing.expectEqual(@as(u32, 128), pixels[centre * 30 + centre] >> 24);
+        const center: usize = @intFromFloat(10 * scale);
+        try std.testing.expectEqual(@as(u32, 128), pixels[center * 30 + center] >> 24);
         try std.testing.expectEqual(@as(u32, 0xffeeeeee), pixels[0]);
         const corner: usize = @intFromFloat(2 * scale);
         try std.testing.expectEqual(@as(u32, 0xffeeeeee), pixels[corner * 30 + corner]);
@@ -402,20 +402,20 @@ test "typing reveals text behind the gliding caret and preserves the suffix" {
     }
 }
 
-test "smooth image sampling is exact at one to one, blends between pixels and shrinks flat colour unchanged" {
+test "smooth image sampling is exact at one to one, blends between pixels and shrinks flat color unchanged" {
     const black: u32 = 0xff000000;
     const white: u32 = 0xffffffff;
     const checker = [_]u32{ black, white, white, black };
     const image: Image = .{ .pixels = &checker, .width = 2, .height = 2 };
-    // Centred on a source pixel, one pixel wide: that pixel, untouched.
+    // Centered on a source pixel, one pixel wide: that pixel, untouched.
     try std.testing.expectEqual(black, boxSample(image, 0.5, 0.5, 1));
     try std.testing.expectEqual(white, boxSample(image, 1.5, 0.5, 1));
     // Halfway between two columns: an even mix (bilinear).
     try std.testing.expectEqual(@as(u32, 0xff808080), boxSample(image, 1.0, 0.5, 1));
-    // The whole image averages to mid grey whatever the footprint around its centre.
+    // The whole image averages to mid gray whatever the footprint around its center.
     try std.testing.expectEqual(@as(u32, 0xff808080), boxSample(image, 1.0, 1.0, 2));
 
-    // Shrinking a flat translucent image by 1.3 keeps its premultiplied colour,
+    // Shrinking a flat translucent image by 1.3 keeps its premultiplied color,
     // also at the edge, where the footprint leaves the image.
     const flat = @as([16]u32, @splat(0x80402010));
     const small: Image = .{ .pixels = &flat, .width = 4, .height = 4 };
@@ -560,7 +560,7 @@ const paintSwatch = @import("paint_widgets.zig").paintSwatch;
 const paintRow = @import("paint_widgets.zig").paintRow;
 
 /// The blue channel at (`x`, `y`): shadows are black and highlights white, so
-/// it is enough to tell them from the mid-grey page.
+/// it is enough to tell them from the mid-gray page.
 fn channel(pixels: []const u32, width: usize, x: usize, y: usize) u32 {
     return pixels[y * width + x] & 0xff;
 }
@@ -571,7 +571,7 @@ fn expectInsetShading(flat: []const u32, cut: []const u32, width: usize, x: usiz
     try std.testing.expect(channel(cut, width, x, bottom) > channel(flat, width, x, bottom));
 }
 
-/// A shaded toggle on a mid-grey page, painted with `palette`.
+/// A shaded toggle on a mid-gray page, painted with `palette`.
 fn shadedToggle(palette: theme.Theme, on: bool) [80 * 60]u32 {
     var pixels = @as([80 * 60]u32, @splat(0xff808080));
     var r = Renderer.init(&pixels, 80, 60, 1);
@@ -607,7 +607,7 @@ test "shaded toggles take the relief keys and are untouched while they are flat"
     try std.testing.expectEqual(base[30 * 80 + 30], cut[30 * 80 + 30]);
 }
 
-/// A shaded slider at half on a mid-grey page: the disc is 16 across, centred
+/// A shaded slider at half on a mid-gray page: the disc is 16 across, centered
 /// on (60, 22), in a box from (10, 10) that is 100 by 24.
 fn shadedSlider(palette: theme.Theme) [130 * 50]u32 {
     var pixels = @as([130 * 50]u32, @splat(0xff808080));
@@ -833,13 +833,13 @@ test "button hover glow is independent of window edge glow and stays rounded and
 
         const near = sample.pixel(&pixels, width, scale, 60.5, 20.5);
         const opposite = sample.pixel(&pixels, width, scale, 60.5, 53.5);
-        const centre = sample.pixel(&pixels, width, scale, 60.5, 37.5);
+        const center = sample.pixel(&pixels, width, scale, 60.5, 37.5);
         const rounded_corner = sample.pixel(&pixels, width, scale, 20.5, 20.5);
         const outside_clip = sample.pixel(&pixels, width, scale, 30.5, 30.5);
 
         try std.testing.expect((near >> 16) & 0xff > 0x80);
         try std.testing.expect(sample.luma(opposite) < sample.luma(0xff808080));
-        try std.testing.expect((near >> 16) & 0xff > (centre >> 16) & 0xff);
+        try std.testing.expect((near >> 16) & 0xff > (center >> 16) & 0xff);
         try std.testing.expectEqual(@as(u32, 0xff808080), rounded_corner);
         try std.testing.expectEqual(@as(u32, 0xff808080), outside_clip);
 
@@ -967,11 +967,11 @@ test "scrollbar groove proximity glows without covering the thumb" {
     const without_glow = pixels;
 
     const groove_edge = 90 * 160 + 107;
-    const thumb_centre = 35 * 160 + 113;
+    const thumb_center = 35 * 160 + 113;
 
     try std.testing.expect(with_glow[groove_edge] != without_glow[groove_edge]);
     // The thumb is painted after the groove glow and remains unchanged.
-    try std.testing.expectEqual(without_glow[thumb_centre], with_glow[thumb_centre]);
+    try std.testing.expectEqual(without_glow[thumb_center], with_glow[thumb_center]);
 
     // A flat track remains unlit even though its proximity sample is retained.
     palette.scrollbar_track_relief = .flat;

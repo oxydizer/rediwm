@@ -42,7 +42,7 @@ static void read_image(struct spike_target *t, struct image *img)
 static int diff(int a, int b) { return abs(a - b); }
 
 // The snapping rule AGENTS.md states: a node's device box is round(off*s) to
-// round((off+len)*s), never round(len*s), so neighbours share an edge.
+// round((off+len)*s), never round(len*s), so neighbors share an edge.
 static int snap(double v) { return (int)lround(v); }
 struct boxes {
 	struct spike_shape shape;
@@ -107,7 +107,7 @@ static void gate_clip_accuracy(struct spike *spike, struct spike_target *t, stru
 						int got = at(img, x, y)[ch];
 						if (diff(got, (int)lround(expect)) > worst)
 							worst = diff(got, (int)lround(expect));
-						// No fringe: never outside the range of the two colours.
+						// No fringe: never outside the range of the two colors.
 						int lo = body[ch] < bg[ch] ? body[ch] : bg[ch];
 						int hi = body[ch] < bg[ch] ? bg[ch] : body[ch];
 						if (got < lo - 1 || got > hi + 1)
@@ -162,7 +162,7 @@ static void gate_border_partition(struct spike *spike, struct spike_target *t, s
 			struct boxes b = window_boxes(SCALES[si], ZOOMS[zi], 10);
 			struct spike_shape *s = &b.shape;
 			float border = fmaxf(1.f, roundf(1.f * SCALES[si] * ZOOMS[zi]));
-			// Ring and body in one colour, in three pieces: the result must equal
+			// Ring and body in one color, in three pieces: the result must equal
 			// a plain body, whatever the split between them, or coverage leaks.
 			spike_clear(t, BG);
 			spike_begin(t);
@@ -177,8 +177,8 @@ static void gate_border_partition(struct spike *spike, struct spike_target *t, s
 			for (int i = 0; i < img->w * img->h * 4; i++)
 				if (diff(img->p[i], ref->p[i]) > worst)
 					worst = diff(img->p[i], ref->p[i]);
-			// And the ring really is the ring: its own colour on the outer row of a
-			// straight edge, the body colour just inside it.
+			// And the ring really is the ring: its own color on the outer row of a
+			// straight edge, the body color just inside it.
 			const float ring[4] = {1, 0, 0, 1};
 			spike_clear(t, BG);
 			spike_begin(t);
@@ -186,7 +186,7 @@ static void gate_border_partition(struct spike *spike, struct spike_target *t, s
 			read_image(t, img);
 			int cx = s->x + s->w / 2;
 			check(at(img, cx, s->y)[0] >= 254 && at(img, cx, s->y)[1] <= 1,
-			      "gate 3: outer row is not the border colour at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
+			      "gate 3: outer row is not the border color at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
 			check(diff(at(img, cx, s->y + (int)border)[0], 16) <= 1,
 			      "gate 3: row inside the border is not the body at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
 		}
@@ -334,7 +334,7 @@ static void gate_shadow(struct spike *spike, struct spike_target *t, struct imag
 	int x = s.x + s.w / 2, bottom = s.y + s.h;
 	int worst = 0, last = 0;
 	for (int dy = 0; dy < 60; dy++) {
-		// Distance of the pixel centre below the offset shape's bottom edge.
+		// Distance of the pixel center below the offset shape's bottom edge.
 		double d = (dy + .5) - oy;
 		double expect = 255 * (1 - .5 * .5 * erfc_ref(d / (sigma * 1.41421356237)));
 		int got = at(img, x, bottom + dy)[0];
@@ -373,7 +373,7 @@ static void gate_backdrop(struct spike *spike, struct spike_target *t, struct im
 	check(left[0] >= 250 && left[2] <= 5, "gate 7: far-left backdrop is (%d,%d,%d), expected red", left[0], left[1], left[2]);
 	check(right[2] >= 250 && right[0] <= 5, "gate 7: far-right backdrop is (%d,%d,%d), expected blue", right[0], right[1], right[2]);
 	check(diff(center[0], 128) <= 8 && diff(center[2], 128) <= 8,
-	      "gate 7: blur centre is (%d,%d,%d), expected an even mix", center[0], center[1], center[2]);
+	      "gate 7: blur center is (%d,%d,%d), expected an even mix", center[0], center[1], center[2]);
 	int last = 256;
 	for (int x = mid - 40; x <= mid + 40; x++) {
 		int r = at(img, x, y)[0];
@@ -498,7 +498,7 @@ static void gate_matches_wlroots(struct spike *spike, struct spike_gl_state *sta
 				 struct spike_target *t, struct image *img, struct image *ref)
 {
 	// A premultiplied half-transparent rectangle off the origin: any flip of the
-	// image, wrong blend or colour-space difference between the two shows up.
+	// image, wrong blend or color-space difference between the two shows up.
 	const float tint[4] = {.2f, .1f, .05f, .5f};
 	// wlroots draws with client-side vertex arrays, which read from the bound
 	// GL_ARRAY_BUFFER if there is one: handing it a context with the spike's
@@ -528,7 +528,7 @@ static void gate_matches_wlroots(struct spike *spike, struct spike_gl_state *sta
 	check(worst <= 1, "gate 10: the spike and wlroots' pass differ by %d levels", worst);
 	check(at(ref, 41, 31)[0] != at(ref, 41, 100)[0] || at(ref, 41, 31)[1] != at(ref, 41, 100)[1],
 	      "gate 10: the control rectangle was not drawn where expected");
-	printf("PASS gate 10: same orientation, blend and colour as wlroots' own render pass (max diff %d)\n", worst);
+	printf("PASS gate 10: same orientation, blend and color as wlroots' own render pass (max diff %d)\n", worst);
 }
 
 // ---- Gate 9: cost ---------------------------------------------------------------------

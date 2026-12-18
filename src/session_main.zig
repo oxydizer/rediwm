@@ -82,12 +82,7 @@ pub fn main(init: std.process.Init) !u8 {
         else => return err,
     };
     const log_fd = try sys.openZ(log_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o600);
-    defer {
-        sys.diag_fd = 2;
-        sys.close(log_fd);
-    }
-    // Supervisor diagnostics share the session log with compositor output.
-    sys.diag_fd = log_fd;
+    defer sys.close(log_fd);
 
     return supervisor.supervise(Publication, .{
         .allocator = allocator,

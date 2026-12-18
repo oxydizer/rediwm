@@ -25,14 +25,14 @@ pub fn beginDraining(self: *Coordinator) void {
     for (0..manager.jobCount()) |index| {
         const summary = manager.jobSummaryAt(index);
         if (summary.state.isTerminal()) continue;
-        // Archive extraction is cancelled cooperatively and its staging
+        // Archive extraction is canceled cooperatively and its staging
         // cleaned. A paused job cannot finish with no one to resume it.
         if (manager.jobHasArchiveOperation(summary.id) or summary.state == .paused) {
             cancelForShutdown(self, summary.id);
         }
     }
     var preparing = self.preparing.valueIterator();
-    while (preparing.next()) |entry| entry.cancelled = true;
+    while (preparing.next()) |entry| entry.canceled = true;
 }
 
 pub fn abortAll(self: *Coordinator) void {
@@ -47,7 +47,7 @@ pub fn abortAll(self: *Coordinator) void {
         }
     }
     var preparing = self.preparing.valueIterator();
-    while (preparing.next()) |entry| entry.cancelled = true;
+    while (preparing.next()) |entry| entry.canceled = true;
 }
 
 pub fn cancelForShutdown(self: *Coordinator, job_id: JobId) void {
@@ -125,7 +125,7 @@ pub fn cancelUnanswerableConflicts(self: *Coordinator) void {
     const manager = &self.runtime.manager;
     var last: ?io_manager.ConflictId = null;
     while (manager.nextConflict()) |conflict| {
-        if (last == conflict.id) break; // could not be cancelled; retry next pass
+        if (last == conflict.id) break; // could not be canceled; retry next pass
         // Its policy answers it (a free name is on its way): not unanswerable.
         if (policy.hidesConflict(self, conflict.job_id)) break;
         // A window that shows only the dialog is on its way, unless the

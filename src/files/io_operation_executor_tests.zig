@@ -881,7 +881,7 @@ test "Manager Runtime cancels outstanding archive extraction and cleans staging"
     try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
 
     try std.testing.expectEqual(
-        io_manager.OperationState.cancelled,
+        io_manager.OperationState.canceled,
         manager.operationState(job, operation).?,
     );
     runtime.deinit();
@@ -975,7 +975,7 @@ test "stale archive completion transfers staging without coordinator filesystem 
         .generation = 1,
     };
     try runtime.cancelJob(job);
-    try std.testing.expect(manager.completeWork(token, .cancelled));
+    try std.testing.expect(manager.completeWork(token, .canceled));
 
     // A stale worker result is reconciled on the coordinator. It must only
     // transfer ownership; physical cleanup belongs to the staging worker.
@@ -3131,8 +3131,8 @@ test "Manager Runtime metadata match cannot complete a destructive copy" {
             }
             try std.testing.expectEqual(@as(usize, 0), try runtime.dispatchReady());
             try std.testing.expect(manager.jobState(job).?.isTerminal());
-            try std.testing.expectEqual(if (resolution == .cancel) io_manager.OperationState.cancelled else .skipped, manager.operationState(job, id).?);
-            if (resolution == .cancel) try std.testing.expectEqual(io_manager.JobState.cancelled, manager.jobState(job).?);
+            try std.testing.expectEqual(if (resolution == .cancel) io_manager.OperationState.canceled else .skipped, manager.operationState(job, id).?);
+            if (resolution == .cancel) try std.testing.expectEqual(io_manager.JobState.canceled, manager.jobState(job).?);
         } else {
             try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy).?);
         }

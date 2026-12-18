@@ -387,8 +387,8 @@ pub fn atLayout(server: *Server, lx: f64, ly: f64) ?*Output {
 }
 
 /// The output without the taskbar's reserved strip (the bar and its gap; a
-/// short bar leaves the strip beside it whole). The dock sits in this box and
-/// the taskbar's popups open against it: neither is placed around the dock.
+/// short bar leaves the strip beside it whole). The dock sits in this box.
+/// Taskbar popups also account for a bar that overlays rather than reserves.
 pub fn dockAreaBox(output: *Output) wlr.Box {
     var box: wlr.Box = if (output.idle_blanked) output.cached_box else blk: {
         var bounds: wlr.Box = undefined;
@@ -397,29 +397,32 @@ pub fn dockAreaBox(output: *Output) wlr.Box {
     };
     if (output.taskbar) |bar| {
         // An auto-hiding bar floats over the strip: windows (and the dock) use the whole edge.
-        if (!output.server.config.compositor.taskbar_auto_hide) {
-            switch (output.server.config.compositor.taskbar_position) {
-                .left => box.x += bar.reserved,
-                .top => box.y += bar.reserved,
-                .right, .bottom => {},
-            }
-            if (output.server.config.compositor.taskbar_position.vertical()) {
-                box.width = @max(1, box.width - bar.reserved);
-            } else {
-                box.height = @max(1, box.height - bar.reserved);
-            }
-        }
+        if (!output.server.config.compositor.taskbar_auto_hide) excludeTaskbarStrip(&box, bar);
     }
     return box;
 }
 
-/// Side popups open past the bar's resting edge, including during auto-hide.
+fn excludeTaskbarStrip(box: *wlr.Box, bar: *const Taskbar) void {
+    switch (bar.position) {
+        .left => box.x += bar.reserved,
+        .top => box.y += bar.reserved,
+        .right, .bottom => {},
+    }
+    if (bar.position.vertical()) {
+        box.width = @max(1, box.width - bar.reserved);
+    } else {
+        box.height = @max(1, box.height - bar.reserved);
+    }
+}
+
+/// Popups use the fully revealed taskbar strip even when the bar overlays
+/// windows. The strip includes the configured gap and is independent of the
+/// current reveal animation. The dock and window work area stay unchanged.
 pub fn taskbarPopupBounds(output: *Output) wlr.Box {
     var bounds = output.dockAreaBox();
-    const bar = output.taskbar orelse return bounds;
-    if (!bar.position.vertical() or !output.server.config.compositor.taskbar_auto_hide) return bounds;
-    if (bar.position == .left) bounds.x += bar.reserved;
-    bounds.width = @max(1, bounds.width - bar.reserved);
+    if (output.server.config.compositor.taskbar_auto_hide) {
+        if (output.taskbar) |bar| excludeTaskbarStrip(&bounds, bar);
+    }
     return bounds;
 }
 
@@ -442,7 +445,7 @@ pub const hasFullscreenWindow = output_layout.hasFullscreenWindow;
 
 /// Place a taskbar popup on the inward side of the selected edge.
 pub fn taskbarPopupY(output: *Output, height: i32, gap: i32) i32 {
-    const box = output.dockAreaBox();
+    const box = output.taskbarPopupBounds();
     return if (output.server.config.compositor.taskbar_position == .top)
         box.y + gap
     else
@@ -764,7 +767,7 @@ pub fn recomputeWorldBounds(server: *Server) void {
     } else {
         // Resize/hotplug must not kill a live Super or middle-button pan — the
         // nested backend sends request_state whenever the host window resizes,
-        // and cancelling here left middle-button held with no press to restart.
+        // and canceling here left middle-button held with no press to restart.
         server.input.rebasePan();
         if (server.world.panning) {
             server.world.rebindPan();

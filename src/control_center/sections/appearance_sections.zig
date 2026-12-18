@@ -233,7 +233,7 @@ pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: th
         if (logo.failed) break :blk i18n.allocPrint(arena, i18n.tr("{name} could not be loaded · showing the default R"), .{ .name = name }) catch name;
         break :blk name;
     };
-    // The logo sits on the taskbar, so it is shown on the taskbar's colour.
+    // The logo sits on the taskbar, so it is shown on the taskbar's color.
     var tile_bg = theme.taskbar(.taskbar_bg);
     tile_bg[3] = 1;
     out.start_logo_tile = .{.{
@@ -311,6 +311,12 @@ pub fn buildThemePackRows(out: *Section, arena: std.mem.Allocator, server: *Serv
     var controls: std.ArrayList(Widget) = .empty;
     controls.append(arena, actions) catch return actions;
     if (out.theme_message.len > 0) controls.append(arena, panel.description(out.theme_message)) catch {};
+    if (server.config.theme_missing.len > 0) missing: {
+        const buf = arena.alloc(u8, 512) catch break :missing;
+        const fallback = if (server.config.theme_pack) |pack| pack.name else server.config.theme_base;
+        const text = i18n.fmt(buf, i18n.tr("The theme “{missing}” is not installed, so {fallback} is shown. Install it again or pick another theme."), .{ .missing = server.config.theme_missing, .fallback = fallback }) catch break :missing;
+        controls.append(arena, .{ .name = "theme_missing_notice", .kind = .{ .text = .{ .content = text, .font_size = theme.global.settings_description_size, .color = panel.palette().dim, .wrap = true } } }) catch {};
+    }
     if (pack_preview.kind == .image) controls.append(arena, pack_preview) catch {};
     const icon_themes = @import("../../icon_theme.zig").listNames(arena, server.io, server.icon_theme_cfg) catch &.{};
     out.icon_theme_names = icon_themes;

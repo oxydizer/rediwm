@@ -113,14 +113,14 @@ def run():
                 exercise_files_text(ipc, win, log)
                 box = ipc.get_window_debug(win["id"])["client_box"]
 
-                def pixels(x, y, colour):
+                def pixels(x, y, color):
                     ipc.move_cursor(x, y)
                     time.sleep(.12)
                     shot = tmp / "cursor.png"
                     subprocess.run(["grim", "-c", str(shot)], check=True,
                                    env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display))
                     with Image.open(shot) as image:
-                        assert image.convert("RGB").getpixel((int(x) + 8, int(y) + 8)) == colour
+                        assert image.convert("RGB").getpixel((int(x) + 8, int(y) + 8)) == color
 
                 # The system arrow must come from Xcursor, including over Files.
                 pixels(20, 20, (255, 255, 255))

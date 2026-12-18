@@ -11,3 +11,12 @@ pub fn resolvePath(environ: std.process.Environ, allocator: Allocator) ![]const 
     const home = environ.getPosix("HOME") orelse return error.NoHome;
     return std.fmt.allocPrint(allocator, "{s}/.config/rediwm/config.toml", .{home});
 }
+
+pub fn statePath(allocator: std.mem.Allocator, env: std.process.Environ, name: []const u8) !?[]const u8 {
+    if (env.getPosix("XDG_STATE_HOME")) |state| {
+        if (std.fs.path.isAbsolute(state)) return try std.fs.path.join(allocator, &.{ state, "rediwm", name });
+    }
+    const home = env.getPosix("HOME") orelse return null;
+    if (!std.fs.path.isAbsolute(home)) return null;
+    return try std.fs.path.join(allocator, &.{ home, ".local/state/rediwm", name });
+}

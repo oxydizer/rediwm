@@ -47,7 +47,7 @@ test "writer rejects structural injection and handles string and list escapes se
     try testing.expectEqualStrings("a\\q\\", try ini.unescape(arena.allocator(), "a\\q\\"));
 }
 
-test "locale fallback ignores other territories, modifiers and non-localisable keys" {
+test "locale fallback ignores other territories, modifiers and non-localizable keys" {
     const content =
         \\[Desktop Entry]
         \\Type=Application

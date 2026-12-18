@@ -1062,8 +1062,8 @@ fn createTransferDestination(item: io_executor.WorkItem) io_executor.WorkComplet
     const state: *io_manager.GroupDestination = @ptrFromInt(std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little));
     const path = bytes[@sizeOf(usize) .. bytes.len - 1 :0];
     var completion = failWork(item);
-    if (state.cancelled.load(.acquire)) {
-        completion.outcome = .cancelled;
+    if (state.canceled.load(.acquire)) {
+        completion.outcome = .canceled;
         return completion;
     }
     ops.createFolderPath(path) catch |err| {
@@ -1174,7 +1174,7 @@ fn executeArchive(
         const authentication_failed =
             err == error.EncryptedArchive or err == error.InvalidPassphrase;
         const outcome: io_manager.WorkResult =
-            if (err == error.Cancelled) .cancelled else .failed;
+            if (err == error.Canceled) .canceled else .failed;
         // Keep the staging path owned by the executor/coordinator even when
         // cleanup cannot run here. The coordinator's retryable cleanup queue
         // will remove partial plaintext without blocking this worker result.
@@ -1197,9 +1197,9 @@ fn executeArchiveCreate(
     const input = parseArchiveCreateInput(&item.input) catch
         return failWork(item);
     if (input.cancel.load(.acquire)) {
-        var cancelled = failWork(item);
-        cancelled.outcome = .cancelled;
-        return cancelled;
+        var canceled = failWork(item);
+        canceled.outcome = .canceled;
+        return canceled;
     }
 
     // A private directory is the resource the executor retains. The archive
@@ -1229,7 +1229,7 @@ fn executeArchiveCreate(
         null,
     ) catch |err| {
         const outcome: io_manager.WorkResult =
-            if (err == error.Cancelled) .cancelled else .failed;
+            if (err == error.Canceled) .canceled else .failed;
         return archiveStageCompletion(allocator, item, outcome, stage, false);
     };
     allocator.free(archive_path);

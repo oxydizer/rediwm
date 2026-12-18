@@ -13,11 +13,11 @@ const HeaderControl = Client.HeaderControl;
 
 pub fn render(self: *Client) !void {
     self.updateCursor();
-    if (!self.configured or (!self.app.dirty and !self.app.caret_dirty and !self.app.glow_dirty and !self.app.reflow_dirty and !self.app.search_trace_dirty) or self.buffers.outstanding >= 2) return;
-    // Glow and gliding lines follow the display, not the loop's own timer; the
+    if (!self.configured or (!self.app.dirty and !self.app.caret_dirty and !self.app.glow_dirty and !self.app.reflow_dirty and !self.app.search_trace_dirty and !self.app.drawer_dirty) or self.buffers.outstanding >= 2) return;
+    // Glow, drawer motion and gliding lines follow the display; the
     // caret moving with them must not make them run ahead of it.
-    if (!self.app.dirty and self.frame_callback != null and (!self.app.caret_dirty or self.app.reflow_dirty or self.app.search_trace_dirty)) return;
-    const full = self.app.dirty or self.app.glow_dirty or self.app.reflow_dirty or self.app.search_trace_dirty;
+    if (!self.app.dirty and self.frame_callback != null and (!self.app.caret_dirty or self.app.reflow_dirty or self.app.search_trace_dirty or self.app.drawer_dirty)) return;
+    const full = self.app.dirty or self.app.glow_dirty or self.app.reflow_dirty or self.app.search_trace_dirty or self.app.drawer_dirty;
 
     const tbh = self.titlebarHeight();
     const w = self.app.w;
@@ -76,6 +76,7 @@ pub fn render(self: *Client) !void {
     self.app.glow_dirty = false;
     self.app.reflow_dirty = false;
     self.app.search_trace_dirty = false;
+    self.app.drawer_dirty = false;
     self.app.caret_painted = self.app.caret.box;
 }
 

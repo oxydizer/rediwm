@@ -372,15 +372,17 @@ test "workspace preset is independent, overrides include noop, and mode preserve
     try std.testing.expectEqual(Action.noop, cfg.lookupKeybind(c.modifiers, c.sym).?);
     try std.testing.expectEqual(@as(u8, 2), cfg.lookupKeybind(two.modifiers, two.sym).?.workspace);
     const v = try keybinds.parseKeybind("Super+v");
+    const floating = try keybinds.parseKeybind("Super+Ctrl+v");
     const rotate = try keybinds.parseKeybind("Super+j");
     const swap = try keybinds.parseKeybind("Super+Shift+Right");
     const split = try keybinds.parseKeybind("Super+Ctrl+Right");
-    try std.testing.expectEqual(Action.toggle_floating, cfg.lookupKeybind(v.modifiers, v.sym).?);
+    try std.testing.expectEqual(Action.toggle_floating, cfg.lookupKeybind(floating.modifiers, floating.sym).?);
+    try std.testing.expectEqual(Action.toggle_clipboard, cfg.lookupKeybind(v.modifiers, v.sym).?);
     try std.testing.expectEqual(Action.toggle_split, cfg.lookupKeybind(rotate.modifiers, rotate.sym).?);
     try std.testing.expectEqual(Action.swap_right, cfg.lookupKeybind(swap.modifiers, swap.sym).?);
     try std.testing.expectEqual(Action.resize_split_right, cfg.lookupKeybind(split.modifiers, split.sym).?);
     cfg.compositor.desktop_mode = .canvas;
-    try std.testing.expectEqual(@as(?Action, null), cfg.lookupKeybind(v.modifiers, v.sym));
+    try std.testing.expectEqual(Action.toggle_clipboard, cfg.lookupKeybind(v.modifiers, v.sym).?);
     try std.testing.expectEqualStrings("custom-canvas", cfg.lookupKeybind(q.modifiers, q.sym).?.spawn);
     try std.testing.expectEqual(@as(?Action, null), cfg.lookupKeybind(two.modifiers, two.sym));
 }
@@ -400,16 +402,67 @@ test "no base preserves legacy themes and embedded base layers config overrides"
     try std.testing.expect(themeEql(based.theme_defaults, based.theme_pack.?.tokens));
     try std.testing.expectEqual(based.theme_defaults.accent, based.theme.accent);
 
-    var gold = try loadFromBytes(a, "[theme]\nbase = \"gold\"\n", "gold", .empty, std.testing.io);
+}
+
+test "an installed pack's layout yields to the user's compositor settings" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const env = try packEnvironment(arena.allocator(), io, tmp.dir, "gold");
+    var gold = try loadFromBytes(a, "[theme]\nbase = \"gold\"\n", "gold", env, io);
     defer gold.deinit();
+    try std.testing.expectEqualStrings("", gold.theme_missing);
     try std.testing.expectEqual(.top, gold.compositor.taskbar_position);
     try std.testing.expect(gold.compositor.dock_enabled);
     try std.testing.expectEqual(@as(u32, 76), gold.compositor.dock_height);
-    var customized = try loadFromBytes(a, "[theme]\nbase = \"gold\"\n[compositor]\ntaskbar_position = \"bottom\"\ndock_enabled = false\ndock_height = 52\n", "gold", .empty, std.testing.io);
+    var customized = try loadFromBytes(a, "[theme]\nbase = \"gold\"\n[compositor]\ntaskbar_position = \"bottom\"\ndock_enabled = false\ndock_height = 52\n", "gold", env, io);
     defer customized.deinit();
     try std.testing.expectEqual(.bottom, customized.compositor.taskbar_position);
     try std.testing.expect(!customized.compositor.dock_enabled);
     try std.testing.expectEqual(@as(u32, 52), customized.compositor.dock_height);
+}
+
+test "a missing pack falls back to the embedded Dark, or Light for a light desktop" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const env = try packEnvironment(arena.allocator(), io, tmp.dir, null);
+    inline for (.{
+        .{ "", "rediwm-dark" },
+        .{ "[compositor]\ndark_mode = true\n", "rediwm-dark" },
+        .{ "[compositor]\ndark_mode = false # apps\n", "rediwm-light" },
+    }) |case| {
+        var cfg = try loadFromBytes(a, "[theme]\nbase = \"not-installed\"\nfont_size = 14\n" ++ case[0], "missing", env, io);
+        defer cfg.deinit();
+        try std.testing.expectEqualStrings("not-installed", cfg.theme_missing);
+        try std.testing.expectEqualStrings(case[1], cfg.theme_base);
+        try std.testing.expectEqualStrings(case[1], cfg.theme_pack.?.id);
+        try std.testing.expect(themeEql(cfg.theme_defaults, cfg.theme_pack.?.tokens));
+        try std.testing.expectEqual(@as(f32, 14), cfg.theme.font_size);
+    }
+}
+
+/// An environment whose only pack directory is `dir`'s `data/rediwm/themes`,
+/// holding the shipped pack `id` if given.
+fn packEnvironment(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, id: ?[]const u8) !std.process.Environ {
+    try dir.createDirPath(io, "data/rediwm/themes");
+    if (id) |pack_id| for (@import("ui").theme_presets.every) |preset| if (std.mem.eql(u8, preset.id, pack_id)) {
+        const sub = try std.fmt.allocPrint(a, "data/rediwm/themes/{s}", .{pack_id});
+        try dir.createDirPath(io, sub);
+        try dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/theme.toml", .{sub}), .data = preset.bytes });
+    };
+    const root = try dir.realPathFileAlloc(io, ".", a);
+    const entries = try a.alloc(?[*:0]const u8, 3);
+    entries[0] = (try std.fmt.allocPrintSentinel(a, "XDG_DATA_HOME={s}/data", .{root}, 0)).ptr;
+    entries[1] = (try std.fmt.allocPrintSentinel(a, "XDG_DATA_DIRS={s}/none", .{root}, 0)).ptr;
+    entries[2] = null;
+    return .{ .block = .{ .slice = entries[0..2 :null] } };
 }
 
 test "external overlay wins over a referenced pack without pinning inherited tokens" {

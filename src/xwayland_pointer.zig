@@ -82,7 +82,7 @@ fn nativeTarget(self: *Self, xwayland: *Xwayland, surface: *Surface, sx: f64, sy
     if (ref == null) {
         const item = gpa.create(NativeSurface) catch return null;
         // An override-redirect X popup also uses this weak-reference path,
-        // but its input must still be cancelled if its X server stalls.
+        // but its input must still be canceled if its X server stalls.
         const xclient = if (xwayland.wlr_xwayland.server) |server| server.client else null;
         item.* = .{ .surface = surface, .next = self.native_surfaces, .x11 = xclient == surface.resource.getClient() };
         surface.events.destroy.add(&item.destroy);
@@ -147,7 +147,7 @@ fn balance(self: *Self, xwayland: *Xwayland) void {
     var held = self.forwarded;
     self.forwarded = 0;
     // A seat focus change resets its button state. Only balance buttons
-    // remaining at the same target after a cancelled queued release.
+    // remaining at the same target after a canceled queued release.
     const top = xwayland.server.findToplevelById(self.forwarded_id) orelse return;
     if (seat.pointer_state.focused_surface == null or seat.pointer_state.focused_surface != top.surface()) return;
     while (held != 0) {

@@ -19,10 +19,94 @@ def find_site(anims, site):
     return None
 
 
+# Keep the camera and real middle-button path explicit across every reload.
+CANVAS = (
+    '[compositor]\ndesktop_mode = "canvas"\n'
+    '[input]\nmiddle_button_pan = true\npan_speed = 1.0\n'
+)
+MIDDLE_BUTTON = 0x112
+
+
+def pin_time(client, ms):
+    client.action("set_anim_time", {"ms": ms})
+
+
+def check_camera_pan(client, curve, start_ms):
+    """An IPC pan starts from the current camera, advances, then settles."""
+    pin_time(client, start_ms - 2500)
+    client.action("reset_camera")
+    pin_time(client, start_ms)
+    client.wait_for_frame()
+    origin = client.action("get_camera")
+    assert origin["x"] == 0 and origin["max_x"] >= 240, origin
+    target = 240
+    client.action("set_camera", {"x": target, "y": 0})
+    initial = find_site(client.action("get_animations"), "camera.pan_x")
+    assert initial is not None and initial["curve"] == curve, (curve, initial)
+    assert not initial["settled"] and initial["target"] == target, initial
+    assert abs(initial["value"] - origin["x"]) < 8, (origin, initial)
+
+    positions = [initial["value"]]
+    for elapsed_ms in range(8, 401, 8):
+        pin_time(client, start_ms + elapsed_ms)
+        sample = find_site(client.action("get_animations"), "camera.pan_x")
+        if sample is None or sample["settled"]:
+            break
+        positions.append(sample["value"])
+    assert any(origin["x"] + 20 < value < target for value in positions), (curve, positions)
+    for previous, value in zip(positions, positions[1:]):
+        assert previous - 0.1 <= value <= previous + 40, (curve, positions)
+
+    pin_time(client, start_ms + 2000)
+    client.wait_for_frame()
+    settled = client.action("get_camera")
+    assert settled["x"] == target, (curve, settled)
+    final = find_site(client.action("get_animations"), "camera.pan_x")
+    assert final is None or final["settled"], (curve, final)
+
+
+def check_camera_return(client, curve, start_ms):
+    """Middle-button overscroll follows the pointer and returns to Bounds."""
+    bounds = client.action("get_camera")
+    right = bounds["max_x"]
+    assert right > 0, bounds
+    pin_time(client, start_ms)
+    client.action("set_camera", {"x": right, "y": 0})
+    pin_time(client, start_ms + 2000)
+    client.wait_for_frame()
+    edge = client.action("get_camera")
+    assert edge["x"] == right, (right, edge)
+    assert edge["zoom_percent"] == 100, edge
+
+    # This is a geometry test: derive the drag from the output under test.
+    output = client.get_outputs()[0]
+    start_x = output["logical_width"] // 2
+    start_y = output["logical_height"] // 2
+    delta = output["logical_width"] // 3
+    client.move_cursor(start_x, start_y)
+    client.pointer_button(MIDDLE_BUTTON, True)
+    try:
+        pin_time(client, start_ms + 2020)
+        client.move_cursor(start_x - delta, start_y)
+        over = client.action("get_camera")
+        assert right < over["x"] < right + delta, (edge, over, delta)
+    finally:
+        client.pointer_button(MIDDLE_BUTTON, False)
+    release = find_site(client.action("get_animations"), "camera.pan_x")
+    assert release is not None and release["curve"] == curve, (curve, release)
+    # GetCamera rounds the positive boundary to a pixel; the trace keeps
+    # the fractional target. Round it in the same direction at a half pixel.
+    assert not release["settled"] and math.floor(release["target"] + 0.5) == right, (curve, right, release)
+    pin_time(client, start_ms + 4000)
+    client.wait_for_frame()
+    back = client.action("get_camera")
+    assert back["x"] == right, (curve, right, back)
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-anim-") as directory:
         tmp = Path(directory)
-        process, log = spawn_compositor(tmp)
+        process, log = spawn_compositor(tmp, config_content=CANVAS)
         try:
             with IPCClient(socket_path=tmp, timeout=15) as client:
                 client.wait_for("catalog_published", timeout_ms=10000)
@@ -122,7 +206,7 @@ def run():
                 client.action('set_anim_time', {"ms": None})
 
                 def reload(text):
-                    (tmp / "rediwm-config.toml").write_text(text)
+                    (tmp / "rediwm-config.toml").write_text(CANVAS + text)
                     client.reload_config()
 
                 client.action('set_anim_time', {"ms": 1000})
@@ -273,34 +357,7 @@ reduced_motion = "off"
                     assert find_site(client.action('get_animations'), f"window.{wid}.open") is None
                     assert find_site(client.action('get_animations'), f"window.{wid}.fade") is None
 
-                client.action('set_anim_time', {"ms": 40000})
-                cam0 = client.action('get_camera')
-                client.action('set_camera', {"x": 240, "y": 0})
-                pan = find_site(client.action('get_animations'), "camera.pan_x")
-                assert pan is not None, client.action('get_animations')
-                assert pan["curve"] == "spring", pan
-                assert pan["settled"] is False, pan
-                assert pan["target"] == 240, pan
-                assert abs(pan["value"] - cam0["x"]) < 8, (cam0, pan)
-                pan_vals = [pan["value"]]
-                t = 40000
-                while t <= 40400:
-                    t += 8
-                    client.action('set_anim_time', {"ms": t})
-                    pan = find_site(client.action('get_animations'), "camera.pan_x")
-                    if pan is None or pan["settled"]:
-                        break
-                    pan_vals.append(pan["value"])
-                assert max(pan_vals) > pan_vals[0] + 20, pan_vals
-                for prev, cur in zip(pan_vals, pan_vals[1:]):
-                    assert abs(cur - prev) < 40, (prev, cur, pan_vals)
-                client.action('set_anim_time', {"ms": t + 2000})
-                client.wait_for_frame()
-                cam1 = client.action('get_camera')
-                assert cam1["x"] == 240, cam1
-                settled_pan = find_site(client.action('get_animations'), "camera.pan_x")
-                if settled_pan is not None:
-                    assert settled_pan["settled"] is True, settled_pan
+                check_camera_pan(client, "duration", 40000)
 
                 client.action('set_anim_time', {"ms": 50000})
                 client.action('set_zoom', {"percent": 70})
@@ -323,32 +380,7 @@ reduced_motion = "off"
                 reset = client.action('get_camera')
                 assert reset["zoom_percent"] == 100 and reset["x"] == 0 and reset["y"] == 0, reset
 
-                # Rubber-band: a held pan past Bounds overshoots by less than the
-                # unconstrained delta, then springs back on release.
-                max_x = reset["max_x"]
-                assert max_x > 0, reset
-                client.action('set_anim_time', {"ms": 60000})
-                client.action('set_camera', {"x": max_x, "y": 0})
-                client.action('set_anim_time', {"ms": 62000})
-                client.wait_for_frame()
-                edge = client.action('get_camera')
-                assert edge["x"] == max_x, edge
-                client.action('move_cursor', {"x": 640, "y": 360})
-                client.action('pointer_button', {"button": 0x112, "pressed": True})
-                client.action('set_anim_time', {"ms": 62020})
-                client.action('move_cursor', {"x": 200, "y": 360})
-                over = client.action('get_camera')
-                assert over["x"] > max_x, over
-                assert over["x"] < max_x + 440, over
-                client.action('pointer_button', {"button": 0x112, "pressed": False})
-                release = find_site(client.action('get_animations'), "camera.pan_x")
-                assert release is not None, client.action('get_animations')
-                assert release["curve"] == "spring", release
-                assert release["target"] == max_x, release
-                client.action('set_anim_time', {"ms": 64000})
-                client.wait_for_frame()
-                back = client.action('get_camera')
-                assert back["x"] == max_x, back
+                check_camera_return(client, "duration", 60000)
 
                 client.action('move_cursor', {"x": 200, "y": 200})
                 client.action('set_anim_time', {"ms": 70000})
@@ -387,6 +419,18 @@ reduced_motion = "off"
                 after_swipe = client.action('get_camera')
                 assert after_swipe["x"] != before_swipe["x"], after_swipe
 
+                # Qualify the user-selectable spring separately from the
+                # default duration. Both must preserve the same pan contract.
+                reload("""
+[animations]
+enabled = true
+speed = 1.0
+reduced_motion = "off"
+[animations.camera_pan]
+spring = { damping_ratio = 1.0, stiffness = 500, epsilon = 0.5 }
+""")
+                check_camera_pan(client, "spring", 86000)
+                check_camera_return(client, "spring", 90000)
                 client.action('set_anim_time', {"ms": None})
             print("PASS: GetAnimations traces and animation performance counters")
         except Exception:

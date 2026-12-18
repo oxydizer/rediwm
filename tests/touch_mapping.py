@@ -371,12 +371,12 @@ def run_session(fixture, ipc, restart):
         print("PASS: unrelated mapping changes preserve pointer emulation")
         ipc.action("set_touch_mapping", {"id": identity_a, "output": "HEADLESS-1" if peer_output == "HEADLESS-2" else "HEADLESS-2"})
         peer.wait("pointer-button 272 release")
-        fixture.touch(UP, 0)  # The cancelled point's up arrives unbalanced; ignored.
+        fixture.touch(UP, 0)  # The canceled point's up arrives unbalanced; ignored.
         # Nothing is stuck: a fresh touch on the reassigned display presses again.
         ipc.action("set_touch_mapping", {"id": identity_a, "output": peer_output})
         fixture.wait_mapped(0, peer_output)
         fixture.touch(DOWN, 0, x=.5, y=.5)
-        wait(lambda: peer.text().count("pointer-button 272 press") == 2, "fresh press after a cancelled sequence")
+        wait(lambda: peer.text().count("pointer-button 272 press") == 2, "fresh press after a canceled sequence")
         fixture.touch(UP, 0)
         peer.wait("pointer-button 272 release")
         print("PASS: pointer-emulated clients see a press, and a remap releases it")
@@ -428,13 +428,13 @@ def run_session(fixture, ipc, restart):
         ipc.action("set_touch_mapping", {"id": identity_a, "output": other_output})
         peer.wait("touch-cancel")
         fixture.touch(UP, 0, touch_id=1)
-        # Nothing is stuck: after the cancelled sequence a fresh touch delivers.
+        # Nothing is stuck: after the canceled sequence a fresh touch delivers.
         ipc.action("set_touch_mapping", {"id": identity_a, "output": peer_output})
         fixture.wait_mapped(0, peer_output)
         fixture.touch(DOWN, 0, touch_id=2)
-        wait(lambda: peer.text().count("touch-down") == 4, "fresh touch after a cancelled sequence")
+        wait(lambda: peer.text().count("touch-down") == 4, "fresh touch after a canceled sequence")
         fixture.touch(UP, 0, touch_id=2)
-        # The cancelled touch ends with a cancel, never an up: three ups total.
+        # The canceled touch ends with a cancel, never an up: three ups total.
         wait(lambda: peer.text().count("touch-up") == 3, "fresh touch released")
         print("PASS: native wl_touch with device-scoped tracking, seat-global ids and sequence cancellation")
     finally:

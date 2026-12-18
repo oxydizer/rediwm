@@ -59,7 +59,7 @@ pub const Placeholder = struct {
     child: ?*Child = null,
     launch_time_ms: i64,
     matched: bool = false,
-    cancelled: bool = false,
+    canceled: bool = false,
 
     pub fn setPid(self: *Placeholder, toplevel: *Toplevel, pid: i32) void {
         self.pid = pid;
@@ -86,8 +86,8 @@ pub const Placeholder = struct {
     }
 
     pub fn cancel(self: *Placeholder, toplevel: *Toplevel) void {
-        if (self.cancelled or self.matched) return;
-        self.cancelled = true;
+        if (self.canceled or self.matched) return;
+        self.canceled = true;
         if (self.pid) |pid| {
             if (pid > 0) {
                 _ = std.posix.kill(pid, std.posix.SIG.TERM) catch {};
@@ -209,7 +209,7 @@ y: i32 = 0,
 render_scale: f32 = 1,
 chrome_width: i32 = 0,
 chrome_height: i32 = 0,
-/// Compositor activation is immediate; client protocol acknowledgements lag.
+/// Compositor activation is immediate; client protocol acknowledgments lag.
 activated: bool = false,
 zoom_index: usize = 0,
 zoom_scale: f64 = 1.0,
@@ -282,17 +282,17 @@ last_painted_hover: f32 = 0,
 last_border_only_chrome: bool = false,
 /// Edge highlight near the pointer (`setGlow`): `glow_anim` is its strength,
 /// eased toward `glow_near`, and (`glow_x`, `glow_y`) the point of the frame's
-/// edge it is centred on, in frame units.
+/// edge it is centered on, in frame units.
 glow_anim: anim.Anim = .{ .property = .opacity },
 glow_near: f32 = 0,
 glow_x: f32 = 0,
 glow_y: f32 = 0,
-/// The window opacity the border colour of the shape was last given, so a
+/// The window opacity the border color of the shape was last given, so a
 /// hover or focus repaint keeps the ring as faded as the body.
 shape_opacity: f32 = 1,
 /// How dimmed the window is while it is not the focus (`applyDim`): 1 is all of
 /// `inactive_dim_amount`, eased with focus. `dim_shown` is the fraction of
-/// brightness and colour the output pass was last told to take away.
+/// brightness and color the output pass was last told to take away.
 dim_anim: anim.Anim = .{ .property = .opacity },
 dim_shown: f32 = 0,
 // Inputs that produced the buffers currently attached to the scene nodes.

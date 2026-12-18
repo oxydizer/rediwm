@@ -1,6 +1,6 @@
 # RediWM boot splash (Plymouth script plugin). Generated per theme by
 # rediwm-splashgen from data/plymouth/rediwm.script.in, which fills in that
-# theme's colours. The images are drawn for a 4K-high screen and scaled
+# theme's colors. The images are drawn for a 4K-high screen and scaled
 # here to the real one.
 #
 # The splash is the first picture of the hand-over to the greeter
@@ -13,8 +13,8 @@ Window.SetBackgroundTopColor(@SURFACE@);
 Window.SetBackgroundBottomColor(@SURFACE@);
 
 scale = Window.GetHeight() / @REFERENCE_HEIGHT@;
-centre_x = Window.GetX() + Window.GetWidth() / 2;
-centre_y = Window.GetY() + Window.GetHeight() / 2;
+center_x = Window.GetX() + Window.GetWidth() / 2;
+center_y = Window.GetY() + Window.GetHeight() / 2;
 # Plymouth's label plugin takes "family size"; its default is tiny on 4K.
 text_font = "Sans " + Math.Int(24 * scale + 0.5);
 
@@ -33,8 +33,8 @@ fun place(sprite, image, x, y, z)
 
 disc.image = scaled(Image("disc.png"));
 disc.sprite = Sprite();
-disc.y = centre_y - disc.image.GetHeight() / 2;
-place(disc.sprite, disc.image, centre_x - disc.image.GetWidth() / 2, disc.y, 1);
+disc.y = center_y - disc.image.GetHeight() / 2;
+place(disc.sprite, disc.image, center_x - disc.image.GetWidth() / 2, disc.y, 1);
 disc.sprite.SetOpacity(0);
 
 # Below the disc: the progress groove, or the password field in its place.
@@ -44,7 +44,7 @@ below_y = disc.y + disc.image.GetHeight() + 56 * scale;
 
 groove.image = scaled(Image("groove.png"));
 groove.sprite = Sprite();
-groove.x = centre_x - groove.image.GetWidth() / 2;
+groove.x = center_x - groove.image.GetWidth() / 2;
 groove.y = below_y;
 place(groove.sprite, groove.image, groove.x, groove.y, 1);
 groove.sprite.SetOpacity(0);
@@ -109,7 +109,7 @@ Plymouth.SetBootProgressFunction(progress_callback);
 
 field.image = scaled(Image("field.png"));
 field.sprite = Sprite();
-field.x = centre_x - field.image.GetWidth() / 2;
+field.x = center_x - field.image.GetWidth() / 2;
 field.y = below_y + 48 * scale;
 place(field.sprite, field.image, field.x, field.y, 1);
 field.sprite.SetOpacity(0);
@@ -135,7 +135,7 @@ fun show_prompt(text)
     fill_opacity(0);
     field.sprite.SetOpacity(1);
     image = Image.Text(text, @TEXT@, 1, text_font);
-    place(prompt.sprite, image, centre_x - image.GetWidth() / 2, below_y, 3);
+    place(prompt.sprite, image, center_x - image.GetWidth() / 2, below_y, 3);
     prompt.sprite.SetOpacity(1);
   }
 
@@ -144,10 +144,10 @@ fun display_password_callback(text, count)
     show_prompt(text);
     field.answer.SetOpacity(0);
     step = field.bullet.GetWidth() * 1.8;
-    # Bullets fill the field from the centre; past its width the newest
+    # Bullets fill the field from the center; past its width the newest
     # ones stay visible.
     visible = Math.Min(count, Math.Int((field.image.GetWidth() - field.image.GetHeight()) / step));
-    start = centre_x - (visible * step - (step - field.bullet.GetWidth())) / 2;
+    start = center_x - (visible * step - (step - field.bullet.GetWidth())) / 2;
     y = field.y + (field.image.GetHeight() - field.bullet.GetHeight()) / 2;
     for (i = 0; field.bullets[i] || i < visible; i++)
       {
@@ -169,7 +169,7 @@ fun display_question_callback(text, entry)
     for (i = 0; field.bullets[i]; i++)
       field.bullets[i].SetOpacity(0);
     image = Image.Text(entry, @TEXT@, 1, text_font);
-    place(field.answer, image, centre_x - image.GetWidth() / 2, field.y + (field.image.GetHeight() - image.GetHeight()) / 2, 3);
+    place(field.answer, image, center_x - image.GetWidth() / 2, field.y + (field.image.GetHeight() - image.GetHeight()) / 2, 3);
     field.answer.SetOpacity(1);
   }
 
@@ -192,7 +192,7 @@ message.sprite = Sprite();
 fun message_callback(text)
   {
     image = Image.Text(text, @TEXT@, 1, text_font);
-    place(message.sprite, image, centre_x - image.GetWidth() / 2, Window.GetY() + Window.GetHeight() * 0.88, 3);
+    place(message.sprite, image, center_x - image.GetWidth() / 2, Window.GetY() + Window.GetHeight() * 0.88, 3);
   }
 
 Plymouth.SetMessageFunction(message_callback);

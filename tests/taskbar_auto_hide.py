@@ -3,11 +3,12 @@
 window gets, the edge reveal and its delays, holding on the bar, no reveal while
 a button is held, and the start menu keeping the bar out.
 
-`shown()` asks the compositor what is under the bar's centre: a parked bar has
+`shown()` asks the compositor what is under the bar's center: a parked bar has
 its tree disabled, so the window beneath takes the hit."""
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -228,5 +229,108 @@ def run():
     print("taskbar_auto_hide: ok")
 
 
+def popup_anchors():
+    """Start and Calendar use the revealed bar, not the window work area."""
+    for edge, gap, projected in (("bottom", 0, True), ("bottom", 18, False),
+                                 ("top", 18, False), ("left", 18, False),
+                                 ("right", 18, False)):
+        with tempfile.TemporaryDirectory(prefix="rediwm-autohide-anchors-") as directory:
+            tmp = Path(directory)
+            config = (
+                '[compositor]\nxwayland = false\ndock_enabled = false\ntaskbar_auto_hide = true\n'
+                f'taskbar_position = "{edge}"\npopup_projection = {str(projected).lower()}\n'
+                f'start_projection = {str(projected).lower()}\n'
+                # Required items must be listed even when hidden. An incomplete
+                # list rejects the whole config, including the edge and auto-hide.
+                'taskbar_items = ["left:start", "-left:windows", "-right:tray", '
+                '"-right:battery", "-right:wifi", "-right:volume", "right:clock", '
+                '"-right:power", "-right:capture", "-right:wired", '
+                '"-right:input_source", "-right:desktop_mode", "-right:transfers"]\n'
+                '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
+                f'[theme]\ntaskbar_edge_gap = {gap}\n'
+            )
+            process, log = spawn_compositor(tmp, config_content=config, env_extra={
+                "DBUS_SESSION_BUS_ADDRESS": "",
+                "XDG_DATA_HOME": str(tmp / "data"),
+                "XDG_CACHE_HOME": str(tmp / "cache"),
+                "REDIWM_THEME": "",
+            })
+            try:
+                with IPCClient(tmp, timeout=15) as ipc:
+                    ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                    display = ipc.get_outputs()[0]
+                    bar = ipc.get_shell_state()["taskbars"][0]["box"]
+                    width = display["logical_width"]
+                    height = display["logical_height"]
+                    edge_gap = {
+                        "bottom": height - bar["y"] - bar["height"],
+                        "top": bar["y"],
+                        "left": bar["x"],
+                        "right": width - bar["x"] - bar["width"],
+                    }
+                    assert edge_gap[edge] == gap, ("fixture did not apply edge/gap", edge, gap, bar)
+                    center = (width // 2, height // 2)
+                    ipc.move_cursor(*center)
+
+                    def facing_distance(panel):
+                        return {
+                            "bottom": bar["y"] - panel["y"] - panel["height"],
+                            "top": panel["y"] - bar["y"] - bar["height"],
+                            "right": bar["x"] - panel["x"] - panel["width"],
+                            "left": panel["x"] - bar["x"] - bar["width"],
+                        }[edge]
+
+                    def start_box():
+                        state = ipc.get_shell_state().get("start_menu")
+                        return state and state["box"]
+
+                    ipc.open_start_menu()
+                    panel = wait_for(start_box, "Start did not expose its bounds")
+                    distance = facing_distance(panel)
+                    assert 0 <= distance <= 48, (edge, gap, projected, bar, panel, distance)
+                    # The layout is stable even when a parked bar has to reveal.
+                    ui = UIDriver(ipc)
+                    button = ui.find("taskbar/start", panel="taskbar")["global_box"]
+                    start_hit = (button["x"] + button["width"] // 2,
+                                 button["y"] + button["height"] // 2)
+                    wait_for(lambda: ipc.hit_test(*start_hit)["widget"] == "start_button",
+                             "Start did not reveal its taskbar")
+                    assert start_box() == panel, (edge, panel, start_box())
+                    ipc.close_panel("start_menu")
+                    ipc.wait_for("menu_closed", timeout_ms=5000)
+
+                    edge_point = {"bottom": (width // 2, height - 1), "top": (width // 2, 0),
+                                  "left": (0, height // 2), "right": (width - 1, height // 2)}[edge]
+                    ipc.move_cursor(*edge_point)
+                    clock = ui.find("taskbar/clock", panel="taskbar")["global_box"]
+                    clock_hit = (clock["x"] + clock["width"] // 2,
+                                 clock["y"] + clock["height"] // 2)
+                    wait_for(lambda: ipc.hit_test(*clock_hit)["widget"] == "clock", "clock did not reveal")
+                    ipc.click_at(*clock_hit)
+
+                    def inward(distance):
+                        return {"bottom": (clock_hit[0], bar["y"] - distance),
+                                "top": (clock_hit[0], bar["y"] + bar["height"] + distance),
+                                "left": (bar["x"] + bar["width"] + distance, clock_hit[1]),
+                                "right": (bar["x"] - distance, clock_hit[1])}[edge]
+
+                    # Check both the popup body and the clear strip between
+                    # it and the bar. A test that only checks the body would
+                    # also pass with the old anchor.
+                    wait_for(lambda: ipc.hit_test(*inward(64))["target_type"] == "calendar",
+                             "Calendar did not open inward of its clock")
+                    nearest = ipc.hit_test(*inward(2))
+                    assert nearest["target_type"] != "calendar", (edge, gap, bar, nearest)
+            except Exception:
+                print((tmp / "compositor.log").read_text()[-6000:])
+                raise
+            finally:
+                stop_process(process)
+                log.close()
+        print(f"PASS: Start and Calendar anchor to the revealed {edge} taskbar (gap {gap})")
+
+
 if __name__ == "__main__":
-    run()
+    if "--popup-anchors-only" not in sys.argv:
+        run()
+    popup_anchors()

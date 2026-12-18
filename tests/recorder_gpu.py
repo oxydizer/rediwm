@@ -111,7 +111,7 @@ def run_gpu_capture():
                     subprocess.run(["ffmpeg", "-v", "error", "-i", str(movie),
                                     "-frames:v", "1", "-threads", "1", str(png)], check=True, timeout=8)
                     difference = ImageChops.difference(Image.open(png).convert("RGB"), expected)
-                    assert max(ImageStat.Stat(difference).mean) < 7, f"{label}: incorrect crop or colour"
+                    assert max(ImageStat.Stat(difference).mean) < 7, f"{label}: incorrect crop or color"
                     copies = [int(line.split()[2]) for line in Path(log.name).read_bytes()[log_start:].decode().splitlines()
                               if line.startswith("compositor-timing capture-copy ")]
                     return packet_data(movie), text, copies

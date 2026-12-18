@@ -97,7 +97,7 @@ void rediwm_scene_output_hold_glass(struct rediwm_scene_output *out, bool held) 
 // D3.5d: which diagnostic experiment REDIWM_D3_EXPERIMENT names. Read once:
 // the value is a process-wide constant, and nothing below logs per frame.
 // A: full output repaint; B: forced backdrop refresh; C: both. Combinations
-// parse per character, so "AB" selects C's behaviour under another name.
+// parse per character, so "AB" selects C's behavior under another name.
 unsigned scene_output_experiment(void) {
   static int cached = -1;
   if (cached < 0) {

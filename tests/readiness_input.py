@@ -188,7 +188,20 @@ def nested_case(root, share):
             assert "panic:" not in output, output
             peer.quiet()
             print("PASS: ready greeter consumes pointer selection and keyboard secret through Wayland")
-            # Do not acknowledge start: no real session or PAM is involved.
+            # Simulate an overlapping login. Keep the greeter connected until
+            # the wallpaper is presented, then release it as the DM would.
+            start = time.monotonic()
+            peer.send({"type": "ok"})
+            message = peer.recv(timeout=5)
+            elapsed = time.monotonic() - start
+            assert message == {"type": "quiet"}, message
+            transition = log.read_text(errors="replace")[len(output):]
+            assert "the quiet frame is on screen" in transition
+            assert child.poll() is None
+            peer.sock.close()
+            assert child.wait(timeout=5) == 0
+            child = None
+            print(f"PASS: nested greeter presented its final frame in {elapsed * 1000:.0f} ms and waited for release")
     finally:
         if child is not None:
             stop_process(child)

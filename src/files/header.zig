@@ -1,6 +1,6 @@
 // Header geometry is shared by painting and pointer hit testing. One
 // navigation row at every width: Back, Forward, Up, the location field
-// with the Search control embedded at its right end — glyph, then scope
+// with the Search control embedded at its left end — glyph, then scope
 // chevron, inside the border — then New, Sort and the connected
 // Grid/Details toggle group, with the contextual Empty Trash control and
 // the overflow chevron at the right edge. Controls fold right-to-left
@@ -47,11 +47,12 @@ const list_w_split = 48;
 /// The chevron end of the split buttons. Public as the shared geometry of
 /// the chevron sub-controls (hit zone and the inspection snapshot).
 pub const chevron_w = 24;
-/// Search is a split button embedded at the field's right end, inside the
+/// Search is a split button embedded at the field's left end, inside the
 /// border: the glyph toggles the query, the chevron end opens the scope
 /// menu, at every width the window can reach.
 pub const search_w_split = 48;
 /// The embedded control's height inside the 30 px field.
+const search_inset = 4;
 const search_h = field_height - 6;
 const list_w: i32 = if (split_details) list_w_split else button_side;
 /// Grid and Details form one connected toggle group: Grid sits a button
@@ -96,7 +97,7 @@ pub fn rect(width: i32, trash: bool, action: Action) Rect {
     return layoutRect(width, split_details, trash, action);
 }
 
-fn layoutRect(width: i32, split: bool, trash: bool, action: Action) Rect {
+fn layoutRect(width: i32, split: bool, trash: bool, action: ?Action) Rect {
     const w: f64 = @floatFromInt(width);
     const the_band = band(width, trash);
     const show_grid = the_band == .full;
@@ -133,15 +134,11 @@ fn layoutRect(width: i32, split: bool, trash: bool, action: Action) Rect {
         if (action == .new) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
         right -= button_side + cluster_gap;
     }
-    // The embedded Search ends where the leftmost control begins.
-    if (action == .search) return .{
-        .x = right - search_w_split,
-        .y = @as(f64, @floatFromInt(row_pad_y)) + (field_height - search_h) / 2,
-        .w = search_w_split,
-        .h = search_h,
-    };
-    return switch (action) {
-        .back, .forward, .up => .{ .x = @floatFromInt(row_pad + @as(i32, @backingInt(action)) * button_pitch), .y = nav_y, .w = button_side, .h = button_side },
+    const box: Rect = .{ .x = field_left, .y = row_pad_y, .w = right - field_left, .h = field_height };
+    const item = action orelse return box;
+    return switch (item) {
+        .search => searchControl(box),
+        .back, .forward, .up => .{ .x = @floatFromInt(row_pad + @as(i32, @backingInt(item)) * button_pitch), .y = nav_y, .w = button_side, .h = button_side },
         else => .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     };
 }
@@ -167,8 +164,18 @@ fn chevronAt(width: i32, split: bool, trash: bool, x: f64, y: f64) bool {
 /// The location/search field, shared by painting, editing and hit testing.
 /// One border wraps the text area and the embedded Search control.
 fn fieldWith(width: i32, split: bool, trash: bool) Rect {
-    const search = layoutRect(width, split, trash, .search);
-    return .{ .x = field_left, .y = @floatFromInt(row_pad_y), .w = search.x + search.w - field_left, .h = field_height };
+    return layoutRect(width, split, trash, null);
+}
+
+pub fn searchControl(box: Rect) Rect {
+    return .{ .x = box.x + search_inset, .y = box.y + (box.h - search_h) / 2, .w = search_w_split, .h = search_h };
+}
+
+/// Text and breadcrumbs use the same space after the anchored search control.
+pub fn fieldContent(box: Rect) Rect {
+    const search = searchControl(box);
+    const left = search.x + search.w + 6;
+    return .{ .x = left, .y = box.y, .w = @max(0, box.x + box.w - field_pad_x - left), .h = box.h };
 }
 
 pub fn field(width: i32, trash: bool) Rect {
@@ -241,13 +248,17 @@ test "one navigation row keeps the field usable and the controls apart" {
                     }
                 }
                 // One border wraps the text area and the embedded Search:
-                // the field's right edge is the control's, the control sits
+                // the control stays at the same left inset, sits
                 // inside the field's height, and the field keeps its
                 // approved minimum at every width.
                 const f = fieldWith(width, split, trash);
                 const search = layoutRect(width, split, trash, .search);
                 try std.testing.expect(f.w >= @as(f64, @floatFromInt(field_min)));
-                try std.testing.expectEqual(search.x + search.w, f.x + f.w);
+                try std.testing.expectEqual(f.x + search_inset, search.x);
+                try std.testing.expectEqual(layoutRect(960, split, false, .search), search);
+                const content = fieldContent(f);
+                try std.testing.expect(search.x + search.w < content.x);
+                try std.testing.expect(content.x + content.w < f.x + f.w);
                 try std.testing.expect(search.y >= f.y and search.y + search.h <= f.y + f.h);
                 // Grid and Details are one connected group at the full
                 // band: a button pitch apart, nothing between them.

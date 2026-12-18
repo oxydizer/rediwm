@@ -112,7 +112,7 @@ def run(binaries, screenshots, vertical=False):
                     win = find_window()
                     capture(*(win[k] for k in ("x", "y", "width", "height"))).save(screenshots / (name + ".png"))
 
-                # The single navigation row retired the relieved labelled
+                # The single navigation row retired the relieved labeled
                 # buttons this check inspected; the toolbar's hover and
                 # proximity visuals stay covered by the retained-hover pixel
                 # repair tests.
@@ -385,7 +385,7 @@ def run(binaries, screenshots, vertical=False):
                 ui.client_hover(wid, "sort")
                 shot("wide-sort-hover")
                 ui.client_click(wid, "sort")
-                ui.wait_client(wid, lambda s: s.get("menu", {}).get("kind") == "sort",
+                ui.wait_client(wid, lambda s: (s.get("menu") or {}).get("kind") == "sort",
                                what="the sort menu")
                 shot("wide-sort-menu")
                 key(1)

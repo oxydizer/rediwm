@@ -177,7 +177,7 @@ struct leaf {
 //    tree in the source graph while belonging to no window frame. The subtree's own
 //    clip or dim, if it sets one, still applies;
 //  * dim: every leaf under the tree loses this fraction of its brightness and of
-//    its colour (`rediwm_content.dim_*`), inherited like the clip. It is a field of
+//    its color (`rediwm_content.dim_*`), inherited like the clip. It is a field of
 //    the item, so a change of it damages what the leaves show with no rule of its
 //    own, and the pass applies it per draw. A subtree's own dim replaces the outer
 //    one, and `unclipped` ends it as it ends the clip;
@@ -194,6 +194,7 @@ struct tree_props {
   // Where an own node keeps its properties (`rediwm_node.props`), cleared with them.
   void **slot;
   bool has_zoom, has_scale, has_clip, unclipped, has_shadow, inert, has_dim;
+  bool popup;
   uint64_t home_output;
   struct wlr_box viewport;
   bool has_reveal;

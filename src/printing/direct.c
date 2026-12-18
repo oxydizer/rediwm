@@ -25,7 +25,7 @@ struct rediwm_cups {
     pthread_mutex_t mutex;
     pthread_cond_t condition;
     int fd, state, result, queued, reset, close_idle, password_ready;
-    atomic_int stop, cancelled;
+    atomic_int stop, canceled;
     char *method, *args[68];
     int argc, active_fd, timeout_sent;
     http_t *http;
@@ -54,7 +54,7 @@ static int timeout_cb(http_t *http, void *data) {
     w->active_fd = fd;
     pthread_cond_broadcast(&w->condition);
     pthread_mutex_unlock(&w->mutex);
-    return !atomic_load(&w->stop) && !atomic_load(&w->cancelled) && now() < w->deadline;
+    return !atomic_load(&w->stop) && !atomic_load(&w->canceled) && now() < w->deadline;
 }
 static const char *password_cb(const char *prompt, http_t *http,
                                const char *method, const char *resource, void *data) {
@@ -62,7 +62,7 @@ static const char *password_cb(const char *prompt, http_t *http,
     struct rediwm_cups *w = data;
     pthread_mutex_lock(&w->mutex);
     explicit_bzero(w->password, 4096);
-    if (++w->attempts > 3 || atomic_load(&w->stop) || atomic_load(&w->cancelled)) {
+    if (++w->attempts > 3 || atomic_load(&w->stop) || atomic_load(&w->canceled)) {
         pthread_mutex_unlock(&w->mutex);
         return NULL;
     }
@@ -73,15 +73,15 @@ static const char *password_cb(const char *prompt, http_t *http,
     struct timespec end;
     clock_gettime(CLOCK_MONOTONIC, &end);
     end.tv_sec += 120;
-    while (!w->password_ready && !atomic_load(&w->stop) && !atomic_load(&w->cancelled)) {
+    while (!w->password_ready && !atomic_load(&w->stop) && !atomic_load(&w->canceled)) {
         if (pthread_cond_timedwait(&w->condition, &w->mutex, &end) == ETIMEDOUT) {
-            atomic_store(&w->cancelled, 1);
+            atomic_store(&w->canceled, 1);
             break;
         }
     }
     w->state = 0;
     w->deadline = now() + 20;
-    int ok = w->password_ready && !atomic_load(&w->stop) && !atomic_load(&w->cancelled);
+    int ok = w->password_ready && !atomic_load(&w->stop) && !atomic_load(&w->canceled);
     if (ok) cupsSetUser(w->user);
     pthread_mutex_unlock(&w->mutex);
     return ok ? w->password : NULL;
@@ -97,7 +97,7 @@ static ipp_t *request(ipp_op_t op, const char *name) {
     return r;
 }
 static int prepare(struct rediwm_cups *w) {
-    if (atomic_load(&w->stop) || atomic_load(&w->cancelled) || now() >= w->deadline) return 0;
+    if (atomic_load(&w->stop) || atomic_load(&w->canceled) || now() >= w->deadline) return 0;
     if (httpGetFd(w->http) < 0 && httpReconnect2(w->http, 1000, NULL)) return 0;
     return timeout_cb(w->http, w);
 }
@@ -368,7 +368,7 @@ static void *run(void *data) {
             result = execute(w);
         }
         pthread_mutex_lock(&w->mutex);
-        w->result = atomic_load(&w->cancelled) ? 2 : result;
+        w->result = atomic_load(&w->canceled) ? 2 : result;
         if (result && w->attempts >= 3) w->result = 3;
         w->state = 2;
         pthread_cond_broadcast(&w->condition);
@@ -435,7 +435,7 @@ fail_fd: close(w->fd);
 fail: munlock(w->password, 4096); munmap(w->password, 4096); free(w); return NULL;
 }
 void rediwm_cups_cancel(struct rediwm_cups *w) {
-    atomic_store(&w->cancelled, 1);
+    atomic_store(&w->canceled, 1);
     pthread_mutex_lock(&w->mutex);
     if (w->active_fd >= 0) shutdown(w->active_fd, SHUT_RDWR);
     pthread_cond_broadcast(&w->condition);
@@ -481,7 +481,7 @@ int rediwm_cups_submit(struct rediwm_cups *w, const char *method, int argc, cons
     memcpy(w->args, copy, sizeof(copy)); w->argc = argc;
     w->state = 0; w->queued = 1; w->reset = reset; w->timeout_sent = 0;
     w->deadline = now() + 20;
-    atomic_store(&w->cancelled, 0);
+    atomic_store(&w->canceled, 0);
     pthread_cond_broadcast(&w->condition);
     pthread_mutex_unlock(&w->mutex);
     return 0;

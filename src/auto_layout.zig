@@ -526,7 +526,7 @@ test "directional controls, reinsertion and cancellation preserve surviving memb
     tree.arrange(&members, screen, 8);
     try testing.expect(tree.rectangle(members[2].key).?.width < before.width);
     // A snapshot contains keys, not client pointers. Closing a neighbor while
-    // resizing and then cancelling prunes the closed leaf safely.
+    // resizing and then canceling prunes the closed leaf safely.
     try saved.sync(testing.allocator, members[1..], screen, 8);
     try testing.expect(!saved.contains(members[0].key));
     try testing.expectEqual(before.height, saved.rectangle(members[2].key).?.height);

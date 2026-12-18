@@ -1,4 +1,5 @@
 //! First-session welcome, using the Settings host and shared controls.
+const save_jobs = @import("../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 const std = @import("std");
 const wl = @import("wayland").server.wl;
@@ -47,15 +48,17 @@ pub fn showOnce(server: *Server) void {
         return;
     };
     // Record presentation, so closing the window also counts as seeing it.
-    std.Io.Dir.cwd().createDirPath(server.io, dir) catch |err| {
-        std.log.warn("could not create welcome state directory: {}", .{err});
-        return;
+    save_jobs.queue(server, rememberPresentation, .{dir}, .{ .path = path }) catch |err|
+        std.log.warn("could not queue welcome state: {}", .{err});
+}
+
+fn rememberPresentation(_: std.mem.Allocator, io: std.Io, path: []const u8, dir: []const u8) !void {
+    try std.Io.Dir.cwd().createDirPath(io, dir);
+    const file = std.Io.Dir.cwd().createFile(io, path, .{ .exclusive = true }) catch |err| switch (err) {
+        error.PathAlreadyExists => return,
+        else => return err,
     };
-    const file = std.Io.Dir.cwd().createFile(server.io, path, .{ .exclusive = true }) catch |err| {
-        std.log.warn("could not remember welcome screen: {}", .{err});
-        return;
-    };
-    file.close(server.io);
+    file.close(io);
 }
 
 pub fn compact(cc: *const panel.ControlCenter) bool {
@@ -219,34 +222,39 @@ fn appSelect(cc: *panel.ControlCenter, a: A, browser: bool) !W {
 }
 fn appChanged(owner: ?*anyopaque, id: usize, index: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    saveApp(cc, id == 1, index) catch |err| {
-        std.log.warn("could not save welcome application: {}", .{err});
-        cc.welcome.message = i18n.tr("Could not save the default app. Please try again.");
-        cc.refresh();
-        return;
-    };
-    cc.welcome.message = i18n.tr("Saved. You can change these later in Settings.");
-    cc.refresh();
-}
-fn saveApp(cc: *panel.ControlCenter, browser: bool, index: usize) !void {
+    const browser = id == 1;
     const values = if (browser) cc.welcome.browsers else cc.welcome.terminals;
     if (index >= values.len) return;
     const value = values[index];
     if (browser) {
         if (value.len == 0) return;
-        const id = try gpa.dupeSentinel(u8, value, 0);
-        defer gpa.free(id);
-        const app = g_desktop_app_info_new(id) orelse return error.ApplicationUnavailable;
-        defer g_object_unref(app);
-        for ([_][*:0]const u8{ "x-scheme-handler/http", "x-scheme-handler/https", "text/html" }) |mime| {
-            if (g_app_info_set_as_default_for_type(app, mime, null) == 0) return error.AssociationFailed;
-        }
+        save_jobs.queue(cc.server, saveBrowserAssociation, .{value}, .{ .path = ".", .done = welcomeAppSaved }) catch |err|
+            welcomeAppSaved(cc.server, err);
     } else {
-        const server = cc.server;
-        const owned = try server.config.arena.allocator().dupe(u8, value);
-        try @import("config").setting_save.saveCompositor(gpa, server.io, server.config.path, "default_terminal", value);
-        server.config.compositor.default_terminal = owned;
+        save_jobs.queue(cc.server, @import("config").setting_save.saveCompositor, .{ "default_terminal", value }, .{ .reload = true, .done = welcomeAppSaved }) catch |err|
+            welcomeAppSaved(cc.server, err);
     }
+}
+
+fn saveBrowserAssociation(a: std.mem.Allocator, _: std.Io, _: []const u8, value: []const u8) !void {
+    const id = try a.dupeSentinel(u8, value, 0);
+    defer a.free(id);
+    const app = g_desktop_app_info_new(id) orelse return error.ApplicationUnavailable;
+    defer g_object_unref(app);
+    for ([_][*:0]const u8{ "x-scheme-handler/http", "x-scheme-handler/https", "text/html" }) |mime| {
+        if (g_app_info_set_as_default_for_type(app, mime, null) == 0) return error.AssociationFailed;
+    }
+}
+
+fn welcomeAppSaved(server: *Server, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    if (result) |_| {
+        cc.welcome.message = i18n.tr("Saved. You can change these later in Settings.");
+    } else |err| {
+        std.log.warn("could not save welcome application: {}", .{err});
+        cc.welcome.message = i18n.tr("Could not save the default app. Please try again.");
+    }
+    cc.refresh();
 }
 
 const scales = [_]f32{ 1, 1.25, 1.5, 1.75, 2, 2.5, 3 };
@@ -308,7 +316,7 @@ fn apply(cc: *panel.ControlCenter) void {
         },
         .scale => {
             const output = @import("../Output.zig").fromWlr(cc.wlr_output) orelse return;
-            output.applyAndPersist(.{ .scale = cc.welcome.scale, .auto_scale = cc.welcome.scale == null }) catch |err| {
+            output.applyAndPersist(.{ .scale = cc.welcome.scale, .auto_scale = cc.welcome.scale == null }, .{ .welcome = cc.toplevel.id }) catch |err| {
                 std.log.warn("could not save welcome scale: {}", .{err});
                 cc.welcome.message = i18n.tr("Could not apply or save the display scale.");
             };

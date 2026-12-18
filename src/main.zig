@@ -148,6 +148,16 @@ fn start(init: std.process.Init, mode: Next) !Next {
     defer @import("chrome_plate.zig").deinit();
     defer @import("app_key.zig").deinit();
     defer server.deinit();
+    if (!greeter) server.desktop_state_writes.start(server.io) catch |err|
+        log.warn("start desktop state writer: {s}", .{@errorName(err)});
+    if (!greeter or server.config_watcher != null) server.config_disk = @import("config_runtime/disk.zig").Disk.create(&server) catch |err| blk: {
+        log.warn("start config disk worker: {s}", .{@errorName(err)});
+        break :blk null;
+    };
+    if (!greeter) server.layout_jobs = @import("config_runtime/layout_jobs.zig").Worker.start(&server) catch |err| blk: {
+        log.warn("start named-layout worker: {s}", .{@errorName(err)});
+        break :blk null;
+    };
     server.initMedia();
 
     var buf: [11]u8 = undefined;

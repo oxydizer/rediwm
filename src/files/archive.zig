@@ -66,7 +66,7 @@ pub fn candidate(path: []const u8) bool {
 
 pub fn message(err: anyerror) []const u8 {
     return switch (err) {
-        error.Cancelled => tr("Extraction cancelled"),
+        error.Canceled => tr("Extraction canceled"),
         error.EncryptedArchive => tr("Archive requires a password"),
         error.InvalidPassphrase => tr("Incorrect archive password"),
         error.UnsafeArchivePath => tr("Archive contains an unsafe path"),
@@ -159,7 +159,7 @@ fn availableBytes(fd: c_int) !u64 {
 }
 
 fn check(cancel: *const Cancel) !void {
-    if (cancel.load(.acquire)) return error.Cancelled;
+    if (cancel.load(.acquire)) return error.Canceled;
 }
 
 /// Canonical member names never contain absolute paths, '..', or backslashes.
@@ -188,7 +188,7 @@ const Reader = struct {
     fn readCallback(handle: ?*a.struct_archive, data: ?*anyopaque, output: [*c]?*const anyopaque) callconv(.c) isize {
         const input: *Input = @ptrCast(@alignCast(data.?));
         if (input.cancel.load(.acquire)) {
-            a.archive_set_error(handle, c.ECANCELED, "Cancelled");
+            a.archive_set_error(handle, c.ECANCELED, "Canceled");
             return -1;
         }
         output[0] = &input.buffer;

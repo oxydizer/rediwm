@@ -9,6 +9,7 @@ const menu_start = @import("menu_start.zig");
 const menu_windows = @import("menu_windows.zig");
 
 pub fn refreshCatalog(menu: *StartMenu) void {
+    if (menu.mode == .clipboard) return;
     const snap = menu.server.start_menu_catalog.retainSnapshot();
     defer snap.release();
     const scroll = menu.currentScrollOffset();
@@ -41,6 +42,11 @@ pub fn buildTree(menu: *StartMenu) void {
     // Fresh rows carry no pointer state; let the hover fill fade out.
     menu.setHoverRow(null);
     menu.syncSelectionGlide();
+    if (menu.mode == .clipboard) {
+        @import("menu_clipboard.zig").build(menu);
+        finish(menu);
+        return;
+    }
     menu_start.build(menu);
     finish(menu);
     menu.windows_signature = menu_windows.signature(menu);

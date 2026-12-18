@@ -246,7 +246,7 @@ pub fn renderPf(w: *Writer, state: State, lockdown: bool) !void {
     if (state.ping) {
         try w.writeAll("pass in quick inet proto icmp all icmp-type { echoreq, unreach } keep state\n");
     } else try w.writeAll("pass in quick inet proto icmp all icmp-type unreach keep state\n");
-    // Neighbour discovery: IPv6 does not work without it.
+    // Neighbor discovery: IPv6 does not work without it.
     try w.writeAll("pass in quick inet6 proto icmp6 all keep state\n");
     try w.writeAll("pass in quick inet proto udp from any port 67 to any port 68\npass in quick inet6 proto udp from any port 547 to any port 546\n");
     if (state.ssh_limit) try w.writeAll("pass in quick proto tcp from any to any port 22 keep state (max-src-conn-rate 6/30, overload <rediwm_abuse> flush global)\n");

@@ -261,7 +261,7 @@ static void handle_scene_surface_surface_commit(struct wl_listener *listener, vo
   rediwm_buffer_sync_surface_alpha(surface->buffer, surface->surface);
   surface_reconfigure(surface);
 
-  // If the surface has requested a frame done event, honour that. The frame_callback_list
+  // If the surface has requested a frame done event, honor that. The frame_callback_list
   // will be populated in this case. We should only schedule the frame however if the node
   // is enabled and there is an output intersecting, otherwise the frame done events would
   // never reach the surface anyway.

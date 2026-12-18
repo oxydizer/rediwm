@@ -375,15 +375,15 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             var dy: f64 = 0;
             var rotation: f64 = 0;
             var fingers: u32 = 2;
-            var cancelled = false;
+            var canceled = false;
             if (fields.get("scale")) |scale_value| scale = try parseF64(scale_value);
             if (fields.get("dx")) |value| dx = try parseF64(value);
             if (fields.get("dy")) |value| dy = try parseF64(value);
             if (fields.get("rotation")) |rotation_value| rotation = try parseF64(rotation_value);
             if (fields.get("fingers")) |fingers_value| fingers = try parseU32(fingers_value);
-            if (fields.get("cancelled")) |cancelled_value| {
-                if (cancelled_value != .bool) return error.InvalidRequest;
-                cancelled = cancelled_value.bool;
+            if (fields.get("cancelled")) |canceled_value| {
+                if (canceled_value != .bool) return error.InvalidRequest;
+                canceled = canceled_value.bool;
             }
             return .{ .pinch = .{
                 .phase = phase,
@@ -392,7 +392,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
                 .dy = dy,
                 .rotation = rotation,
                 .fingers = fingers,
-                .cancelled = cancelled,
+                .canceled = canceled,
             } };
         },
         .swipe => {
@@ -401,36 +401,36 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             var dx: f64 = 0;
             var dy: f64 = 0;
             var fingers: u32 = 2;
-            var cancelled = false;
+            var canceled = false;
             if (fields.get("dx")) |value| dx = try parseF64(value);
             if (fields.get("dy")) |value| dy = try parseF64(value);
             if (fields.get("fingers")) |fingers_value| fingers = try parseU32(fingers_value);
-            if (fields.get("cancelled")) |cancelled_value| {
-                if (cancelled_value != .bool) return error.InvalidRequest;
-                cancelled = cancelled_value.bool;
+            if (fields.get("cancelled")) |canceled_value| {
+                if (canceled_value != .bool) return error.InvalidRequest;
+                canceled = canceled_value.bool;
             }
             return .{ .swipe = .{
                 .phase = phase,
                 .dx = dx,
                 .dy = dy,
                 .fingers = fingers,
-                .cancelled = cancelled,
+                .canceled = canceled,
             } };
         },
         .hold => {
             const fields = params orelse return error.InvalidRequest;
             const phase = try parseGesturePhase(fields.get("phase") orelse return error.InvalidRequest);
             var fingers: u32 = 2;
-            var cancelled = false;
+            var canceled = false;
             if (fields.get("fingers")) |fingers_value| fingers = try parseU32(fingers_value);
-            if (fields.get("cancelled")) |cancelled_value| {
-                if (cancelled_value != .bool) return error.InvalidRequest;
-                cancelled = cancelled_value.bool;
+            if (fields.get("cancelled")) |canceled_value| {
+                if (canceled_value != .bool) return error.InvalidRequest;
+                canceled = canceled_value.bool;
             }
             return .{ .hold = .{
                 .phase = phase,
                 .fingers = fingers,
-                .cancelled = cancelled,
+                .canceled = canceled,
             } };
         },
         .key => {

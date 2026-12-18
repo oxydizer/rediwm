@@ -2,7 +2,7 @@
 """Headless checks for image thumbnails in rediwm-files.
 
 Draws real pictures into a folder, starts a compositor and Files, and reads
-pixels back from IPC screenshots: shapes and colours of the thumbnails, EXIF
+pixels back from IPC screenshots: shapes and colors of the thumbnails, EXIF
 rotation, the shared freedesktop cache (written and read), invalidation when a
 file changes, the off switch, and that an idle Files makes no wakeups.
 """
@@ -32,18 +32,18 @@ CYAN = (0, 255, 255)
 LIME = (128, 255, 0)
 
 
-def near(image, colour, tolerance=40):
-    """Mask of pixels within `tolerance` per channel of `colour`."""
+def near(image, color, tolerance=40):
+    """Mask of pixels within `tolerance` per channel of `color`."""
     mask = None
-    for channel, want in zip(image.convert("RGB").split(), colour):
+    for channel, want in zip(image.convert("RGB").split(), color):
         band = channel.point(lambda v, want=want: 255 if abs(v - want) <= tolerance else 0)
         mask = band if mask is None else ImageChops.multiply(mask, band)
     return mask
 
 
-def blob(image, colour):
-    """(bounding box, pixel count) of `colour` in `image`, or (None, 0)."""
-    mask = near(image, colour)
+def blob(image, color):
+    """(bounding box, pixel count) of `color` in `image`, or (None, 0)."""
+    mask = near(image, color)
     return mask.getbbox(), mask.histogram()[255]
 
 
@@ -77,7 +77,7 @@ def make_pictures(pics):
     Image.new("RGB", (900, 900), RED).save(pics / "g_seeded.png")
 
 
-def seed_cache(cache, picture, colour):
+def seed_cache(cache, picture, color):
     st = picture.stat()
     uri = file_uri(picture)
     info = PngImagePlugin.PngInfo()
@@ -86,12 +86,12 @@ def seed_cache(cache, picture, colour):
     info.add_text("Thumb::Size", str(st.st_size))
     directory = cache / "thumbnails" / "normal"
     directory.mkdir(parents=True, exist_ok=True)
-    Image.new("RGBA", (128, 128), colour + (255,)).save(
+    Image.new("RGBA", (128, 128), color + (255,)).save(
         directory / (hashlib.md5(uri.encode()).hexdigest() + ".png"), pnginfo=info)
 
 
 def saturated(image, region):
-    """How many strongly coloured pixels `region` (a crop box) holds."""
+    """How many strongly colored pixels `region` (a crop box) holds."""
     hsv = image.crop(region).convert("HSV")
     sat = hsv.getchannel(1).point(lambda v: 255 if v > 200 else 0)
     val = hsv.getchannel(2).point(lambda v: 255 if v > 200 else 0)
@@ -170,7 +170,7 @@ def run():
                 def screenshot():
                     win = windows()[0]
                     # Inspect client pixels: the window icon can itself match
-                    # a thumbnail colour (the default Files icon contains red).
+                    # a thumbnail color (the default Files icon contains red).
                     box = request({"version": 1, "command": "get_window_debug", "params": {"id": win["id"]}})["WindowDebug"]["client_box"]
                     shot.unlink(missing_ok=True)
                     action('screenshot', {"path": str(shot)})
@@ -191,13 +191,13 @@ def run():
                     p.wait(timeout=5)
                     wait_for(lambda: not windows(), "window did not close")
 
-                def wait_blob(colour, expected_size, what, slack=3):
+                def wait_blob(color, expected_size, what, slack=3):
                     last = {}
 
                     def check():
                         image = screenshot()
                         last["image"] = image
-                        box, count = blob(image, colour)
+                        box, count = blob(image, color)
                         last["box"] = box
                         return box and count > 100 and close(size_of(box), expected_size, slack)
                     try:
@@ -224,9 +224,9 @@ def run():
                 assert close(size_of(yellow_box), (14, 54), 3), yellow_box
                 assert close(size_of(magenta_box), (14, 54), 3), magenta_box
                 assert magenta_box[0] < yellow_box[0], (magenta_box, yellow_box)
-                print("Thumbnails drawn with correct shape, colour and EXIF orientation.")
+                print("Thumbnails drawn with correct shape, color and EXIF orientation.")
                 # Nothing was drawn for the corrupt picture or the text file:
-                # they keep their type icons, which hold no pure colours.
+                # they keep their type icons, which hold no pure colors.
                 if preview := os.environ.get("REDIWM_FILES_PREVIEW"):
                     image.save(preview)
 
@@ -273,8 +273,8 @@ def run():
                 files = launch(REDIWM_FILES_THUMBNAILS="0")
                 time.sleep(1.5)
                 image = screenshot()
-                for colour in (GREEN, BLUE, CYAN, MAGENTA):
-                    assert blob(image, colour)[1] < 100, f"thumbnails drawn despite REDIWM_FILES_THUMBNAILS=0 ({colour})"
+                for color in (GREEN, BLUE, CYAN, MAGENTA):
+                    assert blob(image, color)[1] < 100, f"thumbnails drawn despite REDIWM_FILES_THUMBNAILS=0 ({color})"
                 stop(files)
                 print("Thumbnails off when REDIWM_FILES_THUMBNAILS=0.")
 

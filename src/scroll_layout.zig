@@ -44,7 +44,7 @@ const max_weight = 20;
 
 pub const Cell = struct {
     member: Member,
-    /// Its share of the column's cross extent, against its neighbours.
+    /// Its share of the column's cross extent, against its neighbors.
     weight: f64 = 1,
     rect: ?Box = null,
 };
@@ -386,6 +386,61 @@ pub const Strip = struct {
         return @as(i64, axes.cross(rect)) * 2 + axes.crossLen(rect);
     }
 
+    pub const AdjacentWindows = struct {
+        first: Key,
+        last: Key,
+    };
+
+    /// Visible windows in the next occupied column, in cross-axis order.
+    /// Never look through an off-screen or covered column to find a swap.
+    pub fn adjacentWindows(strip: *const Strip, key: Key, side: Side) ?AdjacentWindows {
+        const source = strip.getMember(key) orelse return null;
+        if (!source.active or source.cover != .none) return null;
+        const at = strip.locate(key) orelse return null;
+        const index = strip.nextShown(at.column, side) orelse return null;
+        const column = &strip.columns.items[index];
+        const axes = Axes.of(strip.direction);
+        const view_start = @as(i64, axes.main(strip.viewport));
+        const view_end = view_start + axes.mainLen(strip.viewport);
+        var first: ?Key = null;
+        var last: ?Key = null;
+        for (column.cells.items) |cell| {
+            if (!cell.member.active) continue;
+            if (cell.member.cover != .none) return null;
+            const rect = cell.rect orelse continue;
+            const start = @as(i64, axes.main(rect));
+            if (start >= view_end or start + axes.mainLen(rect) <= view_start) continue;
+            if (first == null) first = cell.member.key;
+            last = cell.member.key;
+        }
+        return .{ .first = first orelse return null, .last = last.? };
+    }
+
+    /// A member must fit its destination so an exchange cannot eject a third
+    /// member from a stack during reflow.
+    pub fn canSwapMembers(strip: *const Strip, first: Key, second: Key) bool {
+        if (std.meta.eql(first, second)) return false;
+        const a = strip.getMember(first) orelse return false;
+        const b = strip.getMember(second) orelse return false;
+        if (!a.active or !b.active or a.cover != .none or b.cover != .none) return false;
+        const ar = strip.rectangle(first) orelse return false;
+        const br = strip.rectangle(second) orelse return false;
+        return a.min_width <= br.width and a.min_height <= br.height and
+            b.min_width <= ar.width and b.min_height <= ar.height;
+    }
+
+    /// Exchange occupants, keeping column widths, slot weights and other
+    /// windows in place. Reflow applies the clients' constraints to the slots.
+    pub fn swapMembers(strip: *Strip, first: Key, second: Key) bool {
+        if (!strip.canSwapMembers(first, second)) return false;
+        const a = strip.locate(first).?;
+        const b = strip.locate(second).?;
+        const lhs = &strip.columns.items[a.column].cells.items[a.cell].member;
+        const rhs = &strip.columns.items[b.column].cells.items[b.cell].member;
+        std.mem.swap(Member, lhs, rhs);
+        return true;
+    }
+
     /// Swaps the column holding `key` with the next one that takes room on
     /// `side`. False at the end of the strip.
     pub fn moveColumn(strip: *Strip, key: Key, side: Side) bool {
@@ -395,7 +450,7 @@ pub const Strip = struct {
         return true;
     }
 
-    /// Swaps a member with its neighbour in the column.
+    /// Swaps a member with its neighbor in the column.
     pub fn moveInColumn(strip: *Strip, key: Key, side: Side) bool {
         const at = strip.locate(key) orelse return false;
         const cells = strip.columns.items[at.column].cells.items;
@@ -546,7 +601,7 @@ pub const Strip = struct {
     }
 
     /// Where layout point (x, y), at the current view, lands in the strip
-    /// overview: the strip scaled about its start and centred both ways.
+    /// overview: the strip scaled about its start and centered both ways.
     pub fn overviewPoint(strip: *const Strip, x: f64, y: f64) [2]f64 {
         const axes = Axes.of(strip.direction);
         const scale = strip.overviewScale();
@@ -585,7 +640,7 @@ pub const Strip = struct {
 
     /// The view a gesture settles on near `projected`: a column's leading
     /// or trailing edge at the viewport's, or, with `always` (and
-    /// `on_overflow` for a column wider than the view), the centred column;
+    /// `on_overflow` for a column wider than the view), the centered column;
     /// within the view limits.
     pub fn snapView(strip: *const Strip, projected: f64, center: Center) ?Snap {
         const content: f64 = @floatFromInt(strip.content);
@@ -598,8 +653,8 @@ pub const Strip = struct {
             const size: f64 = @floatFromInt(column.size);
             const centered = start + size / 2 - content / 2;
             const edges = [2]f64{ start, start + size - content };
-            const centres = [2]f64{ centered, centered };
-            const candidates = if (column.cover != .none) [2]f64{ start, start } else if (center == .always or (center == .on_overflow and size > content)) centres else edges;
+            const centers = [2]f64{ centered, centered };
+            const candidates = if (column.cover != .none) [2]f64{ start, start } else if (center == .always or (center == .on_overflow and size > content)) centers else edges;
             for (candidates) |raw| {
                 const view = std.math.clamp(raw, 0, limit);
                 const gap_distance = @abs(view - projected);

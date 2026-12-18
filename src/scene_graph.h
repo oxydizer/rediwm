@@ -45,7 +45,7 @@ static inline void rediwm_xform_point(struct rediwm_xform t, double x, double y,
 }
 
 // A rectangle as its four edges, not origin and size. Each edge is transformed
-// on its own and rounded on its own, so neighbours that share an edge in source
+// on its own and rounded on its own, so neighbors that share an edge in source
 // space share the same pixel column in the output, at any scale, and a size is
 // never rounded separately from a position.
 struct rediwm_edges {
@@ -99,7 +99,7 @@ struct rediwm_clip_spec {
   float glow_color[4];
   double poly[REDIWM_POLY_MAX][2];
   // A positive outer radius selects a true annular sector instead of radii/poly.
-  // Its centre is relative to the tree; the whole shape must fit width/height.
+  // Its center is relative to the tree; the whole shape must fit width/height.
   struct rediwm_sector sector;
   // Full source-image height in source units when mapped radially from the
   // outer rim toward the hub. Zero keeps ordinary rectangular texture mapping.
@@ -119,7 +119,7 @@ struct rediwm_clip {
   // In layout space, like the edges.
   double glow_x, glow_y, glow_radius, glow_depth;
   float glow_color[4];
-  // Centre and radii in layout space; direction and angle remain dimensionless.
+  // Center and radii in layout space; direction and angle remain dimensionless.
   struct rediwm_sector sector;
   double sector_texture_height; // layout units; zero disables radial mapping
 };
@@ -165,7 +165,7 @@ static inline bool rediwm_seg_hits_rect(const double *a, const double *b, double
 }
 // How far in from the box's sides the largest rectangle that lies wholly inside
 // the polygon is: the one that culling, the opaque core and the damage rim may
-// trust. Walks inward one unit at a time; a rectangle is inside when its centre
+// trust. Walks inward one unit at a time; a rectangle is inside when its center
 // is and no edge crosses it. Box-sized when nothing fits (the whole shape is rim).
 static inline double rediwm_poly_inset(const double v[][2], int n, const struct rediwm_edges *box) {
   const double w = box->x2 - box->x1, h = box->y2 - box->y1;
@@ -195,8 +195,8 @@ static inline struct rediwm_clip rediwm_clip_resolve(struct rediwm_xform t, doub
     for (int i = 0; i < 2; i++) clip.sector.radii[i] *= t.scale;
     clip.sector.center[0] = clip.edges.x1 + spec->sector.center[0] * t.scale;
     clip.sector.center[1] = clip.edges.y1 + spec->sector.center[1] * t.scale;
-    // A sector may have an empty centre and two radial cuts. Do not claim an
-    // axis-aligned opaque core, or spare its centre from shape-change damage.
+    // A sector may have an empty center and two radial cuts. Do not claim an
+    // axis-aligned opaque core, or spare its center from shape-change damage.
     clip.inset = cap * t.scale;
   } else if (spec->poly_count >= 3 && spec->poly_count <= REDIWM_POLY_MAX) {
     clip.poly_count = spec->poly_count;
@@ -233,7 +233,7 @@ static inline double rediwm_sd_rounded_box(double px, double py, double x, doubl
   const double inner = dx > dy ? dx : dy;
   return sqrt(ox * ox + oy * oy) + (inner < 0 ? inner : 0) - r;
 }
-// Pixel coverage at signed distance `d` from an edge: a one-pixel ramp centred on it.
+// Pixel coverage at signed distance `d` from an edge: a one-pixel ramp centered on it.
 static inline double rediwm_coverage(double d) {
   return d >= .5 ? 0 : d <= -.5 ? 1 : .5 - d;
 }
@@ -320,7 +320,7 @@ static inline bool rediwm_clip_outline_equal(const struct rediwm_clip *a, const 
 // the shadow is kept out of (the window's, at the tree's origin, in source
 // units); the shadow is that shape moved by the offset, at full strength inside
 // it and falling to nothing `softness` units outside with the smoothstep of the
-// CPU chrome (`chrome.shadowCoverage`). Colour premultiplied.
+// CPU chrome (`chrome.shadowCoverage`). Color premultiplied.
 struct rediwm_shadow_spec {
   int width, height;
   int poly_count, reserved; // as in rediwm_clip_spec
@@ -360,7 +360,7 @@ static inline bool rediwm_shadow_equal(const struct rediwm_shadow *a,
 }
 
 enum rediwm_item_kind {
-  REDIWM_ITEM_RECT,    // a solid colour
+  REDIWM_ITEM_RECT,    // a solid color
   REDIWM_ITEM_SURFACE, // the buffer of a client wl_surface
   REDIWM_ITEM_BUFFER,  // a compositor-owned raster: chrome, text, panels, shadows
   REDIWM_ITEM_EFFECT,  // a backdrop effect; its pixels belong to glass
@@ -372,7 +372,7 @@ enum rediwm_item_kind {
 // What a leaf draws, apart from where. `color` is premultiplied.
 struct rediwm_content {
   float opacity;
-  // How much of the brightness and of the colour the window the leaf belongs to
+  // How much of the brightness and of the color the window the leaf belongs to
   // has lost (a fraction, set on its tree: `rediwm_projection_set_tree_dim`). 0
   // draws the leaf as it is, so a zeroed content is the plain one.
   float dim_brightness, dim_saturation;
@@ -387,7 +387,7 @@ struct rediwm_content {
   enum wlr_color_encoding color_encoding;
   enum wlr_color_range color_range;
   // `rediwm_buffer.contrast_effect`: the serial of the glass effect whose blur
-  // colours this item (rediwm_scene_pass_add_texture_contrast); 0 for none.
+  // colors this item (rediwm_scene_pass_add_texture_contrast); 0 for none.
   uint64_t contrast_effect;
   float contrast_under[4]; // `rediwm_buffer.contrast_under`
 };

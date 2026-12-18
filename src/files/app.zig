@@ -220,6 +220,8 @@ pub const App = struct {
     recursive_root: ?[]u8 = null,
     recursive_generation: u64 = 0,
     recursive_show_hidden: bool = false,
+    recursive_filter_criteria: ?@import("search_filter_predicate.zig").Criteria = null,
+    recursive_filter_recursive: bool = true,
     recursive_search_active: bool = false,
     recursive_search_running: bool = false,
     recursive_search_dirty: bool = false,
@@ -259,10 +261,13 @@ pub const App = struct {
     /// `torrents.error_generation` already shown.
     torrent_errors_seen: u64 = 0,
     search: Editor = .{},
+    search_filters: @import("search_filters.zig").State = .{},
+    search_filter_ui: @import("app_search_filter_ui.zig").State = .{},
     search_visible: bool = false,
     menu: ?MenuKind = null,
     menu_run_first: bool = false,
     menu_x: f64 = 0,
+    menu_preferred_width: f64 = 0,
     menu_y: f64 = 0,
     menu_selected: usize = 0,
     /// Set when a file menu opens in the Trash: whether Restore applies.
@@ -365,6 +370,8 @@ pub const App = struct {
     /// The status bar's playlist-source segment, refreshed by
     /// renderStatusBar: hovering it shows the queue's source path.
     playlist_status_rect: ?header.Rect = null,
+    /// Duplicate criteria drawn as icons when the full summary does not fit.
+    search_status_icons: ?@import("app_search_footer.zig").Icons = null,
     sort_feedback: SelectionFade = .{},
     drag_origin: ?struct { x: f64, y: f64 } = null,
     drag_ready: bool = false,
@@ -590,6 +597,8 @@ pub const App = struct {
         if (self.git_result) |git_result| git_result.destroy();
         self.preedit.deinit(self.allocator);
         self.search.deinit(self.allocator);
+        self.search_filters.deinit(self.allocator);
+        self.search_filter_ui.deinit(self.allocator);
         self.clipboard_text.deinit(self.allocator);
         self.deinitTabs();
         self.history.deinit();
@@ -920,7 +929,7 @@ pub const App = struct {
         pub const padding_x: f64 = 10;
         pub const icon_size: f64 = 54;
         pub const height: i32 = 72;
-        /// Centres the icon in the card.
+        /// Centers the icon in the card.
         pub const padding_top: f64 = (@as(f64, @floatFromInt(height)) - icon_size) / 2;
         /// Where the name and detail line start, from the card's left edge.
         pub const label_x: f64 = padding_x + icon_size + 12;

@@ -1,3 +1,4 @@
+const save_jobs = @import("../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 // Compositor-drawn settings window, opened by the start-menu cog or IPC.
 // It is an ordinary window (`Toplevel` backend `.shell`): the toplevel owns
@@ -267,13 +268,13 @@ pub fn pageGrid(children: []Widget) Widget {
 }
 
 pub fn restyle(widget: *Widget) void {
-    // The shared radio list already sets the row's text layout and colours.
+    // The shared radio list already sets the row's text layout and colors.
     if (widget.kind == .row and widget.kind.row.radio) return;
     const pal = palette();
     switch (widget.kind) {
         .slider => |*data| data.style = .settings,
         .toggle => |*data| data.style = .settings,
-        // Warnings keep their colour.
+        // Warnings keep their color.
         .text => |*text| if (!std.meta.eql(text.color, pal.danger)) {
             const is_bright = text.weight >= metrics.label_weight or std.meta.eql(text.color, pal.fg) or (text.color[0] >= 0.75 and text.color[1] >= 0.75 and text.color[2] >= 0.75);
             text.color = if (is_bright) pal.fg else pal.dim;
@@ -366,7 +367,7 @@ pub fn scrollWheel(cc: *ControlCenter, sx: f64, sy: f64, delta_px: f32, notch: b
     if (revision != ui.layout.paint_revision) cc.requestWidgetRepaint();
 }
 
-/// The settings body colour: the theme's app content background, opaque.
+/// The settings body color: the theme's app content background, opaque.
 pub fn bodyColor() [4]f32 {
     const fill = theme.global.app_bg;
     return .{ fill[0], fill[1], fill[2], 1 };
@@ -401,46 +402,22 @@ pub fn brightnessChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 
 pub fn filesSingleClickChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "files_single_click_open", on) catch |err| {
-        std.log.warn("could not save Files single-click setting: {}", .{err});
-        cc.default_apps.message = i18n.tr("Could not save the Files setting.");
-        cc.refresh();
-        return;
-    };
-    cc.server.config.compositor.files_single_click_open = on;
+    saveFilesPreference(cc.server, "files_single_click_open", on);
 }
 
 pub fn filesFoldersFirstChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "files_folders_first", on) catch |err| {
-        std.log.warn("could not save Files folders-first setting: {}", .{err});
-        cc.default_apps.message = i18n.tr("Could not save the Files setting.");
-        cc.refresh();
-        return;
-    };
-    cc.server.config.compositor.files_folders_first = on;
+    saveFilesPreference(cc.server, "files_folders_first", on);
 }
 
 pub fn filesAutoFolderSizesChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveFilesAutoFolderSizes(gpa, cc.server.io, cc.server.config.path, on) catch |err| {
-        std.log.warn("could not save Files automatic folder sizes: {}", .{err});
-        cc.default_apps.message = i18n.tr("Could not save the Files setting.");
-        cc.refresh();
-        return;
-    };
-    cc.server.config.compositor.files_auto_folder_sizes = on;
+    saveFilesPreference(cc.server, "files_auto_folder_sizes", on);
 }
 
 pub fn filesAudioPlayerChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "files_audio_player", on) catch |err| {
-        std.log.warn("could not save Files audio player setting: {}", .{err});
-        cc.default_apps.message = i18n.tr("Could not save the Files setting.");
-        cc.refresh();
-        return;
-    };
-    cc.server.config.compositor.files_audio_player = on;
+    saveFilesPreference(cc.server, "files_audio_player", on);
 }
 
 /// A form button and what it means, for `footerButtons`.
@@ -458,4 +435,26 @@ pub fn footerButtons(entries: []const FooterEntry, out: []Widget) []Widget {
     const seq = Footer.sequence(actions[0..entries.len], ui.widgets.dialog_footer.preferred);
     for (seq.slice(), 0..) |index, i| out[i] = entries[index].widget;
     return out[0..seq.len];
+}
+
+fn saveFilesPreference(server: *Server, comptime key: []const u8, on: bool) void {
+    const save = @import("config").setting_save;
+    const Completion = struct {
+        fn done(target: *Server, enabled: bool, result: anyerror!void) void {
+            result catch |err| {
+                std.log.warn("could not save Files setting '{s}': {}", .{ key, err });
+                if (target.input.open_control_center) |cc| {
+                    cc.default_apps.message = i18n.tr("Could not save the Files setting.");
+                    cc.refresh();
+                }
+                return;
+            };
+            @field(target.config.compositor, key) = enabled;
+        }
+    };
+    if (comptime std.mem.eql(u8, key, "files_auto_folder_sizes")) {
+        save_jobs.queueWith(server, save.saveFilesAutoFolderSizes, .{on}, .{}, on, Completion.done) catch |err| Completion.done(server, on, err);
+    } else {
+        save_jobs.queueWith(server, save.saveCompositor, .{ key, on }, .{}, on, Completion.done) catch |err| Completion.done(server, on, err);
+    }
 }

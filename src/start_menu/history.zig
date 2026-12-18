@@ -1,5 +1,5 @@
 //! Bounded launcher history: pinned IDs in the order they were pinned, then
-//! the most recently launched. Stored independently of the catalogue so
+//! the most recently launched. Stored independently of the catalog so
 //! refreshes never retain app pointers. Pins are never evicted; a launch that
 //! finds no room for itself is simply not remembered.
 const std = @import("std");
@@ -94,7 +94,6 @@ pub const History = struct {
 
     pub fn launched(h: *History, server: *Server, app_id: []const u8) void {
         if (server.greeter_mode) return;
-        h.load(server);
         h.remember(app_id);
         h.save(server);
     }
@@ -109,7 +108,6 @@ pub const History = struct {
 
     pub fn togglePin(h: *History, server: *Server, app_id: []const u8) void {
         if (server.greeter_mode or !valid(app_id)) return;
-        h.load(server);
         if (h.index(app_id) == null) h.remember(app_id);
         const i = h.index(app_id) orelse return;
         h.toggleAt(i);
@@ -132,7 +130,6 @@ pub const History = struct {
     /// Drops an unpinned app from the recents until it is launched again.
     pub fn forget(h: *History, server: *Server, app_id: []const u8) void {
         if (server.greeter_mode) return;
-        h.load(server);
         const i = h.index(app_id) orelse return;
         if (h.entries[i].pinned) return;
         std.mem.copyForwards(Entry, h.entries[i .. h.len - 1], h.entries[i + 1 .. h.len]);
@@ -163,27 +160,22 @@ pub const History = struct {
     }
 
     fn save(h: *const History, server: *Server) void {
-        var arena = std.heap.ArenaAllocator.init(gpa);
-        defer arena.deinit();
+        h.queueSave(server) catch |err| std.log.warn("queue launcher history: {s}", .{@errorName(err)});
+    }
+
+    fn queueSave(h: *const History, server: *Server) !void {
+        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        errdefer arena.deinit();
         const a = arena.allocator();
-        const dir = (@import("../window_sizes.zig").resolveStateDir(a, server.environ) catch return) orelse return;
-        std.Io.Dir.cwd().createDirPath(server.io, dir) catch return;
-        const path = std.fmt.allocPrint(a, "{s}/launcher", .{dir}) catch return;
-        const tmp = std.fmt.allocPrint(a, "{s}.tmp", .{path}) catch return;
+        const dir = (try @import("../window_sizes.zig").resolveStateDir(a, server.environ)) orelse return error.NoStateDirectory;
+        const path = try std.fmt.allocPrint(a, "{s}/launcher", .{dir});
         var bytes: std.ArrayList(u8) = .empty;
         for (h.entries[0..h.len]) |*entry| {
-            bytes.appendSlice(a, if (entry.pinned) "P\t" else "R\t") catch return;
-            bytes.appendSlice(a, entry.id()) catch return;
-            bytes.append(a, '\n') catch return;
+            try bytes.appendSlice(a, if (entry.pinned) "P\t" else "R\t");
+            try bytes.appendSlice(a, entry.id());
+            try bytes.append(a, '\n');
         }
-        const file = std.Io.Dir.cwd().createFile(server.io, tmp, .{ .truncate = true }) catch return;
-        defer std.Io.Dir.cwd().deleteFile(server.io, tmp) catch {};
-        file.writeStreamingAll(server.io, bytes.items) catch {
-            file.close(server.io);
-            return;
-        };
-        file.close(server.io);
-        std.Io.Dir.rename(.cwd(), tmp, .cwd(), path, server.io) catch {};
+        try server.desktop_state_writes.queueLauncher(server.io, arena, path, bytes.items);
     }
 };
 

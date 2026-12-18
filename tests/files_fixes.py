@@ -185,14 +185,14 @@ def run(scale="1"):
                 key(47, ctrl=True)
                 wait_for(lambda: (dest / "move.txt").exists() and not (source / "move.txt").exists(), "external cut failed")
 
-                # First item moves, second conflicts. Cancelling preserves the remainder.
+                # First item moves, second conflicts. Canceling preserves the remainder.
                 (source / "partial.txt").write_text("partial")
                 offer("cut\n" + (source / "partial.txt").as_uri() + "\n" + (source / "a.txt").as_uri(), "x-special/gnome-copied-files")
                 key(47, ctrl=True)
                 wait_for(lambda: (dest / "partial.txt").exists(), "partial move did not start")
                 # Escape before the conflict dialog is up would cancel nothing
                 # and let the move finish: wait for the dialog, then cancel.
-                ui.wait_client(second, lambda s: s.get("dialog", {}).get("kind") == "conflict",
+                ui.wait_client(second, lambda s: (s.get("dialog") or {}).get("kind") == "conflict",
                                what="the conflict dialog")
                 key(1)
                 ui.wait_client(second, lambda s: s.get("dialog") is None,
@@ -211,7 +211,7 @@ def run(scale="1"):
                     "drops moved sources only on completed records, so a conflict-"
                     "cancelled cut keeps already-moved entries on the clipboard")
                 key(47, ctrl=True)
-                ui.wait_client(second, lambda s: s.get("dialog", {}).get("kind") == "conflict",
+                ui.wait_client(second, lambda s: (s.get("dialog") or {}).get("kind") == "conflict",
                                what="the conflict dialog again")
                 key(31, alt=True)  # Alt+S skips the conflict (accelerators are Alt-only); still keep source on clipboard.
                 ui.wait_client(second, lambda s: s.get("dialog") is None,
@@ -246,7 +246,7 @@ def run(scale="1"):
                 # listing's order is observed through the real selection.
                 def sort_by(row_id):
                     ui.client_click(first, "sort")
-                    ui.wait_client(first, lambda s: s.get("menu", {}).get("kind") == "sort",
+                    ui.wait_client(first, lambda s: (s.get("menu") or {}).get("kind") == "sort",
                                    what="the sort menu")
                     ui.client_click(first, {"menu": row_id})
                     ui.wait_client(first, lambda s: s.get("menu") is None, what="the sort menu to close")

@@ -123,14 +123,14 @@ def run():
 
             # --- Menu and dialog targets, chosen by action. ---
             ui.client_click(win, "sort")
-            ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "sort", what="sort menu")
+            ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "sort", what="sort menu")
             ui.client_click(win, {"menu": "size"})
             ui.wait_client(win, lambda s: s.get("menu") is None, what="menu dismissal")
             ipc.key(29, True)  # Ctrl+N opens the new-file dialog (real keys).
             ipc.key(49, True)
             ipc.key(49, False)
             ipc.key(29, False)
-            ui.wait_client(win, lambda s: s.get("dialog", {}).get("kind") == "new_file",
+            ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "new_file",
                            what="new file dialog")
             ui.client_click(win, {"dialog": "cancel"})
             ui.wait_client(win, lambda s: s.get("dialog") is None, what="dialog dismissal")
@@ -157,7 +157,7 @@ def run():
             goto(ipc, projects)
             ui.wait_client(win, lambda s: s["folder"] == str(projects), what="Projects navigation")
             ui.client_click(win, "sort")
-            ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "sort", what="sort menu")
+            ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "sort", what="sort menu")
             expect_client_error(lambda: ui.client_click(win, {"menu": "reset_folder_view"}),
                                  "disabled target", "reset_folder_view")
             ui.client_click(win, {"menu": "name"})

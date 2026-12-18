@@ -39,7 +39,7 @@ pub const AppEntry = struct {
     path: ?[]const u8 = null,
     try_exec: ?[]const u8 = null,
     terminal: bool = false,
-    /// Encoded lists, also stored in the catalogue cache.
+    /// Encoded lists, also stored in the catalog cache.
     keywords: []const u8 = "",
     categories: []const u8 = "",
     dbus_activatable: bool = false,

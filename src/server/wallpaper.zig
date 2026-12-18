@@ -156,9 +156,9 @@ pub fn reloadWallpaper(server: *Server) void {
 
 pub fn saveLoginTheme(server: *Server) void {
     if (server.greeter_mode) return;
-    const dir = server.login_appearance_dir orelse return;
-    @import("../session/login_appearance.zig").saveTheme(@import("../main.zig").gpa, dir, ui_theme.global) catch |err| {
-        log.warn("could not save login appearance: {s}", .{@errorName(err)});
+    const writer = server.login_appearance_writer orelse return;
+    writer.queueTheme(ui_theme.global) catch |err| {
+        log.warn("could not queue login appearance: {s}", .{@errorName(err)});
     };
 }
 

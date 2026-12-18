@@ -146,6 +146,7 @@ pub const Lock = struct {
         server.screenshot_selector.cancel();
         server.locker = self;
         @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
+        server.clipboard_history.read.cancel();
         @import("../taskbar/preview.zig").closeAll(server);
         server.recording.stop();
         @import("../world/panorama.zig").close(server);

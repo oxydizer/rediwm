@@ -115,7 +115,7 @@ static VAContextID video_processor(VADisplay dpy) {
 }
 
 /// Scans one converted NV12 image: a torn frame has rows from more than one
-/// solid colour, which shows up as a luma spread no uniform frame has.
+/// solid color, which shows up as a luma spread no uniform frame has.
 static int torn_rows(const VAImage *image, const uint8_t *data) {
     int low = 255, high = 0;
     for (uint32_t y = 0; y < image->height; y++) {
@@ -153,11 +153,11 @@ static void reader_setup(struct reader_state *state, struct gbm_bo **ring) {
     state->seed = 67890;
 }
 
-/// Consumes `frames` signalled buffers with random consumer lag and
+/// Consumes `frames` signaled buffers with random consumer lag and
 /// whole-frame consistency checks. Returns the torn-frame count;
-/// `colours_seen` reports whether the stream was live (both solid colours
+/// `colors_seen` reports whether the stream was live (both solid colors
 /// reached the reader).
-static int reader_loop(struct reader_state *state, int signal_fd, int frames, int *colours_seen) {
+static int reader_loop(struct reader_state *state, int signal_fd, int frames, int *colors_seen) {
     int torn = 0, red_rows = 0, blue_rows = 0;
     for (int frame = 0; frame < frames; frame++) {
         uint8_t mark = 0;
@@ -187,7 +187,7 @@ static int reader_loop(struct reader_state *state, int signal_fd, int frames, in
         uint8_t *data = NULL;
         if (vaMapBuffer(state->dpy, state->image.buf, (void **)&data) != VA_STATUS_SUCCESS) fail("vaMapBuffer failed");
         if (torn_rows(&state->image, data)) torn++;
-        // Chroma identifies the solid colour (red pushes V, blue pushes U).
+        // Chroma identifies the solid color (red pushes V, blue pushes U).
         const int cx = frame_width / 2, cy = frame_height / 2;
         const int u = data[state->image.offsets[1] + (cy / 2) * state->image.pitches[1] + cx];
         const int v = data[state->image.offsets[1] + (cy / 2) * state->image.pitches[1] + cx + 1];
@@ -195,7 +195,7 @@ static int reader_loop(struct reader_state *state, int signal_fd, int frames, in
         if (u > 200) blue_rows++;
         vaUnmapBuffer(state->dpy, state->image.buf);
     }
-    *colours_seen = (red_rows > frames / 10 && blue_rows > frames / 10);
+    *colors_seen = (red_rows > frames / 10 && blue_rows > frames / 10);
     return torn;
 }
 
@@ -203,7 +203,7 @@ static int reader_loop(struct reader_state *state, int signal_fd, int frames, in
 
 /// The exec'd writer, run as its own pristine process (see the file header):
 /// an EGL context like the compositor's renderer, the ring's DMA-BUFs
-/// imported as EGL images and cleared to solid colours through an FBO.
+/// imported as EGL images and cleared to solid colors through an FBO.
 /// With `wait_for_writes` the writer glFinish()es before signaling (the
 /// control phase); otherwise the signal is submit-ordering only.
 static int writer_main(int ring_fds[2], int signal_fd, const char *stride_text, int frames, int wait_for_writes) {
@@ -379,13 +379,13 @@ int main(int argc, char **argv) {
 
     struct reader_state state;
     reader_setup(&state, ring);
-    int colours = 0;
+    int colors = 0;
     const int64_t control_start = micros();
-    const int control_torn = reader_loop(&state, signal_fds[0], control_frames, &colours);
-    printf("dmabuf-sync control torn %d over %d frames (%" PRId64 " ms, both colours seen: %s)\n",
-           control_torn, control_frames, (micros() - control_start) / 1000, colours ? "yes" : "no");
+    const int control_torn = reader_loop(&state, signal_fds[0], control_frames, &colors);
+    printf("dmabuf-sync control torn %d over %d frames (%" PRId64 " ms, both colors seen: %s)\n",
+           control_torn, control_frames, (micros() - control_start) / 1000, colors ? "yes" : "no");
     if (control_torn != 0) fail("the control phase tore a frame; the probe itself is broken");
-    if (!colours) fail("the control phase never delivered both colours; the probe is not live");
+    if (!colors) fail("the control phase never delivered both colors; the probe is not live");
     int status = 0;
     waitpid(writer_pid, &status, 0);
 
@@ -415,12 +415,12 @@ int main(int argc, char **argv) {
     for (int slot = 0; slot < 2; slot++) close(ring_fds[slot]);
 
     const int64_t test_start = micros();
-    colours = 0;
-    const int test_torn = reader_loop(&state, signal_fds[0], test_frames, &colours);
+    colors = 0;
+    const int test_torn = reader_loop(&state, signal_fds[0], test_frames, &colors);
     waitpid(writer_pid, &status, 0);
-    printf("dmabuf-sync implicit torn %d over %d frames (%" PRId64 " ms, both colours seen: %s)\n",
-           test_torn, test_frames, (micros() - test_start) / 1000, colours ? "yes" : "no");
-    if (test_torn == 0 && colours) {
+    printf("dmabuf-sync implicit torn %d over %d frames (%" PRId64 " ms, both colors seen: %s)\n",
+           test_torn, test_frames, (micros() - test_start) / 1000, colors ? "yes" : "no");
+    if (test_torn == 0 && colors) {
         printf("dmabuf-sync: implicit dma_resv synchronization held in both directions\n");
         return 0;
     }

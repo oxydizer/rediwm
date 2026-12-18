@@ -1,4 +1,4 @@
-//! Compositing for the per-pixel painters, which keep colour types of their
+//! Compositing for the per-pixel painters, which keep color types of their
 //! own: structs with straight (not premultiplied) f32 `r`, `g`, `b`, `a`.
 
 /// The method `source.over(destination)` for such a type, straight alpha in

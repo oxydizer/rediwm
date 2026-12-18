@@ -103,7 +103,7 @@ pub const IconId = enum {
     logout,
     lock,
     @"suspend",
-    /// Gauge whose needle points low, centre and high for the three power
+    /// Gauge whose needle points low, center and high for the three power
     /// profiles.
     power_saver,
     power_balanced,
@@ -139,6 +139,8 @@ pub const IconId = enum {
     view_list,
     sort,
     filter,
+    file_modified,
+    file_size,
     // Images' toolbar.
     zoom_in,
     zoom_out,
@@ -175,6 +177,7 @@ pub const IconId = enum {
     layers,
     hourglass,
     stopwatch,
+    sticky_note,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };
@@ -212,6 +215,8 @@ pub const pill_pad_y: f32 = 2;
 pub const TextStyle = struct {
     wrap: bool = false,
     right_aligned: bool = false,
+    /// Center a single-line label in its allotted width.
+    centered: bool = false,
     sensitive: bool = false,
     /// Passive secondary text can request backdrop contrast even in the faint palette color.
     contrast_faint: bool = false,
@@ -222,7 +227,7 @@ pub const TextStyle = struct {
     weight: u32 = 400,
     color: [4]f32,
     family: TextFamily = .sans,
-    /// A slider's value readout: the text sits centred in a rounded label that
+    /// A slider's value readout: the text sits centered in a rounded label that
     /// `glow` (0..1, driven by the slider's drag, see `widgets/slider.zig`)
     /// tints toward the accent.
     pill: bool = false,
@@ -387,13 +392,11 @@ pub const ScrollState = struct {
     wheel: @import("wheel.zig").Rate = .{},
 };
 
-/// A pill on/off switch (control center's "Natural scroll" / "Tap to click"
-/// rows). Distinct from `.checkbox` so the two can carry unrelated visuals
-/// (a pill thumb vs. a checked square) without a `style` flag on one type.
+/// Sliding on/off switch. Use the themed Settings shape by default.
 pub const ToggleData = struct {
     owner: ?*anyopaque = null,
     id: usize = 0,
-    style: enum { standard, settings } = .standard,
+    style: enum { standard, settings } = .settings,
     on: bool,
     disabled: bool = false,
     /// 0 (off) to 1 (on): where the knob slides, eased by `widgets/toggle.zig`'s

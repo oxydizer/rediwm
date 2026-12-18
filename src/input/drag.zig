@@ -87,7 +87,7 @@ pub fn startDrag(listener: *wl.Listener(*wlr.Drag), drag: *wlr.Drag) void {
 }
 
 /// Escape during a drag abandons it. Destroying the source tells its client the
-/// drag was cancelled, and ending the grab then leaves the target, hides the
+/// drag was canceled, and ending the grab then leaves the target, hides the
 /// icon and forgets the drag. The button is still held; its release reaches
 /// the client under the pointer like any other, so nothing is dropped.
 pub fn finishTilingGrab(input: *Input, commit: bool) void {

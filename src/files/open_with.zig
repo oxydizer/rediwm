@@ -134,7 +134,7 @@ pub const State = struct {
     close_button: interaction.Control = .{},
     placement: frame.Placement = .{},
     apps: associations.Applications,
-    /// Borrowed from the desktop worker, whose catalogue outlives the picker.
+    /// Borrowed from the desktop worker, whose catalog outlives the picker.
     shortcut_catalog: ?[]const AppEntry = null,
     query: []const u8 = "",
     search_edit: Editor = .{},

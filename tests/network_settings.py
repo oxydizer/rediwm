@@ -219,7 +219,7 @@ def locked(page):
     page.click('network_unlock')
     while not page.event('interactive')['interactive']:
         pass  # the quiet check made when the page opened came first
-    wait_for(lambda: not page.has('network_unlock'), 'Unlock goes away once authorised')
+    wait_for(lambda: not page.has('network_unlock'), 'Unlock goes away once authorized')
     wait_for(lambda: not page.find('wifi_forget')['is_disabled'], 'actions enable after unlocking')
     print('Unlock asks polkit with interaction and enables the actions', flush=True)
 

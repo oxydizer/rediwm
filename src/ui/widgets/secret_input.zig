@@ -13,7 +13,7 @@ const max_bullets = 512;
 /// ems of the field's font size.
 pub const Dots = struct {
     diameter: f32,
-    /// Centre to centre; the caret sits halfway between two dots.
+    /// Center to center; the caret sits halfway between two dots.
     pitch: f32,
 };
 
@@ -128,7 +128,7 @@ pub const Input = struct {
             self.paintText(renderer, x, y, w, h, font_size, look);
         const scroll = scrollFor(advance, w);
         if (!look.caret) return null;
-        // The face's ink box, which is what the text is centred on.
+        // The face's ink box, which is what the text is centered on.
         const ink = text.verticalMetrics(.manrope, font_size, renderer.scale) catch
             text.VMetrics{ .ascent = font_size * 0.8, .descent = font_size * 0.2 };
         const ink_h = ink.ascent + ink.descent;
@@ -161,7 +161,7 @@ pub const Input = struct {
         return advance;
     }
 
-    /// One circle per character on a fixed pitch, centred in the box and
+    /// One circle per character on a fixed pitch, centered in the box and
     /// clipped to it. Returns the caret's advance.
     fn paintDots(self: *const Input, renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, font_size: f32, spec: Dots) f32 {
         const palette = renderer.palette orelse theme.global;

@@ -192,7 +192,7 @@ fn showPicture(self: *Desktop, picture: *PanelBuffer, hand: @import("../ui/drag_
     return true;
 }
 
-/// The drag this desktop started ended (dropped, refused or cancelled).
+/// The drag this desktop started ended (dropped, refused or canceled).
 pub fn ownDragDestroyed(listener: *wl.Listener(*wlr.Drag), _: *wlr.Drag) void {
     const self: *Desktop = @fieldParentPtr("own_drag_destroy", listener);
     self.own_drag_destroy.link.remove();
@@ -213,7 +213,7 @@ pub fn dropOwn(self: *Desktop, button: u32) bool {
     const local = self.localPoint(self.server.input.cursor.x, self.server.input.cursor.y);
     self.app.x = local.x;
     self.app.y = local.y;
-    // Ending the grab destroys the drag without cancelling the source.
+    // Ending the grab destroys the drag without canceling the source.
     seat.pointerEndGrab();
     self.app.dropSnapshot(source.snap, ctrl);
     wlr.DataSource.destroy(&source.base);

@@ -1,5 +1,5 @@
 //! What a file copy does about a destination that already exists, and the
-//! times a copy keeps so a later copy can recognise it.
+//! times a copy keeps so a later copy can recognize it.
 const std = @import("std");
 const c = @import("c_gfx");
 

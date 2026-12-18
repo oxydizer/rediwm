@@ -486,11 +486,11 @@ msgid "Authentication unavailable. Try again."
 msgstr "Autenticação indisponível. Tente novamente."
 
 #: src/control_center/sections/users.zig
-msgid "Authentication was cancelled or denied."
+msgid "Authentication was canceled or denied."
 msgstr "A autenticação foi cancelada ou negada."
 
 #: src/systemd/actions.zig
-msgid "Authentication was cancelled or denied. Notify setting is unchanged."
+msgid "Authentication was canceled or denied. Notify setting is unchanged."
 msgstr "A autenticação foi cancelada ou negada. A configuração Notify não mudou."
 
 #: src/control_center/sections/printers.zig
@@ -818,7 +818,7 @@ msgid "Cancel test"
 msgstr "Cancelar teste"
 
 #: src/storage/volumes.zig
-msgid "Cancelled"
+msgid "Canceled"
 msgstr "Cancelado"
 
 #: src/calculator/model.zig
@@ -862,7 +862,8 @@ msgid "Capture the current display."
 msgstr "Capturar a tela atual."
 
 #: src/control_center/sections/sound.zig
-msgid "Centre"
+msgctxt "audio balance"
+msgid "Center"
 msgstr "Centro"
 
 #: src/desktop/app_actions.zig
@@ -1142,16 +1143,16 @@ msgid "Collecting processes…"
 msgstr "Coletando processos…"
 
 #: src/control_center/sections/display.zig
-msgid "Colour temperature"
+msgid "Color temperature"
 msgstr "Temperatura da cor"
 
 #: src/printing/options.zig
-msgid "Colour"
+msgid "Color"
 msgstr "Cor"
 
 #: src/control_center/sections/printers_details.zig
-msgid "Colour: {colour}"
-msgstr "Cor: {colour}"
+msgid "Color: {color}"
+msgstr "Cor: {color}"
 
 #: src/files/app_torrent_rows.zig
 msgid "Complete"
@@ -2324,7 +2325,7 @@ msgid "Extract to…"
 msgstr "Extrair para…"
 
 #: src/files/archive.zig
-msgid "Extraction cancelled"
+msgid "Extraction canceled"
 msgstr "Extração cancelada"
 
 #: src/control_center/sections/services.zig
@@ -3252,7 +3253,7 @@ msgid "Microphone volume"
 msgstr "Volume do microfone"
 
 #: src/control_center/sections/printers_tools.zig
-msgid "Millimetres"
+msgid "Millimeters"
 msgstr "Milímetros"
 
 #: src/control_center/sections/desktop.zig
@@ -3536,7 +3537,7 @@ msgid "No changed files"
 msgstr "Nenhum arquivo alterado"
 
 #: src/control_center/sections/users.zig
-msgid "No changes were made. Authentication was cancelled or the request failed."
+msgid "No changes were made. Authentication was canceled or the request failed."
 msgstr "Nenhuma alteração foi feita. A autenticação foi cancelada ou a solicitação falhou."
 
 #: src/pdf/app_paint.zig
@@ -4232,11 +4233,11 @@ msgid "Printer administration timed out. Refresh before trying again."
 msgstr "A administração de impressoras excedeu o tempo limite. Atualize antes de tentar novamente."
 
 #: src/printing/admin.zig
-msgid "Printer administration was cancelled."
+msgid "Printer administration was canceled."
 msgstr "A administração de impressoras foi cancelada."
 
 #: src/printing/admin.zig
-msgid "Printer administration was not authorized or was cancelled."
+msgid "Printer administration was not authorized or was canceled."
 msgstr "A administração de impressoras não foi autorizada ou foi cancelada."
 
 #: src/printing/admin.zig
@@ -5150,7 +5151,7 @@ msgid "Sides: {sides}"
 msgstr "Faces: {sides}"
 
 #: src/session/lock_input.zig
-msgid "Sign-in cancelled"
+msgid "Sign-in canceled"
 msgstr "Login cancelado"
 
 #: src/session/greeter.zig
@@ -5798,7 +5799,7 @@ msgid "Theme packs"
 msgstr "Pacotes de temas"
 
 #: src/control_center/sections/appearance.zig
-msgid "Themes & colours"
+msgid "Themes & colors"
 msgstr "Temas e cores"
 
 #: src/printing/cups.zig
@@ -6530,7 +6531,7 @@ msgid "accessibility animations"
 msgstr "acessibilidade animações"
 
 #: src/control_center/search_index.zig
-msgid "application colours theme"
+msgid "application colors theme"
 msgstr "aplicativo cores tema"
 
 #: src/control_center/search_index.zig
@@ -6582,7 +6583,7 @@ msgid "clock battery tray notifications capture"
 msgstr "relógio bateria bandeja notificações captura"
 
 #: src/control_center/search_index.zig
-msgid "colors colours dark light preset"
+msgid "colors dark light preset"
 msgstr "cores escuro claro predefinição"
 
 #: src/control_center/search_index.zig
@@ -6734,7 +6735,7 @@ msgid "overview timeout"
 msgstr "visão geral tempo limite"
 
 #: src/control_center/search_index.zig
-msgid "panel colors colours"
+msgid "panel colors"
 msgstr "painel cores"
 
 #: src/control_center/search_index.zig
@@ -6926,7 +6927,7 @@ msgid "vsync latency fullscreen game immediate"
 msgstr "vsync latência tela cheia jogo imediato"
 
 #: src/control_center/search_index.zig
-msgid "warmth colour color"
+msgid "warmth color"
 msgstr "calor cor cores"
 
 #: src/control_center/search_index.zig
@@ -7699,7 +7700,7 @@ msgstr "GPU"
 
 #: src/control_center/sections/desktop.zig
 #, fuzzy
-msgid "Centre the focused column"
+msgid "Center the focused column"
 msgstr "Centralizar a coluna em foco"
 
 #: src/control_center/sections/shortcuts.zig

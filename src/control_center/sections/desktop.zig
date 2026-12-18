@@ -1,3 +1,6 @@
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
+const setting_save = @import("config").setting_save;
 const i18n = @import("i18n");
 // Desktop mode settings. All tree storage belongs to the open panel.
 const std = @import("std");
@@ -65,15 +68,22 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         self.header_zone = null;
     }
     const cfg = cc.server.config.compositor;
+    const history_row = try a.create([2]W);
+    history_row.* = .{
+        panel.settingLabel(i18n.tr("Clipboard history")),
+        .{ .name = "clipboard_history", .kind = .{ .toggle = .{ .on = cfg.clipboard_history, .owner = cc, .on_change = &historyChanged } } },
+    };
     const mode_items = [_]W{
         panel.sectionTitle(i18n.tr("Desktop mode")),
         .{ .name = "desktop_mode", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Classic"), i18n.msg("Canvas"), i18n.msg("Tiling"), i18n.msg("Scrolling") }), .selected = @backingInt(cfg.desktop_mode), .owner = cc, .on_change = modeChanged } }, .width = .{ .percent = 1 } },
         text(switch (cfg.desktop_mode) {
             .classic => i18n.tr("Move, resize and overlap windows."),
-            .tiling => i18n.tr("Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."),
+            .tiling => i18n.tr("Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."),
             .scrolling => i18n.tr("New windows open as columns on a strip that scrolls. Super+arrows move along it; Super+W changes a column's width."),
             .canvas => i18n.tr("Pan and zoom the canvas."),
         }, 12, true),
+        panel.settingRow(history_row),
+        text(i18n.tr("Automatically reads copies and keeps them in memory for this session. This can save sensitive data and consume one-time pastes. Turning this off clears history and pins."), 12, true),
         .{ .name = "workspace_window_chrome", .kind = .{ .checkbox = .{ .label = i18n.tr("Show window chrome"), .checked = cfg.workspace_window_chrome, .owner = cc, .on_change = windowChromeChanged } }, .width = .{ .percent = 1 } },
     };
     const mode_card = try card(a, mode_items[0..if (cfg.desktop_mode.tiled()) mode_items.len else mode_items.len - 1]);
@@ -192,14 +202,8 @@ fn automountChanged(owner: ?*anyopaque, _: usize, on: bool) void {
         cc.refresh();
         return;
     }
-    @import("config").setting_save.saveAutomount(gpa, cc.server.io, cc.server.config.path, on) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    cc.server.config.automount_removable = on;
-    @import("../../storage/session_owner.zig").configure(cc.server, on);
-    cc.refresh();
+    save_jobs.queueWith(cc.server, setting_save.saveAutomount, .{on}, .{}, on, automountSaved) catch |err|
+        automountSaved(cc.server, on, err);
 }
 
 fn showMountedVolumesChanged(owner: ?*anyopaque, _: usize, on: bool) void {
@@ -208,17 +212,8 @@ fn showMountedVolumesChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 
 fn saveIconVisibility(owner: ?*anyopaque, comptime key: []const u8, on: bool) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveDesktop(gpa, cc.server.io, cc.server.config.path, key, on) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    @field(cc.server.config.desktop, key) = on;
-    cc.server.syncDesktop();
-    if (cc.desktop.message.len != 0) {
-        cc.desktop.message = "";
-        cc.refresh();
-    }
+    save_jobs.queue(cc.server, setting_save.saveDesktop, .{ key, on }, .{ .reload = true, .done = desktopSaved }) catch |err|
+        desktopSaved(cc.server, err);
 }
 
 fn zoneCard(cc: *panel.ControlCenter, a: std.mem.Allocator, id: u8) !W {
@@ -246,16 +241,8 @@ fn mapSelect(cc: *panel.ControlCenter, a: std.mem.Allocator, label: []const u8, 
 
 fn saveMap(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    @field(cc.server.config.compositor, key) = value;
-    cc.server.world.mini_map.reconfigure();
-    cc.server.scheduleFrames();
-    cc.desktop.message = "";
-    cc.refresh();
+    save_jobs.queue(cc.server, setting_save.saveCompositor, .{ key, value }, .{ .reload = true, .done = desktopSaved }) catch |err|
+        desktopSaved(cc.server, err);
 }
 fn mapEnabledChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     saveMap(owner, "mini_map_enabled", on);
@@ -267,57 +254,39 @@ fn mapDelayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index < map_delays.len) saveMap(owner, "mini_map_hide_ms", map_delays[index]);
 }
 
+fn historyChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveDesktopSetting(owner, "clipboard_history", on);
+}
+
 fn fixedChanged(owner: ?*anyopaque, _: usize, on: bool) void {
-    saveCanvasSetting(owner, "desktop_icons_fixed", on);
+    saveDesktopSetting(owner, "desktop_icons_fixed", on);
 }
 
 fn gridChanged(owner: ?*anyopaque, _: usize, on: bool) void {
-    saveCanvasSetting(owner, "canvas_scroll_grid", on);
+    saveDesktopSetting(owner, "canvas_scroll_grid", on);
 }
 
 fn edgeScrollSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const speeds = std.enums.values(@import("config").types.CanvasEdgeScrollSpeed);
-    if (index < speeds.len) saveCanvasSetting(owner, "canvas_edge_scroll_speed", speeds[index]);
+    if (index < speeds.len) saveDesktopSetting(owner, "canvas_edge_scroll_speed", speeds[index]);
 }
 
-fn saveCanvasSetting(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {
+fn saveDesktopSetting(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    @field(cc.server.config.compositor, key) = value;
-    cc.server.scheduleFrames();
-    cc.desktop.message = "";
+    save_jobs.queue(cc.server, setting_save.saveCompositor, .{ key, value }, .{ .reload = true, .done = desktopSaved }) catch |err|
+        desktopSaved(cc.server, err);
 }
 
 fn switchChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    const ms = switch_ms[index];
-    // The config watcher's reload rebuilds the camera_desktop curve.
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "desktop_switch_ms", ms) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    cc.server.config.compositor.desktop_switch_ms = ms;
-    if (cc.desktop.message.len != 0) {
-        cc.desktop.message = "";
-        cc.refresh();
-    }
+    save_jobs.queue(cc.server, setting_save.saveCompositor, .{ "desktop_switch_ms", switch_ms[index] }, .{ .reload = true, .done = desktopSaved }) catch |err|
+        desktopSaved(cc.server, err);
 }
 
 fn minimumZoomChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "camera_zoom_min", value / 100) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    cc.desktop.message = "";
-    // Apply through the same path even on systems without a file watcher.
-    if (cc.server.config_watcher == null) @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
+    save_jobs.queue(cc.server, setting_save.saveCompositor, .{ "camera_zoom_min", value / 100 }, .{ .reload = true, .done = desktopSaved }) catch |err|
+        desktopSaved(cc.server, err);
 }
 
 fn modeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
@@ -333,14 +302,8 @@ fn modeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 
 fn windowChromeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    defer cc.refresh();
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "workspace_window_chrome", on) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        return;
-    };
-    cc.desktop.message = "";
-    cc.server.config.compositor.workspace_window_chrome = on;
-    @import("../../config_runtime/workspace_controls.zig").refreshWindowChrome(cc.server);
+    save_jobs.queue(cc.server, setting_save.saveCompositor, .{ "workspace_window_chrome", on }, .{ .reload = true, .done = desktopSaved }) catch |err|
+        desktopSaved(cc.server, err);
 }
 
 const gaps = [_]u32{ 0, 4, 8, 12, 16, 24, 32 };
@@ -377,7 +340,7 @@ fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocat
     // No list of apps here: choices are made from each window's menu.
     const floating = try card(a, &.{
         panel.sectionTitle(i18n.tr("Floating windows")),
-        text(i18n.tr("Use the window menu or Super+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."), 12, true),
+        text(i18n.tr("Use the window menu or Super+Ctrl+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."), 12, true),
     });
     if (cc.server.config.compositor.desktop_mode == .scrolling)
         return container(a, .column, &.{ mode_card, icons_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, floating, text(section.message, 12, true) });
@@ -399,7 +362,7 @@ fn scrollingCard(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     return card(a, &.{
         panel.sectionTitle(i18n.tr("Scrolling")),
         try mapSelect(cc, a, i18n.tr("New column width"), "scroll_column_width", panel.translatedLabels(&column_width_labels), width_index, false, columnWidthChanged),
-        try mapSelect(cc, a, i18n.tr("Centre the focused column"), "scroll_center", panel.translatedLabels(&center_labels), center_index, false, centerChanged),
+        try mapSelect(cc, a, i18n.tr("Center the focused column"), "scroll_center", panel.translatedLabels(&center_labels), center_index, false, centerChanged),
         text(i18n.tr("Super+W steps a column through the widths; Super+[ and Super+] move a window into the next column or out of its own."), 12, true),
     });
 }
@@ -411,15 +374,8 @@ fn centerChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 }
 fn saveScrolling(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value) catch {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    @field(cc.server.config.compositor, key) = value;
-    cc.server.world.workspaces.tiler.schedule(cc.server);
-    cc.desktop.message = "";
-    cc.refresh();
+    save_jobs.queue(cc.server, setting_save.saveCompositor, .{ key, value }, .{ .reload = true, .done = desktopSaved }) catch |err|
+        desktopSaved(cc.server, err);
 }
 fn workspaceSelected(owner: ?*anyopaque, _: usize, index: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
@@ -443,4 +399,18 @@ fn gapChanged(owner: ?*anyopaque, _: usize, index: usize) void {
         cc.desktop.message = i18n.tr("Could not save window spacing.");
         cc.refresh();
     };
+}
+
+fn desktopSaved(server: *Server, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    cc.desktop.message = if (result) |_| "" else |_| i18n.tr("Could not save. Check the configuration file and try again.");
+    cc.refresh();
+}
+
+fn automountSaved(server: *Server, enabled: bool, result: anyerror!void) void {
+    if (result) |_| {
+        server.config.automount_removable = enabled;
+        @import("../../storage/session_owner.zig").configure(server, enabled);
+    } else |_| {}
+    desktopSaved(server, result);
 }

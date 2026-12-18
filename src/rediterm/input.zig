@@ -132,8 +132,8 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     if (tabShortcutOf(self, sym)) |shortcut| {
         menus.dismiss(self);
         switch (shortcut) {
-            .cycle => |backwards| sessions.cycleTab(self, backwards),
-            .move => |backwards| sessions.moveSelectedTab(self, backwards),
+            .cycle => |backward| sessions.cycleTab(self, backward),
+            .move => |backward| sessions.moveSelectedTab(self, backward),
             .select => |index| if (index < self.tabs.items.len) self.selectTab(self.tabs.items[index].id),
         }
         return;

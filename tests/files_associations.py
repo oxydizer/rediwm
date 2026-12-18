@@ -68,7 +68,7 @@ def check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appim
         # The AppImage's third context action integrates it without
         # executing it; the row is chosen by action id.
         ui.client_click(win, {"entry": {"name": appimage.name}}, button=0x111)
-        ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+        ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "file",
                        what="the AppImage context menu")
         ui.client_click(win, {"menu": "add_application"})
 
@@ -106,7 +106,7 @@ def check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appim
     assert len(registered()) == 1 and entry.read_text() == text, 'repeated Add duplicated the launcher'
     assert not appimage_marker.exists()
     ui.client_click(win, {"entry": {"name": appimage.name}}, button=0x111)
-    ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+    ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "file",
                    what="the AppImage context menu")
     ui.client_click(win, {"menu": "run"})
     wait_for(appimage_marker.exists, 'default context action did not run the AppImage')
@@ -119,9 +119,9 @@ def check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appim
     wait_for(appimage_marker.exists, 'double-click did not run the executable AppImage')
     assert appimage_marker.read_text() == ''
     appimage_marker.unlink()
-    # The start menu's live catalogue and its own Exec parser must see the
+    # The start menu's live catalog and its own Exec parser must see the
     # new launcher too, including the same punctuation-heavy image path.
-    def launch_from_catalogue():
+    def launch_from_catalog():
         try:
             ipc.launch(entry.name)
         except IPCError as error:
@@ -129,7 +129,7 @@ def check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appim
                 return False
             raise
         return True
-    wait_for(launch_from_catalogue, 'the application catalogue did not discover the AppImage')
+    wait_for(launch_from_catalog, 'the application catalog did not discover the AppImage')
     wait_for(appimage_marker.exists, 'the start menu launcher did not run the AppImage')
     assert appimage_marker.read_text() == '--fixture\n'
     appimage_marker.unlink()
@@ -151,7 +151,7 @@ def check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appim
              'script folder did not open')
     time.sleep(.3)
     ui.client_click(win, {"entry": {"name": script.name}}, button=0x111)
-    ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+    ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "file",
                    what="the script context menu")
     ui.client_click(win, {"menu": "open"})
     wait_for(lambda: opened.exists() and opened.read_text() == 'openscad\n' + str(script),
@@ -166,7 +166,7 @@ def check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appim
              'double-click did not open the executable shell script with its MIME default')
     assert not ran.exists()
     ui.client_click(win, {"entry": {"name": script.name}}, button=0x111)
-    ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+    ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "file",
                    what="the script context menu")
     ui.client_click(win, {"menu": "run"})
     wait_for(lambda: ran.exists() and ran.read_text().strip() == str(scripts),
@@ -188,11 +188,11 @@ def run():
             path.mkdir(parents=True, exist_ok=True)
         (icons / "index.theme").write_text('[Icon Theme]\nName=Test\nDirectories=48x48/apps\n'
                                           '[48x48/apps]\nSize=48\nType=Fixed\nContext=Applications\n')
-        colours = {"openscad": "#ff0000", "specific-file": "#0000ff", "override-app": "#ff00ff", "application-x-generic": "#00ff00"}
-        for name, colour in colours.items():
+        colors = {"openscad": "#ff0000", "specific-file": "#0000ff", "override-app": "#ff00ff", "application-x-generic": "#00ff00"}
+        for name, color in colors.items():
             (icons / f"48x48/apps/{name}.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">'
-                f'<rect width="48" height="48" fill="{colour}"/></svg>')
+                f'<rect width="48" height="48" fill="{color}"/></svg>')
         types = [("application/x-openscad", "scad", None),
                  ("application/x-rediwm-specific", "specific", "specific-file"),
                  ("application/x-rediwm-override", "override", None),
@@ -289,7 +289,7 @@ def run():
                     return
                 if not open_with_only and "--appimage-only" in sys.argv:
                     check_appimage(ipc, key, ui, win, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env)
-                    print("PASS: AppImage context action, metadata, defaults, idempotence, browser callback and catalogue launch")
+                    print("PASS: AppImage context action, metadata, defaults, idempotence, browser callback and catalog launch")
                     return
                 def picker():
                     key(102)  # Home selects the first file.
@@ -378,16 +378,23 @@ def run():
                 # card; the card itself is the entry's published rect, so
                 # the probe follows layout changes.
                 icon_offset = (50, 44)
-                expected = [(255, 0, 0), (0, 0, 255), (255, 0, 255), (0, 255, 0)]
+                expected = {
+                    "a model #.scad": (255, 0, 0),
+                    "b.specific": (0, 0, 255),
+                    "c.override": (255, 0, 255),
+                    "d.noicon": (0, 255, 0),
+                }
                 def correct_icons():
                     screenshot.unlink(missing_ok=True)
                     ipc.screenshot(path=str(screenshot))
                     snap = ui.client_snapshot(win)
                     with Image.open(screenshot) as image:
                         pixels = image.convert("RGB")
-                        return all(pixels.getpixel((int(box["x"] + entry["rect"]["x"] + icon_offset[0]),
-                                                   int(box["y"] + entry["rect"]["y"] + icon_offset[1]))) == colour
-                                   for entry, colour in zip(snap["entries"], expected))
+                        entries = {entry["name"]: entry["rect"] for entry in snap["entries"]}
+                        return all(name in entries and pixels.getpixel((
+                            int(box["x"] + entries[name]["x"] + icon_offset[0]),
+                            int(box["y"] + entries[name]["y"] + icon_offset[1]),
+                        )) == color for name, color in expected.items())
                 if "--properties-only" not in sys.argv:
                     wait_for(correct_icons, "MIME/app/fallback icon pixels differ")
                     # Real GIO opening must honor the same association, including %f
@@ -427,10 +434,10 @@ def run():
                 target = home / 'a model #.scad'
                 target.chmod(0o640)
                 ui.client_click(win, {"entry": {"name": target.name}}, button=0x111)
-                ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "file",
                                what="the file context menu")
                 ui.client_click(win, {"menu": "properties"})
-                ui.wait_client(win, lambda s: s.get("dialog", {}).get("kind") == "properties",
+                ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "properties",
                                what="the Properties card")
                 time.sleep(.2)
                 preview = os.environ.get("REDIWM_PROPERTIES_PREVIEW")
@@ -474,7 +481,7 @@ def run():
                 time.sleep(.2)
                 # The bottom row remains keyboard accessible at minimum size.
                 ui.client_click(win, {"entry": {"name": target.name}}, button=0x111)
-                ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "file",
                                what="the file context menu")
                 ui.client_click(win, {"menu": "properties"})
                 ipc.action('set_window_size', {"id": win["id"], "width": 360, "height": 280})
@@ -608,7 +615,7 @@ def run():
                 key(63)  # F5 refresh.
                 time.sleep(.4)
                 ui.client_click(win, {"entry": {"name": folder.name}}, button=0x111)
-                ui.wait_client(win, lambda s: s.get("menu", {}).get("kind") == "file",
+                ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "file",
                                what="the folder context menu")
                 ui.client_click(win, {"menu": "cut"})
                 key(28)  # Open the selected folder; a modal would intercept this.

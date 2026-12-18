@@ -147,17 +147,21 @@ pub fn dismissMenu(self: *App) void {
     self.dirty = true;
 }
 
-pub fn toggleMenu(self: *App, anchor: f64) void {
+pub fn toggleMenu(self: *App, anchor: f64, from_left: bool) void {
     if (self.close_tab != null) return;
     self.cancelDrag();
     self.menu_anchor = anchor;
+    self.menu_anchor_left = from_left;
     self.menu_open = !self.menu_open;
     self.menu_selected = null;
     self.sub_open = false;
     self.sub_selected = null;
     self.menu_glide.reset();
     self.sub_glide.reset();
-    if (self.menu_open) self.refreshRecent();
+    if (self.menu_open) {
+        self.menu_preferred_width = preferredMenuWidth(self);
+        self.refreshRecent();
+    }
     self.dirty = true;
 }
 
@@ -189,7 +193,7 @@ pub fn menusAnimating(self: *const App, now: i64) bool {
 /// Opens the menu with its left edge at `left`, under the leading button of the
 /// compositor's titlebar.
 pub fn openMenuAt(self: *App, left: f64) void {
-    self.toggleMenu(left + menu.width);
+    self.toggleMenu(left, true);
 }
 
 /// How many rows of `menu_rows` the menu shows: those needing the window's
@@ -225,13 +229,23 @@ fn menuChecked(self: *const App, action: app_mod.Action) bool {
     };
 }
 
+pub fn preferredMenuWidth(self: *const App) f64 {
+    var width: f64 = menu.width;
+    const scale: f32 = @floatFromInt(@max(1, self.scale));
+    for (menu_rows[0..self.menuCount()], 0..) |entry, index|
+        width = @max(width, menu.preferredRowWidth(entry.label.get(), entry.hint, index == recent_row, true, scale));
+    return width;
+}
+
 pub fn menuBox(self: *const App) menu.Rect {
     const count = self.menuCount();
     const height: f64 = @floatFromInt(count * menu.row_height + 2 * menu.padding + separatorsBefore(count - 1) * menu.separator_space);
+    const width = @min(self.menu_preferred_width, @as(f64, @floatFromInt(@max(1, self.w - 12))));
+    const anchor = if (self.menu_anchor_left) self.menu_anchor else self.menu_anchor - width;
     return .{
-        .x = std.math.clamp(self.menu_anchor - menu.width, 6, @max(6, @as(f64, @floatFromInt(self.w)) - menu.width - 6)),
+        .x = std.math.clamp(anchor, 6, @max(6, @as(f64, @floatFromInt(self.w)) - width - 6)),
         .y = @min(if (self.strip_in_titlebar) @as(f64, 6) else self.topInset() + 4, @max(6, @as(f64, @floatFromInt(self.h)) - height - 6)),
-        .w = menu.width,
+        .w = width,
         .h = height,
     };
 }
@@ -258,25 +272,17 @@ pub fn paintMenu(self: *App, cr: *c.cairo_t) void {
     paintIndexed(self, cr, self.menuCount(), self.menu_glide.frame, menuRow);
     for (menu_rows[0..self.menuCount()], 0..) |entry, i| menu.row(cr, self.menuRow(i), .{
         .label = entry.label.get(),
-        .hint = entry.hint,
+        .shortcut = entry.hint,
         .icon = switch (entry.icon) {
             .none => null,
             .fixed => |id| id,
             .check => if (menuChecked(self, entry.action)) .checkmark else null,
         },
         .selected = false,
+        .submenu = i == recent_row,
         .separator = entry.separator,
         .disabled = i == recent_row and !self.recentEnabled(),
     }, true);
-    // The chevron says the row opens a submenu.
-    const row = self.menuRow(recent_row);
-    if (ui.Layer.begin(cr, .{ .x = @floatCast(row.x + row.w - 24), .y = @floatCast(row.y + (row.h - 14) / 2), .w = 14, .h = 14 })) |layer_value| {
-        var layer = layer_value;
-        var color = theme.global.app_fg orelse theme.global.window_fg;
-        color[3] *= if (self.recentEnabled()) 0.6 else 0.25;
-        layer.renderer.drawIcon(0, 0, 14, 14, .{ .id = .chevron_right, .color = color });
-        layer.finish();
-    }
     if (self.sub_open) @import("app_recent.zig").paint(self, cr);
 }
 
@@ -308,7 +314,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     const geometry = self.editorLayout();
     fill(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h), tokens.app_bg);
     if (!self.strip_in_titlebar) paintStrip(self, cr);
-    if (self.find_open) self.paintSearch(cr);
+    self.paintSearch(cr, geometry);
+    @import("search_drawer.zig").paint(self, cr, geometry);
     self.layouts.beginFrame();
     const viewport = self.port();
     viewport.clamp();
@@ -386,6 +393,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         ui.statusSize(),
         false,
     );
+    @import("app_search.zig").paintTooltip(self, cr, geometry);
     if (self.menu_open) self.paintMenu(cr);
     if (self.close_tab != null) self.paintClose(cr);
 }
@@ -477,17 +485,8 @@ pub fn paintLineNumber(self: *App, cr: *c.cairo_t, row: view.Row, number: usize,
 }
 
 pub fn paintClose(self: *App, cr: *c.cairo_t) void {
-    fill(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h), .{ 0, 0, 0, 0.45 });
-    const x: f32 = @as(f32, @floatFromInt(self.w - 420)) / 2;
-    const y: f32 = @as(f32, @floatFromInt(self.h - 170)) / 2;
-    if (ui.Layer.begin(cr, .{ .x = x, .y = y, .w = 420, .h = 170 })) |layer_value| {
-        var layer = layer_value;
-        dialog.paintFrame(&layer.renderer, layer.local());
-        layer.finish();
-    }
-    ui.setSource(cr, theme.global.window_fg);
-    ui.drawText(cr, tr("Save changes before closing?"), x + 20, y + 36, ui.textSize(), true);
-    ui.drawText(cr, tr("Your unsaved changes will be lost if you discard them."), x + 20, y + 72, ui.textSize(), false);
+    const prompt = dialog.Confirmation.centered(self.w, self.h);
+    prompt.paint(cr, tr("Save changes before closing?"), tr("Your unsaved changes will be lost if you discard them."));
     const placed = self.closeFooter();
     for (placed.displayed()) |slot| self.paintButton(cr, slot.rect, switch (slot.action.id) {
         .cancel => tr("Cancel"),

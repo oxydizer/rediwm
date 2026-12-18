@@ -224,3 +224,26 @@ test "an old file menu row cannot dispatch a changed action" {
     app.runMenu(paste);
     try std.testing.expect(app.menu == null and !app.paste_requested and app.paste_folder_requested == null);
 }
+
+test "Files menu width fits the action label and hint within the client" {
+    var app = try fixtures.testApp();
+    defer app.deinit();
+    const ui = @import("ui");
+    app.w = 600;
+    app.h = 700;
+    app.openMenu(.app, @floatFromInt(app.w), 20);
+    const labels = app.menuLabels();
+    const scale: f32 = @floatFromInt(@max(1, app.scale));
+    for (labels, 0..) |label, i| {
+        if (app.menuHint(i)) |hint| {
+            const label_width = try ui.text.measureWidthF(label, .manrope, ui.cairo.textSize(), scale);
+            var shortcut_buffer: ui.context_menu.ShortcutBuffer = undefined;
+            const display_hint = ui.context_menu.shortcutLabel(hint, scale, &shortcut_buffer);
+            const hint_width = try ui.text.measureWidthF(display_hint, .manrope, ui.cairo.statusSize(), scale);
+            const row = app.menuRowRect(i);
+            try std.testing.expect(ui.context_menu.textColumns(row.w, label_width, hint_width, false, false).hint_x != null);
+            try std.testing.expectEqual(@as(?usize, i), app.menuHit(row.x + row.w - 1, row.y + row.h / 2));
+        }
+    }
+    try std.testing.expect(app.menu_x + app.menuWidth() <= @as(f64, @floatFromInt(app.w)));
+}

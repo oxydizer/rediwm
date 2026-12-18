@@ -29,8 +29,8 @@ test "Trash totals include nested payloads without following symlinks" {
     try std.testing.expectEqual(@as(u64, 2), summary.items);
     try std.testing.expectEqual(@as(i64, 8), summary.bytes);
     try std.testing.expect(!summary.partial);
-    const cancelled: std.atomic.Value(bool) = .init(true);
-    try std.testing.expect(collect(std.mem.span(root), &cancelled).partial);
+    const canceled: std.atomic.Value(bool) = .init(true);
+    try std.testing.expect(collect(std.mem.span(root), &canceled).partial);
 }
 
 test "a counting task hands over its totals and wakes the host once" {

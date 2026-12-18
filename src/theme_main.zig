@@ -70,7 +70,7 @@ fn unwrap(io: std.Io, stage: []const u8) ![]const u8 {
 fn copyArtwork(io: std.Io, pack: packs.Pack, destination: []const u8) !void {
     if (pack.root.len == 0) return;
     // Pack icon/glyph overrides are flat directories. Preserve them when
-    // saving a customised look so its artwork does not silently disappear.
+    // saving a customized look so its artwork does not silently disappear.
     for ([_][]const u8{ "icons", "glyphs" }) |folder| {
         const source = packs.asset(a, io, pack.root, folder) catch |err| switch (err) {
             error.FileNotFound => continue,

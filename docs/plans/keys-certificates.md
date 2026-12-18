@@ -118,7 +118,7 @@ Items are identified by **public-key fingerprint**, not by path:
 Kinds, decided from content (PEM armor label, then structure; DER by ASN.1
 shape): OpenSSH private/public key, PuTTY key, PKCS#1 / SEC1 / PKCS#8 private
 key (plain or encrypted), X.509 certificate (leaf, CA, self-signed), chain or
-bundle, CSR, CRL, PKCS#12, and "unrecognised". The common "cloud `.pem`" is
+bundle, CSR, CRL, PKCS#12, and "unrecognized". The common "cloud `.pem`" is
 shown as what it is: an RSA private key usable for SSH.
 
 Ownership of a location:
@@ -245,7 +245,7 @@ locks people out of servers; a recoverable delete is the kinder default.
    list, `~/.ssh`, and an optional content sniff of small files. Check
    `std.crypto.Certificate` against the system bundle and odd certificates;
    write the tolerant walker if it rejects what users have. Confirm the
-   askpass behaviour on the oldest OpenSSH we support and for `ssh-add`.
+   askpass behavior on the oldest OpenSSH we support and for `ssh-add`.
    Survey trust-store tooling per distribution and FreeBSD. Draft the seccomp
    policy. Build a generated fixture corpus (never real keys) and a fuzz
    target for the parsers.

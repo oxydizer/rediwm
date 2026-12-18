@@ -73,7 +73,7 @@ def run():
                 configure('mini_map_hide_ms = 500\n')
                 navigate(0, 0)
                 x, y = map_box()
-                # The whole canvas fits at 60%. Its centre maps to the viewport centre at home.
+                # The whole canvas fits at 60%. Its center maps to the viewport center at home.
                 canvas_w, canvas_h = w/.6, h/.6
                 map_scale = min(220/canvas_w, 140/canvas_h)
                 cx, cy = x+canvas_w*map_scale/2, y+canvas_h*map_scale/2
@@ -118,7 +118,7 @@ def run():
                 ipc.pointer_button(272,False)
                 ipc.move_cursor(20,20)
                 ipc.action('set_zoom', {'percent':100})
-                # The zoom OSD temporarily owns the bottom-centre map's space.
+                # The zoom OSD temporarily owns the bottom-center map's space.
                 time.sleep(1.5)
                 # Settings and hot reload preserve all positions and cancel active grabs.
                 for position in ('bottom_left', 'bottom_center', 'bottom_right'):

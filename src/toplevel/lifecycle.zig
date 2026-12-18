@@ -35,7 +35,7 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
 
             toplevel.positionDuringResize();
 
-            // An acknowledgement can carry no pixel damage. Any newer
+            // An acknowledgment can carry no pixel damage. Any newer
             // pointer size waiting behind this configure still needs a frame.
             if (session.dirty and session.outstanding_configure == .none) {
                 if (session.pacing_output) |output| output.wlr_output.scheduleFrame() else toplevel.server.scheduleFrames();
@@ -122,7 +122,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     var ph_had_focus = false;
 
     if (maybe_ph) |ph_top| {
-        if (ph_top.in_world and ph_top.backend == .placeholder and !ph_top.backend.placeholder.cancelled) {
+        if (ph_top.in_world and ph_top.backend == .placeholder and !ph_top.backend.placeholder.canceled) {
             inherited_placeholder = ph_top;
             toplevel.workspace_id = ph_top.workspace_id;
             toplevel.workspace_order = ph_top.workspace_order;
@@ -346,12 +346,19 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
         toplevel.rules_resolved = false;
         toplevel.placed = false;
     }
-    if (toplevel.backend != .placeholder) {
+    if (toplevel.backend != .placeholder and !toplevel.server.greeter_mode) {
         const id = toplevel.appId();
         if (id.len > 0) {
             const geom = toplevel.clientGeometry();
             if (geom.width > 0 and geom.height > 0) {
-                window_sizes.save(toplevel.server.io, toplevel.server.environ, id, @intCast(geom.width), @intCast(geom.height));
+                const value: window_sizes.SavedSize = .{ .width = geom.width, .height = geom.height };
+                if (window_sizes.validSize(id, value)) {
+                    const server = toplevel.server;
+                    server.window_sizes.remember(id, value) catch |err|
+                        std.log.warn("cache window size: {s}", .{@errorName(err)});
+                    server.desktop_state_writes.queueSize(server.io, server.environ, id, value) catch |err|
+                        std.log.warn("queue window size: {s}", .{@errorName(err)});
+                }
             }
         }
     }

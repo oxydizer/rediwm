@@ -60,7 +60,7 @@ pub const Menu = struct {
     const separator = 7;
     const max_rows = 8;
     const Action = union(enum) {
-        /// This window only, as Super+V.
+        /// This window only, as Super+Ctrl+V.
         float_window,
         tile_window,
         /// A choice saved for the window's app (`auto_tiling.applyAppChoice`).

@@ -41,7 +41,7 @@ test "coordinator rejects transfer submissions without a payload" {
 
     try send(window, .{ .kind = .submit_job, .submit_tag = 73 });
 
-    // The failed submit is the window's own outcome, recognisable by its tag.
+    // The failed submit is the window's own outcome, recognizable by its tag.
     const record = try window_view.waitFor(support.FailedSubmit{});
     try std.testing.expectEqual(@as(u64, 73), record.submit_tag);
     try std.testing.expectEqual(
@@ -223,7 +223,7 @@ test "coordinator archive creation cancellation publishes no partial ZIP" {
     _ = try view.waitFor(support.CancelRequested{ .id = submitted.id });
     io_operation_executor.test_gate.release();
 
-    try view.waitState(submitted.id, .cancelled);
+    try view.waitState(submitted.id, .canceled);
     try std.testing.expect(!pathExists(output));
     try waitForContents(source, "archive cancellation integration test");
 }
@@ -919,14 +919,14 @@ test "a hung worker does not stall the coordinator, other jobs or window calls" 
     try window_view.sync();
 
     // Cancellation is applied while the unit is still parked: the record
-    // shows cancel_requested before the job can reach `cancelled`.
+    // shows cancel_requested before the job can reach `canceled`.
     try send(window, .{ .kind = .cancel_job, .job_id = 1 });
     _ = try window_view.waitFor(support.CancelRequested{ .id = 1 });
     try std.testing.expect(gate.parked.load(.acquire));
 
-    // The job reaches `cancelled` only once the parked unit has returned.
+    // The job reaches `canceled` only once the parked unit has returned.
     gate.release();
-    try window_view.waitState(1, .cancelled);
+    try window_view.waitState(1, .canceled);
 }
 
 test "group move refuses existing destination and moves a mixed selection into a fresh one" {
@@ -1088,7 +1088,7 @@ test "group cancellation during preparation or before mkdir leaves the source al
         try send(window, .{ .kind = .cancel_job, .job_id = id });
         _ = try view.waitFor(support.CancelRequested{ .id = id });
         gate.release();
-        try view.waitState(id, .cancelled);
+        try view.waitState(id, .canceled);
         try std.testing.expect(!pathExists(destination));
         try waitForContents(source, "original");
     }

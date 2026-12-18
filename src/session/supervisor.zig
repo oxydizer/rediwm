@@ -7,6 +7,7 @@ const c = std.c;
 const proc = @import("../system_monitor/proc.zig");
 const login_process = @import("platform").login_process;
 const sys = @import("login_sys.zig");
+const log_relay = @import("log_relay.zig");
 const publication = @import("publication.zig");
 const platform = @import("platform");
 
@@ -53,6 +54,11 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
 
     var signals = try login_process.Signals.init();
     defer signals.deinit();
+
+    const relay = try log_relay.Relay.init(options.log_fd);
+    defer relay.deinit();
+    sys.diag_fd = relay.producer;
+    defer sys.diag_fd = 2;
 
     var attempts: std.ArrayList(i64) = .empty;
     defer attempts.deinit(allocator);
@@ -101,7 +107,7 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
             };
         }
         var renderer_state: RendererState = .{};
-        const pid = spawn(allocator, options.compositor, options.env, child, options.log_fd, &signals.old_mask) catch |err| {
+        const pid = spawn(allocator, options.compositor, options.env, child, relay.producer, &signals.old_mask) catch |err| {
             sys.close(child);
             return err;
         };

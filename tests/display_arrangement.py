@@ -159,7 +159,7 @@ def run_two_outputs():
                 assert min(top["x"], under["x"]) == 0, below
                 overlap = min(top["x"] + lw, under["x"] + rw) - max(top["x"], under["x"])
                 assert overlap >= min(lw, rw) // 4, below
-                # The landscape screen centres under the portrait one.
+                # The landscape screen centers under the portrait one.
                 assert under["x"] + rw // 2 == top["x"] + lw // 2, below
                 after = wait(lambda: settings_box() if settings_box()["x"] != before["x"] else None, "settings window carried back")
                 assert (after["x"] - before["x"], after["y"] - before["y"]) == (top["x"] - moved[L]["x"], 0), (before, after)

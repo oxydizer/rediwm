@@ -11,7 +11,7 @@ const volume_properties = @import("volume_properties.zig");
 const a = std.heap.c_allocator;
 const notes = @import("notes.zig");
 const Menu = @import("menu.zig").Menu;
-const accents = [_]@import("note_store.zig").Accent{ .theme, .red, .orange, .purple, .green };
+const accents = [_]@import("note_store.zig").Accent{ .theme, .red, .orange, .purple, .green, .yellow, .blue, .pink };
 const opacities = [_]u8{ 40, 60, 80, 100 };
 
 /// Keep the original press even when the menu shifts to fit the output.
@@ -59,7 +59,7 @@ fn menuVolume(self: *const App) bool {
 
 pub fn menuLabels(self: *App) []const []const u8 {
     const icon_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Open With…"), i18n.msg("Cut"), i18n.msg("Copy"), i18n.msg("Rename"), i18n.msg("Move to Trash"), i18n.msg("Properties"), i18n.msg("Allow Launching") };
-    const desktop_labels = [_]i18n.Message{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("New Sticky Note"), i18n.msg("Add Application…"), i18n.msg("Paste"), i18n.msg("Refresh"), i18n.msg("Change Wallpaper"), i18n.msg("Desktop Settings") };
+    const desktop_labels = [_]i18n.Message{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("New Sticky Note"), i18n.msg("Add Application…"), i18n.msg("Paste"), i18n.msg("Change Wallpaper"), i18n.msg("Desktop Settings") };
     const home_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Properties") };
     const trash_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Empty Trash…"), i18n.msg("Properties") };
     if (menuVolume(self)) {
@@ -68,8 +68,8 @@ pub fn menuLabels(self: *App) []const []const u8 {
         self.menu_labels[2] = i18n.tr("Properties");
         return self.menu_labels[0..3];
     }
-    const note_labels = [_]i18n.Message{ i18n.msg("Accent colour"), i18n.msg("Background opacity"), i18n.msg("Delete Note") };
-    const accent_labels = [_]i18n.Message{ i18n.msg("Theme"), i18n.msg("Red"), i18n.msg("Orange"), i18n.msg("Purple"), i18n.msg("Green") };
+    const note_labels = [_]i18n.Message{ i18n.msg("Accent color"), i18n.msg("Background opacity"), i18n.msg("Delete Note") };
+    const accent_labels = [_]i18n.Message{ i18n.msg("Theme"), i18n.msg("Red"), i18n.msg("Orange"), i18n.msg("Purple"), i18n.msg("Green"), i18n.msg("Yellow"), i18n.msg("Blue"), i18n.msg("Pink") };
     const opacity_labels = [_]i18n.Message{ i18n.msg("40%"), i18n.msg("60%"), i18n.msg("80%"), i18n.msg("100%") };
     const messages: []const i18n.Message = switch (self.menu_page) {
         .note => &note_labels,
@@ -99,7 +99,7 @@ pub fn menuIcon(self: *App, row: usize) ?@import("ui").layout.IconId {
     return if (self.menu_icon != null)
         ([_]IconId{ .chevron_right, .grid, .cut, .copy, .edit, .trash, .view_list, .checkmark })[row]
     else
-        ([_]IconId{ .plus, .edit, .document, .grid, .paste, .refresh, .display, .settings })[row];
+        ([_]IconId{ .plus, .edit, .sticky_note, .grid, .paste, .display, .settings })[row];
 }
 
 pub fn menuHint(self: *App, row: usize) ?[]const u8 {
@@ -173,15 +173,14 @@ pub fn menuAction(self: *App, row: usize) void {
             2 => notes.create(self),
             3 => self.beginEdit(.add_app),
             4 => self.paste(),
-            5 => self.worker.requestRefresh(),
-            6 => self.host.openAppearance() catch |err| switch (err) {
+            5 => self.host.openAppearance() catch |err| switch (err) {
                 error.Unsupported => self.worker.enqueue(.{ .kind = .settings, .path = "" }),
                 else => {
                     var message: [512]u8 = undefined;
                     self.notify("{s}", .{i18n.fmt(&message, i18n.tr("Could not open Appearance: {error}"), .{ .@"error" = @errorName(err) }) catch return});
                 },
             },
-            7 => self.host.openDesktopSettings() catch |err| switch (err) {
+            6 => self.host.openDesktopSettings() catch |err| switch (err) {
                 error.Unsupported => self.worker.enqueue(.{ .kind = .settings, .path = "" }),
                 else => {
                     var message: [512]u8 = undefined;

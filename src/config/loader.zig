@@ -146,7 +146,7 @@ pub const InputConfig = struct {
     /// Hyprcursor directory id. Empty keeps the Xcursor path in `cursor_theme`.
     hyprcursor_theme: []const u8 = "",
     cursor_size: u32 = 32,
-    /// Text-caret behaviour, beside the other typing settings. Appearance
+    /// Text-caret behavior, beside the other typing settings. Appearance
     /// (`caret`, `caret_width`) is in `[theme]`. Applied through
     /// `ui.input.caret_config`; see its doc comment for the semantics of 0.
     caret_blink_ms: u32 = 1060,
@@ -233,6 +233,7 @@ pub const CompositorConfig = struct {
     taskbar_auto_hide: bool = false,
     taskbar_alignment: types.TaskbarAlignment = .center,
     focus_follows_mouse: bool = false,
+    clipboard_history: bool = false,
     // Legacy screen counts supply a zoom floor when camera_zoom_min is absent.
     canvas_columns: u32 = 3,
     canvas_rows: u32 = 3,
@@ -297,13 +298,13 @@ pub const CompositorConfig = struct {
     /// Unset keeps the `alpha` of the user's own Foot configuration.
     terminal_opacity: ?f32 = null,
     /// A window that is not the focus loses `inactive_dim_amount` of its
-    /// brightness and of its colour (`Toplevel.applyDim`).
+    /// brightness and of its color (`Toplevel.applyDim`).
     inactive_dim: bool = true,
     inactive_dim_amount: f32 = 0.08,
     /// Alt+Tab layout; circular stacks windows belonging to the same app.
     switcher_style: types.SwitcherStyle = .linear,
     switcher_opacity: f32 = 1.0,
-    /// Circular style only: paint a disc behind it, coloured by the window
+    /// Circular style only: paint a disc behind it, colored by the window
     /// chrome's own opacity and darkness settings.
     switcher_circle_bg: bool = false,
     /// Laser projection (`effects/laser.zig`): live window previews over
@@ -356,7 +357,7 @@ pub const CompositorConfig = struct {
     xwayland_native_scaling: bool = false,
     /// 0 follows the native-scaling policy; explicit factors require restart.
     xwayland_scale: f64 = 0,
-    /// Colour scheme apps are told to prefer through the Settings portal
+    /// Color scheme apps are told to prefer through the Settings portal
     /// (`session/settings_portal.zig`): dark when true, light when false.
     dark_mode: bool = false,
     /// Export the main palette to installed GTK/Qt integrations on theme changes.
@@ -480,7 +481,11 @@ pub const Config = struct {
     /// Effective config layer before REDIWM_THEME, for saving a small overlay.
     theme_config: Theme = .{},
     theme_pack: ?@import("theme_pack.zig").Pack = null,
-    /// `[taskbar_theme]`: the taskbar's own colours over the main theme's.
+    /// The `base` the config names when that pack is missing or invalid;
+    /// `theme_base` then holds the embedded fallback in use (RediWM Dark or
+    /// Light). Empty when the named pack loaded.
+    theme_missing: []const u8 = "",
+    /// `[taskbar_theme]`: the taskbar's own colors over the main theme's.
     /// Null (no section) follows the main theme. Only taskbar tokens are set.
     taskbar_theme: ?Theme = null,
     input: InputConfig = .{},
@@ -625,6 +630,16 @@ pub fn loadFromBytes(
     if (cfg.theme_base.len > 0) {
         const a = cfg.arena.allocator();
         cfg.theme_pack = @import("theme_pack.zig").find(a, io, environ, path, cfg.theme_base) catch null;
+        if (cfg.theme_pack == null) {
+            // An installed pack that went away (uninstalled, a build without
+            // share/) falls back to the embedded RediWM Light when the user
+            // asked for a light desktop, otherwise RediWM Dark.
+            const fallback = @import("ui").theme_presets.fallback(userDarkMode(bytes) orelse true);
+            log.warn("theme pack '{s}' is missing or invalid; using {s}", .{ cfg.theme_base, fallback.name });
+            cfg.theme_missing = cfg.theme_base;
+            cfg.theme_base = fallback.id;
+            cfg.theme_pack = @import("theme_pack.zig").find(a, io, environ, path, fallback.id) catch null;
+        }
         if (cfg.theme_pack) |pack| {
             cfg.theme_defaults = pack.tokens;
             cfg.theme = pack.tokens;
@@ -638,7 +653,7 @@ pub fn loadFromBytes(
                 else
                     pack.cursor_theme;
             }
-        } else log.warn("theme pack '{s}' is missing or invalid; using defaults", .{cfg.theme_base});
+        }
     }
     cfg.theme_config = cfg.theme;
     if (theme_mod.resolvePath(environ)) |theme_path| {
@@ -684,6 +699,26 @@ pub const applyWorkspaceKeybinds = loader_parse.applyWorkspaceKeybinds;
 pub const rebuildLookup = loader_parse.rebuildLookup;
 pub const finishCompositor = loader_parse.finishCompositor;
 pub const fail = loader_parse.fail;
+
+/// `[compositor] dark_mode` as the user's config sets it, if it does.
+fn userDarkMode(bytes: []const u8) ?bool {
+    var section: []const u8 = "";
+    var result: ?bool = null;
+    var lines = std.mem.splitScalar(u8, bytes, '\n');
+    while (lines.next()) |raw| {
+        const line = theme_mod.stripComment(std.mem.trim(u8, raw, " \t\r"));
+        if (line.len == 0) continue;
+        if (line[0] == '[') {
+            section = line;
+            continue;
+        }
+        if (!std.mem.eql(u8, section, "[compositor]")) continue;
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        if (!std.mem.eql(u8, std.mem.trim(u8, line[0..equals], " \t"), "dark_mode")) continue;
+        result = std.mem.eql(u8, std.mem.trim(u8, line[equals + 1 ..], " \t"), "true");
+    }
+    return result;
+}
 
 pub fn overlayThemeFile(allocator: Allocator, io: Io, theme: *Theme, path: []const u8) !void {
     const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));

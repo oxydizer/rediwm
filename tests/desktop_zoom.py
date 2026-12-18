@@ -3,17 +3,16 @@
 Set REDIWM_TEST_RENDERER=gles2 for GPU integration.
 Creates its own Wayland runtime and clients; never connects to the host desktop.
 """
-import json
 import os
 from pathlib import Path
 import re
-import shlex
-import socket
 import subprocess
 import tempfile
 import time
 
 from PIL import Image, ImageChops
+
+from ipc_client import IPCClient, spawn_compositor, stop_process
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,64 +42,72 @@ def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-zoom-test-") as tmp:
         tmp = Path(tmp)
         build_client(tmp)
-        env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS=os.environ.get("REDIWM_TEST_OUTPUTS", "1"), WLR_RENDERER=os.environ.get("REDIWM_TEST_RENDERER", "gles2"), WLR_RENDERER_ALLOW_SOFTWARE="1", REDIWM_SCALE=os.environ.get("REDIWM_TEST_SCALE", "1"), REDIWM_IPC_AUTOMATION="1")
-        config_path = tmp / "rediwm-config.toml"
-        # Protocol deltas below deliberately use the non-inverted direction.
-        # pan_speed = 1.0 keeps pan assertions below at raw screen-space motion
-        # (see the default 2x pan_speed in config/loader.zig's InputConfig).
-        config_path.write_text("[compositor]\ncamera_zoom_min = 0.25\ninactive_dim = false\n[input]\npan_speed = 1.0\n")
-        env["REDIWM_CONFIG"] = str(config_path)
-        env.pop("WAYLAND_DISPLAY", None)
-        env.pop("REDIWM_SOCKET", None)
+        wallpaper = tmp / "wallpaper.png"
+        Image.new("RGB", (8, 8), "black").save(wallpaper)
+        config = f"""[compositor]
+desktop_mode = "canvas"
+camera_zoom_min = 0.25
+inactive_dim = false
+xwayland = false
+wallpaper = "{wallpaper}"
+taskbar_items = ["left:start", "left:windows", "-right:capture", "-right:tray", "-right:transfers", "-right:battery", "-right:wifi", "-right:wired", "-right:desktop_mode", "-right:input_source", "-right:volume", "-right:clock", "-right:power"]
+taskbar_material_enabled = false
+popup_material_animated = false
+[desktop]
+enabled = false
+[input]
+pan_speed = 1.0
+[animations.taskbar_hover]
+off = true
+[animations.taskbar_press]
+off = true
+[animations.start_button]
+off = true
+"""
+        private = {key: str(tmp / key) for key in (
+            "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"
+        )}
+        private["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={tmp}/no-session-bus"
+        compositor, log = spawn_compositor(
+            tmp, config_content=config, env_extra=private,
+            scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
+            outputs=os.environ.get("REDIWM_TEST_OUTPUTS", "1"),
+        )
         client_log = tmp / "client.log"
-        command = f"exec {shlex.quote(str(tmp / 'client'))} > {shlex.quote(str(client_log))} 2>&1"
-        with (tmp / "compositor.log").open("w") as log:
-            compositor = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm"), command], env=env, stdout=log, stderr=log, start_new_session=True)
+        client = None
         other_client = None
         try:
-            socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC socket did not appear")
-            with socket.socket(socket.AF_UNIX) as sock:
-                sock.settimeout(15)
-                sock.connect(str(socket_path))
-                reader = sock.makefile("r")
-
-                def request(value):
-                    sock.sendall((json.dumps(value) + "\n").encode())
-                    response = json.loads(reader.readline())
-                    assert "Ok" in response, response
-                    return response["Ok"]
-
-                def action(name, params=None):
-                    return request({"version": 1, "command": name, "params": params or {}})
-
-                def windows():
-                    return request({'version': 1, 'command': 'windows'})["Windows"]
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.require_renderer()
+                status = ipc.get_config()
+                assert status["last_reload_result"] == "ok", status
+                ipc.wait_for("wallpaper_presented")
+                action = ipc.action
+                windows = ipc.get_windows
+                output = ipc.get_outputs()[0]
 
                 def geometry():
                     return [(w["id"], w["x"], w["y"], w["width"], w["height"]) for w in windows()]
 
                 def screenshot(name):
                     path = tmp / (name + ".png")
-                    action('screenshot', {"path": str(path)})
-                    return Image.open(path).convert("RGB")
+                    path.unlink(missing_ok=True)
+                    ipc.wait_for_frame(output=output["name"])
+                    ipc.screenshot(path=str(path), output=output["name"])
+                    with Image.open(path) as image:
+                        return image.convert("RGB")
 
                 def pointer(x, y):
-                    action('move_cursor', {"x": round(x), "y": round(y)})
+                    ipc.move_cursor(round(x), round(y))
 
-                def key(code, pressed):
-                    action('key', {"keycode": code, "pressed": pressed})
-
-                def button(code, pressed):
-                    action('pointer_button', {"button": code, "pressed": pressed})
+                key = ipc.key
+                button = ipc.pointer_button
 
                 def camera():
-                    return request({'version': 1, 'command': 'get_camera'})["Camera"]
+                    return ipc.query("get_camera")
 
                 def animations():
-                    payload = request({'version': 1, 'command': 'get_animations'})
-                    if isinstance(payload, dict):
-                        return payload.get("Animations", [])
-                    return payload
+                    return ipc.query("get_animations")
 
                 def camera_busy():
                     return any(
@@ -118,12 +125,19 @@ def run():
                     c = camera()
                     return ((x-c["x"])*c["zoom_percent"]/100, (y-c["y"])*c["zoom_percent"]/100)
 
+                empty_output = screenshot("empty-output")
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                env = dict(os.environ, **private, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
+                           REDIWM_TEST_DECORATION="server")
+                env.pop("REDIWM_SOCKET", None)
+                with client_log.open("w") as out:
+                    client = subprocess.Popen([str(tmp / "client")], env=env, stdout=out, stderr=out)
                 win = wait_for(lambda: next((w for w in windows() if w["app_id"] == "rediwm.zoom-fixture"), None), "fixture did not map")
                 wait_for(lambda: client_log.exists() and "frame 8" in client_log.read_text(), "frame callbacks not delivered")
                 # Per-window zoom uses the same levels without changing client
                 # dimensions, the desktop camera, or a second window.
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
-                other_client = subprocess.Popen([str(tmp / "client")], env=dict(env, WAYLAND_DISPLAY=display), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                other_client = subprocess.Popen([str(tmp / "client"), "--app-id", "rediwm.zoom-peer"],
+                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 other = wait_for(lambda: next((w for w in windows() if w["id"] != win["id"]), None), "second fixture did not map")
                 action('move_window_to', {"id": other["id"], "x": 800, "y": 300})
                 other_before = next(w for w in windows() if w["id"] == other["id"])
@@ -137,8 +151,28 @@ def run():
                     ox, oy = project(w["x"], w["y"])
                     return ox + x*z, oy + y*z
 
+                def widget_box(panel, path):
+                    tree = ipc.get_widget_tree(panel)["widgets"]
+                    matches = [node for node in tree if node["path"] == path]
+                    assert len(matches) == 1 and matches[0]["visible"] and not matches[0]["clipped"], (
+                        f"expected one visible {path} widget", matches
+                    )
+                    box = matches[0]["global_box"]
+                    assert box["width"] > 0 and box["height"] > 0, (path, box)
+                    return box
+
+                def titlebar_point():
+                    panel = f"window/{win['id']}"
+                    box = widget_box(panel, f"{panel}/titlebar")
+                    # The window widget tree uses world coordinates.
+                    return project(box["x"] + box["width"] / 4, box["y"] + box["height"] / 2)
+
+                def wait_geometry():
+                    ipc.wait_for("window_geometry_settled", window_id=win["id"])
+
+                wait_geometry()
                 pointer(*window_point(200, 220))
-                time.sleep(.2)
+                ipc.wait_for_frame()
                 camera_before = camera()
                 configures_before = client_log.read_text().count("configure ")
                 axis_before = client_log.read_text().count("axis ")
@@ -168,7 +202,7 @@ def run():
                 key(56, False)
                 key(125, False)
                 assert client_log.read_text().count("axis ") == axis_before, "Super+Alt wheel leaked to client"
-                request({'version': 1, 'command': 'reset_camera'})
+                action("reset_camera")
                 wait_camera()
                 assert camera() == camera_before, camera()
                 # Alt-wheel zoom produces a smooth animated transition over time.
@@ -196,7 +230,7 @@ def run():
                 action('set_anim_time', {"ms": None})
                 assert current_window()["zoom_percent"] == 100
                 # Plain titlebar wheel also zooms; horizontal wheel does not.
-                pointer(*window_point(100, 30))
+                pointer(*titlebar_point())
                 action('scroll', {"dx": 40, "dy": 0})
                 assert current_window()["zoom_percent"] == 100
                 for percent in (85,70,55):
@@ -206,26 +240,28 @@ def run():
                 wait_window_zoom()
                 # Camera and window zoom multiply, without changing world geometry.
                 world_before = geometry()
-                pointer(3, 3)
+                pointer(80, 80)
                 action('set_zoom', {"percent": 70})
                 wait_camera()
                 assert geometry() == world_before, "camera zoom moved/resized windows in the world"
-                frame = action("get_window_debug", {"id": win["id"]})["WindowDebug"]
+                frame = ipc.get_window_debug(win["id"])
                 client_top = frame["titlebar_height"]
+                client_left = frame["client_box"]["x"] - frame["chrome_box"]["x"]
                 composed = screenshot("window-and-desktop-zoom")
-                density = composed.width / 1280
+                density_x = composed.width / output["logical_width"]
+                density_y = composed.height / output["logical_height"]
                 for name, x, y, expected_x, expected_y, color in [
-                    ("main",201,client_top+180,200,180,(0,0,255)),
-                    ("child",121,client_top+90,20,10,(0,255,0)),
+                    ("main",client_left+200,client_top+180,200,180,(0,0,255)),
+                    ("child",client_left+120,client_top+90,20,10,(0,255,0)),
                 ]:
-                    pointer(3, 3)
+                    pointer(80, 80)
                     start = len(client_log.read_text())
                     px, py = window_point(x,y)
                     pointer(px,py)
                     wait_for(lambda: f"enter {name} " in client_log.read_text()[start:], "combined zoom input missing")
                     match = re.search(rf"enter {name} ([\d.]+) ([\d.]+)", client_log.read_text()[start:])
                     assert abs(float(match[1])-expected_x)<4 and abs(float(match[2])-expected_y)<4, match[0]
-                    pixel = composed.getpixel((round(px*density),round(py*density)))
+                    pixel = composed.getpixel((round(px*density_x),round(py*density_y)))
                     assert all(abs(a-b)<5 for a,b in zip(pixel,color)), (name,pixel)
                     button(272, True)
                     start = len(client_log.read_text())
@@ -236,61 +272,69 @@ def run():
                     assert abs(actual_x-expected_x-30) < 3 and abs(actual_y-expected_y-20) < 3, (name, motions)
                     button(272, False)
                 # Resetting individual zoom to 100% still respects the 55% camera.
-                pointer(3, 3)
+                pointer(80, 80)
                 action('set_zoom', {"percent":55})
                 wait_camera()
-                pointer(*window_point(100,30))
+                pointer(*titlebar_point())
                 for percent in (70,85,100):
                     action('scroll', {"dx":0,"dy":-40})
                     assert current_window()["zoom_percent"] == percent
                     assert camera()["zoom_percent"] == 55
-                pointer(3, 3)
-                time.sleep(.2)
+                pointer(80, 80)
+                wait_window_zoom()
                 full_window = screenshot("full-window-small-desktop")
                 # Client pixels follow the combined scale.
                 px,py = window_point(380,300)
-                pixel = full_window.getpixel((round(px*density),round(py*density)))
+                pixel = full_window.getpixel((round(px*density_x),round(py*density_y)))
                 assert pixel == (0,0,255), ("client pixel missing at combined zoom",pixel)
-                pointer(*window_point(100,30))
+                pointer(*titlebar_point())
                 for percent in (85,70,55):
                     action('scroll', {"dx":0,"dy":40})
                     assert current_window()["zoom_percent"] == percent
-                pointer(3, 3)
+                wait_window_zoom()
+                pointer(80, 80)
                 action('set_zoom', {"percent":70})
                 wait_camera()
                 # Moving follows camera coordinates; resizing uses the combined scale.
                 previous = current_window()
-                x,y = window_point(100,30)
+                x,y = titlebar_point()
                 pointer(x,y); button(272,True)
                 action('scroll', {"dx":0,"dy":40})
                 assert current_window()["zoom_percent"] == 55, "zoom changed during a drag"
                 pointer(x+35,y+21); button(272,False)
+                wait_geometry()
                 w = current_window()
                 assert abs(w["x"]-previous["x"]-50)<=2 and abs(w["y"]-previous["y"]-30)<=2, w
-                # Bottom-right resize at window scale .55, with desktop at .70.
-                x,y = window_point(w["width"]-1,w["height"]-1)
+                # A point just outside each live frame corner exercises the
+                # resize reach and avoids ambiguity from projected rounding.
+                frame = ipc.get_window_debug(win["id"])["chrome_box"]
+                x,y = window_point(frame["width"]+3,frame["height"]+3)
                 pointer(x,y); button(272,True)
+                grab = ipc.get_input_state()
+                assert grab["grabbed_window_id"] == win["id"] and grab["resize_edges"], (frame, (x, y), grab)
                 pointer(x+55*.70,y+33*.70); button(272,False)
                 wait_for(lambda: current_window()["width"] >= w["width"]+97, "combined zoom resize failed")
                 resized = current_window()
                 assert abs(resized["height"]-w["height"]-60)<=3, resized
                 assert resized["x"] == w["x"] and resized["y"] == w["y"], resized
-                time.sleep(.2)
+                wait_geometry()
                 # Top-left resizing keeps the opposite displayed corner fixed.
                 w = current_window()
-                x,y = window_point(1,1)
+                x,y = window_point(-3,-3)
                 pointer(x,y); button(272,True)
+                grab = ipc.get_input_state()
+                assert grab["grabbed_window_id"] == win["id"] and grab["resize_edges"], ((x, y), grab)
                 pointer(x-55*.70,y-33*.70); button(272,False)
                 wait_for(lambda: current_window()["width"] >= w["width"]+97, "top-left zoom resize failed")
                 resized = current_window()
                 assert abs(resized["height"]-w["height"]-60)<=3, resized
                 assert abs(resized["x"]-w["x"]+55)<=2 and abs(resized["y"]-w["y"]+33)<=2, (w,resized)
-                time.sleep(.2)
-                request({'version': 1, 'command': 'reset_camera'})
+                wait_geometry()
+                action("reset_camera")
                 wait_camera()
                 assert current_window()["zoom_percent"] == 55, "desktop reset discarded individual zoom"
                 # Restore the fixture for the existing desktop-camera checks.
-                pointer(*window_point(100,30))
+                pointer(*titlebar_point())
                 for percent in (70,85,100):
                     action('scroll', {"dx":0,"dy":-40})
                     assert current_window()["zoom_percent"] == percent
@@ -299,33 +343,73 @@ def run():
                 action('close_window', {"id":other["id"]})
                 other_client.wait(timeout=5)
                 wait_for(lambda: len(windows()) == 1, "second fixture not removed")
+                wait_geometry()
                 win = current_window()
                 before = geometry()
-                # Keep full-sized windows above the translucent taskbar in both captures.
-                pointer(3, 3)
-                # Wait for the taskbar's mapping/hover animations to settle.
-                time.sleep(.5)
-                normal = screenshot("100")
-                density = normal.width / 1280
-                # Compare the taskbar itself. The zoom frame sits in the
-                # work area directly above it.
-                output = action("outputs")["Outputs"][0]
-                bar_top = normal.height - round(output["bottom_exclusion"] * output["scale"])
-                bar_crop = (0, bar_top, round(900*density), normal.height)
+
+                def taskbar_layout():
+                    widgets = ipc.get_widget_tree("taskbar")["widgets"]
+                    boxes = {widget["path"]: widget["global_box"] for widget in widgets if widget["visible"]}
+                    required = {"taskbar", "taskbar/start", f"taskbar/window/{win['id']}"}
+                    assert required <= boxes.keys(), (required, boxes)
+                    return boxes
+
+                def start_is_open():
+                    return any(panel["name"] == "start_menu" and panel["open"] for panel in ipc.list_panels()["panels"])
+
+                def check_taskbar_input():
+                    box = widget_box("taskbar", "taskbar/start")
+                    x = box["x"] + box["width"] // 2
+                    y = box["y"] + box["height"] // 2
+                    hit = ipc.hit_test(x, y)
+                    assert hit["target_type"] == "taskbar" and hit["widget"] == "start_button", (box, hit)
+                    ipc.click_at(x, y)
+                    wait_for(start_is_open, "clicking Start did not open its menu")
+                    ipc.key_down_up(1)
+                    wait_for(lambda: not start_is_open(), "Escape did not dismiss Start")
+                    pointer(80, 80)
+
+                def taskbar_crop(frame, box):
+                    x, y = box["x"] - output["x"], box["y"] - output["y"]
+                    return frame.crop((
+                        round(x * density_x), round(y * density_y),
+                        round((x + box["width"]) * density_x), round((y + box["height"]) * density_y),
+                    ))
+
+                check_taskbar_input()
+                normal_layout = taskbar_layout()
+                normal = taskbar_crop(screenshot("taskbar-100"), normal_layout["taskbar"])
                 configures = client_log.read_text().count("configure ")
                 for percent in [85, 70, 55, 70, 85, 100, 55]:
                     action('set_zoom', {"percent": percent})
                     assert camera()["zoom_percent"] == percent
                     assert geometry() == before, "zoom changed world geometry"
                 wait_camera()
-                small = screenshot("55")
-                # Ignore the clock/tray, whose contents change with time.
-                assert normal.crop(bar_crop).tobytes() == small.crop(bar_crop).tobytes(), "taskbar scaled or moved"
+                zoomed_layout = taskbar_layout()
+                assert zoomed_layout == normal_layout, ("taskbar layout changed with camera zoom", normal_layout, zoomed_layout)
+
+                # The zoom feedback can affect the presented crop briefly.
+                # A fixed wallpaper and a taskbar without clock or tray give
+                # the settled pixels an independent, exact reference.
+                difference = None
+
+                def taskbar_raster_matches():
+                    nonlocal difference
+                    actual = taskbar_crop(screenshot("taskbar-55"), zoomed_layout["taskbar"])
+                    difference = ImageChops.difference(normal, actual).getbbox()
+                    return difference is None
+
+                try:
+                    wait_for(taskbar_raster_matches, "taskbar raster did not return to its baseline", timeout=4)
+                except AssertionError as error:
+                    raise AssertionError(f"{error}: differing pixels {difference}, bar {zoomed_layout['taskbar']}") from error
                 assert client_log.read_text().count("configure ") == configures, "zoom reconfigured the client"
+                check_taskbar_input()
+                assert camera()["zoom_percent"] == 55, camera()
                 # Pointer mapping into a main surface and a positioned subsurface.
                 for name, wx, wy, expected_x, expected_y in [
-                    ("main", win["x"]+1+200, win["y"]+client_top+220, 200, 220),
-                    ("child", win["x"]+1+120, win["y"]+client_top+90, 20, 10),
+                    ("main", win["x"]+client_left+200, win["y"]+client_top+220, 200, 220),
+                    ("child", win["x"]+client_left+120, win["y"]+client_top+90, 20, 10),
                 ]:
                     pointer(1200, 550)
                     start = len(client_log.read_text())
@@ -388,13 +472,13 @@ def run():
                 button(274, False)
                 assert geometry() == before
                 # Create and interact with a popup while zoomed out.
-                pointer(*window_point(1+200,55+180))
+                pointer(*window_point(client_left+200,client_top+180))
                 button(273, True); button(273, False)
                 wait_for(lambda: "popup " in client_log.read_text(), "popup did not configure")
                 match = re.search(r"popup (-?\d+) (-?\d+) (\d+) (\d+)", client_log.read_text())
                 popup_x, popup_y = int(match[1]), int(match[2])
                 start = len(client_log.read_text())
-                pointer(*window_point(1+popup_x+20,55+popup_y+20))
+                pointer(*window_point(client_left+popup_x+20,client_top+popup_y+20))
                 wait_for(lambda: "enter popup " in client_log.read_text()[start:], "popup input was not projected")
                 # Clicking inside a popup belonging to the already-focused
                 # window must not re-raise/reactivate that window: real
@@ -407,7 +491,7 @@ def run():
                 wait_for(lambda: "button 272 1" in client_log.read_text()[click_start:], "popup click was not delivered")
                 assert "configure " not in client_log.read_text()[click_start:], "clicking a popup reconfigured its own toplevel"
                 # Titlebar drag delta must be divided by zoom.
-                x, y = window_point(100,30)
+                x, y = titlebar_point()
                 pointer(x, y)
                 button(272, True)
                 pointer(x+55, y+33)
@@ -445,24 +529,25 @@ def run():
                 resized = windows()[0]
                 assert abs(resized["height"] - moved["height"] - 60) <= 2, resized
                 assert resized["x"] == moved["x"] and resized["y"] == moved["y"]
-                time.sleep(.1)
+                wait_geometry()
                 # Reset returns to 100% without moving the window back.
                 after_move = geometry()
-                request({'version': 1, 'command': 'reset_camera'})
+                action("reset_camera")
                 wait_camera()
                 assert camera()["zoom_percent"] == 100 and camera()["x"] == camera()["y"] == 0
                 assert geometry() == after_move
                 # Decoration controls and maximizing also honor individual zoom.
-                pointer(*window_point(100,30))
+                pointer(*titlebar_point())
                 for percent in (85,70,55):
                     action('scroll', {"dx":0,"dy":40})
                     assert current_window()["zoom_percent"] == percent
                 wait_window_zoom()
-                w = current_window()
-                pointer(*window_point(w["width"]-68,27))
+                panel = f"window/{win['id']}"
+                maximize = widget_box(panel, f"{panel}/maximize")
+                pointer(*project(maximize["x"] + maximize["width"] / 2, maximize["y"] + maximize["height"] / 2))
                 button(272,True); button(272,False)
                 wait_for(lambda: current_window()["is_maximized"], "scaled maximize control missed")
-                output = request({'version': 1, 'command': 'outputs'})["Outputs"][0]
+                output = ipc.get_outputs()[0]
                 wait_for(lambda: abs(current_window()["width"]*.55-output["logical_width"])<=1, "maximized window did not fill output at its zoom")
                 assert abs(current_window()["height"]*.55-(output["logical_height"]-output["bottom_exclusion"]))<=1
 
@@ -476,7 +561,7 @@ def run():
 
                 def set_fullscreen(enabled):
                     action("fullscreen_window", {"id": win["id"]})
-                    wait_for(lambda: action("get_window_debug", {"id": win["id"]})["WindowDebug"]["fullscreen"] == enabled,
+                    wait_for(lambda: ipc.get_window_debug(win["id"])["fullscreen"] == enabled,
                              f"fullscreen state did not become {enabled}")
                     action("wait_for", {"condition": {"window_geometry_settled": {"id": win["id"]}}, "timeout_ms": 5000})
 
@@ -495,7 +580,7 @@ def run():
                 x = output["x"] + output["logical_width"] // 2
                 y = output["y"] + output["logical_height"] // 2
                 pointer(x, y)
-                assert action("hit_test", {"x": x, "y": y})["HitTest"]["window_id"] == win["id"]
+                assert ipc.hit_test(x, y)["window_id"] == win["id"]
                 check_swipe(3, 0, 0)
                 check_edge_pan(False)
 
@@ -518,19 +603,23 @@ def run():
                     key(44, False)
                     key(125, False)
 
-                def undo_label(name):
-                    frame = screenshot(name)
+                def undo_crop(frame):
                     width, height = frame.size
-                    scale = float(env["REDIWM_SCALE"])
                     center = width // 2
-                    return frame.crop((center - round(118 * scale), height - round(150 * scale),
-                                       center + round(118 * scale), height - round(55 * scale)))
+                    bottom = height - round(output["bottom_exclusion"] * density_y)
+                    # The notice is in the bottom center of the work area.
+                    return frame.crop((center - round(118 * density_x), bottom - round(106 * density_y),
+                                       center + round(118 * density_x), bottom - round(11 * density_y)))
+
+                def undo_label(name):
+                    return undo_crop(screenshot(name))
 
                 action("reset_camera")
                 wait_camera()
                 pointer(x, y)
-                time.sleep(1.5)
-                baseline = undo_label("undo-baseline")
+                baseline = undo_crop(empty_output)
+                wait_for(lambda: ImageChops.difference(baseline, undo_label("undo-baseline")).getbbox() is None,
+                         "camera feedback did not clear before undo")
                 action("set_zoom", {"percent": 70})
                 wait_camera()
                 assert camera()["zoom_percent"] == 70
@@ -543,26 +632,20 @@ def run():
                 assert ImageChops.difference(restored, empty).getbbox(), "empty undo reused the success label"
                 assert ImageChops.difference(restored, baseline).getbbox(), "successful undo feedback was missing"
                 assert ImageChops.difference(empty, baseline).getbbox(), "empty undo feedback was missing"
-                time.sleep(1.5)
-                assert ImageChops.difference(baseline, undo_label("undo-cleared")).getbbox() is None, "undo feedback did not clear"
+                wait_for(lambda: ImageChops.difference(baseline, undo_label("undo-cleared")).getbbox() is None,
+                         "undo feedback did not clear")
                 print("Undo confirmations after a restore and with an empty history passed")
                 print("desktop/window zoom: levels, isolation, geometry, pixels, taskbar, configure stability, frames, input, Alt-wheel, subsurface, popup, pan, dragging, resizing, fullscreen swipe and edge-pan suppression, and cleanup passed")
         except Exception:
-            print((tmp / "compositor.log").read_text()[-2500:])
+            print(Path(log.name).read_text()[-2500:])
             if client_log.exists():
                 print(client_log.read_text()[-3000:])
             raise
         finally:
-            if other_client is not None and other_client.poll() is None:
-                other_client.terminate()
-                other_client.wait(timeout=5)
-            # Entire process group was created by this test.
-            import signal
-            try:
-                os.killpg(compositor.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            compositor.wait(timeout=5)
+            for process in (other_client, client, compositor):
+                if process is not None and process.poll() is None:
+                    stop_process(process)
+            log.close()
 
 
 if __name__ == "__main__":

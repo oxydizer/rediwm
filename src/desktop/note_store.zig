@@ -11,7 +11,7 @@ const output_limit = 1024;
 const file_limit = max_notes * (6 * (title_limit + body_limit + output_limit) + 512);
 const version = 1;
 
-pub const Accent = enum { theme, red, orange, purple, green };
+pub const Accent = enum { theme, red, orange, purple, green, yellow, blue, pink };
 
 pub const Record = struct {
     id: u64,

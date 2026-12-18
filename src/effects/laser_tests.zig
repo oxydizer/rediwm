@@ -268,11 +268,11 @@ test "the rim follows rounded corners and curtains end on the arcs" {
     const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = radius }, 1).?;
     // No curtain or rim vertex reaches the square corner outside the rounded
     // surface.
-    const centre: laser.Point = .{ rect.x + radius, rect.y + radius };
+    const center: laser.Point = .{ rect.x + radius, rect.y + radius };
     for (g.mesh.vertices[0..g.mesh.count]) |v| {
         const p = worldPoint(g, v);
         if (p[0] < rect.x + radius - 0.01 and p[1] < rect.y + radius - 0.01) {
-            const d = std.math.hypot(p[0] - centre[0], p[1] - centre[1]);
+            const d = std.math.hypot(p[0] - center[0], p[1] - center[1]);
             try expect(d >= radius - laser.aa_margin - 0.01);
         }
     }
@@ -311,7 +311,7 @@ test "opening smoke shares its midpoint and trace never emits a ray" {
     }
 }
 
-test "gold rim remains when the trace is off and is independent of smoke" {
+test "outer rim remains when the trace is off and is independent of smoke" {
     const ap = laser.aperture(trigger, .bottom);
     const rect = surfaceFor(.bottom, false);
     const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .beams = false, .outline_phase = 0.5 };
@@ -324,4 +324,20 @@ test "gold rim remains when the trace is off and is independent of smoke" {
     const still = laser.beam(ap, rect, settled, 1).?;
     try expectEqual([4]f32{ -1, -1, -1, 0 }, still.mesh.motion);
     try std.testing.expectEqualSlices([4]f32, moving.mesh.vertices[0..moving.mesh.count], still.mesh.vertices[0..still.mesh.count]);
+}
+
+test "outer rim accent is independent of the smoke color" {
+    const ap = laser.aperture(trigger, .bottom);
+    const rect = surfaceFor(.bottom, false);
+    const smoke: [3]f32 = .{ 0.12, 0.16, 0.20 };
+    const red: [3]f32 = .{ 0.9, 0.1, 0.2 };
+    const blue: [3]f32 = .{ 0.1, 0.3, 0.9 };
+    const before = laser.beam(ap, rect, .{ .color = smoke, .rim_color = red }, 1).?;
+    const after = laser.beam(ap, rect, .{ .color = smoke, .rim_color = blue }, 1).?;
+    try expectEqual(red, before.mesh.color[0..3].*);
+    try expectEqual(blue, after.mesh.color[0..3].*);
+    try expectEqual(before.mesh.core_color, after.mesh.core_color);
+    const old_smoke = laser.smoke(ap, rect, 0, smoke, 1, 0).?;
+    try expectEqual(old_smoke.mesh.core_color, after.mesh.core_color);
+    try expectApprox(std.math.lerp(smoke[0], laser.coreColor(smoke)[0], 0.32), after.mesh.core_color[0], 0.0001);
 }

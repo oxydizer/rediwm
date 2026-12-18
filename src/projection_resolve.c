@@ -36,7 +36,7 @@ static void resolve_effect_region(struct rediwm_glass_region *region, struct red
   }
 }
 
-// A clip's size, radii, border or colour changed: its views did not move, so
+// A clip's size, radii, border or color changed: its views did not move, so
 // nothing else tells wlroots that the corner arcs and the ring need repainting.
 // The zone is the frame's rim, as wide as the largest radius plus the border and
 // a margin; where the frame is thinner than twice that it is the whole box.
@@ -108,6 +108,8 @@ static void damage_clip_change(struct rediwm_projection *p, uint64_t home, const
 struct walk {
   double x, y;
   bool enabled, inert;
+  bool popup;
+  struct wl_list *popup_items;
   uint64_t home_output;
   struct wlr_box viewport;
   float surface_opacity;
@@ -121,6 +123,7 @@ struct walk {
 static void apply_tree(struct rediwm_projection *p, struct tree_props *props, struct walk *w,
                        struct rediwm_clip *here, struct rediwm_shadow *cast) {
   if (!props) return;
+  if (props->popup) w->popup = true;
   // Each hybrid zone has a camera in the output layout. Source nodes keep
   // their client and layout coordinates, including during pointer grabs.
   if (props->viewport.width) {
@@ -177,8 +180,10 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
   if (l->inert != w->inert) l->inert = w->inert;
   if (l->own != own) l->own = own;
   l->group = g;
-  // Flattened leaves within each group retain the source's paint order.
-  wl_list_insert(g->items.prev, &l->paint);
+  // Retain source order within each partition. Popups paint after the
+  // owning group's decorations, including late-created chrome overlays.
+  struct wl_list *items = w->popup ? w->popup_items : &g->items;
+  wl_list_insert(items->prev, &l->paint);
   struct rediwm_item *item = &l->item;
   item->enabled = enabled;
   item->home_output = w->home_output;
@@ -368,6 +373,9 @@ void projection_resolve(struct rediwm_projection *p, double z, double cx, double
       g->pane = props ? props->pane : 0;
       g->home_output = props ? props->home_output : 0;
       struct walk w = base;
+      struct wl_list popup_items;
+      wl_list_init(&popup_items);
+      w.popup_items = &popup_items;
       // The fixed subtree is laid out as is; everything else follows the camera.
       if (world && fixed && node == &fixed->node) w.t = identity;
       g->resolved = true;
@@ -375,6 +383,7 @@ void projection_resolve(struct rediwm_projection *p, double z, double cx, double
       g->touched = true;
       g->has_effect = false;
       resolve_own(p, g, node, &w);
+      wl_list_insert_list(g->items.prev, &popup_items);
     }
   }
 }

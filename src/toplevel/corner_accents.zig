@@ -49,7 +49,7 @@ pub fn wakeCornerAccents(toplevel: *Toplevel) void {
 
 fn retarget(toplevel: *Toplevel, now_ms: i64) void {
     const input = &toplevel.server.input;
-    // The grab, rather than pending client configure acknowledgements, owns
+    // The grab, rather than pending client configure acknowledgments, owns
     // the feedback. This also includes automatic-tile split resizing.
     const resizing = input.cursor_mode == .resize and input.grabbed_toplevel == toplevel;
     const target: f32 = if (resizing) ui.theme.global.window_corner_resize_extra else 0;
@@ -197,7 +197,7 @@ fn paint(buffer: *PanelBuffer, memo: Memo, polygon: ?ui.window_shape.Resolved, r
     const casing_cut = stroke_end + case * (1 + cut * std.math.sqrt2);
     const end_scale = memo.scale / @sqrt(1 + cut * cut);
     // Its ink ends half a device pixel beyond either side.
-    const centre = -(inset + band / 2);
+    const center = -(inset + band / 2);
     const half = band / 2 + 0.5 / memo.scale;
     const stride: usize = @intCast(buffer.width);
     // A raster outlives a resize, so it must not depend on where the frame's far
@@ -217,7 +217,7 @@ fn paint(buffer: *PanelBuffer, memo: Memo, polygon: ?ui.window_shape.Resolved, r
             const distance: f32 = if (polygon) |shape| @floatCast(ui.window_shape.sdPolygon(shape, @as(f64, px) + @as(f64, @floatFromInt(x)), world_y)) else ui.sdf.sdRoundedBox(along_x, along_y, 0, 0, box, box, capped);
             // Most of the square is clear of the band, and a distance changes by
             // at most one per pixel: skip to where the band can next be.
-            const clear = (@abs(distance - centre) - half) * memo.scale - 1e-3;
+            const clear = (@abs(distance - center) - half) * memo.scale - 1e-3;
             if (clear >= 0) {
                 dx += @intFromFloat(clear);
                 continue;

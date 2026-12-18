@@ -26,7 +26,7 @@ pub fn main(init: std.process.Init) u8 {
     platform.process.ignoreBrokenPipes();
     _ = c.umask(0o077);
     // No run may hang Settings: the page has its own deadline, but a root
-    // process cannot be signalled by it.
+    // process cannot be signaled by it.
     _ = c.alarm(90);
     const args = init.minimal.args.vector;
     if (args.len != 2) return fail("usage: rediwm-firewall-helper read|manage|sync");

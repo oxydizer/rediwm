@@ -56,7 +56,7 @@ time.sleep(60)
                     ready = json.loads(parent.recv(16384))
                     assert ready['WAYLAND_DISPLAY'].startswith('wayland-'), ready
                     assert ready['DISPLAY'] == '', ready
-                    # Withhold publication acknowledgement. The compositor must
+                    # Withhold publication acknowledgment. The compositor must
                     # already present the desktop and handle input/IPC; neither
                     # initial commands nor autostart may launch during the wait.
                     with IPCClient(ready['REDIWM_SOCKET'], timeout=2) as ipc:
@@ -68,7 +68,7 @@ time.sleep(60)
                         assert ipc.get_perf()['startup']['first_input_ns'] > 0
                         time.sleep(.5)
                         assert ipc.get_perf()['startup']['session_ready_ns'] == 0
-                    assert not select.select([receiver], [], [], .1)[0], 'autostart preceded readiness acknowledgement'
+                    assert not select.select([receiver], [], [], .1)[0], 'autostart preceded readiness acknowledgment'
                     parent.send(b'ready')
                     launched = json.loads(receiver.recv(8192))
                     assert launched['wayland'] == ready['WAYLAND_DISPLAY'], launched

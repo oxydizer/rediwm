@@ -342,8 +342,8 @@ test "Files follows config edits, theme overrides and file removal" {
     try std.testing.expectEqualStrings("Liberation Sans", update1.value.font);
 }
 
-test "Files keeps theme colours and font names alive after parsing" {
-    var theme_path = "/tmp/rediwm-colour-theme-XXXXXX".*;
+test "Files keeps theme colors and font names alive after parsing" {
+    var theme_path = "/tmp/rediwm-color-theme-XXXXXX".*;
     const fd = c.mkstemp(&theme_path);
     try std.testing.expect(fd >= 0);
     defer _ = c.close(fd);

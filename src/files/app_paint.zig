@@ -45,8 +45,10 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
     // The sliding hover chip sits below the button ink.
     renderToolbarChip(self, cr);
     self.renderToolbarHover(cr);
+    @import("app_search_filter_ui.zig").paintControls(self, cr);
     for (std.meta.tags(header.Action)) |action| {
         if (!self.toolbarButtonVisible(action)) continue;
+        if (action == .search and @import("app_search_filter_ui.zig").visible(self)) continue;
         const bounds = header.rect(self.w, self.trashContext(), action);
         if (bounds.w == 0) continue;
         var button_layer = shell_ui.Layer.beginVisible(cr, bounds.ui()) orelse continue;
@@ -112,6 +114,19 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
 fn renderToolbarChip(self: *App, cr: *c.cairo_t) void {
     const hover = self.toolbar_hover;
     if (hover.opacity > 0) {
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        // The old toolbar chip may still be fading out as Search opens.
+        // Do not carry its animation across the search field's focus rim.
+        if (@import("app_search_filter_ui.zig").visible(self)) {
+            const bar = header.field(self.w, self.trashContext());
+            const right = bar.x + bar.w;
+            const height: f64 = @floatFromInt(self.contentTop());
+            c.cairo_new_path(cr);
+            c.cairo_rectangle(cr, 0, 0, bar.x, height);
+            c.cairo_rectangle(cr, right, 0, @as(f64, @floatFromInt(self.w)) - right, height);
+            c.cairo_clip(cr);
+        }
         const frame = hover.frame;
         if (shell_ui.Layer.beginVisible(cr, .{ .x = frame[0], .y = frame[1], .w = frame[2], .h = frame[3] })) |value| {
             var layer = value;
@@ -129,6 +144,7 @@ pub fn renderToolbarHover(self: *App, cr: *c.cairo_t) void {
     if (!ui_theme.global.button_hover_glow_enabled) return;
     for (std.meta.tags(header.Action)) |action| {
         if (!self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action)) continue;
+        if (action == .search and @import("app_search_filter_ui.zig").visible(self)) continue;
         const action_rect = header.rect(self.w, self.trashContext(), action);
         if (action_rect.w == 0) continue;
         const sample = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
@@ -191,13 +207,14 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             // A quick listing never shows this; see `scan_notice_delay_ms`.
             if (self.scan_notice_shown) {
                 setSource(cr, ui_theme.global.window_fg);
-                drawText(cr, if (self.recursive_search_active) tr("Searching subfolders…") else tr("Scanning folder..."), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
+                drawText(cr, if (self.recursive_filter_criteria != null) tr("Searching…") else if (self.recursive_search_active) tr("Searching subfolders…") else tr("Scanning folder..."), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
             }
         } else if (awaiting) {
             // Nothing until the listing decides between Git View and File View.
         } else if (self.items.items.len == 0) {
             setSource(cr, ui_theme.global.window_fg);
-            drawText(cr, if (@import("app_torrent_browse.zig").emptyText(self)) |text| text else if (self.search.text.items.len > 0 or self.folders_only) tr("No matching items") else if (self.changedOnly()) tr("No changed files") else if (self.isRecent()) tr("No recent files") else tr("This folder is empty"), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
+            drawText(cr, if (@import("app_torrent_browse.zig").emptyText(self)) |text| text else if (self.search.text.items.len > 0 or self.folders_only or
+                (@import("app_search_filter_ui.zig").visible(self) and self.search_filters.hasAny())) tr("No matching items") else if (self.changedOnly()) tr("No changed files") else if (self.isRecent()) tr("No recent files") else tr("This folder is empty"), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
         } else {
             self.renderFileItems(cr, viewport_h);
         }
@@ -216,6 +233,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     self.renderScrollbar(cr);
 
     // 5. Status Bar
+    self.search_status_icons = null;
     if (self.chooser != null) self.renderChooser(cr) else self.renderStatusBar(cr, h_f);
     self.renderTerminal(cr);
 
@@ -224,11 +242,13 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         @import("app_chooser_completion.zig").layout(self) == null) self.renderFilenameTip(cr);
     self.renderPermissionTip(cr);
     self.renderPlaylistTip(cr);
+    @import("app_search_footer.zig").renderTip(self, cr);
     @import("app_chooser_completion.zig").render(self, cr);
     if (self.menu != null) self.renderMenu(cr);
     if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null) self.renderTorrentTip(cr);
 
     // 6. Modal Dialog
+    @import("app_search_filter_ui.zig").paintPopup(self, cr);
     if (self.dialog != null) {
         self.renderDialog(cr);
     }
@@ -352,7 +372,8 @@ pub fn renderLocationBar(self: *App, cr: *c.cairo_t, x: f64, y: f64, w: f64, h: 
         _ = self.breadcrumbs(cr, null);
         return;
     }
-    const is_focused = if (self.search_visible) self.focus == .search else self.focus == .location_bar;
+    const is_focused = if (self.search_visible) self.focus == .search and
+        !@import("app_search_filter_ui.zig").hasControlFocus(self) and !@import("app_search_filter_ui.zig").popupOpen(self) else self.focus == .location_bar;
     self.renderEditor(cr, if (self.search_visible) &self.search else &self.location, .{ .x = x, .y = y, .w = w, .h = h }, is_focused, self.search_visible);
 }
 
@@ -361,11 +382,15 @@ pub const textArea = editor_field.textArea;
 
 /// The active editor's text area, for pointer hit testing.
 pub fn editorTextArea(self: *App) header.Rect {
+    const filter_ui = @import("app_search_filter_ui.zig");
+    if (filter_ui.popupOpen(self)) return textArea(self.editorRect(), false, false);
+    if (self.dialog == null and self.focus == .search) if (filter_ui.geometry(self)) |geo| return geo.name;
     const search = if (self.dialog) |dlg| dlg.kind == .open_with else self.focus == .search;
     return textArea(self.editorRect(), search, if (self.activeEditor()) |edit| isHeaderEditor(self, edit) else false);
 }
 
 pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
+    if (@import("app_search_filter_ui.zig").cursor(self, x, y)) |cursor| return cursor;
     if (@import("app_chooser_completion.zig").covers(self, x, y)) return "default";
     if (@import("app_audio_playlist.zig").cursor(self)) |cursor| return cursor;
     if (self.terminal.resize != null or self.overTerminalDivider(x, y)) return "row-resize";
@@ -477,6 +502,7 @@ pub fn dialogFieldTraceRect(self: *App) ?header.Rect {
 }
 
 pub fn editorRect(self: *App) header.Rect {
+    if (@import("app_search_filter_ui.zig").editorRect(self)) |rect| return rect;
     if (self.renameCard()) |card| return card.field;
     if (self.dialog) |dlg| if (dlg.kind == .create_archive)
         return @import("app_archive_create.zig").fieldRect(self);
@@ -567,6 +593,7 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
         .preedit = if (self.preedit_editor == edit) self.preedit.items else "",
         .ghost_suffix = ghost.suffix,
         .ghost_slash = ghost.slash,
+        .text_area = if (edit == &self.search) if (@import("app_search_filter_ui.zig").geometry(self)) |geo| geo.name else null else null,
     });
 }
 
@@ -588,25 +615,39 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
     c.cairo_line_to(cr, w_f, y + 0.5);
     c.cairo_stroke(cr);
 
+    const search_footer = @import("app_search_footer.zig");
+    const app_layout = @import("app_layout.zig");
+    const bar: header.Rect = .{ .x = x0, .y = y, .w = w_f - x0, .h = bar_h };
+    const baseline = y + 17;
+    const size = shell_ui.statusSize();
+    const terminal_x = self.terminalControl(0).x;
+
     var status_buf: [256]u8 = undefined;
     var torrent_buf: [4400]u8 = undefined;
+    var notice_buf: [256]u8 = undefined;
     var status_text: []const u8 = "";
-
+    var notice: []const u8 = "";
+    var notice_ink = accent;
     if (self.status_notice != null and nowMs() < self.status_notice_until) {
-        if (self.status_is_error) {
-            setSource(cr, ui_theme.global.danger);
-        } else {
-            setSource(cr, accent);
-        }
-        status_text = self.status_notice.?;
+        notice = self.status_notice.?;
+        if (self.status_is_error) notice_ink = ui_theme.global.danger;
     } else if (self.error_message) |err| {
-        setSource(cr, ui_theme.global.danger);
-        status_text = i18n.fmt(&status_buf, tr("Error: {value}"), .{ .value = err }) catch err;
+        notice = i18n.fmt(&notice_buf, tr("Error: {value}"), .{ .value = err }) catch err;
+        notice_ink = ui_theme.global.danger;
+    }
+
+    const searching = search_footer.active(self);
+    if (searching) {
+        var matches: usize = 0;
+        for (self.items.items) |item| {
+            if (!item.missing and !item.transfer_ghost) matches += 1;
+        }
+        const progress: search_footer.Progress =
+            if (self.recursive_search_truncated or self.recursive_search_failed) .partial else if (self.recursive_search_paused) .more else if (self.recursive_search_running or self.loading) .pending else .complete;
+        status_text = search_footer.matchCount(&status_buf, matches, progress);
     } else if (@import("app_torrent_browse.zig").statusText(self, &torrent_buf)) |text| {
-        setSource(cr, ui_theme.global.window_fg);
         status_text = text;
     } else {
-        setSource(cr, ui_theme.global.window_fg);
         var sel_count: usize = 0;
         var sel_bytes: i64 = 0;
         for (self.items.items) |item| {
@@ -615,7 +656,6 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
                 if (!item.is_dir) sel_bytes += item.bytes;
             }
         }
-
         if (sel_count > 0) {
             var size_buf: [64]u8 = undefined;
             const size_text = formatSize(sel_bytes, &size_buf);
@@ -627,62 +667,71 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
         }
     }
 
-    // Playback access while the sidebar is hidden: the playlist icon and
-    // the track's file name (no artist metadata exists), before the status.
-    var status_x = x0 + 14;
-    if (@import("app_layout.zig").statusMediaRect(self)) |_| {
-        c.cairo_save(cr);
-        defer c.cairo_restore(cr);
-        setSource(cr, ui_theme.global.window_fg);
+    const count_rect = search_footer.countRect(bar, terminal_x, measureText(cr, status_text, size, false));
+    const media_limit = count_rect.x - search_footer.gap;
+    setSource(cr, ui_theme.global.window_fg);
+
+    // Reserve the existing playback access and names before considering any
+    // duplicate search criteria. Those duplicates yield space first.
+    var left = x0 + 14;
+    const separator = " · ";
+    const sep_w = measureText(cr, separator, size, false);
+    if (app_layout.statusMediaRect(self) != null) {
         if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x0 + 4), .y = @floatCast(y + 5), .w = 16, .h = 16 })) |icon_layer| {
             var layer = icon_layer;
             layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .view_list, .color = ui_theme.global.window_fg });
             layer.finish();
         }
-        status_x = x0 + 26;
-        const separator = " · ";
-        const sep_w = measureText(cr, separator, shell_ui.statusSize(), false);
-        const status_w = measureText(cr, status_text, shell_ui.statusSize(), false);
-        const baseline = y + 17;
-        const end = w_f - 52;
-        drawText(cr, separator, status_x, baseline, shell_ui.statusSize(), false);
-        status_x += sep_w;
-        // The filesystem status keeps priority: the label yields first.
-        const song_max = end - status_x - status_w - sep_w;
+        left = x0 + 26;
+        const song_max = media_limit - left - sep_w;
         if (song_max >= 24) {
             const song = std.fs.path.basename(self.audio_state.file());
-            const song_w = @min(measureText(cr, song, shell_ui.statusSize(), false), song_max);
-            drawEllipsis(cr, song, status_x, baseline, song_max, shell_ui.statusSize(), false);
-            status_x += song_w + sep_w;
-            drawText(cr, separator, status_x - sep_w, baseline, shell_ui.statusSize(), false);
+            drawText(cr, separator, left, baseline, size, false);
+            left += sep_w;
+            drawEllipsis(cr, song, left, baseline, song_max, size, false);
+            left += @min(measureText(cr, song, size, false), song_max) + search_footer.gap;
         }
     }
 
-    // The queue's source folder while playlist mode shows: a note icon and
-    // the basename after the filesystem status, which keeps priority — the
-    // basename ellipsizes first, and the segment hides when nothing fits.
-    // The full path rides a tooltip.
     self.playlist_status_rect = null;
-    const status_separator = " · ";
     var playlist_source: []const u8 = "";
     if (@import("app_audio_playlist.zig").mode(self)) {
         if (self.audio_bar.playlist) |list| {
             if (list.count() > 0) playlist_source = std.fs.path.dirname(list.path(0)) orelse "";
         }
     }
-    if (@import("app_layout.zig").playlistStatusGeometry(self, playlist_source, status_x, measureText(cr, status_text, shell_ui.statusSize(), false), measureText(cr, status_separator, shell_ui.statusSize(), false))) |segment| {
-        setSource(cr, ui_theme.global.window_fg);
-        drawText(cr, status_separator, segment.x, y + 17, shell_ui.statusSize(), false);
+    if (app_layout.playlistStatusGeometry(self, playlist_source, left, media_limit)) |segment| {
         if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(segment.icon_x), .y = @floatCast(y + 5), .w = 16, .h = 16 })) |icon_layer| {
             var layer = icon_layer;
             layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .music, .color = ui_theme.global.window_fg });
             layer.finish();
         }
-        drawEllipsis(cr, std.fs.path.basename(playlist_source), segment.text_x, y + 17, segment.text_w, shell_ui.statusSize(), false);
-        self.playlist_status_rect = .{ .x = segment.x, .y = y, .w = (w_f - 52) - segment.x, .h = bar_h };
+        const basename = std.fs.path.basename(playlist_source);
+        drawEllipsis(cr, basename, segment.text_x, baseline, segment.text_w, size, false);
+        const end = segment.text_x + @min(measureText(cr, basename, size, false), segment.text_w);
+        self.playlist_status_rect = .{ .x = left, .y = y, .w = end - left, .h = bar_h };
+        left = end + search_footer.gap;
+    }
+    if (notice.len != 0 and media_limit > left) {
+        const room = media_limit - left;
+        setSource(cr, notice_ink);
+        drawEllipsis(cr, notice, left, baseline, room, size, false);
+        left += @min(measureText(cr, notice, size, false), room) + search_footer.gap;
+        setSource(cr, ui_theme.global.window_fg);
     }
 
-    drawEllipsis(cr, status_text, status_x, y + 17, @max(0, w_f - 52 - status_x), shell_ui.statusSize(), false);
+    if (searching and self.search_filters.hasAny()) {
+        var summary_buf: [4608]u8 = undefined;
+        const summary = self.search_filters.summary(&summary_buf) orelse "";
+        if (search_footer.criteriaGeometry(count_rect, left, measureText(cr, summary, size, false), self.search_filters.kinds())) |geometry| {
+            switch (geometry) {
+                .summary => |x| drawText(cr, summary, x, baseline, size, false),
+                .icons => |icons| search_footer.paintIcons(self, cr, icons),
+            }
+        }
+    }
+
+    drawEllipsis(cr, status_text, count_rect.x, baseline, count_rect.w, size, false);
 }
 
 pub fn renderDialog(self: *App, cr: *c.cairo_t) void {

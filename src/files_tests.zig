@@ -45,6 +45,7 @@ test {
     _ = @import("files/chooser_completion_tests.zig");
     _ = @import("files/editor.zig");
     _ = @import("files/editor_field.zig");
+    _ = @import("files/app_search_filter_ui.zig");
     _ = @import("files/thumb_decode.zig");
     _ = @import("files/search_scope.zig");
     _ = @import("files/search_sessions.zig");

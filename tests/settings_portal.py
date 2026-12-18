@@ -90,7 +90,7 @@ def test_backend(tmp_dir, config_path, ipc):
     assert globbed == everything, globbed
     other = busctl(BACKEND, IMPL_IFACE, "ReadAll", "as", 1, "org.gnome.*").stdout.strip()
     assert other == "a{sa{sv}} 0", other
-    print("2. ReadAll honours empty, exact and trailing-* namespace patterns")
+    print("2. ReadAll honors empty, exact and trailing-* namespace patterns")
 
     missing = busctl(BACKEND, IMPL_IFACE, "Read", "ss", "org.gnome.desktop.interface", "gtk-theme", check=False)
     assert missing.returncode != 0 and "Requested setting not found" in missing.stderr, missing

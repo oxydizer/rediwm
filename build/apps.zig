@@ -14,6 +14,8 @@ pub const Apps = struct {
     images: *std.Build.Step.Compile,
     monitor: *std.Build.Step.Compile,
     calculator: *std.Build.Step.Compile,
+    widget_factory: *std.Build.Step.Compile,
+    theme_editor: *std.Build.Step.Compile,
     clock: *std.Build.Step.Compile,
     rediterm: *std.Build.Step.Compile,
     editor: *std.Build.Step.Compile,
@@ -150,6 +152,10 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
 
     const monitor = utility(ctx, "monitor", "system_monitor", "System Monitor");
     const calculator = utility(ctx, "calculator", "calculator", "Calculator");
+    // Every shared control in every state, for theme authors and the theme editor.
+    const widget_factory = utility(ctx, "widget-factory", "widget_factory", "Widget Factory");
+    // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
+    const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
     const clock = utility(ctx, "clock", "clock", "Clock");
 
     // RediTerm runs the Files terminal engine and its PTY helper.
@@ -227,7 +233,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     share_picker.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
 
 /// App-kit utilities have matching desktop IDs, executable and icon names.

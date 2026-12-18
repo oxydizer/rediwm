@@ -292,7 +292,7 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
 
 /// A press on a tab that may become a reorder. The owner feeds it the pointer
 /// (`press`, `motion`, `release`) and paints each visible tab at `rect`, so the
-/// dragged tab follows the pointer and its neighbours step aside. Nothing is
+/// dragged tab follows the pointer and its neighbors step aside. Nothing is
 /// reordered until `release` returns the final index; the owner then moves the
 /// tab (a window group, or an app told over the protocol).
 pub const Drag = struct {
@@ -321,7 +321,7 @@ pub const Drag = struct {
     pub fn pressed(drag: Drag) bool {
         return drag.id != 0;
     }
-    /// True once the pointer has travelled past the threshold.
+    /// True once the pointer has traveled past the threshold.
     pub fn dragging(drag: Drag) bool {
         return drag.id != 0 and drag.moved;
     }
@@ -373,8 +373,8 @@ pub const Drag = struct {
     pub fn rawTarget(drag: Drag, layout: Geometry) usize {
         if (layout.count == 0) return drag.from;
         const pitch = layout.pitch();
-        const centre = drag.x - drag.grab + (pitch - 4) / 2;
-        const slot = @floor((centre - layout.start()) / pitch);
+        const center = drag.x - drag.grab + (pitch - 4) / 2;
+        const slot = @floor((center - layout.start()) / pitch);
         const last: f32 = @floatFromInt(layout.count - 1);
         return layout.first + @as(usize, @intFromFloat(std.math.clamp(slot, 0, last)));
     }

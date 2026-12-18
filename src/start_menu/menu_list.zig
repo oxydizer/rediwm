@@ -32,7 +32,7 @@ pub fn commandMode(menu: *const StartMenu) bool {
     return commands.commandQuery(menu.model.query.items) != null;
 }
 
-/// The centred launcher's All list sits two to a line.
+/// The centered launcher's All list sits two to a line.
 pub fn twoColumns(menu: *const StartMenu) bool {
     return menu.mode == .launcher and menu.model.query.items.len == 0;
 }

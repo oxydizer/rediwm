@@ -18,7 +18,7 @@ graphical Plymouth splash (`splash` on the kernel command line).
 ## The RediWM splash themes
 
 RediWM installs a Plymouth theme for each built-in theme with neumorphic
-relief, in that theme's colours: a raised disc with the RediWM logo, an inset
+relief, in that theme's colors: a raised disc with the RediWM logo, an inset
 progress groove, and an inset field when the disk asks for a password. They
 are named `rediwm-<theme>`:
 
@@ -71,10 +71,11 @@ Then add to the kernel command line:
   level. Set it to the `sdr_white` of the display in RediWM (see
   [Configuration](Configuration.md)), so the splash and the desktop match.
 
-For a takeover without a modeset, the login screen also needs the desktop's
-display mode and HDR state; see the HDR section of
-[Configuration](Configuration.md) (`greeter.toml`). Turn HDR on in RediWM for
-that display first and log in once, so the login screen knows.
+The login screen remembers the selected account’s display mode, scale and
+HDR state after a desktop session on that monitor. Choose the mode and HDR
+setting in [Settings → Displays](Configuration.md#login-screen). A change
+in signal or timing between Plymouth and the login screen can still cause
+the monitor to resync.
 
 ## When it falls back
 

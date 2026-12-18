@@ -1,5 +1,5 @@
 //! Git apart from the listing: the worker publishes a folder before its Git
-//! scan, a rescan keeps the window's Git result, a scan that is cancelled or
+//! scan, a rescan keeps the window's Git result, a scan that is canceled or
 //! runs out of time never says "not a repository", and the window merges a
 //! result for the folder on screen and drops any other.
 
@@ -145,7 +145,7 @@ test "an ordinary folder gets its Git answer with the listing, and no scan" {
     try std.testing.expect(w.takeGit() == null);
 }
 
-test "a cancelled or late scan is never taken for a folder outside Git" {
+test "a canceled or late scan is never taken for a folder outside Git" {
     if (!@import("install_paths").git_integration) return error.SkipZigTest;
     var repo = try Repo.make();
     defer repo.deinit();
@@ -157,7 +157,7 @@ test "a cancelled or late scan is never taken for a folder outside Git" {
         }
     }.yes;
     var context: u8 = 0;
-    try std.testing.expectError(error.Cancelled, git.detectWithin(arena.allocator(), io, std.testing.environ, repo.path(), &.{ .context = &context, .cancelled = always }));
+    try std.testing.expectError(error.Canceled, git.detectWithin(arena.allocator(), io, std.testing.environ, repo.path(), &.{ .context = &context, .canceled = always }));
     // Out of time: `unavailable`, so nothing offers to create a repository.
     const late = try git.detectWithin(arena.allocator(), io, std.testing.environ, repo.path(), &.{ .deadline_ms = git.nowMs() - 1 });
     try std.testing.expectEqual(git.Found{ .unavailable = .slow }, late);

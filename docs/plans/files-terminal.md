@@ -8,11 +8,11 @@ terminal icon at the bottom right. Embed libvterm in the Files process and
 connect it to the user's shell through a pseudoterminal (PTY). Files owns
 the drawer, terminal rendering, input, scrollback, and shell session.
 
-The primary design priority is compositor stability. Keep terminal behaviour
+The primary design priority is compositor stability. Keep terminal behavior
 inside Files, presented through its existing Wayland window. Terminal
 hosting protocols and special cases in compositor focus, stacking,
 projection, tiling, and window lifetime are outside this feature's scope.
-Shared UI additions must preserve their existing callers' behaviour.
+Shared UI additions must preserve their existing callers' behavior.
 
 The drawer slides upward, resizes from its top edge, and follows the Files
 window when it moves or resizes. Folder navigation updates the shell's
@@ -82,7 +82,7 @@ Tabs and multiple embedded terminal sessions can follow later.
 
 ## Following the current folder
 
-The selected behaviour is to follow Files when the shell is idle, preserving
+The selected behavior is to follow Files when the shell is idle, preserving
 running commands and partly typed input. Opening starts in the displayed
 real directory. Recent, Trash, and archive views retain the last real
 directory; if none exists, use the user's home directory.
@@ -151,7 +151,7 @@ Select the user's shell from a valid absolute `$SHELL`, then their account
 shell, with a documented fallback. Start an interactive session in the
 resolved directory. Set up the controlling terminal, process/session groups,
 initial window size, inherited environment, and file descriptors explicitly.
-Advertise only a verified `TERM`/terminfo combination; qualify colour support
+Advertise only a verified `TERM`/terminfo combination; qualify color support
 and full-screen applications against that contract.
 
 Files is already multithreaded. Use a safe spawn/helper design for PTY setup
@@ -172,14 +172,14 @@ writability only while bytes are queued; apply backpressure to large pastes.
 
 Wrap libvterm's screen and output callbacks with explicit allocator ownership
 and cleanup. Draw the terminal cell grid through the existing Cairo pipeline,
-using monospace metrics, theme terminal colours, and a clipped content rect.
+using monospace metrics, theme terminal colors, and a clipped content rect.
 Support attributes, cursor modes, alternate screen, wide characters,
-combining characters, and font fallback. Confirm these behaviours against
+combining characters, and font fallback. Confirm these behaviors against
 the chosen library version rather than assuming every terminal extension is
 implemented.
 
 Own a bounded scrollback ring with both line and byte limits. Define wrapped
-line metadata, selection across history, and resize/reflow behaviour in the
+line metadata, selection across history, and resize/reflow behavior in the
 prototype. Preserve scrolled-back reading position as output arrives, and
 return to the live screen on user input. Reuse the shared scrollbar.
 
@@ -252,7 +252,7 @@ application and its shell session.
   prototype, and record the tested shell and terminfo configuration.
 - [x] Prove safe PTY launch, app-scope placement, Cairo rendering, keyboard
   input, grid resize, alternate screen, Unicode, and shell exit.
-- [x] Establish scrollback and reflow behaviour; measure continuous-output
+- [x] Establish scrollback and reflow behavior; measure continuous-output
   responsiveness and memory limits before choosing the final loop budgets.
 - [x] Prove folder following with an empty prompt, partial input, a running
   command, and rapid navigation. Qualify the shell integration transport.
@@ -262,7 +262,7 @@ application and its shell session.
 
 - [x] Implement the libvterm wrapper, PTY session, bounded input/output work,
   child tracking, app scopes, and cleanup.
-- [x] Implement cell rendering, scrollback, selection, cursor, colours, and
+- [x] Implement cell rendering, scrollback, selection, cursor, colors, and
   damage through the Files buffer pipeline.
 - [x] Add terminal input encoding, compose/IME, clipboard, bracketed paste,
   mouse reporting, and the supported escape-sequence policy.
@@ -279,13 +279,13 @@ application and its shell session.
 ### Phase 3 Add directory following and lifecycle polish
 
 - [x] Add the qualified shell integration and coalesced desired-directory
-  requests, acknowledgements, and actual-directory display.
+  requests, acknowledgments, and actual-directory display.
 - [x] Handle virtual locations, inaccessible paths, unsupported shells,
-  nested shells, remote sessions, and multiplexer behaviour explicitly.
+  nested shells, remote sessions, and multiplexer behavior explicitly.
 - [x] Complete close-with-command/job, PTY hangup, shell exit/restart,
-  launch failure, and hidden-session behaviour.
+  launch failure, and hidden-session behavior.
 - [x] Add Open external terminal with existing default-app resolution and
-  explicit independent-session behaviour.
+  explicit independent-session behavior.
 
 ### Phase 4 Validate and document support
 
@@ -306,7 +306,7 @@ application and its shell session.
 - [x] Build Debug and `-Doptimize=ReleaseSafe`; run `zig build test`,
   `zig build test-files`, the terminal integration suite, and relevant Files
   controls/decoration/browser and dead-key suites. Exercise normal focus,
-  workspace, and minimize behaviour with the drawer open. Review shared UI
+  workspace, and minimize behavior with the drawer open. Review shared UI
   changes against their existing callers.
   Compare existing failures with a separate HEAD worktree before identifying
   regressions.
@@ -328,7 +328,7 @@ application. Shell support, terminal capabilities, physical-row resize behavior,
 scrollback/input bounds and lifecycle choices are in [the support document](../files-terminal.md).
 
 The Files unit suite now has 127 tests. New coverage includes chunked escape
-sequences and UTF-8, wide/combining cells, truecolour and reverse video, alternate
+sequences and UTF-8, wide/combining cells, truecolor and reverse video, alternate
 screen, key/mouse/paste encoding, ignored OSC 52, history limits, allocator
 failures, preference migrations, viewport geometry, modifier/copy routing, modal
 priority and chooser isolation. Existing vertical splitters keep their default

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Files slides aside while a file is dragged out of it onto a window it covers,
-and slides back when the drag is dropped or cancelled with Escape.
+and slides back when the drag is dropped or canceled with Escape.
 
 Scenarios (each gets its own compositor, since a second drag in one session is
 unreliable):
@@ -116,8 +116,8 @@ def run(scenario):
                     return (wx - cam["x"]) * zoom, (wy - cam["y"]) * zoom
 
                 box = ipc.get_window_debug(src["id"])["client_box"]
-                centre = screen(310, 280)  # inside Files, and inside the destination when uncovered
-                assert window_at(*centre) == src["id"], "Files should start on top"
+                center = screen(310, 280)  # inside Files, and inside the destination when uncovered
+                assert window_at(*center) == src["id"], "Files should start on top"
                 start = files_position()
 
                 for key, pressed in ((29, True), (30, True), (30, False), (29, False)):
@@ -139,7 +139,7 @@ def run(scenario):
                     time.sleep(.05)
                 sx, sy = tx, ty
                 if scenario == "browser":
-                    wait_for(lambda: window_at(*centre) == dst["id"], "Files did not slide out of the way")
+                    wait_for(lambda: window_at(*center) == dst["id"], "Files did not slide out of the way")
                     # The page's drop area lies under where Files was: go there.
                     tx, ty = screen(400, 300)
                     for step in range(1, 9):
@@ -151,15 +151,15 @@ def run(scenario):
 
                 if scenario in ("off", "apart"):
                     time.sleep(.6)
-                    assert window_at(*centre) == src["id"], "Files moved although it should not have"
+                    assert window_at(*center) == src["id"], "Files moved although it should not have"
                     button(False)
                 else:
-                    wait_for(lambda: window_at(*centre) == dst["id"], "Files did not slide out of the way")
+                    wait_for(lambda: window_at(*center) == dst["id"], "Files did not slide out of the way")
                     # Only presentation moved: the window itself is where it was.
                     assert files_position() == start, (files_position(), start)
                     # A strip of it stays on screen at the left edge.
-                    assert window_at(20, centre[1]) == src["id"], "no strip of Files left at the edge"
-                    assert window_at(60, centre[1]) != src["id"], "more than the strip of Files is left"
+                    assert window_at(20, center[1]) == src["id"], "no strip of Files left at the edge"
+                    assert window_at(60, center[1]) != src["id"], "more than the strip of Files is left"
                     preview = os.environ.get("REDIWM_FILES_DODGE_PREVIEW")
                     if preview:
                         ipc.screenshot(path=preview)
@@ -179,7 +179,7 @@ def run(scenario):
                         time.sleep(.3)
                         text = (tmp / "dest.log").read_text()
                         assert "drag-drop" not in text and "drag-data-received" not in text, text
-                    wait_for(lambda: window_at(*centre) == src["id"], "Files did not slide back")
+                    wait_for(lambda: window_at(*center) == src["id"], "Files did not slide back")
                     assert files_position() == start, (files_position(), start)
                 assert not any(p.poll() is not None for p in peers), "a client died"
                 print(f"PASS Files dodge: {scenario}")

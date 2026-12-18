@@ -8,6 +8,28 @@ const sdf = @import("paint.zig").sdf;
 pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, thickness: f32) f32 {
     const half_width = thickness / 2;
     return switch (id) {
+        .file_modified => blk: {
+            const frame = @abs(sdf.sdRoundedBox(px, py, cx - half * 0.86, cy - half * 0.66, half * 1.72, half * 1.50, half * 0.18)) - half_width;
+            const seam = sdSegment(px, py, cx - half * 0.82, cy - half * 0.17, cx + half * 0.82, cy - half * 0.17, half_width);
+            const l = sdSegment(px, py, cx - half * 0.42, cy - half * 0.9, cx - half * 0.42, cy - half * 0.43, half_width);
+            const r = sdSegment(px, py, cx + half * 0.42, cy - half * 0.9, cx + half * 0.42, cy - half * 0.43, half_width);
+            break :blk @min(frame, seam, l, r);
+        },
+        .file_size => blk: {
+            const stem = sdSegment(px, py, cx, cy - half * 0.88, cx, cy + half * 0.74, half_width);
+            const base = sdSegment(px, py, cx - half * 0.48, cy + half * 0.74, cx + half * 0.48, cy + half * 0.74, half_width);
+            const beam = sdSegment(px, py, cx - half * 0.82, cy - half * 0.53, cx + half * 0.82, cy - half * 0.53, half_width);
+            var pans: f32 = std.math.inf(f32);
+            for ([_]f32{ -1, 1 }) |side| {
+                const x = cx + side * half * 0.56;
+                const left = x - half * 0.33;
+                const right = x + half * 0.33;
+                const top = cy - half * 0.48;
+                const bottom = cy + half * 0.28;
+                pans = @min(pans, sdSegment(px, py, left, bottom, x, top, half_width), sdSegment(px, py, x, top, right, bottom, half_width), sdSegment(px, py, left, bottom, right, bottom, half_width));
+            }
+            break :blk @min(stem, base, beam, pans);
+        },
         .more => @min(sdCircle(px, py, cx, cy - half, half_width), @min(sdCircle(px, py, cx, cy, half_width), sdCircle(px, py, cx, cy + half, half_width))),
         .checkmark => @min(
             sdSegment(px, py, cx - half, cy + half * 0.1, cx - half * 0.25, cy + half * 0.6, half_width),
@@ -262,7 +284,7 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
             const base = @min(ring_open, arrow);
             break :blk if (id == .restart_shell) @min(base, sdCircle(px, py, cx, cy, half * 0.24)) else base;
         },
-        .git_branch, .home, .generic, .folder, .document, .terminal, .settings, .keyboard, .edit, .browser, .wifi, .ethernet, .globe, .mouse, .touchpad, .trackball, .display, .music, .headphones, .bluetooth, .battery, .notification, .eye, .eye_off, .refresh, .cut, .copy, .paste, .trash, .trash_can, .trash_can_full, .view_grid, .view_list, .sort, .filter, .zoom_in, .zoom_out, .rotate, .crop, .undo, .save, .fit, .print, .open, .usb_stick, .drive, .eject, .users, .squares, .shield, .desktop_canvas, .desktop_tiles, .desktop_scroll, .pin, .pin_off, .layers, .repeat, .repeat_one => sdCircle(px, py, cx, cy, half * 0.6),
+        .git_branch, .home, .generic, .folder, .document, .terminal, .settings, .keyboard, .edit, .browser, .wifi, .ethernet, .globe, .mouse, .touchpad, .trackball, .display, .music, .headphones, .bluetooth, .battery, .notification, .eye, .eye_off, .refresh, .cut, .copy, .paste, .trash, .trash_can, .trash_can_full, .view_grid, .view_list, .sort, .filter, .zoom_in, .zoom_out, .rotate, .crop, .undo, .save, .fit, .print, .open, .usb_stick, .drive, .eject, .users, .squares, .shield, .desktop_canvas, .desktop_tiles, .desktop_scroll, .pin, .pin_off, .sticky_note, .layers, .repeat, .repeat_one => sdCircle(px, py, cx, cy, half * 0.6),
     };
 }
 

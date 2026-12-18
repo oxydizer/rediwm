@@ -10,6 +10,7 @@ const Renderer = @import("../paint.zig").Renderer;
 const ReliefBox = @import("../paint.zig").ReliefBox;
 const theme = @import("../theme.zig");
 const sdf = @import("../sdf.zig");
+const lighting = @import("../light.zig");
 const text = @import("../text.zig");
 
 /// A softly lit rail with a luminous fill and a shallow metallic disc thumb.
@@ -54,14 +55,18 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Re
     const track_relief = palette.slider_track_relief;
     const thumb_relief = palette.slider_thumb_relief;
     const cast_weight: f32 = if (renderer.reliefActive(thumb_relief)) 0 else 1;
+    // The hand-made lighting turns with `relief_light_angle` (`ui/light.zig`).
+    // The rail is a long groove: only the light's share across it shades it.
+    const rig = lighting.Rig.of(palette.relief_light_angle);
+    const drop = rig.offset(0, 0.4);
     var py = y0;
     while (py < y1) : (py += 1) {
         const y = (@as(f32, @floatFromInt(py)) + 0.5) / scale - widget.computed_y;
         const dy = y - cy;
-        const rail_y = std.math.clamp((dy + track_h / 2) / track_h, 0, 1);
+        const rail_across = std.math.clamp((dy + track_h / 2) / track_h, 0, 1);
+        const rail_y = if (rig.isDefault()) rail_across else 0.5 + (rail_across - 0.5) * rig.c;
         const rail_color = shade(palette.slider_track, -0.10 + 0.14 * rail_y);
-        const streak = falloff((dy + track_h * 0.16) / (track_h * 0.38));
-        const knob_shade = -0.06 * std.math.clamp(dy / radius, 0, 1);
+        const streak = falloff((dy + track_h * 0.16 * rig.c) / (track_h * 0.38));
         const rail_middle = sdf.sdRoundedBox(w / 2, y, 0, cy - track_h / 2, w, track_h, track_h / 2);
         const fill_middle = sdf.sdRoundedBox(cx / 2, y, 0, cy - track_h / 2, cx, track_h, track_h / 2);
         // Beyond the rail's halo only the small disc can contribute pixels.
@@ -88,15 +93,17 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Re
             }
             // The shadow and metallic reflections are local to the knob.
             if (@abs(dx) > disc_extent or @abs(dy) > disc_extent) continue;
-            const shadow = @sqrt(dx * dx + (dy - 0.4) * (dy - 0.4)) - radius;
+            const shadow = @sqrt((dx - drop[0]) * (dx - drop[0]) + (dy - drop[1]) * (dy - drop[1])) - radius;
             blend(pixel, .{ 0, 0, 0, 0.12 * cast_weight }, std.math.clamp(1 - shadow / 0.8, 0, 1) * edge_fade);
             const distance = @sqrt(dx * dx + dy * dy) - radius;
             const coverage = sdf.coverage(distance * scale);
             if (coverage <= 0) continue;
-            const nx = dx / radius;
-            const ny = dy / radius;
+            const normal = rig.local(dx / radius, dy / radius);
+            const nx = normal[0];
+            const ny = normal[1];
+            const knob_shade = -0.06 * std.math.clamp(rig.local(dx, dy)[1] / radius, 0, 1);
             // Opposing brushed-metal reflections sit across a flat face.
-            // Keep the centre continuous and the bevel confined to a fine rim.
+            // Keep the center continuous and the bevel confined to a fine rim.
             const reflection = 0.5 + nx * ny / @max(0.08, nx * nx + ny * ny);
             var knob = mix(palette.accent, highlight, 0.16 + 0.64 * reflection);
             knob = shade(knob, knob_shade);
@@ -186,7 +193,7 @@ pub fn endDrag(widget: *Widget) void {
 
 /// A slider's value readout: its text in a rounded label that lights up while
 /// the slider is dragged (`stepFeedback` finds it with `findPill`). Callers pick
-/// the font and resting colour and give it a width that fits the longest value,
+/// the font and resting color and give it a width that fits the longest value,
 /// or the label grows and shrinks as the digits change.
 pub fn valuePill(content: []const u8, font_size: f32, color: [4]f32) Widget {
     return .{

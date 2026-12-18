@@ -44,24 +44,84 @@ loads as before, keeps its overrides, and still shows as selected; switching
 away removes it from the list. `chamfer-blue` (`assets/themes/chamfer-blue.toml`)
 is likewise not offered. Gold's clock is bold, not italic.
 
+Only RediWM Dark and RediWM Light are compiled into the binaries. Every other
+theme is a pack installed in `share/rediwm/themes/<id>/theme.toml` (for a
+package, `/usr/share/rediwm/themes`), found like any other pack: the user's
+`$XDG_DATA_HOME/rediwm/themes` first, then legacy `~/.config/rediwm/themes`,
+`share/` next to the binary (so a nested session from `zig-out` finds them),
+each `$XDG_DATA_DIRS`, and last the two embedded themes. A pack that names
+one of RediWM's own wallpapers without carrying a copy (Redi Blue, Arctic
+Blue) gets it from `share/rediwm/wallpapers`.
+
+If the `base` a config names is missing or broken, RediWM uses RediWM Light
+when `[compositor] dark_mode = false` is set and RediWM Dark otherwise, and
+Appearance says which theme is missing. The config keeps its `base` until a
+theme setting is changed (that saves the change on the fallback), so
+reinstalling the pack brings the theme back.
+
 `start_button_logo_color` optionally tints the bundled R logo (Light uses a dark
-tint); custom start-button icons keep their own colours.
+tint); custom start-button icons keep their own colors.
 
 **Taskbar theme** (Appearance, under Theme) takes the same presets plus "Same as
-theme" and recolours only the taskbar; every other surface stays on the main
+theme" and recolors only the taskbar; every other surface stays on the main
 theme. It is saved as a `[taskbar_theme]` section that reads only these keys:
 `clock_bold`, `clock_italic`, `taskbar_bg`, `taskbar_surface`, `taskbar_hover`,
 `taskbar_border`, `taskbar_outline`, `border_soft`, `surface_hover`,
 `window_fg`, `window_dim`, `danger`, `window_close_hover`,
 `start_button_hover`, `start_button_indicator`, `start_button_logo_color` and
-the `battery_*` colours. Other keys are ignored, so a whole theme file's body can
+the `battery_*` colors. Other keys are ignored, so a whole theme file's body can
 be pasted under the header; keys it omits take the built-in defaults, not the
-main theme's. An empty section is the built-in colours; no section means the
+main theme's. An empty section is the built-in colors; no section means the
 taskbar follows `[theme]`. Sizes, gaps and radii always come from `[theme]`.
 
 **Bold clock text** and **Italic clock text** (Appearance → Taskbar) style both
 time and date, save into the taskbar theme (or the main theme when the taskbar
 follows it), and default to false.
+
+## Checking a theme: the widget factory
+
+`rediwm-widget-factory` shows every shared control in every state at once
+(default, hover, pressed, focused, disabled, selected) with the current theme,
+page by page: buttons, text fields, choice controls, sliders and steppers,
+list rows and scroll areas, swatches and status badges. The first column takes
+real input. The Relief page draws each relief-bearing control raised, inset and
+flat, so a theme's `*_relief` keys and `relief_light_angle` can be judged side
+by side. It follows live theme reloads. It is not listed in the launcher; run it
+by name. Ctrl+Page Down/Up changes page.
+
+## Making a theme: the theme editor
+
+`rediwm-theme-editor` edits a pack's `[theme]` tokens and saves packs RediWM
+reads. The scheme row picks a pack, saves it, saves it under a new name or
+deletes it (your own packs only), and undoes or redoes changes. Built-in and
+system packs open as a copy: Save asks for a name, and the new pack goes to
+`$XDG_DATA_HOME/rediwm/themes/<id>/theme.toml` (with the original's wallpapers
+and icons, `[taskbar_theme]`, `[layout]` and `[assets]`). Nothing is written
+under `/usr/share`.
+
+- **Material:** Flat or Neumorphic, the light direction (`relief_light_angle`;
+  also a knob above the preview, lit as the theme would light it: turn it),
+  depth, softness and shadow colors (**Derive from surface** suits them to the
+  theme's surface), then the finishing touches and the window shadow. Flat only
+  sets `relief_depth = 0`, so switching back restores every item's shape; the
+  first switch to Neumorphic gives unshaped items a raised or inset shape.
+- **Item:** one part of the desktop at a time (title bar, taskbar, controls,
+  terminal colors…) with its main tokens; **More…** shows the rest of the
+  group.
+- **All tokens:** every token, searchable by key or label.
+- **Colors:** type a hex value, or click a color's swatch for the picker:
+  drag in the square and along the hue and opacity strips, type a hex value
+  in its field (`#rgb` to `#rrggbbaa`), click "before" to go back, or one of
+  the theme's own colors below. Escape or a click outside
+  closes it.
+- **TOML:** the pack as RediWM writes it. Edit it and Apply; an error names its
+  line. Comments are not kept. Ctrl+C copies the selection, or the whole pack.
+
+The right side shows the widget factory's page for what you edit, drawn with
+the draft, in its fonts. Closing with unsaved changes asks first. **Preview session** starts a nested RediWM in a window of its own,
+with the draft as its theme and the widget factory, Files and Settings open; it
+follows each change and never touches your running desktop or your settings.
+Shortcuts: Ctrl+S save, Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+Page Down/Up tabs.
 
 ## GTK and Qt app colors
 
@@ -84,8 +144,8 @@ only some colors from the toolkit and draw the rest (print preview, dropdown
 lists, settings pages, menu shortcuts) from their own light or dark scheme, so
 toolkit colors of the other darkness gave white-on-white text. They therefore
 get colors matching Dark mode: the palette itself when its darkness agrees,
-otherwise a muted version of it with the same tint and accent (light grey, L*
-80 window and 88 toolbar, with dark text; or dark grey with light text).
+otherwise a muted version of it with the same tint and accent (light gray, L*
+80 window and 88 toolbar, with dark text; or dark gray with light text).
 Chromium's own pages stay its near-white or dark scheme. Its tab strip (its
 frame) is kept 14 L* darker than its toolbar, which is also the active tab
 (Chrome's own themes keep about 10), going no darker than black; beside a
@@ -139,8 +199,8 @@ theme package is patched and the dark-mode preference is never flipped.
 native `colors/rediwm.conf` palettes and the **RediWM** style; other
 preferences are kept. The RediWM style is Fusion except for title bars, which
 Chromium's Qt mode (Brave, Chrome) samples as its whole frame while its toolbar
-and active tab take the Button colour. Fusion fills an active title bar with the
-accent; the RediWM style uses the window colour moved that 14 L* away from
+and active tab take the Button color. Fusion fills an active title bar with the
+accent; the RediWM style uses the window color moved that 14 L* away from
 Button, in both active and inactive bars. Inside a Chromium browser (which loads
 `libqt5_shim.so` or `libqt6_shim.so`) the style replaces the palette with the
 `[Chromium]` group RediWM writes into the scheme while following. It is built
@@ -227,7 +287,7 @@ cuts the corners and steps the top edge down for its last 160 px. Ring, shadow,
 glass and pointer picking follow the outline. An unparseable outline is refused
 at load; one that crosses itself at a window's size (narrower than its notches)
 falls back to the rounded rectangle, as do maximized and fullscreen windows.
-`window_top_band` (colour) and `window_top_band_height` (px, 0 = none) paint a
+`window_top_band` (color) and `window_top_band_height` (px, 0 = none) paint a
 strip along the top of the titlebar, clipped by the shape. Titlebar icon, title,
 controls and the tab strip's right end keep in from slanted or cut ends over the
 rows they occupy. The outline's GL programs are built the first time a theme
@@ -346,7 +406,7 @@ automatic.
 font_size = 13.0  radius = 5.0  radius_md = 7.0  radius_lg = 10.0  title_size = 13.5
 chrome_height = 46.0  chrome_control_gap = 4.0  window_shape = ""  window_top_band = "rgba(0,0,0,0)"
 window_top_band_height = 0.0  window_close_hover_alpha = 0.85  shadow_size = 24.0
-shadow_offset_y = 8.0  relief_depth = 0.0  relief_softness = 0.0  relief_light_angle = 135.0
+shadow_offset_y = 8.0  shadow_follows_light = false  relief_depth = 0.0  relief_softness = 0.0  relief_light_angle = 135.0
 border_glow_length = 72.0  border_glow_reach = 56.0  border_glow_depth = 3.0
 # Taskbar, clock, start menu
 taskbar_shape = ""  taskbar_title_size = 12.5  taskbar_size = 44.0  taskbar_edge_gap = 0.0
@@ -386,7 +446,13 @@ Further ranges: `chrome_height` 28–84, `chrome_control_gap` 0–24, `chip_widt
 `relief_depth` (0 = off) is how many px buttons and fields cast a dark and a
 light shadow from their edge; `relief_softness` (0 = 1.5 × depth) is the fade
 length; `relief_light_angle` is degrees counter-clockwise from the right (135 =
-upper left). Layouts cap some dimensions to fit; the scrollbar reserves room for
+upper left). The light reaches every control, not only relief: button edge
+lines (`button_edge_shading`), shaded switches and sliders (`toggle_shaded`,
+`slider_shaded`) were drawn for a light straight above with relief lit from
+135°, and they turn with the angle by the same amount (`ui/light.zig`), so 135
+looks as it always has. `shadow_follows_light = true` turns the window shadow
+too (`shadow_offset_y` becomes its length); off by default, the shadow falls
+straight down whatever the angle. Layouts cap some dimensions to fit; the scrollbar reserves room for
 its maximum width, and `slider_*` keys control slider geometry while sharing the
 scrollbar feedback.
 
@@ -396,12 +462,12 @@ px) in icons-only mode. Both accept 36–400 px. The length percentage runs
 along the chosen screen edge. The bar is flush,
 full-width and square by default. `taskbar_edge_gap` (0–64 px; Appearance's
 **Taskbar gap from edge**) floats it off its screen edge, `taskbar_length`
-shortens it (centred; never narrower than its items need, 420 px) and
+shortens it (centered; never narrower than its items need, 420 px) and
 `taskbar_radius` rounds it (a pill at half the bar's height). Windows and panels
 treat the bar and its gap as reserved space. `taskbar_outline_width` and
 `taskbar_outline` (unset: `border_soft`) style the bar's outline: a flush bar
 draws it only on the side facing the windows, a floating or rounded one all
-round. `taskbar_border` stays the colour of the window buttons' and battery's
+round. `taskbar_border` stays the color of the window buttons' and battery's
 outlines.
 
 ### Component relief
@@ -434,7 +500,7 @@ pill_relief  row_hover_relief  row_selected_relief  scrollbar_track_relief
   shadows past the chip, `inset` is a groove. Main theme only;
   `[taskbar_theme]` does not carry them. Chips also take the button's selected
   tint (`accent` at `button_selected_alpha`) when focused, and its pointer glow
-  (`button_hover_glow_enabled`, `border_glow*`). Their colours stay the
+  (`button_hover_glow_enabled`, `border_glow*`). Their colors stay the
   taskbar's: `taskbar_surface`, `taskbar_hover` and `taskbar_border` play the
   button's `surface`, `surface_hover` and `border_soft`.
 - `scrollbar_track_relief`: `flat` draws no track, `inset` cuts a groove for the

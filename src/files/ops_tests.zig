@@ -136,12 +136,12 @@ test "crossDeviceMove preserves source on simulated failure" {
     try std.testing.expectEqualStrings("critical user data", n);
 
     // Now test failure preservation:
-    // If copying is cancelled or fails: source must be preserved!
-    var cancel_flag = std.atomic.Value(bool).init(true); // cancelled immediately
-    const cancel_dst = try std.fmt.allocPrint(allocator, "{s}/cancelled_dst.txt", .{tmp_path});
+    // If copying is canceled or fails: source must be preserved!
+    var cancel_flag = std.atomic.Value(bool).init(true); // canceled immediately
+    const cancel_dst = try std.fmt.allocPrint(allocator, "{s}/canceled_dst.txt", .{tmp_path});
     defer allocator.free(cancel_dst);
 
-    try std.testing.expectError(error.Cancelled, ops_mod.crossDeviceMove(allocator, dst_file, cancel_dst, &cancel_flag));
+    try std.testing.expectError(error.Canceled, ops_mod.crossDeviceMove(allocator, dst_file, cancel_dst, &cancel_flag));
 
     // Destination was not created or cleaned up, and SOURCE IS STILL INTACT!
     try std.testing.expect(testFileExists(dst_file));

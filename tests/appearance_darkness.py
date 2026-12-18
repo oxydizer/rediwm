@@ -102,7 +102,7 @@ def run():
                 assert abs(alpha - 1.0) < 0.02, f"expected opaque, got {alpha}"
                 assert sum(rgb) <= 3, f"opacity moved the tint: {rgb}"
 
-                # Coming back up from black recovers the hue: opaque and dark, not grey.
+                # Coming back up from black recovers the hue: opaque and dark, not gray.
                 click_at_fraction("chrome_darkness", 0.25)
                 rgb, alpha = saved()
                 assert 0.15 <= darkness_of(rgb) <= 0.35, f"expected about 25% darkness, got {darkness_of(rgb):.2f} for {rgb}"
@@ -110,7 +110,7 @@ def run():
                 assert abs(alpha - 1.0) < 0.02, f"darkness changed the opacity: {alpha}"
                 shown = f"{round(darkness_of(rgb) * 100)}%"
 
-                # The opaque titlebar really is that colour (no backdrop mixes in).
+                # The opaque titlebar really is that color (no backdrop mixes in).
                 windows = [w for w in ipc.get_windows() if w.get("app_id") == "rediwm-settings"]
                 assert windows, f"settings window not found in {ipc.get_windows()}"
                 frame = windows[0]

@@ -31,7 +31,7 @@ pub fn rebuild(self: *Desktop) !void {
             const lw = @min(tile_logical, self.box.width - lx);
             const lh = @min(tile_logical, self.box.height - ly);
             // Device edges come from the same rounding for every tile, so
-            // neighbours share them exactly.
+            // neighbors share them exactly.
             const x0 = deviceEdge(lx, self.scale, width);
             const y0 = deviceEdge(ly, self.scale, height);
             const x1 = deviceEdge(lx + lw, self.scale, width);
@@ -113,7 +113,7 @@ pub fn paint(self: *Desktop) void {
     // A tile the canvas does not hold is repainted whole when damage
     // reaches it, judged as `publish` judges it, so every tile published
     // is one the canvas holds. Where 240 logical px is not a whole number
-    // of device px, a tile's own rect reaches its neighbour: repeat.
+    // of device px, a tile's own rect reaches its neighbor: repeat.
     var grew = true;
     while (grew and !self.app.damage.full) {
         grew = false;

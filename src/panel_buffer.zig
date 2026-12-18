@@ -45,7 +45,7 @@ pub const PanelBuffer = struct {
     }
 
     /// Flip a freshly painted background before adding upright panel content.
-    /// Used to point taskbar popups towards either screen edge.
+    /// Used to point taskbar popups toward either screen edge.
     pub fn flipVertical(self: *PanelBuffer) void {
         std.debug.assert(self.base.n_locks == 0);
         const width: usize = @intCast(self.width);

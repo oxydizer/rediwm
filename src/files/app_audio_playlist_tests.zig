@@ -187,24 +187,48 @@ test "the queue's row budget is the card below its header band" {
     try std.testing.expect(used + 32 > area.h);
 }
 
-test "the status bar's playlist segment yields to the filesystem statistics" {
+test "the status bar's left playlist segment yields to the right count" {
     var app = geometryApp(true);
     // The queue closed: no segment, whatever the source.
-    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "/music", 222, 40, 10) == null);
+    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "/music", 222, 560) == null);
     app.audio_bar.playlist_open = true;
     // No source, no segment.
-    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "", 222, 40, 10) == null);
-    // Wide window: after the statistics, before the terminal's space.
-    const segment = app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 222, 40, 10).?;
-    try std.testing.expectEqual(@as(f64, 222 + 40 + 10), segment.x);
-    try std.testing.expect(segment.icon_x > segment.x);
-    try std.testing.expect(segment.text_x + segment.text_w <= @as(f64, @floatFromInt(app.w - 52)));
-    try std.testing.expect(segment.text_w >= 24);
-    // Statistics keep priority: a long status leaves nothing, and the
-    // segment hides rather than running under it.
-    app.w = 520;
-    app.sidebar_px = 160;
-    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 174, 280, 10) == null);
-    const short = app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 174, 200, 10).?;
-    try std.testing.expect(short.text_x + 24 <= @as(f64, @floatFromInt(app.w - 52)));
+    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "", 222, 560) == null);
+    const segment = app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 222, 560).?;
+    try std.testing.expectEqual(@as(f64, 222), segment.icon_x);
+    try std.testing.expect(segment.text_x > segment.icon_x);
+    try std.testing.expectEqual(@as(f64, 560), segment.text_x + segment.text_w);
+    // Not enough space before the count: hide instead of covering it.
+    try std.testing.expect(app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 174, 219) == null);
+    const short = app_layout.playlistStatusGeometry(&app, "/home/anon/Music", 174, 220).?;
+    try std.testing.expectEqual(@as(f64, 24), short.text_w);
+}
+
+test "search status criteria yield from text to hover icons to nothing without shifting the count" {
+    const footer = @import("app_search_footer.zig");
+    const Kind = @import("search_filters.zig").Kind;
+    const kinds = [_]Kind{ .location, .modified, .size };
+    const status_box = @import("header.zig").Rect{ .x = 174, .y = 500, .w = 400, .h = 26 };
+    const count = footer.countRect(status_box, 542, 74);
+    try std.testing.expectEqual(@as(f64, 530), count.x + count.w);
+    try std.testing.expectEqual(@as(f64, 456), count.x);
+    const wide = footer.criteriaGeometry(count, 222, 150, &kinds).?;
+    try std.testing.expectEqual(@as(f64, 294), wide.summary);
+    const tight = footer.criteriaGeometry(count, 384, 150, &kinds).?.icons;
+    try std.testing.expectEqual(@as(f64, 384), tight.x);
+    try std.testing.expectEqualSlices(Kind, &kinds, tight.kinds[0..tight.len]);
+    try std.testing.expectEqual(@as(f64, 444), tight.rect(2).x + tight.rect(2).w);
+    try std.testing.expect(footer.criteriaGeometry(count, 385, 150, &kinds) == null);
+    const clamped = footer.countRect(status_box, 542, 500);
+    try std.testing.expectEqual(@as(f64, 188), clamped.x);
+    try std.testing.expectEqual(@as(f64, 530), clamped.x + clamped.w);
+}
+
+test "search status count distinguishes pending and partial zero matches" {
+    const footer = @import("app_search_footer.zig");
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings("0 matches", footer.matchCount(&buf, 0, .complete));
+    try std.testing.expectEqualStrings("1 match", footer.matchCount(&buf, 1, .complete));
+    try std.testing.expectEqualStrings("0 matches · Searching…", footer.matchCount(&buf, 0, .pending));
+    try std.testing.expectEqualStrings("0 matches · Partial results", footer.matchCount(&buf, 0, .partial));
 }

@@ -1,13 +1,13 @@
 // RediWM's Qt style: Fusion, except for title bars. Chromium's Qt mode
 // samples a title bar as its whole frame, the tab strip, while its toolbar and
-// active tab take the Button colour. Fusion fills an active title bar with the
+// active tab take the Button color. Fusion fills an active title bar with the
 // palette's Highlight (the theme accent), which turned a following Brave's tab
-// strip accent yellow, and the Window colour alone sits too close to Button to
-// show which tab is active. Title bars are therefore the Window colour moved
+// strip accent yellow, and the Window color alone sits too close to Button to
+// show which tab is active. Title bars are therefore the Window color moved
 // kFrameDistance away from Button, the same rule as frame() in
-// src/config/app_theme.zig, which colours Chromium's GTK frame.
+// src/config/app_theme.zig, which colors Chromium's GTK frame.
 // Chromium also draws much of its UI from its own light or dark scheme, so in
-// a Chromium browser the palette is replaced by the colours RediWM exports for
+// a Chromium browser the palette is replaced by the colors RediWM exports for
 // the light/dark preference (the `[Chromium]` group of the qt5ct/qt6ct scheme,
 // `browserPalette` in app_theme.zig); other applications keep the scheme.
 // Built per Qt major against the system Qt (build/qt_style.zig).
@@ -123,7 +123,7 @@ public:
             return;
         }
         // Fusion fills an active bar with Highlight and an inactive one with
-        // Window: both get the frame colour, so focus never paints the accent.
+        // Window: both get the frame color, so focus never paints the accent.
         QStyleOptionTitleBar neutral(*bar);
         const QColor frame = frameColor(bar->palette);
         neutral.palette.setColor(QPalette::Highlight, frame);

@@ -12,7 +12,7 @@ const TaskbarItems = @import("taskbar_items.zig").Config;
 pub const Layout = struct {
     taskbar_position: ?@import("types.zig").TaskbarPosition = null,
     taskbar_alignment: ?@import("types.zig").TaskbarAlignment = null,
-    /// Which section (left, centre or right) each taskbar item sits in, in
+    /// Which section (left, center or right) each taskbar item sits in, in
     /// what order and whether it shows: the `[compositor]` list's own syntax.
     taskbar_items: ?TaskbarItems = null,
     dock_enabled: ?bool = null,
@@ -334,11 +334,11 @@ fn legacyId(a: A, name: []const u8) ![]const u8 {
     return id;
 }
 
-test "embedded packs retain their palettes and saving keeps only overrides" {
+test "shipped packs retain their palettes and saving keeps only overrides" {
     const a = std.testing.allocator;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    for (presets.bundled) |b| {
+    for (presets.every) |b| {
         const p = try parse(arena.allocator(), b.bytes, b.id, "");
         try std.testing.expect(@import("loader.zig").themeEql(try theme.parse(arena.allocator(), b.bytes), p.tokens));
         var edited = p.tokens;

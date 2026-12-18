@@ -1,5 +1,5 @@
 //! Registration and helper conversation. A consumer supplies prompt handling;
-//! without one requests are cancelled. No connection is opened merely by importing.
+//! without one requests are canceled. No connection is opened merely by importing.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 const dbus = @import("dbus");
@@ -18,7 +18,7 @@ pub const agent_path = "/org/freedesktop/PolicyKit1/AuthenticationAgent";
 const agent_interface = "org.freedesktop.PolicyKit1.AuthenticationAgent";
 const bus_name = "org.freedesktop.DBus";
 const bus_path = "/org/freedesktop/DBus";
-const cancelled = "org.freedesktop.PolicyKit1.Error.Cancelled";
+const canceled = "org.freedesktop.PolicyKit1.Error.Cancelled";
 
 pub fn shouldConnect(view: activation.EnvView, force: ?[]const u8) bool {
     return activation.isTruthy(force) or (!activation.isNested(view) and activation.isTruthy(view.login_session));
@@ -268,7 +268,7 @@ pub const Agent = struct {
         }
         const had_active = self.active != null;
         self.cancelAll();
-        if (!had_active and self.authority != null) self.emit(.cancelled);
+        if (!had_active and self.authority != null) self.emit(.canceled);
         if (self.authority) |old| self.allocator.free(old);
         self.authority = null;
         self.registered = false;
@@ -326,12 +326,12 @@ pub const Agent = struct {
         }
         if (std.mem.eql(u8, request.headers.member.?, "BeginAuthentication")) {
             if (!std.mem.eql(u8, request.headers.signature, "sssa{ss}sa(sa{sv})")) return error.BadSignature;
-            if (!self.enabled) return conn.replyError(request, cancelled, "Authentication agent is disabled");
-            if (self.conversation == null) return conn.replyError(request, cancelled, "Authentication dialog is not available");
+            if (!self.enabled) return conn.replyError(request, canceled, "Authentication agent is disabled");
+            if (self.conversation == null) return conn.replyError(request, canceled, "Authentication dialog is not available");
 
             self.begin(request) catch |err| {
                 log.warn("could not start authentication: {s}", .{@errorName(err)});
-                try conn.replyError(request, cancelled, "Could not start authentication helper");
+                try conn.replyError(request, canceled, "Could not start authentication helper");
             };
         } else {
             if (!std.mem.eql(u8, request.headers.signature, "s")) return error.BadSignature;
@@ -413,7 +413,7 @@ pub const Agent = struct {
         self.suspended = true;
         if (self.helper) |helper| helper.cancel();
         self.restart = self.active != null;
-        self.emit(.cancelled);
+        self.emit(.canceled);
     }
     pub fn resumeAfterLock(self: *Agent) void {
         if (!self.suspended) return;
@@ -454,7 +454,7 @@ pub const Agent = struct {
         const had_request = self.active != null;
         if (self.helper) |helper| helper.cancel();
         self.complete(false);
-        if (had_request) self.emit(.cancelled);
+        if (had_request) self.emit(.canceled);
         self.settlePolicy();
         self.schedule();
     }
@@ -471,7 +471,7 @@ pub const Agent = struct {
             if (success) {
                 const body: wire.Writer = .{ .allocator = self.allocator };
                 self.conn.replyDeferred(&active.reply, "", &body) catch self.conn.close();
-            } else self.conn.replyErrorDeferred(&active.reply, cancelled, "Authentication cancelled or failed") catch self.conn.close();
+            } else self.conn.replyErrorDeferred(&active.reply, canceled, "Authentication canceled or failed") catch self.conn.close();
         }
         self.conn.releaseDeferred(&active.reply);
         self.allocator.free(active.cookie);
@@ -505,7 +505,7 @@ pub const Agent = struct {
         if (self.closing) return;
         const had_active = self.active != null;
         self.cancelAll();
-        if (!had_active) self.emit(.cancelled);
+        if (!had_active) self.emit(.canceled);
         self.registered = false;
     }
 };

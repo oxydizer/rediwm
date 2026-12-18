@@ -241,7 +241,7 @@ test "preferred family becomes primary when installed" {
     try std.testing.expect(std.mem.indexOf(u8, name, "Noto") != null);
 }
 
-test "color emoji fallback paints its own colours" {
+test "color emoji fallback paints its own colors" {
     setPreferredFamilies("", "");
     const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x1F44B, true) orelse return error.SkipZigTest;
     cand.deinit(std.testing.allocator);

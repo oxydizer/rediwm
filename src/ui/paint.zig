@@ -86,7 +86,7 @@ pub fn fontFor(style: TextStyle) text_mod.Font {
     return @import("measure.zig").fontFor(style.family, style.weight);
 }
 
-/// Geometry + colours of one rounded-rect fill, so the general (edge and
+/// Geometry + colors of one rounded-rect fill, so the general (edge and
 /// corner) shading path can be shared by the spans on either side of the
 /// interior fast path without repeating it.
 pub const RoundedFill = struct {
@@ -116,13 +116,13 @@ pub const RoundedFill = struct {
     }
 };
 
-/// Source-over blend of one constant premultiplied colour at full coverage,
+/// Source-over blend of one constant premultiplied color at full coverage,
 /// in integer lanes rather than `blendPixel`'s float round trip. The interior
 /// of a translucent fill is thousands of identical blends per frame (the start
 /// menu's own background is 336k of them), and this is the same
 /// two-lanes-at-a-time trick pixman uses: `(x*inv + 128 + ((x*inv + 128) >> 8)) >> 8`
 /// is exactly `round(x*inv/255)` for the 0..255*255 range the lanes can hold,
-/// and no lane can carry into its neighbour because 255*255 < 65536.
+/// and no lane can carry into its neighbor because 255*255 < 65536.
 ///
 /// `inv` must be `255 - alpha8` and `src` premultiplied by that same alpha8,
 /// which is what keeps `src_c + dst_c*inv/255 <= 255` — i.e. what makes the
@@ -356,7 +356,7 @@ pub const Renderer = struct {
         // spans between the corners in the top and bottom bands.
         const cx = shape.box_x + shape.box_w / 2;
         const cy = shape.box_y + shape.box_h / 2;
-        // Rows this far from centre have no corner curvature and clear both the
+        // Rows this far from center have no corner curvature and clear both the
         // outer and the inner (border) edge by half a pixel.
         const band = shape.box_h / 2 - @max(shape.radius, shape.border + 0.5);
         const span = shape.box_w / 2 - (shape.border + 0.5);
@@ -376,10 +376,10 @@ pub const Renderer = struct {
             corner_x1 = clampToInt(@floor(cx + corner_span - 0.5) + 1, x0, x1);
             if (corner_x1 < corner_x0) corner_x1 = corner_x0;
         }
-        // Premultiplied fill colour. The interior span is by construction
+        // Premultiplied fill color. The interior span is by construction
         // inside the border inset, so it is `fg` at full coverage whether or
         // not the fill has a border, and an opaque fill's premultiplied form
-        // is just the colour itself.
+        // is just the color itself.
         const alpha8 = byte(shape.fg.a);
         const inv_alpha = 255 - alpha8;
         const premul_fg = (alpha8 << 24) | (byte(shape.fg.r * shape.fg.a) << 16) |
@@ -488,7 +488,7 @@ pub const Renderer = struct {
 
     /// A run laid out from `x - scroll_x` but painted only inside the box (or
     /// inside `clip`, when the caller wants a narrower window onto the same
-    /// run — which is how selected text gets its own colour without reshaping
+    /// run — which is how selected text gets its own color without reshaping
     /// anything). Never ellipsizes: a scrolling field shows its overflow by
     /// moving, not by cutting.
     ///
@@ -548,7 +548,7 @@ pub const Renderer = struct {
         };
     }
 
-    /// `pixels` scaled to cover the box, centre-cropped (CSS `object-fit:
+    /// `pixels` scaled to cover the box, center-cropped (CSS `object-fit:
     /// cover`), and clipped to a rounded rect: an avatar.
     pub fn drawImageCover(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, image: Image) void {
         renderer.drawImageSampled(x, y, w, h, radius, image, false);
@@ -590,7 +590,7 @@ pub const Renderer = struct {
         const off_x = (src_w - w * scale * k) / 2;
         const off_y = (src_h - h * scale * k) / 2;
         // Source pixels one device pixel spans, at least one so that enlarging
-        // blends neighbours (bilinear) rather than repeating them.
+        // blends neighbors (bilinear) rather than repeating them.
         const footprint = std.math.clamp(k, 1, max_footprint);
         const stride: usize = @intCast(image.width);
         if (smooth) {
@@ -677,7 +677,7 @@ pub const Renderer = struct {
         const top = cy - side / 2;
         // Sample the glyph's own (unrotated) coordinate frame at the point
         // that would land on this destination pixel after rotating by
-        // `style.rotation`, i.e. rotate the sample backwards.
+        // `style.rotation`, i.e. rotate the sample backward.
         const rot = style.rotation;
         const cos_r = @cos(-rot);
         const sin_r = @sin(-rot);
@@ -745,6 +745,8 @@ fn paintLabel(widget: *const Widget, style: TextStyle, renderer: *Renderer) void
             line_style.content = line;
             renderer.drawText(x, top, width, lines.line_height, line_style);
         }
+    } else if (style.centered) {
+        renderer.drawTextCentered(x, y, width, widget.computed_height, style);
     } else {
         const inset = if (style.right_aligned) @max(0, width - renderer.textWidth(style)) else 0;
         renderer.drawText(x + inset, y, width - inset, widget.computed_height, style);

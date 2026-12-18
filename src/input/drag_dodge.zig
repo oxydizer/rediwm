@@ -5,7 +5,7 @@
 //! windows. Instead, once the pointer has left the file manager's frame while
 //! it covers another window, the frame slides sideways, away from the pointer,
 //! until only a strip of it is left at the edge of the screen. When the drag
-//! ends, dropped or cancelled, it slides back.
+//! ends, dropped or canceled, it slides back.
 //!
 //! The move is presentation only (`Toplevel.setDodge`): the window's position,
 //! the canvas bounds, saved layouts and IPC never change, so nothing needs
@@ -228,7 +228,7 @@ test "slide keeps at most half of a narrow window" {
     try std.testing.expectEqual(@as(f64, -230), slide(.{ .x = 200, .y = 0, .w = 60, .h = 100 }, area, 500, 48));
 }
 
-test "slide honours an area that does not start at the origin" {
+test "slide honors an area that does not start at the origin" {
     const area: Rect = .{ .x = -1920, .y = 0, .w = 3840, .h = 1080 };
     const frame: Rect = .{ .x = 100, .y = 0, .w = 600, .h = 500 };
     try std.testing.expectEqual(@as(f64, -2572), slide(frame, area, 900, 48));

@@ -3,6 +3,8 @@
 //! how to switch and whether the taskbar shows the indicator. Layouts are
 //! written to `xkb_layout`/`xkb_variant`/`xkb_labels` in one save and applied
 //! by the config reload (`input_sources.zig`).
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
@@ -457,15 +459,8 @@ fn withGroupOption(a: std.mem.Allocator, xkb_options: []const u8, option: []cons
 fn save(cc: *panel.ControlCenter, layouts: []const config_sources.Layout) void {
     const joined = config_sources.join(gpa, layouts) catch return;
     defer joined.deinit(gpa);
-    config.setting_save.saveInputSources(gpa, cc.server.io, cc.server.config.path, joined.layout, joined.variant, joined.labels) catch |err| {
-        std.log.warn("could not save keyboard layouts: {}", .{err});
-        cc.input_sources.message = tr("Could not save. Check the configuration file and try again.");
-        cc.refresh();
-        return;
-    };
-    cc.input_sources.message = "";
-    @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
-    cc.refresh();
+    save_jobs.queue(cc.server, config.setting_save.saveInputSources, .{ joined.layout, joined.variant, joined.labels }, .{ .reload = true, .done = sourcesSaved }) catch |err|
+        sourcesSaved(cc.server, err);
 }
 
 /// A copy of the layouts, so a reload during the save can't pull them away.
@@ -557,12 +552,8 @@ fn switchWithChanged(ctx: ?*anyopaque, _: usize, index: usize) void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const value = withGroupOption(arena.allocator(), cc.server.config.input.xkb_options, switch_options[index].option) catch return;
-    config.setting_save.saveInput(gpa, cc.server.io, cc.server.config.path, "xkb_options", value) catch |err| {
-        std.log.warn("could not save the layout switch keys: {}", .{err});
-        return;
-    };
-    @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
-    cc.refresh();
+    save_jobs.queue(cc.server, config.setting_save.saveInput, .{ "xkb_options", value }, .{ .reload = true, .done = sourcesSaved }) catch |err|
+        sourcesSaved(cc.server, err);
 }
 
 fn showChanged(ctx: ?*anyopaque, _: usize, index: usize) void {
@@ -578,13 +569,9 @@ fn showChanged(ctx: ?*anyopaque, _: usize, index: usize) void {
         2 => items.setVisible(.input_source, false),
         else => return,
     }
-    config.setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "taskbar_items", items) catch |err| {
-        std.log.warn("could not save taskbar items: {}", .{err});
-        return;
-    };
-    cc.server.config.compositor.taskbar_items = items;
-    cc.server.refreshTaskbarsGeometry();
-    cc.refresh();
+    const done = @import("appearance_items.zig").itemsSaved;
+    save_jobs.queueWith(cc.server, config.setting_save.saveCompositor, .{ "taskbar_items", items }, .{}, items, done) catch |err|
+        done(cc.server, items, err);
 }
 
 test "group options are replaced without touching other XKB options" {
@@ -599,4 +586,11 @@ test "group options are replaced without touching other XKB options" {
     try std.testing.expect(matches("ger nodead", &.{ "German (no dead keys)", "de", "nodeadkeys" }));
     try std.testing.expect(matches("jpn", &.{ "Japanese", "jp", "", "ja", "jpn" }));
     try std.testing.expect(!matches("french", &.{ "German", "de" }));
+}
+
+fn sourcesSaved(server: *Server, result: anyerror!void) void {
+    if (server.input.open_control_center) |cc| {
+        cc.input_sources.message = if (result) |_| "" else |_| tr("Could not save. Check the configuration file and try again.");
+        cc.refresh();
+    }
 }

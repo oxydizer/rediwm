@@ -8,6 +8,11 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `python3 tests/start_menu.py` with Pillow and wl-clipboard installed to
+check Super+V, private history, PNG and file offers, and paste into Editor.
+Before opting in, the test pastes an unmarked one-shot offer with Ctrl+V.
+After opting in, it checks that marked sensitive offers remain available.
+
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.
@@ -48,12 +53,46 @@ capture copy, delivery rate, compositor occupancy); `--frame-costs`
 runs the isolated copy/conversion/upload sweep; `--dmabuf-vaapi` runs
 the zero-copy GBM→VAAPI import, VPP and encode feasibility prototype per
 render node, skipping nodes without the capability and failing a wrong
-converted colour; `--dmabuf-sync` verifies the implicit DMA-BUF
+converted color; `--dmabuf-sync` verifies the implicit DMA-BUF
 synchronization contract in both directions with an exec'd EGL writer
 and a VAAPI reader over a shared ring. All four are evidence
 procedures, not release gates; they need FFmpeg, `--dmabuf-vaapi` needs
 a VAAPI driver with video post-processing, and `--dmabuf-sync` also
 needs EGL with `EGL_EXT_image_dma_buf_import`.
+
+### NVIDIA DMA-BUF feasibility (C2b)
+
+This test does not start a compositor, change the recorder, or publish a
+recording. Run it on a physical NVIDIA system. Use the render node RediWM
+uses, especially on hybrid systems. The test needs EGL/GLES2, GBM, libdrm,
+FFmpeg development files and a CUDA driver. FFmpeg must list `cuarray` for
+`h264_nvenc`.
+
+```sh
+ls -l /dev/dri/by-path
+ffmpeg -hide_banner -h encoder=h264_nvenc
+python3 tests/recording.py --dmabuf-nvenc /dev/dri/renderD128
+```
+
+Replace `renderD128` with the NVIDIA render node if it differs. The probe
+tries ARGB8888 and XRGB8888 with explicit LINEAR, then with the GBM linear
+usage flag. If both fail, it asks GBM for a renderable layout and uses the
+reported non-linear modifier to allocate all four buffers explicitly.
+Each buffer must match the requested format and modifier and have one
+plane. EGL imports the same modifier, including its vendor bits.
+
+GLES writes alternating red, green and blue frames into the buffers.
+NVENC encodes the registered CUDA arrays. The probe checks packet order,
+reuse of every slot, released frame references and all 120 decoded colors.
+It deletes the temporary stream on exit. Keep stderr for the actual layout
+and any allocation or import failures. Exit status 77 means the probe
+skipped because CUDA or CUARRAY was unavailable. Status 1 indicates failure.
+
+A pass qualifies this isolated path only. The recorder still needs the
+Wayland integration, protection against reusing a buffer while the encoder
+holds it, and explicit capture synchronization and fallback tests.
+
+### VAAPI recording qualification (C2a)
 
 For C2a qualification on a native DRM render node with VAAPI video
 processing and H.264 encoding, use these commands from the recording
@@ -70,7 +109,7 @@ python3 tests/capture.py
 python3 tests/screencast.py
 ```
 
-`--gpu-capture` checks the negotiated transport, colour, exact presentation
+`--gpu-capture` checks the negotiated transport, color, exact presentation
 timestamps under stalled delivery, independent fallback, and pool cleanup
 when constraints change. Its injected Wayland failure is delivered to the
 recorder as a recoverable protocol event. `--gpu-performance` compares
@@ -115,7 +154,7 @@ python3 tests/recording.py --gpu-endurance
 Run these consecutively. Record the Intel device, VAAPI driver, kernel
 and Mesa versions, and retain the profile and terminal output. Verify
 that the recorder and concurrent synchronization probe both name the
-selected Intel node. The colour, lifetime, fallback, zero-readback and
+selected Intel node. The color, lifetime, fallback, zero-readback and
 250 µs copy checks use the same limits as AMD.
 
 For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
@@ -133,7 +172,7 @@ moving windows, partial against full redraws, auto-hide and reveal, scale 1.5,
 a rotated output, two outputs, material switching, no glass, and idle frames
 against an equivalent baseline. Verdicts are PASS, FAIL or SKIP, with
 screenshots and crops under `zig-out/test-artifacts/` on failure. `--list`
-shows scenarios and profiles. It runs headless: it checks behaviour only, not
+shows scenarios and profiles. It runs headless: it checks behavior only, not
 performance ([plan](docs/plans/taskbar-adaptive-contrast.md)). The `tray_alert`
 scenario starts a private PipeWire (`pipewire`, `pipewire-pulse`, `pactl`,
 `pw-metadata`) like `tests/hardware_keys.py`, and skips where those are
@@ -284,7 +323,7 @@ columns and windows by dragging, and drops windows between and into columns,
 including edge scrolling while dragging. `tests/scrolling_perf.py` adds the
 same swipe to its reveal/pan comparison. The `polish` case checks the strip
 overview (Super+A, Escape, picking a culled column), the position bar while
-the strip moves, and neighbours gliding when a column opens or closes.
+the strip moves, and neighbors gliding when a column opens or closes.
 Run `python3 tests/scrolling.py x11` with GTK3 and Xwayland to check the first
 click and its client-local coordinates on each side of the monitor edge. The
 fixture also pauses its private Xwayland process to check queued clicks and
@@ -361,14 +400,14 @@ opt-in following with a private bus, scratch HOME/XDG directories, and real
 GTK3/GTK4/Qt5/Qt6 palette probes when installed. It keeps clients open across
 theme changes, closes Settings, checks portal publication and compositor restart,
 and verifies that disabling following stops exports. Qt probes that preload a
-stand-in `libqt<N>_shim.so` check the Chromium colours, also after Dark mode is
+stand-in `libqt<N>_shim.so` check the Chromium colors, also after Dark mode is
 switched in Settings. Repeat with
 `REDIWM_TEST_SCALE=1.5`. Browser chrome still needs a visual check with isolated
 profiles in GTK/Qt/System/Linux theme mode; never use the host browser profile.
 For Brave, check the tab strip against the active tab, a context menu's
 shortcuts and disabled items, and the print preview (Ctrl+P) with a dropdown
 open, with Dark mode both off and on, under a real xdg-desktop-portal with the
-rediwm and gtk backends. Brave's Qt mode reads Qt colours only at startup.
+rediwm and gtk backends. Brave's Qt mode reads Qt colors only at startup.
 
 SSH keys: `zig build test-keys` and
 `dbus-run-session -- python3 tests/keys_settings.py` (repeat with
@@ -433,7 +472,7 @@ interval; CPU and GPU work overlap, so do not add their timings.
 Measure frame scheduling (frame event, render start, commit, presentation, age
 of the content shown) with a `-Dframe-trace=true` build and
 [frame_latency.py](tests/frame_latency.py), which runs an isolated session or
-analyses a traced compositor's log. The option compiles the trace in; normal
+analyzes a traced compositor's log. The option compiles the trace in; normal
 builds contain none of it. Headless presents synchronously, so only the cost
 columns mean anything there; presentation latency needs DRM (a spare VT) and
 the `present flags` line showing vsync with a hardware clock.
@@ -600,7 +639,7 @@ linear NV12 or P010 it also checks BT.601, BT.709 and BT.2020 in both ranges.
 Record any skipped formats with the driver and device.
 
 Run `python3 tests/hdr_content.py` and `python3 tests/hdr_linear.py` at
-`REDIWM_TEST_SCALE=1` and `1.5`. The former attaches a pattern of greys,
+`REDIWM_TEST_SCALE=1` and `1.5`. The former attaches a pattern of grays,
 saturated primaries and white once, changes its Wayland description on
 successive commits, and compares the raw and SDR IPC samples with independent
 transfer functions and gamut matrices.
@@ -640,7 +679,7 @@ picture mode alongside the results.
 1. Record the EDID with `edid-decode` and the connector properties and plane
    formats with `drm_info`. Enable HDR in Settings. Confirm `hdr_supported`
    and `hdr_active` in `rediwm-msg outputs`, 10-bit output, PQ metadata,
-   BT.2020 signalling and the monitor's HDR indicator. Toggle off and on,
+   BT.2020 signaling and the monitor's HDR indicator. Toggle off and on,
    change mode, and check the SDR return and any `hdr_refused` log.
 2. With a normal output transform, neutral night light and the pointer clear
    of the bars, run `python3 tests/hdr_content.py --live-output DP-1` using
@@ -654,7 +693,7 @@ picture mode alongside the results.
    Compare the monitor with a known HDR reference still or a colorimeter.
 3. Play HDR10 video in mpv, enable HDR in a Proton game using its Wayland
    driver, and play HDR video in a browser. Check dark detail, saturated
-   colours, highlights and SDR UI. Move each client across an HDR/SDR pair,
+   colors, highlights and SDR UI. Move each client across an HDR/SDR pair,
    including a window straddling the seam. Change HDR while it stays mapped.
    Compare fullscreen direct scanout with a composited frame and repeat
    with night light on. Check the software cursor and gamma-client refusal.
@@ -668,22 +707,22 @@ picture mode alongside the results.
 4. Check a screenshot, grim, window and monitor portal shares, and a recording
    in OBS or wf-recorder. Compare SDR highlights and skin tones on an SDR
    display. Lock and unlock during a share, then unplug and reconnect the
-   HDR monitor. Check capture denial while locked, correct preferred colours
+   HDR monitor. Check capture denial while locked, correct preferred colors
    after reconnect, and the greeter's signal as in step 5.
-5. Login transition (rediwm-dm). Give `greeter.toml` the same `[[outputs]]`
-   mode as the desktop, or none if both use the display's preferred mode.
-   Log in with HDR on, log out, and read
-   `/var/lib/rediwm-appearance/<uid>/hdr`: one line per HDR output with the
-   connector, a monitor hash, the mode and SDR white. The greeter's journal
-   shows `HDR10 on` for that output, the monitor shows its HDR indicator
-   from the first greeter frame, and logging in neither blanks the display
-   nor logs another switch. Then check each fallback, which must keep the
-   greeter SDR (or on its own `greeter.toml` setting) without errors: HDR
-   turned off in Settings (the file lists nothing), a different refresh rate
-   in `greeter.toml` (mode mismatch: SDR greeter, one modeset at login), a
-   different monitor on the same connector, an account that never logged in
-   since the change (no file), and a hand-corrupted file. With two accounts,
-   one with HDR on and one off, move between them several times: the signal
-   follows the shown account each time. Turn the HDR output off by idling
-   until it blanks, then log out: the file still lists it. On a mode the
-   driver refuses HDR in (`hdr_refused`), the file must not list it.
+5. Login transition (rediwm-dm). Leave the greeter at its defaults. In
+   Settings, select a nonpreferred refresh rate and fractional scale on an
+   SDR output, then log out. Check the `rediwm-hdr 3` snapshot at
+   `/var/lib/rediwm-appearance/<uid>/hdr`. Each row contains the connector,
+   monitor hash, width, height, refresh in mHz, SDR white, HDR flag and scale.
+   Check the greeter’s first output log for that mode and scale. Log in twice,
+   including a quick login after logout. Check the journal for `the quiet
+   frame is on screen` before the DM brings the session VT forward. Check
+   that the session inherits the frame without a black flash. Change
+   only the scale, then only the refresh rate, and repeat.
+   With HDR enabled, verify `HDR10 on` on the first greeter frame and no
+   signal change at login. Turning HDR off or a driver refusal should leave
+   the mode listed with `off`. Idle blanking must preserve the last lit state.
+   Cycle between accounts with different settings and an account without a
+   snapshot. Try an unavailable refresh, a different monitor on the same
+   connector, and a malformed file. Check the fallback to `greeter.toml` or
+   the preferred mode and ensure that every account can still sign in.

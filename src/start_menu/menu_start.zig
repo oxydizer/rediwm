@@ -1,4 +1,4 @@
-//! The start menu and the centred launcher: gathers pins, recents, the list
+//! The start menu and the centered launcher: gathers pins, recents, the list
 //! (`menu_list.zig`) and each app's open windows into a `menu_view.Spec`,
 //! and handles the two views, tile keyboard movement and the hover buttons.
 //! The launcher is the same menu, wider (6 columns, All two by two).
@@ -91,6 +91,15 @@ pub fn build(menu: *StartMenu) void {
     menu.visible_icon_ids = a.alloc(?u64, @max(results.len, menu.list.len)) catch return;
     @memset(menu.visible_icon_ids, null);
 
+    const palette = panelPalette(menu);
+    menu.root = view.build(a, spec, palette) catch return;
+    // Hover buttons outlive a rebuild (a pin click rebuilds under the pointer).
+    if (menu.hover_item) |index| {
+        if (findItem(&menu.root, index)) |item| view.revealActions(item, actionsFor(menu, index), callbacks(menu));
+    }
+}
+
+pub fn panelPalette(menu: *StartMenu) ui.theme.Theme {
     var palette = panel.menuPalette();
     // Both entry points use Start's background opacity. A material replaces
     // the fill altogether, independently of the taskbar emitter.
@@ -99,11 +108,7 @@ pub fn build(menu: *StartMenu) void {
     var surface: popup_style.Surface = if (projected) .{ .projected = true, .alpha = @import("../effects/laser_scene.zig").surfaceAlpha(menu.server) } else .{};
     surface.material = menu.wantsMaterial();
     palette.start_menu_bg[3] = popup_style.rootAlpha(surface, palette.start_menu_bg[3]);
-    menu.root = view.build(a, spec, palette) catch return;
-    // Hover buttons outlive a rebuild (a pin click rebuilds under the pointer).
-    if (menu.hover_item) |index| {
-        if (findItem(&menu.root, index)) |item| view.revealActions(item, actionsFor(menu, index), callbacks(menu));
-    }
+    return palette;
 }
 
 pub fn columnsFor(menu: *const StartMenu, width: f32) usize {

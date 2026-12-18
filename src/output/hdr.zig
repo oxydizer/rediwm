@@ -51,7 +51,7 @@ fn setting(output: *Output) hdr_login.Setting {
 
 /// `setting` for an output that has no `Output` yet, in the mode `now` gives.
 fn settingFor(server: *Server, out: *wlr.Output, now: hdr_login.Facts) hdr_login.Setting {
-    if (server.greeter_hdr) |published| return hdr_login.greeterSetting(published, now);
+    if (server.greeter_outputs) |published| return hdr_login.greeterSetting(published, now);
     const config = Output.configured(server, out) orelse return .{};
     return .{ .mode = config.hdr, .sdr_white = config.sdr_white };
 }
@@ -66,7 +66,7 @@ fn factsAt(out: *wlr.Output, display_mode: [3]i32) hdr_login.Facts {
     return .{ .name = std.mem.span(out.name), .identity = identity(out), .width = display_mode[0], .height = display_mode[1], .refresh_mhz = display_mode[2] };
 }
 
-fn identity(out: *wlr.Output) u64 {
+pub fn identity(out: *wlr.Output) u64 {
     const span = struct {
         fn of(text: ?[*:0]u8) []const u8 {
             return if (text) |value| std.mem.span(value) else "";
@@ -83,7 +83,7 @@ fn record(output: *Output) void {
     if (server.greeter_mode or server.login_appearance_dir == null) return;
     const now = facts(output);
     const lit = output.isAvailable() and !output.power_off;
-    const seen: hdr_login.Observed = .{ .on = active(output), .identity = now.identity, .width = now.width, .height = now.height, .refresh_mhz = now.refresh_mhz };
+    const seen: hdr_login.Observed = .{ .on = active(output), .identity = now.identity, .width = now.width, .height = now.height, .refresh_mhz = now.refresh_mhz, .scale = output.wlr_output.scale };
     if (hdr_login.observe(&output.hdr.evidence, lit, seen)) server.queueLoginHdr();
 }
 
@@ -317,8 +317,8 @@ pub fn adopt(output: *Output, result: Enabling, was_active: bool) void {
             log.info("output '{s}': HDR10 off", .{name});
         }
         handOverGamma(output);
-        record(output);
     }
+    record(output);
     sync(output);
 }
 

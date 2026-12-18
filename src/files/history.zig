@@ -5,6 +5,7 @@ pub const Search = struct {
     query: []const u8,
     scope: @import("search_scope.zig").Scope,
     field_focused: bool,
+    filters: @import("search_filters.zig").State = .{},
 };
 
 pub const View = struct {
@@ -21,7 +22,10 @@ pub const View = struct {
         self.selected.deinit(a);
         if (self.focus) |path| a.free(path);
         if (self.anchor) |path| a.free(path);
-        if (self.search) |search| a.free(search.query);
+        if (self.search) |*search| {
+            a.free(search.query);
+            search.filters.deinit(a);
+        }
         if (self.reveal) |path| a.free(path);
         self.* = .{};
     }
@@ -183,4 +187,23 @@ test "failed navigation keeps the current search and forward entry" {
     try std.testing.expectEqualStrings("/root", history.current);
     try std.testing.expectEqualStrings("needle", history.view.search.?.query);
     try std.testing.expect(history.canForward());
+}
+
+test "history owns and restores a filter-only search" {
+    const allocator = std.testing.allocator;
+    var history = try History.init(allocator, "/root");
+    defer history.deinit();
+    history.view.search = .{ .query = try allocator.dupe(u8, ""), .scope = .recursive, .field_focused = true };
+    try history.view.search.?.filters.putLocation(allocator, "/elsewhere");
+    history.view.search.?.filters.putSize(.{ .min_bytes = 1024 });
+
+    try history.navigate("/other");
+    try std.testing.expect(history.view.search == null);
+    _ = try history.back();
+    const restored = history.view.search.?;
+    try std.testing.expectEqualStrings("", restored.query);
+    try std.testing.expectEqualStrings("/elsewhere", restored.filters.location.?);
+    try std.testing.expectEqualSlices(@import("search_filters.zig").Kind, &.{ .location, .size }, restored.filters.kinds());
+    _ = try history.forward();
+    try std.testing.expect(history.view.search == null);
 }

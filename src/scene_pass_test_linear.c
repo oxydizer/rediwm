@@ -19,7 +19,7 @@ static void solid(struct wlr_render_pass *pass, struct wlr_box box, float r, flo
     wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = box, .color = {r, g, b, a}, .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED});
 }
-// The sRGB level a straight colour `c` at `alpha` over black comes out at when the
+// The sRGB level a straight color `c` at `alpha` over black comes out at when the
 // blend is done in linear light: decode, blend, encode (gamma 2.2 both ways).
 static int linear_over_black(float c, float alpha) {
     return (int)lround(pow(pow(c, 2.2) * alpha, 1 / 2.2) * 255);
@@ -34,7 +34,7 @@ static int pq_level(double nits) {
 }
 static void neutral_pq_colors(struct rediwm_scene_renderer *r, struct wlr_buffer *buffer) {
     uint8_t px[4];
-    // SDR white and grey stay neutral, even after removing a tint.
+    // SDR white and gray stay neutral, even after removing a tint.
     pixel_at(r, buffer, 60, 60, px);
     assert(abs(px[0] - pq_level(203)) <= 1 && px[0] == px[1] && px[1] == px[2] && px[3] == 255);
     pixel_at(r, buffer, 10, 10, px);
@@ -199,7 +199,7 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
     pixman_region32_init_rect(&whole, 0, 0, WIDTH, HEIGHT);
 
     // Opaque content, plain and shaped, comes back as the plain pass draws it.
-    // A saturated colour can lose a few levels in a channel near zero: the
+    // A saturated color can lose a few levels in a channel near zero: the
     // BT.2020-to-sRGB conversion reaches it by cancellation, FP16 leaves a
     // residue in proportion to the other channels, and gamma 2.2 is steep near
     // black. The driver's rounding decides how many: with this texture, 2 on
@@ -228,7 +228,7 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
     wlr_texture_destroy(opaque);
 
     // Translucency blends in linear light: half-transparent white and a
-    // quarter-opaque grey over black, against the formula. (The plain pass gives
+    // quarter-opaque gray over black, against the formula. (The plain pass gives
     // 128 for the first: it blends the encoded values.)
     struct wlr_render_pass *pass = linear_pass(r, a, t);
     solid(pass, (struct wlr_box){0, 0, WIDTH, HEIGHT}, 0, 0, 0, 1);
@@ -279,7 +279,7 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
     rediwm_scene_pass_encode(pass, &whole, NULL);
     assert(!wlr_render_pass_submit(pass));
 
-    // A dimmed opaque grey looks as the plain pass dims it: the brightness step
+    // A dimmed opaque gray looks as the plain pass dims it: the brightness step
     // is taken in linear light by its gamma 2.2 equivalent.
     pass = rediwm_scene_pass_begin(r, b, NULL);
     rediwm_scene_pass_set_dim(pass, .5f, 0);
@@ -307,7 +307,7 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
     rediwm_scene_pass_encode(pass, &whole, NULL);
     assert(wlr_render_pass_submit(pass));
     assert(lin_blur && lin_blur->image.linear);
-    // Left of the effect's centre the blur is the white half, right of it the blue.
+    // Left of the effect's center the blur is the white half, right of it the blue.
     pixel_at(r, a, 24, 35, px);
     assert(px[0] > 200 && px[1] > 200 && px[2] > 200);
     pixel_at(r, a, 69, 35, px);

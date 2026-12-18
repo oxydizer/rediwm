@@ -171,7 +171,7 @@ bool scene_output_configure_swapchain(struct rediwm_scene_output *out, const str
 // (scene_output_contrast.c).
 const struct entry *scene_output_contrast_effect(const struct entry *entries, size_t len, size_t at);
 // Adds the whole device box of every entry that names effect `serial` to
-// `changed`: its colour is chosen for the whole box, so any change to what it
+// `changed`: its color is chosen for the whole box, so any change to what it
 // reads must redraw all of it.
 void scene_output_contrast_damage(const struct entry *entries, size_t len, uint64_t serial,
     const struct output_view *v, pixman_region32_t *changed);

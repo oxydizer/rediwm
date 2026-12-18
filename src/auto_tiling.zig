@@ -25,7 +25,7 @@ pub const State = struct {
 pub const Floating = struct {
     /// The welcome chooser stays usable while switching into tiling mode.
     welcome: bool = false,
-    /// Super+V or the window menu, for this window only.
+    /// Super+Ctrl+V or the window menu, for this window only.
     override: ?bool = null,
     /// Dialogs and size-constrained windows (`auto_float`).
     dialog: bool = false,
@@ -101,20 +101,15 @@ pub fn applyAppChoice(server: *Server, top: *Top, action: AppAction) void {
     if (server.locker != null or server.greeter_mode) return;
     const app_id = top.appId();
     if (app_id.len == 0) return;
-    const context = app_float.contextOf(server);
-    switch (action) {
-        .always_float, .always_tile => app_float.set(context, app_id, action == .always_float) catch |err| {
-            std.log.scoped(.tiling).warn("could not save the floating choice: {s}", .{@errorName(err)});
-            return;
-        },
-        .forget => if (!(app_float.forget(context, app_id) catch |err| {
-            std.log.scoped(.tiling).warn("could not forget the floating choice: {s}", .{@errorName(err)});
-            return;
-        })) return,
-    }
+    server.app_float_jobs.submit(server, app_id, top.id, action) catch |err|
+        std.log.scoped(.tiling).warn("could not queue the floating choice: {s}", .{@errorName(err)});
+}
+
+pub fn appChoiceSaved(server: *Server, app_id: []const u8, from: u64, action: AppAction) void {
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |other| observe(other);
     server.world.workspaces.tiler.schedule(server);
+    if (server.locker != null) return;
     // The menu's own name for the app when it has one; the name is shown
     // only here, to the user who just chose.
     const snapshot = server.start_menu_catalog.retainSnapshot();
@@ -125,7 +120,8 @@ pub fn applyAppChoice(server: *Server, top: *Top, action: AppAction) void {
         .always_tile => .tile,
         .forget => .forget,
     }, if (entry) |found| found.name else app_id);
-    const output = top.currentOutput() orelse server.getDefaultOutput() orelse return;
+    const chosen = if (server.findToplevelById(from)) |top| top.currentOutput() else null;
+    const output = chosen orelse server.getDefaultOutput() orelse return;
     @import("osd.zig").showOn(server, output, .{ .kind = .app_choice, .app_choice = notice });
 }
 
@@ -549,14 +545,14 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
     if ((member.max_width > 0 and member.min_width > member.max_width) or
         (member.max_height > 0 and member.min_height > member.max_height)) return null;
 
-    const target = scrolling.snapDrop(strip, tile);
+    const target = scrolling.snapDrop(strip, member.key, tile);
     if (target.join) |join| {
         if (try prepareStripDrop(top, workspace, member, join)) |drop| {
             var prepared = drop;
             const original = strip.locate(join.join.anchor).?;
             const candidate = &prepared.strip.?;
             const column = candidate.locate(member.key).?.column;
-            // A corner snap can add a member, but cannot evict a neighbour.
+            // A corner snap can add a member, but cannot evict a neighbor.
             for (strip.columns.items[original.column].cells.items) |cell| {
                 if ((candidate.locate(cell.member.key) orelse break).column != column) break;
             } else return prepared;

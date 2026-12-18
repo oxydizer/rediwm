@@ -170,7 +170,7 @@ def run():
                 # while paused.
                 ui.client_click(win, {"player": "play"})
                 wait_for(lambda: status() == 's "Paused"', "player section did not pause")
-                # The seek slider under the title: a click at its centre
+                # The seek slider under the title: a click at its center
                 # seeks to the track's middle.
                 ui.client_click(win, {"player": "slider"})
                 wait_for(lambda: position_us() > 10_000_000,
@@ -180,11 +180,11 @@ def run():
                 # release over the playlist toggle seeks instead of toggling.
                 ui.client_drag(win, {"player": "slider"}, {"player": "playlist"})
                 wait_for(lambda: position_us() < 10_000_000,
-                         "slider drag did not seek backwards")
+                         "slider drag did not seek backward")
                 assert status() == 's "Paused"'
                 ui.client_click(win, {"player": "slider"})
                 wait_for(lambda: position_us() > 10_000_000,
-                         "slider click did not seek forwards")
+                         "slider click did not seek forward")
                 shot("player-paused")
                 # Previous is the player's (MPRIS CanGoPrevious): the first
                 # track has nothing before it, however long it has played.

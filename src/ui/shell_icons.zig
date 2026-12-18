@@ -3,9 +3,9 @@
 const std = @import("std");
 const IconId = @import("layout.zig").IconId;
 const c = @import("c_gfx");
-/// The start-button logo; not an `IconId` glyph because it keeps its own colours.
+/// The start-button logo; not an `IconId` glyph because it keeps its own colors.
 pub const redi_logo = @embedFile("redi-logo");
-/// The Settings app's colour icon (`settings_icon_name`), for when neither the
+/// The Settings app's color icon (`settings_icon_name`), for when neither the
 /// active pack nor an installed icon theme has one.
 pub const settings_icon_png = @embedFile("rediwm-settings-icon");
 pub const settings_icon_name = "rediwm-settings";
@@ -118,6 +118,7 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.desktop_tiles, "desktop-tiles" },
         .{ IconId.desktop_scroll, "desktop-scroll" },
         .{ IconId.pin, "pin" },
+        .{ IconId.sticky_note, "sticky-note" },
         .{ IconId.pin_off, "pin-off" },
         .{ IconId.layers, "layers" },
         .{ IconId.repeat, "repeat" },
@@ -231,6 +232,7 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .desktop_tiles => @embedFile("shell-icon-desktop-tiles"),
         .desktop_scroll => @embedFile("shell-icon-desktop-scroll"),
         .pin => @embedFile("shell-icon-pin"),
+        .sticky_note => @embedFile("shell-icon-sticky-note"),
         .pin_off => @embedFile("shell-icon-pin-off"),
         .layers => @embedFile("shell-icon-layers"),
         .repeat => @embedFile("shell-icon-repeat"),

@@ -103,7 +103,7 @@ fn changed(raw: *anyopaque) void {
                 if (client.mode == .read) state.read_denied = true;
             } else {
                 state.unlocked = false;
-                state.message = i18n.tr("Authentication was cancelled or denied.");
+                state.message = i18n.tr("Authentication was canceled or denied.");
             }
         },
         .broken => state.message = i18n.tr("The firewall helper did not answer."),

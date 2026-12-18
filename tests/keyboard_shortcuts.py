@@ -18,6 +18,13 @@ def desktop_mode():
     return mode
 
 
+def config_header(mode):
+    # Do not let taskbar-material migration write to fixtures that check
+    # whether shortcut actions preserve the exact configuration bytes.
+    return (f'[compositor]\ndesktop_mode = "{mode}"\n'
+            'taskbar_material = "clear"\ntaskbar_material_intensity = 0.65\n')
+
+
 @contextmanager
 def writes_blocked(directory):
     """Config saves fail: nothing can be created beside the file (the writer's
@@ -35,7 +42,7 @@ def run():
         original = '# preserved\n[input]\npointer_speed = 0.4\n[keybinds]\n"Super+q" = "close_window"\n"Super+f" = "toggle_fullscreen"\n'
         mode = desktop_mode()
         workspace_mode = mode in ("tiling", "scrolling")
-        original = f'[compositor]\ndesktop_mode = "{mode}"\n' + original
+        original = config_header(mode) + original
         if workspace_mode:
             original = original.replace('[keybinds]', '[keybinds.workspace]')
             original += '"Super+c" = "noop"\n'
@@ -485,8 +492,8 @@ def run():
 def run_command_draft_lifecycle():
     mode = desktop_mode()
     initial = (
-        f'[compositor]\ndesktop_mode = "{mode}"\n'
-        '[shortcut_commands]\n'
+        config_header(mode)
+        + '[shortcut_commands]\n'
         'first = "printf first-original"\n'
         'second = "printf second-original-long"\n'
     )
@@ -682,7 +689,7 @@ def run_reload_callbacks():
     changed = command.replace("printf old", "printf new")
 
     def config(bindings):
-        return f'[compositor]\ndesktop_mode = "{mode}"\n[{table}]\n' + bindings
+        return config_header(mode) + f'[{table}]\n' + bindings
 
     with tempfile.TemporaryDirectory(prefix="rediwm-shortcuts-reload-") as directory:
         tmp = Path(directory)
@@ -718,6 +725,7 @@ def run_reload_callbacks():
                     ipc.move_cursor(*point(label, beside))
                     ipc.pointer_button(0x110, True)
                     reload(text)
+                    assert path.read_text() == text, "reload changed the fixture before pointer release"
                     ipc.pointer_button(0x110, False)
                     time.sleep(.15)
 
@@ -790,7 +798,7 @@ def run_text_shortcut_priority():
         marker = tmp / "intercepted"
         modified = tmp / "modified"
         conflicts = ("z", "Left", "BackSpace", "Delete", "Ctrl+a", "Ctrl+c", "Ctrl+x", "Ctrl+v", "Escape")
-        config = f'[compositor]\ndesktop_mode = "{mode}"\n[{table}]\n'
+        config = config_header(mode) + f'[{table}]\n'
         config += "".join(f'"{chord}" = "spawn printf hit > {marker}"\n' for chord in conflicts)
         config += f'"Super+F11" = "spawn printf hit > {modified}"\n'
         config += '"Super+q" = "close_window"\n"Alt+F12" = "custom_command demo"\n'
@@ -893,8 +901,8 @@ def run_temporary_mode():
     persisted = "tiling" if workspace else "canvas"
     temporary = "canvas" if workspace else "tiling"
     original = (
-        f'[compositor]\ndesktop_mode = "{persisted}"\n'
-        '[keybinds]\n"Super+q" = "close_window"\n'
+        config_header(persisted)
+        + '[keybinds]\n"Super+q" = "close_window"\n'
         '[keybinds.workspace]\n"Super+q" = "close_window"\n'
     )
     with tempfile.TemporaryDirectory(prefix="rediwm-shortcut-mode-") as directory:
