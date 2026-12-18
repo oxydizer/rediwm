@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 from ipc_client import IPCClient, ROOT
+from ui_driver import UIDriver
 from files_browser import wait_for
 
 
@@ -215,11 +216,7 @@ def run():
                 assert saved.read_text() == "external change"
                 title("* saved.txt")
                 key(17, ctrl=True)
-                box = ipc.get_window_debug(editor()["id"])["client_box"]
-                header = 46 if csd else 0
-                # Default (trailing) order: Discard · Cancel · Save, each 120 px
-                # from x+20 with 10 px gaps; Discard is the leftmost.
-                click(editor(), (box["width"]-420)/2+80, (box["height"]-header-170)/2+130+header)
+                UIDriver(ipc).client_click(editor(), {"dialog": "discard"})
                 title("beta.txt")
                 print("existing Save As dialog, close cancellation, discard and external-change protection", flush=True)
 
@@ -439,11 +436,7 @@ def run():
 
                 # Discarding on purpose is the only way to lose it.
                 key(17, ctrl=True)
-                box = ipc.get_window_debug(editor()["id"])["client_box"]
-                header = 46 if csd else 0
-                # Default (trailing) order: Discard · Cancel · Save, each 120 px
-                # from x+20 with 10 px gaps; Discard is the leftmost.
-                click(editor(), (box["width"]-420)/2+80, (box["height"]-header-170)/2+130+header)
+                UIDriver(ipc).client_click(editor(), {"dialog": "discard"})
                 gone(proc)
                 assert kept() == [] and not list(drafts.glob("*.txt")), "discarded draft is removed"
                 proc = start("rediwm-editor")

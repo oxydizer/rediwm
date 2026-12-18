@@ -5,6 +5,7 @@
 const std = @import("std");
 const wl = @import("wayland").client.wl;
 const key_repeat = @import("ui").key_repeat;
+const Inspection = @import("ui").client_inspection;
 const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const client_tabs = @import("client_tabs.zig");
@@ -58,6 +59,7 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
     // Before the shell role, like the decoration: the compositor adopts the strip
     // when the toplevel appears. It stays hidden until `client_tabs.sync` commits.
     client_tabs.attach(self);
+    self.inspection.attach(self.surface, self, onInspection);
 
     self.xdg_surface = try self.wm_base.?.getXdgSurface(self.surface);
     self.xdg_surface.setListener(*Client, Client.xdgSurfaceEvent, self);
@@ -87,6 +89,49 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
     // Initial commit to start xdg configuration sequence
     self.surface.commit();
     return self;
+}
+
+/// Publish only confirmation controls, not the document or draft text.
+fn onInspection(ctx: *anyopaque, serial: u32, _: u32, _: u32) void {
+    const self: *Client = @ptrCast(@alignCast(ctx));
+    const app = &self.app;
+    const titlebar_y: f64 = @floatFromInt(self.titlebarHeight());
+    const viewport: Inspection.Rect = .{
+        .x = 0,
+        .y = titlebar_y,
+        .w = @floatFromInt(app.w),
+        .h = @floatFromInt(app.h),
+    };
+    var buttons: [@import("ui").widgets.dialog_footer.max_actions]Inspection.DialogButton = undefined;
+    const dialog: ?Inspection.DialogState = if (app.close_tab != null) blk: {
+        const footer = app.closeFooter();
+        const slots = footer.displayed();
+        for (slots, buttons[0..slots.len]) |slot, *button| {
+            button.* = .{
+                .id = @tagName(slot.action.id),
+                .rect = .{ .x = slot.rect.x, .y = titlebar_y + slot.rect.y, .w = slot.rect.w, .h = slot.rect.h },
+                .enabled = slot.action.enabled and app.operation == null,
+            };
+        }
+        break :blk .{ .kind = "close_confirmation", .buttons = buttons[0..slots.len] };
+    } else null;
+    const snapshot: Inspection.Snapshot = .{
+        .width = app.w,
+        .height = app.h + self.titlebarHeight(),
+        .scale = self.scale,
+        .folder = "",
+        .list_view = false,
+        .location_field = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+        .toolbar = &.{},
+        .breadcrumbs = &.{},
+        .sidebar_rows = &.{},
+        .viewport = viewport,
+        .entries = &.{},
+        .entries_offset = 0,
+        .entries_total = 0,
+        .dialog = dialog,
+    };
+    _ = self.inspection.answer(serial, &snapshot, a);
 }
 
 /// One turn of this window's part of the loop: tabs, closing, the bars, the
@@ -152,6 +197,7 @@ pub fn destroy(self: *Client) void {
     self.wm_base = null;
     self.tabs.deinit();
     self.cursor.deinit();
+    self.inspection.deinit();
     self.surface.destroy();
     if (self.registry) |registry| registry.destroy();
     self.buffers.deinit();

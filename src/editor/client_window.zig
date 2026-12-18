@@ -16,6 +16,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
             const iface = std.mem.span(global.interface);
             self.cursor.bind(registry, global.name, iface, global.version);
             self.tabs.bind(registry, global.name, iface, global.version);
+            self.inspection.bind(registry, global.name, iface, global.version);
             if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(global.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
             if (std.mem.eql(u8, iface, "wl_data_device_manager")) self.clipboard.manager = registry.bind(global.name, wl.DataDeviceManager, @min(global.version, 3)) catch null;
             if (std.mem.eql(u8, iface, "wl_compositor")) {
