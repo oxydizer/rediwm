@@ -108,18 +108,19 @@ def run(external_theme):
                 def widgets():
                     return ipc.get_widget_tree("control_center")["widgets"]
 
-                def click(widget):
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    box = widget["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(.2)
+                ui = UIDriver(ipc)
 
                 def appearance():
-                    click(next(w for w in widgets() if w["label"] == "Appearance"))
+                    ui.panel_click("control_center", "control_center/settings_sidebar/nav/appearance")
+                    time.sleep(.2)
 
                 def font_select():
-                    return UIDriver(ipc).scroll_into_view("font")
+                    return ui.scroll_into_view("font")
+
+                def open_font_select():
+                    font_select()
+                    ui.panel_click("control_center", "control_center/settings_content/appearance/font")
+                    time.sleep(.2)
 
                 def saved_font():
                     return tomllib.loads(theme_path.read_text())["theme"].get("font", "Manrope")
@@ -157,7 +158,7 @@ def run(external_theme):
                 assert text_heights() == original_heights
                 before, settings_chrome = capture_header("before")
                 assert not font_select()["is_disabled"]
-                click(font_select())
+                open_font_select()
                 ipc.key_press("Down")
                 ipc.key_press("Return")
                 time.sleep(.4)
@@ -189,11 +190,11 @@ def run(external_theme):
                 open_settings()
                 time.sleep(.3)
                 appearance()
-                click(font_select())
+                open_font_select()
                 ipc.key_press("Home")
                 ipc.key_press("Escape")
                 assert saved_font() == selected
-                click(font_select())
+                open_font_select()
                 ipc.key_press("Home")
                 ipc.key_press("Return")
                 time.sleep(.4)

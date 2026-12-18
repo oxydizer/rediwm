@@ -65,15 +65,10 @@ def run():
                 time.sleep(.3)
                 ui = UIDriver(ipc)
 
-                def click(widget):
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    box = widget["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(.2)
-
                 def pick(name, index):
-                    click(ui.scroll_into_view(name))
+                    ui.scroll_into_view(name)
+                    ui.panel_click("control_center", f"control_center/settings_content/appearance/{name}")
+                    time.sleep(.2)
                     ipc.key_press("Home")
                     for _ in range(index):
                         ipc.key_press("Down")
@@ -83,7 +78,8 @@ def run():
                 def config():
                     return tomllib.loads(config_path.read_text())
 
-                click(next(w for w in ui.widgets() if w["label"] == "Appearance"))
+                ui.panel_click("control_center", "control_center/settings_sidebar/nav/appearance")
+                time.sleep(.2)
 
                 # The icon selector's population: the system default, then
                 # exactly the fixtures whose metadata declares icon
