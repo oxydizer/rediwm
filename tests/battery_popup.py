@@ -87,6 +87,11 @@ def run(scale, gold=False, top=False):
                         with Image.open(path) as image:
                             return image.convert("RGB").copy()
 
+                    # Keep hover outside the profile rows in all checkbox samples.
+                    # The click still leaves Performance as the keyboard focus.
+                    quiet_point = (round(origin[0] + popup_box["width"] / 2),
+                                   round(origin[1] + 180 * factor))
+                    ipc.move_cursor(*quiet_point)
                     initial = capture("initial")
                     initial.save(f"/tmp/rediwm-battery-{state}-{scale}{'-gold' if gold else ''}{'-top' if top else ''}.png")
                     if gold:
@@ -111,15 +116,20 @@ def run(scale, gold=False, top=False):
                     ui.panel_click("battery_popup", "performance")
                     assert read_line(fake) == {"set": "performance"}
                     wait_for(lambda: "changed to performance" in log_text(tmp), "selection confirmed")
-                    changed = capture("selected")
+                    ipc.move_cursor(*quiet_point)
                     pixelscale = initial.width / output["logical_width"]
                     check_box = tuple(round(v * pixelscale) for v in (
                         origin[0] + 27 * factor, origin[1] + 403 * factor,
                         origin[0] + 47 * factor, origin[1] + 425 * factor))
-                    assert ImageChops.difference(initial.crop(check_box), changed.crop(check_box)).getbbox(), "checkbox did not move"
+                    def checkbox_changed(name):
+                        return ImageChops.difference(
+                            initial.crop(check_box), capture(name).crop(check_box)).getbbox()
+
+                    wait_for(lambda: checkbox_changed("selected"), "checkbox did not move")
                     command(fake, "external", "balanced")
                     wait_for(lambda: "changed to balanced" in log_text(tmp), "external update")
-                    assert not ImageChops.difference(initial.crop(check_box), capture("external").crop(check_box)).getbbox(), "external change did not restore checkbox"
+                    wait_for(lambda: not checkbox_changed("external"),
+                             "external change did not restore checkbox")
 
                     # Keyboard navigation uses the same confirmed selection path.
                     ipc.key_down_up(103)  # Up from the focused performance row.
