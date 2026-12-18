@@ -8,7 +8,8 @@ import subprocess
 import tempfile
 
 from hardware_keys import private_audio, wait
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
+from ui_driver import PanelTargetError, UIDriver
 
 
 def run(scale, top, theme):
@@ -26,37 +27,47 @@ def run(scale, top, theme):
             players = []
             try:
                 with IPCClient(tmp) as ipc:
+                    ui = UIDriver(ipc)
                     ipc.wait_for("wallpaper_presented", timeout_ms=10000)
 
-                    def anchor(output_index=0):
-                        bar = ipc.get_shell_state()["taskbars"][output_index]
-                        box = next(item["box"] for item in bar["right_items"] if item["name"] == "volume")
+                    def center(box):
                         return box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
 
-                    volume = anchor()
-                    other_volume = anchor(1)
+                    def click_tray():
+                        ui.panel_click("taskbar", "tray_volume")
+
+                    def main_control(name):
+                        target = f"volume_popup/{name}"
+                        last_error = None
+
+                        def ready():
+                            nonlocal last_error
+                            try:
+                                return ui.panel_target("volume_popup", target)
+                            except PanelTargetError as error:
+                                last_error = error
+                        try:
+                            return wait(ready, target)
+                        except AssertionError as error:
+                            if last_error is None:
+                                raise
+                            raise last_error from error
+
+                    def click_main(name):
+                        node = main_control(name)
+                        ui.panel_click("volume_popup", node["path"])
+
+                    def anchor(output_index):
+                        bar = ipc.get_shell_state()["taskbars"][output_index]
+                        box = next(item["box"] for item in bar["right_items"] if item["name"] == "volume")
+                        return center(box)
+
+                    volume = center(ui.panel_target("taskbar", "tray_volume")["global_box"])
                     direction = 1 if top else -1
                     sample = volume[0], volume[1] + direction * 65
 
                     def opened():
                         return ipc.hit_test(*sample)["target_type"] == "volume_popup"
-
-                    def widget(name, local_x=180):
-                        point = ipc.hit_test(*sample)
-                        if point.get("target_type") != "volume_popup":
-                            return None
-                        y_origin = round(sample[1] - point["local_y"])
-                        x = round(sample[0] - point["local_x"]) + local_x
-                        hits = [y for y in range(y_origin + 4, y_origin + 460, 5)
-                                if ipc.hit_test(x, y).get("widget") == name]
-                        if not hits:
-                            return None
-                        first = hits[0]
-                        last = next((before for before, after in zip(hits, hits[1:]) if after - before > 5), hits[-1])
-                        return x, (first + last) // 2
-
-                    def find(name, x=180):
-                        return wait(lambda: widget(name, x), name)
 
                     def published(kind):
                         return json.loads(pactl("--format=json", "list", kind))
@@ -66,7 +77,7 @@ def run(scale, top, theme):
                         return any(f"default.configured.audio.{kind}" in line and name in line for line in metadata.splitlines())
 
                     def choose(widget_name, kind, baseline, choice):
-                        ipc.click_at(*find(widget_name))
+                        click_main(widget_name)
                         # Open select starts highlighted at the current default.
                         devices = [device["name"] for device in published(kind + "s") if not device["name"].endswith(".monitor")]
                         ipc.key_press("Down" if devices.index(choice) > devices.index(baseline) else "Up")
@@ -77,45 +88,47 @@ def run(scale, top, theme):
                                        env=audio_env, check=True, capture_output=True)
                         wait(lambda: choice in pactl(f"get-default-{kind}"), f"effective {kind}")
 
-                    ipc.click_at(*volume)
+                    click_tray()
                     wait(opened, "volume opened from taskbar")
-                    output = find("output_volume")
-                    ipc.click_at(*find("output_device"))
+                    click_main("output_device")
                     ipc.key_press("Escape")
                     assert opened()
                     ipc.key_press("Escape")
                     wait(lambda: not opened(), "second Escape dismisses panel")
-                    ipc.click_at(*volume)
+                    click_tray()
                     wait(opened, "reopened")
-                    ipc.click_at(*find("output_device"))
+                    click_main("output_device")
                     outside = volume[0] - 430, sample[1]
                     ipc.click_at(*outside)
                     assert opened()
                     ipc.click_at(*outside)
                     wait(lambda: not opened(), "second outside click dismisses panel")
-                    ipc.click_at(*volume)
+                    click_tray()
                     wait(opened, "reopened for mixer controls")
-                    ipc.click_at(*output)
+                    click_main("output_volume")
                     ipc.key_press("End")
                     wait(lambda: "100%" in pactl("get-sink-volume", "osd_test"), "keyboard slider endpoint")
-                    ipc.click_at(*find("output_mute", x=32))
+                    click_main("output_mute")
                     wait(lambda: pactl("get-sink-mute", "osd_test") == "Mute: yes", "output mute")
                     ipc.key_press("XF86AudioMute")
                     wait(lambda: pactl("get-sink-mute", "osd_test") == "Mute: no", "hardware mute while popup open")
                     pactl("set-sink-volume", "osd_test", "100%")
                     pactl("set-sink-mute", "osd_test", "1")
-                    ipc.click_at(*output)
+                    click_main("output_volume")
                     wait(lambda: pactl("get-sink-mute", "osd_test") == "Mute: no", "lowering above zero unmutes")
+                    # Use the current slider bounds for the drag origin. The
+                    # destination is deliberately outside the popup.
+                    output = center(main_control("output_volume")["global_box"])
                     ipc.move_cursor(*output)
                     ipc.pointer_button(0x110, True)
                     ipc.move_cursor(volume[0] - 430, output[1])
                     ipc.pointer_button(0x110, False)
                     assert opened()
                     wait(lambda: " 0%" in pactl("get-sink-volume", "osd_test"), "drag outside reaches zero")
-                    ipc.click_at(*find("input_volume"))
+                    click_main("input_volume")
                     ipc.key_press("Home")
                     wait(lambda: " 0%" in pactl("get-source-volume", "osd_mic"), "input gain")
-                    ipc.click_at(*find("input_mute", x=32))
+                    click_main("input_mute")
                     wait(lambda: pactl("get-source-mute", "osd_mic") == "Mute: yes", "mic mute")
                     choose("output_device", "sink", "osd_test", "mixer_alt")
                     choose("input_device", "source", "osd_mic", "mixer_mic")
@@ -128,36 +141,60 @@ def run(scale, top, theme):
                         stream = wait(lambda: next((item for item in published("sink-inputs")
                                                     if item["properties"].get("application.name") == name), None), name)
                         pactl("set-sink-input-volume", str(stream["index"]), "100%")
+                        return stream["index"]
 
-                    assert widget("stream_volume") is None
-                    play("Mixer first")
-                    play("Mixer second")
-                    first_control = find("stream_volume")
-                    ipc.click_at(*first_control)
+                    def stream_sliders():
+                        try:
+                            tree = ipc.get_widget_tree("volume_popup")
+                        except IPCError as error:
+                            if "PanelNotOpen" not in str(error):
+                                raise
+                            return None  # Tree layout is awaiting the next frame.
+                        return {node["semantic_id"]: node for node in tree["widgets"]
+                                if (node.get("semantic_id") or "").startswith("stream_volume_")}
+
+                    wait(lambda: stream_sliders() == {}, "no streams before launching fixtures")
+                    first = play("Mixer first")
+                    second = play("Mixer second")
+                    first_slider = f"stream_volume_{first}"
+                    click_main(first_slider)
                     ipc.key_press("End")
                     ipc.key_press("Left")
-                    ipc.click_at(*find("stream_mute", x=65))
-                    wait(lambda: any(stream["mute"] and {v["value_percent"] for v in stream["volume"].values()} == {"95%"}
-                                     for stream in published("sink-inputs")), "one stream adjusted and muted")
-                    streams = published("sink-inputs")
-                    changed = next(stream for stream in streams if stream["mute"])
-                    untouched = next(stream for stream in streams if not stream["mute"])
-                    assert {v["value_percent"] for v in changed["volume"].values()} == {"95%"}, changed
-                    assert {v["value_percent"] for v in untouched["volume"].values()} == {"100%"}, untouched
+                    click_main(f"stream_mute_{first}")
+
+                    def state(index):
+                        return next(stream for stream in published("sink-inputs") if stream["index"] == index)
+
+                    def percentages(stream):
+                        return {value["value_percent"] for value in stream["volume"].values()}
+
+                    wait(lambda: state(first)["mute"] and percentages(state(first)) == {"95%"},
+                         "first stream adjusted and muted")
+                    assert not state(second)["mute"] and percentages(state(second)) == {"100%"}
                     play("Mixer third")
-                    ipc.move_cursor(*first_control)
+                    wait(lambda: len(stream_sliders() or {}) == 3, "third stream published")
+                    first_box = main_control(first_slider)["global_box"]
+                    ipc.move_cursor(*center(first_box))
                     ipc.scroll(0, 22)
-                    wait(lambda: widget("stream_volume") not in (None, first_control), "applications scroll")
+
+                    def scrolled():
+                        node = (stream_sliders() or {}).get(first_slider)
+                        return node is not None and node["global_box"]["y"] != first_box["y"]
+
+                    wait(scrolled, "applications scroll")
                     stop_process(players.pop())
                     stop_process(players.pop(0))
-                    find("stream_volume")
+                    wait(lambda: set(stream_sliders() or ()) == {f"stream_volume_{second}"}, "second stream remains")
                     stop_process(players.pop())
-                    wait(lambda: widget("stream_volume") is None, "stream rows clear")
+                    wait(lambda: stream_sliders() == {}, "stream rows clear")
                     pactl.restart_pulse()
                     wait(lambda: abs(ipc.action("get_audio_state").get("master_volume", 0) - .5) < .01, "backend reconnected", timeout=15)
                     assert opened()
-                    find("output_volume")
+                    main_control("output_volume")
 
+                    # get_shell_state scopes this named tray item to the
+                    # second output; the taskbar widget tree is primary-only.
+                    other_volume = anchor(1)
                     ipc.click_at(*other_volume)
                     other_sample = other_volume[0], other_volume[1] + direction * 65
                     wait(lambda: ipc.hit_test(*other_sample)["target_type"] == "volume_popup", "popup moves to second output")
@@ -166,11 +203,11 @@ def run(scale, top, theme):
                     ipc.action("set_output_config", {"output": second_output, "enabled": False})
                     wait(lambda: any(o["name"] == second_output and not o["enabled"] for o in ipc.get_outputs()),
                          "second output disabled")
-                    ipc.click_at(*volume)
+                    click_tray()
                     wait(opened, "popup returns to first output")
-                    ipc.click_at(*find("audio_settings", x=100))
+                    click_main("audio_settings")
                     wait(lambda: ipc.get_shell_state().get("control_center", {}).get("category") == "audio", "Audio Settings link")
-                    ipc.click_at(*volume)
+                    click_tray()
                     wait(opened, "mixer reopens after Settings")
                     (tmp / "rediwm-config.toml").write_text(config.replace("xwayland = false", 'xwayland = false\ntaskbar_items = ["clock", "-volume"]'))
                     ipc.reload_config()

@@ -787,7 +787,7 @@ pub fn resolveWidget(
                 try resolved.walk(&widgets, allocator, entry.name);
 
                 const matched = findWidgetInNodes(widgets.items, path, subpath) orelse return .not_found;
-                if (!matched.visible) return .not_visible;
+                if (!matched.visible or (resolved.popup_scale != null and matched.clipped)) return .not_visible;
                 if (matched.is_disabled) return .disabled;
                 return .{ .ok = matched };
             }
@@ -803,7 +803,7 @@ pub fn resolveWidget(
                 try resolved.walk(&widgets, allocator, entry.name);
 
                 if (findWidgetInNodes(widgets.items, path, path)) |matched| {
-                    if (!matched.visible) return .not_visible;
+                    if (!matched.visible or (resolved.popup_scale != null and matched.clipped)) return .not_visible;
                     if (matched.is_disabled) return .disabled;
                     return .{ .ok = matched };
                 }
@@ -827,7 +827,7 @@ pub fn resolveWidget(
                 try resolved.walk(&widgets, allocator, entry.name);
 
                 if (findWidgetInNodes(widgets.items, path, path)) |matched| {
-                    if (!matched.visible) return .not_visible;
+                    if (!matched.visible or (resolved.popup_scale != null and matched.clipped)) return .not_visible;
                     if (matched.is_disabled) return .disabled;
                     return .{ .ok = matched };
                 }

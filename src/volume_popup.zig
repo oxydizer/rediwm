@@ -867,6 +867,7 @@ const Tree = struct {
     stream_children: [audio.stream_limit][2]Widget = undefined,
     stream_controls: [audio.stream_limit][2]Widget = undefined,
     stream_levels: [audio.stream_limit][3]Widget = undefined,
+    stream_widget_ids: [audio.stream_limit][2][32]u8 = undefined,
     stream_icons: [audio.stream_limit]StreamIcon = undefined,
     numbers: [2 + audio.stream_limit][5]u8 = undefined,
     status: [64]u8 = undefined,
@@ -1092,6 +1093,10 @@ const Tree = struct {
             slider(popup, "stream_volume", stream.index, streamVolumeChanged),
             widgets.slider.valuePill("", font - 1, palette.window_dim),
         };
+        // Pulse stream indexes identify live playback instances, not
+        // positions in the list. Keep the hit-test names for input diagnostics.
+        self.stream_levels[index][0].automation_id = std.fmt.bufPrint(&self.stream_widget_ids[index][0], "stream_mute_{d}", .{stream.index}) catch unreachable;
+        self.stream_levels[index][1].automation_id = std.fmt.bufPrint(&self.stream_widget_ids[index][1], "stream_volume_{d}", .{stream.index}) catch unreachable;
         self.stream_controls[index] = .{
             label(if (stream.label().len != 0) stream.label() else i18n.tr("Playback stream"), font, palette.window_fg, 600, .{ .percent = 1 }, 20),
             row(&self.stream_levels[index], 28),
