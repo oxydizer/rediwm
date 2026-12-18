@@ -23,6 +23,12 @@ const laser_scene = @import("effects/laser_scene.zig");
 const material_scene = @import("effects/material_scene.zig");
 const slide_distance: f32 = 20;
 
+pub const ProfileRect = struct { x: f32, y: f32, w: f32, h: f32 };
+
+pub fn profileRect(index: usize) ProfileRect {
+    return .{ .x = 20, .y = 366 + @as(f32, @floatFromInt(index)) * 32, .w = 328, .h = 32 };
+}
+
 pub const Popup = struct {
     output: *Output,
     buffer_node: *sn.Buffer,
@@ -105,10 +111,14 @@ pub const Popup = struct {
             self.openSettings();
             return;
         }
-        if (x < 20 or x >= 348 or y < 366 or y >= 462) return;
-        self.focused = @intFromFloat(@floor((y - 366) / 32));
-        self.activate();
-        self.refresh();
+        for (0..std.meta.tags(Profile).len) |index| {
+            const row = profileRect(index);
+            if (x < row.x or x >= row.x + row.w or y < row.y or y >= row.y + row.h) continue;
+            self.focused = index;
+            self.activate();
+            self.refresh();
+            return;
+        }
     }
 
     pub fn pointerMotion(self: *Popup, sx: f64, sy: f64) void {
@@ -215,13 +225,14 @@ pub const Popup = struct {
             const profile: Profile = @fromBackingInt(@intCast(i));
             const enabled = if (manager) |service| service.supports(profile) else false;
             const selected = if (manager) |service| service.active == profile else false;
-            const y: f32 = 366 + @as(f32, @floatFromInt(i)) * 32;
+            const row = profileRect(i);
+            const y = row.y;
             const inset: f32 = if (palette.popup_card_bg != null) 4 else 0;
             if (self.focused == i) {
-                renderer.fillRect(20 + inset, y + inset, 328 - 2 * inset, 32 - 2 * inset, .{ .color = card_t.surface_hover, .radius = if (palette.popup_card_bg != null) palette.popup_card_radius else 5 });
+                renderer.fillRect(row.x + inset, y + inset, row.w - 2 * inset, row.h - 2 * inset, .{ .color = card_t.surface_hover, .radius = if (palette.popup_card_bg != null) palette.popup_card_radius else 5 });
             }
             const entry = &self.glow[i];
-            entry.rect = .{ .x = 20 + inset, .y = y + inset, .w = 328 - 2 * inset, .h = 32 - 2 * inset };
+            entry.rect = .{ .x = row.x + inset, .y = y + inset, .w = row.w - 2 * inset, .h = row.h - 2 * inset };
             entry.radius = if (palette.popup_card_bg != null) palette.popup_card_radius else 5;
             entry.enabled = enabled;
             const sample = interaction_surface.glowEntrySample(entry, self.pointer);

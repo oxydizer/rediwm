@@ -124,6 +124,8 @@ fn calendarNode(cal: *const @import("../calendar.zig").Calendar, path: []const u
     return null;
 }
 
+const battery_widgets = @import("battery_widgets.zig");
+
 const CapturePicker = @import("../screenshot/selector.zig");
 const CaptureToolbar = @import("../screenshot/toolbar.zig");
 
@@ -381,6 +383,19 @@ pub fn buildTaskbarWidgetTree(
             .global_box = .{ .x = transfers_box.x, .y = transfers_box.y, .width = transfers_box.width, .height = transfers_box.height },
             .visible = true,
             .is_disabled = false,
+        });
+    }
+
+    if (bar.itemBox(.battery)) |battery_box| {
+        try widgets.append(allocator, .{
+            .id = widgets.items.len + 1,
+            .parent_index = 0,
+            .role = "button",
+            .name = "battery",
+            .path = "taskbar/battery",
+            .semantic_id = "tray_battery",
+            .box = .{ .x = battery_box.x - bar.box.x, .y = battery_box.y - bar.box.y, .width = battery_box.width, .height = battery_box.height },
+            .global_box = .{ .x = battery_box.x, .y = battery_box.y, .width = battery_box.width, .height = battery_box.height },
         });
     }
 
@@ -659,6 +674,10 @@ pub fn findWidgetNode(
         const box = capturePickerBox(picker) orelse return null;
         return capturePickerNode(picker, box, path, allocator);
     }
+    if (battery_widgets.isPath(path)) {
+        const popup = server.input.open_battery orelse return null;
+        return battery_widgets.find(popup, path, allocator);
+    }
     if (isCalendarPath(path)) {
         const cal = server.input.open_calendar orelse return null;
         return calendarNode(cal, path, allocator);
@@ -747,6 +766,13 @@ pub fn resolveWidget(
         const picker = &server.screenshot_selector;
         const box = capturePickerBox(picker) orelse return .panel_not_open;
         const node = try capturePickerNode(picker, box, path, allocator) orelse return .not_found;
+        if (!node.visible) return .not_visible;
+        if (node.is_disabled) return .disabled;
+        return .{ .ok = node };
+    }
+    if (battery_widgets.isPath(path)) {
+        const popup = server.input.open_battery orelse return .panel_not_open;
+        const node = try battery_widgets.find(popup, path, allocator) orelse return .not_found;
         if (!node.visible) return .not_visible;
         if (node.is_disabled) return .disabled;
         return .{ .ok = node };

@@ -581,6 +581,13 @@ qualify lid close/open, external-monitor removal with the lid closed, suspend
 and resume after unplugging, keyboard lighting and firmware charging-limit
 readback. Keep real power actions out of automated tests.
 
+The Battery suite uses a private D-Bus PowerProfiles fixture and fake sysfs.
+Run `python3 tests/battery_popup.py` and repeat with `--scale 1.5 --top --gold`.
+The test opens the taskbar button by semantic ID (`tray_battery`) and
+targets `battery_popup` choices by their PowerProfiles IDs. The unsupported
+profile check intentionally sends a real pointer click to the disabled row's
+current bounds. The charging case waits for a minute tick.
+
 Run `python3 tests/audio_mute_fade.py` to check the bass and treble filter
 with a private PipeWire server and WirePlumber. It checks mute fades, daemon
 reconnection and uninterrupted playback across a shell restart. On Linux it

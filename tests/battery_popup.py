@@ -9,7 +9,8 @@ import tempfile
 import time
 
 from PIL import Image, ImageChops
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
+from ui_driver import UIDriver
 from power_profiles import start_fake, stop_fake, read_line, command, wait_for, log_text
 
 
@@ -52,26 +53,32 @@ def run(scale, gold=False, top=False):
                         assert warnings[0]["body"] == "Battery is at 10%. Plug in your charger."
                         assert warnings[0]["urgency"] == 2
                         ipc.dismiss_notification(warnings[0]["id"])
-                    bar = ipc.get_shell_state()["taskbars"][0]
-                    boxes = {item["name"]: item["box"] for item in bar["right_items"]}
+                    ui = UIDriver(ipc)
+                    output = ipc.get_outputs()[0]
 
                     def center(box):
                         return box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
 
-                    battery, clock = center(boxes["battery"]), center(boxes["clock"])
-                    assert ipc.hit_test(*battery)["widget"] == "battery"
-                    ipc.click_at(*battery)
-                    time.sleep(0.35)  # Let the panel slide/fade finish before pixel comparisons.
-                    ipc.wait_for_frame()
-                    point = battery[0], bar["box"]["y"] + bar["box"]["height"] + 40 if top else bar["box"]["y"] - 40
-                    hit = ipc.hit_test(*point)
-                    assert hit["target_type"] == "battery_popup", hit
-                    origin = point[0] - hit["local_x"], point[1] - hit["local_y"]
-                    output_height = ipc.get_outputs()[0]["logical_height"] if top else bar["box"]["y"] + bar["box"]["height"]
-                    factor = min(1, (bar["box"]["width"] - 24) / 368, (output_height - bar["box"]["height"] - 24) / 536)
+                    def popup_nodes():
+                        try:
+                            return ipc.get_widget_tree("battery_popup")["widgets"]
+                        except IPCError as exc:
+                            if str(exc) == "PanelNotOpen":
+                                return []
+                            raise
 
-                    def row(index):
-                        return round(origin[0] + 180 * factor), round(origin[1] + (382 + index * 32) * factor)
+                    def settled_popup():
+                        return next((node for node in popup_nodes()
+                                     if node["path"] == "battery_popup" and node["visible"]), None)
+
+                    def open_battery():
+                        ui.panel_click("taskbar", "tray_battery")
+                        return wait_for(settled_popup, "settled Battery popup")["global_box"]
+
+                    popup_box = open_battery()
+                    # Sample the artwork relative to the live popup bounds.
+                    origin = popup_box["x"], popup_box["y"]
+                    factor = popup_box["width"] / 368
 
                     def capture(name):
                         ipc.wait_for_frame()
@@ -94,18 +101,18 @@ def run(scale, gold=False, top=False):
                         (supply / "uevent").write_text(readings.replace("POWER_SUPPLY_POWER_NOW=12000000", "POWER_SUPPLY_POWER_NOW=24000000"))
                         time.sleep(60 - time.time() % 60 + 0.2)
                         refreshed = capture("estimate-refreshed")
-                        pixelscale = initial.width / bar["box"]["width"]
+                        pixelscale = initial.width / output["logical_width"]
                         estimate_box = tuple(round(v * pixelscale) for v in (
                             origin[0] + 125 * factor, origin[1] + 38 * factor,
                             origin[0] + 345 * factor, origin[1] + 58 * factor))
                         assert ImageChops.difference(initial.crop(estimate_box), refreshed.crop(estimate_box)).getbbox(), "time estimate did not refresh on the minute tick"
 
                     # Click selection and external changes both update the check.
-                    ipc.click_at(*row(2))
+                    ui.panel_click("battery_popup", "performance")
                     assert read_line(fake) == {"set": "performance"}
                     wait_for(lambda: "changed to performance" in log_text(tmp), "selection confirmed")
                     changed = capture("selected")
-                    pixelscale = initial.width / bar["box"]["width"]
+                    pixelscale = initial.width / output["logical_width"]
                     check_box = tuple(round(v * pixelscale) for v in (
                         origin[0] + 27 * factor, origin[1] + 403 * factor,
                         origin[0] + 47 * factor, origin[1] + 425 * factor))
@@ -129,22 +136,39 @@ def run(scale, gold=False, top=False):
                     assert ImageChops.difference(initial.crop(rows_box), capture("lost").crop(rows_box)).getbbox(), "no notice when the service is gone"
                     fake = start_fake(offered="power-saver,balanced")
                     wait_for(lambda: log_text(tmp).count("active profile balanced") == 2, "restarted service")
-                    ipc.click_at(*row(2))
-                    ipc.click_at(*row(0))
+                    # Deliberately bypass the helper's disabled-state guard to
+                    # exercise rejection by the actual pointer handler.
+                    disabled, = [node for node in popup_nodes()
+                                 if node.get("semantic_id") == "performance"]
+                    assert disabled["visible"] and disabled["is_disabled"] and not disabled["clipped"], disabled
+                    disabled_box = disabled["global_box"]
+                    assert disabled_box["width"] > 0 and disabled_box["height"] > 0, disabled
+                    point = center(disabled_box)
+                    assert ipc.hit_test(*point)["target_type"] == "battery_popup"
+                    ipc.click_at(*point)
+                    ui.panel_click("battery_popup", "power-saver")
                     assert read_line(fake) == {"set": "power-saver"}, "unsupported profile was requested"
 
-                    for dismiss in (lambda: ipc.key_down_up(1), lambda: ipc.click_at(*battery), lambda: ipc.click_at(20, 20)):
-                        dismiss()
+                    def click_outside():
+                        panel = settled_popup()["global_box"]
+                        # The panel leaves a margin inside the output. Click
+                        # in that margin, level with the panel and off the bar.
+                        assert panel["x"] > output["x"], (panel, output)
+                        point = (output["x"] + (panel["x"] - output["x"]) // 2, center(panel)[1])
                         assert ipc.hit_test(*point)["target_type"] != "battery_popup"
-                        ipc.click_at(*battery)
-                        assert ipc.hit_test(*point)["target_type"] == "battery_popup"
-                    ipc.click_at(*clock)
-                    assert ipc.hit_test(*point)["target_type"] != "battery_popup"
-                    ipc.click_at(*battery)
-                    assert ipc.hit_test(*point)["target_type"] == "battery_popup"
+                        ipc.click_at(*point)
+
+                    for dismiss in (lambda: ipc.key_down_up(1),
+                                    lambda: ui.panel_click("taskbar", "tray_battery"), click_outside):
+                        dismiss()
+                        assert not popup_nodes(), "Battery popup did not close"
+                        open_battery()
+                    ui.panel_click("taskbar", "clock")
+                    assert not popup_nodes(), "Clock did not close the Battery popup"
+                    open_battery()
                     # Hiding the taskbar anchor on reload closes its popup.
                     (tmp / "rediwm-config.toml").write_text('[compositor]\nxwayland = false\npopup_projection = false\ntaskbar_items = ["-battery", "volume", "network", "clock"]\n')
-                    wait_for(lambda: ipc.hit_test(*point)["target_type"] != "battery_popup", "hidden battery closes popup")
+                    wait_for(lambda: not popup_nodes(), "hidden battery closes popup")
                     print(f"PASS: {state}, details={details}, scale={scale}: popup, checkbox, keyboard, service loss and dismissal")
             finally:
                 stop_process(process)

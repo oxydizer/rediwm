@@ -214,6 +214,15 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
+            if (std.mem.eql(u8, args.panel, "battery_popup")) {
+                const popup = server.input.open_battery orelse return .{ .err = "PanelNotOpen" };
+                var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
+                try @import("battery_widgets.zig").build(popup, &widgets, allocator);
+                return .{ .ok = .{ .widget_tree = .{
+                    .panel = args.panel,
+                    .widgets = try widgets.toOwnedSlice(allocator),
+                } } };
+            }
             if (std.mem.eql(u8, args.panel, "calendar")) {
                 const cal = server.input.open_calendar orelse return .{ .err = "PanelNotOpen" };
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
@@ -264,7 +273,7 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, or window" };
+            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, battery_popup, calendar, capture_picker, or window" };
         },
         .get_client_tree => |args| {
             // Automation-gated (CommandSpec.automation), window-scoped and
