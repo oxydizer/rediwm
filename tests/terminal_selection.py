@@ -56,6 +56,7 @@ os.read(0, 1)
 
 def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
     if not (shutil.which("wl-copy") and shutil.which("wl-paste")):
+        print("SKIP: Terminal primary selection and mouse reporting require wl-copy and wl-paste.", flush=True)
         return
     app = launch("-e", sys.executable, "-c", SELECTION_PROBE)
     sources = []
@@ -171,8 +172,10 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         wait_for(lambda: re.search(rb"\x1b\[<2;\d+;\d+m$", pasted()), "right-click release did not reach the mouse-aware program")
         before = pasted()
         ipc.key(SHIFT, True)
-        ipc.click_at(x, y, button=0x111)
+        ipc.click_at(*two, button=0x111)
         ipc.key(SHIFT, False)
+        ui.wait_client(wid, lambda snap: (snap.get("menu") or {}).get("kind") == "terminal_context",
+                       what="Shift+right-click context menu")
         ipc.key_down_up(ESCAPE)
         ipc.key_down_up(SPACE)
         wait_for(lambda: pasted().endswith(b" "), "Escape did not close the context menu")
