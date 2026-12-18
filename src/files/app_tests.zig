@@ -491,22 +491,48 @@ test "terminal keys, modal priority and chooser isolation" {
 test "address search and dialog share selection editing without file shortcuts" {
     var app = try testApp();
     defer app.deinit();
+    try testItems(&app, 2);
+    app.items.items[0].selected = true;
     try app.location.set(app.allocator, "/tmp/été");
     app.focus = .location_bar;
-    const field = header.field(app.w, false);
-    try std.testing.expectEqual(field, app.editorRect());
-    try std.testing.expectEqual(field.x + 10, app.editorTextArea().x);
+    try std.testing.expect(app.activeEditor() == &app.location);
+
+    const normal_width = app.w;
+    for ([_]i32{ normal_width, 360 }) |width| {
+        app.w = width;
+        const field = app.editorRect();
+        const text_area = app.editorTextArea();
+        const search_control = header.rect(width, false, .search);
+        try std.testing.expectEqual(header.field(width, false), field);
+        try std.testing.expect(text_area.w > 0 and text_area.h > 0);
+        try std.testing.expect(text_area.x >= search_control.x + search_control.w);
+        try std.testing.expect(text_area.x + text_area.w <= field.x + field.w);
+        try std.testing.expect(text_area.y >= field.y and text_area.y + text_area.h <= field.y + field.h);
+    }
+    app.w = normal_width;
+    const text_area = app.editorTextArea();
+    app.mouse_x = text_area.x;
+    app.mouse_y = text_area.y + text_area.h / 2;
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    try std.testing.expectEqual([2]usize{ 0, 0 }, app.location.selection());
+
     app.ctrl = true;
     app.handleKey(c.XKB_KEY_a, "a");
+    try std.testing.expectEqual([2]usize{ 0, "/tmp/été".len }, app.location.selection());
     app.handleKey(c.XKB_KEY_c, "c");
     try std.testing.expectEqualStrings("/tmp/été", app.clipboard_text.items);
     try std.testing.expect(app.clipboard_is_text);
     app.handleKey(c.XKB_KEY_x, "x");
     try std.testing.expectEqualStrings("", app.location.text.items);
+    try std.testing.expect(app.items.items[0].selected and !app.items.items[1].selected);
+    try std.testing.expectEqual(@as(usize, 0), app.clipboard_paths.items.len);
+    try std.testing.expect(!app.clipboard_cut);
     app.pasteText("/tmp/雪");
     app.ctrl = false;
     app.shift = true;
     app.handleKey(c.XKB_KEY_Left, "");
+    try std.testing.expectEqual([2]usize{ "/tmp/".len, "/tmp/雪".len }, app.location.selection());
     app.ctrl = true;
     app.handleKey(c.XKB_KEY_x, "x");
     try std.testing.expectEqualStrings("雪", app.clipboard_text.items);
@@ -517,16 +543,20 @@ test "address search and dialog share selection editing without file shortcuts" 
     app.shift = false;
     app.handleKey(c.XKB_KEY_Escape, "");
     try std.testing.expectEqualStrings("/tmp", app.location.text.items);
+
     app.ctrl = true;
     app.handleKey(c.XKB_KEY_f, "f");
+    try std.testing.expect(app.activeEditor() == &app.search);
     app.pasteText("query");
     app.handleKey(c.XKB_KEY_a, "a");
     app.handleKey(c.XKB_KEY_c, "c");
     try std.testing.expectEqualStrings("query", app.clipboard_text.items);
     app.openNewFileDialog();
+    try std.testing.expect(app.dialog != null);
+    try std.testing.expect(app.activeEditor() == &app.dialog.?.edit);
     app.handleKey(c.XKB_KEY_a, "a");
     app.pasteText("filename.txt");
-    app.handleKey(c.XKB_KEY_c, "c"); // no selection: leave clipboard alone
+    app.handleKey(c.XKB_KEY_c, "c"); // No selection: preserve the search clipboard text.
     try std.testing.expectEqualStrings("query", app.clipboard_text.items);
     try std.testing.expectEqualStrings("filename.txt", app.dialog.?.edit.text.items);
 }

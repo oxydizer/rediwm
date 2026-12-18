@@ -302,38 +302,67 @@ fn patch(allocator: std.mem.Allocator, original: []const u8, comptime section: [
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
     var in_section = false;
-    var found_section = false;
+    var header_end: ?usize = null;
+    var replaced = false;
     var offset: usize = 0;
     var lines = std.mem.splitScalar(u8, original, '\n');
     while (lines.next()) |raw| {
         const end = @min(original.len, offset + raw.len + 1);
-        const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
+        const left = std.mem.trimStart(u8, raw, " \t\r");
+        const line = theme.stripComment(std.mem.trimEnd(u8, left, " \t\r"));
         if (std.mem.startsWith(u8, line, "[")) {
             in_section = std.mem.eql(u8, line, "[" ++ section ++ "]");
-            if (in_section) {
-                found_section = true;
-                try result.appendSlice(allocator, original[offset..end]);
-                if (result.items[result.items.len - 1] != '\n') try result.append(allocator, '\n');
-                try result.appendSlice(allocator, field);
-                offset = end;
-                continue;
-            }
+            try result.appendSlice(allocator, original[offset..end]);
+            if (in_section and header_end == null) header_end = result.items.len;
+            offset = end;
+            continue;
         }
         const equals = std.mem.indexOfScalar(u8, line, '=');
         const matches = in_section and if (equals) |i| std.mem.eql(u8, std.mem.trim(u8, line[0..i], " \t\""), key) else false;
         if (!matches) {
             try result.appendSlice(allocator, original[offset..end]);
-        } else if (std.mem.indexOfScalar(u8, raw, '#')) |comment| {
-            try result.appendSlice(allocator, raw[comment..]);
-            try result.append(allocator, '\n');
+        } else {
+            const value_end = raw.len - left.len + line.len;
+            const suffix = original[offset + value_end .. end];
+            if (!replaced) {
+                const old_value = std.mem.trimStart(u8, line[equals.? + 1 ..], " \t");
+                const value_start = value_end - old_value.len;
+                try result.appendSlice(allocator, raw[0..value_start]);
+                try result.appendSlice(allocator, field[(key ++ " = ").len .. field.len - 1]);
+                try result.appendSlice(allocator, suffix);
+                replaced = true;
+            } else if (std.mem.startsWith(u8, std.mem.trimStart(u8, suffix, " \t"), "#")) {
+                // Keep duplicate-key comments, without confusing a # inside a quoted value for one.
+                try result.appendSlice(allocator, suffix);
+            }
         }
         offset = end;
     }
-    if (!found_section) {
-        try result.appendSlice(allocator, "\n[" ++ section ++ "]\n");
-        try result.appendSlice(allocator, field);
+    if (!replaced) {
+        if (header_end) |position| {
+            if (result.items[position - 1] == '\n') {
+                try result.insertSlice(allocator, position, field);
+            } else {
+                try result.append(allocator, '\n');
+                try result.appendSlice(allocator, field);
+            }
+        } else {
+            try result.appendSlice(allocator, "\n[" ++ section ++ "]\n");
+            try result.appendSlice(allocator, field);
+        }
     }
     return result.toOwnedSlice(allocator);
+}
+
+test "updating an existing setting retains its position, spelling and suffix" {
+    const a = std.testing.allocator;
+    const original = "[input]\r\n\t\"cursor_theme\"\t=  \"before#inside\" \t# keep this comment\r\nkey_repeat_delay = 450";
+    const updated = try patch(a, original, "input", "cursor_theme", @as([]const u8, "after#inside"));
+    defer a.free(updated);
+    try std.testing.expectEqualStrings(
+        "[input]\r\n\t\"cursor_theme\"\t=  \"after#inside\" \t# keep this comment\r\nkey_repeat_delay = 450",
+        updated,
+    );
 }
 
 test "input changes survive parsing while preserving other settings and comments" {

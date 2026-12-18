@@ -166,39 +166,101 @@ test "button release does not cancel the launch triggered by its press" {
     try std.testing.expectEqual(@as(i64, 30000), app.launching_until);
 }
 
+fn openShortcutPicker(app: *App) !void {
+    const IconId = @import("ui").layout.IconId;
+    @import("app_actions.zig").openMenuAt(app, .background, app.geometry.w - 4, app.geometry.h - 4);
+    const rows = app.menu_layout.root.children;
+    var icons = std.EnumSet(IconId).empty;
+    var shortcut_row: ?*const @import("ui").layout.Widget = null;
+    for (rows, 0..) |*row, index| {
+        const icon = app.menuIcon(index) orelse return error.MissingMenuIcon;
+        try std.testing.expect(!icons.contains(icon));
+        icons.insert(icon);
+        if (icon == .grid) shortcut_row = row;
+        if (icon == .paste) try std.testing.expectEqualStrings("CTRL+V", app.menuHint(index) orelse "");
+    }
+    try std.testing.expect(icons.contains(.sticky_note));
+    try std.testing.expect(icons.contains(.paste));
+    try std.testing.expect(!icons.contains(.refresh));
+    const row = shortcut_row orelse return error.MissingAddApplication;
+    app.motion(row.computed_x + row.computed_width / 2, row.computed_y + row.computed_height / 2);
+    app.button(272, true);
+    app.button(272, false);
+    try std.testing.expectEqual(.add_app, app.edit);
+    try std.testing.expect(app.applications != null);
+}
+
 test "desktop shortcut picker searches, confirms separately and cancels without work" {
-    const picker = @import("../files/open_with.zig");
     const entries = [_]@import("../start_menu/applications.zig").AppEntry{
         .{ .id = "first.desktop", .desktop_file_path = "/apps/first.desktop", .name = "First App", .exec = "true" },
         .{ .id = "second.desktop", .desktop_file_path = "/apps/second.desktop", .name = "Second App", .exec = "true" },
     };
-    var app = App{ .worker = undefined, .edit = .add_app, .applications = picker.State.initShortcuts(a, &entries) };
+    var worker = @import("watcher.zig").Worker{
+        .io = std.testing.io,
+        .environ = undefined,
+        .child_env = .init(a),
+        .dir = "/test-desktop",
+        .layout = "",
+        .theme_cfg = undefined,
+    };
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.mutex);
+    defer {
+        for (worker.commands.items) |command| {
+            a.free(command.path);
+            a.free(command.value);
+        }
+        worker.commands.deinit(a);
+    }
+
+    var app = App{ .worker = &worker, .geometry = .{ .w = 940, .h = 540 }, .catalog = &entries };
     defer app.deinit();
-    try std.testing.expectEqual(@as(usize, 8), app.menuLabels().len);
-    try std.testing.expectEqualStrings("New Sticky Note", app.menuLabels()[2]);
-    try std.testing.expectEqualStrings("Paste", app.menuLabels()[4]);
-    try std.testing.expectEqualStrings("CTRL+V", app.menuHint(4).?);
+    try openShortcutPicker(&app);
+    try std.testing.expectEqual(@as(usize, 1), worker.commands.items.len);
+    try std.testing.expectEqual(.catalog, worker.commands.items[0].kind);
     app.key(c.XKB_KEY_s, "S");
     app.key(c.XKB_KEY_e, "e");
     try std.testing.expectEqualStrings("second.desktop", app.applications.?.shortcut().?.id);
     app.key(c.XKB_KEY_space, " ");
     try std.testing.expect(app.applications.?.shortcut() == null);
-    // An empty result cannot enqueue work, even on confirmation.
     app.key(c.XKB_KEY_Return, "");
     try std.testing.expectEqual(.add_app, app.edit);
+    try std.testing.expectEqual(@as(usize, 1), worker.commands.items.len);
+
     app.ctrl = true;
     app.key(c.XKB_KEY_a, "");
     app.ctrl = false;
-    const g = app.applications.?.geometry(app.geometry.w, app.geometry.h - app.geometry.bottom);
-    app.motion(g.box.x + g.list.x + 20, g.box.y + g.list.y + 40);
+    try std.testing.expectEqualStrings("first.desktop", app.applications.?.shortcut().?.id);
+    const entry_index = for (entries, 0..) |entry, index| {
+        if (std.mem.eql(u8, entry.id, "second.desktop")) break index;
+    } else return error.MissingShortcutFixture;
+    const geo = app.applications.?.geometry(app.geometry.w, app.geometry.h - app.geometry.bottom);
+    try std.testing.expect(entry_index < geo.rows);
+    const row_height = geo.list.h / @as(f32, @floatFromInt(geo.rows));
+    app.motion(geo.box.x + geo.list.x + geo.list.w / 2, geo.box.y + geo.list.y + row_height * (@as(f32, @floatFromInt(entry_index)) + 0.5));
     app.button(272, true);
     app.button(272, false);
     try std.testing.expectEqualStrings("second.desktop", app.applications.?.shortcut().?.id);
-    try std.testing.expectEqual(.add_app, app.edit);
-    app.key(c.XKB_KEY_Tab, "");
+    try std.testing.expectEqual(@as(usize, 1), worker.commands.items.len);
     app.key(c.XKB_KEY_Return, "");
     try std.testing.expectEqual(.none, app.edit);
     try std.testing.expect(app.applications == null);
+    try std.testing.expectEqual(@as(usize, 2), worker.commands.items.len);
+    const command = worker.commands.items[1];
+    try std.testing.expectEqual(.copy, command.kind);
+    try std.testing.expectEqualStrings("/apps/second.desktop", command.path);
+    try std.testing.expectEqualStrings("/test-desktop/second.desktop", command.value);
+
+    app.geometry.w = 480;
+    app.geometry.h = 360;
+    try openShortcutPicker(&app);
+    app.key(c.XKB_KEY_Down, "");
+    try std.testing.expectEqualStrings("second.desktop", app.applications.?.shortcut().?.id);
+    app.key(c.XKB_KEY_Escape, "");
+    try std.testing.expectEqual(.none, app.edit);
+    try std.testing.expect(app.applications == null);
+    try std.testing.expectEqual(@as(usize, 3), worker.commands.items.len);
+    try std.testing.expectEqual(.catalog, worker.commands.items[2].kind);
 }
 
 test "desktop pointer motion repaints only when visible state changes" {

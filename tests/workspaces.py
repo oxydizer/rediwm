@@ -1318,7 +1318,8 @@ def persistence_controls():
                         previous = json.loads(original)
                         workspace_one = lambda layout: next(w for w in layout["workspaces"] if w["id"] == 1)
                         before, after = workspace_one(previous), workspace_one(restored)
-                        assert before["layout"] == after["layout"], "save captured pre-restore layout"
+                        # An inherited workspace layout is omitted from the snapshot.
+                        assert before.get("layout") == after.get("layout"), (before, after)
                         assert before["nodes"] == after["nodes"], "save captured pre-restore split"
                         try: wait_for(lambda: all(frame(id) == expected[title] for title, id in ids.items()), "named split restore")
                         except AssertionError: raise AssertionError(("named split restore", expected, {title: frame(id) for title, id in ids.items()})) from None
