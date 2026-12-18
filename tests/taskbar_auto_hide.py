@@ -240,7 +240,12 @@ def popup_anchors():
                 '[compositor]\nxwayland = false\ndock_enabled = false\ntaskbar_auto_hide = true\n'
                 f'taskbar_position = "{edge}"\npopup_projection = {str(projected).lower()}\n'
                 f'start_projection = {str(projected).lower()}\n'
-                'taskbar_items = ["left:start", "right:clock"]\n'
+                # Required items must be listed even when hidden. An incomplete
+                # list rejects the whole config, including the edge and auto-hide.
+                'taskbar_items = ["left:start", "-left:windows", "-right:tray", '
+                '"-right:battery", "-right:wifi", "-right:volume", "right:clock", '
+                '"-right:power", "-right:capture", "-right:wired", '
+                '"-right:input_source", "-right:desktop_mode", "-right:transfers"]\n'
                 '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
                 f'[theme]\ntaskbar_edge_gap = {gap}\n'
             )
@@ -248,6 +253,7 @@ def popup_anchors():
                 "DBUS_SESSION_BUS_ADDRESS": "",
                 "XDG_DATA_HOME": str(tmp / "data"),
                 "XDG_CACHE_HOME": str(tmp / "cache"),
+                "REDIWM_THEME": "",
             })
             try:
                 with IPCClient(tmp, timeout=15) as ipc:
@@ -256,6 +262,13 @@ def popup_anchors():
                     bar = ipc.get_shell_state()["taskbars"][0]["box"]
                     width = display["logical_width"]
                     height = display["logical_height"]
+                    edge_gap = {
+                        "bottom": height - bar["y"] - bar["height"],
+                        "top": bar["y"],
+                        "left": bar["x"],
+                        "right": width - bar["x"] - bar["width"],
+                    }
+                    assert edge_gap[edge] == gap, ("fixture did not apply edge/gap", edge, gap, bar)
                     center = (width // 2, height // 2)
                     ipc.move_cursor(*center)
 
