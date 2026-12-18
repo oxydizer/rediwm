@@ -442,12 +442,17 @@ def border_unstack_half():
 
 def border_inactive():
     """An inactive tile's rim can swap or stack it without stealing focus."""
-    with tempfile.TemporaryDirectory(prefix="rediwm-border-inactive-") as directory:
+    for gap in (0, 3, 8):
+        border_inactive_with_gap(gap)
+
+
+def border_inactive_with_gap(gap):
+    with tempfile.TemporaryDirectory(prefix=f"rediwm-border-inactive-{gap}-") as directory:
         tmp = Path(directory)
         build_client(tmp)
         # Also exercise focus-follows-mouse: it must not activate a window
         # when the pointer is over one of its compositor-owned rim controls.
-        config = BASE.format(mode="scrolling") + (
+        config = BASE.format(mode="scrolling").replace("window_gap = 8", f"window_gap = {gap}") + (
             'window_controls = "border"\nfocus_follows_mouse = true\n') + MOTION_OFF
         s = Session(tmp, config)
         try:
@@ -476,8 +481,8 @@ def border_inactive():
                 points = {
                     "left": (x + inset, y + height // 2),
                     "right": (x + width - 1 - inset, y + height // 2),
-                    "upper-left": (x + width // 8, y + inset),
-                    "lower-left": (x + width // 8, y + height - 1 - inset),
+                    "upper-left": (x + inset, y + height // 8),
+                    "lower-left": (x + inset, y + height - 1 - height // 8),
                 }
                 point = points[edge]
                 hit = ipc.hit_test(*point)
@@ -494,6 +499,10 @@ def border_inactive():
                 expect_focus()
 
             expect_columns([[a], [b]])
+            s.settle_all()
+            ax, _, aw, _ = s.frame(a)
+            bx, _, _, _ = s.frame(b)
+            assert bx - (ax + aw) == gap, ("fixture did not get the requested gap", gap, ax, aw, bx)
             ipc.focus_window(a)
             click_inactive_rim("left")
             expect_columns([[b], [a]])
@@ -512,7 +521,7 @@ def border_inactive():
             raise
         finally:
             s.stop()
-    print("PASS: inactive Border rim swaps and stacks above or below without taking focus", flush=True)
+    print(f"PASS: inactive Border rim swaps and stacks without taking focus at {gap}px gap", flush=True)
 
 
 def border_tiled_drag():
