@@ -278,11 +278,11 @@ def run(new_file_only=False, dialog_order="trailing"):
             restored=capture('restored')
             assert difference(empty,restored).crop((1150,140,1270,255)).getbbox(), 'position not restored'
             click(600,300,273)
-            menu=capture('menu')
-            assert difference(restored,menu).crop((590,290,810,480)).getbbox(), 'empty context menu missing'
+            menu_frame=capture('menu')
+            assert difference(restored,menu_frame).crop((590,290,810,480)).getbbox(), 'empty context menu missing'
             ui.panel_hover("desktop_menu", "new_file")
             hovered=capture('menu-hover')
-            assert difference(menu,hovered).crop((600,300,800,540)).getbbox(), 'menu hover did not highlight a row'
+            assert difference(menu_frame,hovered).crop((600,300,800,540)).getbbox(), 'menu hover did not highlight a row'
             key(1)
             check_new_file(restored)
             time.sleep(.4)
