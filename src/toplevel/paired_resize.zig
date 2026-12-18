@@ -1,4 +1,4 @@
-//! Present a Classic half-tile resize without waiting for either XDG client.
+//! Present Classic half-tile and scrolling seam resizes without waiting for XDG clients.
 //! Keep client pixels at their native size, anchored at the fixed outer edge.
 const std = @import("std");
 const Top = @import("../Toplevel.zig");
@@ -8,19 +8,92 @@ const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const col = @import("../color.zig");
 const theme = @import("ui").theme;
 const Box = @import("wlroots").Box;
+const scroll = @import("../scroll_layout.zig");
+const Seam = @import("../scroll_resize_seam.zig").Seam;
+
+pub const Edge = enum {
+    left,
+    right,
+    top,
+    bottom,
+
+    fn horizontal(edge: Edge) bool {
+        return edge == .left or edge == .right;
+    }
+
+    fn leading(edge: Edge) bool {
+        return edge == .left or edge == .top;
+    }
+};
+
+/// A column-to-column seam resizes every cell along the two column rims.
+/// A seam inside a column affects only the two adjacent cells.
+pub fn scrollingEdge(top: *Top, strip: *const scroll.Strip) ?Edge {
+    if (top.backend != .xdg) return null;
+    const grab = top.server.input.tiling_grab orelse return null;
+    if (grab.workspace != top.workspace_id or grab.kind != .resize or !grab.moved) return null;
+    const seam = (grab.strip orelse return null).seam orelse return null;
+    return edgeFor(strip, seam, @import("../auto_tiling.zig").key(top));
+}
+
+fn edgeFor(strip: *const scroll.Strip, seam: Seam, key: scroll.Key) ?Edge {
+    const first = if (seam.along) blk: {
+        const here = strip.locate(key) orelse return null;
+        const before = strip.locate(seam.first) orelse return null;
+        const after = strip.locate(seam.second) orelse return null;
+        if (here.column != before.column and here.column != after.column) return null;
+        break :blk here.column == before.column;
+    } else if (std.meta.eql(key, seam.first)) true else if (std.meta.eql(key, seam.second)) false else return null;
+    const horizontal = seam.along == (strip.direction == .horizontal);
+    return if (horizontal)
+        (if (first) .right else .left)
+    else
+        (if (first) .bottom else .top);
+}
+
+const Pending = struct {
+    edge: Edge,
+    wait: Top.ConfigureWait,
+};
+
+pub fn startScrolling(top: *Top, edge: Edge, wait: Top.ConfigureWait) void {
+    top.paired_resize_fill.scrolling = .{ .edge = edge, .wait = wait };
+}
+
+pub fn scrollingCommitted(top: *Top) void {
+    const pending = top.paired_resize_fill.scrolling orelse return;
+    const tile = top.auto_target orelse return;
+    const client = top.clientGeometry();
+    if ((client.width == tile.width and client.height == tile.height) or top.configureCompleted(pending.wait)) {
+        top.paired_resize_fill.scrolling = null;
+    }
+}
+
+pub fn clearScrolling(top: *Top) bool {
+    if (top.paired_resize_fill.scrolling == null) return false;
+    top.paired_resize_fill.scrolling = null;
+    top.paired_resize_fill.hide();
+    return true;
+}
 
 const Presentation = struct {
     size: resize.ClientSize,
-    grows_left: bool,
+    edge: Edge,
 };
 
 fn presentation(top: *const Top) ?Presentation {
+    if (top.paired_resize_fill.scrolling) |pending| {
+        if (top.auto_target) |tile| return .{
+            .size = .{ .width = tile.width, .height = tile.height },
+            .edge = pending.edge,
+        };
+    }
     const session = &(top.server.input.resize_session orelse return null);
     if (!session.presentsPair()) return null;
-    if (session.toplevel == top) return .{ .size = session.latest_desired_size, .grows_left = session.snapshot.edges.left };
+    if (session.toplevel == top) return .{ .size = session.latest_desired_size, .edge = if (session.snapshot.edges.left) .left else .right };
     const peer = session.peer.?;
     if (peer.toplevel != top) return null;
-    return .{ .size = peer.latest_desired_size, .grows_left = peer.snapshot.edges.left };
+    return .{ .size = peer.latest_desired_size, .edge = if (peer.snapshot.edges.left) .left else .right };
 }
 
 pub fn target(top: *const Top) ?resize.ClientSize {
@@ -28,13 +101,16 @@ pub fn target(top: *const Top) ?resize.ClientSize {
     return view.size;
 }
 
-fn offsetFor(grows_left: bool, desired: i32, committed: i32) i32 {
-    return if (grows_left) desired - committed else 0;
+fn offsetFor(toward_leading_edge: bool, desired: i32, committed: i32) i32 {
+    return if (toward_leading_edge) desired - committed else 0;
 }
 
-pub fn contentOffset(top: *const Top, committed: i32) i32 {
-    const view = presentation(top) orelse return 0;
-    return offsetFor(view.grows_left, view.size.width, committed);
+pub fn contentOffset(top: *const Top, committed: Box) struct { x: i32 = 0, y: i32 = 0 } {
+    const view = presentation(top) orelse return .{};
+    return if (view.edge.horizontal())
+        .{ .x = offsetFor(view.edge.leading(), view.size.width, committed.width) }
+    else
+        .{ .y = offsetFor(view.edge.leading(), view.size.height, committed.height) };
 }
 
 pub fn present(top: *Top, size: resize.ClientSize) void {
@@ -57,13 +133,14 @@ pub fn cancel(top: *Top, snapshot: resize.ResizeSnapshot) void {
 const Colors = struct {
     body: [4]f32,
     seam: [4]f32,
-    grows_left: bool,
+    edge: Edge,
 };
 
 pub const Fill = struct {
     gap: ?*sn.Buffer = null,
     feather: ?*sn.Buffer = null,
     colors: ?Colors = null,
+    scrolling: ?Pending = null,
 
     fn hide(fill: *Fill) void {
         if (fill.gap) |node| node.node.setEnabled(false);
@@ -91,9 +168,10 @@ fn lerp(a: f32, b: f32, t: f32) f32 {
 }
 
 fn stripTexture(colors: Colors, feather: bool) !*PanelBuffer {
-    const buffer = try PanelBuffer.createUnpooled(texture_width, 1, 1);
+    const horizontal = colors.edge.horizontal();
+    const buffer = try PanelBuffer.createUnpooled(if (horizontal) texture_width else 1, if (horizontal) 1 else texture_width, 1);
     for (buffer.pixels, 0..) |*pixel, i| {
-        const sample = if (colors.grows_left) texture_width - 1 - i else i;
+        const sample = if (colors.edge.leading()) texture_width - 1 - i else i;
         const t = @as(f32, @floatFromInt(sample)) / (texture_width - 1);
         const body = colors.body;
         const seam = colors.seam;
@@ -113,15 +191,15 @@ fn place(node: *sn.Buffer, x: i32, y: i32, width: i32, height: i32) void {
 
 const Bands = struct { gap_x: i32, gap_width: i32, feather_x: i32, feather_width: i32 };
 
-fn bands(grows_left: bool, desired: i32, committed: i32) ?Bands {
+fn bands(toward_leading_edge: bool, desired: i32, committed: i32) ?Bands {
     if (committed <= 0 or desired <= committed) return null;
     const missing = desired - committed;
     // Keep the overlap narrow even if the app falls far behind.
     const feather = @min(feather_px, committed, missing);
     return .{
-        .gap_x = if (grows_left) 0 else committed,
+        .gap_x = if (toward_leading_edge) 0 else committed,
         .gap_width = missing,
-        .feather_x = if (grows_left) missing else committed - feather,
+        .feather_x = if (toward_leading_edge) missing else committed - feather,
         .feather_width = feather,
     };
 }
@@ -129,11 +207,14 @@ fn bands(grows_left: bool, desired: i32, committed: i32) ?Bands {
 pub fn syncFill(top: *Top, committed: Box) !void {
     const fill = &top.paired_resize_fill;
     const view = presentation(top) orelse return fill.hide();
-    const layout = bands(view.grows_left, view.size.width, committed.width) orelse return fill.hide();
+    const horizontal = view.edge.horizontal();
+    const desired = if (horizontal) view.size.width else view.size.height;
+    const actual = if (horizontal) committed.width else committed.height;
+    const layout = bands(view.edge.leading(), desired, actual) orelse return fill.hide();
     const colors: Colors = .{
         .body = theme.global.window_bg,
         .seam = @import("resize_seam_visual.zig").seamColor().rgba,
-        .grows_left = view.grows_left,
+        .edge = view.edge,
     };
     if (fill.gap == null) fill.gap = try createStrip(top);
     if (fill.feather == null) fill.feather = try createStrip(top);
@@ -148,8 +229,13 @@ pub fn syncFill(top: *Top, committed: Box) !void {
     }
     const x = top.clientLeft();
     const y = top.titlebarHeight();
-    place(fill.gap.?, x + layout.gap_x, y, layout.gap_width, view.size.height);
-    place(fill.feather.?, x + layout.feather_x, y, layout.feather_width, view.size.height);
+    if (horizontal) {
+        place(fill.gap.?, x + layout.gap_x, y, layout.gap_width, view.size.height);
+        place(fill.feather.?, x + layout.feather_x, y, layout.feather_width, view.size.height);
+    } else {
+        place(fill.gap.?, x, y + layout.gap_x, view.size.width, layout.gap_width);
+        place(fill.feather.?, x, y + layout.feather_x, view.size.width, layout.feather_width);
+    }
 }
 
 test "the missing strip follows the committed content on either side" {
@@ -160,4 +246,33 @@ test "the missing strip follows the committed content on either side" {
     try std.testing.expect(bands(false, 95, 100) == null);
     try std.testing.expectEqual(@as(i32, -5), offsetFor(true, 95, 100));
     try std.testing.expectEqual(@as(i32, 0), offsetFor(false, 95, 100));
+}
+
+test "scrolling resize follows the facing edge for columns and stacked neighbors" {
+    const first: scroll.Key = .{ .id = 1 };
+    const second: scroll.Key = .{ .id = 2 };
+    const sibling: scroll.Key = .{ .id = 3 };
+    const outside: scroll.Key = .{ .id = 4 };
+    const allocator = std.testing.allocator;
+    var strip: scroll.Strip = .{};
+    defer strip.deinit(allocator);
+    const members = [_]scroll.Member{ .{ .key = first }, .{ .key = sibling }, .{ .key = second }, .{ .key = outside } };
+    try strip.sync(allocator, &members, .{ .x = 0, .y = 0, .width = 1350, .height = 900 }, 0, .{ .border_seams = true });
+    try std.testing.expect(try strip.consume(allocator, sibling, .before));
+    var seam: Seam = .{ .first = first, .second = second, .along = true, .first_size = 0, .second_size = 0 };
+    try std.testing.expectEqual(Edge.right, edgeFor(&strip, seam, first).?);
+    try std.testing.expectEqual(Edge.right, edgeFor(&strip, seam, sibling).?);
+    try std.testing.expectEqual(Edge.left, edgeFor(&strip, seam, second).?);
+    try std.testing.expect(edgeFor(&strip, seam, outside) == null);
+    strip.direction = .vertical;
+    try std.testing.expectEqual(Edge.bottom, edgeFor(&strip, seam, sibling).?);
+    try std.testing.expectEqual(Edge.top, edgeFor(&strip, seam, second).?);
+    seam.along = false;
+    seam.second = sibling;
+    try std.testing.expectEqual(Edge.right, edgeFor(&strip, seam, first).?);
+    try std.testing.expectEqual(Edge.left, edgeFor(&strip, seam, sibling).?);
+    try std.testing.expect(edgeFor(&strip, seam, second) == null);
+    strip.direction = .horizontal;
+    try std.testing.expectEqual(Edge.bottom, edgeFor(&strip, seam, first).?);
+    try std.testing.expectEqual(Edge.top, edgeFor(&strip, seam, sibling).?);
 }

@@ -304,7 +304,7 @@ pub const Manager = struct {
                     if (!scrolling.placeWindow(top, animate)) top.clearAutoTile(true);
                 } else if (!tile_state.excluded and !tile_state.suspended) {
                     if (tree.rectangle(key(top))) |rect| {
-                        top.setAutoTile(.{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, animate and @import("workspaces.zig").visible(top));
+                        top.setAutoTile(.{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, animate and @import("workspaces.zig").visible(top), null);
                     } else top.clearAutoTile(true);
                 } else if (tile_state.excluded) top.clearAutoTile(true);
                 if (top.scroll_cover and !top.minimized and (!is_scrolling or tile_state.excluded)) if (output) |out| {

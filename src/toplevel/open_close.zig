@@ -45,12 +45,12 @@ pub fn applySizeClip(toplevel: *Toplevel) void {
     const paired = @import("paired_resize.zig");
     if (paired.target(toplevel)) |size| {
         const client = toplevel.clientGeometry();
-        const offset = paired.contentOffset(toplevel, client.width);
+        const offset = paired.contentOffset(toplevel, client);
         toplevel.setSizeClip(.{
             // wlroots clips in root-surface coordinates, not in the
             // XDG window geometry's coordinate space.
-            .x = client.x + @max(0, -offset),
-            .y = client.y,
+            .x = client.x + @max(0, -offset.x),
+            .y = client.y + @max(0, -offset.y),
             .width = @min(size.width, client.width),
             .height = @min(size.height, client.height),
         });
