@@ -500,7 +500,7 @@ def main():
                 run("printf '\\033]2;build: done\\007'")
                 wait_for(lambda: windows()[0]["title"] == "build: done", "the title was not applied")
 
-                check_new_windows(ipc, work, windows, chord, run, open_titlebar_menu, win["id"])
+                check_new_windows(ipc, work, windows, chord, run, win["id"])
 
                 # Select a whole row of output, copy it, paste it into a command.
                 run("clear; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo COPYME; done")

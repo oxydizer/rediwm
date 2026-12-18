@@ -11,7 +11,7 @@ from terminal_menu import click_titlebar_option, open_titlebar_menu
 from xwayland_support import wait_for
 
 
-def check_new_windows(ipc, work, windows, chord, run, open_menu, original):
+def check_new_windows(ipc, work, windows, chord, run, original):
     # Both New Window actions start an independent shell in the active tab's directory.
     directory = work / "new-window"
     directory.mkdir()
@@ -19,8 +19,8 @@ def check_new_windows(ipc, work, windows, chord, run, open_menu, original):
     wait_for(lambda: (directory / "ready").exists(), "the shell did not change directories")
     for method in ("menu", "shortcut"):
         if method == "menu":
-            client = open_menu()
-            ipc.click_at(client["x"] + 55, client["y"] + 28)
+            ui = open_titlebar_menu(ipc, original)
+            ui.client_click(original, {"menu": "new_window"})
         else:
             chord(29, 49)  # Ctrl+N.
         new = wait_for(lambda: next((w["id"] for w in windows() if w["id"] != original), None),
