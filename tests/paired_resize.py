@@ -89,8 +89,26 @@ def scenario(mode, grow_first, vertical=False):
 
             slow_before, fast_before = client_size(slow_id), client_size(fast_id)
             native_client = session.clients["resize-first" if grow_first else "resize-second"]
-            seam = a[start] + a[size] - 1
+            boundary = a[start] + a[size]
+            seam = boundary - 1
             middle = a[cross] + a[cross_size] // 2
+            if canvas and grow_first:
+                # At fractional zoom the projected frame border can be
+                # narrower than one screen pixel. Use the compositor's
+                # actual resize cursor in the live geometry-derived gutter.
+                picks = {}
+                for probe in range(boundary - 2, b[start] + 3):
+                    ipc.move_cursor(probe, middle)
+                    name = ipc.get_input_state()["cursor_name"]
+                    picks[probe] = name
+                    if name in ("e-resize", "w-resize", "ew-resize"):
+                        seam = probe
+                        break
+                else:
+                    raise AssertionError(
+                        f"no Canvas resize grip along projected gutter: {picks}; "
+                        f"frames={(a, b)}, camera={camera}, zooms={scales}"
+                    )
             x, y = (middle, seam) if vertical else (seam, middle)
             if canvas and not grow_first:
                 # Canvas also supports interior Alt+right drag. Its quadrant
