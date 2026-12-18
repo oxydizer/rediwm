@@ -302,7 +302,7 @@ pub fn buildEffectRows(out: *Section, pal: theme.Theme) void {
     const effects = out.cc.server.config.effects;
     const rows = .{
         .{ "effect_window_move", i18n.msg("Glow while moving windows"), effects.window_move.enabled, &EffectToggle(.window_move).changed },
-        .{ "effect_window_resize", i18n.msg("Flames while resizing windows"), effects.resize().enabled, &EffectToggle(.window_resize).changed },
+        .{ "effect_window_resize", i18n.msg("Glow while resizing windows"), effects.resize().enabled, &EffectToggle(.window_resize).changed },
         .{ "effect_window_minimize", i18n.msg("Filament glow when minimizing windows"), effects.minimize().enabled, &EffectToggle(.window_minimize).changed },
     };
     inline for (rows, 0..) |row, i| {
