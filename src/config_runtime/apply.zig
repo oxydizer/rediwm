@@ -476,6 +476,7 @@ pub fn applyWindowControls(server: *Server) void {
     const border = server.config.compositor.window_controls == .border;
     if (chrome.border_controls == border) return;
     chrome.border_controls = border;
+    @import("app_colors.zig").syncGtkWindowControls(server);
     // A hovered titlebar button may be gone.
     server.input.setHover(null, null);
     var toplevels = server.world.toplevels.iterator(.forward);

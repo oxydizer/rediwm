@@ -78,6 +78,12 @@ output placement, drags or Xwayland. General rules remain in
   Check `tests/decorations.py`, `tests/kde_decorations.py` and
   `tests/appearance_chrome.py`.
 
+* GTK apps that use the session's window button preference get Close
+  only in Border mode. Only the primary login session writes the setting;
+  the app settings worker owns the write. Buttons mode and normal logout
+  restore the prior GSettings override, if the setting still holds our
+  value. Apps that set their own layout are unchanged.
+
 ## Vertical titlebars
 
 * `ui/widgets/title_rail.zig` supplies frame-local control and tab geometry

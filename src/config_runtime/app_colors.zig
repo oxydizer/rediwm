@@ -22,6 +22,7 @@ pub const State = struct {
     qt_styles: worker.QtStyles = .{},
     /// The dialog button order must be written once the running job ends.
     dialog_pending: bool = false,
+    gtk_window_controls_pending: bool = false,
 
     pub fn deinit(self: *State) void {
         if (self.source) |source| source.remove();
@@ -71,10 +72,38 @@ pub fn syncDialogOrder(server: *Server) void {
     launch(server, .dialog_order) catch |err| std.log.warn("dialog button order export failed: {}", .{err});
 }
 
+fn mayWriteGtkWindowControls(server: *Server) bool {
+    const session = @import("../session/launch_policy.zig");
+    const view = session.viewFromEnviron(server.environ);
+    return !server.greeter_mode and !session.isNested(view) and
+        session.isTruthy(view.login_session) and session.isTruthy(view.primary);
+}
+
+pub fn syncGtkWindowControls(server: *Server) void {
+    if (!mayWriteGtkWindowControls(server)) return;
+    const state = &server.app_colors;
+    if (state.job != null) {
+        state.gtk_window_controls_pending = true;
+        return;
+    }
+    launch(server, .gtk_window_controls) catch |err| std.log.warn("GTK window controls update failed: {}", .{err});
+}
+
+/// Called after the render loop and after joining the settings worker. A
+/// normal logout leaves the user's original desktop preference in place.
+pub fn restoreGtkWindowControls(server: *Server) void {
+    if (!mayWriteGtkWindowControls(server)) return;
+    const allocator = std.heap.c_allocator;
+    const home = app.configHome(allocator, server.environ) catch return;
+    defer allocator.free(home);
+    @import("gtk_window_controls.zig").apply(server.io, home, false) catch |err|
+        std.log.warn("GTK window controls restore failed: {}", .{err});
+}
+
 fn launch(server: *Server, action: worker.Action) !void {
     const state = &server.app_colors;
     if (state.job != null) return error.AppColorsBusy;
-    const job = try worker.Job.create(server.io, server.environ, action, app.Palette.fromTheme(theme.global), server.config.compositor.dark_mode, .{ state.qt_styles.qt5, state.qt_styles.qt6 }, server.config.compositor.dialog_button_order);
+    const job = try worker.Job.create(server.io, server.environ, action, app.Palette.fromTheme(theme.global), server.config.compositor.dark_mode, .{ state.qt_styles.qt5, state.qt_styles.qt6 }, server.config.compositor.dialog_button_order, server.config.compositor.window_controls == .border);
     errdefer job.deinit();
     const source = try server.wl_server.getEventLoop().addFd(*Server, job.fd, .{ .readable = true }, ready, server);
     errdefer source.remove();
@@ -113,16 +142,11 @@ fn ready(_: c_int, _: wl.EventMask, server: *Server) c_int {
     state.job = null;
     job.join();
     defer job.deinit();
-    // Any job wrote the dialog order it was created with.
-    const order_written = job.dialog_order == server.config.compositor.dialog_button_order;
-    if (job.action == .dialog_order) {
-        if (job.result) |_| {} else |err| std.log.warn("dialog button order export failed: {}", .{err});
-        const pending = state.pending;
-        state.pending = false;
-        const dialog = state.dialog_pending and !order_written;
-        state.dialog_pending = false;
-        if (pending) sync(server);
-        if (dialog) syncDialogOrder(server);
+    const order_written = job.action != .gtk_window_controls and job.dialog_order == server.config.compositor.dialog_button_order;
+    const gtk_written = job.action == .gtk_window_controls and job.border_controls == (server.config.compositor.window_controls == .border);
+    defer runPending(server, order_written, gtk_written);
+    if (job.action == .dialog_order or job.action == .gtk_window_controls) {
+        if (job.result) |_| {} else |err| std.log.warn("{s} update failed: {}", .{ @tagName(job.action), err });
         return 0;
     }
     if (job.result) |result| {
@@ -139,12 +163,19 @@ fn ready(_: c_int, _: wl.EventMask, server: *Server) c_int {
             state.exported_dark = null;
         }
     } else |err| fail(server, err);
-    const pending = state.pending;
-    state.pending = false;
-    const dialog = state.dialog_pending and !order_written;
-    state.dialog_pending = false;
-    if (pending) sync(server);
-    if (dialog) syncDialogOrder(server);
     refresh(server);
     return 0;
+}
+
+fn runPending(server: *Server, order_written: bool, gtk_written: bool) void {
+    const state = &server.app_colors;
+    const pending = state.pending;
+    const dialog = state.dialog_pending and !order_written;
+    const gtk = state.gtk_window_controls_pending and !gtk_written;
+    state.pending = false;
+    state.dialog_pending = false;
+    state.gtk_window_controls_pending = false;
+    if (pending) sync(server);
+    if (dialog) syncDialogOrder(server);
+    if (gtk) syncGtkWindowControls(server);
 }
