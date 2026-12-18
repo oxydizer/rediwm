@@ -502,7 +502,7 @@ def border_inactive_with_gap(gap):
             s.settle_all()
             ax, _, aw, _ = s.frame(a)
             bx, _, _, _ = s.frame(b)
-            assert bx - (ax + aw) == gap, ("fixture did not get the requested gap", gap, ax, aw, bx)
+            assert bx - (ax + aw) == max(2, gap), ("unexpected Border gutter", gap, ax, aw, bx)
             ipc.focus_window(a)
             click_inactive_rim("left")
             expect_columns([[b], [a]])
@@ -522,6 +522,71 @@ def border_inactive_with_gap(gap):
         finally:
             s.stop()
     print(f"PASS: inactive Border rim swaps and stacks without taking focus at {gap}px gap", flush=True)
+
+
+def border_resize_seam():
+    """The reserved gutter trades space without stealing rim clicks or focus."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-resize-seam-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling").replace("window_gap = 8", "window_gap = 0")
+        config += 'window_controls = "border"\nfocus_follows_mouse = true\n' + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"resize-seam-{name}") for name in "ab"]
+            ipc.focus_window(a)
+
+            def focus():
+                assert ipc.get_input_state()["keyboard_focused_window_id"] == a
+
+            def drag(horizontal, cancel=False):
+                s.settle_all()
+                ax, ay, aw, ah = s.frame(a)
+                bx, by, bw, bh = s.frame(b)
+                if horizontal:
+                    assert bx - ax - aw == 2, (s.frame(a), s.frame(b))
+                    x, y = ax + aw, ay + ah // 2
+                    amount = aw // 8
+                    target = (x + amount, y)
+                else:
+                    assert by - ay - ah == 2, (s.frame(a), s.frame(b))
+                    x, y = ax + aw // 2, ay + ah
+                    amount = ah // 8
+                    target = (x, y + amount)
+                ipc.move_cursor(x, y)
+                assert ipc.get_input_state()["cursor_name"] == "grab", ipc.get_input_state()
+                focus()
+                ipc.pointer_button(0x110, True)
+                try:
+                    assert ipc.get_input_state()["cursor_name"] == "grabbing", ipc.get_input_state()
+                    focus()
+                    ipc.move_cursor(*target)
+                    if horizontal:
+                        expected = ((ax, ay, aw + amount, ah), (bx + amount, by, bw - amount, bh))
+                    else:
+                        expected = ((ax, ay, aw, ah + amount), (bx, by + amount, bw, bh - amount))
+                    wait_for(lambda: (s.frame(a), s.frame(b)) == expected, "seam did not resize both tiles")
+                    focus()
+                    if cancel:
+                        ipc.key_press("Escape")
+                        wait_for(lambda: (s.frame(a), s.frame(b)) == ((ax, ay, aw, ah), (bx, by, bw, bh)),
+                                 "Escape did not restore both tile sizes")
+                finally:
+                    ipc.pointer_button(0x110, False)
+                focus()
+
+            drag(horizontal=True)
+            drag(horizontal=True, cancel=True)
+            ipc.action("tiling_action", {"action": "consume_left", "id": b})
+            wait_for(lambda: len(s.workspace(1)["columns"]) == 1, "did not stack the pair")
+            drag(horizontal=False)
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: zero-gap Border seam resizes both tiles, preserves focus and cancels cleanly", flush=True)
 
 
 def border_tiled_drag():
@@ -1251,6 +1316,7 @@ if __name__ == "__main__":
     if only in (None, "border-unstack-half"): border_unstack_half()
     if only in (None, "border-tiled-drag"): border_tiled_drag()
     if only in (None, "border-inactive"): border_inactive()
+    if only in (None, "border-resize-seam"): border_resize_seam()
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()

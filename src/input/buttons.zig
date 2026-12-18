@@ -261,6 +261,14 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
         if (input.active_buttons > 0) input.active_buttons -= 1;
     }
 
+    if (input.cancelled_seam_button == button) {
+        input.cancelled_seam_button = null;
+        if (state == .released) {
+            input.refreshPointer();
+            return;
+        }
+    }
+
     // A taskbar chip press becomes a click only when released before the
     // pointer crosses the drag threshold. A drag must never also activate it.
     if (state == .released and button == btn_left) {
@@ -323,8 +331,9 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
 
     if (input.tiling_grab) |session| {
         if (state == .released and button == session.button) {
+            const seam = session.isSeam();
             input.finishTilingGrab(true);
-            input.processCursorMotion(time_msec);
+            if (seam) input.refreshPointer() else input.processCursorMotion(time_msec);
         }
         return;
     }
@@ -618,6 +627,8 @@ pub fn processClientButton(
                 res.toplevel.setBandPressed(chrome_hit.band);
                 return;
             }
+            if (button == btn_left and chrome_hit == .resize and
+                @import("../tiling_grab.zig").beginSeam(input, res.toplevel, chrome_hit.resize.toWlr(), button)) return;
             if (!res.toplevel.rail.parked) input.server.world.focus(res.toplevel);
             if (button == btn_left and @import("../toplevel/rail.zig").press(res.toplevel, res.sx, res.sy)) return;
             if (button == btn_left) {

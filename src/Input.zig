@@ -237,6 +237,8 @@ tab_drag: ?*Toplevel = null,
 /// A press on a control band segment: a click runs the segment's command,
 /// travel past `snap.click_slop_px` moves the window.
 band_press: ?BandPress = null,
+/// Escape canceled the seam grab; swallow the paired mouse release.
+cancelled_seam_button: ?u32 = null,
 /// The window grid (Super+click); one across all outputs.
 window_grid: @import("window_grid.zig").Grid = .{},
 /// A Super+press on a window: a click opens the window grid, travel past

@@ -114,9 +114,11 @@ pub fn cancelDrag(input: *Input) bool {
         input.dock_drag.cancel(input);
         return true;
     }
-    if (input.tiling_grab != null) {
+    if (input.tiling_grab) |grab| {
+        const seam = grab.isSeam();
+        if (seam) input.cancelled_seam_button = grab.button;
         input.finishTilingGrab(false);
-        input.processCursorMotion(0);
+        if (seam) input.refreshPointer() else input.processCursorMotion(0);
         return true;
     }
     const drag = input.seat.drag orelse return false;

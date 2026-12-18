@@ -22,10 +22,10 @@ pub fn expelOverflow(strip: *Strip, allocator: Allocator, order: enum { admissio
         while (true) {
             const column = &strip.columns.items[index];
             if (column.stackCount() < 2) break;
-            var needed: i32 = -strip.gap;
+            var needed: i32 = -strip.inner_gap;
             var newest: ?usize = null;
             for (column.cells.items, 0..) |cell, i| if (cell.member.active and cell.member.cover == .none) {
-                needed +|= axes.minCross(cell.member) +| strip.gap;
+                needed +|= axes.minCross(cell.member) +| strip.inner_gap;
                 if (order == .strip_order or newest == null or cell.member.order > column.cells.items[newest.?].member.order) newest = i;
             };
             if (needed <= strip.crossExtent()) break;
@@ -50,9 +50,11 @@ pub fn arrange(strip: *Strip, viewport: Box, requested_gap: u32, direction: Dire
     const old_span = strip.column_span;
     strip.viewport = viewport;
     strip.direction = direction;
-    strip.gap = @intCast(@min(requested_gap, @as(u32, @intCast(@max(0, @divTrunc(@min(viewport.width, viewport.height) - 1, 2))))));
+    const max_gap = @max(0, @divTrunc(@min(viewport.width, viewport.height) - 1, 2));
+    strip.gap = @intCast(@min(requested_gap, @as(u32, @intCast(max_gap))));
+    strip.inner_gap = if (strip.border_seams) @min(max_gap, @max(2, strip.gap)) else strip.gap;
     strip.content = @max(0, axes.mainLen(viewport) - 2 * strip.gap);
-    const span = @as(f64, @floatFromInt(strip.content + strip.gap)) * strip.width_scale;
+    const span = @as(f64, @floatFromInt(strip.content + strip.inner_gap)) * strip.width_scale;
     strip.column_span = span;
     if (old_span > 0 and span > 0 and span != old_span) {
         const scaled = strip.view * span / old_span;
@@ -90,7 +92,7 @@ pub fn arrange(strip: *Strip, viewport: Box, requested_gap: u32, direction: Dire
             leading = @max(0, axes.main(viewport) + strip.gap - axes.main(area));
             extra_trailing = @max(0, axes.main(area) + axes.mainLen(area) - axes.main(viewport) - strip.gap - column.size);
         }
-        if (any) pos += strip.gap + trailing + leading;
+        if (any) pos += strip.inner_gap + trailing + leading;
         any = true;
         trailing = extra_trailing;
         column.start = pos;
@@ -123,7 +125,7 @@ pub fn place(strip: *Strip) void {
             }
         }
         if (active == 0) continue;
-        const gaps: i32 = strip.gap * @as(i32, @intCast(active - 1));
+        const gaps: i32 = strip.inner_gap * @as(i32, @intCast(active - 1));
         const available = @max(0, across - gaps);
         // `used` counts member sizes only; `offset` adds the gaps.
         var used: i32 = 0;
@@ -158,7 +160,7 @@ pub fn place(strip: *Strip) void {
                 cross_at += @divTrunc(size - cross_len, 2);
             }
             cell.rect = axes.make(main_at, cross_at, main_len, cross_len);
-            offset += size + strip.gap;
+            offset += size + strip.inner_gap;
         }
     }
 }

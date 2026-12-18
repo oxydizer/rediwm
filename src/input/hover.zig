@@ -14,7 +14,8 @@ const BandSlot = @import("ui").window_chrome.Slot;
 pub fn updateBorderGlow(input: *Input, hit: scene_data.Hit) void {
     if (chrome.border_controls and hit == .chrome) {
         const picked = hit.chrome;
-        if (picked.toplevel.chromeHitAt(picked.sx, picked.sy) == .band) {
+        const chrome_hit = picked.toplevel.chromeHitAt(picked.sx, picked.sy);
+        if (chrome_hit == .band or (chrome_hit == .resize and @import("../tiling_grab.zig").seamAt(input, picked.toplevel) != null)) {
             input.setBorderGlowTarget(picked.toplevel);
             return;
         }

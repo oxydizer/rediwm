@@ -31,6 +31,7 @@ test {
     _ = @import("control_center/sections/shortcut_filter.zig");
     _ = @import("auto_layout.zig");
     _ = @import("scroll_layout.zig");
+    _ = @import("scroll_resize_seam.zig");
     _ = @import("scroll_tiling.zig");
     _ = @import("auto_tiling.zig");
     _ = @import("window_stacking.zig");
