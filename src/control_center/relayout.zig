@@ -236,6 +236,7 @@ pub fn resizeNeedsTree(cc: *const ControlCenter) bool {
     if (cc.is_welcome) return (cc.root.computed_width < 680) != (cc.panel_box.width < 680) or (cc.root.computed_height < 740) != welcome_section.compact(cc);
     const old = cc.root.computed_width;
     if ((old < panel.metrics.sidebar_narrow_breakpoint) != sidebar.compact(cc)) return true;
+    if (cc.page == .network and network_section.resizeNeedsTree(&cc.network, cc)) return true;
     const width: f32 = @floatFromInt(cc.panel_box.width);
     const thresholds: []const f32 = switch (cc.page) {
         .shortcuts => &.{660},
