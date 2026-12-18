@@ -580,7 +580,74 @@ def border_close(ipc, window, start, chips, settled, tmp, process, clients):
     print("PASS: Border close stays to the right of the tabs and closes the group")
 
 
+def scrolling_join(ipc, window, start, chips, settled, tmp, process, clients):
+    """Joining adjacent tiles at the end of the strip must not overlap the first tile."""
+    browser_app, terminal_app, files_app = ("tabs.join-browser", "tabs.join-terminal", "tabs.join-files")
+    browser = start(browser_app)
+    terminal = start(terminal_app, strip="One Two Three")
+    files = start(files_app)
+    ipc.focus_window(files)
+    settled()
+
+    def strip():
+        workspace = window(files_app)["workspace_id"]
+        return next(w for w in ipc.get_workspaces() if w["id"] == workspace)
+
+    def frame(wid):
+        return ipc.get_window_debug(wid)["chrome_box"]
+
+    def tab(wid, fixture_label):
+        # Each fixture publishes a unique, untranslated tab identity.
+        matches = [w for w in ipc.get_widget_tree(f"window/{wid}")["widgets"]
+                   if w["name"].startswith("tab/") and not w["name"].endswith("/close")
+                   and w["visible"] and w.get("label") == fixture_label]
+        assert len(matches) == 1, (wid, fixture_label, matches)
+        return matches[0]["global_box"]
+
+    before = strip()
+    assert before["direction"] == "horizontal" and before["view"] > 0
+    assert len(before["columns"]) == 3
+    old_files = frame(files)
+    old_browser = frame(browser)
+    assert old_browser["width"] == frame(terminal)["width"] == old_files["width"]
+    assert old_browser["x"] + old_browser["width"] <= ipc.get_outputs()[0]["x"]
+    terminal_order = window(terminal_app)["workspace_order"]
+    source, target = tab(files, files_app), tab(terminal, "Two")
+    sx, sy = source["x"] + source["width"] // 2, source["y"] + source["height"] // 2
+    tx, ty = target["x"] + target["width"] // 2, target["y"] + target["height"] // 2
+    step = min(source["width"] // 3, max(12, source["height"]))
+    assert step >= 12, source
+
+    ipc.move_cursor(sx, sy)
+    ipc.pointer_button(0x110, True)
+    try:
+        ipc.move_cursor(sx + step, sy)  # Start the drag along the source strip.
+        ipc.move_cursor(sx + step, sy + 4 * source["height"])
+        ipc.move_cursor(tx, ty)
+        ipc.wait_for_frame()
+    finally:
+        ipc.pointer_button(0x110, False)
+    wait_for(lambda: window(files_app).get("tab_group_front") == files and window(terminal_app)["is_minimized"],
+             "Files did not join Terminal as the front tab")
+    settled()
+
+    assert window(files_app)["workspace_order"] == terminal_order
+    assert strip()["view"] == 0, strip()
+    left, right = frame(browser), frame(files)
+    assert (right["x"], right["y"]) == (old_files["x"], old_files["y"]), (left, right, old_files)
+    assert left["x"] + left["width"] <= right["x"], (left, right)
+    print("PASS: joining scrolling tabs keeps the group in its column without overlap", flush=True)
+
+
+def run_scrolling_join():
+    run_session("rediwm-tab-groups-scrolling-join-",
+                'desktop_mode = "scrolling"\nwindow_controls = "border"\n'
+                'scroll_column_width = 0.5\nscroll_center = "never"\nwindow_gap = 8\n',
+                scrolling_join)
+
+
 def run():
+    run_scrolling_join()
     run_session("rediwm-tab-groups-", "", canvas)
     run_session("rediwm-tab-groups-between-", "", between_apps)
     run_session("rediwm-tab-groups-tiled-", 'desktop_mode = "tiling"\nwindow_gap = 8\n', tiled)
@@ -588,7 +655,9 @@ def run():
 
 
 if __name__ == "__main__":
-    if "--border-close-only" in sys.argv:
+    if "--scrolling-join-only" in sys.argv:
+        run_scrolling_join()
+    elif "--border-close-only" in sys.argv:
         run_session("rediwm-tab-groups-border-close-", 'desktop_mode = "classic"\nwindow_controls = "border"\n', border_close)
     elif "--maximized-handoff-only" in sys.argv:
         run_session("rediwm-tab-groups-maximized-", 'desktop_mode = "canvas"\n', maximized_handoff)
