@@ -23,6 +23,7 @@ import time
 
 from files_browser import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 ESC = 1
@@ -121,7 +122,14 @@ def run(scenario):
 
                 for key, pressed in ((29, True), (30, True), (30, False), (29, False)):
                     ipc.action('key', {"keycode": key, "pressed": pressed})
-                x, y = screen(box["x"] + 250, box["y"] + 128)
+                # The drag starts on the first entry's card, resolved by
+                # identity from the window's snapshot; the camera transform
+                # is compositor state (the behaviour under test), and the
+                # drag path and probes below are spatial by design.
+                ui = UIDriver(ipc)
+                item = ui.client_locate(src, {"entry": {"name": "a space #.txt"}})
+                x, y = screen(box["x"] + item["rect"]["x"] + item["rect"]["w"] / 2,
+                              box["y"] + item["rect"]["y"] + item["rect"]["h"] / 2)
                 tx, ty = screen(900, 300)  # over the destination, well clear of Files
                 move(x, y)
                 button(True)

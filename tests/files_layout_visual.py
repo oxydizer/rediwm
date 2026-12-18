@@ -165,12 +165,15 @@ def run():
                     return image.crop((b["x"], b["y"], b["x"] + b["width"], b["y"] + b["height"]))
 
                 # Start playback so the player section and the media segment
-                # exist: one click on the card's play overlay.
-                move(263, 98)
-                for pressed in (True, False):
-                    action("pointer_button", {"button": 272, "pressed": pressed})
-                    time.sleep(.08)
-                time.sleep(.3)
+                # exist: one click on the card's play overlay, resolved by
+                # the entry's identity from the window's snapshot. (The
+                # coordinate probes below are this suite's subject: they are
+                # the layout spec, kept explicit on purpose.)
+                tree = request({"version": 1, "id": 1, "command": "get_client_tree",
+                                "params": {"id": win["id"]}})["ClientTree"]["snapshot"]
+                overlay = next(b for b in tree["audio_buttons"] if b["name"] == "song.wav")
+                r = overlay["rect"]
+                click(round(r["x"] + r["w"] / 2), round(r["y"] + r["h"] / 2))
                 wait_for(lambda: status() == 's "Playing"', "playback did not start")
 
                 # 0. The default-width navigation row: New, Sort and the

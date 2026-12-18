@@ -12,6 +12,8 @@ import zipfile
 
 from files_browser import wait_for
 from files_trash import fake_gio_empty
+from ipc_client import IPCClient
+from ui_driver import UIDriver, ClientTargetError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -100,6 +102,12 @@ def run():
                 sock.settimeout(10)
                 sock.connect(str(paths[0]))
                 reader = sock.makefile("r")
+                # The strict semantic channel rides its own IPC connection
+                # beside this script's legacy socket: pointer interactions
+                # resolve by identity through the window's snapshot, while
+                # the keyboard keeps the script's existing path.
+                ipc = IPCClient(tmp).connect()
+                ui = UIDriver(ipc)
 
                 def request(value):
                     sock.sendall((json.dumps(value) + "\n").encode())
@@ -138,21 +146,60 @@ def run():
                         action('pointer_button', {"button": button, "pressed": pressed})
                     time.sleep(.15)
 
-                # Where Files puts things at the default 960 px width and scale 1.
-                # Places rows are 32 px from y=81 with an 8 px gap after Home,
-                # Trash and Recent; "sidebar rows sit where files_controls.py
-                # clicks them" in src/files/app_sidebar_tests.zig pins these.
-                def place_y(row):
-                    return 81 + 32 * row + (8 if row >= 3 else 0) + 16
-                HOME, TRASH, RECENT, DOCUMENTS = place_y(0), place_y(1), place_y(2), place_y(4)
-                # Built with Git (the default), the Details button is a
-                # 48 px split (chevron included) with Grid connected at its
-                # left; without Git both halves are 28 px. Pass --no-git
+                # Sidebar rows by identity: built-ins by place name, pins and
+                # devices by path or volume id. The old fixed row coordinates
+                # (place_y, GIT_HEADER, git_row_y) are gone: a row's slot is
+                # no longer the test's concern.
+                HOME_ROW = {"sidebar": {"kind": "builtin", "id": "Home"}}
+                TRASH_ROW = {"sidebar": {"kind": "builtin", "id": "Trash"}}
+                RECENT_ROW = {"sidebar": {"kind": "builtin", "id": "Recent"}}
+                DOCUMENTS_ROW = {"sidebar": {"id": str(home / "Documents")}}
+                DOWNLOADS_ROW = {"sidebar": {"id": str(home / "Downloads")}}
+                # Built with Git (the default), the Details button is a split
+                # whose body switches view and whose chevron opens the View
+                # menu; --no-git builds have a plain toggle. Pass --no-git
                 # for a -Dgit-integration=false build.
                 git_enabled = "--no-git" not in sys.argv
-                split_details = git_enabled
-                GRID_X, LIST_X = (884, 924) if split_details else (904, 934)
-                SORT_X, NEW_X = (848, 812) if split_details else (868, 832)
+
+                def sidebar_click(row, button=272):
+                    ui.client_click(win, row, button=0x110 if button == 272 else button)
+
+                def wait_menu(kind, what="the menu"):
+                    return ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == kind, what=what)
+
+                def menu_row(row_id):
+                    """Run the open menu's row chosen by its action id."""
+                    ui.client_click(win, {"menu": row_id})
+
+                def sort_menu_row(row_id):
+                    """Open the Sort menu and run its row by action id.
+
+                    The retired Filter button's rows live in here: the
+                    eight sort options and Reset Folder View, then the
+                    folder's filters under a separator.
+                    """
+                    ui.client_click(win, "sort")
+                    wait_menu("sort", "the sort menu")
+                    menu_row(row_id)
+
+                def entry_menu(name, row_id):
+                    """Right-click the named entry and run its menu row."""
+                    ui.client_click(win, {"entry": {"name": name}}, button=0x111)
+                    wait_menu("file", f"the {name} context menu")
+                    menu_row(row_id)
+
+                def reveal_sidebar(match, what="the sidebar row"):
+                    """Wheel over the sidebar's own rows until `match`
+                    describes a visible row; bounded, never a sleep."""
+                    for _ in range(12):
+                        snap = ui.client_snapshot(win)
+                        if any(r.get("visible") and match(r) for r in snap["sidebar_rows"]):
+                            return snap
+                        over = next(r for r in snap["sidebar_rows"]
+                                    if r.get("visible") and r["kind"] in
+                                    ("builtin", "pin", "device", "git_repository", "git_branch"))
+                        ui.client_scroll(win, {"sidebar": {"kind": over["kind"], "id": over["id"]}}, dy=1200)
+                    raise TimeoutError(f"{what} was not revealed by scrolling the sidebar")
 
                 def text(value):
                     action('type_text', {"text": value})
@@ -161,18 +208,6 @@ def run():
                 def search(value):
                     key(33, ctrl=True)  # Ctrl+F selects the local query.
                     text(value)
-
-                def sort_menu_row(row):
-                    """Open the Sort menu and run its `row`-th entry.
-
-                    The retired Filter button's rows moved in here: the
-                    eight sort options and Reset Folder View, then the
-                    folder's filters under a separator.
-                    """
-                    click(SORT_X, 20)
-                    for _ in range(row):
-                        key(108)
-                    key(28)
 
                 def title(value):
                     wait_for(lambda: windows() and windows()[0]["title"] == value + " — RediWM Files",
@@ -197,14 +232,16 @@ def run():
                         assert metadata.is_file() and metadata.read_text() == original_metadata, message
 
                     def empty_trash_dialog():
-                        click(70, TRASH, button=273)
-                        key(108)  # Down: Open in New Window
-                        key(108)  # Down: Empty Trash…
-                        key(28)   # Open the confirmation, without executing it.
+                        sidebar_click(TRASH_ROW, button=273)
+                        wait_menu("sidebar", "the Trash place menu")
+                        menu_row("empty_trash")
+                        ui.wait_client(win, lambda state: (state.get("dialog") or {}).get("kind") == "trash_confirm",
+                                       what="the Empty Trash confirmation")
                         trash_entry_unchanged("Trash changed before confirmation")
 
                     empty_trash_dialog()
                     key(1)  # Escape cancels.
+                    ui.wait_client(win, lambda state: state.get("dialog") is None, what="Empty Trash Cancel to close")
                     trash_entry_unchanged("Cancel changed Trash")
                     title("Home")
                     empty_trash_dialog()
@@ -229,13 +266,13 @@ def run():
                              "did not open " + name)
                     marker.unlink()
 
-                def open_place_window(y, expected_title):
+                def open_place_window(row, expected_title):
                     before = windows()
                     original = next(w for w in before if w["id"] == win["id"])
                     ids = {w["id"] for w in before}
-                    click(70, y, 273)
-                    key(108)  # Open in New Window
-                    key(28)
+                    ui.client_click(win, row, button=0x111)
+                    wait_menu("sidebar", "the place menu")
+                    menu_row("open_window")
                     new = wait_for(lambda: next((w for w in windows() if w["id"] not in ids), None),
                                    "sidebar did not open a new window")
                     wait_for(lambda: any(w["id"] == new["id"] and
@@ -262,8 +299,9 @@ def run():
                     nested = home / "Documents"
                     # Down advances by a grid row in grid view. Use list
                     # view so keyboard enumeration visits every result.
-                    click(LIST_X, 20)
-                    sort_menu_row(10)  # Show hidden files
+                    ui.client_click(win, "list")
+                    ui.wait_client(win, lambda s: s["list_view"] is True, what="list view")
+                    sort_menu_row("show_hidden_files")
                     search("needle-")
 
                     def open_row(index):
@@ -328,17 +366,15 @@ def run():
                     return
 
                 if "--containing-folder-only" in sys.argv:
-                    def containing_folder(expected_title):
-                        click(250, 130, 273)
-                        key(108)
-                        key(28)
+                    def containing_folder(entry_name, expected_title):
+                        entry_menu(entry_name, "open_containing_folder")
                         title(expected_title)
                         assert [window["id"] for window in windows()] == [win["id"]]
 
                     # Current-folder results must have separate directory and
                     # search entries even though both use Home as their path.
                     search("zeta-file")
-                    containing_folder("Home")
+                    containing_folder("zeta-file.txt", "Home")
                     key(28)
                     opened("zeta-file.txt")
                     key(105, alt=True)
@@ -350,7 +386,7 @@ def run():
                     opened("zeta-file.txt")
 
                     search("Archive")
-                    containing_folder("Home")
+                    containing_folder("Archive", "Home")
                     key(28)
                     title("Archive")
                     key(105, alt=True)
@@ -362,15 +398,15 @@ def run():
                     target.write_text("target")
                     (target.parent / ".hidden").write_text(target.name + "\n")
                     (home / "Downloads" / target.name).write_text("decoy")
-                    sort_menu_row(10)  # Show hidden files
+                    sort_menu_row("show_hidden_files")
                     search(target.name)
-                    containing_folder("Documents")
+                    containing_folder("needle.txt", "Documents")
                     key(28)
                     opened("Documents/needle.txt")
 
                     # Change the shared scope in the destination. Back should
                     # still run the saved recursive search and restore focus.
-                    sort_menu_row(9)  # Folders only
+                    sort_menu_row("folders_only")
                     key(105, alt=True)
                     title("Home")
                     key(28)
@@ -404,17 +440,14 @@ def run():
                     # Keep this integration test independent of unrelated
                     # sidebar/window controls further down in this script.
                     write_recent(recent_old)
-                    click(70, RECENT)
+                    sidebar_click(RECENT_ROW)
                     title("Recent")
 
                     # The selected entry is the newest one in this fixture.
-                    click(250, 130, 273)
-                    # Up wraps to Properties; Remove from History is just
-                    # above it. Counting Downs would depend on whether this
-                    # machine offers Open With for .bin files.
-                    key(103)
-                    key(103)
-                    key(28)
+                    # Remove from History is chosen by action id: counting
+                    # menu rows would depend on whether this machine offers
+                    # Open With for .bin files.
+                    entry_menu(recent_old.name, "remove_from_history")
 
                     wait_for(
                         lambda: recent_file.exists() and
@@ -429,7 +462,7 @@ def run():
 
                     # Re-enter Recent and open the surviving item. This
                     # verifies that the view refreshed after the mutation.
-                    click(70, RECENT)
+                    sidebar_click(RECENT_ROW)
                     title("Recent")
                     key(102)
                     key(28)
@@ -437,10 +470,9 @@ def run():
                     title("Recent")
 
                     # Clear History must also remove remote and missing URIs.
-                    click(70, RECENT, 273)
-                    key(108)  # Open in New Window.
-                    key(108)  # Clear History.
-                    key(28)
+                    sidebar_click(RECENT_ROW, button=273)
+                    wait_menu("sidebar", "the Recent place menu")
+                    menu_row("clear_history")
                     wait_for(
                         lambda: recent_file.exists() and
                         "href=" not in recent_file.read_text(),
@@ -457,8 +489,6 @@ def run():
 
                 if "--single-click-only" in sys.argv:
                     import tomllib
-                    from ipc_client import IPCClient
-                    from ui_driver import UIDriver
 
                     with IPCClient(tmp) as ipc:
                         ui = UIDriver(ipc)
@@ -493,8 +523,11 @@ def run():
                             title("Home")
 
                         for list_view in (False, True):
-                            box = ipc.get_window_debug(win["id"])["client_box"]
-                            click(box["width"] - ((144 if split_details else 134) if list_view else (190 if split_details else 170)), 20)
+                            # The view toggle by identity; the icon/name hit
+                            # zones below are this block's spatial subject.
+                            ui.client_click(win, "list" if list_view else "grid")
+                            ui.wait_client(win, lambda s, lv=list_view: s["list_view"] is lv,
+                                           what="the view toggle")
                             ix, iy = (252, 150) if list_view else (278, 146)
                             nx, ny = (330, 150) if list_view else (278, 190)
                             search("Archive")
@@ -561,7 +594,7 @@ def run():
                     text(str(archive_dir))
                     key(28)
                     title("archive-check")
-                    click(250, 130)
+                    ui.client_click(win, {"entry": {"name": "sample.zip"}})
                     key(57)
                     title("sample.zip")
                     key(102)
@@ -575,10 +608,7 @@ def run():
                     title("sample.zip")
                     key(103, alt=True)
                     title("archive-check")
-                    click(250, 130, 273)
-                    key(108)
-                    key(108)
-                    key(28)
+                    entry_menu("sample.zip", "extract")
                     wait_for(lambda: (archive_dir / "nested/item.txt").exists(), "Extract in place failed")
                     assert (archive_dir / "nested/item.txt").read_text() == "archive member"
                     wait_for(lambda: (archive_dir / "nested/link.txt").is_symlink(), "Archive link was not extracted")
@@ -612,23 +642,23 @@ def run():
                 title("Home")
 
                 # New windows use the clicked place and leave the current folder alone.
-                open_place_window(DOCUMENTS, "Documents")
-                open_place_window(HOME, "Home")
-                open_place_window(RECENT, "Recent")
-                open_place_window(TRASH, "Trash")
+                open_place_window(DOCUMENTS_ROW, "Documents")
+                open_place_window(HOME_ROW, "Home")
+                open_place_window(RECENT_ROW, "Recent")
+                open_place_window(TRASH_ROW, "Trash")
 
                 # Trash below Home opens the local trash, even before its first use.
-                click(70, TRASH)
+                sidebar_click(TRASH_ROW)
                 title("Trash")
                 assert trash_files.is_dir(), "Trash shortcut did not create an empty location"
-                click(70, HOME)
+                sidebar_click(HOME_ROW)
                 title("Home")
 
                 check_empty_trash_sidebar()
 
                 # Recent below Trash uses shared history, newest opened first,
                 # and opens real paths (including spaces and Unicode).
-                click(70, RECENT)
+                sidebar_click(RECENT_ROW)
                 title("Recent")
                 if "--places-only" in sys.argv and (preview := os.environ.get("REDIWM_FILES_PREVIEW")):
                     time.sleep(.3)
@@ -649,8 +679,9 @@ def run():
                 title("Recent")
                 key(49, ctrl=True)  # Ctrl+N cannot create inside a virtual location.
                 title("Recent")
-                click(70, RECENT, 273)
-                key(28)  # Open Recent in the current window.
+                ui.client_click(win, RECENT_ROW, button=0x111)
+                wait_menu("sidebar", "the Recent place menu")
+                menu_row("open")  # Open Recent in the current window.
                 title("Recent")
                 write_recent(recent_old)
                 time.sleep(.3)
@@ -662,10 +693,7 @@ def run():
 
                 # Remove from History forgets only the selected entry. It
                 # must preserve other entries and never delete the file.
-                click(250, 130, 273)
-                key(103)  # Up wraps to Properties.
-                key(103)  # Remove from History, whether or not Open With is offered.
-                key(28)
+                entry_menu(recent_old.name, "remove_from_history")
                 wait_for(
                     lambda: recent_file.exists() and
                     recent_old.as_uri() not in recent_file.read_text(),
@@ -681,10 +709,9 @@ def run():
 
                 # Clear History removes every URI, including entries which
                 # are remote or no longer exist locally.
-                click(70, RECENT, 273)
-                key(108)  # Open in New Window.
-                key(108)  # Clear History.
-                key(28)
+                ui.client_click(win, RECENT_ROW, button=0x111)
+                wait_menu("sidebar", "the Recent place menu")
+                menu_row("clear_history")
                 wait_for(
                     lambda: recent_file.exists() and
                     "href=" not in recent_file.read_text(),
@@ -697,11 +724,12 @@ def run():
                     "Clear History deleted underlying files"
                 title("Recent")
 
-                click(70, HOME)
+                sidebar_click(HOME_ROW)
                 title("Home")
 
                 # Toolbar New popup is actionable with the keyboard.
-                click(NEW_X, 20)
+                ui.client_click(win, "new")
+                wait_menu("new", "the New menu")
                 key(28)
                 text("Toolbar Folder")
                 key(28)
@@ -709,7 +737,8 @@ def run():
 
                 # The client repeats held keys itself, at the compositor's
                 # repeat_info (default 25/s after 400 ms): 1.2 s is ~21 "a"s.
-                click(NEW_X, 20)
+                ui.client_click(win, "new")
+                wait_menu("new", "the New menu")
                 key(28)
                 action('key', {"keycode": 30, "pressed": True})
                 time.sleep(1.2)
@@ -725,20 +754,22 @@ def run():
                 (home / repeated).rmdir()
 
                 # A right-click targets the clicked item, including rename.
-                click(250, 130, 273)
-                for _ in range(5):  # Open, containing folder, cut, copy, paste, Rename
-                    key(108)
-                key(28)
+                entry_menu("Archive", "rename")
                 text("Archive renamed")
                 key(28)
                 wait_for(lambda: (home / "Archive renamed").is_dir(), "context rename failed")
                 assert not (home / "Archive").exists()
                 key(1)  # Clear the local filter before testing empty space.
 
-                # Empty-space menu near the edge must remain clickable after clamping.
-                click(935, 500, 273)
-                key(108)  # New File
-                key(28)
+                # Empty-space menu near the edge must remain clickable after
+                # clamping. The point is the subject (edge proximity), so it
+                # is derived from the published viewport, and the row click
+                # below proves the clamped menu is actually actionable.
+                snap = ui.client_snapshot(win)
+                viewport = snap["viewport"]
+                click(viewport["x"] + viewport["w"] - 25, viewport["y"] + viewport["h"] - 12, 273)
+                wait_menu("background", "the empty-space menu near the edge")
+                menu_row("new_file")
                 text("Context File.txt")
                 key(28)
                 wait_for(lambda: (home / "Context File.txt").is_file(), "background context menu failed")
@@ -754,23 +785,24 @@ def run():
                 # Sort by size, retaining the current query.
                 search("-file.txt")
                 key(28)
-                sort_menu_row(2)  # Largest first
+                sort_menu_row("size")
                 key(102)
                 key(28)
                 opened("zeta-file.txt")
 
                 # Switching to list changes hit testing as well as painting.
-                click(LIST_X, 20)
-                click(300, 180)  # Second 32px row below the pinned header
+                ui.client_click(win, "list")
+                ui.wait_client(win, lambda s: s["list_view"] is True, what="list view")
+                ui.client_click(win, {"entry": {"name": "alpha-file.txt"}})
                 key(28)
                 opened("alpha-file.txt")
 
                 # Folders-only filter yields no matches for this file query.
-                sort_menu_row(9)  # Folders only
+                sort_menu_row("folders_only")
                 key(102)
                 key(28)
                 assert not marker.exists(), "filtered file was still activatable"
-                sort_menu_row(9)  # Folders only, off again
+                sort_menu_row("folders_only")
                 key(102)
                 key(28)
                 opened("zeta-file.txt")
@@ -778,37 +810,44 @@ def run():
                 # Restore a useful preview and show the file context menu.
                 key(38, ctrl=True)  # Ctrl+L clears query and restores location mode.
                 key(1)
-                click(GRID_X, 20)  # Grid
-                sort_menu_row(0)  # Name ascending
+                ui.client_click(win, "grid")
+                ui.wait_client(win, lambda s: s["list_view"] is False, what="grid view")
+                sort_menu_row("name")
                 key(102)
                 time.sleep(.2)
                 # Sidebar context menus target the clicked place without navigating first.
-                click(70, DOCUMENTS, 273)  # Documents
+                ui.client_click(win, DOCUMENTS_ROW, button=0x111)
+                wait_menu("sidebar", "the Documents place menu")
                 title("Home")
-                key(28)  # Open
+                menu_row("open")
                 title("Documents")
-                click(70, DOCUMENTS, 273)
-                key(103)
-                key(103)
-                key(28)  # Unlock Bookmarks
-                click(70, DOCUMENTS, 273)
-                for _ in range(4):
-                    key(108)
-                key(28)  # Remove from Places
+                ui.client_click(win, DOCUMENTS_ROW, button=0x111)
+                wait_menu("sidebar", "the Documents place menu")
+                menu_row("unlock_bookmarks")
+                # Downloads takes the removed pin's slot: observed through
+                # published geometry, never a hardcoded row coordinate.
+                documents_rect = ui.client_locate(win, DOCUMENTS_ROW)["rect"]
+                ui.client_click(win, DOCUMENTS_ROW, button=0x111)
+                wait_menu("sidebar", "the Documents place menu")
+                menu_row("remove_pin")
                 title("Documents")
                 assert (home / "Documents").is_dir()
                 bookmarks = tmp / "state/rediwm/files-places"
                 wait_for(lambda: bookmarks.exists() and str(home / "Documents") not in bookmarks.read_text(),
                          "Removing Documents did not persist")
-                click(70, DOCUMENTS)  # Downloads now occupies Documents' old row.
+                downloads_rect = ui.client_locate(win, DOWNLOADS_ROW)["rect"]
+                assert (downloads_rect["x"], downloads_rect["y"]) == (documents_rect["x"], documents_rect["y"]), \
+                    "Downloads did not take the removed pin's slot"
+                ui.client_click(win, DOWNLOADS_ROW)
                 title("Downloads")
-                click(70, HOME, 273)
-                key(103)  # Wrap to Properties.
-                key(28)  # Properties opens a modal without navigating.
-                title("Downloads")
+                ui.client_click(win, HOME_ROW, button=0x111)
+                wait_menu("sidebar", "the Home place menu")
+                menu_row("properties")
+                title("Downloads")  # Properties opens a modal without navigating.
                 key(1)  # Close Properties before opening another menu.
-                click(70, HOME, 273)
-                key(28)
+                ui.client_click(win, HOME_ROW, button=0x111)
+                wait_menu("sidebar", "the Home place menu")
+                menu_row("open")
                 title("Home")
 
                 # The pane divider resizes independently of file selection and
@@ -842,7 +881,7 @@ def run():
                 drag_divider(208, 340)
                 wait_for(lambda: pane_width_is(340), "sidebar did not grow with its divider")
                 title("Home")
-                click(LIST_X, 20)  # The same divider works in list view.
+                ui.client_click(win, "list")  # The same divider works in list view.
                 drag_divider(340, 850)
                 wait_for(lambda: pane_width_is(480), "sidebar exceeded half the window width")
                 action('set_window_size', {"id": win["id"], "width": 600, "height": 540})
@@ -855,10 +894,10 @@ def run():
                 wait_for(lambda: pane_width_is(160), "sidebar shrank below its minimum")
                 drag_divider(160, 208)
                 wait_for(lambda: pane_width_is(208), "sidebar divider did not release")
-                click(GRID_X, 20)  # Restore the grid for the remaining checks.
-                click(70, DOCUMENTS)
+                ui.client_click(win, "grid")  # Restore the grid for the remaining checks.
+                sidebar_click(DOWNLOADS_ROW)
                 title("Downloads")
-                click(70, HOME)
+                sidebar_click(HOME_ROW)
                 title("Home")
 
                 print("PASS: Files navigation, Recent, toolbar, Places and sidebar resizing", flush=True)
@@ -910,12 +949,13 @@ def run():
                     # The Details split button: its body switches to Details,
                     # its chevron opens the View menu (File View, Git View).
                     def details_body():
-                        click(git_shot().width - 48, 20)
-                    def view_menu(row):
-                        click(git_shot().width - 24, 20)
-                        for _ in range(row):
-                            key(108)
-                        key(28)
+                        ui.client_click(win, "list")
+                        ui.wait_client(win, lambda s: s["list_view"] is True, what="Details (list) view")
+
+                    def view_menu(row_id):
+                        ui.client_click(win, "details_chevron")
+                        wait_menu("details", "the View menu")
+                        menu_row(row_id)
 
                     from PIL import Image
                     def git_shot():
@@ -926,40 +966,66 @@ def run():
                         with Image.open(shot) as full:
                             return full.convert("RGB").crop((box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]))
 
-                    # The Git card (collapsed by default) sits below Places;
-                    # Documents was removed from Places above. Scrolled to the
-                    # bottom, its last row is centered at y=496 and rows are
-                    # 32 px apart (pinned in src/files/app_sidebar_tests.zig).
-                    GIT_HEADER = 410
-                    def git_row_y(rows, row):
-                        return 496 - 32 * (rows - 1 - row)
+                    def git_card_click(target, what):
+                        """Reveal the Git card by scrolling the sidebar's own
+                        rows, then click one of its rows by identity."""
+                        reveal_sidebar(lambda r: r["kind"] in ("git_repository", "git_branch"), what)
+                        ui.client_click(win, target)
 
-                    def reveal_git_card():
-                        # The Git card is the last sidebar section: scroll the
-                        # sidebar to the bottom, where git_row_y measures from.
-                        # A positive dy scrolls down (as in brave_input.py).
-                        box = request({"version": 1, "command": 'get_window_debug', "params": {"id": win["id"]}})["WindowDebug"]["client_box"]
-                        action('move_cursor', {"x": box["x"] + 100, "y": box["y"] + 300})
-                        action('scroll', {"dx": 0, "dy": 1200})
-                        time.sleep(.8)
+                    def entry_row_rects(count=3):
+                        return [e["rect"] for e in ui.client_snapshot(win)["entries"][:count]]
 
-                    def badges(offset=190):
-                        image = git_shot()
-                        # List cell ends at width-34; Git defaults to 164px.
-                        x = image.width - offset
-                        return [image.getpixel((x, 140 + row * 32)) for row in range(3)]
+                    def band_dominance(image, rect, x0, x1):
+                        """(strongest green-over-red, strongest red-over-green)
+                        across a row's band: a colour the row shows anywhere
+                        in the band, while white and grey text cancels, so
+                        only a coloured badge or count registers."""
+                        band = image.crop((int(x0), int(rect["y"]), int(x1), int(rect["y"] + rect["h"])))
+                        data = band.tobytes()
+                        green = 0
+                        red = 0
+                        for i in range(0, len(data), 3):
+                            difference = int(data[i + 1]) - int(data[i])
+                            if difference > green:
+                                green = difference
+                            difference = int(data[i]) - int(data[i + 1])
+                            if difference > red:
+                                red = difference
+                        return green, red
+
+                    def badge_band(image, rect):
+                        # The Git column's left end: the badge and the +
+                        # count sit left of the - count, so a red dominance
+                        # here is the D badge and a green one M or A.
+                        return band_dominance(image, rect, image.width - 210, image.width - 130)
 
                     def changed_badges():
-                        modified, deleted, added = badges()
-                        return modified[1] > modified[0] + 12 and deleted[0] > deleted[1] + 12 and added[1] > added[0] + 12
+                        rows = entry_row_rects()
+                        if len(rows) < 3:
+                            return False
+                        image = git_shot()
+                        modified, deleted, added = (badge_band(image, rect) for rect in rows)
+                        return modified[0] > 40 and deleted[1] > 40 and added[0] > 40
                     details_body()
                     wait_for(changed_badges, "Git M/D/A badges did not appear")
-                    click(70, GIT_HEADER)  # Expand the Git card.
-                    # Both line-count colors appear beside M: staged and working
+                    git_card_click({"sidebar": {"kind": "section_header", "id": "git"}},
+                                   "the Git card header")  # Expand the card.
+                    # Both line-count colours appear beside M: staged and working
                     # changes combine into +28 -3, rather than double counting.
-                    def count_pixels(image, row=0):
-                        return image.crop((image.width - 160, 128 + row * 32,
-                                           image.width - 40, 152 + row * 32)).tobytes()
+                    def count_pixels(image):
+                        """The count text's coloured pixels only (green +N,
+                        red -N): the background and its hover tints stay out
+                        of the comparison."""
+                        rect = ui.client_snapshot(win)["entries"][0]["rect"]
+                        band = image.crop((int(image.width - 160), int(rect["y"] + 4),
+                                           int(image.width - 40), int(rect["y"] + 28)))
+                        data = band.tobytes()
+                        out = bytearray()
+                        for i in range(0, len(data), 3):
+                            red, green = data[i], data[i + 1]
+                            if abs(green - red) > 25:
+                                out += bytes((red, green, data[i + 2]))
+                        return bytes(out)
                     raw = count_pixels(git_shot())
                     pixels = zip(raw[0::3], raw[1::3], raw[2::3])
                     assert any(g > r + 40 and g > b + 25 for r, g, b in pixels), "added-line count missing"
@@ -967,18 +1033,26 @@ def run():
                     assert any(r > g + 40 and r > b + 25 for r, g, b in pixels), "removed-line count missing"
                     assert not diff_ran.exists(), "line counts ran a repository's diff helper"
                     # Header divider moves the Git badge with it and never sorts.
+                    # The column boundary's hit zone is the header band
+                    # (contentTop..contentTop+30), directly above the first
+                    # row; the drag rides it, derived from the row's top.
                     image = git_shot()
                     box = request({"version": 1, "command": 'get_window_debug', "params": {"id": win["id"]}})["WindowDebug"]["client_box"]
                     divider = image.width - 198
-                    action('move_cursor', {"x": box["x"] + divider, "y": box["y"] + 110})
+                    band_y = entry_row_rects(1)[0]["y"] - 30
+                    action('move_cursor', {"x": box["x"] + divider, "y": box["y"] + band_y})
                     action('pointer_button', {"button": 272, "pressed": True})
-                    action('move_cursor', {"x": box["x"] + divider - 48, "y": box["y"] + 160})
+                    action('move_cursor', {"x": box["x"] + divider - 48, "y": box["y"] + band_y + 50})
                     action('pointer_button', {"button": 272, "pressed": False})
-                    wait_for(lambda: (lambda p: p[1] > p[0] + 12)(git_shot().getpixel((image.width - 238, 140))),
-                             "Name/Git divider did not resize the columns")
-                    action('move_cursor', {"x": box["x"] + divider - 48, "y": box["y"] + 110})
+                    def moved_badge():
+                        shot = git_shot()
+                        green, _ = band_dominance(shot, entry_row_rects(1)[0],
+                                                  shot.width - 215, shot.width - 180)
+                        return green > 40
+                    wait_for(moved_badge, "Name/Git divider did not resize the columns")
+                    action('move_cursor', {"x": box["x"] + divider - 48, "y": box["y"] + band_y})
                     action('pointer_button', {"button": 272, "pressed": True})
-                    action('move_cursor', {"x": box["x"] + divider, "y": box["y"] + 110})
+                    action('move_cursor', {"x": box["x"] + divider, "y": box["y"] + band_y})
                     action('pointer_button', {"button": 272, "pressed": False})
                     wait_for(changed_badges, "Git columns did not resize back")
                     # Content edits refresh just the counts as well as the status.
@@ -991,23 +1065,30 @@ def run():
                     # nested file is the fourth row, labeled with its path from the folder.
                     def nested_row():
                         image = git_shot()
-                        badge = image.getpixel((image.width - 190, 140 + 3 * 32))
-                        return badge[1] > badge[0] + 12, image.crop((250, 140 + 3 * 32 - 12, 700, 140 + 3 * 32 + 12)).tobytes()
+                        rows = entry_row_rects(4)
+                        if len(rows) < 4:
+                            return False, b""
+                        rect = rows[3]
+                        green, red = badge_band(image, rect)
+                        return green > 40, image.crop((250, int(rect["y"]), 700, int(rect["y"] + rect["h"]))).tobytes()
                     assert nested_row()[0], "nested changed file was not listed flat"
                     with_path = nested_row()[1]
                     def toggle_full_paths():
-                        sort_menu_row(12)  # Show full paths (a repository's filter rows)
+                        sort_menu_row("show_full_paths")  # A repository's filter row.
                     toggle_full_paths()
                     wait_for(lambda: nested_row()[1] != with_path, "Show full paths did not change the Name column")
                     toggle_full_paths()
                     wait_for(lambda: nested_row()[1] == with_path, "Show full paths did not return")
-                    reveal_git_card()
+                    git_card_rows = reveal_sidebar(lambda r: r["kind"] in ("git_repository", "git_branch"),
+                                                   "the Git card")
                     image = git_shot()
                     # Git rows away from the pointer use the plain card surface: no
                     # red bar or highlight. Rows: the repository, main, upstream.
                     def near(a, b):
                         return max(abs(x - y) for x, y in zip(a, b)) < 8
-                    row = git_row_y(3, 2)
+                    upstream_row = next(r for r in git_card_rows["sidebar_rows"]
+                                        if r["kind"] == "git_branch" and r["id"] == "upstream")
+                    row = upstream_row["rect"]["y"] + upstream_row["rect"]["h"] / 2
                     assert near(image.getpixel((12, row)), image.getpixel((5, row))), "Git sidebar still has its red bar"
                     assert near(image.getpixel((170, row)), image.getpixel((5, row))), "Git sidebar still has its red highlight"
                     if preview := os.environ.get("REDIWM_FILES_GIT_PREVIEW"):
@@ -1015,14 +1096,27 @@ def run():
                     # File View shows the repository as an ordinary folder and
                     # is remembered; Git View brings the Git column back.
                     prefs = tmp / "state/rediwm/files-view"
-                    view_menu(0)
+                    view_menu("file_view")
                     wait_for(lambda: prefs.read_bytes()[4] == 0, "File View was not chosen")
-                    wait_for(lambda: all(max(pixel) - min(pixel) < 30 for pixel in badges(offset=90)),
-                             "Git badges stayed in File View")
-                    view_menu(1)
+                    def plain_rows():
+                        shot = git_shot()
+                        return all(green < 30 and red < 30
+                                   for green, red in (badge_band(shot, rect) for rect in entry_row_rects()))
+                    wait_for(plain_rows, "Git badges stayed in File View")
+                    view_menu("git_view")
                     wait_for(lambda: prefs.read_bytes()[4] == 1, "Git View was not chosen")
                     wait_for(changed_badges, "Git badges did not return in Git View")
-                    click(300, 170)  # Deleted beta.txt is retained but cannot open.
+                    # A deleted tracked file is retained as a row but cannot
+                    # open: the snapshot marks it disabled (the same missing
+                    # gate activation consults), the strict helper refuses
+                    # it, and a real Enter on the row opens nothing.
+                    beta_row = next(e for e in ui.client_snapshot(win)["entries"] if e["name"] == "beta.txt")
+                    assert beta_row["enabled"] is False, "a deleted tracked file was published actionable"
+                    try:
+                        ui.client_click(win, {"entry": {"name": "beta.txt"}})
+                        raise AssertionError("a disabled row must refuse the click")
+                    except ClientTargetError as err:
+                        assert "disabled target" in str(err), err
                     key(28)
                     assert not marker.exists(), "deleted tracked file was opened"
                     key(46, ctrl=True)
@@ -1032,12 +1126,20 @@ def run():
                     git("add", "-A")
                     git("commit", "-m", "changes")
                     def clean_badges():
-                        return all(max(pixel) - min(pixel) < 30 for pixel in badges()[:2])
+                        shot = git_shot()
+                        return all(green < 30 and red < 30
+                                   for green, red in (badge_band(shot, rect) for rect in entry_row_rects(2)))
                     wait_for(clean_badges, "Git index/commit did not refresh badges")
-                    reveal_git_card()
-                    before_branch = git_shot().crop((30, 300, 175, 510)).tobytes()
+                    card_rows = [r for r in reveal_sidebar(lambda r: r["kind"] in ("git_repository", "git_branch"),
+                                                           "the Git card")["sidebar_rows"]
+                                 if r["kind"] in ("git_repository", "git_branch")]
+                    card_top = int(min(r["rect"]["y"] for r in card_rows) - 8)
+                    card_bottom = int(max(r["rect"]["y"] + r["rect"]["h"] for r in card_rows) + 8)
+                    def card_image():
+                        return git_shot().crop((12, card_top, 196, card_bottom)).tobytes()
+                    before_branch = card_image()
                     git("checkout", "-b", "feature")
-                    wait_for(lambda: git_shot().crop((30, 300, 175, 510)).tobytes() != before_branch,
+                    wait_for(lambda: card_image() != before_branch,
                              "branch switch did not refresh Git sidebar")
                     # Worktrees use a .git file, and subfolders inherit repository state.
                     worktree = home / "git-worktree"
@@ -1052,28 +1154,35 @@ def run():
                     # it), so this new folder opens in the default grid; Git
                     # View, with its column, is a Details mode.
                     details_body()
-                    wait_for(lambda: (lambda pixel: pixel[1] > pixel[0] + 12)(badges()[0]),
-                             "worktree subfolder did not show untracked status")
-                    reveal_git_card()
+                    def untracked_badge():
+                        shot = git_shot()
+                        green, _ = badge_band(shot, entry_row_rects(1)[0])
+                        return green > 40
+                    wait_for(untracked_badge, "worktree subfolder did not show untracked status")
                     # Rows: the repository, then feature, linked, main, upstream.
-                    click(75, git_row_y(5, 0))  # The repository row opens the worktree root.
+                    # The repository row is resolved by its published identity
+                    # (the worktree's root), never a row coordinate.
+                    worktree_rows = reveal_sidebar(lambda r: r["kind"] in ("git_repository", "git_branch"),
+                                                   "the worktree's Git card")
+                    repository_row = next(r for r in worktree_rows["sidebar_rows"] if r["kind"] == "git_repository")
+                    ui.client_click(win, {"sidebar": {"kind": "git_repository", "id": repository_row["id"]}})
                     title("git-worktree")
                     # The expanded card lists every branch and a branch row
-                    # switches to it; New Branch is the New menu's last row.
+                    # switches to it; New Branch is the New menu's own row.
                     def worktree_branch():
                         return subprocess.check_output(
                             ["git", "-C", str(worktree), "branch", "--show-current"],
                             env=dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")).decode().strip()
                     assert worktree_branch() == "linked"
-                    click(NEW_X, 20)  # New
-                    key(103)  # Up wraps to the last row: New Branch…
-                    key(28)
+                    ui.client_click(win, "new")
+                    wait_menu("new", "the New menu")
+                    menu_row("branch")
                     text("topic")
                     key(28)
                     wait_for(lambda: worktree_branch() == "topic", "New branch row did not create and switch")
-                    reveal_git_card()
                     # The repository, then feature, linked, main, topic, upstream.
-                    click(75, git_row_y(6, 2))
+                    git_card_click({"sidebar": {"kind": "git_branch", "id": "linked"}},
+                                   "the linked branch row")
                     wait_for(lambda: worktree_branch() == "linked", "branch row did not switch branches")
                     # A folder from an archive or a USB stick brings its .git/config
                     # along: opening it must not run the filter that config names.
@@ -1109,8 +1218,10 @@ def run():
                     time.sleep(.3)
                     # Leaving Git restores the user's grid preference.
                     assert (tmp / "state/rediwm/files-view").read_bytes()[1] == 0
-                    click(250, 130)
-                    key(28)
+                    # The typed navigation left the location bar focused; a
+                    # double click activates the folder regardless (a bare
+                    # click would only unfocus the bar).
+                    ui.client_double_click(win, {"entry": {"name": "Archive renamed"}})
                     title("Archive renamed")
                     key(105, alt=True)
                     title("Home")
@@ -1134,7 +1245,7 @@ def run():
                 key(28)
                 title("archive-check")
                 time.sleep(.3)
-                click(250, 130)
+                ui.client_click(win, {"entry": {"name": "sample.zip"}})
                 key(57)  # Space browses the archive.
                 title("sample.zip")
                 time.sleep(.3)
@@ -1162,18 +1273,14 @@ def run():
                 key(106, alt=True)
                 title("archive-check")
                 time.sleep(.3)
-                click(250, 130)
-                click(250, 130)
+                ui.client_double_click(win, {"entry": {"name": "sample.zip"}})
                 title("sample.zip")
                 key(103, alt=True)
                 title("archive-check")
                 time.sleep(.3)
 
                 # Extract to uses the real folder chooser, and its result starts the job.
-                click(250, 130, 273)
-                for _ in range(3):
-                    key(108)
-                key(28)
+                entry_menu("sample.zip", "extract_to")
                 def picker():
                     return next((w for w in request({'version': 1, 'command': 'windows'}).get("Windows", [])
                                  if w["app_id"] == "rediwm-file-chooser"), None)
@@ -1183,10 +1290,7 @@ def run():
                 wait_for(lambda: picker() is None, "folder picker did not cancel")
                 assert list(destination.iterdir()) == []
                 action('focus_window', {"id": win["id"]})
-                click(250, 130, 273)
-                for _ in range(3):
-                    key(108)
-                key(28)
+                entry_menu("sample.zip", "extract_to")
                 choice = wait_for(picker, "folder picker did not reopen")
                 action('focus_window', {"id": choice["id"]})
                 key(38, ctrl=True)
@@ -1198,16 +1302,13 @@ def run():
                 wait_for(lambda: (destination / "nested/item.txt").exists(), "Extract to failed")
                 assert (destination / "top.txt").read_text() == "top level"
                 action('focus_window', {"id": win["id"]})
-                click(250, 130, 273)
-                key(108)
-                key(108)
-                key(28)
+                entry_menu("sample.zip", "extract")
                 wait_for(lambda: (archive_dir / "nested/item.txt").exists(), "Extract in place failed")
                 assert archive.exists()
                 print("Archive browsing, member opening, read-only navigation and both extraction actions passed.")
 
                 if preview := os.environ.get("REDIWM_FILES_PREVIEW"):
-                    click(250, 130, 273)
+                    ui.client_click(win, {"entry": {"name": "sample.zip"}}, button=0x111)
                     preview = Path(preview)
                     preview.unlink(missing_ok=True)
                     action('screenshot', {"path": str(preview)})

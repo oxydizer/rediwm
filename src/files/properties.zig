@@ -317,6 +317,10 @@ pub const State = struct {
         return self.stat.st_mode & c.S_IFMT == c.S_IFDIR;
     }
 
+    pub fn permissionActionEnabled(self: *const State) bool {
+        return self.editable() and !self.permission_pending;
+    }
+
     fn editable(self: *const State) bool {
         if (!self.permissions_allowed) return false;
         if (self.selection.len != 0) {

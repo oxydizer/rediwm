@@ -117,8 +117,9 @@ fn isCurrent(self: *App, index: usize) bool {
 const button_size: f64 = 28;
 
 /// The button's box in window coordinates: right-aligned in the name column in
-/// list view, over the icon in the grid.
-fn buttonRect(self: *App, index: usize) ?header.Rect {
+/// list view, over the icon in the grid. The snapshot publishes this beside
+/// the row it belongs to, so tests target the overlay by the entry's name.
+pub fn buttonRect(self: *App, index: usize) ?header.Rect {
     if (!audioItem(self, index)) return null;
     const row: i32 = @intCast(index / @as(usize, @intCast(self.columns())));
     const y: f64 = @floatFromInt(self.viewTop() + self.itemInset() + row * self.rowHeight() - self.scroll_y);

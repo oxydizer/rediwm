@@ -573,6 +573,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     // Files plays audio in rediwm-player: the real player, with a fixture build
     // whose output is a paced null device, so no host audio is touched.
     const audio_fixture = @import("player.zig").executable(ctx, "rediwm-player-test", true);
+    const install_audio_fixture = b.addInstallArtifact(audio_fixture, .{});
+    b.step("files-test-fixture", "Install just the paced null-output player for Files tests").dependOn(&install_audio_fixture.step);
     const audio_integration = b.addSystemCommand(&.{"python3"});
     audio_integration.addFileArg(b.path("tests/files_audio.py"));
     audio_integration.addArtifactArg(audio_fixture);

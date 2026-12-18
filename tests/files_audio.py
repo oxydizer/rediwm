@@ -2,6 +2,13 @@
 """Files plays audio in rediwm-player: the sidebar player section and the
 queue popover, the play button on rows, double click, collapse and Stop.
 
+Every pointer interaction resolves its target through the window's client
+inspection snapshot (UIDriver's strict `client_*` helpers, issue #338):
+toolbar actions, the play overlay on a row, the player section's controls,
+queue rows by track path and the status bar's playlist icon are all located
+by identity on fresh geometry, so a layout change that keeps the behaviour
+keeps this suite green. No fixed window-local coordinates remain.
+
 Runs a headless compositor, Files and the player on a private session bus.
 The player is the fixture build (zig build test-files-audio passes it as the
 first argument): the same code with miniaudio's null device, paced like
@@ -9,18 +16,18 @@ hardware, so nothing reaches host audio. Files starts it as its sibling
 `rediwm-player`, as installed. Pass --keep-shots DIR to keep screenshots.
 """
 import shutil
-import json
 import os
 from pathlib import Path
-import socket
-import struct
 import subprocess
 import sys
 import tempfile
 import time
+import struct
 import wave
 
 from files_browser import wait_for
+from ipc_client import IPCClient
+from ui_driver import UIDriver, ClientTargetError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,10 +38,6 @@ def write_tone(path, seconds):
         w.setsampwidth(2)
         w.setframerate(22050)
         w.writeframes(b"".join(struct.pack("<hh", 800, 800) for _ in range(22050 * seconds)))
-
-
-SONG_X, SONG_Y = 503, 98
-LIST_NAME_X, LIST_SONG_Y = 287, 140  # song.wav's name in list view
 
 
 def run():
@@ -63,15 +66,15 @@ def run():
         data = tmp / "data"
         data.mkdir()
         env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=directory, XDG_DATA_HOME=str(data),
-                   XDG_CONFIG_HOME=str(config_home), REDIWM_CONFIG=str(config), WLR_BACKENDS="headless",
-                   WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
-                   REDIWM_SCALE="1", XDG_STATE_HOME=str(tmp / "state"), REDIWM_IPC_AUTOMATION="1")
+                    XDG_CONFIG_HOME=str(config_home), REDIWM_CONFIG=str(config), WLR_BACKENDS="headless",
+                    WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+                    REDIWM_SCALE="1", XDG_STATE_HOME=str(tmp / "state"), REDIWM_IPC_AUTOMATION="1")
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("REDIWM_SOCKET", None)
         env.pop("REDIWM_FILES_DEVICES", None)
         processes = []
         bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
-                               stdout=subprocess.PIPE, text=True)
+                                stdout=subprocess.PIPE, text=True)
         processes.append(bus)
         env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().strip()
         env["DBUS_SYSTEM_BUS_ADDRESS"] = env["DBUS_SESSION_BUS_ADDRESS"]
@@ -93,308 +96,296 @@ def run():
         def status():
             return mpris("PlaybackStatus")
 
+        def position_us():
+            return int(mpris("Position").split()[1])
+
         try:
             start("rediwm")
-            paths = wait_for(lambda: list(tmp.glob("rediwm-*.sock")), "IPC unavailable")
-            with socket.socket(socket.AF_UNIX) as sock:
-                sock.settimeout(10)
-                sock.connect(str(paths[0]))
-                reader = sock.makefile("r")
-
-                def request(value):
-                    sock.sendall((json.dumps(value) + "\n").encode())
-                    result = json.loads(reader.readline())
-                    assert "Ok" in result, result
-                    return result["Ok"]
-
-                def action(name, params):
-                    return request({"version": 1, "command": name, "params": params})
-
-                def windows():
-                    return [w for w in request({"version": 1, "command": "windows"}).get("Windows", [])
-                            if w["app_id"] == "rediwm-files"]
-
-                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
-                files = start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
-                win = wait_for(lambda: next(iter(windows()), None), "file manager did not map")
-                action("focus_window", {"id": win["id"]})
-                time.sleep(.5)
-
-                def box():
-                    return request({"version": 1, "command": "get_window_debug", "params": {"id": win["id"]}})["WindowDebug"]["client_box"]
-
-                def move(x, y):
-                    b = box()
-                    action("move_cursor", {"x": b["x"] + x, "y": b["y"] + y})
-                    time.sleep(.2)
-
-                def click(x, y, times=1):
-                    move(x, y)
-                    for _ in range(times):
-                        for pressed in (True, False):
-                            action("pointer_button", {"button": 272, "pressed": pressed})
-                        time.sleep(.08)
-                    time.sleep(.3)
-
-                shots = []
+            with IPCClient(tmp) as ipc:
+                ui = UIDriver(ipc)
 
                 def shot(name):
                     path = tmp / (name + ".png")
-                    action("screenshot", {"path": str(path)})
+                    ipc.screenshot(path=str(path))
                     wait_for(path.exists, "no screenshot")
-                    time.sleep(.2)
                     if keep:
                         Path(keep).mkdir(parents=True, exist_ok=True)
                         (Path(keep) / (name + ".png")).write_bytes(path.read_bytes())
-                    shots.append(path)
+
+                def tap(keycode):
+                    ipc.key(keycode, True)
+                    ipc.key(keycode, False)
+
+                def settle():
+                    """Wait for the eased sidebar width to stop moving: the
+                    client's own geometry (the viewport's left edge) two
+                    snapshots in a row, bounded — never a fixed sleep."""
+                    deadline = time.monotonic() + 5
+                    last = -1.0
+                    while time.monotonic() < deadline:
+                        x = ui.client_snapshot(win)["viewport"]["x"]
+                        if x == last:
+                            return
+                        last = x
+                        time.sleep(.12)
+                    raise TimeoutError("the sidebar width never settled")
+
+                def resize(width, height):
+                    ipc.action("set_window_size", {"id": win["id"], "width": width, "height": height})
+                    wait_for(lambda: ipc.get_window_debug(win["id"])["client_box"]["width"] == width,
+                             f"Files did not resize to {width}x{height}")
+                    ipc.wait_for("window_geometry_settled", window_id=win["id"])
+                    settle()
+
+                def player_control(control_id):
+                    """The control's current description, straight from a
+                    fresh snapshot (the same enabled gate hit testing uses)."""
+                    snap = ui.client_snapshot(win)
+                    return next(c for c in snap["player_controls"] if c["id"] == control_id)
+
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                files = start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
+                win = ui.client_window(app_id="rediwm-files")
+                ui.client_focus(win)
+                settle()
+                shot("grid-idle")
 
                 # Grid view by name: notes.txt, song.wav, track.ogg, z-second.wav.
-                # song.wav's icon center, in window-local pixels.
-                b = box()
-                shot("grid-idle")
-                from ipc_client import IPCClient
-                with IPCClient(tmp) as ipc:
-                    def cursor():
-                        return ipc.get_input_state()["cursor_name"]
+                # The play overlay on song.wav's row, resolved by the entry's
+                # own identity on fresh geometry.
+                song = {"audio_button": {"name": "song.wav"}}
+                ui.client_hover(win, song)
+                shot("grid-hover")
+                # The hit is on the play overlay of the audio icon.
+                ui.client_click(win, song)
+                wait_for(lambda: status() == 's "Playing"', "click on the play button did not start playback")
+                assert "song.wav" in mpris("Metadata"), mpris("Metadata")
+                shot("grid-playing")
+                # The overlay on the current track toggles playback.
+                ui.client_click(win, song)
+                wait_for(lambda: status() == 's "Paused"', "second click did not pause")
+                ui.client_click(win, song)
+                wait_for(lambda: status() == 's "Playing"', "third click did not resume")
+                # The sidebar section follows playback and stays usable
+                # while paused.
+                ui.client_click(win, {"player": "play"})
+                wait_for(lambda: status() == 's "Paused"', "player section did not pause")
+                # The seek slider under the title: a click at its center
+                # seeks to the track's middle.
+                ui.client_click(win, {"player": "slider"})
+                wait_for(lambda: position_us() > 10_000_000,
+                         "slider seek did not move position")
+                # The thumb also seeks when the drag ends outside the
+                # slider's own rect: the grab belongs to the slider, so a
+                # release over the playlist toggle seeks instead of toggling.
+                ui.client_drag(win, {"player": "slider"}, {"player": "playlist"})
+                wait_for(lambda: position_us() < 10_000_000,
+                         "slider drag did not seek backward")
+                assert status() == 's "Paused"'
+                ui.client_click(win, {"player": "slider"})
+                wait_for(lambda: position_us() > 10_000_000,
+                         "slider click did not seek forward")
+                shot("player-paused")
+                # Previous is the player's (MPRIS CanGoPrevious): the first
+                # track has nothing before it, however long it has played.
+                # The snapshot's enabled flag is the same gate the hit test
+                # consults, the strict helper refuses the target, and a real
+                # click at the disabled control's own rect does nothing.
+                previous = player_control("previous")
+                assert previous["enabled"] is False, "Previous is enabled on the first track"
+                try:
+                    ui.client_click(win, {"player": "previous"})
+                    raise AssertionError("a disabled control must refuse the click")
+                except ClientTargetError as err:
+                    assert "disabled target" in str(err), err
+                position = position_us()
+                x, y = ui.client_point(win, previous)
+                ipc.move_cursor(x, y)
+                time.sleep(.15)
+                ipc.pointer_button(0x110, True)
+                ipc.pointer_button(0x110, False)
+                time.sleep(.3)
+                assert position_us() >= position, "Previous on the first track seeked"
+                assert "song.wav" in mpris("Metadata"), mpris("Metadata")
+                # Navigation must not hide the controls for the current track.
+                ui.client_click(win, "up")
+                ui.wait_client(win, lambda s: s["folder"] == str(home), what="Up to Home")
+                shot("player-other-folder")
+                assert status() == 's "Paused"'
+                snap = ui.client_snapshot(win)
+                assert snap["player_section"] is not None, "the player section vanished in another folder"
+                # The queue popover replaces the sidebar's places; its close
+                # button is the header band's rightmost pointer target.
+                ui.client_click(win, {"player": "playlist"})
+                ui.wait_client(win, lambda s: len(s["playlist"]) > 0, what="the queue to open")
+                shot("playlist-region")
+                # The queue wears the sidebar's own card and heading; the
+                # source folder rides the status bar with a note icon while
+                # the queue shows. The segment itself is a tooltip region,
+                # not an actionable control: it is deliberately absent from
+                # the snapshot's actionable regions, and its hover artwork
+                # belongs to the layout pixel qualification.
+                shot("playlist-card")
+                # Press the described close button: the normal sidebar
+                # returns without touching playback.
+                ui.client_click(win, {"playlist_close": "close"})
+                ui.wait_client(win, lambda s: len(s["playlist"]) == 0, what="the queue to close")
+                assert status() == 's "Paused"', "closing the queue interrupted playback"
+                ui.client_click(win, {"player": "playlist"})  # the toggle brings the queue back
+                ui.wait_client(win, lambda s: len(s["playlist"]) > 0, what="the queue to reopen")
+                # Only supported audio appears: song.wav then z-second.wav.
+                # The queue keeps Music even though Files now shows Home.
+                ui.client_click(win, {"playlist": {"path": str(music / "z-second.wav")}})
+                wait_for(lambda: "z-second.wav" in mpris("Metadata"),
+                         "playlist did not play the second audio file from Music")
+                # Keyboard navigation reaches tracks below the visible rows.
+                tap(107)  # End
+                shot("playlist-scrolled")
+                tap(28)    # Enter
+                wait_for(lambda: "zz-09.wav" in mpris("Metadata"),
+                         "playlist keyboard navigation did not reach last track")
+                # Escape closes the queue under its own focus and
+                # restores the keyboard focus it took.
+                tap(1)
+                ui.wait_client(win, lambda s: len(s["playlist"]) == 0, what="Escape to close the queue")
+                # The last track has no Next; Previous goes back one, and
+                # Next returns.
+                assert player_control("next")["enabled"] is False, "Next is enabled on the last track"
+                ui.client_click(win, {"player": "previous"})
+                wait_for(lambda: "zz-08.wav" in mpris("Metadata"), "Previous did not go back a track")
+                ui.client_click(win, {"player": "next"})
+                wait_for(lambda: "zz-09.wav" in mpris("Metadata"), "Next did not advance a track")
+                # Repeat cycles the player's LoopStatus: off, all, one, off.
+                # Repeat all gives the last track a Next.
+                ui.client_click(win, {"player": "repeat"})
+                wait_for(lambda: mpris("LoopStatus") == 's "Playlist"', "Repeat did not turn on repeat all")
+                ui.wait_client(win, lambda s: next(c for c in s["player_controls"]
+                                                   if c["id"] == "next")["enabled"],
+                               what="Next to be enabled with repeat all")
+                shot("player-repeat-all")
+                ui.client_click(win, {"player": "repeat"})
+                wait_for(lambda: mpris("LoopStatus") == 's "Track"', "Repeat did not turn on repeat one")
+                shot("player-repeat-one")
+                ui.client_click(win, {"player": "repeat"})
+                wait_for(lambda: mpris("LoopStatus") == 's "None"', "Repeat did not turn off")
+                # The wheel routes by region: over a queue row it scrolls
+                # the queue and leaves the file view alone. The queue still
+                # shows, scrolled to the last track.
+                ui.client_click(win, {"player": "playlist"})
+                ui.wait_client(win, lambda s: len(s["playlist"]) > 0, what="the queue to reopen")
+                for _ in range(6):
+                    snap = ui.client_snapshot(win)
+                    if any(row["path"] == str(music / "song.wav") for row in snap["playlist"]):
+                        break
+                    # Scroll over the queue's own rows, whichever is on
+                    # screen: the target is a queue row, never a point.
+                    row = snap["playlist"][-1]
+                    ui.client_scroll(win, {"playlist": {"path": row["path"]}}, dy=-600)
+                ui.client_click(win, {"playlist": {"path": str(music / "song.wav")}})
+                wait_for(lambda: "song.wav" in mpris("Metadata"),
+                         "wheel scrolling did not reach the queue")
+                ui.client_click(win, {"player": "play"})
+                wait_for(lambda: status() == 's "Paused"', "playlist track did not pause")
+                # A wide window keeps the section at the sidebar's bottom
+                # edge, and a narrow one keeps the sidebar and the section.
+                resize(1200, 540)
+                shot("player-wide")
+                resize(560, 500)
+                shot("player-narrow")
+                # Collapsing keeps playback running and keeps play/pause
+                # in the collapsed header.
+                ui.client_click(win, {"player": "expand"})
+                wait_for(lambda: len(ui.client_snapshot(win)["player_controls"]) <= 3,
+                         "the section did not collapse")
+                assert status() == 's "Paused"', "collapsing the player stopped playback"
+                shot("player-collapsed")
+                ui.client_click(win, {"player": "play"})
+                wait_for(lambda: status() == 's "Playing"', "collapsed header did not resume")
+                ui.client_click(win, {"player": "play"})
+                wait_for(lambda: status() == 's "Paused"', "collapsed header did not pause")
+                ui.client_click(win, {"player": "expand"})  # expand again
+                ui.client_click(win, {"player": "play"})
+                wait_for(lambda: status() == 's "Playing"', "narrow section did not resume")
+                # Hidden-sidebar playback: below 500 px the pane hides and
+                # the status bar carries the playlist access. The icon shows
+                # the track's file name (no artist metadata exists) and the
+                # filesystem status keeps its space.
+                resize(460, 500)
+                shot("player-statusbar")
+                # One click reveals the sidebar (160 px), opens the queue
+                # and expands the player.
+                ui.wait_client(win, lambda s: any(c["id"] == "playlist_media"
+                                                 for c in s["status_segments"]),
+                               what="the status bar's playlist icon")
+                ui.client_click(win, {"status": "playlist_media"})
+                ui.wait_client(win, lambda s: len(s["playlist"]) > 0 and s["player_section"] is not None,
+                               what="the status bar to open the queue")
+                shot("player-statusbar-open")
+                # The queue fills the sidebar's region above the section.
+                # The playing track (song.wav, after the wheel step) is the
+                # first row, so the fourth visible row is zz-01.
+                ui.client_click(win, {"playlist": {"path": str(music / "zz-01.wav")}})
+                wait_for(lambda: "zz-01.wav" in mpris("Metadata"),
+                         "the status bar's playlist did not open the queue")
+                assert status() == 's "Playing"', "opening the queue interrupted playback"
+                ui.client_click(win, {"player": "playlist"})  # the toggle dismisses the queue
+                ui.wait_client(win, lambda s: len(s["playlist"]) == 0, what="the queue to dismiss")
+                ui.client_click(win, {"player": "stop"})
+                wait_for(lambda: status() == "", "section Stop did not exit player")
+                ui.wait_client(win, lambda s: s["player_section"] is None, what="the section to leave")
+                shot("player-stopped")
+                resize(960, 540)
+                ui.client_click(win, "back")
+                ui.wait_client(win, lambda s: s["folder"] == str(music), what="Back to Music")
+                # The overlay starts playback again after Stop.
+                ui.client_click(win, song)
+                wait_for(lambda: status() == 's "Playing"', "play did not restart")
+                ui.client_click(win, {"player": "play"})
+                wait_for(lambda: status() == 's "Paused"', "player section did not pause restarted track")
+                ui.client_click(win, {"player": "play"})
+                wait_for(lambda: status() == 's "Playing"', "player section did not resume")
+                ui.client_click(win, "list")
+                ui.wait_client(win, lambda s: s["list_view"] is True, what="list view")
+                shot("list-playing")
+                # Double click plays in the built-in player.
+                ui.client_double_click(win, {"entry": {"name": "z-second.wav"}})
+                wait_for(lambda: "z-second.wav" in mpris("Metadata"),
+                         "double click did not play another audio file")
+                # Closing Files leaves the player running.
+                ipc.close_window(win["id"])
+                wait_for(lambda: not [w for w in ipc.get_windows()
+                                      if w["app_id"] == "rediwm-files"], "Files did not close")
+                assert status() == 's "Playing"', "playback stopped with Files"
+                subprocess.run(["busctl", "--user", "call", "org.mpris.MediaPlayer2.rediwm",
+                                "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "Stop"],
+                               env=env, check=True, capture_output=True)
+                wait_for(lambda: status() == "", "the player did not exit on Stop")
 
-                    # The player section sits at the sidebar's bottom edge.
-                    # At the 960x540 default (208 px sidebar) its rows are the
-                    # header 382-414 (playlist toggle left, expand chevron
-                    # right), the title, the seek slider, the time, then
-                    # Previous/Play/Next/Repeat/Stop on 508-540.
-                    found = (SONG_X, SONG_Y)
-                    move(*found)
-                    assert cursor() == "pointer", "no clickable play overlay over song.wav: " + cursor()
-                    shot("grid-hover")
-                    # The hit is on the play overlay of one of the audio icons.
-                    click(*found)
-                    wait_for(lambda: status() == 's "Playing"', "click on the play button did not start playback")
-                    assert "song.wav" in mpris("Metadata"), mpris("Metadata")
-                    shot("grid-playing")
-                    click(*found)
-                    wait_for(lambda: status() == 's "Paused"', "second click did not pause")
-                    click(*found)
-                    wait_for(lambda: status() == 's "Playing"', "third click did not resume")
-                    # The sidebar section follows playback and stays usable
-                    # while paused.
-                    click(73, 524)
-                    wait_for(lambda: status() == 's "Paused"', "player section did not pause")
-                    # The seek slider spans the sidebar's width under the
-                    # title (x 10-198, row 448-478).
-                    click(104, 463)
-                    wait_for(lambda: int(mpris("Position").split()[1]) > 10_000_000,
-                             "slider seek did not move position")
-                    # The slider thumb also supports dragging outside its
-                    # gutter, without resuming a paused track.
-                    move(104, 460)
-                    action("pointer_button", {"button": 272, "pressed": True})
-                    move(40, 460)
-                    action("pointer_button", {"button": 272, "pressed": False})
-                    wait_for(lambda: int(mpris("Position").split()[1]) < 10_000_000,
-                             "slider drag did not seek backward")
-                    assert status() == 's "Paused"'
-                    click(104, 463)
-                    wait_for(lambda: int(mpris("Position").split()[1]) > 10_000_000,
-                             "slider click did not seek forward")
-                    shot("player-paused")
-                    # Previous is the player's (MPRIS CanGoPrevious): the first
-                    # track has nothing before it, however long it has played.
-                    move(42, 524)
-                    assert cursor() != "pointer", "Previous is enabled on the first track"
-                    position = int(mpris("Position").split()[1])
-                    click(42, 524)
-                    time.sleep(.3)
-                    assert int(mpris("Position").split()[1]) >= position, "Previous on the first track seeked"
-                    assert "song.wav" in mpris("Metadata"), mpris("Metadata")
-                    # Navigation must not hide the controls for the current track.
-                    click(92, 28)  # Up to Home
-                    shot("player-other-folder")
-                    assert status() == 's "Paused"'
-                    click(24, 398)
-                    shot("playlist-region")
-                    # The queue wears the sidebar's own card and heading; its
-                    # close button sits in the Places lock slot. The source
-                    # folder rides the status bar with a note icon while the
-                    # queue shows, and hovering it lifts the full path.
-                    shot("playlist-card")
-                    move(300, 527)
-                    time.sleep(.4)
-                    assert cursor() == "default", "the source segment is not a click target: " + cursor()
-                    shot("playlist-tooltip")
-                    move(500, 300)
-                    # The close button is the header band's rightmost pointer
-                    # target; find it and press it: the normal sidebar returns
-                    # without touching playback.
-                    close_x = None
-                    for x in range(200, 150, -2):
-                        move(x, 58)
-                        if cursor() == "pointer":
-                            close_x = x
-                            break
-                    assert close_x is not None, "the queue card's close button is not hit-testable"
-                    click(close_x, 58)
-                    time.sleep(.3)
-                    assert status() == 's "Paused"', "closing the queue interrupted playback"
-                    click(24, 398)  # the section's toggle brings the queue back
-                    time.sleep(.3)
-                    # Only supported audio appears: song.wav then z-second.wav.
-                    # The queue replaced the sidebar's upper region and keeps
-                    # Music even though Files now shows Home (the card's
-                    # rows start at y 74, 32 px apart, no cap but the space).
-                    click(100, 122)
-                    wait_for(lambda: "z-second.wav" in mpris("Metadata"),
-                             "playlist did not play the second audio file from Music")
-                    # Keyboard navigation reaches tracks below the visible rows.
-                    for pressed in (True, False):
-                        action("key", {"keycode": 107, "pressed": pressed})  # End
-                    shot("playlist-scrolled")
-                    for pressed in (True, False):
-                        action("key", {"keycode": 28, "pressed": pressed})
-                    wait_for(lambda: "zz-09.wav" in mpris("Metadata"),
-                             "playlist keyboard navigation did not reach last track")
-                    # Escape closes the queue under its own focus and
-                    # restores the keyboard focus it took.
-                    for pressed in (True, False):
-                        action("key", {"keycode": 1, "pressed": pressed})
-                    time.sleep(.3)
-                    # The last track has no Next; Previous goes back one, and
-                    # Next returns.
-                    move(104, 524)
-                    assert cursor() != "pointer", "Next is enabled on the last track"
-                    click(42, 524)
-                    wait_for(lambda: "zz-08.wav" in mpris("Metadata"), "Previous did not go back a track")
-                    click(104, 524)
-                    wait_for(lambda: "zz-09.wav" in mpris("Metadata"), "Next did not advance a track")
-                    # Repeat cycles the player's LoopStatus: off, all, one, off.
-                    # Repeat all gives the last track a Next.
-                    click(135, 524)
-                    wait_for(lambda: mpris("LoopStatus") == 's "Playlist"', "Repeat did not turn on repeat all")
-                    wait_for(lambda: (move(104, 524), cursor())[1] == "pointer", "Next stayed disabled with repeat all")
-                    shot("player-repeat-all")
-                    click(135, 524)
-                    wait_for(lambda: mpris("LoopStatus") == 's "Track"', "Repeat did not turn on repeat one")
-                    shot("player-repeat-one")
-                    click(135, 524)
-                    wait_for(lambda: mpris("LoopStatus") == 's "None"', "Repeat did not turn off")
-                    # The wheel routes by region: over the queue it scrolls
-                    # the queue and leaves the file view alone. The queue
-                    # still shows, scrolled to the last track.
-                    click(24, 398)
-                    time.sleep(.4)
-                    move(100, 200)
-                    action("scroll", {"dx": 0, "dy": -600})
-                    time.sleep(.4)
-                    click(100, 90)
-                    wait_for(lambda: "song.wav" in mpris("Metadata"),
-                             "wheel scrolling did not reach the queue")
-                    click(73, 524)
-                    wait_for(lambda: status() == 's "Paused"', "playlist track did not pause")
-                    # A wide window keeps the section in place at the sidebar's
-                    # bottom edge.
-                    action("set_window_size", {"id": win["id"], "width": 1200, "height": 540})
-                    wait_for(lambda: box()["width"] == 1200, "Files did not resize")
-                    time.sleep(.5)
-                    shot("player-wide")
-                    # A narrow window keeps the sidebar (160 px) and the
-                    # section: controls center on y 484, the header on 358.
-                    action("set_window_size", {"id": win["id"], "width": 560, "height": 500})
-                    wait_for(lambda: box()["width"] == 560, "Files did not resize")
-                    time.sleep(.5)
-                    shot("player-narrow")
-                    # Collapsing keeps playback running and keeps play/pause
-                    # in the collapsed header.
-                    click(140, 358)
-                    time.sleep(.4)
-                    assert status() == 's "Paused"', "collapsing the player stopped playback"
-                    shot("player-collapsed")
-                    click(52, 484)
-                    wait_for(lambda: status() == 's "Playing"', "collapsed header did not resume")
-                    click(52, 484)
-                    wait_for(lambda: status() == 's "Paused"', "collapsed header did not pause")
-                    click(140, 484)  # expand again
-                    time.sleep(.4)
-                    click(49, 484)
-                    wait_for(lambda: status() == 's "Playing"', "narrow section did not resume")
-                    # Hidden-sidebar playback: below 500 px the pane hides and
-                    # the status bar carries the playlist access. The icon
-                    # shows the track's file name (no artist metadata exists)
-                    # and the filesystem status keeps its space.
-                    action("set_window_size", {"id": win["id"], "width": 460, "height": 500})
-                    wait_for(lambda: box()["width"] == 460, "Files did not shrink past the sidebar")
-                    time.sleep(.5)
-                    shot("player-statusbar")
-                    move(13, 487)
-                    assert cursor() == "pointer", "status-bar playlist icon is not hit-testable: " + cursor()
-                    # One click reveals the sidebar (160 px), opens the queue
-                    # and expands the player.
-                    click(13, 487)
-                    time.sleep(.6)
-                    shot("player-statusbar-open")
-                    # The queue fills the sidebar's region above the section:
-                    # eight rows fit at this size. The playing track (song.wav,
-                    # after the wheel step) is the first row, so the fourth
-                    # visible row is zz-01.
-                    click(76, 186)
-                    wait_for(lambda: "zz-01.wav" in mpris("Metadata"),
-                             "the status bar's playlist did not open the queue")
-                    assert status() == 's "Playing"', "opening the queue interrupted playback"
-                    click(24, 358)  # the section's playlist toggle dismisses the queue
-                    time.sleep(.3)
-                    click(142, 484)
-                    wait_for(lambda: status() == "", "section Stop did not exit player")
-                    shot("player-stopped")
-                    action("set_window_size", {"id": win["id"], "width": 960, "height": 540})
-                    wait_for(lambda: box()["width"] == 960, "Files did not resize back")
-                    time.sleep(.5)
-                    click(28, 28)  # Back to Music
-                    click(*found)
-                    wait_for(lambda: status() == 's "Playing"', "play did not restart")
-                    click(73, 524)
-                    wait_for(lambda: status() == 's "Paused"', "player section did not pause restarted track")
-                    click(73, 524)
-                    wait_for(lambda: status() == 's "Playing"', "player section did not resume")
-                    click(924, 20)  # list view: the Details toggle
-                    time.sleep(.6)
-                    shot("list-playing")
-                    # Double click plays in the built-in player: z-second.wav is
-                    # the fourth row (rows are 32 px, starting at y 132).
-                    click(LIST_NAME_X, LIST_SONG_Y + 64, times=2)
-                    wait_for(lambda: "z-second.wav" in mpris("Metadata"),
-                             "double click did not play another audio file")
-                    # Closing Files leaves the player running.
-                    action("close_window", {"id": win["id"]})
-                    wait_for(lambda: not windows(), "Files did not close")
-                    time.sleep(.5)
-                    assert status() == 's "Playing"', "playback stopped with Files"
-                    subprocess.run(["busctl", "--user", "call", "org.mpris.MediaPlayer2.rediwm",
-                                    "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "Stop"],
-                                   env=env, check=True, capture_output=True)
-                    wait_for(lambda: status() == "", "the player did not exit on Stop")
+                # A relaunch maps its window again and renders the
+                # remembered view. Input to a window relaunched after the
+                # previous Files window closed was the subject of
+                # https://github.com/oxydizer/rediwm/issues/287: the
+                # original report's "input-dead" relaunch traced to stale
+                # test coordinates, and the relaunched window's mouse,
+                # keyboard and audio activation are qualified by identity in
+                # the separately tracked tests/files_relaunch_input.py.
+                # This suite keeps its activation coverage in the first
+                # window and only verifies the relaunch maps and renders.
+                # The same relaunch blocks the explicit-default scenario
+                # here: GIO only reads a default written before the process
+                # starts. The defaults machinery itself stays covered by
+                # tests/files_associations.py.
 
-                    # A relaunch maps its window again and renders the
-                    # remembered view. Input to a window relaunched after the
-                    # previous Files window closed is a pre-existing defect —
-                    # https://github.com/oxydizer/rediwm/issues/287 (motion
-                    # and painting work; button presses and keys do nothing;
-                    # it reproduces at the fe204ce0 baseline) — so activation
-                    # coverage runs above, in the first window, and the
-                    # original relaunch scenario lives on in the separately
-                    # tracked tests/files_relaunch_input.py. The same defect
-                    # blocks the explicit-default scenario here: GIO only
-                    # reads a default written before the process starts, and
-                    # a relaunch is input-dead. The defaults machinery itself
-                    # stays covered by tests/files_associations.py.
+                def open_files():
+                    start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
+                    new = ui.client_window(app_id="rediwm-files")
+                    assert new["id"] != win["id"], "the relaunched window reused the old id"
+                    ui.client_focus(new)
+                    return new
 
-                    def open_files():
-                        start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
-                        new = wait_for(lambda: next(iter(windows()), None), "file manager did not map")
-                        action("focus_window", {"id": new["id"]})
-                        time.sleep(.5)
-                        return new
-
-                    win = open_files()
-                    time.sleep(.5)
-                    shot("relaunched")
+                win = open_files()
+                ui.wait_client(win, lambda s: s["folder"] == str(music), what="the relaunched window's view")
+                shot("relaunched")
         finally:
             for p in reversed(processes):
                 p.terminate()

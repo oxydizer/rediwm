@@ -131,6 +131,7 @@ pub fn create(server: *Server, xdg_toplevel: *wlr.XdgToplevel) !void {
     scene_data.setXdgSceneTree(xdg_surface, hosted);
     server.shell.kde_decorations.attach(toplevel);
     server.shell.titlebar_tabs.attach(toplevel);
+    server.shell.client_inspection.attach(toplevel);
     switch (toplevel.backend) {
         .xdg => |*adapter| adapter.listen(),
         .xwayland, .placeholder, .shell => {},

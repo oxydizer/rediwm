@@ -46,6 +46,7 @@ pub const LayerSurfaceData = protocol_data.LayerSurfaceData;
 pub const LayerSurfacesResult = protocol_data.LayerSurfacesResult;
 pub const WidgetNodeData = protocol_data.WidgetNodeData;
 pub const WidgetTreeResult = protocol_data.WidgetTreeResult;
+pub const ClientTreeResult = protocol_data.ClientTreeResult;
 pub const PanelData = protocol_data.PanelData;
 pub const ListPanelsResult = protocol_data.ListPanelsResult;
 pub const FractionCoord = protocol_data.FractionCoord;
@@ -317,6 +318,7 @@ pub const Request = union(enum) {
     get_scene_tree: struct { max_depth: ?u32 = null },
     get_layer_surfaces,
     get_widget_tree: struct { panel: []const u8 },
+    get_client_tree: struct { id: u64, entry_offset: u32 = 0, entry_count: u32 = 0, timeout_ms: u32 = 2000 },
     get_config_status,
     get_runtime_info,
     get_idle_state,
@@ -397,6 +399,7 @@ pub const ResponsePayload = union(enum) {
     list_panels: ListPanelsResult,
     click_widget: WidgetPointResult,
     hover_widget: WidgetPointResult,
+    client_tree: ClientTreeResult,
 };
 
 pub const Response = union(enum) {

@@ -174,6 +174,27 @@ pub fn parseQueryParams(allocator: std.mem.Allocator, command_tag: commands.Rout
             return .{ .get_widget_tree = .{ .panel = panel } };
         },
 
+        .get_client_tree => {
+            const fields = params orelse return error.InvalidRequest;
+            const id_v = fields.get("window_id") orelse fields.get("id") orelse return error.InvalidRequest;
+            var entry_offset: u32 = 0;
+            var entry_count: u32 = 0;
+            var timeout_ms: u32 = 2000;
+            if (fields.get("entry_offset")) |v| entry_offset = try parseOptU32(v) orelse 0;
+            if (fields.get("entry_count")) |v| entry_count = try parseOptU32(v) orelse 0;
+            if (fields.get("timeout_ms")) |v| timeout_ms = try parseOptU32(v) orelse 2000;
+            // Bounded by contract: an explicit range fits one payload, a
+            // timeout cannot pin the loop for long.
+            if (entry_count > @import("ui").client_inspection.max_entries) return error.InvalidRequest;
+            if (timeout_ms == 0 or timeout_ms > 10_000) return error.InvalidRequest;
+            return .{ .get_client_tree = .{
+                .id = try parseU64(id_v),
+                .entry_offset = entry_offset,
+                .entry_count = entry_count,
+                .timeout_ms = timeout_ms,
+            } };
+        },
+
         .list_panels => {
             return .list_panels;
         },

@@ -55,6 +55,7 @@ pub const window_buffer = @import("window_buffer.zig");
 pub const xcursor = @import("xcursor.zig");
 pub const client_cursor = @import("client_cursor.zig");
 pub const client_tabs = @import("client_tabs.zig");
+pub const client_inspection = @import("client_inspection.zig");
 pub const tab_strip = @import("tab_strip.zig");
 pub const compose = @import("compose.zig");
 pub const context_menu = @import("context_menu.zig");

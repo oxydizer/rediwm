@@ -72,14 +72,21 @@ def run(default_only=False):
                 def toggle_files(window):
                     ipc.focus_window(window)
                     ipc.wait_for("window_geometry_settled", window_id=window)
+                    # The leading titlebar button opens the client-side app
+                    # menu; the compositor's widget tree names it, so the
+                    # click is chrome identity, never a titlebar offset.
                     widgets = ipc.get_widget_tree(f"window/{window}")["widgets"]
-                    titlebar = next(w["global_box"] for w in widgets if w["name"] == "titlebar")
-                    # The leading titlebar button opens the client-side app menu.
-                    ipc.click_at(titlebar["x"] + 25, titlebar["y"] + titlebar["height"] // 2)
-                    ipc.wait_for_frame()
-                    client = ipc.get_window_debug(window)["client_box"]
-                    # Fifth row, between Folders first and Terminal.
-                    ipc.click_at(client["x"] + 90, client["y"] + 152)
+                    leading = next(w for w in widgets if w["name"] == "tab_leading")
+                    box = leading["global_box"]
+                    ipc.click_at(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+                    # The menu is Files' own: its rows carry action ids in
+                    # the window's snapshot, so the toggle is chosen by
+                    # identity, never by a row offset.
+                    ui.wait_client(window, lambda s: (s.get("menu") or {}).get("kind") == "app",
+                                   what="the app menu to open")
+                    ui.client_click(window, {"menu": "auto_sizes"})
+                    ui.wait_client(window, lambda s: s.get("menu") is None,
+                                   what="the app menu to close")
 
                 on = settings_state(True)
                 assert SETTING not in tomllib.loads(config.read_text())["compositor"]

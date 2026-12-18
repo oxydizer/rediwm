@@ -198,7 +198,7 @@ pub fn handleRequest(
             return .{ .ok = .handled };
         },
         .get_state, .get_window_debug, .get_shell_state, .get_text_input, .get_input_state => return handlers_state.handleStateRequest(server, request_id, request, allocator, client),
-        .hit_test, .get_scene_tree, .get_layer_surfaces, .get_widget_tree, .list_panels, .get_config_status, .get_runtime_info => return handlers_inspect.handleInspectRequest(server, request_id, request, allocator, client),
+        .hit_test, .get_scene_tree, .get_layer_surfaces, .get_widget_tree, .get_client_tree, .list_panels, .get_config_status, .get_runtime_info => return handlers_inspect.handleInspectRequest(server, request_id, request, allocator, client),
         .get_idle_state => {
             return getIdleState(server, allocator);
         },

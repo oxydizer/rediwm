@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from files_browser import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -104,6 +105,7 @@ def run():
 
                 win = wait_for(lambda: next(iter(windows()), None), "Files did not map")
                 ipc.focus_window(win["id"])
+                ui = UIDriver(ipc)
 
                 def key(code, *mods):
                     for mod in mods:
@@ -117,8 +119,10 @@ def run():
                     wait_for(lambda: windows() and windows()[0]["title"] == value + " — RediWM Files",
                              "Files did not reach " + value)
 
-                def settle():
-                    time.sleep(.4)
+                def listed(count):
+                    """Bounded wait for the listing to reach `count` entries."""
+                    ui.wait_client(win, lambda s: s["entries_total"] == count,
+                                   what=f"{count} entries to be listed")
 
                 def shot(name):
                     """Optional review pictures: REDIWM_TRASH_SHOTS=<directory>."""
@@ -129,7 +133,8 @@ def run():
                 def delete_key():
                     """Delete opens a confirmation; Enter before it is up would open the item instead."""
                     key(DELETE)
-                    time.sleep(.4)
+                    ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
+                                   what="the delete confirmation")
 
                 def select(index):
                     # The isolated profile opens the name-sorted grid, folders first.
@@ -146,40 +151,46 @@ def run():
                     return wait_for(lambda: not path.exists(), f"{path.name} was not removed")
 
                 def check_empty_trash():
-                    # Empty Trash from the background menu. Verify the effect,
-                    # regardless of whether the backend is native or uses GIO.
-                    pending = files / "left.txt"
-                    pending_info = info / "left.txt.trashinfo"
+                    # Empty Trash from the same menu. On Linux it is native (#198:
+                    # rediwm_trash_empty removes each item together with its
+                    # pinned metadata and the size cache; `gio trash --empty`
+                    # remains the non-Linux path), so the fixture's ground truth
+                    # is the assertion, never the gio log.
+                    payload = files / "left.txt"
+                    metadata = info / "left.txt.trashinfo"
                     orphan = info / "ghost.txt.trashinfo"
                     orphan_text = orphan.read_text()
+                    cache = trash / "directorysizes"
+                    if sys.platform == "linux":
+                        cache.write_text("1 1 left.txt\n")
 
                     def open_empty_confirmation():
                         key(ESC)
                         key(ESC)
                         menu(0)
-                        key(ENTER)  # opens the confirmation
-                        assert pending.read_text() == "l" and pending_info.is_file(), (
-                            "Empty Trash ran before confirmation")
+                        key(ENTER)
+                        ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_confirm",
+                                       what="the Empty Trash confirmation")
+                        assert payload.read_text() == "l" and metadata.is_file(), "Empty Trash ran before confirmation"
+
+                    open_empty_confirmation()
+                    key(ESC)
+                    ui.wait_client(win, lambda s: s.get("dialog") is None, what="Empty Trash Cancel to close")
+                    assert payload.read_text() == "l" and metadata.is_file(), "Cancel changed Trash"
 
                     open_empty_confirmation()
                     shot("dialog-empty")
-                    key(ESC)
-                    assert pending.read_text() == "l" and pending_info.is_file(), (
-                        "Cancel did not preserve the trashed entry")
-                    open_empty_confirmation()
                     key(ENTER)
-                    wait_for(lambda: not any(files.iterdir()) and not pending_info.exists(),
-                             "Empty Trash left payloads or their metadata")
+                    wait_for(lambda: not any(files.iterdir()) and not metadata.exists(),
+                             "Empty Trash left the fixture payload or its metadata")
                     if sys.platform == "linux":
-                        # The native backend only deletes metadata bound to items
-                        # it removed; it does not sweep unrelated records.
-                        assert orphan.read_text() == orphan_text
+                        wait_for(lambda: not cache.exists(), "the size cache outlived Empty Trash")
+                        assert orphan.read_text() == orphan_text, "native Empty Trash modified unrelated metadata"
                     else:
-                        wait_for(lambda: not any(info.iterdir()),
-                                 "GIO fallback did not sweep orphaned metadata")
+                        wait_for(lambda: not any(info.iterdir()), "GIO fallback did not sweep orphan metadata")
 
                 title("Trash")
-                settle()
+                listed(1 if empty_only else 6)
                 if empty_only:
                     check_empty_trash()
                     print("PASS: Trash view Empty Trash cancel and confirm")
@@ -192,7 +203,8 @@ def run():
                 key(ENTER)
                 shot("notice-no-metadata")
                 key(ESC)
-                settle()
+                ui.wait_client(win, lambda s: s.get("menu") is None and s.get("dialog") is None,
+                               what="the notice to close")
                 assert (files / "nometa.txt").exists() and not (home / "nometa.txt").exists()
 
                 # Restore one item from its context menu: Open, Copy, Restore, Delete Permanently, Properties.
@@ -210,14 +222,14 @@ def run():
                 gone(files / "a.txt")
                 gone(info / "a.txt.trashinfo")
                 assert (files / "b.txt").exists() and (info / "b.txt.trashinfo").exists(), "Restore touched other entries"
-                settle()
+                listed(5)
 
                 # Move to Trash is not offered: Delete deletes permanently, after confirmation.
                 select(3)
                 delete_key()
                 shot("dialog-delete")
                 key(ESC)
-                settle()
+                ui.wait_client(win, lambda s: s.get("dialog") is None, what="the delete dialog to close")
                 assert (files / "e.txt").exists(), "Cancel deleted e.txt"
                 delete_key()
                 key(ENTER)
@@ -225,7 +237,7 @@ def run():
                 gone(info / "e.txt.trashinfo")
                 assert not log.exists() or "trash" not in log.read_text(), "Delete in Trash called gio trash"
                 assert (files / "c.txt").exists()
-                settle()
+                listed(4)
 
                 # The Trash is read-only apart from Restore and Delete.
                 key(ESC)
@@ -259,13 +271,13 @@ def run():
                 assert (files / "nometa.txt").read_text() == "no metadata"
                 assert sorted(p.name for p in files.iterdir()) == ["nometa.txt"], list(files.iterdir())
                 assert sorted(p.name for p in info.iterdir()) == ["ghost.txt.trashinfo"], list(info.iterdir())
-                settle()
+                listed(1)
 
                 # Several selected entries restore together; the one without metadata is skipped, not fatal.
                 for n in ("m1", "m2", "m3"):
                     put(n + ".txt", home / (n + ".txt"), n)
                 key(63)  # F5
-                settle()
+                listed(4)
                 key(KEY_A, CTRL)
                 menu(2)
                 key(ENTER)
@@ -274,13 +286,13 @@ def run():
                              f"multi-select Restore skipped {n}.txt")
                     gone(info / (n + ".txt.trashinfo"))
                 assert sorted(p.name for p in files.iterdir()) == ["nometa.txt"], list(files.iterdir())
-                settle()
+                listed(1)
 
                 # Several selected entries are deleted together, metadata included (nometa.txt too).
                 for n in ("p1", "p2", "p3"):
                     put(n + ".txt", home / (n + ".txt"), n)
                 key(63)
-                settle()
+                listed(4)
                 key(KEY_A, CTRL)
                 delete_key()
                 key(ENTER)
@@ -289,7 +301,7 @@ def run():
                 assert not any((home / (n + ".txt")).exists() for n in ("p1", "p2", "p3")), "Delete restored instead of deleting"
                 put("left.txt", home / "left.txt", "l")
                 key(63)
-                settle()
+                listed(1)
 
                 check_empty_trash()
 
@@ -301,7 +313,7 @@ def run():
                 ipc.type_text(str(plain))
                 key(ENTER)
                 title("plain")
-                settle()
+                listed(1)
                 key(HOME)
                 delete_key()
                 key(ENTER)
@@ -311,36 +323,38 @@ def run():
                 key(ENTER)
                 wait_for(lambda: (plain / "made").is_dir(), "New Folder no longer works outside the Trash")
 
-                # The sidebar's Trash row has its own Properties window (items, size, Open, Close),
+                # The sidebar's Trash row has its own Properties dialog (items, size, Open, Close),
                 # not the permissions sheet of its folder: Tab never reaches a permission cell, so
-                # Enter after two Tabs closes the window instead of changing the folder's mode.
+                # Enter after two Tabs closes the dialog instead of changing the folder's mode.
                 put("late.txt", home / "late.txt", "twelve chars")
                 mode = files.stat().st_mode
-                geometry = next(iter(windows()))
-                # sidebar: the PLACES card header (32 px), then Home, Trash, Recent
-                row = (geometry["x"] + 75, geometry["y"] + 211)
 
                 def trash_properties():
-                    ipc.click_at(*row, 0x111)
-                    time.sleep(.3)
-                    for _ in range(3):  # Open, Open in New Window, Empty Trash…, Properties
-                        key(DOWN)
-                    key(ENTER)
-                    time.sleep(.6)
+                    ui.client_click(win, {"sidebar": {"kind": "builtin", "id": "Trash"}}, button=0x111)
+                    ui.wait_client(win, lambda s: (s.get("menu") or {}).get("kind") == "sidebar",
+                                   what="the Trash row's place menu")
+                    ui.client_click(win, {"menu": "properties"})
+                    ui.wait_client(win, lambda s: (s.get("dialog") or {}).get("kind") == "trash_properties",
+                                   what="the in-window Trash Properties dialog")
+
+                def properties_closed():
+                    ui.wait_client(win, lambda s: s.get("dialog") is None,
+                                   what="Trash Properties to close")
 
                 trash_properties()
                 key(TAB)
                 key(TAB)
                 key(ENTER)
-                time.sleep(.4)
+                properties_closed()
                 assert files.stat().st_mode == mode, "Trash Properties offered permissions to change"
                 trash_properties()
                 key(ESC)
-                time.sleep(.3)
-                assert windows()[0]["title"] == "plain — RediWM Files", "Escape in Trash Properties navigated away: " + windows()[0]["title"]
+                properties_closed()
+                title("plain")
                 trash_properties()
                 key(TAB)
                 key(ENTER)  # Open
+                properties_closed()
                 title("Trash")
         finally:
             for peer in peers:

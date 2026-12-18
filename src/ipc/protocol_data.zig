@@ -598,6 +598,17 @@ pub const ListPanelsResult = struct {
     panels: []const PanelData,
 };
 
+/// A window's client-published UI snapshot (`get_client_tree`): the
+/// window-scoped, read-only description an automation-gated caller asked
+/// for. The payload is the client's own schema
+/// (`ui/client_inspection.zig`), parsed and re-serialized here so a
+/// client can never inject arbitrary JSON into an IPC response.
+pub const ClientTreeResult = struct {
+    window_id: u64,
+    entry_offset: u32,
+    snapshot: @import("ui").client_inspection.Snapshot,
+};
+
 pub const FractionCoord = struct {
     x: f64 = 0.5,
     y: f64 = 0.5,

@@ -225,6 +225,29 @@ class IPCClient:
     def get_widget_tree(self, panel: str) -> Dict[str, Any]:
         return self.query('get_widget_tree', {"panel": panel})
 
+    def get_client_tree(
+        self,
+        window_id: int,
+        entry_offset: Optional[int] = None,
+        entry_count: Optional[int] = None,
+        timeout_ms: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """A window's client-published UI snapshot (needs [ipc] automation).
+
+        Raises IPCError with 'ClientInspectionUnavailable' when the window's
+        application publishes no inspection, and TimeoutError when the
+        application does not answer within timeout_ms.
+        """
+        params: Dict[str, Any] = {"id": window_id}
+        if entry_offset is not None:
+            params["entry_offset"] = entry_offset
+        if entry_count is not None:
+            params["entry_count"] = entry_count
+        if timeout_ms is not None:
+            params["timeout_ms"] = timeout_ms
+        sock_timeout = ((timeout_ms or 2000) / 1000.0) + 5.0
+        return self.query("get_client_tree", params, timeout=sock_timeout)
+
     def list_panels(self) -> Dict[str, Any]:
         return self.query("list_panels")
 

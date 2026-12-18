@@ -245,6 +245,7 @@ pub const Client = struct {
         if (client.process_job) |job| job.cancel();
         client.process_job = null;
         client.ipc.wait_mgr.cancelForClient(client.id);
+        client.ipc.compositor.shell.client_inspection.cancelForClient(client.id);
 
         if (client.ipc.compositor.screenshot_mgr) |screenshot_mgr| {
             screenshot_mgr.cancelForClient(client.id);

@@ -819,6 +819,7 @@ test {
     _ = @import("app_archives_tests.zig");
     _ = @import("app_breadcrumb_tests.zig");
     _ = @import("app_torrent_browse_tests.zig");
+    _ = @import("app_snapshot_tests.zig");
 }
 
 test "Enter on a text file opens the bundled editor, like audio and the player" {

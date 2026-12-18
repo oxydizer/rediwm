@@ -9,6 +9,7 @@ const wlr = @import("wlroots");
 
 const KdeDecoration = @import("KdeDecoration.zig");
 const TitlebarTabs = @import("TitlebarTabs.zig");
+const ClientInspection = @import("ClientInspection.zig");
 const Decoration = @import("Decoration.zig");
 const Popup = @import("Popup.zig");
 const Server = @import("Server.zig");
@@ -22,6 +23,7 @@ const log = std.log.scoped(.shell);
 server: *Server,
 kde_decorations: KdeDecoration.Manager,
 titlebar_tabs: TitlebarTabs.Manager,
+client_inspection: ClientInspection.Manager = undefined,
 cursor_preferences: @import("CursorPreferences.zig") = undefined,
 xdg_shell: *wlr.XdgShell,
 xdg_decoration_manager: *wlr.XdgDecorationManagerV1,
@@ -43,6 +45,7 @@ pub fn init(shell: *Shell, server: *Server) Server.CompositorError!void {
     };
     shell.kde_decorations.init(server) catch return error.KdeDecorationCreateFailed;
     shell.titlebar_tabs.init(server) catch return error.TitlebarTabsCreateFailed;
+    shell.client_inspection.init(server) catch return error.TitlebarTabsCreateFailed;
     shell.cursor_preferences.init(server) catch return error.TitlebarTabsCreateFailed;
     shell.xdg_shell.events.new_toplevel.add(&shell.new_xdg_toplevel);
     shell.xdg_shell.events.new_popup.add(&shell.new_xdg_popup);
@@ -51,6 +54,7 @@ pub fn init(shell: *Shell, server: *Server) Server.CompositorError!void {
 
 pub fn deinit(shell: *Shell) void {
     shell.cursor_preferences.deinit();
+    shell.client_inspection.deinit();
     shell.titlebar_tabs.deinit();
     shell.kde_decorations.deinit();
     shell.new_xdg_toplevel.link.remove();

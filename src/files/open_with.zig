@@ -181,6 +181,15 @@ pub const State = struct {
         self.focus = .list;
     }
 
+    /// Read-only action state shared by the picker and client inspection.
+    pub fn hasSelection(self: *const State) bool {
+        return if (self.shortcut_catalog != null) self.shortcutAt(0) != null else self.appIndex(0) != null;
+    }
+
+    pub fn canRemember(self: *const State) bool {
+        return self.shortcut_catalog == null and self.apps.same_type and self.count() > 0;
+    }
+
     pub fn geometry(self: *const State, w: i32, h: i32) Geometry {
         var geo = self.baseGeometry(w, h);
         geo.box = self.placement.box(geo.box, w, h);

@@ -801,6 +801,82 @@ pub fn menuHit(self: *App, x: f64, y: f64) ?usize {
     return null;
 }
 
+/// A menu row's stable semantic id, whatever its translated label: the same
+/// action `runMenu` dispatches on, named. The client inspection snapshot
+/// publishes it, so tests target rows by action ("rename", "empty_trash"),
+/// never by label or position. Keep it beside `runMenu` when a kind gains
+/// or reorders rows.
+pub fn menuActionId(self: *App, row: usize) ?[]const u8 {
+    switch (self.menu orelse return null) {
+        .sidebar, .device => {
+            const actions = self.placeActions();
+            if (row >= actions.len) return null;
+            return @tagName(actions[row]);
+        },
+        .file => {
+            const actions = self.fileActions();
+            if (row >= actions.len) return null;
+            return @tagName(actions[row]);
+        },
+        .new => {
+            const actions = newActions(self);
+            if (row >= actions.len) return null;
+            return @tagName(actions[row]);
+        },
+        .details => {
+            const actions = detailsActions(self);
+            if (row >= actions.len) return null;
+            return @tagName(actions[row]);
+        },
+        .overflow => {
+            const actions = overflowActions(self);
+            if (row >= actions.len) return null;
+            return @tagName(actions[row]);
+        },
+        .app => {
+            if (row > @backingInt(AppAction.always_on_top)) return null;
+            return @tagName(@as(AppAction, @fromBackingInt(@intCast(row))));
+        },
+        .sort => {
+            if (row < sort_options.len) return @tagName(sort_options[row]);
+            if (row == sort_options.len) return "reset_folder_view";
+            return switch (row - sort_options.len - 1) {
+                0 => "folders_only",
+                1 => "show_hidden_files",
+                2 => if (self.repository() != null) "show_changed_files" else null,
+                3 => if (self.repository() != null) "show_full_paths" else null,
+                else => null,
+            };
+        },
+        .search_scope => return switch (row) {
+            0 => "current_folder",
+            1 => "recursive",
+            else => null,
+        },
+        .background => return switch (self.backgroundMenu()) {
+            .refresh_only => if (row == 0) "refresh" else null,
+            .trash => switch (row) {
+                0 => "empty_trash",
+                1 => "restore_all",
+                2 => "refresh",
+                else => null,
+            },
+            .normal => switch (row) {
+                0 => "new_folder",
+                1 => "new_file",
+                2 => "paste",
+                3 => "refresh",
+                else => null,
+            },
+        },
+        .chooser_filter => {
+            const opts = self.chooser orelse return null;
+            if (row >= opts.filters.len) return null;
+            return opts.filters[row].name;
+        },
+    }
+}
+
 pub fn runMenu(self: *App, row: usize) void {
     if (row >= self.validatedMenuCount()) return;
     if ((self.menu == .sidebar or self.menu == .details or self.menu == .app) and self.menuDisabled(row)) return;

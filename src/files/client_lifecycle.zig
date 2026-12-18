@@ -167,6 +167,7 @@ pub fn create(
 
     // Before the shell role: the compositor adopts the strip when the toplevel appears.
     client_tabs.attach(self);
+    @import("client_inspection.zig").attach(self);
 
     self.xdg_surface = try self.wm_base.?.getXdgSurface(self.surface);
     self.xdg_surface.setListener(*Client, Client.xdgSurfaceEvent, self);
@@ -359,6 +360,7 @@ pub fn destroy(self: *Client) void {
     if (self.cursor_preferences) |preferences| preferences.destroy();
     self.cursor_preferences = null;
     self.tabs.deinit();
+    self.inspection.deinit();
     self.cursor.deinit();
     self.surface.destroy();
     @import("tooltip_retirement.zig").Queue(main.Buffer, 2).destroyActive(self.tooltip_buffer);

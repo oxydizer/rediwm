@@ -166,6 +166,9 @@ decoration: ?*Decoration = null,
 kde_decoration: ?*@import("KdeDecoration.zig") = null,
 /// Tabs the client publishes for the titlebar (rediwm_titlebar_tabs_v1).
 titlebar_tabs: ?*@import("TitlebarTabs.zig") = null,
+/// Read-only client UI inspection (rediwm_client_inspection_v1): the window's
+/// application answers window-scoped `get_client_tree` IPC queries.
+client_inspection: ?*@import("ClientInspection.zig") = null,
 /// The tab group this window shows in with other applications' windows
 /// (`TabGroup.zig`); null for a window of its own.
 tab_group: ?*@import("TabGroup.zig") = null,

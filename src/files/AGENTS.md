@@ -115,6 +115,23 @@ The same socket serves the shell's Transfers panel (S6b):
 * The endpoint thread reaches only the Service: never the Manager, a window
   or the display.
 
+## Client inspection (test transport)
+
+`rediwm_client_inspection_v1` lets integration tests resolve Files' own
+controls semantically (`get_client_tree` IPC query, automation-gated;
+#338). `client_inspection.zig` answers on the Client's surface;
+`app_snapshot.zig` builds the description from the same geometry painting
+and hit-testing call (`crumbLayout`, `placeRect`, `itemAt`'s arithmetic,
+`controlRect`, `menuRowRect`, `chooserRect`, the row overlay's
+`buttonRect`): never add a second layout rule there, and building a
+snapshot must change no state. Wire types and
+bounds live once in `ui/client_inspection.zig` — payloads are chunked
+because libwayland refuses messages over 4096 bytes. Menu row identity is
+`app_menu.menuActionId`, kept beside `runMenu`'s dispatch: move the two
+together when a kind gains or reorders rows. `tests/files_client_inspection.py`
+qualifies the transport; `app_snapshot_tests.zig` keeps it honest against
+the real hit functions across layouts.
+
 ## Listing storage
 
 Worker snapshots and the window's row arrays and arenas use
@@ -603,21 +620,28 @@ See `docs/files-torrents.md` for dependencies, storage and lifecycle.
 
 ## Audio toolbar
 
-`app_audio_bar.zig` lays out the now-playing bar between toolbar groups, or
-in an extra row on narrow windows (`contentTop` includes it). It appears for
-playing and paused tracks, independently of the current folder; stopped/ended
-playback and file choosers have no bar. Controls are shared circular buttons
-(Previous, Play/Pause, Next, Repeat, Stop, Playlist), the Settings slider
-through `ui.paint.paintSlider` (never the shaded variant directly) and MPRIS
-through `player_link`. Under 520 px the title and time stack above the slider
-in a 40 px bar; wider bars put them on one row with the time in a value pill.
+`app_audio_bar.zig` lays out the player section at the sidebar's bottom
+edge: expanded (a header row with the playlist toggle and expand chevron,
+the title, the seek slider, the time, then Previous/Play/Next/Repeat/Stop
+on one row), or collapsed to a 26 px header band beside the status bar
+that keeps playlist, play/pause and the chevron around the title.
+Playback never moves the file viewport (`contentTop` is unchanged; the
+layout consolidation's Batch B). It appears for playing and paused
+tracks, independently of the current folder; stopped/ended playback and
+file choosers have no section, and while the sidebar itself is hidden the
+status bar carries the playlist access (`statusMediaRect`). Controls are
+shared circular buttons (Previous, Play/Pause, Next, Repeat, Stop,
+Playlist), the Settings slider through `ui.paint.paintSlider` (never the
+shaded variant directly) and MPRIS through `player_link`.
 Previous/Next are the player's MPRIS `Previous`/`Next`, enabled from its
 `CanGoPrevious`/`CanGoNext`: Files never decides navigation itself, so it
 agrees with the volume popup, media keys and `playerctl`. Repeat cycles the
 player's `LoopStatus` (off, all, one) and is lit while on. Playing progress
-and slider feedback schedule repaint deadlines. Hover keys 920–926 damage the
-bar. `tests/files_audio.py` covers toolbar seeking, Previous/Next, Repeat,
-folder navigation, wide and narrow layouts, pause/resume and Stop.
+and slider feedback schedule repaint deadlines. Hover keys 920–926 damage
+the section. `tests/files_audio.py` covers section seeking, Previous/Next,
+Repeat, folder navigation, wide and narrow layouts, the hidden-sidebar
+status-bar access, pause/resume and Stop — every interaction resolved
+semantically (#338).
 
 `app_audio_playlist.zig` owns the playlist popover (click, keyboard and
 scrolling). Its rows are the player's queue, read by the link thread from the

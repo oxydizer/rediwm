@@ -194,6 +194,14 @@ pub const specs = [_]CommandSpec{
         .cli = .{ .name = "widget-tree", .synopsis = "<panel>" },
     },
     .{
+        .id = .get_client_tree,
+        .kind = .query,
+        .description = "Ask a window's application for a read-only semantic snapshot of its UI (requires [ipc] automation)",
+        .params_schema = "{\"id\":number, \"entry_offset\"?:number, \"entry_count\"?:number, \"timeout_ms\"?:number}",
+        .description_order = 122,
+        .automation = true,
+    },
+    .{
         .id = .get_config_status,
         .kind = .query,
         .description = "Get effective config and reload status",

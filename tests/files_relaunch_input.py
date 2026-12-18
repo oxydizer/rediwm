@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
 """Relaunched Files windows must keep taking button input (audio scenario).
 
-Regression scenario for https://github.com/oxydizer/rediwm/issues/287,
-preserved from tests/files_audio.py's original reopen step: after a
-first window played audio (so the process owned a player link and a
-queue), was switched to list view and closed, and the player was
-stopped, a relaunched Files window painted and answered pointer motion
-but ignored button presses and keys. This suite keeps that exact
-scenario; it fails while the issue is open and turns into the relaunch
-regression when the fix lands.
+Regression guard for https://github.com/oxydizer/rediwm/issues/287,
+preserved from tests/files_audio.py's original reopen step: after a first
+window played audio (so the process owned a player link and a queue), was
+switched to list view and closed, and the player was stopped, a relaunched
+Files window painted and answered pointer motion but ignored button presses
+and keys. The #287 investigation established that pointer and keyboard
+events do reach the relaunched client and Alt+Up navigates; the remaining
+question was whether mouse-driven application actions and audio activation
+work. Every target here is resolved by identity through the window's
+client inspection snapshot (issue #338), so the answer no longer depends
+on hardcoded row coordinates: the suite proves, with real input, that the
+original process exits, a fresh process maps a new window, mouse-driven
+selection and navigation act, keyboard navigation acts, and audio
+activation plays.
 
 The player fixture is the same one tests/files_audio.py uses; build it
 with `zig build test-files-audio` (or pass any rediwm-player-test path as
 the first argument). Runs a private headless compositor and session bus;
-nothing reaches host audio.
+nothing reaches host audio. Pass --width/--height to qualify another
+supported layout configuration (default 960x540).
 """
-import json
 import os
 import shutil
-import socket
 import struct
 import subprocess
 import sys
@@ -28,11 +33,11 @@ import wave
 from pathlib import Path
 
 from files_browser import wait_for
+from ipc_client import IPCClient
+from ui_driver import UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 ISSUE = "https://github.com/oxydizer/rediwm/issues/287"
-
-LIST_NAME_X, LIST_SONG_Y = 287, 180  # song.wav's row in list view
 
 
 def write_tone(path, seconds):
@@ -47,6 +52,8 @@ def run():
     fixture = next((a for a in sys.argv[1:] if not a.startswith("--") and Path(a).is_file()), None)
     if fixture is None:
         sys.exit("pass the rediwm-player-test fixture path (zig build test-files-audio builds it)")
+    width = int(sys.argv[sys.argv.index("--width") + 1]) if "--width" in sys.argv else 960
+    height = int(sys.argv[sys.argv.index("--height") + 1]) if "--height" in sys.argv else 540
     with tempfile.TemporaryDirectory(prefix="rediwm-files-relaunch-") as directory:
         tmp = Path(directory)
         os.chmod(directory, 0o700)
@@ -85,83 +92,124 @@ def run():
 
         def mpris_call(member):
             return subprocess.run(["busctl", "--user", "call", "org.mpris.MediaPlayer2.rediwm",
-                                   "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", member],
-                                  env=env, check=True, capture_output=True)
+                                    "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", member],
+                                   env=env, check=True, capture_output=True)
 
-        def status():
+        def mpris(prop):
             out = subprocess.run(["busctl", "--user", "get-property", "org.mpris.MediaPlayer2.rediwm",
-                                  "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"],
+                                  "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", prop],
                                  env=env, capture_output=True, text=True)
             return out.stdout.strip()
 
+        def status():
+            return mpris("PlaybackStatus")
+
+        def metadata():
+            return mpris("Metadata")
+
         try:
             start("rediwm")
-            paths = wait_for(lambda: list(tmp.glob("rediwm-*.sock")), "IPC unavailable")
-            with socket.socket(socket.AF_UNIX) as sock:
-                sock.settimeout(10)
-                sock.connect(str(paths[0]))
-                reader = sock.makefile("r")
+            with IPCClient(tmp) as ipc:
+                ui = UIDriver(ipc)
 
-                def request(value):
-                    sock.sendall((json.dumps(value) + "\n").encode())
-                    result = json.loads(reader.readline())
-                    assert "Ok" in result, result
-                    return result["Ok"]
+                def tap(keycode):
+                    ipc.key(keycode, True)
+                    ipc.key(keycode, False)
 
-                def action(name, params):
-                    return request({"version": 1, "command": name, "params": params})
-
-                def windows():
-                    return [w for w in request({"version": 1, "command": "windows"}).get("Windows", [])
-                            if w["app_id"] == "rediwm-files"]
+                def settle():
+                    """The eased sidebar width at rest: two snapshots in a
+                    row with the same viewport edge, bounded."""
+                    deadline = time.monotonic() + 5
+                    last = -1.0
+                    while time.monotonic() < deadline:
+                        x = ui.client_snapshot(win)["viewport"]["x"]
+                        if x == last:
+                            return
+                        last = x
+                        time.sleep(.12)
+                    raise TimeoutError("the sidebar width never settled")
 
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
 
                 def launch():
-                    start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
-                    win = wait_for(lambda: next(iter(windows()), None), "file manager did not map")
-                    action("focus_window", {"id": win["id"]})
-                    time.sleep(.5)
-                    return win
-
-                def box_for(win):
-                    return request({"version": 1, "command": "get_window_debug",
-                                    "params": {"id": win["id"]}})["WindowDebug"]["client_box"]
-
-                def click_at(box, x, y, times=1):
-                    action("move_cursor", {"x": box["x"] + x, "y": box["y"] + y})
-                    time.sleep(.2)
-                    for _ in range(times):
-                        for pressed in (True, False):
-                            action("pointer_button", {"button": 272, "pressed": pressed})
-                            time.sleep(.08)
-                        time.sleep(.3)
-                    time.sleep(.3)
+                    """A fresh Files process on Music, its window found by
+                    identity, sized to the configuration under test."""
+                    proc = start("rediwm-files", str(music), WAYLAND_DISPLAY=display)
+                    found = ui.client_window(app_id="rediwm-files")
+                    ui.client_focus(found)
+                    ipc.action("set_window_size", {"id": found["id"], "width": width, "height": height})
+                    wait_for(lambda: ipc.get_window_debug(found["id"])["client_box"]["width"] == width,
+                             f"Files did not resize to {width}x{height}")
+                    ipc.wait_for("window_geometry_settled", window_id=found["id"])
+                    return proc, found
 
                 # The first window: play (so the process owns a link and a
                 # queue), switch to list view, then close with the player
-                # running and stop it — the exact state the defect needs.
-                win = launch()
-                click_at(box_for(win), 263, 138)  # song.wav is the only card (column 0)
+                # running and stop it — the exact state the defect needed.
+                files, win = launch()
+                settle()
+                ui.wait_client(win, lambda s: s["folder"] == str(music), what="Music to appear")
+                ui.client_click(win, {"audio_button": {"name": "song.wav"}})
                 wait_for(lambda: status() == 's "Playing"', "the first window did not start playback")
-                click_at(box_for(win), 924, 20)   # list view: the Details toggle
-                time.sleep(.4)
-                action("close_window", {"id": win["id"]})
-                wait_for(lambda: not windows(), "Files did not close")
+                assert "song.wav" in metadata(), metadata()
+                print("PASS: the first window starts playback from the row's play overlay", flush=True)
+                ui.client_click(win, "list")
+                ui.wait_client(win, lambda s: s["list_view"] is True, what="list view")
+                ipc.close_window(win["id"])
+                wait_for(lambda: not [w for w in ipc.get_windows()
+                                      if w["app_id"] == "rediwm-files"], "Files did not close")
+                # The original process itself must be gone, not just its
+                # window: a fresh process has to map the next one.
+                wait_for(lambda: files.poll() is not None,
+                         "the original Files process did not exit after its last window closed", timeout=15)
                 assert status() == 's "Playing"', "playback stopped with Files"
+                print("PASS: the original process exits; the player outlives it", flush=True)
                 mpris_call("Stop")
                 wait_for(lambda: status() == "", "the player did not exit on Stop")
 
-                # The original reopen step: the relaunch must still take
-                # content input — a double click on song.wav's row plays it.
-                win = launch()
-                click_at(box_for(win), LIST_NAME_X, LIST_SONG_Y, times=2)
-                try:
-                    wait_for(lambda: status() == 's "Playing"', "double click did not play the file", timeout=4)
-                    print("PASS: the relaunched window takes content button input")
-                except TimeoutError:
-                    print(f"FAIL: the relaunched window ignores content button input — regression {ISSUE}")
-                    raise SystemExit(1)
+                # The original reopen step: a fresh process maps a new
+                # window and must still take content input.
+                relaunched, win = launch()
+                assert relaunched.pid != files.pid, "the relaunched process is the original"
+                ui.wait_client(win, lambda s: s["folder"] == str(music), what="the relaunched window's view")
+                assert len(ui.client_snapshot(win)["entries"]) > 0, "the relaunched window lists no entries"
+                print("PASS: a fresh process maps a new window that answers inspection", flush=True)
+
+                # Mouse-driven selection, through real pointer input with an
+                # observable application result (single-click open is Files'
+                # default: Ctrl+click selects without opening).
+                ipc.key(29, True)
+                ui.client_click(win, {"entry": {"name": "song.wav"}})
+                ipc.key(29, False)
+                ui.wait_client(win, lambda s: any(e["selected"] and e["name"] == "song.wav"
+                                                  for e in s["entries"]),
+                               what="mouse selection of song.wav")
+                # Mouse-driven navigation: the toolbar's Up and the
+                # sidebar's Music place row, each observed in the view.
+                ui.client_click(win, "up")
+                ui.wait_client(win, lambda s: s["folder"] == str(home), what="mouse Up to Home")
+                ui.client_click(win, {"sidebar": {"id": str(music)}})
+                ui.wait_client(win, lambda s: s["folder"] == str(music), what="the Music place row")
+                print("PASS: the relaunched window takes mouse-driven selection and navigation", flush=True)
+
+                # Keyboard navigation, observed in the view: Alt+Up leaves
+                # Music, and Down+Enter re-enters it from Home.
+                ipc.key(56, True)
+                tap(103)
+                ipc.key(56, False)
+                ui.wait_client(win, lambda s: s["folder"] == str(home), what="Alt+Up to Home")
+                tap(103)  # Down: Home's only entry is Music
+                tap(28)   # Enter
+                ui.wait_client(win, lambda s: s["folder"] == str(music), what="Down+Enter back to Music")
+                print("PASS: the relaunched window takes keyboard navigation", flush=True)
+
+                # Audio activation, independently: a double click on
+                # song.wav's row plays it in the built-in player.
+                ui.client_double_click(win, {"entry": {"name": "song.wav"}})
+                wait_for(lambda: status() == 's "Playing"', "double click did not play the file")
+                assert "song.wav" in metadata(), metadata()
+                print(f"PASS: the relaunched window activates audio playback — regression {ISSUE} "
+                      "is not reproducible with identity-resolved targets", flush=True)
         finally:
             for p in reversed(processes):
                 p.terminate()
