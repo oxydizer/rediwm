@@ -152,7 +152,7 @@ def run(scale: int = 1):
         generate_fixture_pdf(doc_path)
 
         config = tmp / "config.toml"
-        config.write_text('[ipc]\\nautomation = true\\n[compositor]\nxwayland = false\n[theme]\nscrollbar_width = 8\n'
+        config.write_text('[ipc]\nautomation = true\n[compositor]\nxwayland = false\n[theme]\nscrollbar_width = 8\n'
                           'scrollbar_thumb = "#2CE891"\nscrollbar_thumb_active = "#2CE891"\n')
         gutter = 14  # The shared 8px scrollbar plus its margins.
 
