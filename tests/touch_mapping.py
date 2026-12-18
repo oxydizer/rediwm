@@ -311,11 +311,14 @@ def run_session(fixture, ipc, restart):
     # Assign through the UI, then the Reset button restores automatic.
     select_option(ui, ipc, "touch_output", option_index(ui, "touch_output", "HEADLESS-2"))
     fixture.wait_mapped(0, "HEADLESS-2")
-    ui.click(ui.scroll_into_view("touch_reset"), panel="control_center")
-    ui.wait_settled("control_center")
+    reset = ui.scroll_into_view("touch_reset", panel="control_center")
+    assert not reset["is_disabled"], reset
+    ui.panel_click("control_center", reset["path"])
     fixture.wait_mapped(0, "HEADLESS-1")
+    wait(lambda: ui.find("touch_reset", panel="control_center")["is_disabled"],
+         "Reset became disabled after Settings rebuilt with automatic mapping")
+    assert ui.find("touch_output", panel="control_center")["selected_index"] == 0
     assert not any(r.get("output") for r in fixture.saved()["input_device"])
-    assert ui.find("touch_reset")["is_disabled"]
     print("PASS: Settings selector, failed-save rollback and reset to automatic")
 
     # A stored assignment whose display is disabled stays visible, disabled.
