@@ -204,6 +204,14 @@ pub fn handleInspectRequest(
             } } };
         },
         .get_widget_tree => |args| {
+            if (std.mem.eql(u8, args.panel, handlers_widgets.toast_panel)) {
+                var widgets: std.ArrayList(protocol.WidgetNodeData) = .empty;
+                try handlers_widgets.buildToastWidgetTree(server, &widgets, allocator);
+                return .{ .ok = .{ .widget_tree = .{
+                    .panel = args.panel,
+                    .widgets = try widgets.toOwnedSlice(allocator),
+                } } };
+            }
             if (std.mem.eql(u8, args.panel, "capture_picker")) {
                 const picker = &server.screenshot_selector;
                 const box = handlers_widgets.capturePickerBox(picker) orelse return .{ .err = "PanelNotOpen" };
@@ -264,7 +272,7 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, or window" };
+            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, notification_toasts, or window" };
         },
         .get_client_tree => |args| {
             // Automation-gated (CommandSpec.automation), window-scoped and

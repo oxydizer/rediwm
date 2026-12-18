@@ -12,6 +12,7 @@ import time
 from PIL import Image
 
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ui_driver import UIDriver
 from desktop_zoom import build_client
 from xwayland_support import wayland_display_name
 
@@ -43,9 +44,13 @@ def check_live_icon_reload(ipc, tmp_dir):
     shot = tmp_dir / "notification-icon-shot.png"
     original = (219, 37, 151)
     Image.new("RGB", (40, 40), original).save(icon)
-    bus_call("Notify", "susssasa{sv}i", "Downloads", 0,
-             icon, "Download Complete",
-             "ubuntu-24.04.iso has finished downloading.", 0, 0, 0)
+    # Clicking the body invokes a default action and leaves a resident toast
+    # open. Only the dismiss button should close this fixture.
+    reply = bus_call("Notify", "susssasa{sv}i", "Downloads", 0,
+                     icon, "Download Complete",
+                     "ubuntu-24.04.iso has finished downloading.",
+                     2, "default", "Open", 1, "resident", "b", "true", 0)
+    live_id = int(reply.stdout.split()[1])
 
     def has_icon(color):
         shot.unlink(missing_ok=True)
@@ -56,12 +61,13 @@ def check_live_icon_reload(ipc, tmp_dir):
                        for count, rgb in colors)
 
     wait_for(lambda: has_icon(original), "original notification icon")
-    live_id = ipc.get_notifications()["toasts"][0]["id"]
+    assert [toast["id"] for toast in ipc.get_notifications()["toasts"]] == [live_id]
     for theme_id, color in (("gold", (41, 205, 119)), ("rediwm-dark", (34, 183, 227))):
         Image.new("RGB", (40, 40), color).save(icon)
         ipc.action("theme.apply", {"id": theme_id})
         wait_for(lambda: has_icon(color), f"notification icon refreshed for {theme_id}")
         assert ipc.get_notifications()["toasts"][0]["id"] == live_id
+    return live_id
 
 
 def test_notifications(tmp_dir: Path):
@@ -382,15 +388,12 @@ dnd_bypass = true
 
             # Exercise the actual card and close hit target, plus expiry on an idle output.
             print("13. Testing card rendering, pointer dismissal and idle expiry...")
-            check_live_icon_reload(ipc, tmp_dir)
+            live_id = check_live_icon_reload(ipc, tmp_dir)
             time.sleep(0.35)  # the taskbar edge change also reflows the card
-            output = ipc.get_outputs()[0]
             preview = os.environ.get("REDIWM_NOTIFICATION_PREVIEW")
             if preview:
                 ipc.screenshot(path=str(Path(preview).resolve()))
-            # Card is inset 20px; close button is centered 28px inside its right edge.
-            ipc.click_at(output["x"] + output["logical_width"] - 48,
-                         output["y"] + 55)
+            UIDriver(ipc).panel_click("notification_toasts", f"notification_toasts/{live_id}/dismiss")
             wait_for(lambda: not ipc.get_notifications()["toasts"], "pointer close")
             bus_call("Notify", "susssasa{sv}i", "Timer", 0, "", "Expires",
                      "No input or continuous repaint needed", 0, 0, 650)

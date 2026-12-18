@@ -12,6 +12,54 @@ const panel_registry = @import("handlers_panels.zig").panel_registry;
 const findToplevelById = @import("handlers_data.zig").findToplevelById;
 const findFocusedToplevel = @import("handlers_data.zig").findFocusedToplevel;
 
+pub const toast_panel = "notification_toasts";
+
+fn isToastPath(path: []const u8) bool {
+    return std.mem.startsWith(u8, path, toast_panel ++ "/");
+}
+
+/// Only the dismiss widget of each visible toast is exposed, never its content.
+pub fn buildToastWidgetTree(
+    server: *Server,
+    widgets: *std.ArrayList(protocol.WidgetNodeData),
+    allocator: std.mem.Allocator,
+) !void {
+    if (server.locker != null) return;
+    const manager = server.notifications orelse return;
+    for (manager.toasts.items) |toast| {
+        if (toast.closing) continue;
+        var x: c_int = 0;
+        var y: c_int = 0;
+        if (!toast.buffer_node.node.coords(&x, &y)) continue;
+        const dismiss = toast.dismiss_widget;
+        if (dismiss.computed_width <= 0 or dismiss.computed_height <= 0) continue;
+        const box: protocol.RectData = .{
+            .x = @intFromFloat(@round(dismiss.computed_x)),
+            .y = @intFromFloat(@round(dismiss.computed_y)),
+            .width = @intFromFloat(@round(dismiss.computed_width)),
+            .height = @intFromFloat(@round(dismiss.computed_height)),
+        };
+        try widgets.append(allocator, .{
+            .id = toast.id,
+            .role = "button",
+            .name = "dismiss",
+            .path = try std.fmt.allocPrint(allocator, toast_panel ++ "/{d}/dismiss", .{toast.id}),
+            .box = box,
+            .global_box = .{ .x = x + box.x, .y = y + box.y, .width = box.width, .height = box.height },
+        });
+    }
+}
+
+fn toastWidgetNode(server: *Server, path: []const u8, allocator: std.mem.Allocator) !?protocol.WidgetNodeData {
+    var widgets: std.ArrayList(protocol.WidgetNodeData) = .empty;
+    defer widgets.deinit(allocator);
+    try buildToastWidgetTree(server, &widgets, allocator);
+    for (widgets.items) |node| {
+        if (std.mem.eql(u8, path, node.path.?)) return node;
+    }
+    return null;
+}
+
 pub fn computeTargetPoint(gbox: protocol.RectData, at: protocol.FractionCoord) protocol.PointData {
     const at_x = std.math.clamp(at.x, 0.0, 1.0);
     const at_y = std.math.clamp(at.y, 0.0, 1.0);
@@ -654,6 +702,7 @@ pub fn findWidgetNode(
     path: []const u8,
     allocator: std.mem.Allocator,
 ) !?protocol.WidgetNodeData {
+    if (isToastPath(path)) return toastWidgetNode(server, path, allocator);
     if (isCapturePickerPath(path)) {
         const picker = &server.screenshot_selector;
         const box = capturePickerBox(picker) orelse return null;
@@ -743,6 +792,10 @@ pub fn resolveWidget(
     path: []const u8,
     allocator: std.mem.Allocator,
 ) !ResolveWidgetOutcome {
+    if (isToastPath(path)) {
+        const node = try toastWidgetNode(server, path, allocator) orelse return .not_found;
+        return .{ .ok = node };
+    }
     if (isCapturePickerPath(path)) {
         const picker = &server.screenshot_selector;
         const box = capturePickerBox(picker) orelse return .panel_not_open;

@@ -58,6 +58,7 @@ const Tree = struct {
     root: Widget,
     age: *Widget,
     icon: *Widget,
+    dismiss: *Widget,
 };
 
 pub const Toast = struct {
@@ -91,6 +92,7 @@ pub const Toast = struct {
     age_minute: i64 = -1,
     age_widget: ?*Widget = null,
     icon_widget: *Widget = undefined,
+    dismiss_widget: *Widget = undefined,
     height: f32 = 0,
 
     closing: bool = false,
@@ -219,6 +221,7 @@ pub const Toast = struct {
         toast.age_widget = next.age;
         toast.age_minute = -1;
         toast.icon_widget = next.icon;
+        toast.dismiss_widget = next.dismiss;
         toast.dirty = true;
     }
 
@@ -340,7 +343,7 @@ pub const Toast = struct {
             .width = .{ .fixed = width },
             .children = root_children,
         };
-        return .{ .arena = arena, .root = root, .age = &header[1], .icon = &tile_children[0] };
+        return .{ .arena = arena, .root = root, .age = &header[1], .icon = &tile_children[0], .dismiss = &header[2] };
     }
 
     pub fn updateAge(toast: *Toast, now_ms: i64) void {
