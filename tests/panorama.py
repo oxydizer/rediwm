@@ -471,6 +471,12 @@ def test_settings(s):
     ui = UIDriver(s.ipc)
     s.ipc.action("open_control_center")
     s.ipc.wait_for_panel_settled("control_center")
+    settings = next(window["id"] for window in s.ipc.get_windows() if window["app_id"] == "rediwm-settings")
+
+    def focus_settings():
+        if focused(s) != settings:
+            s.ipc.focus_window(settings)
+        wait_for(lambda: focused(s) == settings, "Settings owns keyboard focus")
     ui.click("control_center/settings_sidebar/nav/desktop", panel="control_center")
     s.ipc.wait_for_panel_settled("control_center")
     def click_setting(name, **kwargs):
@@ -505,13 +511,16 @@ def test_settings(s):
         def target():
             return ui.find(name, panel="control_center")
 
+        focus_settings()
         for _ in range(len(ui.widgets("control_center")) + 1):
             slider = target()
             if slider["is_focused"]:
                 break
             s.ipc.key_press("Tab")
         else:
-            raise AssertionError((name, "slider could not receive Tab focus", target()))
+            raise AssertionError((name, "slider could not receive Tab focus", target(),
+                                  "focused window", s.ipc.get_focused_window(),
+                                  "keyboard state", s.ipc.get_input_state()))
 
         current = int(slider["value"])
         step = int(slider["step"])
@@ -522,6 +531,7 @@ def test_settings(s):
             forward = delta > 0
             page = abs(delta) >= 10 * step
             key = ("Page_Up" if forward else "Page_Down") if page else ("Right" if forward else "Left")
+            focus_settings()
             assert target()["is_focused"], (name, key, target())
             s.ipc.key_press(key)
             current += (1 if forward else -1) * step * (10 if page else 1)
@@ -563,9 +573,6 @@ def test_settings(s):
     # page. Do not find the next slider in the old page's layout.
     wait_slider("panorama_peripheral_height", lambda value: value == 100)
 
-    set_projected_slider("panorama_zoom", 73)
-    set_projected_slider("panorama_peripheral_zoom", 112)
-    assert persisted()["panorama_zoom"] == 73
     set_projected_slider("panorama_height", 55)
     screenshot(s, "short")
     assert abs(top_border("short", w // 10) - usable * .225 * device_scale) <= 3
@@ -576,6 +583,9 @@ def test_settings(s):
     screenshot(s, "reloaded-height")
     assert abs(top_border("reloaded-height", w // 10) - usable * .125 * device_scale) <= 3
 
+    set_projected_slider("panorama_zoom", 73)
+    set_projected_slider("panorama_peripheral_zoom", 112)
+    assert persisted()["panorama_zoom"] == 73
     set_projected_slider("panorama_angle", 99)
     s.ipc.move_cursor(w // 2, h // 2)
     screenshot(s, "angled")
