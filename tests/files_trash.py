@@ -6,6 +6,7 @@ nothing touches the host's trash. Ground truth is the filesystem.
 """
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,14 @@ ESC, ENTER, TAB = 1, 28, 15
 CTRL, SHIFT = 29, 42
 KEY_A, KEY_N, KEY_X, KEY_L, F2 = 30, 49, 45, 38, 60
 HOME, UP, LEFT, RIGHT, DOWN, DELETE, MENU = 102, 103, 105, 106, 108, 111, 127
+
+
+def fake_gio_empty(files):
+    # Non-Linux fallback only: mimic GIO removing payloads and leave the
+    # metadata for Files to reconcile. Never call the host's trash service.
+    return ('if [ "$#" = 2 ] && [ "$1" = trash ] && [ "$2" = --empty ]; then\n'
+            f'  exec find {shlex.quote(str(files))} -mindepth 1 -delete\n'
+            'fi\n')
 
 
 def run():
@@ -57,15 +66,10 @@ def run():
         (info / "ghost.txt.trashinfo").write_text("[Trash Info]\nPath=" + str(home / "ghost.txt") + "\n")
         (trash / "directorysizes").write_text("5 50 d%20dir\n7 70 other\n")
 
-        # A fake gio: Move to Trash is logged; Empty Trash removes the items but,
-        # like an interrupted run, leaves their metadata behind for us to sweep.
+        # Log Move to Trash. The GIO empty fallback only touches the fixture.
         gio = tmp / "bin" / "gio"
         gio.write_text(
-            "#!/bin/sh\n"
-            'if [ "$1" = trash ] && [ "$2" = --empty ]; then\n'
-            f'  find "{files}" -mindepth 1 -delete\n'
-            f'  echo emptied >> "{log}"; exit 0\n'
-            "fi\n"
+            "#!/bin/sh\n" + fake_gio_empty(files) +
             'if [ "$1" = trash ] && [ "$2" = -- ]; then shift 2; '
             f'for p in "$@"; do echo "trash $p" >> "{log}"; done; exit 0; fi\n'
             "exit 1\n")
@@ -241,18 +245,37 @@ def run():
                 key(63)
                 settle()
 
-                # Empty Trash from the same menu; leftover metadata is swept.
-                key(ESC)
-                key(ESC)
-                menu(0)
-                key(ENTER)  # opens the confirmation
-                time.sleep(.3)
+                # Empty Trash from the background menu. Verify the effect,
+                # regardless of whether the backend is native or uses GIO.
+                pending = files / "left.txt"
+                pending_info = info / "left.txt.trashinfo"
+                orphan = info / "ghost.txt.trashinfo"
+                orphan_text = orphan.read_text()
+
+                def open_empty_confirmation():
+                    key(ESC)
+                    key(ESC)
+                    menu(0)
+                    key(ENTER)  # opens the confirmation
+                    assert pending.read_text() == "l" and pending_info.is_file(), (
+                        "Empty Trash ran before confirmation")
+
+                open_empty_confirmation()
                 shot("dialog-empty")
-                assert (files / "left.txt").exists(), "Empty Trash ran before confirmation"
+                key(ESC)
+                assert pending.read_text() == "l" and pending_info.is_file(), (
+                    "Cancel did not preserve the trashed entry")
+                open_empty_confirmation()
                 key(ENTER)
-                wait_for(lambda: log.exists() and "emptied" in log.read_text(), "Empty Trash did not run gio trash --empty")
-                wait_for(lambda: not list(info.iterdir()), "orphaned metadata survived Empty Trash")
-                assert not list(files.iterdir())
+                wait_for(lambda: not any(files.iterdir()) and not pending_info.exists(),
+                         "Empty Trash left payloads or their metadata")
+                if sys.platform == "linux":
+                    # The native backend only deletes metadata bound to items
+                    # it removed; it does not sweep unrelated records.
+                    assert orphan.read_text() == orphan_text
+                else:
+                    wait_for(lambda: not any(info.iterdir()),
+                             "GIO fallback did not sweep orphaned metadata")
 
                 # Elsewhere nothing changed: Move to Trash still goes through gio, and New works.
                 plain = tmp / "plain"

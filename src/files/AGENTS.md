@@ -321,17 +321,19 @@ composition silently stops after a window switch.
 
 ## Trash
 
-* **Moving in stays on `gio trash`** (which knows the per-volume rules) and
-  so does Empty Trash (`gio trash --empty`, followed by `trash.sweepOrphans`).
-  Both, Delete and deleting from the Trash view are I/O service jobs
-  (`io_deletion.zig` on its workers, `app_service.zig` in the window): the
-  window never waits for `rm` or `gio`. Everything else on the home trash is native in
-  `trash.zig`: restore, permanent delete, `.trashinfo` parsing and the
-  `directorysizes` line. Tests build fixture trash directories, no `gio`.
-* **Home trash only.** Per-volume trashes (`$topdir/.Trash-$uid`) are neither
-  listed nor restored, though `gio trash --empty` still clears them. Their
-  `Path=` is relative to the volume and arrives from removable media, so it
-  needs containment checks (reject `..`, check `.Trash` sticky bits) first.
+* **Moving in stays on `gio trash`** (which knows the per-volume rules).
+  On Linux, Empty Trash uses the native home-Trash backend: it removes
+  payloads and their matching metadata and preserves unrelated metadata.
+  On other platforms it uses `gio trash --empty` followed by
+  `trash.sweepOrphans`. These, Delete and permanent deletion from the Trash
+  view are I/O service jobs (`io_deletion.zig` on its workers,
+  `app_service.zig` in the window). Tests use scratch Trash directories
+  and substitute GIO only for operations that still call it.
+* **Home trash only.** Per-volume trashes (`$topdir/.Trash-$uid`) are not
+  listed or restored; only the non-Linux GIO Empty Trash fallback can
+  reach them. Per-volume `Path=` is relative to the volume and arrives
+  from removable media, so support needs containment checks (reject `..`,
+  check `.Trash` sticky bits).
 * **Restore never overwrites.** The destination name comes from `Path=`, not
   from the name in `files/` (collisions are renamed there). A taken name
   (a dangling symlink counts) gets `generateUniqueName`, missing parents are
