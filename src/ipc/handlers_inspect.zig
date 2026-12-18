@@ -204,6 +204,17 @@ pub fn handleInspectRequest(
             } } };
         },
         .get_widget_tree => |args| {
+            const window_menu_widgets = @import("window_menu_widgets.zig");
+            if (std.mem.eql(u8, args.panel, window_menu_widgets.panel)) {
+                const menu = &server.input.window_menu;
+                if (!window_menu_widgets.isOpen(menu)) return .{ .err = "PanelNotOpen" };
+                var widgets: std.ArrayList(protocol.WidgetNodeData) = .empty;
+                try window_menu_widgets.build(menu, &widgets, allocator);
+                return .{ .ok = .{ .widget_tree = .{
+                    .panel = args.panel,
+                    .widgets = try widgets.toOwnedSlice(allocator),
+                } } };
+            }
             if (std.mem.eql(u8, args.panel, "capture_picker")) {
                 const picker = &server.screenshot_selector;
                 const box = handlers_widgets.capturePickerBox(picker) orelse return .{ .err = "PanelNotOpen" };
@@ -264,7 +275,7 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, or window" };
+            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, taskbar_window_menu, or window" };
         },
         .get_client_tree => |args| {
             // Automation-gated (CommandSpec.automation), window-scoped and

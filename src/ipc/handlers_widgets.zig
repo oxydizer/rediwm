@@ -649,11 +649,18 @@ pub fn findVirtualWidgetNode(
     return null;
 }
 
+const window_menu_widgets = @import("window_menu_widgets.zig");
+
 pub fn findWidgetNode(
     server: *Server,
     path: []const u8,
     allocator: std.mem.Allocator,
 ) !?protocol.WidgetNodeData {
+    if (window_menu_widgets.matchesPath(path)) {
+        const menu = &server.input.window_menu;
+        if (!window_menu_widgets.isOpen(menu)) return null;
+        return window_menu_widgets.node(menu, path, allocator);
+    }
     if (isCapturePickerPath(path)) {
         const picker = &server.screenshot_selector;
         const box = capturePickerBox(picker) orelse return null;
@@ -743,6 +750,13 @@ pub fn resolveWidget(
     path: []const u8,
     allocator: std.mem.Allocator,
 ) !ResolveWidgetOutcome {
+    if (window_menu_widgets.matchesPath(path)) {
+        const menu = &server.input.window_menu;
+        if (!window_menu_widgets.isOpen(menu)) return .panel_not_open;
+        const widget = try window_menu_widgets.node(menu, path, allocator) orelse return .not_found;
+        if (!widget.visible) return .not_visible;
+        return .{ .ok = widget };
+    }
     if (isCapturePickerPath(path)) {
         const picker = &server.screenshot_selector;
         const box = capturePickerBox(picker) orelse return .panel_not_open;

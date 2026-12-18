@@ -21,6 +21,12 @@ Run `python3 tests/ui_panel_targets.py` for the resolver checks, then
 `python3 tests/ui_panel_targets.py --live` after a Debug build to verify
 Start clicks and typing with a bottom taskbar at 1× and a left taskbar at 1.5×.
 
+Run `python3 tests/taskbar_peek.py` for Super-hover peeking, focus and
+window actions. Taskbar chips use `chip_<window ID>`; the open
+`taskbar_window_menu` exposes the `always_on_top`, `close`, and
+`force_close` actions. Separators are deliberately not actionable widgets.
+Repeat with `REDIWM_TEST_SCALE=1.5` to check fractional output scaling.
+
 For Start and Launcher window cards, identify the target with its IPC window
 ID: `drill_window_<id>`, `drill_window_<id>_float`, or
 `drill_window_<id>_close`. The app row uses its desktop file ID, and the

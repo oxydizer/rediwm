@@ -10,13 +10,39 @@ import time
 from PIL import Image, ImageChops
 from desktop_zoom import build_client, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
+
+
+MENU = "taskbar_window_menu"
+
+
+def open_menu(ui, wid):
+    ui.panel_click("taskbar", f"chip_{wid}", button=0x111)
+    ui.ipc.wait_for_frame()
+
+
+def center(box):
+    return box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+
+
+def intersection(a, b):
+    x, y = max(a["x"], b["x"]), max(a["y"], b["y"])
+    w = min(a["x"] + a["width"], b["x"] + b["width"]) - x
+    h = min(a["y"] + a["height"], b["y"] + b["height"]) - y
+    assert w > 0 and h > 0, f"windows do not overlap: {a}, {b}"
+    return {"x": x, "y": y, "width": w, "height": h}
+
+
+def outside_corner(ipc):
+    output = ipc.get_outputs()[0]
+    return output["x"] + output["logical_width"] // 32, output["y"] + output["logical_height"] // 32
 
 
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-peek-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        process, log = spawn_compositor(tmp, config_content='''[compositor]
+        process, log = spawn_compositor(tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"), config_content='''[compositor]
 xwayland = false
 inactive_opacity = 0.8
 [[window_rules]]
@@ -27,6 +53,7 @@ opacity = 0.7
         client_logs = {}
         try:
             with IPCClient(tmp) as ipc:
+                ui = UIDriver(ipc)
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
                 for name in ("peek.a", "peek.b"):
@@ -51,9 +78,7 @@ opacity = 0.7
                     ipc.wait_for_frame()
 
                 def hover(wid):
-                    bar = ipc.get_shell_state()["taskbars"][0]
-                    box = next(c["box"] for c in bar["chips"] if c["window_id"] == wid)
-                    ipc.move_cursor(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+                    ui.panel_hover("taskbar", f"chip_{wid}")
                     ipc.wait_for_frame()
 
                 def opacity(wid):
@@ -67,8 +92,17 @@ opacity = 0.7
                 def shot(name):
                     path = tmp / f"{name}.png"
                     ipc.screenshot(str(path))
+                    box = ipc.get_window_debug(b)["client_box"]
+                    output = ipc.get_outputs()[0]
+                    cx, cy = center(box)
+                    half_w, half_h = box["width"] // 8, box["height"] // 8
+                    scale = output["scale"]
                     with Image.open(path) as image:
-                        return image.convert("RGB").crop((610, 150, 700, 220))
+                        crop = (round((cx - half_w - output["x"]) * scale),
+                                round((cy - half_h - output["y"]) * scale),
+                                round((cx + half_w - output["x"]) * scale),
+                                round((cy + half_h - output["y"]) * scale))
+                        return image.convert("RGB").crop(crop)
 
                 advance()
                 hover(a)
@@ -96,7 +130,7 @@ opacity = 0.7
                 check(.56, 1)
                 assert ImageChops.difference(baseline, shot("restored")).getbbox() is None
                 # Super before hover, leaving the bar, and mid-fade reversal.
-                ipc.move_cursor(10, 10)
+                ipc.move_cursor(*outside_corner(ipc))
                 ipc.key(125, True)
                 hover(a)
                 advance(30)
@@ -111,14 +145,17 @@ opacity = 0.7
                 ipc.wait_for_frame()
                 advance()
                 check(.9, .2)
-                ipc.move_cursor(10, 10)
+                ipc.move_cursor(*outside_corner(ipc))
                 ipc.wait_for_frame()
                 advance()
                 check(.9, .2)
                 # An overlapping dimmed window must not intercept preview input.
                 ipc.action('move_window_to', {"id": b, "x": 100, "y": 100})
                 # The selected client receives clicks and scroll with Super held.
-                ipc.move_cursor(150, 200)
+                advance(1000)  # Finish the move while the animation clock is frozen.
+                ipc.wait_for("window_geometry_settled", window_id=b)
+                overlap = intersection(ipc.get_window_debug(a)["client_box"], ipc.get_window_debug(b)["client_box"])
+                ipc.move_cursor(*center(overlap))
                 ipc.action('pointer_button', {"button": 272, "pressed": True})
                 ipc.action('pointer_button', {"button": 272, "pressed": False})
                 ipc.scroll(0, 10)
@@ -173,6 +210,7 @@ def context_menu():
         clients = []
         try:
             with IPCClient(tmp) as ipc:
+                ui = UIDriver(ipc)
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
 
@@ -185,59 +223,64 @@ def context_menu():
                     ipc.wait_for_frame()
                     return client, window["id"]
 
-                def menu(wid):
-                    bar = ipc.get_shell_state()["taskbars"][0]
-                    box = next(c["box"] for c in bar["chips"] if c["window_id"] == wid)
-                    x = box["x"] + box["width"] // 2
-                    ipc.move_cursor(x, box["y"] + box["height"] // 2)
-                    ipc.action('pointer_button', {"button": 273, "pressed": True})
-                    ipc.action('pointer_button', {"button": 273, "pressed": False})
-                    ipc.wait_for_frame()
-                    # Rows: Always on Top, Close, Force Close (32 px, 7 px gaps, 6 px padding).
-                    return x, bar["box"]["y"] - 122 - 4
-
                 def key(code):
                     ipc.key(code, True)
                     ipc.key(code, False)
 
                 client, wid = launch("menu.close")
                 other, other_id = launch("menu.other")
-                x, y = menu(wid)
+                open_menu(ui, wid)
                 assert ipc.get_focused_window()["id"] == other_id
                 preview = os.environ.get("REDIWM_MENU_PREVIEW")
                 if preview:
                     Path(preview).unlink(missing_ok=True)
                     ipc.screenshot(preview)
-                ipc.click_at(x + 20, y + 41)  # Separator under Always on Top is inert.
+                top = ui.panel_target(MENU, "always_on_top")["global_box"]
+                close = ui.panel_target(MENU, "close")["global_box"]
+                top_end = top["y"] + top["height"]
+                assert top_end < close["y"], "No separator between the menu actions"
+                # The gap is intentionally not a widget: click inside it.
+                ipc.click_at(center(top)[0], (top_end + close["y"]) // 2)
                 assert len(ipc.get_windows()) == 2
+                assert ui.panel_target(MENU, "always_on_top")["checked"] is False
                 key(1)  # Escape dismisses without closing the window.
                 assert len(ipc.get_windows()) == 2
-                menu(wid)
-                ipc.click_at(10, 10)  # Outside press and release are swallowed.
+                assert not ui.widgets(MENU), "Escape did not dismiss the menu"
+                open_menu(ui, wid)
+                outside = outside_corner(ipc)
+                root = ui.panel_target(MENU, MENU)["global_box"]
+                assert not (root["x"] <= outside[0] < root["x"] + root["width"]
+                            and root["y"] <= outside[1] < root["y"] + root["height"])
+                ipc.click_at(*outside)  # Outside press and release are swallowed.
                 assert len(ipc.get_windows()) == 2
-                x, y = menu(wid)
-                ipc.click_at(x + 20, y + 61)
+                assert not ui.widgets(MENU), "outside press did not dismiss the menu"
+                open_menu(ui, wid)
+                ui.panel_click(MENU, "close")
                 wait_for(lambda: len(ipc.get_windows()) == 1, "menu Close did not close the client")
                 assert client.wait(timeout=5) == 0
-                menu(other_id)
+                open_menu(ui, other_id)
                 other.terminate()
                 wait_for(lambda: not ipc.get_windows(), "menu target did not disappear")
                 client, wid = launch("menu.hung")
                 ipc.action('minimize_window', {"id": wid})
                 ipc.wait_for_frame()
                 client.send_signal(signal.SIGSTOP)
-                menu(wid)
+                open_menu(ui, wid)
                 assert next(w for w in ipc.get_windows() if w["id"] == wid)["is_minimized"]
-                key(108)  # Down selects Always on Top.
-                key(108)  # Down skips the separator to Close,
-                key(108)  # and to Force Close.
+                key(108)
+                assert ui.panel_target(MENU, "always_on_top")["is_focused"]
+                key(108)  # Down skips the separator.
+                assert ui.panel_target(MENU, "close")["is_focused"]
+                key(108)
+                assert ui.panel_target(MENU, "force_close")["is_focused"]
                 key(28)
                 wait_for(lambda: not ipc.get_windows(), "Force Close did not remove hung client")
                 assert client.wait(timeout=5) == -signal.SIGKILL
                 ipc.open_control_center()
                 shell = wait_for(lambda: next((w for w in ipc.get_windows() if w["backend"] == "shell"), None), "Settings window")
-                menu(shell["id"])
+                open_menu(ui, shell["id"])
                 key(103)  # Up selects Force Close directly.
+                assert ui.panel_target(MENU, "force_close")["is_focused"]
                 key(28)
                 wait_for(lambda: not ipc.get_windows(), "Force Close did not close Settings")
                 assert process.poll() is None
@@ -267,6 +310,7 @@ def always_on_top():
         clients = []
         try:
             with IPCClient(tmp) as ipc:
+                ui = UIDriver(ipc)
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
 
@@ -281,15 +325,9 @@ def always_on_top():
                     return next(w for w in ipc.get_windows() if w["id"] == wid)
 
                 def toggle(wid):
-                    bar = ipc.get_shell_state()["taskbars"][0]
-                    box = next(c["box"] for c in bar["chips"] if c["window_id"] == wid)
-                    ipc.move_cursor(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
-                    ipc.action('pointer_button', {"button": 273, "pressed": True})
-                    ipc.action('pointer_button', {"button": 273, "pressed": False})
-                    ipc.wait_for_frame()
-                    for code in (108, 28):  # Down selects Always on Top, Enter runs it.
-                        ipc.key(code, True)
-                        ipc.key(code, False)
+                    open_menu(ui, wid)
+                    assert ui.panel_target(MENU, "always_on_top")["checked"] == window(wid).get("is_always_on_top", False)
+                    ui.panel_click(MENU, "always_on_top")
                     ipc.wait_for_frame()
 
                 def on_top_at(x, y):
@@ -303,7 +341,10 @@ def always_on_top():
                 ipc.action('move_window_to', {"id": low, "x": 100, "y": 100})
                 ipc.action('move_window_to', {"id": high, "x": 140, "y": 140})
                 ipc.focus_window(high)
-                overlap = (180, 180)
+                for wid in (low, high):
+                    ipc.wait_for("window_geometry_settled", window_id=wid)
+                overlap = center(intersection(ipc.get_window_debug(low)["client_box"],
+                                              ipc.get_window_debug(high)["client_box"]))
                 assert on_top_at(*overlap) == high
                 assert not window(low).get("is_always_on_top")
 
