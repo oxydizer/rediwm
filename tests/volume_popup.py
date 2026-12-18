@@ -168,7 +168,12 @@ def run(scale, top, theme):
                     click_main(first_slider)
                     wait(lambda: percentages(state(first)) != {"100%"}, "stream slider click changed volume")
                     ipc.key_press("End")
-                    wait(lambda: percentages(state(first)) == {"100%"}, "End set the first stream to 100%")
+                    def slider_at_full_volume():
+                        node = main_control(first_slider)
+                        return node.get("is_focused") and abs(node["value"] - 1) < .001
+
+                    wait(lambda: percentages(state(first)) == {"100%"} and slider_at_full_volume(),
+                         "End set the focused stream slider to 100%")
                     ipc.key_press("Left")
                     wait(lambda: percentages(state(first)) == {"95%"}, "Left set the first stream to 95%")
                     click_main(f"stream_mute_{first}")
@@ -222,8 +227,10 @@ def run(scale, top, theme):
                     output_box = next(o for o in ipc.get_outputs() if o["name"] == second_output)
                     ipc.click_at(other_volume[0] - output_box["x"], other_volume[1] - output_box["y"],
                                  output=second_output)
-                    other_sample = other_volume[0], other_volume[1] + direction * 65
-                    wait(lambda: ipc.hit_test(*other_sample)["target_type"] == "volume_popup", "popup moves to second output")
+                    other_sample = (other_volume[0] - output_box["x"],
+                                    other_volume[1] - output_box["y"] + direction * 65)
+                    wait(lambda: ipc.hit_test(*other_sample, output=second_output)["target_type"] == "volume_popup",
+                         "popup moves to second output")
                     assert not opened()
                     ipc.action("set_output_config", {"output": second_output, "enabled": False})
                     wait(lambda: any(o["name"] == second_output and not o["enabled"] for o in ipc.get_outputs()),
