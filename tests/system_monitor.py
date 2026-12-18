@@ -4,6 +4,7 @@
 Every signal target is a child created here, selected by a unique comm value.
 Compositors, themes, state and application databases stay in a private session.
 """
+from itertools import count
 import os
 from pathlib import Path
 import signal
@@ -126,8 +127,11 @@ def run(scale, workspace):
                 def click(target):
                     ui.client_click(window_id, target)
 
+                shot_sequence = count()
+
                 def shot(name, graph=False):
-                    path = tmp / f"{name}.png"
+                    # Polling reuses the label; the screenshot IPC requires a new path.
+                    path = tmp / f"{name}-{next(shot_sequence)}.png"
                     ipc.wait_for_frame()
                     ipc.screenshot(path=str(path))
                     with Image.open(path) as image:
