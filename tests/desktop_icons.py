@@ -178,21 +178,23 @@ def run(new_file_only=False, dialog_order="trailing"):
                 assert created.stat().st_size == 0
                 position = f'path = {json.dumps(str(created))}\ncell_col = 6\ncell_row = 2'
                 wait_for(lambda: layout.exists() and position in layout.read_text(), 'new file did not keep its preview cell')
-                created.unlink()
-
-                click(600,300,273);menu("new_file")
+                # Use another empty cell while the first file is still present.
+                # Unlinking it here races the Desktop worker's next snapshot.
+                before_cancel = before_create | {created}
+                click(800,300,273);menu("new_file")
                 action('type_text', {'text':'Escape Cancel.txt'})
                 key(1)
-                assert set(desktop.iterdir()) == before_create, 'Escape created a file'
-                click(600,300,273);menu("new_file")
+                assert set(desktop.iterdir()) == before_cancel, 'Escape created a file'
+                click(800,300,273);menu("new_file")
                 action('type_text', {'text':'Click Cancel.txt'})
                 inline("cancel")
-                assert set(desktop.iterdir()) == before_create, 'X created a file'
-                click(600,300,273);menu("new_file")
+                assert set(desktop.iterdir()) == before_cancel, 'X created a file'
+                click(800,300,273);menu("new_file")
                 inline("confirm")
                 default_file = desktop/'New file'
                 wait_for(default_file.is_file, 'checkmark did not create the default file')
                 default_file.unlink()
+                created.unlink()
 
             # Disable transient navigation overlays for pixel comparisons.
             # The desktop starts and stops with its config section, like any reload.
