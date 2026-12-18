@@ -97,7 +97,7 @@ fn place(side: Side, other: Side, group: *Group, other_group: *Group) void {
     var earliest_end: usize = undefined;
     var end_matching_other: ?usize = null;
     // Slide up then down as far as each goes; a run that merged with a
-    // neighbour may move again.
+    // neighbor may move again.
     while (true) {
         size = group.end - group.start;
         end_matching_other = null;

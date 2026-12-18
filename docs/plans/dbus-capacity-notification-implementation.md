@@ -25,7 +25,7 @@ Use one cancellable one-shot Wayland idle source per opted-in connection. Verify
 | Capacity restored | Schedule idle notification |
 | Already scheduled | Coalesce |
 | Capacity lost before delivery | Recheck and continue waiting |
-| Cancelled | Remove idle source |
+| Canceled | Remove idle source |
 | Closed | Cancel all demand and source |
 | Idle-source allocation failure | Report explicitly; never silently strand demand |
 

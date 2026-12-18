@@ -1,14 +1,15 @@
 //! The window grid (docs/plans/border-window-controls.md §6): Super+click on
-//! a window opens a 3 × 3 grid with its centre under the pointer. The eight
+//! a window opens a 3 × 3 grid with its center under the pointer. The eight
 //! outer cells are the control band's commands (tile, maximize, minimize,
-//! or Restore when the window is already there); the centre opens a second
-//! grid of window actions (Close at 3, where a close button sits, and Undo
-//! at 9), whose centre leads back. No action sits in a centre, so no click
-//! lands on one by accident. The cell under the pointer shows where the window
+//! or Restore when the window is already there); the center opens a second
+//! grid of window actions (Close at 9, where a close button sits, and Undo
+//! at 3), whose center leads back. No action sits in a center, so no click
+//! lands on one by accident. Right-click dismisses either page.
+//! The cell under the pointer shows where the window
 //! would land; leaving the grid through a cell runs it (`window_grid_flick`),
 //! so a diagonal stroke that grazes a side cell still ends in the corner. A
-//! click picks a cell, digits 1–9 and the keypad pick by position. Input
-//! owns one grid.
+//! click picks a cell. Main-row digits and the keypad pick the same numbered
+//! cell. Input owns one grid.
 const std = @import("std");
 const i18n = @import("i18n");
 const wlr = @import("wlroots");
@@ -38,8 +39,9 @@ const padding = 8;
 const gap = 4;
 const header = 26;
 
-/// Cells in reading order, as the digits 1–9 name them.
+/// Cells in drawing order. Labels follow the physical numeric keypad.
 const slots = [9]Slot{ .top_left, .top, .top_right, .left, .center, .right, .bottom_left, .bottom, .bottom_right };
+const digits = "789456123";
 
 pub const Grid = struct {
     server: ?*Server = null,
@@ -58,8 +60,9 @@ pub const Grid = struct {
     box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     cell: i32 = 64,
     hover: ?Slot = null,
+    hover_paint: popup_style.HoverPaint = .{},
     level: Level = .layout,
-    /// The pointer has been inside the centre since this grid showed (a
+    /// The pointer has been inside the center since this grid showed (a
     /// flick must start there).
     armed: bool = false,
     /// The pointer's last position, layout coordinates: a flick runs the cell
@@ -67,7 +70,7 @@ pub const Grid = struct {
     last_x: f64 = 0,
     last_y: f64 = 0,
 
-    /// Opens over `target` with the centre cell at (`x`, `y`), or as near as
+    /// Opens over `target` with the center cell at (`x`, `y`), or as near as
     /// the output's usable area allows.
     pub fn open(self: *Grid, server: *Server, target: *Toplevel, x: f64, y: f64) void {
         self.close();
@@ -98,8 +101,8 @@ pub const Grid = struct {
             self.* = .{};
             return;
         };
-        // A grid moved to fit the screen is not centred on the pointer: it
-        // arms once the pointer reaches the centre.
+        // A grid moved to fit the screen is not centered on the pointer: it
+        // arms once the pointer reaches the center.
         const dx = x - self.centerX();
         const dy = y - self.centerY();
         const half: f64 = @floatFromInt(@divTrunc(cell, 2));
@@ -162,20 +165,28 @@ pub const Grid = struct {
             @floatCast(y - @as(f64, @floatFromInt(self.box.y))),
         };
         const next = cellAt(dx, dy, @floatFromInt(self.cell), gap);
-        // The glow follows every motion within its reach, not only cell changes.
-        if (next == self.hover and !interaction_surface.resampleGlow(&self.glow, self.pointer)) return;
+        // Flicks and Enter need the latest cell immediately. Once a frame
+        // is pending, paint will sample the latest pointer for all nine cells.
+        const changed = next != self.hover;
         self.hover = next;
-        self.paint();
+        if (self.hover_paint.pending) return;
+        if (!changed and !interaction_surface.resampleGlow(&self.glow, self.pointer)) return;
+        if (self.output) |output| self.hover_paint.request(output);
+    }
+
+    pub fn paintHover(self: *Grid, output: *Output) void {
+        if (self.output == output and self.hover_paint.pending) self.paint();
     }
 
     pub fn press(self: *Grid, x: f64, y: f64, button: u32) void {
+        if (button == btn_right) return self.close();
         const slot = cellAt(x - self.centerX(), y - self.centerY(), @floatFromInt(self.cell), gap) orelse {
             const inside = x >= @as(f64, @floatFromInt(self.box.x)) and x < @as(f64, @floatFromInt(self.box.x + self.box.width)) and
                 y >= @as(f64, @floatFromInt(self.box.y)) and y < @as(f64, @floatFromInt(self.box.y + self.box.height));
             if (!inside) self.close();
             return;
         };
-        if (button != btn_left and button != btn_right) return;
+        if (button != btn_left) return;
         self.choose(slot);
     }
 
@@ -197,7 +208,7 @@ pub const Grid = struct {
         const target = self.target orelse return self.close();
         if (slot == .center) {
             // Between the two grids. Flicking starts again once the pointer
-            // has been back in the centre.
+            // has been back in the center.
             self.level = if (self.level == .layout) .actions else .layout;
             self.armed = false;
             self.hover = .center;
@@ -214,6 +225,7 @@ pub const Grid = struct {
     }
 
     fn paint(self: *Grid) void {
+        self.hover_paint.pending = false;
         const output = self.output orelse return;
         const node = self.node orelse return;
         const target = self.target orelse return;
@@ -256,9 +268,10 @@ pub const Grid = struct {
                 .proximity_y = sample.y,
             });
             const ink = if (!face.enabled) withAlpha(palette.window_fg, 0.35) else if (face.danger) palette.danger else palette.window_fg;
-            const digit = [1]u8{'1' + @as(u8, @intCast(index))};
-            renderer.drawText(x + 5, y + 2, 12, 14, .{ .content = &digit, .font_size = palette.font_size * 0.8, .color = withAlpha(palette.window_fg, 0.45) });
+            const digit = digits[index .. index + 1];
+            renderer.drawText(x + 5, y + 2, 12, 14, .{ .content = digit, .font_size = palette.font_size * 0.8, .color = withAlpha(palette.window_fg, 0.45) });
             switch (face.glyph) {
+                .swap => drawSwap(&renderer, x + cell / 2, y + cell * 0.42, ink),
                 .screen => |part| drawScreen(&renderer, part, x + cell / 2, y + cell * 0.42, ink),
                 .icon => |id| renderer.drawIcon(x + cell / 2 - 9, y + cell * 0.42 - 9, 18, 18, .{ .id = id, .color = ink }),
             }
@@ -282,7 +295,7 @@ pub const Grid = struct {
     }
 
     /// Where the hovered cell would put the window, outlined as a drag's drop
-    /// target is; Close outlines the window in the danger colour.
+    /// target is; Close outlines the window in the danger color.
     fn showLanding(self: *const Grid, server: *Server, target: *Toplevel) void {
         const preview = &server.input.move_snap.preview;
         const slot = self.hover orelse return preview.hide();
@@ -317,6 +330,7 @@ pub const Grid = struct {
 const Face = struct {
     label: []const u8,
     glyph: union(enum) {
+        swap,
         /// A small screen with this part (x, y, w, h as fractions) filled.
         screen: [4]f32,
         icon: ui.layout.IconId,
@@ -347,8 +361,8 @@ fn action(server: *Server, target: *Toplevel, slot: Slot) ?Action {
     const chosen = actionAt(slot) orelse return null;
     const usable = switch (chosen) {
         .always_on_top, .fullscreen, .close, .undo => true,
-        .workspace_prev => neighbourWorkspace(server, target, false) != null,
-        .workspace_next => neighbourWorkspace(server, target, true) != null,
+        .workspace_prev => neighborWorkspace(server, target, false) != null,
+        .workspace_next => neighborWorkspace(server, target, true) != null,
         .float_toggle => window_commands.canToggleFloating(server, target),
         .always_float_app => server.world.workspaces.active and target.appId().len > 0 and !server.greeter_mode,
     };
@@ -360,7 +374,7 @@ fn runAction(server: *Server, target: *Toplevel, chosen: Action) void {
         .always_on_top => @import("window_stacking.zig").toggle(target),
         .fullscreen => target.toggleFullscreen(),
         .close => target.closeWindow(),
-        .workspace_prev, .workspace_next => if (neighbourWorkspace(server, target, chosen == .workspace_next)) |id| server.world.workspaces.moveTo(target, id),
+        .workspace_prev, .workspace_next => if (neighborWorkspace(server, target, chosen == .workspace_next)) |id| server.world.workspaces.moveTo(target, id),
         .float_toggle => window_commands.toggleFloating(server, target),
         .always_float_app => {
             const tiling = @import("auto_tiling.zig");
@@ -371,7 +385,7 @@ fn runAction(server: *Server, target: *Toplevel, chosen: Action) void {
 }
 
 /// The nearest workspace that exists before or after the window's own.
-fn neighbourWorkspace(server: *Server, target: *Toplevel, forward: bool) ?u8 {
+fn neighborWorkspace(server: *Server, target: *Toplevel, forward: bool) ?u8 {
     const spaces = &server.world.workspaces;
     if (!spaces.active or target.workspace_id == 0) return null;
     const count = spaces.slots.len;
@@ -400,6 +414,10 @@ fn actionFace(server: *Server, target: *Toplevel, slot: Slot) Face {
 }
 
 fn layoutFace(slot: Slot, command: ?window_commands.Command) Face {
+    if (command) |chosen| if (chosen == .swap) return .{
+        .label = if (chosen.swap.side == .before) i18n.tr("Swap Left") else i18n.tr("Swap Right"),
+        .glyph = .swap,
+    };
     const restore = if (command) |chosen| chosen == .restore or (chosen == .layout and chosen.layout == .floating) else false;
     const part: [4]f32 = if (restore) .{ 0.3, 0.3, 0.4, 0.4 } else switch (slot) {
         .top => .{ 0, 0, 1, 1 },
@@ -419,6 +437,14 @@ fn layoutFace(slot: Slot, command: ?window_commands.Command) Face {
         else => i18n.tr("Quarter"),
     };
     return .{ .label = label, .glyph = .{ .screen = part }, .enabled = command != null };
+}
+
+/// Two opposed arrows, using the same theme ink as the other cell icons.
+fn drawSwap(renderer: *ui.paint.Renderer, x: f32, y: f32, ink: [4]f32) void {
+    renderer.fillRect(x - 9, y - 4, 16, 1.5, .{ .color = ink });
+    renderer.drawIcon(x + 3, y - 9, 11, 11, .{ .id = .chevron_right, .color = ink });
+    renderer.fillRect(x - 7, y + 3, 16, 1.5, .{ .color = ink });
+    renderer.drawIcon(x - 14, y - 2, 11, 11, .{ .id = .chevron_left, .color = ink });
 }
 
 /// A small screen with `part` of it filled in.
@@ -443,7 +469,7 @@ fn withAlpha(rgba: [4]f32, alpha: f32) [4]f32 {
     return .{ rgba[0], rgba[1], rgba[2], rgba[3] * alpha };
 }
 
-/// The cell at offset (`dx`, `dy`) from the centre cell's middle, with cells
+/// The cell at offset (`dx`, `dy`) from the center cell's middle, with cells
 /// `cell` wide and `spacing` apart; null in the gaps and outside.
 pub fn cellAt(dx: f64, dy: f64, cell: f64, spacing: f64) ?Slot {
     const pitch = cell + spacing;
@@ -458,7 +484,7 @@ pub fn cellAt(dx: f64, dy: f64, cell: f64, spacing: f64) ?Slot {
 
 /// The cell a pointer moving from offset (`from_dx`, `from_dy`) to (`dx`,
 /// `dy`) leaves the grid through: where its path crosses the outer edge of
-/// the cells (`cell` wide, `spacing` apart, offsets from the centre cell's
+/// the cells (`cell` wide, `spacing` apart, offsets from the center cell's
 /// middle). The margin beyond counts as outside, so a grid pushed against a
 /// screen edge can still be left there. Null while the pointer is inside.
 pub fn exitSlot(from_dx: f64, from_dy: f64, dx: f64, dy: f64, cell: f64, spacing: f64) ?Slot {
@@ -482,10 +508,10 @@ pub fn exitSlot(from_dx: f64, from_dy: f64, dx: f64, dy: f64, cell: f64, spacing
     return slots[row * 3 + column];
 }
 
-/// Digits 1–9 by their labels (1 is top left); the keypad by position
-/// (KP 7 is top left), with or without Num Lock.
+/// Main-row digits and the keypad follow the same labels (7 is top left).
+/// The keypad works with or without Num Lock.
 pub fn slotForKey(sym: u32) ?Slot {
-    if (sym >= '1' and sym <= '9') return slots[sym - '1'];
+    if (sym >= '1' and sym <= '9') return slots[std.mem.indexOfScalar(u8, digits, @intCast(sym)).?];
     const keypad = [_]struct { syms: [2]u32, slot: Slot }{
         .{ .syms = .{ 0xffb7, 0xff95 }, .slot = .top_left },
         .{ .syms = .{ 0xffb8, 0xff97 }, .slot = .top },
@@ -531,7 +557,7 @@ test "window grid flicks run the cell they leave through" {
     try std.testing.expectEqual(@as(?Slot, .right), exitSlot(0, 0, 120, 10, 64, 4));
     // A diagonal stroke that grazed the top cell leaves through the corner.
     try std.testing.expectEqual(@as(?Slot, .top_right), exitSlot(30, -90, 70, -110, 64, 4));
-    // A fast flick straight from the centre: where its path crosses the edge.
+    // A fast flick straight from the center: where its path crosses the edge.
     try std.testing.expectEqual(@as(?Slot, .right), exitSlot(0, 0, 300, -90, 64, 4));
     try std.testing.expectEqual(@as(?Slot, .top_right), exitSlot(0, 0, 300, -200, 64, 4));
     try std.testing.expectEqual(@as(?Slot, .bottom_left), exitSlot(-20, 20, -400, 380, 64, 4));
@@ -540,11 +566,26 @@ test "window grid flicks run the cell they leave through" {
 }
 
 test "window grid keys: digits by label, keypad by position" {
-    try std.testing.expectEqual(@as(?Slot, .top_left), slotForKey('1'));
-    try std.testing.expectEqual(@as(?Slot, .bottom_right), slotForKey('9'));
+    for (digits, slots) |digit, slot| {
+        try std.testing.expectEqual(@as(?Slot, slot), slotForKey(digit));
+        try std.testing.expectEqual(@as(?Slot, slot), slotForKey(@as(u32, 0xffb0) + (digit - '0')));
+    }
+    try std.testing.expectEqual(@as(?Slot, .bottom_left), slotForKey('1'));
+    try std.testing.expectEqual(@as(?Slot, .top_right), slotForKey('9'));
     try std.testing.expectEqual(@as(?Slot, .top_left), slotForKey(0xffb7)); // KP_7
     try std.testing.expectEqual(@as(?Slot, .bottom_left), slotForKey(0xff9c)); // KP_End
     try std.testing.expectEqual(@as(?Slot, null), slotForKey('0'));
     try std.testing.expectEqual(Slot.top, step(.center, 0xff52));
     try std.testing.expectEqual(Slot.top_left, step(.top_left, 0xff51));
+}
+
+
+test "right-click dismisses either grid without choosing the cell" {
+    for ([_]Level{ .layout, .actions }) |level| {
+        var grid: Grid = .{ .level = level, .hover = .top_right, .armed = true };
+        grid.press(100, 100, btn_right);
+        try std.testing.expectEqual(Level.layout, grid.level);
+        try std.testing.expectEqual(@as(?Slot, null), grid.hover);
+        try std.testing.expect(!grid.armed);
+    }
 }

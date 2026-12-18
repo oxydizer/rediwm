@@ -11,6 +11,37 @@ const proto = @import("proto.zig");
 
 pub const Phase = enum { idle, authenticating, prompting, authenticated, starting };
 
+/// The greeter can finish before or after the authenticated session asks
+/// for its VT. Only the session can request a switch. A missing greeter
+/// notification may delay that request briefly, never restart the wait.
+pub const LoginSwitch = struct {
+    const quiet_limit_ms = 700;
+    started_ms: i64,
+    requested: bool = false,
+    quiet: bool = false,
+    switched: bool = false,
+
+    pub const Event = enum { request, quiet, timeout };
+    pub const Decision = union(enum) { none, wait: u32, activate };
+
+    pub fn receive(self: *LoginSwitch, event: Event, now_ms: i64) Decision {
+        if (self.switched) return .none;
+        switch (event) {
+            .quiet => self.quiet = true,
+            .request => {
+                if (self.requested) return .none;
+                self.requested = true;
+            },
+            .timeout => {},
+        }
+        if (!self.requested) return .none;
+        const left = self.started_ms + quiet_limit_ms - now_ms;
+        if (!self.quiet and left > 0 and event != .timeout) return .{ .wait = @intCast(left) };
+        self.switched = true;
+        return .activate;
+    }
+};
+
 pub const Action = enum {
     none,
     greeter_ready,
@@ -80,6 +111,8 @@ pub const Relay = struct {
 
     pub fn handleGreeterRequest(self: *Relay, req: dm_ipc.Request, io: std.Io, search_dirs: []const []const u8) !Action {
         switch (req) {
+            // Only the daemon's live overlap accepts this notification.
+            .quiet => return .drop_greeter,
             .ready => {
                 if (self.phase == .starting or self.ready_reported) return .drop_greeter;
                 try self.reply(.ready);

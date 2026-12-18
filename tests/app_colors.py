@@ -23,8 +23,36 @@ def qt_style_built(major):
     return (QT_STYLE_DIR / f"qt{major}/styles/librediwm-style.so").exists()
 
 
+def require_qt6(package):
+    return package == "Qt6Widgets" and os.environ.get("REDIWM_TEST_REQUIRE_QT6") == "1"
+
+
+def toolkit_available(package):
+    if not subprocess.run(["pkg-config", "--exists", package]).returncode:
+        return True
+    assert not require_qt6(package), "Qt6Widgets development files are required for this run"
+    print("SKIP: app palette probe for", package)
+    return False
+
+
+def qt_platform_theme_files(binary, package, env):
+    """Return discovered plugins or skip only a genuinely absent optional stack."""
+    result = subprocess.run([str(binary), "--platform-theme-files"], env=env,
+                            text=True, capture_output=True, timeout=20, check=True)
+    details = json.loads(result.stdout)
+    if details["candidates"]:
+        return details
+    tool = "qt" + package[2] + "ct"
+    # The manual export fixture supplies fake commands only to test file
+    # writing. Check the real host PATH here, not the compositor's fake PATH.
+    message = f"{package}: no {tool} platform plugin under {details['roots']}"
+    assert not (require_qt6(package) or shutil.which(tool)), message
+    print("SKIP:", message)
+    return None
+
+
 def lightness(color):
-    """CIE L* of a #rrggbb colour."""
+    """CIE L* of a #rrggbb color."""
     linear = [(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
               for v in (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))]
     y = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
@@ -36,7 +64,7 @@ def near(a, b, tolerance=2):
 
 
 def chromium_bg(bg, dark):
-    """Window colour of browserPalette (src/config/app_theme.zig): the palette's
+    """Window color of browserPalette (src/config/app_theme.zig): the palette's
     own when its darkness matches, else its tint at L* 80 (light) or 16."""
     if (lightness(bg) < 50) == dark:  # isDark's contrast split is near L* 50
         return bg
@@ -55,7 +83,7 @@ def chromium_bg(bg, dark):
 
 
 def check_chromium_files(config, slot, bg, dark):
-    """gtk.css carries Chromium's colours for a light preference and
+    """gtk.css carries Chromium's colors for a light preference and
     gtk-dark.css for a dark one; the qt5ct/qt6ct scheme carries the ones for
     dark_mode in its [Chromium] group."""
     rule = 'window.background.chromium, window.background.chromium window.background { background-color: '
@@ -195,16 +223,23 @@ Path(sys.argv[1]).write_text(json.dumps({k: os.environ[k] for k in keys if k in 
                         ("libadwaita-1", "app_colors_gtk_client.c", "cc", ["-DUSE_ADWAITA"]),
                         ("Qt5Widgets", "app_colors_qt_client.cpp", "c++", ["-fPIC"]),
                         ("Qt6Widgets", "app_colors_qt_client.cpp", "c++", ["-fPIC"])):
-                    if subprocess.run(["pkg-config", "--exists", package]).returncode:
-                        print("SKIP: app palette probe for", package)
+                    if not toolkit_available(package):
                         continue
                     binary = tmp / package
                     flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", package], text=True).split()
                     subprocess.run([compiler, str(root / source), "-o", str(binary), *extra, *flags], check=True, capture_output=True)
-                    result = subprocess.run([str(binary)], env=child_env, text=True, capture_output=True, timeout=20, check=True)
+                    probe_env = child_env
+                    plugin = None
+                    if package.startswith("Qt"):
+                        plugin = qt_platform_theme_files(binary, package, child_env)
+                        if plugin is None:
+                            continue
+                        probe_env = dict(child_env, QT_DEBUG_PLUGINS="1")
+                    result = subprocess.run([str(binary)], env=probe_env, text=True, capture_output=True, timeout=20)
+                    assert result.returncode == 0, (package, result.returncode, plugin, result.stderr)
                     assert "Theme parser error" not in result.stderr and "Theme parsing error" not in result.stderr, result.stderr
                     colors = json.loads(result.stdout)
-                    assert colors["bg"] == "#123456" and colors["fg"] == "#e1e2e3", (package, colors, result.stderr)
+                    assert colors["bg"] == "#123456" and colors["fg"] == "#e1e2e3", (package, colors, plugin, result.stderr)
                     if "accent" in colors:
                         assert colors["accent"] == "#abcdef" and colors["on_accent"] == "#000000", colors
                         assert colors["disabled"] != colors["fg"], colors
@@ -314,7 +349,7 @@ def test_follow_private(tmp):
                 return portal_read('org.gnome.desktop.interface', 'gtk-theme')
             wait_for(lambda: portal_theme() == f'v s "{selected()}"', 'GTK theme published')
             # dark_mode stays the preference and stays changeable; Chromium
-            # browsers get colours of its darkness instead (see chromium_bg).
+            # browsers get colors of its darkness instead (see chromium_bg).
             assert scheme() == 'v u 2', scheme()
             dark_toggle = next(w for w in ui.widgets() if w.get('name') == 'dark_mode')
             assert dark_toggle['on'] is False and not dark_toggle.get('is_disabled'), dark_toggle
@@ -351,18 +386,20 @@ def test_follow_private(tmp):
                 ('Qt5Widgets', 'app_colors_qt_client.cpp', 'c++', ['-fPIC']),
                 ('Qt6Widgets', 'app_colors_qt_client.cpp', 'c++', ['-fPIC']),
             ):
-                if subprocess.run(['pkg-config', '--exists', package]).returncode:
-                    print('SKIP live palette:', package)
+                if not toolkit_available(package):
                     continue
                 if package.startswith('Qt') and not shutil.which('qt' + package[2] + 'ct'):
-                    print('SKIP live palette plugin:', package)
+                    assert not require_qt6(package), "qt6ct is required for live Qt6 palette tests"
+                    print('SKIP live palette helper:', package)
                     continue
                 binary = tmp / package
                 flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', package], text=True).split()
                 subprocess.run([compiler, str(root / source), '-o', str(binary), *extra, *flags], check=True, capture_output=True)
+                if package.startswith("Qt"):
+                    qt_platform_theme_files(binary, package, child_env)
                 variants = [(package, child_env)]
                 if package.startswith('Qt') and qt_style_built(package[2]):
-                    # RediWM's style recognises Chromium by its Qt shim library.
+                    # RediWM's style recognizes Chromium by its Qt shim library.
                     shim = tmp / f'libqt{package[2]}_shim.so'
                     subprocess.run(['cc', '-shared', '-fPIC', '-x', 'c', '-', '-o', str(shim)],
                                    input='void rediwm_test_shim(void) {}', text=True, check=True)
@@ -421,7 +458,7 @@ def test_follow_private(tmp):
 
             # Dark mode on: the preference is announced, the GTK slot is
             # unchanged (Chromium picks gtk-dark.css itself) and Chromium's Qt
-            # colours become the dark palette's own.
+            # colors become the dark palette's own.
             ipc.action('open_appearance')
             ui.wait_settled('control_center')
             slot_bytes = (data / 'themes' / selected() / 'gtk-3.0/gtk-dark.css').read_bytes()
@@ -435,7 +472,7 @@ def test_follow_private(tmp):
                     return True
                 except AssertionError:
                     return False
-            wait_for(exported, 'Chromium colours for Dark mode exported')
+            wait_for(exported, 'Chromium colors for Dark mode exported')
             assert (data / 'themes' / selected() / 'gtk-3.0/gtk-dark.css').read_bytes() == slot_bytes
             for package, proc, samples in clients:
                 if package.endswith('chromium'):
@@ -471,7 +508,7 @@ def test_follow_private(tmp):
         process, log = spawn_compositor(tmp, config_content=content('#778899'))
         with IPCClient(tmp):
             wait_for(lambda: selected() != last, 'startup palette export')
-        print('PASS: opt-in persistence, live GTK3/GTK4/Qt palettes, Chromium colours per light/dark preference, portal, closed Settings, bounded themes, off and restart')
+        print('PASS: opt-in persistence, live GTK3/GTK4/Qt palettes, Chromium colors per light/dark preference, portal, closed Settings, bounded themes, off and restart')
     finally:
         if watcher is not None:
             watcher.close()
@@ -535,6 +572,8 @@ if __name__ == '__main__':
         test_follow_private(Path(sys.argv[-1]))
     elif '--follow-only' in sys.argv:
         test_follow_colors()
+    elif '--manual-only' in sys.argv:
+        test_app_colors()
     else:
         test_app_colors()
         test_follow_colors()

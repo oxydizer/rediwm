@@ -29,7 +29,7 @@ pub fn saveOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []
     try quoted.appendSlice(allocator, "\"");
     const result = try rewrite(allocator, original, id, .{ .setting = .{ .key = "output", .value = quoted.items } });
     defer allocator.free(result);
-    try setting_save.writeValidated(allocator, io, path, result);
+    try setting_save.writeChecked(allocator, io, path, result, original);
 }
 
 /// Restore automatic mapping by removing only the `output` assignment.
@@ -40,7 +40,7 @@ pub fn unsetOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: [
     const result = try rewrite(allocator, original, id, .unset_output);
     defer allocator.free(result);
     if (std.mem.eql(u8, original, result)) return;
-    try setting_save.writeValidated(allocator, io, path, result);
+    try setting_save.writeChecked(allocator, io, path, result, original);
 }
 
 pub fn reset(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8) !void {

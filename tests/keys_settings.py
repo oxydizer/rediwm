@@ -201,7 +201,7 @@ def page_checks(root, env, binary):
             wait(lambda: idle() and any(w.get('label') == 'UI generated' for w in ui.widgets()), 'reopened inventory')
             click('keys_new')
             click('keys_new_passphrase')
-            ipc.type_text('cancelled secret')
+            ipc.type_text('canceled secret')
             ipc.key_down_up(1)  # Escape cancels and wipes the form.
             ui.wait_settled('control_center')
             assert not any(w.get('name') == 'keys_new_passphrase' for w in ui.widgets())

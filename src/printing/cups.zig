@@ -211,7 +211,7 @@ pub fn load(a: A, io: std.Io, socket: []const u8, username: []const u8, cancel: 
     try jobs_query.integer(.integer, "limit", max_jobs);
     try requested(&jobs_query, &.{ "job-id", "job-printer-uri", "job-state", "job-state-reasons", "job-media-sheets-completed", "job-printer-state-message", "job-originating-user-name" });
     var job_response = exchange(mem, io, socket, "/", &jobs_query, cancel) catch |err| {
-        if (err == error.Cancelled) return err;
+        if (err == error.RequestCanceled) return err;
         result.jobs_error = err;
         return result;
     };
@@ -543,7 +543,7 @@ pub fn jobState(value: ?i32) []const u8 {
         4 => @import("i18n").tr("Held"),
         5 => @import("i18n").tr("Processing"),
         6 => @import("i18n").tr("Stopped"),
-        7 => @import("i18n").tr("Cancelled"),
+        7 => @import("i18n").tr("Canceled"),
         8 => @import("i18n").tr("Aborted"),
         9 => @import("i18n").tr("Completed"),
         else => @import("i18n").tr("State unavailable"),

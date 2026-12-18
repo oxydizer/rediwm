@@ -125,11 +125,11 @@ pub const JobState = enum {
     completed,
     completed_with_errors,
     failed,
-    cancelled,
+    canceled,
 
     pub fn isTerminal(self: JobState) bool {
         return switch (self) {
-            .completed, .completed_with_errors, .failed, .cancelled => true,
+            .completed, .completed_with_errors, .failed, .canceled => true,
             else => false,
         };
     }
@@ -137,7 +137,7 @@ pub const JobState = enum {
 
 /// Stable until the executors are quiescent and the job is retired.
 pub const GroupDestination = struct {
-    cancelled: std.atomic.Value(bool) = .init(false),
+    canceled: std.atomic.Value(bool) = .init(false),
     error_code: std.atomic.Value(u8) = .init(0),
 };
 
@@ -228,11 +228,11 @@ pub const OperationState = enum {
     completed,
     skipped,
     failed,
-    cancelled,
+    canceled,
 
     pub fn isTerminal(self: OperationState) bool {
         return switch (self) {
-            .completed, .skipped, .failed, .cancelled => true,
+            .completed, .skipped, .failed, .canceled => true,
             else => false,
         };
     }
@@ -250,7 +250,7 @@ pub const WorkResult = enum {
     waiting,
     skipped,
     failed,
-    cancelled,
+    canceled,
 };
 
 pub const CopyPhase = enum {
@@ -1655,6 +1655,7 @@ pub const Manager = struct {
 
     const outcomes = @import("io_manager_outcomes.zig");
     pub const RootOutcome = outcomes.RootOutcome;
+    pub const movedRootIndices = outcomes.movedRootIndices;
     pub const rootOutcomes = outcomes.rootOutcomes;
 
     /// Bytes done and total of an entry: over the subtree for a directory.
@@ -2413,7 +2414,7 @@ pub const Manager = struct {
             if (job.state != .planning) {
                 switch (dependency_operation.state) {
                     .completed => {},
-                    .failed, .skipped, .cancelled => {
+                    .failed, .skipped, .canceled => {
                         _ = dequeueReadyIndex(job, operation_index);
                         transitionOperation(job, operation, .skipped);
                         self.propagateUnmetDependencies(job, operation_index);
@@ -2475,7 +2476,7 @@ pub const Manager = struct {
         if (job.state == .planning or operation.state != .pending) return;
         switch (dependency.state) {
             .completed => {},
-            .failed, .skipped, .cancelled => {
+            .failed, .skipped, .canceled => {
                 _ = dequeueReadyIndex(job, operation_index);
                 transitionOperation(job, operation, .skipped);
                 self.propagateUnmetDependencies(job, operation_index);
@@ -2950,7 +2951,7 @@ pub const Manager = struct {
     }
 
     /// Whether the job extracts an archive (used when draining: archive
-    /// work is cancelled, ordinary transfers finish).
+    /// work is canceled, ordinary transfers finish).
     pub fn jobHasArchiveOperation(self: *const Manager, job_id: JobId) bool {
         const job = self.findJobConst(job_id) orelse return false;
         for (job.operations.items) |operation| {
@@ -3104,11 +3105,11 @@ pub const Manager = struct {
             return error.InvalidJobState;
         const has_running =
             job.operation_state_counts[@backingInt(OperationState.running)] != 0;
-        if (job.group_destination) |state| state.cancelled.store(true, .release);
+        if (job.group_destination) |state| state.canceled.store(true, .release);
         job.cancel_requested = has_running;
         job.pause_requested = false;
         self.cancelOutstanding(job, has_running);
-        job.state = if (has_running) .running else .cancelled;
+        job.state = if (has_running) .running else .canceled;
     }
 
     fn cancelOutstanding(
@@ -3120,7 +3121,7 @@ pub const Manager = struct {
             if (!(keep_running and operation.state == .running) and
                 !operation.state.isTerminal())
             {
-                transitionOperation(job, operation, .cancelled);
+                transitionOperation(job, operation, .canceled);
                 operation.clearArchivePassphrases(self.allocator);
             }
             operation.ready_previous = null;
@@ -3517,14 +3518,14 @@ pub const Manager = struct {
             transitionOperation(
                 job,
                 operation,
-                if (result == .completed) .completed else .cancelled,
+                if (result == .completed) .completed else .canceled,
             );
             operation.clearArchivePassphrases(self.allocator);
             // Other workers still own their Operations. Keep the Job
             // nonterminal until every in-flight result has been reconciled.
             if (job.operation_state_counts[@backingInt(OperationState.running)] == 0) {
                 job.cancel_requested = false;
-                job.state = .cancelled;
+                job.state = .canceled;
             } else {
                 job.state = .running;
             }
@@ -3538,7 +3539,7 @@ pub const Manager = struct {
             .waiting => .waiting,
             .skipped => .skipped,
             .failed => .failed,
-            .cancelled => .cancelled,
+            .canceled => .canceled,
         };
         transitionOperation(job, operation, next_state);
         // Archive credentials are needed only while a worker may still be
@@ -3558,7 +3559,7 @@ pub const Manager = struct {
                     enqueueReady(job, dependent_index);
                 }
             }
-        } else if (result == .failed or result == .skipped or result == .cancelled) {
+        } else if (result == .failed or result == .skipped or result == .canceled) {
             self.propagateUnmetDependencies(job, operation_index);
         }
         if (pause_after and
@@ -3811,8 +3812,8 @@ pub const Manager = struct {
                 .completed_with_errors
             else
                 .failed;
-        } else if (counts[@backingInt(OperationState.cancelled)] != 0) {
-            job.state = .cancelled;
+        } else if (counts[@backingInt(OperationState.canceled)] != 0) {
+            job.state = .canceled;
         } else {
             job.state = .completed;
         }
@@ -4290,7 +4291,7 @@ test "terminal job retirement removes stale discovery queue entries" {
     try manager.queueJob(job_id);
     try manager.cancelJob(job_id);
 
-    try std.testing.expectEqual(JobState.cancelled, manager.jobState(job_id).?);
+    try std.testing.expectEqual(JobState.canceled, manager.jobState(job_id).?);
     try std.testing.expect(manager.retireTerminalJob(job_id));
     try std.testing.expect(manager.dispatchDiscovery() == null);
 }
@@ -4322,7 +4323,7 @@ test "terminal job retirement preserves queued discovery after an advanced head"
     _ = try manager.addOperation(retired_job, .publish);
     try manager.queueJob(retired_job);
     try manager.cancelJob(retired_job);
-    try std.testing.expectEqual(JobState.cancelled, manager.jobState(retired_job).?);
+    try std.testing.expectEqual(JobState.canceled, manager.jobState(retired_job).?);
 
     // Consume the terminal first entry while leaving the paused second entry
     // queued. This advances the queue head without dispatching retained work.

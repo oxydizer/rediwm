@@ -249,7 +249,7 @@ fn uploadAndSend(self: *Encoder, hardware: vaapi.Hardware) !void {
     const surface = allocated.?;
     if (av.av_hwframe_get_buffer(hardware.frames, surface, 0) < 0) return error.CannotEncodeVideo;
     if (av.av_hwframe_transfer_data(surface, self.frame, 0) < 0) return error.CannotEncodeVideo;
-    // The transfer moves the pixels; timing and colour travel on the
+    // The transfer moves the pixels; timing and color travel on the
     // surface frame itself.
     surface.pts = self.frame.pts;
     surface.duration = self.frame.duration;

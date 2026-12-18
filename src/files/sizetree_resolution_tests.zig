@@ -477,7 +477,7 @@ test "sizetree reschedules resolution on node allocation failure" {
     }
 }
 
-test "sizetree skips queued jobs cancelled by stop or forget" {
+test "sizetree skips queued jobs canceled by stop or forget" {
     const a = std.testing.allocator;
     const svc = try Service.create(a, 0, auto);
     defer svc.destroy();
@@ -507,7 +507,7 @@ test "sizetree skips queued jobs cancelled by stop or forget" {
     try std.testing.expectEqual(@as(usize, 2), svc.queued_count);
 }
 
-test "sizetree ignores cancelled in-flight results without touching another subtree" {
+test "sizetree ignores canceled in-flight results without touching another subtree" {
     const a = std.testing.allocator;
     const svc = try Service.create(a, 0, auto);
     defer svc.destroy();
@@ -681,7 +681,7 @@ test "sizetree rejects mutation hub attachment after measurement starts" {
     try std.testing.expect(svc.mutation_hub == null);
 }
 
-test "sizetree overlapping mutation deliveries advance watermark only after final acknowledgement" {
+test "sizetree overlapping mutation deliveries advance watermark only after final acknowledgment" {
     var hub: @import("mutation_hub.zig").Hub = undefined;
     try hub.init();
     defer hub.deinit();

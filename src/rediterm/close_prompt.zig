@@ -1,5 +1,4 @@
 //! Modal confirmation for closing a terminal tab or window with running jobs.
-const std = @import("std");
 const c = @import("c_gfx");
 const ui = @import("ui");
 const tr = @import("i18n").tr;
@@ -16,13 +15,13 @@ const footer_actions = [_]Footer.Action{
     .{ .id = .close, .role = .primary, .destructive = true },
     .{ .id = .cancel, .role = .cancel },
 };
-const frame = ui.widgets.dialog;
+const Confirmation = ui.widgets.dialog.Confirmation;
 const button = ui.widgets.button;
 const shell = ui.cairo;
 
 pub const Prompt = struct {
     target: ?Target = null,
-    root: Widget = .{ .kind = .container, .gap = 8 },
+    root: Widget = .{ .kind = .container, .gap = Confirmation.options.gap },
     buttons: [2]Widget = undefined,
     input: ui.input.Dispatcher = .{},
     answer: ?Action = null,
@@ -80,7 +79,7 @@ pub const Prompt = struct {
     fn actionButton(self: *Prompt, action: Action, label: []const u8) Widget {
         return .{
             .width = .{ .flex = 1 },
-            .height = .{ .fixed = 34 },
+            .height = .{ .fixed = Confirmation.options.height },
             .kind = .{ .button = .{
                 .label = label,
                 .destructive = action == .close,
@@ -119,7 +118,7 @@ pub const Prompt = struct {
     }
 
     pub fn handleButton(self: *Prompt, app: *App, pressed: bool) void {
-        const box = self.arrange(app);
+        const box = self.arrange(app).footer;
         const x: f32 = @floatCast(app.mouse_x - box.x);
         const y: f32 = @floatCast(app.mouse_y - box.y);
         if (pressed) {
@@ -131,7 +130,7 @@ pub const Prompt = struct {
     }
 
     pub fn motion(self: *Prompt, app: *App) void {
-        const box = self.arrange(app);
+        const box = self.arrange(app).footer;
         self.input.pointerMotion(&self.root, @floatCast(app.mouse_x - box.x), @floatCast(app.mouse_y - box.y));
         repaint(app);
     }
@@ -146,13 +145,10 @@ pub const Prompt = struct {
     pub fn render(self: *Prompt, app: *App, cr: *c.cairo_t) void {
         const target = self.target orelse return;
         self.followOrder(target);
-        const box = self.arrange(app);
-        shell.setSource(cr, frame.backdropColor());
-        c.cairo_paint(cr);
-        var layer = shell.Layer.beginVisible(cr, box) orelse return;
+        const prompt = self.arrange(app);
+        prompt.paint(cr, tr("Close terminal session?"), tr("Running jobs will end."));
+        var layer = shell.Layer.beginVisible(cr, prompt.footer) orelse return;
         defer layer.finish();
-        frame.paintFrame(&layer.renderer, layer.local());
-        paintWarning(&layer.renderer, box.w - 32);
         self.buttonFor(.cancel).kind.button.label = tr("Cancel");
         self.buttonFor(.close).kind.button.label = closeLabel(target);
         const previous = ui.input.active_dispatcher;
@@ -161,37 +157,12 @@ pub const Prompt = struct {
         ui.paint.paint(&self.root, &layer.renderer);
     }
 
-    fn arrange(self: *Prompt, app: *const App) shell.Rect {
-        const w: f32 = @floatFromInt(app.w);
-        const h: f32 = @floatFromInt(app.h);
-        const width = @min(384, w - 16);
-        const height: f32 = 100;
-        const row_width = @min(272, width - 32);
-        ui.arrange.arrange(&self.root, width - row_width - 16, height - 48, row_width, 34);
-        return .{ .x = (w - width) / 2, .y = @max(0, (h - height) / 2), .w = width, .h = height };
+    fn arrange(self: *Prompt, app: *const App) Confirmation {
+        const prompt = Confirmation.centered(app.w, app.h);
+        ui.arrange.arrange(&self.root, 0, 0, prompt.footer.w, prompt.footer.h);
+        return prompt;
     }
 };
-
-fn paintWarning(renderer: *ui.paint.Renderer, width: f32) void {
-    const size = shell.textSize();
-    const line_height = @min(22, size + 4);
-    var style: ui.layout.TextStyle = .{
-        .content = tr("Running jobs will end."),
-        .font_size = size,
-        .weight = 600,
-        .color = ui.theme.global.window_fg,
-    };
-    const full_text = style.content;
-    while (renderer.textWidth(style) > width) {
-        const end = std.mem.lastIndexOfScalar(u8, style.content, ' ') orelse break;
-        style.content = style.content[0..end];
-    }
-    renderer.drawText(16, 6, width, line_height, style);
-    if (style.content.len < full_text.len) {
-        style.content = std.mem.trimStart(u8, full_text[style.content.len..], " ");
-        renderer.drawText(16, 6 + line_height, width, line_height, style);
-    }
-}
 
 fn closeLabel(target: Target) []const u8 {
     return switch (target) {

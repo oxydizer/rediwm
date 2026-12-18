@@ -53,7 +53,7 @@ pub const PointerGesturesV1 = extern struct {
         pointer_gestures: *PointerGesturesV1,
         seat: *wlr.Seat,
         time_msec: u32,
-        cancelled: bool,
+        canceled: bool,
     ) callconv(.c) void, c.wlr_pointer_gestures_v1_send_swipe_end);
     pub const sendSwipeEnd = wlr_pointer_gestures_v1_send_swipe_end;
 
@@ -80,7 +80,7 @@ pub const PointerGesturesV1 = extern struct {
         pointer_gestures: *PointerGesturesV1,
         seat: *wlr.Seat,
         time_msec: u32,
-        cancelled: bool,
+        canceled: bool,
     ) callconv(.c) void, c.wlr_pointer_gestures_v1_send_pinch_end);
     pub const sendPinchEnd = wlr_pointer_gestures_v1_send_pinch_end;
 
@@ -96,7 +96,7 @@ pub const PointerGesturesV1 = extern struct {
         pointer_gestures: *PointerGesturesV1,
         seat: *wlr.Seat,
         time_msec: u32,
-        cancelled: bool,
+        canceled: bool,
     ) callconv(.c) void, c.wlr_pointer_gestures_v1_send_hold_end);
     pub const sendHoldEnd = wlr_pointer_gestures_v1_send_hold_end;
 };

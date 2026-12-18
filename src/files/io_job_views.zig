@@ -30,7 +30,7 @@ pub const RowState = enum(u8) {
     done,
     failed,
     skipped,
-    cancelled,
+    canceled,
 };
 
 pub const Row = struct {

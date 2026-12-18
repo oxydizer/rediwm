@@ -383,14 +383,14 @@ fn handleFrame(listener: *wl.Listener(void)) void {
 }
 
 /// Lifts a finger: a client gets up (or cancel), the emulated pointer a release.
-fn endPoint(self: *Self, index: usize, time_msec: u32, cancelled: bool) void {
+fn endPoint(self: *Self, index: usize, time_msec: u32, canceled: bool) void {
     const input = self.input;
     const point = self.points[index];
     self.points[index] = self.points[self.point_count - 1];
     self.point_count -= 1;
     switch (point.route) {
         .client => {
-            if (cancelled) {
+            if (canceled) {
                 if (input.seat.touchGetPoint(point.seat_id)) |wlr_point| {
                     input.seat.touchNotifyCancel(wlr_point.client);
                     // Cancel ends every touch of that client.
@@ -421,7 +421,7 @@ fn cancelDevicePoints(self: *Self, device: *wlr.InputDevice) void {
     var i: usize = self.point_count;
     while (i > 0) {
         i -= 1;
-        // Cancelling a client's touch can end several points at once.
+        // Canceling a client's touch can end several points at once.
         if (i >= self.point_count) continue;
         if (self.points[i].device == device) self.endPoint(i, 0, true);
     }

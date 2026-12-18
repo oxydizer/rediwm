@@ -25,7 +25,7 @@ test "a snapshot seeds jobs, their history and the aligned total" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), s.fraction.?, 0.001);
 }
 
-test "changes update, retire into done, and cancelled jobs are not kept" {
+test "changes update, retire into done, and canceled jobs are not kept" {
     var m: Model = .{};
     _ = try m.applyLine(a,
         \\{"version":1,"event":"snapshot","sequence":1,"jobs":[{"id":1,"state":"running","total_bytes":10},{"id":2,"state":"running"}]}

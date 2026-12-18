@@ -138,6 +138,13 @@ pub fn Ring(comptime T: type, comptime capacity: usize) type {
     };
 }
 
+const QueuedControl = struct {
+    command: Command,
+    // A resource release must follow the already-admitted copy that will
+    // take ownership of it, even when both are queued before a drain.
+    prior_staged_submit: ?JobId = null,
+};
+
 /// A window slot's identity and lifecycle in one atomic word, so that
 /// registering and closing a window take no lock and cannot race a reuse of
 /// the slot (ABA): `(id << 2) | state`, and 0 means free.
@@ -165,7 +172,7 @@ const WindowSlot = struct {
     /// (closing -> free) under it. Every other field is guarded by the mutex.
     word: std.atomic.Value(u64) = .init(0),
     normal_commands: Ring(Command, command_capacity_per_window) = .{},
-    control_commands: Ring(Command, control_capacity_per_window) = .{},
+    control_commands: Ring(QueuedControl, control_capacity_per_window) = .{},
     /// Replies waiting for the window, and slots reserved for requests
     /// still in flight. Together at most `reply_slots_per_window`.
     replies: Ring(ReplyEvent, reply_slots_per_window) = .{},
@@ -217,7 +224,7 @@ pub const Service = struct {
     closed_windows: Ring(WindowId, max_windows) = .{},
     closed_overflow: bool = false,
     external_ids: [max_external_consumers]u64 = @splat(0),
-    /// Signalled with every table change, for the endpoint thread (S6b).
+    /// Signaled with every table change, for the endpoint thread (S6b).
     external_wake_fd: std.posix.fd_t = -1,
     /// Pause, resume and cancel from external subscribers. Guarded by the
     /// mutex; taken before the windows' queues, being few and small.
@@ -238,6 +245,8 @@ pub const Service = struct {
     /// Results of endpoint clients' transfers, until their connection takes
     /// them (`io_job_results.zig`). Guarded by the mutex.
     results: io_job_results.Store = .{},
+    /// Cut clipboard results are consumed by the submitting window.
+    cut_results: io_job_results.Store = .{},
     stopping: std.atomic.Value(bool) = .init(false),
     /// An endpoint client's conflict waits for a person and no window is
     /// open: the UI thread opens one that shows only the dialog. Written by
@@ -280,6 +289,7 @@ pub const Service = struct {
         for (self.external_ids) |id| std.debug.assert(id == 0);
         std.debug.assert(self.pending_normal_commands == 0);
         self.results.deinit();
+        self.cut_results.deinit();
         // Submits the coordinator never took (it did not run): their
         // payloads are still owned here.
         while (self.external_submits.pop()) |routed| {
@@ -298,7 +308,7 @@ pub const Service = struct {
         return self.command_wake_fd;
     }
 
-    /// Shared process-wide wake descriptor, signalled when any job record changes.
+    /// Shared process-wide wake descriptor, signaled when any job record changes.
     pub fn updateWakeFd(self: *const Service) std.posix.fd_t {
         return self.update_wake_fd;
     }
@@ -373,8 +383,8 @@ pub const Service = struct {
     }
 
     /// Called only by the service coordinator. Commands are selected
-    /// round-robin across windows; control commands precede normal commands
-    /// within each window.
+    /// round-robin across windows; controls precede normal commands within
+    /// each window except a resource release waiting for its staged copy.
     pub fn tryReceiveCommand(self: *Service) ?RoutedCommand {
         self.lock();
         defer self.unlock();
@@ -413,6 +423,27 @@ pub const Service = struct {
         return self.external_submits.pop();
     }
 
+    fn stagedSubmitForResource(slot: *const WindowSlot, resource_id: ResourceId) ?JobId {
+        const queue = &slot.normal_commands;
+        for (0..queue.count) |offset| {
+            const command = &queue.items[(queue.head + offset) % queue.items.len];
+            if (command.kind != .submit_job) continue;
+            const payload = command.payload orelse continue;
+            if (payload.data == .transfer and payload.data.transfer.staging_resource_id == resource_id)
+                return command.job_id;
+        }
+        return null;
+    }
+
+    fn hasQueuedSubmit(slot: *const WindowSlot, job_id: JobId) bool {
+        const queue = &slot.normal_commands;
+        for (0..queue.count) |offset| {
+            const command = &queue.items[(queue.head + offset) % queue.items.len];
+            if (command.kind == .submit_job and command.job_id == job_id) return true;
+        }
+        return false;
+    }
+
     /// Caller holds the lock.
     fn popWindowCommand(self: *Service) ?RoutedCommand {
         for (0..max_windows) |_| {
@@ -423,10 +454,18 @@ pub const Service = struct {
             if (word == 0) continue;
             const window_id = slotId(word);
 
-            if (slot.control_commands.pop()) |command| {
-                const routed = RoutedCommand{ .window_id = window_id, .command = command };
-                self.recycleClosedSlot(slot);
-                return routed;
+            if (slot.control_commands.count != 0) {
+                const head = slot.control_commands.items[slot.control_commands.head];
+                const blocked = if (head.prior_staged_submit) |job_id|
+                    hasQueuedSubmit(slot, job_id)
+                else
+                    false;
+                if (!blocked) {
+                    const control = slot.control_commands.pop().?;
+                    const routed = RoutedCommand{ .window_id = window_id, .command = control.command };
+                    self.recycleClosedSlot(slot);
+                    return routed;
+                }
             }
             if (slot.normal_commands.pop()) |command| {
                 self.pending_normal_commands -= 1;
@@ -466,8 +505,14 @@ pub const Service = struct {
                 signalWake(self.update_wake_fd);
                 return;
             } else {
-                if (!slot.control_commands.push(command.*))
-                    return error.ControlQueueFull;
+                const prior_staged_submit = if (command.kind == .dispose_resource)
+                    stagedSubmitForResource(slot, command.resource_id)
+                else
+                    null;
+                if (!slot.control_commands.push(.{
+                    .command = command.*,
+                    .prior_staged_submit = prior_staged_submit,
+                })) return error.ControlQueueFull;
             },
             .normal => {
                 if (slot.normal_commands.count == command_capacity_per_window)
@@ -552,12 +597,22 @@ pub const Service = struct {
 
     /// Fail-fast table read for a window (UI thread). See
     /// `io_job_table.Table.fetch` for the ordering and resync contract.
-    fn fetchChanges(self: *Service, window_id: WindowId, out: []JobRecord) !FetchResult {
+    fn fetchChanges(self: *Service, window_id: WindowId, out: []JobRecord, cut_results: ?[]?*io_job_results.Results) !FetchResult {
         if (!self.tryLock()) return error.ServiceBusy;
         defer self.unlock();
         const slot = self.findSlot(window_id) orelse return error.WindowClosed;
         const index = self.ensureConsumer(slot, window_id);
-        return self.table.fetch(index, out);
+        const fetched = self.table.fetch(index, out);
+        if (cut_results) |results| {
+            std.debug.assert(results.len == out.len);
+            for (out[0..fetched.count], results[0..fetched.count]) |record, *result| {
+                result.* = if (record.origin_window_id == window_id and record.state.isTerminal())
+                    self.cut_results.take(record.id, window_id)
+                else
+                    null;
+            }
+        }
+        return fetched;
     }
 
     fn copyRateHistory(self: *Service, window_id: WindowId, job_id: JobId, out: []u64) !usize {
@@ -584,6 +639,7 @@ pub const Service = struct {
     pub const getJobRecord = records.getJobRecord;
     pub const appendRateSample = records.appendRateSample;
     pub const storeResults = records.storeResults;
+    pub const storeCutResults = records.storeCutResults;
 
     /// Marks the window closing with one compare-and-swap. Takes no lock,
     /// cannot fail and never waits, so window teardown cannot stall the UI
@@ -619,6 +675,7 @@ pub const Service = struct {
         if (slot.normal_commands.count != 0 or slot.control_commands.count != 0)
             return;
         self.table.detach(self.slotIndex(slot));
+        self.cut_results.dropOrigin(slotId(slot.word.load(.acquire)));
         if (!self.closed_windows.push(slotId(slot.word.load(.acquire)))) self.closed_overflow = true;
         slot.reset();
         signalWake(self.command_wake_fd);
@@ -786,7 +843,13 @@ pub const Handle = struct {
     /// outcomes first. Fails fast with `ServiceBusy`; retry on a later
     /// event-loop iteration (threading §3).
     pub fn fetchChanges(self: Handle, out: []JobRecord) !FetchResult {
-        return self.service.fetchChanges(self.window_id, out);
+        return self.service.fetchChanges(self.window_id, out, null);
+    }
+
+    /// Takes the owned cut results alongside terminal job records, under
+    /// the same fail-fast lock. The caller destroys each non-null result.
+    pub fn fetchChangesWithCutResults(self: Handle, out: []JobRecord, results: []?*io_job_results.Results) !FetchResult {
+        return self.service.fetchChanges(self.window_id, out, results);
     }
 
     /// The next reply to one of this window's requests, or null. The caller

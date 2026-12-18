@@ -82,7 +82,7 @@ pub fn resolve(outline: Outline, width: f64, height: f64, density: f64) Resolved
 }
 
 /// Resolve a frame outline only while its fixed cuts fit. Clamping alone can
-/// turn a raised title step back towards a corner without crossing an edge,
+/// turn a raised title step back toward a corner without crossing an edge,
 /// leaving a technically simple polygon with a folded-looking rim.
 pub fn resolveFitting(outline: Outline, width: f64, height: f64, density: f64) ?Resolved {
     for (outline.points[0..outline.count], 0..) |point, i| {
@@ -92,7 +92,7 @@ pub fn resolveFitting(outline: Outline, width: f64, height: f64, density: f64) ?
             const end_value = next[axis];
             if (!start_value.percent and start_value.value * density > length) return null;
             // An edge joining fixed cuts at opposite ends must not reverse.
-            // Check neighbours, not all anchors: cuts on different rows may
+            // Check neighbors, not all anchors: cuts on different rows may
             // overlap in x without interfering with each other (likewise y).
             if (!start_value.percent and !end_value.percent and start_value.far != end_value.far and
                 (@as(f64, start_value.value) + end_value.value) * density > length) return null;
@@ -152,7 +152,7 @@ pub fn saturatedRun(device_distance: f32) usize {
 
 /// What the outline looks like inside the box (`x`, `y`, `w`, `h`) grown by
 /// `margin`: the edges that reach it, clipped to it and measured from its
-/// origin, and whether its centre is inside. A raster of the outline within
+/// origin, and whether its center is inside. A raster of the outline within
 /// `margin` of the box, drawn from the box's origin, is the same while this is:
 /// a corner keeps its key when the frame is resized, as far-edge anchors move
 /// with the corner.

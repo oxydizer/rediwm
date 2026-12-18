@@ -88,13 +88,23 @@ https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/desktop.png" alt="Desktop with sticky notes, drives and the Clock app kept on top" width="100%" />
-      <h3>No black screens</h3>
-      From the Plymouth splash to the greeter, then to your desktop and back to the greeter at logout, the display never goes black. HDR10 displays start in HDR from the first frame.
+      <h3>A seamless start</h3>
+      With Plymouth and the RediWM display manager, the boot splash, greeter and desktop can hand off without a black flash. The handoff also supports HDR on compatible setups.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Build your own theme</h3>
+      The native <a href="docs/wiki/Theme.md#making-a-theme-the-theme-editor">Theme Editor</a> edits colors, lighting and relief. See changes on sample controls or in a separate RediWM preview session before applying the theme to your desktop.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Find files without knowing the name</h3>
+      Filter Files by modified date, location or size, with or without a name. Active filters and the result count stay visible in the status bar.
     </td>
   </tr>
 </table>
 
-Also new: the **Clock** app, **Always on Top** (Firefox Picture-in-Picture stays on top on its own), **sticky notes**, drag and drop on the desktop, hardware video encoding in the recorder, the **Phinger Neumorph** cursors, and real-time scheduling for a more responsive compositor. Read the [full release notes](https://github.com/oxydizer/rediwm/releases/latest).
+Also new: the **Clock** app with up to four world clocks in the taskbar calendar, the Editor’s sliding Find and Replace drawer, **Always on Top** (Firefox Picture-in-Picture stays on top on its own), **sticky notes**, drag and drop on the desktop, hardware video encoding in the recorder, the **Phinger Neumorph** cursors, opt-in [clipboard history](docs/wiki/Using-RediWM.md#clipboard-history), and background session logging and settings writes to reduce stalls under disk load. Read the [full release notes](https://github.com/oxydizer/rediwm/releases/latest).
 
 <a name="features"></a>
 ## Features
@@ -102,10 +112,10 @@ Also new: the **Clock** app, **Always on Top** (Firefox Picture-in-Picture stays
 ### Window management
 
 - **Classic and Canvas:** freely arrange, resize and overlap windows. Canvas adds pan, zoom and Panorama Mode.
-- **Tiling:** organise windows automatically for a more structured workflow.
+- **Tiling:** organize windows automatically for a more structured workflow.
 - **Scrolling:** move through a scrollable strip of windows.
 - **Split Mode:** use different window management modes on the same monitor.
-- **Border controls and the window grid:** snap, maximize and minimize from the window frame, or with <kbd>Super</kbd>+click.
+- **Border controls and the window grid:** snap, maximize and minimize from the window frame, or open the keypad-ordered grid with <kbd>Super</kbd>+click. In Scrolling mode, use a neighboring window’s rim to swap or stack it without taking keyboard focus. Drag the shared divider to resize adjacent tiles together.
 - **Tabs and stacking:** tabs from different RediWM apps share one window. Any window can stay Always on Top or float.
 - **Window interactions:** linear, circular or cover-flow window switching, window zoom and custom animations.
 
@@ -114,7 +124,7 @@ Also new: the **Clock** app, **Always on Top** (Firefox Picture-in-Picture stays
 <table width="100%">
   <tr>
     <td width="33%" valign="top"><h3>Desktop shell</h3>Taskbar with live previews, Start menu, launcher, dock, desktop icons, drives and sticky notes, plus graphical settings, all designed together.</td>
-    <td width="34%" valign="top"><h3>Boot, lock and login</h3>Plymouth splash themes, the optional <code>rediwm-dm</code> display manager and greeter, PAM authentication and screen locking, with no black frame between them.</td>
+    <td width="34%" valign="top"><h3>Boot, lock and login</h3>Plymouth splash themes, the optional <code>rediwm-dm</code> display manager and greeter, PAM authentication and screen locking, with a flicker-free handoff on supported setups.</td>
     <td width="33%" valign="top"><h3>Notifications</h3>Notification actions, images and do-not-disturb controls.</td>
   </tr>
   <tr>
@@ -124,7 +134,7 @@ Also new: the **Clock** app, **Always on Top** (Firefox Picture-in-Picture stays
   </tr>
 </table>
 
-Keep using your favourite Wayland and Xwayland applications. RediWM also supports tools such as `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc`, `playerctl` and docks.
+Keep using your favorite Wayland and Xwayland applications. RediWM also supports tools such as `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc`, `playerctl` and docks.
 
 <a name="built-in-apps"></a>
 ## 📦 Native applications
@@ -137,7 +147,7 @@ RediWM comes with its own applications, built on a shared UI toolkit and visual 
 | Terminal emulator | Video player | Torrent client |
 | Text editor | Image viewer | System monitor |
 | Calculator | PDF viewer | Settings |
-| Clock | Screen recorder | Theme installer |
+| Clock | Screen recorder | Theme Editor and theme installer |
 
 The [Apps and Services](docs/wiki/Apps-and-Services.md) page describes each application, including Clock and sticky notes.
 
@@ -171,7 +181,9 @@ The [Apps and Services](docs/wiki/Apps-and-Services.md) page describes each appl
 <a name="themes"></a>
 ## 🎨 Make it your desktop
 
-Choose from twenty themes, from soft relief and glass to retro, and adjust window decorations, materials, cursors and animations in Settings or the configuration file. Each relief theme has a matching boot splash.
+Choose from bundled themes ranging from soft relief and glass to retro, and adjust decorations, cursors and animations in Settings. Open **Theme Editor** from the launcher to build or remix a theme. Edit visually or in TOML, and use **Preview session** to try the draft without changing your active theme. See the [theme guide](docs/wiki/Theme.md#making-a-theme-the-theme-editor).
+
+[![Theme Editor with a live widget preview](docs/screenshots/theme-editor.png)](docs/screenshots/theme-editor.png)
 
 <table align="center" width="100%">
   <tr>
@@ -269,7 +281,7 @@ RediWM is developed as an integrated desktop rather than a collection of indepen
 | Automation | JSON IPC via `rediwm-msg` |
 | Platforms | Linux and FreeBSD |
 
-The integrated session does **not** mean all applications share the compositor's process. The file manager, terminal, calculator and other native applications run independently.
+The compositor and built-in shell still share one process. The separate `rediwm-session` supervisor manages the session and writes its logs off the compositor’s event loop. The integrated session does **not** mean all applications share the compositor's process. The file manager, terminal, calculator and other native applications run independently.
 
 See the [renderer measurements and qualification status](docs/plans/rendering-backend.md), [testing documentation](TESTING.md) and [security design](SECURITY.md) for technical details.
 
@@ -342,11 +354,12 @@ For alternative prefixes and distribution packages, refer to [installation layou
 | Keys | Action |
 | :--- | :--- |
 | <kbd>Super</kbd> + <kbd>Space</kbd> | Open the centred launcher |
+| <kbd>Super</kbd> + <kbd>V</kbd> | Open [clipboard history](docs/wiki/Using-RediWM.md#clipboard-history) when enabled |
 | <kbd>Super</kbd> + <kbd>T</kbd> / <kbd>E</kbd> / <kbd>B</kbd> | Terminal / Files / browser |
 | <kbd>Super</kbd> + <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>M</kbd> | Close / fullscreen / maximise |
 | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>arrows</kbd> | Tile to halves and quarters |
 | <kbd>Super</kbd> + click, <kbd>Super</kbd> + <kbd>G</kbd> | Open the window grid |
-| <kbd>Super</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Slide to the neighbouring desktop |
+| <kbd>Super</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Slide to the neighboring desktop |
 | <kbd>Super</kbd> + <kbd>Ctrl</kbd> + <kbd>arrows</kbd> | Focus the window in that direction |
 | <kbd>Super</kbd> + <kbd>P</kbd> | Toggle Panorama Mode |
 | <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows |
@@ -363,7 +376,7 @@ The media keys control the active player. Configure shortcuts in `[keybinds]` an
 <a name="configuration"></a>
 ## 🎛️ Configuration
 
-Personalise the desktop in Settings or edit its TOML configuration file:
+Personalize the desktop in Settings or edit its TOML configuration file:
 
 ```text
 $XDG_CONFIG_HOME/rediwm/config.toml
@@ -459,4 +472,4 @@ Fonts: **Manrope** and **JetBrains Mono** (SIL OFL 1.1). Cursor themes: **Phinge
 <a name="license"></a>
 ### License
 
-Original RediWM code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Bundled fonts (`assets/fonts`) retain their SIL OFL 1.1 licence and bundled cursors (`assets/cursors`) retain CC BY-SA 4.0.
+Original RediWM code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Bundled fonts (`assets/fonts`) retain their SIL OFL 1.1 license and bundled cursors (`assets/cursors`) retain CC BY-SA 4.0.

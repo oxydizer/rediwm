@@ -17,7 +17,7 @@ struct rediwm_glass_info {
   struct rediwm_buffer *target;
   struct rediwm_glass_region *region; // NULL for shell effects
   float sigma;      // Gaussian sigma, logical px, before any zoom
-  float saturation; // 1 leaves colours unchanged
+  float saturation; // 1 leaves colors unchanged
   float opacity;
   float radius;     // logical px; a window's effect takes the window's shape instead
   // Unique for the effect's life (a node address can be reused).

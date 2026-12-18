@@ -340,7 +340,12 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     errdefer if (!coordinator_ready) service.deinit();
 
     var coordinator: io_coordinator_mod.Coordinator = undefined;
-    try coordinator.init(a, init.io, &service);
+    try coordinator.initWithAddress(
+        a,
+        init.io,
+        &service,
+        init.minimal.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse "",
+    );
     coordinator_ready = true;
     defer {
         coordinator.deinit();

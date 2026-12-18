@@ -121,7 +121,7 @@ pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
 
 /// The frame on its way from the dock icon it was launched from (`amount` 0)
 /// to its place at `x`, `y` and tree zoom `rest_zoom` (`amount` 1): the icon's
-/// square grows into the frame, centre to centre, keeping the frame's aspect.
+/// square grows into the frame, center to center, keeping the frame's aspect.
 pub fn launchGrowth(toplevel: *const Toplevel, origin: LaunchOrigin, x: i32, y: i32, rest_zoom: f64, amount: f32) struct { x: i32, y: i32, zoom: f64 } {
     const world = &toplevel.server.world;
     const amount_f: f64 = amount;

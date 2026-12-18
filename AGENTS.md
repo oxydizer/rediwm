@@ -14,6 +14,7 @@ Tests: `TESTING.md`. Where code lives: [source map](docs/agent-notes/map.md).
 
 ## Working rules
 
+* Use American English consistently in user-facing text, documentation, comments and internal identifiers. Preserve external names, protocol identifiers, third-party content and compatibility keys. See [spelling exceptions](docs/american-english.md).
 * Create development worktrees under ~/Projects/rediwm-<feature> on
   permanent storage. Never use /tmp, /var/tmp or other temporary storage
   for development worktrees. On the development machine, /tmp is tmpfs.
@@ -25,6 +26,18 @@ Tests: `TESTING.md`. Where code lives: [source map](docs/agent-notes/map.md).
 * Tool use is costly: no tight polling (wait 15–30 s between checks of long
   operations), batch checks, don't re-read unchanged files.
 * Add tests only when really needed or asked; prefer extending existing ones.
+* **Target widgets by identity in UI tests.** When adding or changing a test
+  that clicks, hovers or drags a widget, resolve it from the current widget
+  tree. Use a stable widget ID or name and scope it to its panel, window or
+  parent. Do not use a fixed screen position, row index or translated label
+  as the target. Use the semantic click helper if it covers the interaction.
+  When real pointer input matters, take the point from the widget's current
+  visible bounds. Read the tree again after an action that can change layout.
+  A missing, hidden or ambiguous target should fail the test with a useful
+  message. If the required widget or bounds are missing from the tree, expose
+  them instead of adding a coordinate fallback. For tests of geometry itself,
+  such as a window edge or empty desktop space, derive points from the live
+  geometry and state what the test is checking.
 * Before finishing: build Debug and `-Doptimize=ReleaseSafe`, run
   `zig build test` and the integration tests for what you touched. Some
   suites fail on HEAD: compare with a `git worktree` of HEAD before calling a
@@ -59,15 +72,15 @@ forwarding files. Keep them out.
   has no callers (check first: a "duplicate" may simply be unused). Expected
   tiny files: C header roots (`src/c/`), build and test roots, wlroots
   bindings, the miniaudio implementation unit.
-* **Names say what a thing is.** Short names allowed: `i j k x y w h`, colour
+* **Names say what a thing is.** Short names allowed: `i j k x y w h`, color
   channels, `a` (allocator), `c` (C), `cr` (cairo), `cc` (control center), `sn`
   (scene nodes), `wl`, `ev`; words and units (`id fd ok ui io os ip up at on to
   by in ms us ns px dx dy`); coordinates and sizes (`sx`, `bw`, `x0`, `py`) and
-  colour pairs (`sr`, `da`, `a8`); type parameters (`T`, `V`, `C`), `v4`/`v6`,
+  color pairs (`sr`, `da`, `a8`); type parameters (`T`, `V`, `C`), `v4`/`v6`,
   `db`, and `b` for `*std.Build`. Name magic numbers (poll slots, program bits),
   and name test values by their role, not `a`, `b`, `p1`.
 * **Refactor in steps** that can be reviewed and reverted alone. Keep
-  behaviour, and list any visible difference in the commit message. Compare
+  behavior, and list any visible difference in the commit message. Compare
   with binaries built before the change (screenshots, protocol traffic), after
   checking that the comparison agrees with itself on one build. For a pure
   rename, check that ReleaseSafe code and data sections stay byte-identical.
@@ -96,8 +109,16 @@ Read [rendering details](docs/agent-notes/rendering.md) before changing scene
 nodes, projection, the output pass, glass, window shapes, chrome, capture, late
 rendering or retained panel painting. Easy to break from outside:
 
-* **Colours are premultiplied** in wlroots/Cairo buffers (`ARGB32` is
-  `0xAARRGGBB`); theme colours are `col.Straight`. Use
+* **Use the active theme for UI colors.** Get each color from the resolved
+  theme token or palette for the surface and state being drawn. This includes
+  text, borders, hover and focus states, and effects such as projected rims
+  and moving focus indicators. Reuse the appropriate token and honor app or
+  widget overrides. If no token fits, add a named token with defaults in the
+  theme, not a literal RGB, RGBA or hex value in a painter or shader. Pass
+  theme colors to shaders as parameters. Test theme-dependent changes with
+  contrasting themes or accents so a fixed color cannot pass unnoticed.
+* **Colors are premultiplied** in wlroots/Cairo buffers (`ARGB32` is
+  `0xAARRGGBB`); theme colors are `col.Straight`. Use
   `col.createRect`/`setRect` and `Straight.argb()`/`Premul.argb()`. White
   border edges suggest a mix-up.
 * **A reused buffer still holds an earlier frame:** paint every pixel, and

@@ -133,7 +133,7 @@ rediwm-msg --raw '{"version":1,"command":"get_theme"}'
 echo '{"version":1,"command":"set_dnd","params":{"enabled":true}}' | rediwm-msg --raw
 ```
 
-## Exit behaviour
+## Exit behavior
 
 Bad arguments print an error and exit 1. A compositor `Err` is printed and
 the exit code is nonzero. With no socket it tells you to set `REDIWM_SOCKET`

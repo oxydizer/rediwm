@@ -1,4 +1,4 @@
-//! Gold outline dot in its own buffer above a credential field.
+//! Themed outline dot in its own buffer above a credential field.
 const std = @import("std");
 const sn = @import("node.zig");
 const ui = @import("ui");
@@ -23,7 +23,7 @@ pub fn ownsKeys(server: *Server, kind: std.meta.Tag(shell.ShellTarget)) bool {
 
 pub const Trace = struct {
     node: *sn.Buffer,
-    shown: ?struct { box: Box, phase: f32 } = null,
+    shown: ?struct { box: Box, phase: f32, color: [4]f32 } = null,
 
     pub const Box = struct { x: f32, y: f32, w: f32, h: f32, radius: f32, scale: f32 };
 
@@ -58,7 +58,9 @@ pub const Trace = struct {
             return false;
         }
         const phase = anim.outlinePhase(now);
-        if (self.shown) |old| if (old.phase == phase and std.meta.eql(old.box, box)) return true;
+        const palette = ui.theme.shellPalette();
+        const color = palette.fieldFocusColor();
+        if (self.shown) |old| if (old.phase == phase and std.meta.eql(old.box, box) and std.meta.eql(old.color, color)) return true;
         const x = @floor(box.x);
         const y = @floor(box.y);
         const w: i32 = @intFromFloat(@ceil(box.x + box.w - x));
@@ -69,12 +71,13 @@ pub const Trace = struct {
         };
         defer buf.base.drop();
         var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, box.scale);
+        renderer.palette = palette;
         ui.widgets.field.paintTrace(&renderer, .{ .x = box.x - x, .y = box.y - y, .w = box.w, .h = box.h }, box.radius, phase);
         buf.publish(self.node, box.scale, null);
         self.node.setDestSize(w, h);
         self.node.node.setPosition(@intFromFloat(x), @intFromFloat(y));
         self.node.node.setEnabled(true);
-        self.shown = .{ .box = box, .phase = phase };
+        self.shown = .{ .box = box, .phase = phase, .color = color };
         return true;
     }
 };

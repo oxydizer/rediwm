@@ -12,7 +12,10 @@ const xdg = @import("../xdg.zig");
 const fromSurface = Toplevel.fromSurface;
 
 pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
-    if (chrome.border_controls) return null;
+    if (chrome.border_controls) {
+        const bounds = toplevel.border_close.bounds orelse return null;
+        return if (bounds.contains(sx, sy)) .close else null;
+    }
     if (!toplevel.onTitle(sx, sy)) return null;
     if (toplevel.verticalChrome()) return toplevel.railLayout().action(sx, sy).controlKind();
     const width = toplevel.chrome_width - toplevel.controlInsets().right;
@@ -45,7 +48,18 @@ pub fn chromeHitAt(toplevel: *Toplevel, sx: f64, sy: f64) ChromeHit {
     const border = chrome.frameBorder();
     const band = chrome.controlBand();
     const resizable = band == 0 or !toplevel.isMaximized();
-    if (resizable) if (resize.detectResizeEdges(sx, sy, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), border, border, band > 0)) |edges| {
+    // The invisible resize reach must not extend across the gutter and cover
+    // a neighboring scrolling tile's visible Border controls.
+    const within_resize_reach = if (band > 0 and toplevel.auto_target != null and toplevel.workspace_id != 0 and
+        @import("../scroll_tiling.zig").scrolling(toplevel.server, toplevel.workspace_id))
+    blk: {
+        const strip = &toplevel.server.world.workspaces.tiler.strips[toplevel.workspace_id - 1];
+        const gap: f64 = @floatFromInt(strip.inner_gap);
+        const width: f64 = @floatFromInt(toplevel.chrome_width);
+        const height: f64 = @floatFromInt(toplevel.chrome_height);
+        break :blk sx >= -gap and sy >= -gap and sx < width + gap and sy < height + gap;
+    } else true;
+    if (resizable and within_resize_reach) if (resize.detectResizeEdges(sx, sy, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), border, border, band > 0)) |edges| {
         return .{ .resize = edges };
     };
     if (band > 0 and toplevel.hasServerDecorations()) {

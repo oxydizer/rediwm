@@ -21,7 +21,7 @@
 # docs/screenshots).
 #
 # Shots: hero start-menu launcher tabs window-grid media desktop files
-#        settings editor clock system-monitor viewer themes
+#        settings editor clock system-monitor viewer theme-editor themes
 set -euo pipefail
 
 if [[ -z "${REDIWM_SOCKET:-}" && -z "${SHOT_ALLOW_ANY_SESSION:-}" ]]; then
@@ -185,6 +185,7 @@ app_shot() {       # app_shot <name> <app-id> [args...]
 shot_files()          { app_shot files rediwm-files "$SHOT_DIR"; }
 shot_editor()         { app_shot editor rediwm-editor ${SHOT_FILE:+"$SHOT_FILE"}; }
 shot_clock()          { app_shot clock rediwm-clock; }
+shot_theme-editor()   { app_shot theme-editor rediwm-theme-editor; }
 shot_system-monitor() { app_shot system-monitor rediwm-monitor; }
 shot_viewer() {
   [[ -n "${SHOT_IMAGE:-}" ]] || { echo "  set SHOT_IMAGE for the viewer shot; skipped" >&2; return; }
@@ -212,7 +213,7 @@ act set_dnd '{"enabled":true}'
 act set_night_light '{"enabled":false,"persist":false}'
 
 shots=("$@")
-[[ ${#shots[@]} -gt 0 ]] || shots=(hero start-menu launcher tabs window-grid media desktop files settings editor clock system-monitor viewer themes)
+[[ ${#shots[@]} -gt 0 ]] || shots=(hero start-menu launcher tabs window-grid media desktop files settings editor clock system-monitor viewer theme-editor themes)
 for s in "${shots[@]}"; do echo ">> $s"; "shot_$s"; done
 
 rediwm-msg reload >/dev/null

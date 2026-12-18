@@ -44,7 +44,8 @@ const updateIcon = panel.updateIcon;
 const menuPalette = panel.menuPalette;
 const StartMenu = @This();
 
-pub const Mode = enum { start, launcher };
+pub const Mode = enum { start, launcher, clipboard };
+clipboard_picker: @import("menu_clipboard.zig").Picker = .{},
 mode: Mode = .start,
 /// The start menu's chosen list (`menu_start.zig`); a query shows results over it.
 view: menu_start.View = .home,
@@ -159,17 +160,7 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
     menu.node_data = .{ .role = .{ .start_menu = menu } };
     scene_data.SceneData.attach(&menu.node_data, &buffer_node.node);
 
-    const snap = server.start_menu_catalog.retainSnapshot();
-    defer snap.release();
-    server.launcher_history.load(server);
-    menu.model.history = &server.launcher_history;
-    try menu.model.bindSnapshot(snap, false);
-    // Nothing pinned or launched yet: start on the full list.
-    if (server.launcher_history.isEmpty()) {
-        menu.view = .all;
-        menu_start.syncCategory(menu);
-    }
-
+    try menu.prepare();
     menu.buildTree();
     menu.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
     menu.syncProjector(anim.nowMs());
@@ -178,7 +169,47 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
     return menu;
 }
 
-/// Project out of the start button in start mode; the centred launcher has
+/// Switching between the launcher and history must never carry a query,
+/// in-flight paste, result selection or pressed widget into the other panel.
+pub fn changeMode(menu: *StartMenu, mode: Mode) void {
+    if (menu.mode == .clipboard or mode == .clipboard) {
+        clipboard.cancelFor(menu);
+        @import("../Keyboard.zig").forgetShellTarget(menu.server, menu);
+        menu.model.deinit();
+        menu.model = Model.init(gpa);
+        menu.query_cursor = 0;
+        menu.query_anchor = null;
+        menu.clipboard_picker = .{};
+        menu.hover_item = null;
+        menu.card_selection = null;
+        menu.drill = null;
+        menu.windows_dirty = false;
+        menu.view = .home;
+        menu.mode = mode;
+        menu.prepare() catch {};
+    } else menu.mode = mode;
+    menu.buildTree();
+    menu.relayout();
+}
+
+fn prepare(menu: *StartMenu) !void {
+    const server = menu.server;
+    if (menu.mode == .clipboard) {
+        menu.clipboard_picker.focus_generation = server.clipboard_history.focus_generation;
+        return;
+    }
+    const snap = server.start_menu_catalog.retainSnapshot();
+    defer snap.release();
+    menu.model.history = &server.launcher_history;
+    try menu.model.bindSnapshot(snap, false);
+    // Nothing pinned or launched yet: start on the full list.
+    if (server.launcher_history.isEmpty()) {
+        menu.view = .all;
+        menu_start.syncCategory(menu);
+    }
+}
+
+/// Project out of the start button in start mode; the centered launcher has
 /// no trigger and keeps its slide.
 fn syncProjector(menu: *StartMenu, now_ms: i64) void {
     const output = @import("../Output.zig").fromWlr(menu.wlr_output) orelse return menu.projector.release();
@@ -216,7 +247,7 @@ pub fn destroy(menu: *StartMenu) void {
 }
 
 /// Both entry points share Start's surface look. Only the taskbar entry point
-/// has an emitter; the centred launcher still uses its own slide.
+/// has an emitter; the centered launcher still uses its own slide.
 pub fn usesStartSurfaceEffects(menu: *const StartMenu) bool {
     return @import("../effects/laser_scene.zig").enabled(menu.server, .start);
 }

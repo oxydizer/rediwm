@@ -230,12 +230,20 @@ config: config_loader.Config = undefined,
 /// The active configuration may temporarily use a different mode.
 persisted_desktop_mode: config_loader.DesktopMode = .canvas,
 config_watcher: ?watcher_mod.ConfigWatcher = null,
+layout_jobs: ?*@import("config_runtime/layout_jobs.zig").Worker = null,
+config_disk: ?*@import("config_runtime/disk.zig").Disk = null,
+setting_order: @import("config_runtime/setting_order.zig").State = .{},
+config_watch_inflight: bool = false,
+config_watch_dirty: bool = false,
 config_generation: u64 = 1,
 config_reload_error: ?[]const u8 = null,
 layout_keyboard: ?*@import("Keyboard.zig") = null,
 /// Keyboard layouts and Fcitx input methods (`input_sources.zig`).
 input_sources: ?*@import("input_sources.zig").Manager = null,
 start_menu_catalog: *applications.Catalog,
+desktop_state_writes: @import("compositor_state_writes.zig").Writer = .{},
+window_sizes: @import("window_sizes.zig").Cache = .{},
+clipboard_history: @import("clipboard_history.zig").History = .{},
 launcher_history: @import("start_menu/history.zig").History = .{},
 /// Memoizes `iconNameForAppId`, which is three linear scans over the whole
 /// desktop-entry catalog (~400 entries here). `syncChrome` calls `iconLookup`
@@ -255,13 +263,13 @@ wallpaper_source: ?[]u8 = null,
 wallpaper_thumb: ?wallpaper_load.Thumb = null,
 /// User-owned public snapshot directory, provisioned by rediwm-dm.
 login_appearance_dir: ?[]u8 = null,
-/// Greeter: the shown account's published HDR outputs, which then decide
-/// over `[[outputs]] hdr` (`output/hdr_login.zig`). Owned by the lock's
+/// Greeter: the shown account's committed modes, scales and HDR settings
+/// (`output/hdr_login.zig`). Owned by the lock's
 /// `greeter_appearance`; null without one.
-greeter_hdr: ?[]const @import("session/login_appearance.zig").OutputHdr = null,
-/// Desktop session: the HDR list last published to the snapshot
-/// (`session/login_hdr.zig`), and the idle source of a pending write.
-login_hdr_published: ?@import("session/login_appearance.zig").HdrList = null,
+greeter_outputs: ?[]const @import("session/login_appearance.zig").LoginOutput = null,
+/// Desktop session: the login snapshot worker and the idle source of
+/// pending output evidence. Only the worker owns the last saved output list.
+login_appearance_writer: ?*@import("session/login_appearance_writer.zig").Writer = null,
 login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,
@@ -313,6 +321,7 @@ bluetooth: ?*@import("bluetooth.zig").Manager = null,
 services: ?*services_mod.Manager = null,
 qt_app_colors: bool = false,
 app_colors: @import("config_runtime/app_colors.zig").State = .{},
+app_float_jobs: @import("app_float_jobs.zig").Manager = .{},
 pending_launches: std.ArrayList(*@import("start_menu/launch.zig").Pending) = .empty,
 layout_autosave: ?*layout_autosave_mod.Autosave = null,
 session: ?*wlr.Session = null,

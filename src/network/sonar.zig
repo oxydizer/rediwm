@@ -1,12 +1,12 @@
 //! A small signal map. Bearings are stable decoration, not physical locations;
-//! only distance from the centre encodes the network's reported strength.
+//! only distance from the center encodes the network's reported strength.
 const std = @import("std");
 const ui = @import("ui");
 const Straight = @import("../color.zig").Straight;
 const Network = @import("manager.zig").Network;
 
 pub const size: f32 = 54;
-const centre = size / 2;
+const center = size / 2;
 const radius: f32 = 27;
 const tau: f32 = 2 * std.math.pi;
 
@@ -15,9 +15,9 @@ pub fn paint(renderer: *ui.paint.Renderer, networks: []const Network, phase: ?f3
     const accent = ui.theme.shellPalette().accent;
     const sweep = (phase orelse 0) * tau - std.math.pi / 2.0;
     for (0..@intCast(renderer.height)) |iy| {
-        const y = (@as(f32, @floatFromInt(iy)) + 0.5) / renderer.scale - centre;
+        const y = (@as(f32, @floatFromInt(iy)) + 0.5) / renderer.scale - center;
         for (0..@intCast(renderer.width)) |ix| {
-            const x = (@as(f32, @floatFromInt(ix)) + 0.5) / renderer.scale - centre;
+            const x = (@as(f32, @floatFromInt(ix)) + 0.5) / renderer.scale - center;
             const distance = @sqrt(x * x + y * y);
             const edge = std.math.clamp((radius - distance) * renderer.scale + 0.5, 0, 1);
             if (edge == 0) continue;
@@ -60,15 +60,15 @@ pub fn paint(renderer: *ui.paint.Renderer, networks: []const Network, phase: ?f3
         const angle = @as(f32, @floatFromInt(hash % 65536)) / 65536 * tau;
         const strength = @as(f32, @floatFromInt(@min(net.strength, 100))) / 100;
         const distance = 7 + (radius - 10) * (1 - strength);
-        const x = centre + @cos(angle) * distance;
-        const y = centre + @sin(angle) * distance;
+        const x = center + @cos(angle) * distance;
+        const y = center + @sin(angle) * distance;
         const echo = if (phase != null) @exp(-@mod(sweep - angle, tau) * 1.5) else 0;
         disc(renderer, x, y, 4.5 + echo, accent, 0.045 + echo * 0.10);
         disc(renderer, x, y, 2.8, accent, 0.12 + echo * 0.20);
         disc(renderer, x, y, 1.55 + strength * 0.45, accent, 0.72 + echo * 0.28);
     }
-    disc(renderer, centre, centre, 5, accent, 0.08);
-    disc(renderer, centre, centre, 2.3, accent, 0.95);
+    disc(renderer, center, center, 5, accent, 0.08);
+    disc(renderer, center, center, 2.3, accent, 0.95);
 }
 
 fn disc(renderer: *ui.paint.Renderer, x: f32, y: f32, rad: f32, color: [4]f32, alpha: f32) void {

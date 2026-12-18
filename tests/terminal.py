@@ -35,7 +35,7 @@ from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
 KEY_F, KEY_T, KEY_W, DOWN = 33, 20, 17, 108
-ESCAPE, TAB = 1, 15
+ESCAPE, TAB, RIGHT = 1, 15, 106
 ALT, PAGE_UP, PAGE_DOWN = 56, 104, 109
 KEY_1, KEY_3, KEY_4, KEY_9 = 2, 4, 5, 10
 CURSOR_RGB = (252, 203, 150)
@@ -702,8 +702,8 @@ def main():
                 click_tab_widget("tab/1/close")
                 ipc.wait_for_frame()
                 ipc.key_down_up(ESCAPE)
-                run("printf yes > tab-cancelled.txt")
-                wait_for(lambda: read("tab-cancelled.txt") == "yes", "tab close did not cancel")
+                run("printf yes > tab-canceled.txt")
+                wait_for(lambda: read("tab-canceled.txt") == "yes", "tab close did not cancel")
                 assert tab_widget("tab/1") and read("hup.txt") is None
 
                 # The active tab is idle, so only the background job can
@@ -713,8 +713,8 @@ def main():
                 ipc.close_window(win["id"])
                 ipc.wait_for_frame()
                 ipc.key_down_up(ENTER)
-                run("printf yes > window-cancelled.txt")
-                wait_for(lambda: read("window-cancelled.txt") == "yes", "window close did not cancel")
+                run("printf yes > window-canceled.txt")
+                wait_for(lambda: read("window-canceled.txt") == "yes", "window close did not cancel")
                 assert tab_widget("tab/1") and read("hup.txt") is None
 
                 run("exec sh -c 'trap \"echo hup > hup2.txt; exit 0\" HUP; echo ready > ready2.txt; "
@@ -731,8 +731,9 @@ def main():
 
                 ipc.close_window(win["id"])
                 ipc.wait_for_frame()
-                box = ipc.get_window_debug(win["id"])["client_box"]
-                ipc.click_at(box["x"] + box["width"] // 2 + 100, box["y"] + box["height"] // 2 + 19)
+                # Move focus from Cancel to Close window and activate it.
+                ipc.key_down_up(RIGHT)
+                ipc.key_down_up(SPACE)
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
                 assert read("hup.txt") == "hup\n", "the window confirmation did not hang up the shell"

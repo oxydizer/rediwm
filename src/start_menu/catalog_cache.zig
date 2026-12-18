@@ -1,4 +1,4 @@
-// Versioned, bounded application-catalogue cache under the XDG cache dir.
+// Versioned, bounded application-catalog cache under the XDG cache dir.
 // Never serializes pointers. A matching file is only a prompt; the worker
 // revalidates source identities (every desktop file, not a directory mtime)
 // and TryExec before treating the snapshot as authoritative. Cache I/O

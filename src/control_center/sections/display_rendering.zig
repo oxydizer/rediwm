@@ -1,3 +1,5 @@
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const ui = @import("ui");
 const i18n = @import("i18n");
@@ -64,17 +66,14 @@ pub const Section = struct {
         if (index >= self.list.rows.len or self.list.rows[index].kind.row.state == .disabled) return;
         const setting: Backend = @fromBackingInt(@intCast(index));
         const server = self.cc.server;
-        if (setting == server.config.compositor.renderer) return;
-        @import("config").setting_save.saveCompositor(@import("../../main.zig").gpa, server.io, server.config.path, "renderer", setting) catch |err| {
-            std.log.warn("could not save rendering backend: {}", .{err});
-            self.children[3].kind.text.content = i18n.tr("Could not save the rendering backend.");
-            self.children[3].markDirty();
-            return;
-        };
-        server.config.compositor.renderer = setting;
-        self.list.select(index);
-        self.children[3].kind.text.content = self.status();
-        self.children[3].markDirty();
-        self.cc.requestWidgetRepaint();
+        save_jobs.queue(server, @import("config").setting_save.saveCompositor, .{ "renderer", setting }, .{ .reload = true, .done = renderingSaved }) catch |err|
+            renderingSaved(server, err);
     }
 };
+
+fn renderingSaved(server: *Server, result: anyerror!void) void {
+    if (result) |_| {} else |err| {
+        std.log.warn("could not save rendering backend: {}", .{err});
+    }
+    if (server.input.open_control_center) |cc| cc.refresh();
+}

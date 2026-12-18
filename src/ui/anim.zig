@@ -6,7 +6,7 @@
 // - `.duration` — today's ease over a fixed ms window (`out_cubic`, `flip_bezier`,
 //   `in_out_sine`).
 // - `.spring` — damped harmonic oscillator (libadwaita / RBBAnimation closed form).
-//   Parameterised by damping ratio, not raw damping. Velocity is the analytic
+//   Parameterized by damping ratio, not raw damping. Velocity is the analytic
 //   derivative so a retarget continues from the current speed.
 // - `.decay` — exponential fling (`x(t) = from + (v0/coeff)·(e^{coeff·t} − 1)`).
 // - `.off` — jump to the target and settle now.
@@ -239,7 +239,7 @@ pub fn curveEql(first: Curve, second: Curve) bool {
     };
 }
 
-/// 1/255 of an 0–1 channel, for colour/opacity dirty checks.
+/// 1/255 of an 0–1 channel, for color/opacity dirty checks.
 pub const quantum_alpha: f32 = 1.0 / 255.0;
 /// One logical pixel, for offsets and FLIP.
 pub const quantum_px: f32 = 1.0;
@@ -292,7 +292,7 @@ pub fn rasterPixelQuantum(scale: f32) f32 {
     return raster_step / @max(scale, 0.01);
 }
 
-/// Colours have channel steps, not a spatial extent.
+/// Colors have channel steps, not a spatial extent.
 pub fn rasterAlphaQuantum() f32 {
     return raster_step * quantum_alpha;
 }
@@ -332,7 +332,7 @@ pub const Anim = struct {
     clamped_ms: i64 = 0,
     curve: Curve = .{ .duration = .{ .ms = 0, .ease = .out_cubic } },
     property: Property = .motion,
-    last_quantised: f32 = std.math.nan(f32),
+    last_quantized: f32 = std.math.nan(f32),
     last_sample_settled: bool = true,
 
     pub fn initDuration(from: f32, to: f32, start_ms: i64, duration_ms: i64, ease: Ease) Anim {
@@ -468,7 +468,7 @@ pub const Anim = struct {
     /// alpha step, one zoom percent) and reports whether it differs from the
     /// last call's rounded value. Answers "did the picture change";
     /// `settled()` separately answers "should I keep waking up". Never call
-    /// it twice per frame for the same Anim — it mutates `last_quantised`.
+    /// it twice per frame for the same Anim — it mutates `last_quantized`.
     pub fn sampleChanged(self: *Anim, now_ms: i64, quantum: f32) bool {
         const step: f32 = if (quantum > 0) quantum else 1;
         const done = self.settled(now_ms);
@@ -476,8 +476,8 @@ pub const Anim = struct {
         // Resting values must not change buckets when another output uses a
         // different quantum, or idle multi-output frames would repaint forever.
         const rounded = if (done) sampled else @round(sampled / step) * step;
-        const prev = self.last_quantised;
-        self.last_quantised = rounded;
+        const prev = self.last_quantized;
+        self.last_quantized = rounded;
         const finished = done and !self.last_sample_settled;
         self.last_sample_settled = done;
         if (!done) {
@@ -485,7 +485,7 @@ pub const Anim = struct {
             const elapsed = now_ms - self.start_ms;
             if (elapsed > observe_longest_ms) observe_longest_ms = elapsed;
         }
-        // A quantised tail may already occupy the target bucket while its
+        // A quantized tail may already occupy the target bucket while its
         // painted sample still differs. Always publish the exact endpoint.
         const changed = finished or std.math.isNan(prev) or rounded != prev;
         if (changed) observe_changed = true;
@@ -497,7 +497,7 @@ pub const Anim = struct {
         self.to = to;
         self.v0 = velocity0;
         self.start_ms = now_ms;
-        self.last_quantised = std.math.nan(f32);
+        self.last_quantized = std.math.nan(f32);
         self.installCurve(curve);
     }
 

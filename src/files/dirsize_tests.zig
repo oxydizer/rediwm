@@ -100,7 +100,7 @@ test "dirsize: nested folders give the right total" {
     try std.testing.expectEqual(@as(usize, 4), job.files.load(.acquire));
     try std.testing.expectEqual(@as(usize, 3), job.dirs.load(.acquire));
     try std.testing.expect(!job.partial.load(.acquire));
-    try std.testing.expect(!job.cancelled.load(.acquire));
+    try std.testing.expect(!job.canceled.load(.acquire));
 }
 
 test "dirsize: a hardlink is counted at each name, its blocks once" {
@@ -249,7 +249,7 @@ test "dirsize: an unreadable folder gives a partial result" {
     try std.testing.expect(job.bytes.load(.acquire) >= 18);
 }
 
-test "dirsize: cancelling mid-walk leaks no fds" {
+test "dirsize: canceling mid-walk leaks no fds" {
     if (comptime builtin.os.tag != .linux) return error.SkipZigTest; // counts /proc/self/fd, which FreeBSD lacks without fdescfs
     const a = std.testing.allocator;
     var tmp_buf: [256]u8 = undefined;
@@ -369,7 +369,7 @@ test "App folder size calculation and display lifecycle" {
     try std.testing.expectEqualStrings("22 B", disp.text);
 }
 
-test "App folder sizes are off by default and can be enabled on a local disk" {
+test "App folder sizes default on and honor an explicit opt-out" {
     const a = std.testing.allocator;
     var tmp_buf: [256]u8 = undefined;
     const tmp = try makeTestDir(&tmp_buf);
@@ -398,12 +398,15 @@ test "App folder sizes are off by default and can be enabled on a local disk" {
         .items_arena = std.heap.ArenaAllocator.init(a),
         .snapshot = &snap,
         .size_service = svc,
+        .auto_folder_sizes = @import("app_kit").settings.default_auto_folder_sizes,
     };
     defer app.deinit();
     defer app.snapshot = null;
     app.rebuildView();
 
     var buf: [64]u8 = undefined;
+    try std.testing.expect(app.auto_folder_sizes);
+    app.setAutoFolderSizes(false);
     app.syncVisibleFolderSizes();
     try std.testing.expectEqualStrings("—", app.itemSizeDisplay(app.items.items[0], &buf).text);
     try std.testing.expect(app.size_owner == null and !svc.busy());
@@ -770,7 +773,7 @@ test "dirsize: a stalled in-flight worker is retired without blocking its owner"
     }
     try std.testing.expectEqual(@as(usize, 1), reaper.finishedCount());
     try std.testing.expect(job.isDone());
-    try std.testing.expect(job.cancelled.load(.acquire));
+    try std.testing.expect(job.canceled.load(.acquire));
 
     reaper.deinit();
     reaper_stopped = true;

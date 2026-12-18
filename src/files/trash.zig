@@ -63,7 +63,7 @@ pub fn relation(files_dir: []const u8, path: []const u8) Relation {
 }
 
 pub const Info = struct {
-    /// Where the item was before it was trashed: absolute, normalised.
+    /// Where the item was before it was trashed: absolute, normalized.
     path: []u8,
     /// `DeletionDate=` as written (local time, no zone), if present.
     date: ?[]u8 = null,

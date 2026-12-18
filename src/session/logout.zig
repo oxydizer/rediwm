@@ -19,6 +19,8 @@ const wl = @import("wayland").server.wl;
 const Server = @import("../Server.zig");
 const Lock = @import("lock.zig").Lock;
 const dm_handoff = @import("dm_handoff.zig");
+const login_hdr = @import("login_hdr.zig");
+const sys = @import("login_sys.zig");
 
 const log = std.log.scoped(.session);
 
@@ -28,6 +30,10 @@ const log = std.log.scoped(.session);
 const wait_ms = 15_000;
 
 var backstop: ?*wl.EventSource = null;
+var publish_poll: ?*wl.EventSource = null;
+var publish_deadline: i64 = 0;
+const publish_poll_ms = 25;
+const publish_wait_ms = 1000;
 
 /// The power menu's "Log Out" and the `quit` binding.
 pub fn request(server: *Server) void {
@@ -45,6 +51,32 @@ pub fn request(server: *Server) void {
 
 /// Every lit output shows the wallpaper alone (or none is lit).
 fn shown(server: *Server) void {
+    login_hdr.flushPending(server);
+    if (login_hdr.drained(server)) return handoff(server);
+    // The desktop is already covered. Keep serving the loop while writes
+    // finish so the new greeter normally sees the current appearance.
+    publish_deadline = sys.monotonicMs() + publish_wait_ms;
+    publish_poll = server.wl_server.getEventLoop().addTimer(*Server, checkPublication, server) catch {
+        log.warn("cannot wait for login appearance; continuing logout", .{});
+        return handoff(server);
+    };
+    _ = checkPublication(server);
+}
+
+fn checkPublication(server: *Server) c_int {
+    login_hdr.flushPending(server);
+    const completed = login_hdr.drained(server);
+    if (!completed and sys.monotonicMs() < publish_deadline) {
+        if (publish_poll.?.timerUpdate(publish_poll_ms)) |_| return 0 else |_| {}
+    }
+    publish_poll.?.remove();
+    publish_poll = null;
+    if (!completed) log.warn("login appearance is still being saved; continuing logout", .{});
+    handoff(server);
+    return 0;
+}
+
+fn handoff(server: *Server) void {
     if (!dm_handoff.leaving()) {
         log.warn("rediwm-dm could not be told about the logout; exiting", .{});
         return server.terminate();
@@ -62,6 +94,8 @@ fn expired(server: *Server) c_int {
 
 /// From teardown: the timer belongs to the event loop being destroyed.
 pub fn deinit() void {
+    if (publish_poll) |timer| timer.remove();
+    publish_poll = null;
     if (backstop) |timer| timer.remove();
     backstop = null;
 }

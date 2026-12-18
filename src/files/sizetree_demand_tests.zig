@@ -352,7 +352,7 @@ test "sizetree releasing the last owner needs no allocation and rejects in-fligh
     try want(!failing.has_induced_failure);
 }
 
-test "sizetree retries an independently demanded child when its parent's recovery is cancelled" {
+test "sizetree retries an independently demanded child when its parent's recovery is canceled" {
     const svc = try Service.create(std.testing.allocator, 0, auto);
     defer svc.destroy();
     var ancestor = svc.registerOwner();

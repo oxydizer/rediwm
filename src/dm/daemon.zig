@@ -17,6 +17,7 @@ const ws = @import("wayland_sessions");
 const platform = @import("platform");
 
 const c = @import("c");
+const daemon_workers = @import("daemon_workers.zig");
 
 const log = std.log.scoped(.rediwm_dm);
 
@@ -55,8 +56,8 @@ fn testUserValidator(user: []const u8, _: ws.UidRange) bool {
     return user.len > 0 and user.len < 256 and std.mem.indexOfAny(u8, user, ":/\x00 \t\r\n") == null;
 }
 
-const Worker = struct { pid: linux.pid_t, ctrl: c_int };
-const WorkerKind = enum { greeter, login, autologin };
+pub const Worker = struct { pid: linux.pid_t, ctrl: c_int };
+pub const WorkerKind = enum { greeter, login, autologin };
 const Timer = enum { none, handoff_deadline, greeter_kill, greeter_restart, leave_deadline };
 
 pub const Daemon = struct {
@@ -94,6 +95,7 @@ pub const Daemon = struct {
     /// keeps its last frame up until the session reports its first one
     /// (`session_ready`). Its VT, or null.
     overlap_vt: ?u32 = null,
+    login_switch: state_mod.LoginSwitch = .{ .started_ms = 0 },
     /// The VT of the running session, when it got one of its own.
     session_vt: ?u32 = null,
     /// The session is logging out (`session_leaving`) and keeps its
@@ -245,103 +247,8 @@ pub const Daemon = struct {
         };
     }
 
-    fn startWorker(self: *Daemon, kind: WorkerKind, user: []const u8) !void {
-        // [0] stays here, [1] goes to the worker.
-        var fds = [4]i32{ -1, -1, -1, -1 };
-        errdefer for (fds) |fd| if (fd >= 0) {
-            _ = linux.close(fd);
-        };
-        _ = try check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, fds[0..2]));
-        if (kind == .greeter) _ = try check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, fds[2..4]));
-        const client: ?*dm_ipc.Client = if (kind == .greeter) try self.gpa.create(dm_ipc.Client) else null;
-        errdefer if (client) |created| self.gpa.destroy(created);
-
-        const pid: linux.pid_t = @intCast(try check(linux.fork()));
-        if (pid == 0) self.execWorker(fds[1], fds[3]);
-        var reaped = false;
-        errdefer if (!reaped) {
-            _ = linux.kill(pid, .KILL);
-        };
-        for ([_]usize{ 1, 3 }) |i| if (fds[i] >= 0) {
-            _ = linux.close(fds[i]);
-            fds[i] = -1;
-        };
-
-        self.children.add(self.gpa, pid) catch |err| {
-            _ = linux.kill(pid, .KILL);
-            var status: u32 = 0;
-            while (linux.errno(linux.wait4(pid, @ptrCast(&status), 0, null)) == .INTR) {}
-            reaped = true;
-            return err;
-        };
-        const worker: Worker = .{ .pid = pid, .ctrl = fds[0] };
-        var buf: [1024]u8 = undefined;
-        try proto.writeJson(worker.ctrl, &buf, proto.Init{
-            .service = switch (kind) {
-                .greeter => "rediwm-greeter",
-                .login => "rediwm-dm",
-                .autologin => "rediwm-dm-autologin",
-            },
-            .user = user,
-            .vt = self.config.vt,
-            .class = if (kind == .greeter) "greeter" else "user",
-        });
-        const conn = fds[2];
-        fds = .{ -1, -1, -1, -1 };
-
-        switch (kind) {
-            .greeter => {
-                const created = client.?;
-                created.* = .fromFd(conn);
-                _ = c.mlock(&created.buf, created.buf.len);
-                self.greeter = worker;
-                self.greeter_conn = created;
-                self.relay.greeter_fd = conn;
-                self.greeter_started_at = monotonicMs();
-            },
-            .login, .autologin => {
-                self.user = worker;
-                self.user_autologin = kind == .autologin;
-                self.relay.worker_fd = worker.ctrl;
-            },
-        }
-    }
-
-    /// The forked child: becomes `rediwm-dm --worker`. Only the fds passed on
-    /// the command line survive the exec.
-    fn execWorker(self: *Daemon, ctrl_fd: i32, greeter_fd: i32) noreturn {
-        const empty = linux.sigemptyset();
-        _ = linux.sigprocmask(linux.SIG.SETMASK, &empty, null);
-        _ = linux.fcntl(ctrl_fd, linux.F.SETFD, 0);
-        if (greeter_fd >= 0) _ = linux.fcntl(greeter_fd, linux.F.SETFD, 0);
-
-        var ctrl_buf: [16]u8 = undefined;
-        var greeter_buf: [16]u8 = undefined;
-        var confdir_buf: [std.fs.max_path_bytes:0]u8 = undefined;
-        var args: [8:null]?[*:0]const u8 = @splat(null);
-        var count: usize = 0;
-        for ([_]?[*:0]const u8{
-            "rediwm-dm",
-            "--worker",
-            (std.fmt.bufPrintSentinel(&ctrl_buf, "{d}", .{ctrl_fd}, 0) catch linux.exit_group(1)).ptr,
-        }) |arg| {
-            args[count] = arg;
-            count += 1;
-        }
-        if (greeter_fd >= 0) {
-            args[count] = "--greeter-fd";
-            args[count + 1] = (std.fmt.bufPrintSentinel(&greeter_buf, "{d}", .{greeter_fd}, 0) catch linux.exit_group(1)).ptr;
-            count += 2;
-        }
-        if (self.confdir) |dir| {
-            args[count] = "--confdir";
-            args[count + 1] = (std.fmt.bufPrintSentinel(&confdir_buf, "{s}", .{dir}, 0) catch linux.exit_group(1)).ptr;
-            count += 2;
-        }
-        if (self.is_test) args[count] = "--test";
-        platform.exe.execSelf(&args, @ptrCast(std.c.environ));
-        linux.exit_group(127);
-    }
+    const startWorker = daemon_workers.startWorker;
+    pub const execWorker = daemon_workers.execWorker;
 
     // ---- greeter connection ------------------------------------------------
 
@@ -365,6 +272,12 @@ pub const Daemon = struct {
         var fba: std.heap.FixedBufferAllocator = .init(self.scratch);
         defer std.crypto.secureZero(u8, self.scratch);
         const parsed = dm_ipc.parseRequest(fba.allocator(), payload) catch return self.dropGreeter("unreadable request");
+        // The login has already been accepted. The only remaining message
+        // from this greeter is that its final frame reached the display.
+        if (self.overlap_vt != null) {
+            if (parsed.request != .quiet) return self.dropGreeter("request during hand-off");
+            return self.advanceSwitch(.quiet);
+        }
         const action = self.relay.handleGreeterRequest(parsed.request, self.io, self.search_dirs) catch |err| {
             log.warn("cannot answer the greeter: {}", .{err});
             return self.dropGreeter(null);
@@ -482,10 +395,29 @@ pub const Daemon = struct {
         };
         log.info("starting the session on VT {d} beside the greeter", .{vt});
         self.overlap_vt = vt;
+        self.login_switch = .{ .started_ms = monotonicMs() };
         self.session_vt = vt;
         self.relay.reset();
         self.arm(.handoff_deadline, overlap_timeout_ms);
         return true;
+    }
+
+    /// Keep launching the session during the fade. Only the VT activation
+    /// waits, with the existing timer restored to the original deadline.
+    fn advanceSwitch(self: *Daemon, event: state_mod.LoginSwitch.Event) void {
+        const vt = self.overlap_vt orelse return;
+        const now = monotonicMs();
+        switch (self.login_switch.receive(event, now)) {
+            .none => {},
+            .wait => |ms| self.arm(.handoff_deadline, ms),
+            .activate => {
+                if (event == .timeout) log.warn("greeter fade timed out", .{});
+                const remaining = self.login_switch.started_ms + overlap_timeout_ms - now;
+                self.arm(.handoff_deadline, @intCast(@max(remaining, 1)));
+                log.info("the session took control of VT {d}; bringing it to the front", .{vt});
+                vt_mod.request(vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ vt, err });
+            },
+        }
     }
 
     /// The session has its first frame on screen (or the wait ran out): the
@@ -613,10 +545,7 @@ pub const Daemon = struct {
                 self.session_started_at = monotonicMs();
             },
             // Only ever the VT this daemon gave the session.
-            .session_vt => if (self.overlap_vt) |vt| {
-                log.info("the session took control of VT {d}; bringing it to the front", .{vt});
-                vt_mod.request(vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ vt, err });
-            },
+            .session_vt => self.advanceSwitch(.request),
             .session_ready => if (self.overlap_vt) |vt| {
                 log.info("the session on VT {d} is on screen; stopping the greeter", .{vt});
                 self.endOverlap();
@@ -769,6 +698,8 @@ pub const Daemon = struct {
         switch (fired) {
             .none => {},
             .handoff_deadline => if (self.overlap_vt) |vt| {
+                if (self.login_switch.requested and !self.login_switch.switched)
+                    return self.advanceSwitch(.timeout);
                 log.warn("the session on VT {d} did not report its first frame; switching to it", .{vt});
                 vt_mod.request(vt) catch |err| log.warn("cannot activate VT {d}: {}", .{ vt, err });
                 self.endOverlap();
@@ -830,7 +761,7 @@ fn rediwmSession(desktops: []const u8) bool {
     return std.mem.eql(u8, first, "rediwm");
 }
 
-fn check(result: usize) !usize {
+pub fn check(result: usize) !usize {
     return switch (linux.errno(result)) {
         .SUCCESS => result,
         else => |err| {

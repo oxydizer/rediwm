@@ -32,7 +32,7 @@ SHA-256: `727827aed97c0c18c21f83fc27b0834be5b56bc0d9c9e5462cc6bd8482e5866f`.
 
 | Check | Result | Limit |
 | --- | --- | --- |
-| Native `.ics` round trip | Pass: embedded timezone, recurrence, moved/cancelled original identities and unknown metadata retained | No provider conversion or detached-exception overlay |
+| Native `.ics` round trip | Pass: embedded timezone, recurrence, moved/canceled original identities and unknown metadata retained | No provider conversion or detached-exception overlay |
 | Native recurrence primitive | Pass: bounded master expansion, EXDATE and Auckland DST's 23-hour interval | Not a complete agenda expansion engine; other date/time cases pending |
 | Native SQLite primitive | Pass: rollback, reopen and pending/base-revision retention after synthetic cache replacement | No HTTP, conflict resolver, crash injection or production schema |
 | EDS local CRUD | Pass: create recurring event, edit series, move occurrence and read by original identity | No remote backend or OAuth |

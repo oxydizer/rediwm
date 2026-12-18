@@ -105,7 +105,7 @@ pub fn rectAt(ap: Aperture, final: Rect, progress: f32) Rect {
 }
 
 /// What a scan-in reveal shows of `final` at `progress`: the part nearest
-/// the trigger, at full size, growing towards the far edge.
+/// the trigger, at full size, growing toward the far edge.
 pub fn revealRect(final: Rect, edge: Edge, progress: f32) Rect {
     const p = std.math.clamp(progress, 0, 1);
     return switch (edge) {
@@ -199,8 +199,9 @@ pub const Look = struct {
     outline_phase: ?f32 = null,
     /// Enable the emitter smoke; the rim remains independent.
     beams: bool = true,
-    /// Straight RGB of the beam.
+    /// Straight RGB of the smoke and, unless set separately, the rim.
     color: [3]f32,
+    rim_color: ?[3]f32 = null,
     intensity: f32 = 1,
     haze: f32 = 1,
     sheen: bool = true,
@@ -217,7 +218,7 @@ pub fn cornersOf(rect: Rect) [4]Point {
 }
 pub const inward_dirs = [4]Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
 
-/// The lighter core colour the rays and rim mix towards.
+/// The lighter core color the rays and rim mix toward.
 pub fn coreColor(rgb: [3]f32) [3]f32 {
     return .{ std.math.lerp(rgb[0], 1, 0.6), std.math.lerp(rgb[1], 1, 0.55), std.math.lerp(rgb[2], 1, 0.45) };
 }
@@ -227,7 +228,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     if (rect.w <= 0 or rect.h <= 0 or progress <= 0) return null;
     var g: ribbon.Geometry = .{};
     const m = &g.mesh;
-    setLight(m, look.color, look.intensity, if (look.beams) look.haze else 0, progress, look.drift);
+    setLight(m, look.color, look.rim_color orelse look.color, look.intensity, if (look.beams) look.haze else 0, progress, look.drift);
     if (look.sheen) m.fade[0] += 2;
     const corners = cornersOf(rect);
     const radius = std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2);
@@ -242,7 +243,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         m.motion[3] = 0.65;
     }
 
-    // Outer gold rim has its own rows; hover keeps the theme-colored rim.
+    // The outer rim has its own rows; its color is independent of smoke.
     const width = rim_width;
     const start = rimPointWidth(corners, inward_dirs, radius, 0, 0, width);
     if (m.count > 0) {
@@ -267,18 +268,24 @@ pub fn midpoint(ap: Aperture) Point {
 pub fn smoke(ap: Aperture, rect: Rect, radius: f32, color: [3]f32, density: f32, drift: f32) ?ribbon.Geometry {
     if (rect.w <= 0 or rect.h <= 0 or density <= 0) return null;
     var g: ribbon.Geometry = .{};
-    setLight(&g.mesh, color, 0, density, 1, drift);
+    setLight(&g.mesh, color, color, 0, density, 1, drift);
     curtains(&g.mesh, ap, rect, cornersOf(rect), std.math.clamp(radius, 0, @min(rect.w, rect.h) / 2));
     if (g.mesh.count == 0) return null;
     g.enclose();
     return g;
 }
 
-fn setLight(m: *ribbon.Mesh, color: [3]f32, intensity: f32, haze: f32, progress: f32, drift: f32) void {
+fn setLight(m: *ribbon.Mesh, color: [3]f32, rim: [3]f32, intensity: f32, haze: f32, progress: f32, drift: f32) void {
     m.edge = beam_mode;
-    m.color = .{ color[0], color[1], color[2], std.math.clamp(intensity, 0, 1) };
+    m.color = .{ rim[0], rim[1], rim[2], std.math.clamp(intensity, 0, 1) };
+    // Keep the smoke's original tint when its rim uses a different color.
     const core = coreColor(color);
-    m.core_color = .{ core[0], core[1], core[2], std.math.clamp(haze, 0, 1) };
+    m.core_color = .{
+        std.math.lerp(color[0], core[0], 0.32),
+        std.math.lerp(color[1], core[1], 0.32),
+        std.math.lerp(color[2], core[2], 0.32),
+        std.math.clamp(haze, 0, 1),
+    };
     m.fade = .{ std.math.clamp(progress, 0, 1), drift };
 }
 
@@ -348,7 +355,7 @@ pub const rim_arc_span: f32 = 0.02;
 pub const RimPoint = struct { inner: Point, outer: Point, s: f32 };
 
 /// The point `t` (0 to 1) along corner `corner`'s arc (4 wraps to the
-/// first) on the rim: on the arc of `radius` around the corner's centre, and
+/// first) on the rim: on the arc of `radius` around the corner's center, and
 /// `rim_width` outside it.
 fn rimPoint(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, t: f32) RimPoint {
     return rimPointWidth(corners, inward, radius, corner, t, rim_width);
@@ -357,15 +364,15 @@ fn rimPoint(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, t: 
 /// `rimPoint` for a rim `width` px wide.
 pub fn rimPointWidth(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, t: f32, width: f32) RimPoint {
     const c = corner % 4;
-    const centre: Point = .{ corners[c][0] + inward[c][0] * radius, corners[c][1] + inward[c][1] * radius };
+    const center: Point = .{ corners[c][0] + inward[c][0] * radius, corners[c][1] + inward[c][1] * radius };
     // Corner c's arc turns from the side before it to the side after it:
     // TL from left to up, TR from up to right, and so on (y down).
     const first = std.math.pi * (1 + 0.5 * @as(f32, @floatFromInt(c)));
     const angle = first + t * std.math.pi / 2;
     const dir: Point = .{ @cos(angle), @sin(angle) };
     return .{
-        .inner = .{ centre[0] + dir[0] * radius, centre[1] + dir[1] * radius },
-        .outer = .{ centre[0] + dir[0] * (radius + width), centre[1] + dir[1] * (radius + width) },
+        .inner = .{ center[0] + dir[0] * radius, center[1] + dir[1] * radius },
+        .outer = .{ center[0] + dir[0] * (radius + width), center[1] + dir[1] * (radius + width) },
         .s = @as(f32, @floatFromInt(corner)) / 4 + (t - 0.5) * rim_arc_span,
     };
 }
@@ -464,7 +471,7 @@ pub const max_area_fraction: f32 = 0.245;
 
 /// Where a window preview goes: the source's aspect fitted in the preset's
 /// box, uniformly capped by the output limits and the room between the
-/// trigger and the output's far edge, centred on the trigger along the panel
+/// trigger and the output's far edge, centered on the trigger along the panel
 /// and clamped to the output with `edge_margin` where it fits. `usable` is
 /// the output's usable area in layout px; `bounds` the whole output.
 pub fn previewRect(preset: Preset, source_w: f32, source_h: f32, trigger: Rect, edge: Edge, usable: Rect, bounds: Rect) ?Rect {

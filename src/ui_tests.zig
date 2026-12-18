@@ -11,13 +11,27 @@ test {
     _ = @import("effects/resize_mesh.zig");
     _ = @import("effects/resize_follow.zig");
     _ = @import("calculator/model.zig");
+    _ = @import("widget_factory/app.zig");
+    _ = @import("widget_factory/gallery.zig");
+    _ = @import("widget_factory/pages.zig");
+    _ = @import("theme_editor/app.zig");
+    _ = @import("theme_editor/app_picker.zig");
+    _ = @import("theme_editor/dial.zig");
+    _ = @import("theme_editor/draft.zig");
+    _ = @import("theme_editor/items.zig");
+    _ = @import("theme_editor/material.zig");
+    _ = @import("theme_editor/packs.zig");
+    _ = @import("theme_editor/panel.zig");
+    _ = @import("theme_editor/preview_session.zig");
+    _ = @import("theme_editor/toml_view.zig");
     _ = @import("transfers/popup_tests.zig");
     _ = @import("volume_snapshot.zig");
     _ = @import("control_center/search_index.zig");
-    _ = @import("control_center/sections/shortcut_catalogue.zig");
+    _ = @import("control_center/sections/shortcut_catalog.zig");
     _ = @import("control_center/sections/shortcut_filter.zig");
     _ = @import("auto_layout.zig");
     _ = @import("scroll_layout.zig");
+    _ = @import("scroll_resize_seam.zig");
     _ = @import("scroll_tiling.zig");
     _ = @import("auto_tiling.zig");
     _ = @import("window_stacking.zig");
@@ -94,6 +108,7 @@ test {
     _ = @import("start_menu/launch.zig");
     _ = @import("start_menu/search.zig");
     _ = @import("start_menu/model.zig");
+    _ = @import("clipboard_history.zig");
     _ = @import("start_menu/history.zig");
     _ = @import("start_menu/panel.zig");
     _ = @import("start_menu/menu_view.zig");
@@ -165,6 +180,8 @@ comptime {
     _ = @import("session/lock_controls.zig");
     _ = @import("session/greeter.zig");
     _ = @import("session/login_appearance.zig");
+    _ = @import("session/login_appearance_writer.zig");
+    _ = @import("config_runtime/disk.zig");
     _ = @import("session/dm_ipc.zig");
     _ = @import("session/wayland_sessions.zig");
 }

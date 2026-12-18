@@ -1,4 +1,4 @@
-// The shell's one text-field look, modelled on the start menu's search box:
+// The shell's one text-field look, modeled on the start menu's search box:
 // a rounded frame, an optional leading icon and an optional trailing
 // accessory, all from `theme` tokens. The content is drawn by the caller into
 // `Layout.text` — the widget tree's `.text_input` (paint.zig, with the
@@ -155,15 +155,26 @@ pub fn traceCenter(box: Rect, radius: f32, phase: f32) ?@import("field_trace.zig
     return .{ .x = box.x + inset + p.x, .y = box.y + inset + p.y };
 }
 
+/// A trace halo uses the focus color; the dot blends that same color toward white.
+pub fn traceColor(focus: [4]f32, lift: f32, opacity: f32) [4]f32 {
+    return .{
+        std.math.lerp(focus[0], 1, lift),
+        std.math.lerp(focus[1], 1, lift),
+        std.math.lerp(focus[2], 1, lift),
+        focus[3] * opacity,
+    };
+}
+
 pub fn paintTrace(renderer: *Renderer, box: Rect, radius: f32, phase: f32) void {
+    const focus = (renderer.palette orelse theme.global).fieldFocusColor();
     const center = traceCenter(box, radius, phase) orelse return;
     const x = center.x;
     const y = center.y;
     const clip = renderer.clip;
     defer renderer.clip = clip;
     renderer.clip = @import("../paint.zig").intersectClip(clip, box);
-    renderer.fillRect(x - 1.85, y - 1.85, 3.7, 3.7, .{ .radius = 1.85, .color = .{ 1, 0.72, 0.24, 0.24 } });
-    renderer.fillRect(x - 0.95, y - 0.95, 1.9, 1.9, .{ .radius = 0.95, .color = .{ 1, 0.93, 0.72, 0.75 } });
+    renderer.fillRect(x - 1.85, y - 1.85, 3.7, 3.7, .{ .radius = 1.85, .color = traceColor(focus, 0, 0.24) });
+    renderer.fillRect(x - 0.95, y - 0.95, 1.9, 1.9, .{ .radius = 0.95, .color = traceColor(focus, 0.55, 0.75) });
 }
 
 /// A password or other secret: bullets unless `state.revealed`, rasterized
@@ -218,7 +229,7 @@ test "natural size adds the frame's chrome to the text" {
     try std.testing.expectEqual(@as(f32, 56), search.h);
 }
 
-test "focus colours the border with the accent in effect unless the theme sets one" {
+test "focus colors the border with the accent in effect unless the theme sets one" {
     var pixels: [64 * 48]u32 = @splat(0);
     var r = Renderer.init(&pixels, 64, 48, 1);
     var t: theme.Theme = .{};
@@ -238,4 +249,27 @@ test "focus colours the border with the accent in effect unless the theme sets o
     _ = paintFrame(&r, box, .{}, .{ .focused = true, .invalid = true });
     const danger = pixels[32];
     try std.testing.expect((danger >> 16) & 0xff > (danger & 0xff));
+}
+
+test "field focus trace repaints with the palette and its focus override" {
+    var pixels: [64 * 48]u32 = @splat(0);
+    var renderer = Renderer.init(&pixels, 64, 48, 1);
+    const box: Rect = .{ .x = 0, .y = 0, .w = 64, .h = 44 };
+    var palette: theme.Theme = .{};
+    palette.field_border_focus = null;
+    palette.shell_border_focus = null;
+    palette.accent = .{ 1, 0, 0, 1 };
+    for ([_][4]f32{ .{ 1, 0, 0, 1 }, .{ 0, 0, 1, 1 } }, 0..) |color, i| {
+        if (i == 1) palette.field_border_focus = color;
+        renderer.palette = palette;
+        @memset(&pixels, 0);
+        paintTrace(&renderer, box, 4, 0.125);
+        var red: u32 = 0;
+        var blue: u32 = 0;
+        for (pixels) |px| {
+            red += (px >> 16) & 0xff;
+            blue += px & 0xff;
+        }
+        try std.testing.expect(if (i == 0) red > blue else blue > red);
+    }
 }

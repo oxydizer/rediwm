@@ -8,7 +8,7 @@
 //     -> VAEntrypointVideoProc RGB->NV12 (the GPU-side pixel conversion)
 //     -> h264_vaapi encoding from the imported surface
 //
-// A linear-modifier buffer carries a verifiable colour; a native-modifier
+// A linear-modifier buffer carries a verifiable color; a native-modifier
 // (tiled) buffer proves the modifier-aware import path drivers actually
 // negotiate. Per-frame VPP submit and sync costs are reported with the
 // same statistics the SHM baseline uses, so C2 acceptance thresholds can
@@ -71,7 +71,7 @@ static void report(const char *stage, int64_t *samples, int count) {
 
 /// One negotiated capture format end to end: the GBM/DRM fourcc the
 /// recorder allocates, the VAAPI fourcc and runtime format it imports as,
-/// and the word that fills the buffer with pure red for the colour check.
+/// and the word that fills the buffer with pure red for the color check.
 struct frame_format {
     const char *name;
     uint32_t gbm, drm, va_fourcc, va_rt;
@@ -215,7 +215,7 @@ int main(int argc, char **argv) {
     pool->width = width;
     pool->height = height;
     pool->initial_pool_size = 8;
-    if (av_hwframe_ctx_init(frames_ref) < 0) { fprintf(stderr, "dmabuf-vaapi: the NV12 pool did not initialise\n"); return 3; }
+    if (av_hwframe_ctx_init(frames_ref) < 0) { fprintf(stderr, "dmabuf-vaapi: the NV12 pool did not initialize\n"); return 3; }
 
     const AVCodec *encoder = avcodec_find_encoder_by_name("h264_vaapi");
     if (!encoder) { fprintf(stderr, "dmabuf-vaapi: FFmpeg has no h264_vaapi encoder\n"); return 3; }
@@ -274,7 +274,7 @@ int main(int argc, char **argv) {
         const VASurfaceID destination = (VASurfaceID)(uintptr_t)frame->data[3];
         // A native-modifier surface is proven with the same machinery; its
         // content is undefined (not CPU-mappable), so only the linear
-        // surface's frames are colour-checked below.
+        // surface's frames are color-checked below.
         const VASurfaceID source = (index % 7 == 3 && native_surface != VA_INVALID_ID) ? native_surface : linear_surface;
         if (source == linear_surface) last_destination = destination;
         VAProcPipelineParameterBuffer parameters;
@@ -341,10 +341,10 @@ int main(int argc, char **argv) {
     const int u = data[image.offsets[1] + (cy / 2) * image.pitches[1] + cx];
     const int v = data[image.offsets[1] + (cy / 2) * image.pitches[1] + cx + 1];
     vaUnmapBuffer(dpy, image.buf);
-    printf("dmabuf-vaapi centre Y %d U %d V %d (red reference: ~63/102/240)\n", y, u, v);
+    printf("dmabuf-vaapi center Y %d U %d V %d (red reference: ~63/102/240)\n", y, u, v);
     vaDestroyImage(dpy, image.image_id);
     if (y < 45 || y > 85 || u < 80 || u > 125 || v < 215) {
-        fprintf(stderr, "dmabuf-vaapi: the converted colour is not the source's red\n");
+        fprintf(stderr, "dmabuf-vaapi: the converted color is not the source's red\n");
         return 4;
     }
 

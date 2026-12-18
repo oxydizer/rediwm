@@ -156,7 +156,7 @@ pub fn edited(self: *Client, status_code: i32) void {
         self.edited_type = null;
         self.action_pending = false;
         self.inform(if (status_code == 126 or status_code == 127)
-            @import("i18n").tr("Authentication was cancelled or denied. Notify setting is unchanged.")
+            @import("i18n").tr("Authentication was canceled or denied. Notify setting is unchanged.")
         else
             @import("i18n").tr("Could not save Notify. Service editing requires systemd 256 or newer."));
         self.reload(false);

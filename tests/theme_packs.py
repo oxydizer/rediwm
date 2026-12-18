@@ -314,7 +314,7 @@ def run():
                 # App clients resolve base through their normal settings worker.
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 # Missing bookmarks draw at half opacity. Supply the standard
-                # folders so the sidebar colour checks work with an empty HOME.
+                # folders so the sidebar color checks work with an empty HOME.
                 for name in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "Projects"):
                     (tmp / "home" / name).mkdir(parents=True)
                 client_env = dict(env, HOME=str(tmp / "home"), WAYLAND_DISPLAY=display,

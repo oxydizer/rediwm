@@ -66,7 +66,7 @@ saves and in-memory serialization still run on the compositor thread.
 Private headless GLES2 sessions on Linux 7.3.6-zen, scale 1, Mesa iris.
 In three ReleaseSafe trials per build, the test hook held the first autosave
 sync for 250 ms when switching from tiling to Canvas. A second IPC client
-sent one pointer request once the hook signalled it had entered sync.
+sent one pointer request once the hook signaled it had entered sync.
 Both builds used RR 1 through RTKit. Before the worker, replies took
 252.8, 252.5 and 252.9 ms. With the worker, they took 2.3, 2.7 and
 3.5 ms. The new thread ran at normal priority and nice 0 each time.

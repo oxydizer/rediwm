@@ -293,7 +293,7 @@ test "panel cache preserves exact pixels and invalidates geometry scale and styl
     try std.testing.expectEqualSlices(u32, cached, bg.pixels); // Child ink is never cached.
     try std.testing.expect(!failing.has_induced_failure);
     // These changes have the same buffer size: dimension-only keys would reuse
-    // stale corners, colours or scaling and fail the exact-pixel comparison.
+    // stale corners, colors or scaling and fail the exact-pixel comparison.
     root.kind.rect.color[0] = 0.6;
     try expectOrdinaryPaint(&bg, allocator, &root, 40, 32, 1, null);
     root.kind.rect.radius = 3;

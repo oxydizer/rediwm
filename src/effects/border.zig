@@ -53,7 +53,7 @@ fn normal(dx: f64, dy: f64, winding: f32) [2]f32 {
     return .{ @as(f32, @floatCast(dy / length)) * winding, -@as(f32, @floatCast(dx / length)) * winding };
 }
 
-/// A glow centred on the fill's outer perimeter, with a small inward overlap.
+/// A glow centered on the fill's outer perimeter, with a small inward overlap.
 /// Unlike a window frame this edge has no solid ring underneath its glow.
 pub fn path(source: []const ribbon.Point, reach: f32, strength: f32, preset: ribbon.Preset) ribbon.Geometry {
     var result: ribbon.Geometry = .{};

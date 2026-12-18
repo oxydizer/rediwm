@@ -64,7 +64,7 @@ fn renderAt(name: []const u8, s: view.Spec, theme_id: []const u8, hover: ?usize,
     defer arena.deinit();
     const a = arena.allocator();
     var t = ui.theme.shellPalette();
-    for (ui.theme_presets.bundled) |preset| if (std.mem.eql(u8, preset.id, theme_id)) {
+    for (ui.theme_presets.every) |preset| if (std.mem.eql(u8, preset.id, theme_id)) {
         t = try ui.theme.parse(a, preset.bytes);
     };
     const saved = ui.theme.global;
@@ -190,7 +190,7 @@ fn launcherSpec(v: view.View, query: []const u8) view.Spec {
     return s;
 }
 
-test "the centred launcher lays out and paints" {
+test "the centered launcher lays out and paints" {
     try renderAt("launcher-home", launcherSpec(.home, ""), "amber-dusk", 7, 768, 540);
     var all = launcherSpec(.all, "");
     all.selected_row = 3;
@@ -437,7 +437,7 @@ test "start menu views: an app list count uses the row position and disappears o
     try std.testing.expect(count.kind == .container);
 }
 
-test "centred launcher preview pairs keep their width while scrolling and fall back on narrow outputs" {
+test "centered launcher preview pairs keep their width while scrolling and fall back on narrow outputs" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

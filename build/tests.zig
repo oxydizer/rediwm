@@ -47,6 +47,16 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const session_supervisor = session.session_supervisor;
     const dm_ipc_mod = session.dm_ipc_mod;
     const ws_mod = session.ws_mod;
+    const state_write_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/compositor_state_writes.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    const run_state_write_tests = b.addRunArtifact(state_write_tests);
+    b.step("test-desktop-state-writes", "Test asynchronous desktop state persistence").dependOn(&run_state_write_tests.step);
     const volume_monitor_test = b.addExecutable(.{
         .name = "test-desktop-volume-monitor",
         .root_module = b.createModule(.{
@@ -116,6 +126,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    test_step.dependOn(&run_state_write_tests.step);
     const hover_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/preview_hover.zig"), .target = target, .optimize = optimize }) });
     const run_hover_tests = b.addRunArtifact(hover_tests);
     test_step.dependOn(&run_hover_tests.step);
@@ -281,6 +292,30 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     dbus_step.dependOn(&run_dbus_tests.step);
     dbus_step.dependOn(&dbus_integration.step);
 
+    const notify_fixture = b.addExecutable(.{
+        .name = "notification-client-test",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/notify_client_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    notify_fixture.root_module.addImport("dbus", dbus_mod);
+    notify_fixture.root_module.addImport("wayland", wayland);
+    const notify_checks = b.addSystemCommand(&.{ "dbus-run-session", "--", "env", "REDIWM_PRIVATE_NOTIFY_TEST=1" });
+    notify_checks.addArtifactArg(notify_fixture);
+    const notify_step = b.step("test-notification-client", "Test native notification delivery on an isolated D-Bus session");
+    const notify_unit_tests = b.addTest(.{ .root_module = dbus_mod, .filters = &.{ "Notify encodes", "queue limits" } });
+    notify_step.dependOn(&b.addRunArtifact(notify_unit_tests).step);
+    notify_step.dependOn(&notify_checks.step);
+    const notify_builtin = b.addSystemCommand(&.{ "dbus-run-session", "--", "python3" });
+    notify_builtin.addFileArg(b.path("tests/native_notifications.py"));
+    notify_builtin.addArtifactArg(notify_fixture);
+    notify_builtin.step.dependOn(b.getInstallStep());
+    b.step("test-notification-client-builtin", "Test the native client against RediWM's built-in daemon").dependOn(&notify_builtin.step);
+    dbus_step.dependOn(&notify_checks.step);
+
     const polkit_service = b.addExecutable(.{
         .name = "polkit-test-service",
         .root_module = b.createModule(.{ .root_source_file = b.path("src/polkit_test_service.zig"), .target = target, .optimize = optimize, .link_libc = true }),
@@ -322,6 +357,26 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     chooser_integration.addFileArg(b.path("tests/file_chooser.py"));
     chooser_integration.step.dependOn(b.getInstallStep());
     b.step("test-file-chooser", "Test Open/Save dialogs and portal preferences on a private bus").dependOn(&chooser_integration.step);
+
+    const gtk_controls_fixture = b.addExecutable(.{
+        .name = "gtk-window-controls-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/gtk_window_controls_fixture.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "gtk_window_controls", .module = b.createModule(.{
+                .root_source_file = b.path("src/config_runtime/gtk_window_controls.zig"),
+                .target = target,
+                .optimize = optimize,
+            }) }},
+        }),
+    });
+    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| gtk_controls_fixture.root_module.linkSystemLibrary(lib, .{});
+    const gtk_controls_integration = b.addSystemCommand(&.{"python3"});
+    gtk_controls_integration.addFileArg(b.path("tests/gtk_window_controls.py"));
+    gtk_controls_integration.addArtifactArg(gtk_controls_fixture);
+    b.step("test-gtk-window-controls", "Verify GTK window controls with an isolated GSettings backend").dependOn(&gtk_controls_integration.step);
 
     const settings_portal_integration = b.addSystemCommand(&.{"python3"});
     settings_portal_integration.addFileArg(b.path("tests/settings_portal.py"));
@@ -413,7 +468,9 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     b.step("test-taskbar-chip-look", "Check the soft taskbar chip raster").dependOn(&b.addRunArtifact(chip_look_tests).step);
     const panel_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{"transfers panel"} });
     b.step("test-transfers-panel", "Paint the Transfers panel and icon off screen").dependOn(&b.addRunArtifact(panel_tests).step);
-    const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centred launcher", "Start preview" } });
+    const theme_editor_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "theme_editor.", "widget_factory." } });
+    b.step("test-theme-editor", "Test the theme editor and the widget factory").dependOn(&b.addRunArtifact(theme_editor_tests).step);
+    const start_menu_view_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "start menu views", "hover reveals", "running app's windows", "centered launcher", "Start preview" } });
     b.step("test-start-menu-view", "Paint the start menu's views off screen").dependOn(&b.addRunArtifact(start_menu_view_tests).step);
     const lock_tests = b.addTest(.{ .root_module = ui_tests_module, .filters = &.{ "lock ", "greeter " } });
     const run_lock_tests = b.addRunArtifact(lock_tests);
@@ -457,6 +514,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files_tests.root_module.linkSystemLibrary(lib, .{});
     files_tests.root_module.linkSystemLibrary("libarchive", .{});
     files_tests.root_module.addImport("c_archive", ctx.c.archive);
+    files_tests.root_module.addImport("dbus", dbus_mod);
     addThumbCodec(b, files_tests.root_module);
     addVolumes(b, files_tests.root_module);
     addPlayerLink(b, files_tests.root_module);
@@ -693,8 +751,8 @@ fn addScenePassTests(ctx: Context) void {
         run_vk.addArg("--vulkan");
         run_vk.setEnvironmentVariable("WLR_RENDERER", "vulkan");
         if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| run_vk.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
-        b.step("test-vulkan", "Check Vulkan scene pixels, effects, colour and synchronization").dependOn(&run_vk.step);
+        b.step("test-vulkan", "Check Vulkan scene pixels, effects, color and synchronization").dependOn(&run_vk.step);
     }
-    b.step("test-hdr", "Check client colour, HDR10 encoding and YCbCr pixels on a headless GPU").dependOn(&run_hdr_tests.step);
+    b.step("test-hdr", "Check client color, HDR10 encoding and YCbCr pixels on a headless GPU").dependOn(&run_hdr_tests.step);
     b.step("test-scene-pass", "Compare the owned GLES2 pass with wlroots on a headless renderer").dependOn(&run_scene_pass_tests.step);
 }

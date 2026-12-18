@@ -164,6 +164,63 @@ test "local and external cuts into the selected folder move items and clear the 
     }
 }
 
+test "cancel and Skip keep the unprocessed cut source, not the moved file" {
+    const Scenario = enum { local_cancel, external_cancel, folder_skip, newer_cut };
+    for (std.enums.values(Scenario)) |scenario| {
+        var temp_buffer: [256]u8 = undefined;
+        const temp = try support.makeTempDir(&temp_buffer);
+        defer ops.deleteRecursive(allocator, temp) catch {};
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        const paths = arena.allocator();
+        const destination = try support.join(paths, temp, "destination");
+        const moved = try support.join(paths, temp, "moved.txt");
+        const blocked = try support.join(paths, temp, "blocked.txt");
+        const landed = try support.join(paths, destination, "moved.txt");
+        const existing = try support.join(paths, destination, "blocked.txt");
+        // Folder paste resolves the source parent. Completion must still
+        // remove the exact spelling supplied by the clipboard.
+        const cut_spelling = if (scenario == .folder_skip)
+            try support.join(paths, temp, "./moved.txt")
+        else
+            moved;
+        const replacement = try support.join(paths, temp, "new-cut.txt");
+        try support.makeDirectory(destination);
+        try support.writeFile(moved, "move me");
+        try support.writeFile(blocked, "leave me");
+        try support.writeFile(existing, "do not replace");
+        try support.writeFile(replacement, "new clipboard");
+
+        var s: ServiceApp = .{};
+        try s.start();
+        defer s.stop();
+        try s.app.history.navigate(destination);
+        if (scenario == .local_cancel) {
+            for ([_][]const u8{ cut_spelling, blocked }) |path|
+                try s.app.clipboard_paths.append(allocator, try allocator.dupe(u8, path));
+            s.app.clipboard_cut = true;
+            s.app.executePasteLocal(null);
+        } else {
+            s.app.executePasteExternal(.cut, &.{ cut_spelling, blocked }, if (scenario == .folder_skip) destination else null);
+        }
+        try s.until(conflictShown);
+        try support.waitForContents(landed, "move me");
+        if (scenario == .newer_cut) {
+            s.app.clearClipboard();
+            try s.app.clipboard_paths.append(allocator, try allocator.dupe(u8, replacement));
+            s.app.clipboard_revision += 1;
+        }
+        s.app.resolveConflictDialog(if (scenario == .folder_skip) .skip else .cancel);
+        try s.until(idle);
+        try std.testing.expect(s.app.clipboard_cut);
+        try std.testing.expectEqual(@as(usize, 1), s.app.clipboard_paths.items.len);
+        try std.testing.expectEqualStrings(if (scenario == .newer_cut) replacement else blocked, s.app.clipboard_paths.items[0]);
+        try std.testing.expect(!support.pathExists(moved));
+        try support.waitForContents(blocked, "leave me");
+        try support.waitForContents(existing, "do not replace");
+    }
+}
+
 test "directory copy and move reject an aliased descendant destination" {
     var temp_buffer: [256]u8 = undefined;
     const temp = try support.makeTempDir(&temp_buffer);

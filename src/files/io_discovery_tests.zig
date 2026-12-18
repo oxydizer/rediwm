@@ -87,13 +87,13 @@ test "search cursor yields lightweight entries without following directory symli
     var cursor = try discovery.Cursor.open(root);
     defer cursor.deinit();
 
-    var cancelled = std.atomic.Value(bool).init(false);
-    var first = try cursor.nextSearchBatch(allocator, 2, &cancelled);
+    var canceled = std.atomic.Value(bool).init(false);
+    var first = try cursor.nextSearchBatch(allocator, 2, &canceled);
     defer first.deinit();
     try std.testing.expectEqual(@as(usize, 2), first.entries.items.len);
     try std.testing.expect(!first.complete);
 
-    var second = try cursor.nextSearchBatch(allocator, 2, &cancelled);
+    var second = try cursor.nextSearchBatch(allocator, 2, &canceled);
     defer second.deinit();
     try std.testing.expectEqual(@as(usize, 1), second.entries.items.len);
     try std.testing.expect(second.complete);
@@ -131,7 +131,7 @@ test "search cursor yields lightweight entries without following directory symli
     try std.testing.expect(saw_symlink);
 }
 
-test "search path resolution stops immediately when cancelled" {
+test "search path resolution stops immediately when canceled" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
     const root = try makeTempDir(&temp_buffer);
@@ -140,14 +140,14 @@ test "search path resolution stops immediately when cancelled" {
     var root_cursor = try discovery.Cursor.open(root);
     defer root_cursor.deinit();
 
-    var cancelled = std.atomic.Value(bool).init(true);
+    var canceled = std.atomic.Value(bool).init(true);
     try std.testing.expectError(
-        error.Cancelled,
-        discovery.Cursor.openRelativeCancellable("/", root[1..], &cancelled),
+        error.Canceled,
+        discovery.Cursor.openRelativeCancellable("/", root[1..], &canceled),
     );
     try std.testing.expectError(
-        error.Cancelled,
-        discovery.Cursor.openRelativeAtCancellable(root_cursor.fd, "nested/child", &cancelled),
+        error.Canceled,
+        discovery.Cursor.openRelativeAtCancellable(root_cursor.fd, "nested/child", &canceled),
     );
 }
 
@@ -160,10 +160,10 @@ test "search cursor rejects zero-sized batches" {
     var cursor = try discovery.Cursor.open(root);
     defer cursor.deinit();
 
-    var cancelled = std.atomic.Value(bool).init(false);
+    var canceled = std.atomic.Value(bool).init(false);
     try std.testing.expectError(
         error.InvalidBatchSize,
-        cursor.nextSearchBatch(allocator, 0, &cancelled),
+        cursor.nextSearchBatch(allocator, 0, &canceled),
     );
 }
 

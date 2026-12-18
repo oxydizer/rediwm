@@ -14,6 +14,13 @@
   A v1 field names its seat and surface in `activate`. Its setters work
   without `commit_state`; when supplied, its serial belongs on v1 edits.
   The v2 method's done serial independently rejects stale replies.
+  Activation is derived, not event-driven: wlroots only emits
+  `enable` on a false→true `current_enabled` transition and leave never
+  resets enabled state, so a still-enabled input re-entering a focus
+  change yields no transition — `syncFocus` activates the focused,
+  enabled v3 endpoint itself when nothing is active, and a client with
+  several enabled inputs recovers its most recently enabled one (an
+  enable-order stamp; registration order is not activation order) (#339).
   IM grabs replace client delivery only (bindings, hardware keys and
   shell/lock UI win); an IM's own virtual keyboard bypasses its grab.
   While an overlay owns new input, modifier updates and the release of keys
@@ -23,6 +30,10 @@
   text. Candidate popups follow the client's committed cursor rectangle:
   wlroots' `active_features` only snapshots the enabling commit, so a
   rectangle sent later (Chromium's order) needs `cursor_rectangle_seen`.
+  An IM tears its own virtual keyboard down on deactivate (Fcitx5), and
+  wlroots clears the seat keyboard with it: `Keyboard.enter` restores a
+  surviving keyboard (physical first, other virtual next, IM echo last)
+  instead of dropping the focus change (#339).
 * **Layouts:** layout-zero fallback is for binding lookup only; text uses the
   active XKB state.
 * **Input sources** (`input_sources.zig`, `input_sources/`): the config's
@@ -43,7 +54,7 @@
   `candidate`. `sendDeactivated` destroys oneshots synchronously: clear
   `active` first.
 * **Pointer warp** (`pointer_warp.zig`, wp_pointer_warp_v1; Wine's
-  SetCursorPos): honoured only while the target's surface tree has pointer
+  SetCursorPos): honored only while the target's surface tree has pointer
   focus and `motionReachesClient`, with a seat serial for that client, inside
   the surface; never through a lock, only within a confinement. It skips
   `clientMotion` on purpose (a warp is no relative delta) but runs

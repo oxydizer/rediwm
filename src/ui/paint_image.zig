@@ -118,7 +118,7 @@ pub const max_footprint: f32 = 8;
 pub const max_taps = 10;
 
 /// The source pixels one axis of a footprint covers and how much of each: the
-/// overlap of [centre - half, centre + half], cut to [0, limit], with pixel i
+/// overlap of [center - half, center + half], cut to [0, limit], with pixel i
 /// spanning [i, i + 1).
 pub const Taps = struct {
     first: usize = 0,
@@ -126,10 +126,10 @@ pub const Taps = struct {
     weight: [max_taps]f32 = undefined,
     sum: f32 = 0,
 
-    pub fn init(centre: f32, half: f32, limit: i32) Taps {
+    pub fn init(center: f32, half: f32, limit: i32) Taps {
         var taps: Taps = .{};
-        const low = @max(centre - half, 0);
-        const high = @min(centre + half, @as(f32, @floatFromInt(limit)));
+        const low = @max(center - half, 0);
+        const high = @min(center + half, @as(f32, @floatFromInt(limit)));
         if (low >= high) return taps;
         taps.first = @intFromFloat(@floor(low));
         const last = @min(@as(usize, @intFromFloat(@ceil(high))), @as(usize, @intCast(limit)));
@@ -183,7 +183,7 @@ pub fn boxAverage(image: Image, across: Taps, down: Taps) u32 {
     return out_a << 24 | out_r << 16 | out_g << 8 | out_b;
 }
 
-/// `boxAverage` of the `width`-wide square centred on (u, v), in source pixels.
+/// `boxAverage` of the `width`-wide square centered on (u, v), in source pixels.
 pub fn boxSample(image: Image, center_x: f32, center_y: f32, width: f32) u32 {
     const half = width / 2;
     return boxAverage(image, Taps.init(center_x, half, image.width), Taps.init(center_y, half, image.height));

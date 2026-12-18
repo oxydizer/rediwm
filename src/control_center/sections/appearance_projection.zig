@@ -3,6 +3,8 @@
 //! (`effects/laser.zig`). Every control saves one `[compositor]` key and
 //! applies at once: the beam reads its look every frame, previews and popups
 //! opened afterwards take the new size and surface.
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const ui = @import("ui");
@@ -91,7 +93,7 @@ fn segmentedRow(children: *[2]Widget, label: []const u8, name: []const u8, compt
 }
 
 /// A segmented control over an enum `[compositor] key`, in declaration order.
-fn EnumChoice(comptime key: []const u8, comptime children: []const u8) type {
+fn EnumChoice(comptime key: []const u8, comptime _: []const u8) type {
     return struct {
         fn changed(owner: ?*anyopaque, _: usize, index: usize) void {
             const self = section(owner);
@@ -99,11 +101,14 @@ fn EnumChoice(comptime key: []const u8, comptime children: []const u8) type {
             const Value = @FieldType(loader.CompositorConfig, key);
             if (index >= @typeInfo(Value).@"enum".field_names.len) return;
             const value: Value = @fromBackingInt(@intCast(index));
-            if (value == @field(server.config.compositor, key)) return;
-            setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, value) catch |err| {
+            save_jobs.queueWith(server, setting_save.saveCompositor, .{ key, value }, .{}, value, done) catch |err|
+                done(server, value, err);
+        }
+
+        fn done(server: *Server, value: @FieldType(loader.CompositorConfig, key), result: anyerror!void) void {
+            result catch |err| {
                 std.log.warn("could not save " ++ key ++ ": {}", .{err});
-                @field(self, children)[1].kind.segmented.selected = @backingInt(@field(server.config.compositor, key));
-                @field(self, children)[1].markDirty();
+                if (server.input.open_control_center) |cc| cc.refresh();
                 return;
             };
             @field(server.config.compositor, key) = value;
@@ -143,22 +148,28 @@ fn applied(server: anytype, was_wanted: bool) void {
     server.scheduleFrames();
 }
 
-fn Toggle(comptime key: []const u8, comptime children: []const u8) type {
+fn Toggle(comptime key: []const u8, comptime _: []const u8) type {
     return struct {
         fn changed(owner: ?*anyopaque, _: usize, on: bool) void {
             const self = section(owner);
             const server = self.cc.server;
-            setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, on) catch |err| {
+            save_jobs.queueWith(server, setting_save.saveCompositor, .{ key, on }, .{}, on, done) catch |err|
+                done(server, on, err);
+        }
+
+        fn done(server: *Server, enabled: bool, result: anyerror!void) void {
+            result catch |err| {
                 std.log.warn("could not save " ++ key ++ ": {}", .{err});
-                @field(self, children)[1].kind.toggle.on = @field(server.config.compositor, key);
-                @field(self, children)[1].markDirty();
+                if (server.input.open_control_center) |cc| cc.refresh();
                 return;
             };
             const was = @import("../../effects/laser_scene.zig").wanted(server.config.compositor);
-            @field(server.config.compositor, key) = on;
+            @field(server.config.compositor, key) = enabled;
             if (comptime @import("../../taskbar/preview.zig").settingAffectsPreview(key)) @import("../../taskbar/preview.zig").closeAll(server);
-            syncWidgetFocus(self);
-            syncSmokeControls(self, server.config.compositor.popup_material_enabled);
+            if (server.input.open_control_center) |cc| {
+                syncWidgetFocus(&cc.appearance);
+                syncSmokeControls(&cc.appearance, server.config.compositor.popup_material_enabled);
+            }
             applied(server, was);
         }
     };
@@ -179,7 +190,7 @@ fn Slider(comptime idx: usize, comptime key: []const u8, comptime scale: f32, co
             self.px[idx].header_children[1].markDirty();
             server.scheduleFrames();
             if (@import("../slider_live.zig").hold(self.cc, key)) return;
-            setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, value) catch |err| {
+            save_jobs.queue(server, setting_save.saveCompositor, .{ key, value }, .{}) catch |err| {
                 std.log.warn("could not save " ++ key ++ ": {}", .{err});
             };
         }
@@ -188,17 +199,19 @@ fn Slider(comptime idx: usize, comptime key: []const u8, comptime scale: f32, co
 
 fn onPreviewSizeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index >= @typeInfo(PreviewSize).@"enum".field_names.len) return;
-    const self = section(owner);
-    const server = self.cc.server;
+    const server = section(owner).cc.server;
     const size: PreviewSize = @fromBackingInt(@intCast(index));
-    if (size == server.config.compositor.preview_size) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "preview_size", size) catch |err| {
+    save_jobs.queueWith(server, setting_save.saveCompositor, .{ "preview_size", size }, .{}, size, previewSizeSaved) catch |err|
+        previewSizeSaved(server, size, err);
+}
+
+fn previewSizeSaved(server: *Server, value: PreviewSize, result: anyerror!void) void {
+    if (result) |_| {
+        server.config.compositor.preview_size = value;
+        @import("../../taskbar/preview.zig").closeAll(server);
+        server.scheduleFrames();
+    } else |err| {
         std.log.warn("could not save preview size: {}", .{err});
-        self.preview_size_children[1].kind.segmented.selected = @backingInt(server.config.compositor.preview_size);
-        self.preview_size_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.preview_size = size;
-    @import("../../taskbar/preview.zig").closeAll(server);
-    server.scheduleFrames();
+        if (server.input.open_control_center) |cc| cc.refresh();
+    }
 }

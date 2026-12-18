@@ -6,7 +6,7 @@
 //
 // Conventions: device pixels, y down, row 0 of the buffer is the top row (the
 // vertex shader maps py/height straight to NDC y, so memory order is image
-// order, as in glass.c). Colours are premultiplied. A "shape" is an integer
+// order, as in glass.c). Colors are premultiplied. A "shape" is an integer
 // device rectangle with one corner radius per corner; every piece of a window
 // (titlebar, client, footer, border, shadow) is covered by the same signed
 // distance function, so there is no per-piece corner approximation.

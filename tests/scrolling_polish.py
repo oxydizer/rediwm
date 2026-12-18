@@ -164,7 +164,7 @@ def check_settling(s, ids):
     s.settle_all()
     view = s.workspace(1)["view"]
     assert view > 0 and s.shown(b) and s.shown(c)
-    # Back towards the start, held still and lifted: it settles on view 0,
+    # Back toward the start, held still and lifted: it settles on view 0,
     # where B, now the right-hand column, still fits and keeps focus.
     ipc.action("swipe", {"phase": "begin", "fingers": 3})
     ipc.action("swipe", {"phase": "update", "dx": (view - 200) / 2, "dy": 0})

@@ -1,5 +1,5 @@
 // A qualification applies to an exact GPU and driver build. The two gates are
-// independent: desktop parity/cost for Automatic and physical PQ cursor colour.
+// independent: desktop parity/cost for Automatic and physical PQ cursor color.
 #include "internal.h"
 
 struct qualified_driver {

@@ -1,3 +1,5 @@
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 // Editable output modes, including backend-tested lower resolutions. Apply
 // selections after input dispatch: a modeset rebuilds output-local trees.
@@ -560,7 +562,7 @@ fn buildNightLight(out: *Section) void {
     const temperature = std.fmt.bufPrint(&out.nl_temp_value_buf, "{d}", .{nl_cfg.temperature}) catch "5000";
     out.nl_group_children = .{
         panel.settingRow(&out.nl_toggle_row_children),
-        displaySliderRow(&out.nl_temperature_children, &out.nl_temp_header_children, &out.nl_temp_readout, i18n.tr("Colour temperature"), .{
+        displaySliderRow(&out.nl_temperature_children, &out.nl_temp_header_children, &out.nl_temp_readout, i18n.tr("Color temperature"), .{
             .name = "night_light_temperature",
             .kind = .{ .slider = .{ .style = .settings, .disabled = !nl_cfg.enabled, .value = @floatFromInt(nl_cfg.temperature), .min = nl_temp_min, .max = nl_temp_max, .step = 100, .owner = out, .on_change = &onNightLightTemperatureChanged } },
         }, temperature, "K"),
@@ -578,13 +580,8 @@ fn onTearingToggled(owner: ?*anyopaque, _: usize, on: bool) void {
     const out = section(owner);
     const server = out.cc.server;
     if (server.config.compositor.allow_tearing == on) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "allow_tearing", on) catch |err| {
-        std.log.warn("could not save allow_tearing: {}", .{err});
-        out.tearing_group_children[1].kind.toggle.on = server.config.compositor.allow_tearing;
-        out.tearing_group_children[1].markDirty();
-        return;
-    };
-    server.config.compositor.allow_tearing = on;
+    save_jobs.queueWith(server, setting_save.saveCompositor, .{ "allow_tearing", on }, .{}, on, tearingSaved) catch |err|
+        tearingSaved(server, on, err);
 }
 
 fn onNightLightToggled(owner: ?*anyopaque, _: usize, on: bool) void {
@@ -593,7 +590,7 @@ fn onNightLightToggled(owner: ?*anyopaque, _: usize, on: bool) void {
     if (server.config.night_light.enabled == on) return;
     server.config.night_light.enabled = on;
     server.night_light.reconfigure(server.config.night_light);
-    setting_save.saveNightLight(main.gpa, server.io, server.config.path, "enabled", on) catch |err| {
+    save_jobs.queue(server, setting_save.saveNightLight, .{ "enabled", on }, .{}) catch |err| {
         std.log.warn("could not save night_light enabled: {}", .{err});
     };
     out.cc.refresh();
@@ -606,7 +603,7 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
         server.config.night_light.temperature = temp;
         server.night_light.reconfigure(server.config.night_light);
         if (!@import("../slider_live.zig").holdNightLight(section(owner).cc)) {
-            setting_save.saveNightLight(main.gpa, server.io, server.config.path, "temperature", temp) catch |err| {
+            save_jobs.queue(server, setting_save.saveNightLight, .{ "temperature", temp }, .{}) catch |err| {
                 std.log.warn("could not save night_light temperature: {}", .{err});
             };
         }
@@ -701,4 +698,13 @@ pub fn pendingMode(out: *Section, output: *wlr.Output) ?modes.Choice {
 
 fn section(owner: ?*anyopaque) *Section {
     return @ptrCast(@alignCast(owner.?));
+}
+
+fn tearingSaved(server: *Server, enabled: bool, result: anyerror!void) void {
+    if (result) |_| {
+        server.config.compositor.allow_tearing = enabled;
+    } else |err| {
+        std.log.warn("could not save allow_tearing: {}", .{err});
+    }
+    if (server.input.open_control_center) |cc| cc.refresh();
 }

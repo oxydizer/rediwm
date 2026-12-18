@@ -4,9 +4,12 @@ const config_mod = @import("config");
 const keys = config_mod.keybinds;
 const Config = config_mod.loader.Config;
 const DesktopMode = config_mod.loader.DesktopMode;
-const catalogue = @import("shortcut_catalogue.zig");
+const catalog = @import("shortcut_catalog.zig");
 const Filter = @import("shortcut_filter.zig").Filter;
 const saving = @import("config").shortcut_save;
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
+const shortcut_disk = @import("shortcut_disk.zig");
+const Server = @import("../../Server.zig");
 const slots = config_mod.shortcut_slots;
 const panel = @import("../panel.zig");
 const ui = @import("ui");
@@ -96,6 +99,7 @@ const InlineCommand = struct {
     original: []const u8,
     is_new: bool = false,
     deleted: bool = false,
+    save_pending: bool = false,
     data: ui.layout.TextInputData,
     widget: ?*W = null,
     control_center: ?*panel.ControlCenter = null,
@@ -192,7 +196,7 @@ fn inlineErrorMessage(err: anyerror) []const u8 {
 
 pub const Section = struct {
     // Callback targets live with their widget tree. Recording spans rebuilds
-    // and owns a separate copy until it is saved or cancelled.
+    // and owns a separate copy until it is saved or canceled.
     arena: std.heap.ArenaAllocator = .init(gpa),
     editing_arena: std.heap.ArenaAllocator = .init(gpa),
     groups: [names.len + 2]W = undefined,
@@ -209,6 +213,9 @@ pub const Section = struct {
     candidate: ?keys.Keybind = null,
     message: []const u8 = "",
     pending: ?Pending = null,
+    binding_save_pending: bool = false,
+    close_after_saves: bool = false,
+    page_after_saves: ?@import("../search_index.zig").Page = null,
     confirm_reset: bool = false,
     rendered_mode: DesktopMode = .canvas,
     held_keycode: ?u32 = null,
@@ -264,7 +271,7 @@ pub const Section = struct {
         cc: *panel.ControlCenter,
         entry: *InlineCommand,
     ) !void {
-        if (!entry.isDirty()) return;
+        if (!entry.isDirty() or entry.save_pending) return;
 
         const config = &cc.server.config;
         const value = entry.current().value;
@@ -295,29 +302,10 @@ pub const Section = struct {
                 return error.CommandChanged;
         }
 
-        const original = try gpa.dupe(u8, value);
-        errdefer gpa.free(original);
-
-        try saving.saveCustomCommand(
-            gpa,
-            cc.server.io,
-            config,
-            entry.id,
-            value,
-        );
-
-        @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
-        if (cc.server.config_reload_error != null)
-            return error.CommandReloadFailed;
-
-        const published = cc.server.config.shortcut_commands.get(entry.id) orelse
-            return error.CommandChanged;
-        if (!std.mem.eql(u8, published, value))
-            return error.CommandChanged;
-
-        gpa.free(entry.original);
-        entry.original = original;
-        entry.is_new = false;
+        const expected = shortcut_disk.Expected.capture(config, .{ .id = entry.id, .text = current });
+        const context: InlineSave = .{ .window_id = cc.toplevel.id, .id = entry.id, .value = value };
+        try save_jobs.queueWith(cc.server, shortcut_disk.writeCommand, .{ expected, entry.id, @as(?[]const u8, value) }, .{ .reload = true }, context, commandSaved);
+        entry.save_pending = true;
     }
 
     pub fn commitInline(
@@ -344,20 +332,25 @@ pub const Section = struct {
     }
 
     pub fn autosaveInline(section: *Section, cc: *panel.ControlCenter) bool {
-        var saved = false;
+        var queued = false;
         var failure = false;
         for (section.inline_commands.items) |entry| {
-            if (!entry.isDirty()) continue;
+            if (entry.save_pending or !entry.isDirty()) continue;
             saveInlineCommand(cc, entry) catch |err| {
                 entry.validation_error = inlineErrorMessage(err);
                 failure = true;
                 continue;
             };
             entry.validation_error = null;
-            saved = true;
+            queued = true;
         }
-        if (saved or failure) cc.refresh();
-        return !failure;
+        if (queued or failure) cc.refresh();
+        return !failure and !section.savingInline();
+    }
+
+    pub fn savingInline(section: *const Section) bool {
+        for (section.inline_commands.items) |entry| if (entry.save_pending) return true;
+        return false;
     }
 
     pub fn focusedInlineId(section: *Section, focused: ?*W) ?[]const u8 {
@@ -449,43 +442,39 @@ pub const Section = struct {
     pub fn apply(section: *Section, cc: *panel.ControlCenter) void {
         const pending = section.pending orelse return;
         section.pending = null;
+        if (section.binding_save_pending) return;
         const config = &cc.server.config;
+        const context = cc.toplevel.id;
+        const options: save_jobs.Options = .{ .reload = true };
         const result = switch (pending) {
             .record => record: {
                 const target = section.editing orelse return;
                 const index = target.resolve(config) catch |err| break :record err;
+                const candidate = section.candidate orelse return;
                 if (target.slot) |slot| {
-                    const candidate = section.candidate orelse return;
-                    break :record saving.saveSlot(
-                        gpa,
-                        cc.server.io,
-                        config,
-                        target.mode,
-                        target.action,
-                        slot,
-                        if (candidate.action == .noop) null else candidate,
-                        target.commandSnapshot(),
-                    );
+                    const expected = shortcut_disk.Expected.capture(config, target.commandSnapshot());
+                    break :record save_jobs.queueWith(cc.server, shortcut_disk.writeSlot,
+                        .{ expected, target.mode, target.action, slot, if (candidate.action == .noop) @as(?keys.Keybind, null) else candidate },
+                        options, context, bindingSaved);
                 }
-                break :record saving.saveMode(gpa, cc.server.io, config.path, config.activeKeybinds(), index, section.candidate orelse return, target.mode, target.commandSnapshot());
+                break :record save_jobs.queueWith(cc.server, saving.saveMode,
+                    .{ config.activeKeybinds(), index, candidate, target.mode, target.commandSnapshot() },
+                    options, context, bindingSaved);
             },
             .reset => |target| reset: {
                 if (target) |row| _ = row.resolve(config) catch |err| break :reset err;
                 if (section.rendered_mode != config.compositor.desktop_mode) break :reset error.ConfigChanged;
-                break :reset saving.saveReset(gpa, cc.server.io, config, config.compositor.desktop_mode, if (target) |row| row.action else null);
+                const expected = shortcut_disk.Expected.capture(config, null);
+                break :reset save_jobs.queueWith(cc.server, shortcut_disk.writeReset,
+                    .{ expected, config.compositor.desktop_mode, if (target) |row| row.action else null }, options,
+                    context, bindingSaved);
             },
         };
         result catch |err| {
-            section.message = switch (err) {
-                error.ShortcutConflict => i18n.tr("A factory shortcut is in use. Unassign it before resetting."),
-                else => i18n.tr("Could not save. Check the configuration file and try again."),
-            };
-            cc.refresh();
+            bindingSaved(cc.server, context, err);
             return;
         };
-        section.cancel();
-        @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
-        cc.refresh();
+        section.binding_save_pending = true;
     }
 };
 
@@ -556,7 +545,7 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
     var factory = try saving.factoryConfig(a, mode);
     defer factory.deinit();
     const defaults = factory.activeKeybinds();
-    const indices = try catalogue.effectiveIndices(a, binds);
+    const indices = try catalog.effectiveIndices(a, binds);
     const effective = try a.alloc(keys.Keybind, indices.len);
     for (effective, indices) |*bind, i| bind.* = binds[i];
     const commands = &cc.server.config.shortcut_commands;
@@ -567,7 +556,7 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
             try command_ids.append(a, entry.id);
         }
     }
-    const actions = try catalogue.actions(a, mode, effective, command_ids.items);
+    const actions = try catalog.actions(a, mode, effective, command_ids.items);
     const labels = try a.alloc([]const u8, effective.len);
     for (labels, effective) |*label, bind| label.* = saving.format(a, bind) catch i18n.tr("Unknown key");
     const search = try searchField(section, cc);
@@ -590,12 +579,12 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
             },
             .{ .kind = .{ .icon = .{ .id = if (expanded) .chevron_down else .chevron_up, .color = palette.window_dim } }, .width = .{ .fixed = 16 }, .height = .{ .fixed = 16 } },
         }) });
-        if (expanded and group == catalogue.group(.noop)) for (effective, labels) |bind, label| {
+        if (expanded and group == catalog.group(.noop)) for (effective, labels) |bind, label| {
             const title = i18n.tr("Disabled shortcut.");
             if (bind.action == .noop and (filter.text(title, "") or filter.binding(label))) try appendRow(section, cc, a, &rows, title, "", .{ .action = .noop, .mode = mode }, bind, label, false, false);
         };
         if (expanded) for (actions) |action| {
-            if (catalogue.group(action) != group) continue;
+            if (catalog.group(action) != group) continue;
             var title_buf: [1024]u8 = undefined;
             var desc_buf: [8192]u8 = undefined;
             const command = if (action == .custom_command)
@@ -615,8 +604,8 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
             const title = try a.dupe(u8, if (command != null and command.?.len != 0)
                 command.?
             else
-                catalogue.title(action, &title_buf));
-            const description = if (command != null) "" else try a.dupe(u8, catalogue.description(action, &desc_buf));
+                catalog.title(action, &title_buf));
+            const description = if (command != null) "" else try a.dupe(u8, catalog.description(action, &desc_buf));
             // A command that exists only as a draft stays listed: searching what
             // is being typed would take the field away in the middle of a word.
             const unsaved = command != null and action == .custom_command and !commands.contains(action.custom_command);
@@ -679,7 +668,7 @@ fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
             if (first or adding) try appendRow(section, cc, a, &rows, if (first) title else "", if (first) description else "", target, null, i18n.tr("Not assigned"), false, first and saving.canReset(effective, defaults, action));
         };
         if (searching and rows.items.len == 1) continue;
-        if (expanded and group == catalogue.group(.{ .custom_command = "" })) {
+        if (expanded and group == catalog.group(.{ .custom_command = "" })) {
             try rows.insert(a, 1, .{ .kind = .container, .padding = ui.layout.Edges.xy(12, 8), .children = try children(a, &.{
                 button(cc, 0, i18n.tr("Add Custom Command"), null, addCommand),
             }) });
@@ -988,7 +977,7 @@ fn addCommand(context: ?*anyopaque, _: usize) void {
     shortcuts.cancel();
     shortcuts.inline_focus = entry.id;
     shortcuts.reveal_inline_focus = true;
-    shortcuts.collapsed[catalogue.group(.{ .custom_command = "" })] = false;
+    shortcuts.collapsed[catalog.group(.{ .custom_command = "" })] = false;
     if (shortcuts.search_field.kind == .text_input) {
         const field = &shortcuts.search_field.kind.text_input;
         field.value = gpa.realloc(field.value, 0) catch unreachable;
@@ -1011,24 +1000,26 @@ fn deleteInlineCommand(context: ?*anyopaque, i: usize) void {
         if (entry.deleted) continue;
         if (!std.mem.eql(u8, entry.id, id)) continue;
 
+        if (entry.save_pending) return;
         const exists = config.shortcut_commands.contains(id);
         if (entry.is_new) {
-            if (config.shortcut_commands.contains(id)) return;
+            if (exists) return;
         } else if (exists) {
             _ = target.resolve(config) catch return;
-            saving.saveCustomCommand(gpa, cc.server.io, config, id, null) catch {
-                shortcuts.message = i18n.tr("Could not delete command");
+            const expected = shortcut_disk.Expected.capture(config, .{ .id = id, .text = config.shortcut_commands.get(id) });
+            const completion: InlineSave = .{ .window_id = cc.toplevel.id, .id = id, .value = null };
+            save_jobs.queueWith(cc.server, shortcut_disk.writeCommand, .{ expected, id, @as(?[]const u8, null) }, .{ .reload = true }, completion, commandSaved) catch |err| {
+                shortcuts.message = inlineErrorMessage(err);
                 cc.refresh();
                 return;
             };
+            entry.save_pending = true;
+            return;
         }
 
-        const persisted = !entry.is_new and exists;
         shortcuts.inline_focus = null;
         shortcuts.cancel();
         entry.deleted = true;
-        if (persisted)
-            @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
         cc.refresh();
         return;
     }
@@ -1036,6 +1027,7 @@ fn deleteInlineCommand(context: ?*anyopaque, i: usize) void {
 
 fn startRecording(cc: *panel.ControlCenter, target: Target) bool {
     const shortcuts = &cc.shortcuts;
+    if (shortcuts.binding_save_pending) return false;
     shortcuts.cancel();
     shortcuts.editing = target.copy(shortcuts.editing_arena.allocator()) catch {
         shortcuts.cancelRecording();
@@ -1106,4 +1098,81 @@ fn disableClicked(context: ?*anyopaque, i: usize) void {
     if (!startRecording(cc, target)) return;
     cc.shortcuts.candidate = .{ .sym = bind.sym, .modifiers = bind.modifiers, .action = .noop };
     cc.shortcuts.pending = .record;
+}
+
+
+const InlineSave = struct {
+    window_id: u64,
+    id: []const u8,
+    value: ?[]const u8,
+};
+
+fn commandSaved(server: *Server, save: InlineSave, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    if (cc.toplevel.id != save.window_id) return;
+    const shortcuts = &cc.shortcuts;
+    for (shortcuts.inline_commands.items) |entry| {
+        if (!std.mem.eql(u8, entry.id, save.id)) continue;
+        entry.save_pending = false;
+        result catch |err| {
+            entry.validation_error = inlineErrorMessage(err);
+            shortcuts.close_after_saves = false;
+            shortcuts.page_after_saves = null;
+            cc.refresh();
+            return;
+        };
+        if (save.value) |value| {
+            const published = server.config.shortcut_commands.get(save.id);
+            if (published == null or !std.mem.eql(u8, published.?, value)) {
+                entry.validation_error = inlineErrorMessage(error.CommandChanged);
+                shortcuts.close_after_saves = false;
+                shortcuts.page_after_saves = null;
+                cc.refresh();
+                return;
+            }
+            const original = gpa.dupe(u8, value) catch return;
+            gpa.free(entry.original);
+            entry.original = original;
+            entry.is_new = false;
+            entry.validation_error = null;
+            if (entry.isDirty()) {
+                if (cc.shortcut_autosave_timer) |timer| timer.timerUpdate(2000) catch {};
+            }
+        } else {
+            shortcuts.inline_focus = null;
+            shortcuts.cancel();
+            entry.deleted = true;
+        }
+        if (!shortcuts.savingInline()) {
+            if (shortcuts.close_after_saves) {
+                shortcuts.close_after_saves = false;
+                cc.close();
+                return;
+            }
+            if (shortcuts.page_after_saves) |page| {
+                shortcuts.page_after_saves = null;
+                cc.selectSearchPage(page);
+                return;
+            }
+        }
+        cc.refresh();
+        return;
+    }
+}
+
+fn bindingSaved(server: *Server, window_id: u64, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    if (cc.toplevel.id != window_id) return;
+    const section = &cc.shortcuts;
+    section.binding_save_pending = false;
+    result catch |err| {
+        section.message = switch (err) {
+            error.ShortcutConflict => i18n.tr("A factory shortcut is in use. Unassign it before resetting."),
+            else => i18n.tr("Could not save. Check the configuration file and try again."),
+        };
+        cc.refresh();
+        return;
+    };
+    section.cancel();
+    cc.refresh();
 }

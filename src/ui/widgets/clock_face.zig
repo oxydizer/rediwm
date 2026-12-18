@@ -1,4 +1,4 @@
-//! Minute-resolution analogue dial. The host owns time sampling and scheduling.
+//! Minute-resolution analog dial. The host owns time sampling and scheduling.
 const std = @import("std");
 const c = @import("c_gfx");
 const cairo = @import("../cairo.zig");

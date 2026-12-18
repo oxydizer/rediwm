@@ -186,6 +186,8 @@ pub const OwnedPayload = struct {
     /// For a transfer from an endpoint client: report what became of each
     /// source when it ends (`io_job_results.zig`).
     report_results: bool = false,
+    /// For a window cut: report only sources whose move committed.
+    report_cut_results: bool = false,
     data: union(enum) {
         transfer: TransferRequest,
         deletion: DeletionRequest,
@@ -518,7 +520,7 @@ pub const Command = struct {
     job_id: JobId = 0,
     resource_id: ResourceId = 0,
     /// For `submit_job`: chosen by the window, echoed in the job's record so
-    /// the window can recognise the job it submitted.
+    /// the window can recognize the job it submitted.
     submit_tag: u64 = 0,
     desktop_notification: bool = false,
     payload: ?*OwnedPayload = null,

@@ -13,6 +13,8 @@ const text = @import("ui").text;
 const config = @import("config").loader;
 const dialog_footer = @import("ui").widgets.dialog_footer;
 
+pub const default_auto_folder_sizes = (config.CompositorConfig{}).files_auto_folder_sizes;
+
 /// Owns the string tokens while a theme travels from the worker to the UI.
 pub const ThemeUpdate = struct {
     value: theme.Theme,
@@ -25,7 +27,7 @@ pub const ThemeUpdate = struct {
     audio_player: bool = true,
     do_not_disturb: bool = false,
     folders_first: bool = true,
-    auto_folder_sizes: bool = false,
+    auto_folder_sizes: bool = default_auto_folder_sizes,
     terminal_opacity: ?f32 = null,
     dialog_button_order: dialog_footer.Order = .trailing,
     text_field_focus_trace: bool = (config.CompositorConfig{}).text_field_focus_trace,
@@ -183,7 +185,7 @@ pub const Settings = struct {
         var audio_player = true;
         var do_not_disturb = false;
         var folders_first = true;
-        var auto_folder_sizes = false;
+        var auto_folder_sizes = default_auto_folder_sizes;
         var terminal_opacity: ?f32 = null;
         var dialog_button_order: dialog_footer.Order = .trailing;
         var text_field_focus_trace = (config.CompositorConfig{}).text_field_focus_trace;
@@ -283,7 +285,7 @@ test "Files follows config edits, theme overrides and file removal" {
     try std.testing.expectEqualStrings("Noto Sans Mono", update0.value.mono_font);
     try std.testing.expect(!update0.region.clock_24h);
     try std.testing.expect(update0.single_click_open);
-    try std.testing.expect(!update0.auto_folder_sizes);
+    try std.testing.expect(update0.auto_folder_sizes);
     try std.testing.expectEqual(dialog_footer.Order.trailing, update0.dialog_button_order);
     settings.last_second = -1;
     try std.testing.expect(settings.poll(a, io) == null);
@@ -300,7 +302,7 @@ test "Files follows config edits, theme overrides and file removal" {
     defer update2.deinit();
     try std.testing.expectEqual(@as(f32, 12), update2.value.scrollbar_width);
     try std.testing.expectEqualStrings("Noto Sans", update2.value.font);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &config_path, .data = "[compositor]\nfiles_single_click_open = false\nfiles_auto_folder_sizes = true\ndialog_button_order = \"leading\"\n[theme]\nscrollbar_width = 4\n[notifications]\ndnd = true\n[region]\nclock_24h = true\ntimezone = \"Pacific/Auckland\"\nlanguage = \"C.utf8\"\nformats = \"en_NZ.utf8\"\n" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &config_path, .data = "[compositor]\nfiles_single_click_open = false\nfiles_auto_folder_sizes = false\ndialog_button_order = \"leading\"\n[theme]\nscrollbar_width = 4\n[notifications]\ndnd = true\n[region]\nclock_24h = true\ntimezone = \"Pacific/Auckland\"\nlanguage = \"C.utf8\"\nformats = \"en_NZ.utf8\"\n" });
     settings.last_second = -1;
     const update3 = settings.poll(a, io).?;
     defer update3.deinit();
@@ -309,14 +311,14 @@ test "Files follows config edits, theme overrides and file removal" {
     try std.testing.expect(update3.region.clock_24h);
     try std.testing.expect(update3.do_not_disturb);
     try std.testing.expect(!update3.single_click_open);
-    try std.testing.expect(update3.auto_folder_sizes);
+    try std.testing.expect(!update3.auto_folder_sizes);
     try std.testing.expectEqual(dialog_footer.Order.leading, update3.dialog_button_order);
     _ = c.unlink(&config_path);
     settings.last_second = -1;
     const update4 = settings.poll(a, io).?;
     defer update4.deinit();
     try std.testing.expect(update4.single_click_open);
-    try std.testing.expect(!update4.auto_folder_sizes);
+    try std.testing.expect(update4.auto_folder_sizes);
     // Removing the preference returns to the default order.
     try std.testing.expectEqual(dialog_footer.Order.trailing, update4.dialog_button_order);
     // The config's preference travels with the worker update, independently
@@ -342,8 +344,8 @@ test "Files follows config edits, theme overrides and file removal" {
     try std.testing.expectEqualStrings("Liberation Sans", update1.value.font);
 }
 
-test "Files keeps theme colours and font names alive after parsing" {
-    var theme_path = "/tmp/rediwm-colour-theme-XXXXXX".*;
+test "Files keeps theme colors and font names alive after parsing" {
+    var theme_path = "/tmp/rediwm-color-theme-XXXXXX".*;
     const fd = c.mkstemp(&theme_path);
     try std.testing.expect(fd >= 0);
     defer _ = c.close(fd);
@@ -421,7 +423,7 @@ pub fn foldersFirst() bool {
 }
 
 pub fn autoFolderSizes() bool {
-    return if (applied_theme) |applied| applied.auto_folder_sizes else false;
+    return if (applied_theme) |applied| applied.auto_folder_sizes else default_auto_folder_sizes;
 }
 
 pub fn singleClickOpen() bool {

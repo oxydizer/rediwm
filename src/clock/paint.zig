@@ -149,7 +149,7 @@ fn city(self: *App, cr: *c.cairo_t, item: *controls.Widget, index: usize) void {
 
 fn fitted(cr: *c.cairo_t, text: []const u8, area: Rect, preferred: f32, bold: bool) void {
     if (!cairo.clipTouches(cr, area)) return;
-    // The digits of the app font can have different advances. Centre each
+    // The digits of the app font can have different advances. Center each
     // in a fixed cell so a changing hundredth never moves the whole readout.
     const number_end = std.mem.indexOfNone(u8, text, "0123456789:.") orelse text.len;
     const suffix = text[number_end..];

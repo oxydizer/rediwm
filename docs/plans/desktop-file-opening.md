@@ -19,7 +19,7 @@ Use the existing Open With State and its geometry, draw/drawWindow, searchKey, k
 
 ### Open With host boundary
 
-The shared picker currently owns the interaction state and can launch through `State.open()`. Desktop must not call a potentially blocking GIO launch on the compositor thread. Refactor the shared boundary so the widget can report a launch intent (selected application plus remember-default choice) to its host, without taking away Files' existing launch behaviour.
+The shared picker currently owns the interaction state and can launch through `State.open()`. Desktop must not call a potentially blocking GIO launch on the compositor thread. Refactor the shared boundary so the widget can report a launch intent (selected application plus remember-default choice) to its host, without taking away Files' existing launch behavior.
 
 The host adapter owns:
 - The selected paths for the lifetime of the dialog and any pending launch.
@@ -41,7 +41,7 @@ Files remains behaviourally unchanged: its current Open With and Add App flows c
 - Desktop now requests discovery asynchronously, constructs the shared picker from the returned GIO snapshot, submits owned launch intents to the worker, and routes keyboard/pointer input, wheel scrolling and rendering through the shared picker. The fixed eight-row selector and its dedicated key/pointer/paint paths have been removed.
 - Open With launches now feed the existing Desktop app-scope child observation and window-placement path. Launch queue failures are reported instead of leaving the dialog stuck; a child PID is retained even if saving the requested default fails.
 - Discovery/launch results carry request tokens. Closing or replacing the dialog invalidates the token; stale results are consumed and discarded.
-- Add App shortcut mode still uses the same widget's shortcut catalogue path and remains separate from Open With discovery.
+- Add App shortcut mode still uses the same widget's shortcut catalog path and remains separate from Open With discovery.
 
 These are source edits committed directly to `feat/desktop-file-opening`. They have **not** been compiled or tested in this environment. Remaining work: finish the lifecycle and ownership audit, add targeted regression tests, inspect CI, run the full validation matrix and perform runtime checks. Do not treat this checkpoint as ready for user testing.
 
@@ -62,8 +62,8 @@ These are source edits committed directly to `feat/desktop-file-opening`. They h
 | Multiple same-type files | Shared applications; remember-default available |
 | Mixed MIME selection | No invalid remember-default option |
 | Search by name or application ID | Same filtering as Files |
-| Large application catalogue | Scrolling and recommended/all navigation work |
-| Keyboard navigation | Same focus, Tab/Shift-Tab, arrows, paging and Enter behaviour as Files |
+| Large application catalog | Scrolling and recommended/all navigation work |
+| Keyboard navigation | Same focus, Tab/Shift-Tab, arrows, paging and Enter behavior as Files |
 | Remember default | Persisted through GIO and reflected by both hosts |
 | Launch failure | Actionable error; picker remains usable |
 | Cancel / Escape / outside dismissal | Clean dismissal and no late reopening |
@@ -76,7 +76,7 @@ These are source edits committed directly to `feat/desktop-file-opening`. They h
 
 Run `zig build test`, `zig build`, `zig build -Doptimize=ReleaseSafe`, relevant integration tests, `zig fmt --check` on touched Zig files and `git diff --check`. Record actual results; live tests on the user's machine are required.
 
-Manual validation should compare Files and Desktop side by side for recommendations, search, focus, scrolling, default selection and visual presentation. Exercise a successful launch and a failed launch, then confirm the remembered association is honoured by both hosts. Verify no unexpected default changes. Do not claim live validation from unit tests alone.
+Manual validation should compare Files and Desktop side by side for recommendations, search, focus, scrolling, default selection and visual presentation. Exercise a successful launch and a failed launch, then confirm the remembered association is honored by both hosts. Verify no unexpected default changes. Do not claim live validation from unit tests alone.
 
 Do not merge master as part of this work.
 
@@ -86,4 +86,4 @@ DnD, transfers, deletion, Properties and Trash properties. No whole-file rewrite
 
 ## Shared policy migration
 
-Files is authoritative. Extract host-neutral application selection first, migrate Files without changing its behaviour, then migrate Desktop. Include bundled editor, audio and PDF preference rules and explicit overrides. Delegate Files-specific navigation and archive/torrent workflows rather than duplicating them. Re-audit current upstream before editing; the earlier audit was against e81089aa.
+Files is authoritative. Extract host-neutral application selection first, migrate Files without changing its behavior, then migrate Desktop. Include bundled editor, audio and PDF preference rules and explicit overrides. Delegate Files-specific navigation and archive/torrent workflows rather than duplicating them. Re-audit current upstream before editing; the earlier audit was against e81089aa.

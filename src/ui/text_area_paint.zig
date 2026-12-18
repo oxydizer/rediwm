@@ -56,6 +56,23 @@ pub fn lineHeight(cr: *anyopaque, size: f64) f64 {
     return (ScaledFont{ .scale = cairo.scaleOf(cr), .size = size }).pitch();
 }
 
+/// Hosts opting into glide request another frame while active. Crossing
+/// a visual line snaps so the caret never sweeps back across wrapped text.
+pub const CaretGlide = struct {
+    caret: @import("input.zig").Caret = .{},
+    line: usize = 0,
+    active: bool = false,
+
+    fn sample(self: *CaretGlide, line: usize, x: f64) f64 {
+        const now = @import("anim.zig").nowMs();
+        if (self.line != line) self.caret.noteJump(now);
+        self.line = line;
+        self.caret.track(now, @floatCast(x));
+        self.active = self.caret.moving(now);
+        return self.caret.offset(now);
+    }
+};
+
 pub const Options = struct {
     size: f64,
     font: fonts.Font = .manrope,
@@ -63,6 +80,7 @@ pub const Options = struct {
     /// Byte offsets; equal for no selection.
     selection: [2]usize = .{ 0, 0 },
     cursor: usize = 0,
+    glide: ?*CaretGlide = null,
     /// Composition in progress, drawn at the caret and underlined.
     preedit: []const u8 = "",
     /// Shown dimmed while the text is empty.
@@ -144,7 +162,8 @@ pub fn paint(cr_any: *anyopaque, area: Rect, text: []const u8, layout: *const te
         const preedit_w = if (options.preedit.len > 0) measure.of(options.preedit) else 0;
         const top = area.y + @as(f64, @floatFromInt(caret.line)) * line_h - options.scroll;
         cairo.setSource(cr_any, options.caret_color);
-        c.cairo_rectangle(cr, area.x + caret.x + preedit_w, top + pad, options.caret_width, ink_h);
+        const x = if (options.glide) |glide| glide.sample(caret.line, caret.x) else caret.x;
+        c.cairo_rectangle(cr, area.x + x + preedit_w, top + pad, options.caret_width, ink_h);
         c.cairo_fill(cr);
     }
 }

@@ -52,6 +52,8 @@ pub const PanelRegistryEntry = struct {
 
 pub fn resolveStartMenu(out: *Output) ?PanelRoot {
     const start_menu = out.start_menu orelse return null;
+    // History and its search field are private, even to widget inspection.
+    if (start_menu.mode == .clipboard) return null;
     return .{ .root = &start_menu.root, .box = start_menu.panel_box };
 }
 

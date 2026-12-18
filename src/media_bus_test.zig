@@ -549,7 +549,7 @@ pub fn main(init: std.process.Init) !void {
     try startup.start(allocator, loop, environ, &started, null, StartupResult.complete);
     startup.cancel();
     try loop.dispatch(0);
-    if (started.count != 0) return error.CancelledStartupCompleted;
+    if (started.count != 0) return error.CanceledStartupCompleted;
     try startup.start(allocator, loop, environ, &started, null, StartupResult.complete);
     if (started.count != 0) return error.SynchronousStartup;
     for (0..100) |_| {
@@ -729,8 +729,8 @@ pub fn main(init: std.process.Init) !void {
     if (lifecycle.active() != null) return error.DisconnectedClientActive;
     if (pending.result != .transport_failure or pending.count != 1) return error.PendingCommandNotCompleted;
     // Destroy another lifecycle before its initial timer can run.
-    const cancelled = try Lifecycle.create(allocator, loop, addresses, null, null);
-    cancelled.destroy();
+    const canceled = try Lifecycle.create(allocator, loop, addresses, null, null);
+    canceled.destroy();
     try loop.dispatch(0);
     std.debug.print("PASS: stale lifecycle command rejection and pending command completion\n", .{});
     lifecycle.destroy();

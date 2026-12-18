@@ -74,7 +74,7 @@ static void clear(struct wlr_render_pass *pass) {
 }
 // With a shape the owned pass draws through its shaped programs; wlroots' pass,
 // which has no such thing, is always given NULL.
-// The crop puts no pixel centre on a texel boundary under any transform. There,
+// The crop puts no pixel center on a texel boundary under any transform. There,
 // nearest filtering's choice is left to rounding, and the two passes can round
 // apart: wlroots draws the clip as geometry, ours scissors one quad. src.x = 2.25
 // put six rows on one.

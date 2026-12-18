@@ -49,7 +49,7 @@ for Automatic and for hardware cursors on HDR outputs is recorded in
 * Intel ANV and NVIDIA 620 passed the headless hardware pixel suite, including
   all six NV12 matrix/range combinations, explicit acquire/release, damage,
   FP16 composition, PQ encoding, Panorama and Cover Flow. On Intel, a real
-  mpv Vulkan client playing HDR10 bars matched the colour references on both
+  mpv Vulkan client playing HDR10 bars matched the color references on both
   headless composition paths. The linear P010
   fixture did not yield a usable texture on these two drivers. The private
   wlroots 0.20.2 build includes the native attachment-load dependency fix
@@ -76,7 +76,7 @@ Five shared-cache launches had median first presentation at 82.9 ms on
 GLES2 and 71.7 ms on Vulkan. Three cold-cache Vulkan launches had a median
 of 118.4 ms. CPU cost varies with the workload, and the GPU interval
 includes time between the queued timestamps. Qualification still needs
-physical DRM presentation and HDR cursor colour checks. The available
+physical DRM presentation and HDR cursor color checks. The available
 eDP panel advertises no HDR metadata. HDR uses the software cursor, including
 for custom SDR white and night light. [Startup benchmark](../../tests/startup_perf.py)
 
@@ -154,7 +154,7 @@ The request: Settings → Displays gets a **Graphics & Rendering** card with a
   are still C strings. GPU timing and the protocol's YCbCr capability check
   also call GLES directly. Startup and IPC each identify the renderer.
 * **The programs:**
-  * One shaped program covers texture, colour, shadow and backdrop draws.
+  * One shaped program covers texture, color, shadow and backdrop draws.
     Variants are `#define`d in front of it: `POLY`, `LINEAR`, `CLIENT_COLOR`
     and an external sampler, up to 16 builds.
   * The others are the blur, the pane, the ribbon (plus its linear twin) and
@@ -212,8 +212,8 @@ for these effects belongs to Stage 3.
 * **Precision:**
   * The default precision is highp under Vulkan.
   * An explicit `mediump` becomes `RelaxedPrecision`: 15 decorations in the
-    ribbon, from `mode` and `fade`. The colour math has none.
-  * This is no worse than GLES, but keep PQ and colour code free of explicit
+    ribbon, from `mode` and `fade`. The color math has none.
+  * This is no worse than GLES, but keep PQ and color code free of explicit
     `mediump` in both.
 * **Layout:**
   * `-R` gathers loose uniforms into one std140 block whose order glslang
@@ -456,7 +456,7 @@ gate. If 0a fails, 0b stays on its own merits and the card isn't built.
 **Stage 1: setting, startup and fallback.** Everything under "Config, startup
 and fallback", plus `sections/display_rendering.zig` and the radio widget.
 Use the shared [row painter](../../src/ui/widgets/row.zig) for hover and
-selection. Keep the radio group's selection and disabled-option behaviour
+selection. Keep the radio group's selection and disabled-option behavior
 in `ui/widgets/`.
 Tests: a config case. A headless start with `renderer = "vulkan"` and no
 Vulkan device should fall back and report it. `control_center.py` gets
@@ -481,10 +481,10 @@ and late render. Repeat the Stage 0b effect cases on Vulkan, including a
 smaller card after a larger card. At the end of this stage Vulkan becomes
 selectable as *Experimental*, and the card ships. Run the full cost gate.
 
-**Stage 4: colour and HDR.** The linear FP16 target and the encode, from the
+**Stage 4: color and HDR.** The linear FP16 target and the encode, from the
 shared shaders. Verify SDR capture from the retained linear target here,
 including `tests/hdr_linear.py --ten-bit-capture`. Check hardware cursor
-colour on a physical HDR output before lifting the software cursor lock.
+color on a physical HDR output before lifting the software cursor lock.
 
 **Stage 5: the Automatic policy.** Automatic picks Vulkan once the gate
 passes, and only on known-good drivers (`VkPhysicalDeviceDriverProperties`).
@@ -529,7 +529,7 @@ Everywhere else it picks GLES2. At this point *Experimental* is dropped.
 
 ## Risks
 
-* **The backend depends on undocumented wlroots behaviour** (0a): the stage
+* **The backend depends on undocumented wlroots behavior** (0a): the stage
   command buffer, the wrong public layout for shm textures, foreign-queue and
   implicit-fence handling, and texture lifetime. Any wlroots release can break
   it without an API change. The spike's gates become a test that every bump

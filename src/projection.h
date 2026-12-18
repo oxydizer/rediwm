@@ -88,13 +88,16 @@ bool rediwm_projection_set_tree_clip(struct rediwm_node *, const struct rediwm_c
 struct rediwm_shadow_spec;
 bool rediwm_projection_set_tree_shadow(struct rediwm_node *, const struct rediwm_shadow_spec *);
 // Every leaf under the tree is drawn with this fraction of its brightness and of
-// its colour taken away (both 0 to 1; 0 and 0 removes the dim): a window that is not
+// its color taken away (both 0 to 1; 0 and 0 removes the dim): a window that is not
 // the focus. It is part of what the leaf shows, so a change damages the leaves
 // under the tree; a shadow is not drawn dimmed. False for a value outside 0 to 1.
 bool rediwm_projection_set_tree_dim(struct rediwm_node *, float brightness, float saturation);
 // Ends the clip and the dim inherited from an ancestor for this subtree (an xdg
 // popup lives under its parent's tree but is no part of the window's frame).
 bool rediwm_projection_set_tree_unclipped(struct rediwm_node *, bool);
+// Paint this subtree after ordinary leaves of its owning group, without
+// changing its source parent, transform, clipping or output ownership.
+bool rediwm_projection_set_tree_popup(struct rediwm_node *, bool);
 // Shows the subtree but lets the pick pass through it to what is below.
 bool rediwm_projection_set_tree_inert(struct rediwm_node *, bool);
 // Tags a top-level group for one of the three viewports (or its background).

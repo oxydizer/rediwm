@@ -87,10 +87,15 @@ pub const Osd = struct {
         for (&self.items, 0..) |*w, id| {
             const item: Item = @fromBackingInt(@intCast(id));
             w.* = switch (item) {
-                .elapsed, .remaining, .percent, .notice => .{ .kind = .{ .text = .{ .content = "", .font_size = ui.cairo.statusSize(), .color = ui.theme.global.window_fg } } },
+                .elapsed, .remaining, .percent, .notice => .{ .kind = .{ .text = .{
+                    .content = "",
+                    .font_size = ui.cairo.statusSize(),
+                    .color = ui.theme.global.window_fg,
+                    .centered = item == .elapsed or item == .remaining,
+                } } },
                 .seek, .volume => .{ .kind = .{ .slider = .{ .value = 0, .min = 0, .max = if (item == .volume) 150 else 1, .owner = self, .id = id, .on_change = changed } } },
                 else => .{ .kind = .{ .button = switch (item) {
-                    .play => .{ .variant = .primary, .icon = .play, .icon_scale = 0.42 },
+                    .play => .{ .variant = .primary, .icon = .play, .icon_scale = 0.84 },
                     .mute => .{ .variant = .ghost, .icon = .volume, .label = tr("Mute") },
                     .open => .{ .leading_icon = .folder, .label = tr("Open File") },
                     .subtitles => .{ .leading_icon = .captions, .trailing_icon = .chevron_down, .alignment = .left, .label = tr("Subtitles") },

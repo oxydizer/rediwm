@@ -39,7 +39,7 @@ pub fn applyAccountAppearance(self: *Lock, uid: ?u32) void {
         self.greeter_appearance = login_appearance.load(gpa, self.greeter_appearance_root, id) catch null;
     };
     if (self.greeter_appearance) |*saved| {
-        self.server.greeter_hdr = saved.hdr;
+        self.server.greeter_outputs = saved.outputs;
         ui.theme.global = saved.tokens;
         if (saved.wallpaper) |image| {
             self.greeter_wallpaper = ImageBuffer.createFromDecoded(image) catch null;
@@ -48,13 +48,23 @@ pub fn applyAccountAppearance(self: *Lock, uid: ?u32) void {
     }
     text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
     self.themeChanged();
-    // Switches the signal with the next frame; before the first one, the
-    // first modeset already carries it.
+    // At startup newOutput reads the snapshot before its enabling commit.
+    // When cycling accounts, reapply the mode to the already lit displays.
+    var outputs = self.server.outputs.iterator(.forward);
+    var changed = false;
+    while (outputs.next()) |output| {
+        const out = output.wlr_output;
+        if (!out.isDrm() or !output.isAvailable() or output.power_off) continue;
+        const before = .{ out.width, out.height, out.scale };
+        output.applyConfig();
+        changed = changed or !std.meta.eql(before, .{ out.width, out.height, out.scale });
+    }
+    if (changed) @import("../Output.zig").syncLayout(self.server);
     @import("../output/hdr.zig").syncAll(self.server);
 }
 
 pub fn clearAccountAppearance(self: *Lock) void {
-    self.server.greeter_hdr = null; // Points into greeter_appearance.
+    self.server.greeter_outputs = null; // Points into greeter_appearance.
     ui.theme.global = self.greeter_default_theme;
     text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
     if (self.greeter_wallpaper) |image| image.base.drop();
@@ -99,13 +109,12 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
             self.retry_at = anim.nowMs() + 1500;
         },
         .started => {
-            self.status = i18n.tr("Starting session…");
             std.log.info("greeter: rediwm-dm accepted the session; leaving on a quiet frame", .{});
-            // The account wallpaper alone stays on screen when the greeter
-            // exits, so the session can rise out of it, not out of black.
-            @import("greeter_leave.zig").begin(self, Server.terminate);
+            // Greeter.start already set the status and invalidated the UI.
+            // Reuse that raster for the fade instead of painting it twice.
+            return @import("greeter_leave.zig").begin(self, Server.terminate);
         },
-        .released => @import("greeter_leave.zig").release(self),
+        .released => return @import("greeter_leave.zig").release(self),
         .disconnected => {
             self.status = i18n.tr("Lost contact with login service. Try again.");
             std.log.info("greeter: lost the rediwm-dm connection; exiting so it starts a new greeter", .{});

@@ -114,6 +114,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     }
 
+    if (old.compositor.clipboard_history and !new.compositor.clipboard_history) server.clipboard_history.clear();
     if (old.compositor.desktop_icons_fixed != new.compositor.desktop_icons_fixed) {
         server.scheduleFrames();
         if (server.input.open_control_center) |cc| cc.refresh();
@@ -289,7 +290,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
             }
         }
     } else if (taskbar_theme_changed) {
-        // Only the bar's colours moved; its picker in Appearance follows.
+        // Only the bar's colors moved; its picker in Appearance follows.
         server.refreshTaskbarsGeometry();
         if (server.input.open_control_center) |cc| cc.refresh();
     } else if (any_taskbar_changed) {
@@ -408,36 +409,31 @@ pub fn applyPointerDevice(pointer: *Pointer) void {
     }
 }
 
-/// Settings and IPC both mutate a touchscreen's mapping here, so the stored
-/// record, the effective mapping and the file stay in one order: prepare,
-/// atomic validated save, commit, re-map. A failed save leaves the previous
-/// configuration and mapping intact. The output must name a connected,
-/// enabled monitor; `null` restores automatic mapping.
+/// Validate the connected output on the main thread. The serialized save
+/// worker reads and patches the current file; the main thread remaps touch
+/// only after the new configuration loads.
 pub fn setTouchOutput(server: *Server, id: []const u8, output: ?[]const u8) !void {
+    try requestTouchOutput(server, id, output, null);
+}
+
+pub fn requestTouchOutput(server: *Server, id: []const u8, output: ?[]const u8, reply: ?@import("save_jobs.zig").Reply) !void {
     const input_device = &@import("config").input_device;
     if (!input_device.validId(id)) return error.InvalidValue;
-    const cfg = &server.config;
     if (output) |name| {
         if (!input_device.validOutput(name)) return error.InvalidValue;
         const target = Server.findOutputByName(server, name) orelse return error.UnknownOutput;
         if (!target.isLogicallyEnabled()) return error.UnknownOutput;
-    } else if (input_device.findOutput(cfg.input_devices, id) == null) {
-        // Nothing stored: automatic mapping already applies.
-        return;
     }
-    const prepared = if (output) |name|
-        try input_device.prepareSetOutput(cfg, id, name)
-    else
-        try input_device.prepareUnsetOutput(cfg, id);
-    const gpa = @import("../main.zig").gpa;
-    if (output) |name| {
-        try @import("config").setting_save.saveTouchOutput(gpa, server.io, cfg.path, id, name);
-    } else {
-        try @import("config").setting_save.unsetTouchOutput(gpa, server.io, cfg.path, id);
-    }
-    prepared.commit(cfg);
-    server.input.touch.remap();
-    if (server.input.open_control_center) |cc| cc.refresh();
+    try @import("save_jobs.zig").queue(server, saveTouchOutput, .{ id, output }, .{ .reload = true, .reply = reply });
+}
+
+fn saveTouchOutput(a: std.mem.Allocator, io: std.Io, path: []const u8, id: []const u8, output: ?[]const u8) !void {
+    const save = @import("config").setting_save;
+    const result = if (output) |name| save.saveTouchOutput(a, io, path, id, name) else save.unsetTouchOutput(a, io, path, id);
+    return result catch |err| switch (err) {
+        error.InvalidConfig => error.AmbiguousTouchIdentity,
+        else => err,
+    };
 }
 
 pub fn applyWindowOpacity(server: *Server) void {
@@ -480,6 +476,7 @@ pub fn applyWindowControls(server: *Server) void {
     const border = server.config.compositor.window_controls == .border;
     if (chrome.border_controls == border) return;
     chrome.border_controls = border;
+    @import("app_colors.zig").syncGtkWindowControls(server);
     // A hovered titlebar button may be gone.
     server.input.setHover(null, null);
     var toplevels = server.world.toplevels.iterator(.forward);

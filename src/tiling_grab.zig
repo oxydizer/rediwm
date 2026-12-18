@@ -8,6 +8,7 @@ const Top = @import("Toplevel.zig");
 const panorama = @import("world/panorama.zig");
 const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
+const seam_resize = @import("scroll_resize_seam.zig");
 const scroll_motion = @import("scroll_motion.zig");
 const tiling = @import("auto_tiling.zig");
 const gpa = @import("main.zig").gpa;
@@ -35,6 +36,7 @@ drop: ?tiling.Drop = null,
 
 const StripResize = struct {
     snapshot: scroll.Strip,
+    seam: ?seam_resize.Seam = null,
     main: ?scroll.Side = null,
     cross: ?scroll.Side = null,
     main_size: i32 = 0,
@@ -43,7 +45,7 @@ const StripResize = struct {
 };
 
 /// The edges a strip resize holds. A member alone in its column has no
-/// neighbour to trade height with.
+/// neighbor to trade height with.
 fn stripResize(strip: *const scroll.Strip, key: scroll.Key, edges: wlr.Edges) ?StripResize {
     const rect = strip.rectangle(key) orelse return null;
     const horizontal = strip.direction == .horizontal;
@@ -59,7 +61,28 @@ fn stripResize(strip: *const scroll.Strip, key: scroll.Key, edges: wlr.Edges) ?S
     return session;
 }
 
+pub fn seamAt(input: *const Input, top: *Top) ?seam_resize.Seam {
+    if (top.auto_target == null or top.workspace_id == 0 or top.minimized or top.maximized or top.fullscreen or
+        !@import("scroll_tiling.zig").scrolling(input.server, top.workspace_id)) return null;
+    const strip = &input.server.world.workspaces.tiler.strips[top.workspace_id - 1];
+    const point = panorama.worldFor(top, input.cursor.x, input.cursor.y);
+    return seam_resize.pick(strip, tiling.key(top), @intFromFloat(@floor(point.x)), @intFromFloat(@floor(point.y)));
+}
+
+pub fn isSeam(grab: *const Self) bool {
+    return if (grab.strip) |strip| strip.seam != null else false;
+}
+
+pub fn beginSeam(input: *Input, top: *Top, edges: wlr.Edges, button: u32) bool {
+    const seam = seamAt(input, top) orelse return false;
+    return beginWithSeam(input, top, edges, button, seam);
+}
+
 pub fn begin(input: *Input, top: *Top, edges: ?wlr.Edges, button: u32) bool {
+    return beginWithSeam(input, top, edges, button, null);
+}
+
+fn beginWithSeam(input: *Input, top: *Top, edges: ?wlr.Edges, button: u32, seam: ?seam_resize.Seam) bool {
     if (!input.server.world.workspaces.active or top.auto_target == null or top.minimized or top.fullscreen or top.maximized) return false;
     if (input.tiling_grab != null) input.finishTilingGrab(false);
     if (input.resize_session != null) input.cancelResize();
@@ -70,7 +93,10 @@ pub fn begin(input: *Input, top: *Top, edges: ?wlr.Edges, button: u32) bool {
     if (edges) |grabbed| {
         if (input.server.world.workspaces.layoutOf(top.workspace_id) == .scrolling) {
             const strip = &input.server.world.workspaces.tiler.strips[top.workspace_id - 1];
-            var resize = stripResize(strip, tiling.key(top), grabbed) orelse return true;
+            var resize = if (seam != null)
+                StripResize{ .snapshot = .{}, .seam = seamAt(input, top) orelse return true }
+            else
+                stripResize(strip, tiling.key(top), grabbed) orelse return true;
             resize.snapshot = strip.clone(gpa) catch return true;
             session.strip = resize;
             session.undo_snapshot = @import("layout_undo.zig").capture(input.server, &.{top.workspace_id});
@@ -93,7 +119,7 @@ pub fn begin(input: *Input, top: *Top, edges: ?wlr.Edges, button: u32) bool {
     input.pointer_constraints.sync();
     const sideways = session.horizontal != null or if (session.strip) |strip| (if (input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal) strip.main != null else strip.cross != null) else false;
     const upright = session.vertical != null or if (session.strip) |strip| (if (input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal) strip.cross != null else strip.main != null) else false;
-    input.setNamedCursor(if (edges == null) "grabbing" else if (sideways and upright) "se-resize" else if (sideways) "e-resize" else "s-resize");
+    input.setNamedCursor(if (edges == null or session.isSeam()) "grabbing" else if (sideways and upright) "se-resize" else if (sideways) "e-resize" else "s-resize");
     return true;
 }
 
@@ -106,6 +132,12 @@ fn resizeStrip(input: *Input, session: *Self, top: *Top, dx: f64, dy: f64) void 
     const horizontal = strip.direction == .horizontal;
     const along: i32 = @intFromFloat(@round(if (horizontal) dx else dy));
     const across: i32 = @intFromFloat(@round(if (horizontal) dy else dx));
+    if (resize.seam) |seam| {
+        if (seam_resize.resize(strip, &resize.snapshot, seam, if (seam.along) along else across)) {
+            input.server.world.workspaces.tiler.schedule(input.server);
+        }
+        return;
+    }
     const key = tiling.key(top);
     if (resize.main) |edge| {
         const size = @max(1, resize.main_size + if (edge == .after) along else -along);

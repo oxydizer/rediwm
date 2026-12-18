@@ -72,7 +72,7 @@ pub const Progress = struct {
 };
 
 fn check(cancel: *const archive.Cancel) !void {
-    if (cancel.load(.acquire)) return error.Cancelled;
+    if (cancel.load(.acquire)) return error.Canceled;
 }
 
 fn validateName(name: []const u8) !void {
@@ -649,7 +649,7 @@ pub fn createTemporaryFormatWithPassphrase(
     return allocator.dupe(u8, temp);
 }
 
-/// Backwards-compatible ZIP creation entry point.
+/// Backward-compatible ZIP creation entry point.
 pub fn createTemporary(
     allocator: Allocator,
     destination_parent: []const u8,

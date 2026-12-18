@@ -53,7 +53,7 @@ pub fn dimTarget(toplevel: *Toplevel) f32 {
     return if (toplevel == @import("../config_runtime/actions.zig").focusedToplevel(toplevel.server)) 0 else 1;
 }
 
-/// Takes some brightness and colour from a window that is not the focus
+/// Takes some brightness and color from a window that is not the focus
 /// (`inactive_dim`): the output pass draws its whole frame, titlebar and ring
 /// included, graded by what is set on the tree. The level eases in and out with
 /// focus; a taskbar preview shows every window as it is. Popups are no part of it.
@@ -184,7 +184,7 @@ pub fn glowProbe(toplevel: *const Toplevel, lx: f64, ly: f64) ?border_glow.Probe
 
 /// Shows the highlight of the frame's edge at `probe` (null: fades it out). Only
 /// a change of strength or of the whole-pixel place repaints, so a still pointer
-/// costs nothing and the focused window alone ever calls this with a probe.
+/// costs nothing. Facing edges can share the same pointer position.
 pub fn setGlow(toplevel: *Toplevel, probe: ?border_glow.Probe) void {
     const near: f32 = if (probe) |found| @round(found.near * 64) / 64 else 0;
     const now = nowMs();

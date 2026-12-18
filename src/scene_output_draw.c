@@ -36,7 +36,7 @@ static void device_points(float out[][2], const double in[][2], int n, struct re
     }
 }
 // Circles retain one uniform scale even when the enclosing quad's snapped
-// width and height differ by a pixel. Convert their exact layout-space centre
+// width and height differ by a pixel. Convert their exact layout-space center
 // and unit axis through the output transform, then anchor at the device box.
 static void device_sector(struct rediwm_pass_sector *out, const struct rediwm_sector *in,
                           const struct wlr_box *box, const struct output_view *v) {
@@ -371,7 +371,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         if (client_source) rediwm_scene_pass_set_source(pass, b);
         if (b->is_single_pixel_buffer) {
             const uint32_t *color = b->single_pixel_buffer_color;
-            // Single-pixel colours and the draw call both use premultiplied RGBA.
+            // Single-pixel colors and the draw call both use premultiplied RGBA.
             const float factor = c->opacity / (float)UINT32_MAX;
             struct wlr_render_rect_options rect = {.box = dst,
                 .color = {color[0] * factor, color[1] * factor, color[2] * factor, color[3] * factor}};
@@ -391,13 +391,13 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
                 .alpha = &c->opacity, .filter_mode = c->filter_mode,
                 .wait_timeline = b->wait_timeline, .wait_point = b->wait_point,
             };
-            // Never while taking a blur: what an effect reads is never recoloured
+            // Never while taking a blur: what an effect reads is never recolored
             // by another effect's blur, so adaptive drawing cannot recurse.
             const struct rediwm_backdrop *blur = c->contrast_effect && !backdrop ? contrast_backdrop(r, e) : NULL;
             if (blur) {
                 struct rediwm_pass_contrast contrast = {.backdrop = blur};
                 memcpy(contrast.under, c->contrast_under, sizeof(contrast.under));
-                // Recoloured text has no opaque interior: draw all of it blended.
+                // Recolored text has no opaque interior: draw all of it blended.
                 pixman_region32_union(&clip, &clip, &core);
                 t.clip = &clip;
                 t.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;

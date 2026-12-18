@@ -1,6 +1,7 @@
 //! rediwm-dm IPC protocol codec and client. Each message is a native-endian
 //! u32 length followed by JSON; the daemon answers every request with exactly
-//! one response. Requests that carry a secret are encoded into a caller-owned
+//! one response except for the final one-way `quiet` notification.
+//! Requests that carry a secret are encoded into a caller-owned
 //! buffer that is wiped after sending, so no heap copy of a password ever exists.
 const std = @import("std");
 const c = @import("c");
@@ -17,6 +18,8 @@ pub const Request = union(enum) {
     /// null answers info/error messages, which carry no response.
     answer: ?[]const u8,
     start: []const u8,
+    /// After start succeeds, the wallpaper alone is on screen.
+    quiet,
     cancel,
 };
 
@@ -81,6 +84,7 @@ pub fn encodeRequest(out: []u8, request: Request) ![]u8 {
         .login => |user| try std.json.Stringify.value(.{ .type = "login", .user = user }, .{}, &w),
         .answer => |ans| try std.json.Stringify.value(.{ .type = "answer", .response = ans }, .{}, &w),
         .start => |session| try std.json.Stringify.value(.{ .type = "start", .session = session }, .{}, &w),
+        .quiet => try std.json.Stringify.value(.{ .type = "quiet" }, .{}, &w),
         .cancel => try std.json.Stringify.value(.{ .type = "cancel" }, .{}, &w),
     }
     const length = w.end;
@@ -118,6 +122,8 @@ pub fn parseRequest(allocator: std.mem.Allocator, payload: []const u8) !ParsedRe
         .{ .answer = reply.response }
     else if (std.mem.eql(u8, reply.type, "start"))
         .{ .start = reply.session orelse return error.InvalidRequest }
+    else if (std.mem.eql(u8, reply.type, "quiet"))
+        .quiet
     else if (std.mem.eql(u8, reply.type, "cancel"))
         .cancel
     else

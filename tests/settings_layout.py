@@ -43,7 +43,7 @@ def run(scale):
 
                 if scale == "1":
                     resize(1280)
-                    themes, wallpaper, windows = (box(label) for label in ("Themes & colours", "Wallpaper", "Windows"))
+                    themes, wallpaper, windows = (box(label) for label in ("Themes & colors", "Wallpaper", "Windows"))
                     assert wallpaper["y"] == themes["y"], (themes, wallpaper)
                     assert wallpaper["x"] > themes["x"]
                     assert windows["x"] == themes["x"] and windows["width"] > wallpaper["width"]
@@ -52,7 +52,7 @@ def run(scale):
                     ui.click("theme", panel="control_center")
                     assert ui.find("theme", role="select")["open"]
                     resize(1050)
-                    themes, wallpaper = (box(label) for label in ("Themes & colours", "Wallpaper"))
+                    themes, wallpaper = (box(label) for label in ("Themes & colors", "Wallpaper"))
                     assert wallpaper["x"] == themes["x"] and wallpaper["y"] > themes["y"]
                     assert ui.find("theme", role="select")["open"]
                     ipc.key_press("Escape")
@@ -104,6 +104,17 @@ def run(scale):
                 ui.click(ui.scroll_into_view("night_light"))
                 ui.wait_settled("control_center")
                 assert not ui.find("night_light_temperature")["is_disabled"]
+
+                search("Clipboard history")
+                history = ui.find("clipboard_history", panel="control_center", role="toggle")
+                assert history["visible"] and not history["on"], history
+                assert any(widget["visible"] and "sensitive data" in (widget.get("label") or "")
+                           and "one-time pastes" in widget["label"] for widget in ui.widgets("control_center")), \
+                    "Clipboard history must disclose collection risks before opt-in"
+                ui.click(history)
+                ui.wait_state("clipboard_history", "on", True, panel="control_center")
+                ui.wait_settled("control_center")
+                assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["clipboard_history"]
         except Exception:
             print((tmp / "compositor.log").read_text()[-6000:])
             raise

@@ -128,7 +128,7 @@ pub fn Footer(comptime Id: type) type {
             }
 
             /// The enabled action under the pointer. Edges are inclusive on
-            /// the leading side only, so neighbours never both claim a point.
+            /// the leading side only, so neighbors never both claim a point.
             pub fn hit(self: *const Layout, x: f64, y: f64) ?Id {
                 const entry = self.slotAt(x, y) orelse return null;
                 return if (entry.action.enabled) entry.action.id else null;

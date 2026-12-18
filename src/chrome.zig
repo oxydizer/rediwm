@@ -17,7 +17,7 @@ const plate = @import("chrome_plate.zig");
 // App dialogs use these same decoration metrics and control hit targets.
 const window_chrome = @import("ui").window_chrome;
 /// True when `[compositor] window_controls = "border"`: server-decorated
-/// windows get the control band inside their frame and no titlebar buttons.
+/// windows get the control band and a standalone Close button.
 /// Set at startup and on reload (`config_runtime/apply.zig`).
 pub var border_controls: bool = false;
 
@@ -108,7 +108,7 @@ pub const ChromeState = struct {
     // drawn at the titlebar's top-left in place of nothing at all. Absent
     // clients just get the title text starting further left, same as today.
     icon: ?icon_service.Entry = null,
-    // False with border controls: no minimize, maximize and close buttons.
+    // Border mode paints its only button separately.
     controls: bool = true,
     // Logical px the icon and title keep in from the left, and the controls from the
     // right, so a polygon outline's slanted ends do not cut them (`Toplevel.controlInsets`).
@@ -466,8 +466,8 @@ pub const ChromeBuffer = struct {
     fn titleRect(logical_width: i32, state: ChromeState) text.Rect {
         const sizes = state.metrics();
         const title_left: i32 = state.inset_left + sizes.titleInset() + if (state.icon != null) sizes.iconSize() + sizes.length(title_icon_gap) else 0;
-        // Without buttons the title keeps the same margin on the right as on the left.
-        const controls_left = if (state.controls) controlRectFor(state.controlsWidth(logical_width), .minimize, sizes).x else state.controlsWidth(logical_width) - sizes.titleInset();
+        // Leave room for Close in Border mode, even without the full button group.
+        const controls_left = controlRectFor(state.controlsWidth(logical_width), if (state.controls) .minimize else .close, sizes).x;
         const title_right = @min(controls_left, plate.titleRight(logical_width, state) orelse std.math.maxInt(i32));
         return .{ .x = title_left, .y = 0, .w = @max(0, title_right - title_left), .h = sizes.titlebarHeight() - window_chrome.frameBorder() };
     }
@@ -526,7 +526,7 @@ pub const ChromeBuffer = struct {
         const title_plate = plate.polygon(frame.logical_width, frame.state);
         const plate_mask = if (title_plate) |polygon| try plate.mask(polygon, frame.logical_width, frame.state, @intCast(frame.height)) else null;
         // Away from the controls and the icon every pixel in a row has the same
-        // fill. Pack that colour once instead of repeating four rounded float
+        // fill. Pack that color once instead of repeating four rounded float
         // conversions across the bar.
         const stride: usize = @intCast(frame.width);
 
@@ -534,7 +534,7 @@ pub const ChromeBuffer = struct {
         const x1: usize = if (clip) |box| @intCast(@min(frame.width, @max(0, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.x + box.w)) * scale)))))) else stride;
         const controls = Controls.init(min_btn, max_btn, close_btn, frame.state.chip_pos, frame.state.chip_alpha, diag, scale, sizes.contentScale(), frame.state.maximized);
         const icon_right = icon_left + @as(f32, @floatFromInt(sizes.iconSize()));
-        // The columns of the control group and of the icon. A column's centre
+        // The columns of the control group and of the icon. A column's center
         // grows with x, so each is one run; the rest of a row is the flat fill.
         var control_run: ColumnRun = .{ .start = x1, .end = x1 };
         var icon_run: ColumnRun = .{ .start = x1, .end = x1 };
@@ -576,8 +576,8 @@ pub const ChromeBuffer = struct {
                     count += 1;
                 }
             }
-            // The plate is one colour inside and absent outside: but for the
-            // pixels on its edge, a row of it is two packed colours.
+            // The plate is one color inside and absent outside: but for the
+            // pixels on its edge, a row of it is two packed colors.
             const plate_color = Color.fromRgba(theme.global.window_title_plate);
             const plate_flat: [2]u32 = if (title_plate != null) .{ plate_color.scaled(0).over(row_color).argb(), plate_color.scaled(1).over(row_color).argb() } else @splat(flat_color);
             var x = x0;
@@ -651,7 +651,7 @@ pub const ChromeBuffer = struct {
     }
 };
 
-/// How much of the pixel row centred at logical `py` the theme's top band covers.
+/// How much of the pixel row centered at logical `py` the theme's top band covers.
 fn bandCoverage(py: f32, scale: f32, density: f32) f32 {
     const height = @min(theme.global.window_top_band_height * density, theme.global.chrome_height * density);
     if (height <= 0 or theme.global.window_top_band[3] <= 0) return 0;
@@ -665,6 +665,7 @@ pub const ShadowMemo = struct {
     radius: f32,
     color: [4]f32,
     softness: f32,
+    offset_x: f32,
     offset_y: f32,
     scale: f32,
     disabled: bool,
@@ -679,7 +680,8 @@ pub const ShadowMemo = struct {
             .radius = radius,
             .color = tokens.shadow,
             .softness = tokens.shadow_size,
-            .offset_y = tokens.shadow_offset_y,
+            .offset_x = tokens.shadowOffset()[0],
+            .offset_y = tokens.shadowOffset()[1],
             .scale = scale,
             .disabled = disabled,
             .shape = shape,
@@ -694,6 +696,7 @@ pub const ShadowMemo = struct {
             first.radius == second.radius and
             rgbaEql(first.color, second.color) and
             first.softness == second.softness and
+            first.offset_x == second.offset_x and
             first.offset_y == second.offset_y and
             first.scale == second.scale and
             first.shape == second.shape;

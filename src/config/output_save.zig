@@ -14,9 +14,15 @@ pub const Prepared = struct {
     io: Io,
     path: []const u8,
     temporary: []const u8,
+    original: []const u8,
     config: ?loader.Config,
 
     pub fn publish(self: Prepared) !void {
+        // Do not overwrite an external editor's newer state while the
+        // compositor was testing the staged output change.
+        const current = try Io.Dir.cwd().readFileAlloc(self.io, self.path, self.allocator, .limited(1 << 20));
+        defer self.allocator.free(current);
+        if (!std.mem.eql(u8, self.original, current)) return error.ConfigChanged;
         try Io.Dir.rename(.cwd(), self.temporary, .cwd(), self.path, self.io);
     }
 
@@ -24,6 +30,7 @@ pub const Prepared = struct {
         if (self.config) |*config| config.deinit();
         Io.Dir.cwd().deleteFile(self.io, self.temporary) catch {};
         self.allocator.free(self.temporary);
+        self.allocator.free(self.original);
     }
 };
 
@@ -67,7 +74,7 @@ pub fn prepare(allocator: std.mem.Allocator, io: Io, path: []const u8, name: []c
     // This parser's strings do not decode escapes, so reject unsafe names.
     if (std.mem.indexOfAny(u8, name, "\"\\\r\n") != null) return error.InvalidOutputName;
     const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
-    defer allocator.free(original);
+    errdefer allocator.free(original);
     var old = try loader.parse(allocator, original, path);
     defer old.deinit();
     var result: std.ArrayList(u8) = .empty;
@@ -103,7 +110,7 @@ pub fn prepare(allocator: std.mem.Allocator, io: Io, path: []const u8, name: []c
     errdefer Io.Dir.cwd().deleteFile(io, temporary) catch {};
     try file.writeStreamingAll(io, result.items);
     try file.sync(io);
-    return .{ .allocator = allocator, .io = io, .path = path, .temporary = temporary, .config = checked };
+    return .{ .allocator = allocator, .io = io, .path = path, .temporary = temporary, .original = original, .config = checked };
 }
 
 fn appendBlock(allocator: std.mem.Allocator, result: *std.ArrayList(u8), block: []const u8, is_output: bool, name: []const u8, fields: []const u8, patch: Patch, matched: *bool) !void {
@@ -176,4 +183,23 @@ fn appendBlock(allocator: std.mem.Allocator, result: *std.ArrayList(u8), block: 
     }
     if (result.items.len > 0 and result.items[result.items.len - 1] != '\n') try result.append(allocator, '\n');
     try result.appendSlice(allocator, fields);
+}
+
+test "staged output settings do not replace a newer config" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[compositor]\nxwayland = false\n";
+    const newer = "[compositor]\nxwayland = true\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", allocator);
+    defer allocator.free(path);
+    var prepared = try prepare(allocator, io, path, "HEADLESS-1", .{ .scale = 1.5 }, .empty);
+    defer prepared.deinit();
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = newer });
+    try std.testing.expectError(error.ConfigChanged, prepared.publish());
+    const saved = try tmp.dir.readFileAlloc(io, "config.toml", allocator, .limited(1024));
+    defer allocator.free(saved);
+    try std.testing.expectEqualStrings(newer, saved);
 }

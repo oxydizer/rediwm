@@ -28,7 +28,7 @@ pub fn refreshTheme(toplevel: *Toplevel) void {
     paintTheme(toplevel, true);
 }
 
-/// Chrome colours and metrics, without moving a tiled window. A settings drag
+/// Chrome colors and metrics, without moving a tiled window. A settings drag
 /// uses this; the commit refits (`refreshTheme`).
 pub fn repaintTheme(toplevel: *Toplevel) void {
     paintTheme(toplevel, false);
@@ -194,6 +194,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         try toplevel.syncInnerBorder();
         try toplevel.syncControlBand();
         try toplevel.syncCornerAccents();
+        try @import("border_close.zig").sync(toplevel, now_ms);
         return;
     }
 
@@ -214,7 +215,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         .missing => fallbackIcon(geometry.devicePixels(icon_side, toplevel.render_scale)),
     };
     const hover = toplevel.hover_anim.value(now_ms);
-    const chip_alpha = if (border_only) 0 else toplevel.chip_alpha.value(now_ms);
+    const chip_alpha = if (chrome.border_controls) 0 else toplevel.chip_alpha.value(now_ms);
     // Only a window with published tabs has a strip. Others skip the 4 KiB scratch, which
     // ReleaseSafe would fill on every client commit.
     const tab_storage = if (toplevel.hasTabStrip()) try gpa.create([@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab) else null;
@@ -296,6 +297,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         else => {},
     }
     applySizeClip(toplevel);
+    try @import("border_close.zig").sync(toplevel, now_ms);
 }
 
 fn publishTitlebar(toplevel: *Toplevel, memo: chrome.TitlebarMemo, rendered: anyerror!*chrome.ChromeBuffer) !void {
@@ -399,15 +401,16 @@ pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !vo
     }
 
     const margin: i32 = @intFromFloat(@ceil(tokens.shadow_size));
-    const offset_y: i32 = @intFromFloat(tokens.shadow_offset_y);
-    toplevel.shadow_node.node.setPosition(-margin, -margin + offset_y);
+    const offset_x: i32 = @intFromFloat(tokens.shadowOffset()[0]);
+    const offset_y: i32 = @intFromFloat(tokens.shadowOffset()[1]);
+    toplevel.shadow_node.node.setPosition(-margin + offset_x, -margin + offset_y);
     toplevel.shadow_node.setDestSize(width + 2 * margin, height + 2 * margin);
     const corner: f64 = radius;
     var spec: projection.ShadowSpec = .{
         .width = width,
         .height = height,
         .radii = .{ corner, corner, corner, corner },
-        .offset_x = 0,
+        .offset_x = @floatFromInt(offset_x),
         .offset_y = @floatFromInt(offset_y),
         .softness = tokens.shadow_size,
         .color = col.Straight.fromRgba(tokens.shadow).premultiply().rgba,
@@ -430,6 +433,7 @@ pub fn syncResizeGrab(toplevel: *Toplevel, width: i32, height: i32) void {
     toplevel.resize_grab.node.setEnabled((!toplevel.isMaximized() or chrome.border_controls) and !toplevel.rail.parked);
     toplevel.resize_grab.node.setPosition(-reach, -reach);
     toplevel.resize_grab.setDestSize(width + 2 * reach, height + 2 * reach);
+    @import("resize_seam_visual.zig").sync(toplevel);
 }
 
 /// The shape that clips the whole window, titlebar, client and subsurfaces, in
@@ -521,7 +525,7 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
 }
 
 /// A generic application glyph for windows whose app has no icon, drawn
-/// in the title colour. A few sizes and colours are kept (outputs of
+/// in the title color. A few sizes and colors are kept (outputs of
 /// different scales); the pixels outlive every titlebar raster.
 const fallback_slots = 4;
 const fallback_max_size = 128;

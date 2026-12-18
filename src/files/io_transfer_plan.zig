@@ -15,6 +15,8 @@ pub const SourcePlan = struct {
     /// Borrowed from the request unless the planner resolved its parent.
     path: []const u8,
     path_owned: bool = false,
+    /// The request path before resolving the parent for Paste Into Folder.
+    requested_path: []const u8,
     /// The name in the destination: the basename, or a unique name when the
     /// copy would land on the source itself.
     destination_name: []const u8,
@@ -161,6 +163,7 @@ pub fn prepare(
         var source_plan: SourcePlan = .{
             .path = source_path,
             .path_owned = resolved_source != null,
+            .requested_path = source.path,
             .destination_name = name,
             .kind = kind,
             .metadata = .{

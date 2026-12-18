@@ -32,13 +32,13 @@ chrome, capture, or retained panel painting. General rules remain in
 * **Failed frames.** Keep the damage. `output/frame_retry.zig` paces retries
   per display, then waits for new demand. A successful frame, wake, lock or
   mode change can clear the backoff. Do not bypass it in late or tearing paths.
-* **Colours are premultiplied** in wlroots rects; theme colours are
-  `col.Straight`. Create/recolour rects only via `col.createRect`/`setRect`,
+* **Colors are premultiplied** in wlroots rects; theme colors are
+  `col.Straight`. Create/recolor rects only via `col.createRect`/`setRect`,
   pack pixels with `Straight.argb()`/`Premul.argb()`. Symptom of a mix-up:
   white border edges.
 * **Window frames are shapes** (`docs/plans/scene-graph-stage4.md`).
   `Toplevel.applyShape` gives `frame_tree` one rounded clip carrying the ring
-  colour (× window opacity); the pass composites the ring over the body, so
+  color (× window opacity); the pass composites the ring over the body, so
   something must be drawn under every ring pixel: the titlebar `ChromeBuffer`
   (a plain band) on top and the three `frame_fills` rects beside and below the
   client. `chrome.outerBorder()` resolves `window_border_width` for the outer ring.
@@ -99,7 +99,7 @@ chrome, capture, or retained panel painting. General rules remain in
   `window_corner_resize_extra` adds length during a live resize grab. The normal
   chrome frame tick eases that extension in/out, including split resizes; it
   stops scheduling when settled. Begin/end wake the tick even without a client
-  commit, and pending configure acknowledgements do not prolong the feedback.
+  commit, and pending configure acknowledgments do not prolong the feedback.
   The grow/return durations and easing are `window_corner_resize_ms`,
   `window_corner_restore_ms`, and `window_corner_resize_ease`; live timing edits
   continue from the displayed length. `window_corner_inset` adds space beyond
@@ -129,11 +129,11 @@ chrome, capture, or retained panel painting. General rules remain in
   `Toplevel.shapePolygon` keeps the parsed outline and the last frame's
   polygon: every client commit asks for it several times. `resolveFitting`
   rejects fixed cuts that overtake their opposite anchors on small frames,
-  before clamping can turn a raised step backwards; the clip, plate, shadow
+  before clamping can turn a raised step backward; the clip, plate, shadow
   and corner accents then share the rounded-rectangle fallback.
   `chrome_control_right_pad` and `chrome_control_offset_y` move the shared
   control rectangles, including painting and input. `controlInsets` measures
-  the polygon at the shifted control rows while leaving the icon centred.
+  the polygon at the shifted control rows while leaving the icon centered.
   `chrome_button_bevel` cuts the moving control highlight and is part of the
   titlebar memo. `start_menu_bevel` uses the shared beveled widget raster for
   both Start panels; their blur rounds inside the cut, and a beveled footer
@@ -190,7 +190,7 @@ chrome, capture, or retained panel painting. General rules remain in
   is resolved per frame from the entries below the item
   (`scene_output_contrast.c`), so no other effect is ever read, and an effect
   above the item, on another output or destroyed is not read at all. The item
-  never shows two colours: a re-blur damages every reader of that effect
+  never shows two colors: a re-blur damages every reader of that effect
   whole, wherever it is, and so does a frame in which the effect is not drawn
   (its cache unseen); a change of the named serial or of `contrast_under` (the
   item's own fill under its glyph, composited over each sample) restyles the
@@ -202,7 +202,7 @@ chrome, capture, or retained panel painting. General rules remain in
   reconciles `tray_split` against `glyphLayersWanted` for every shown item
   before the raster dirty gate, and a reload that changes only material
   settings must schedule frames itself (`config_runtime/apply.zig`) — or the
-  transition back to Clear Air lingers theme-coloured until unrelated
+  transition back to Clear Air lingers theme-colored until unrelated
   activity repaints the bar. `test-glass` covers association and damage;
   `tests/taskbar_contrast.py` the pixels. A missing or unusable blur, a
   redirected pass draws the texture as it is. Every shaped mode
@@ -216,7 +216,7 @@ chrome, capture, or retained panel painting. General rules remain in
   same pass as its body, never over it (`docs/plans/scene-graph-stage1.md`).
 * **Commit only via `Output.commitFrameState`**, never
   `wlr_output_commit_state`. `commitIsRedundant` skips commits with no damage,
-  colour change, attach-render lock or cursor change; register anything new
+  color change, attach-render lock or cursor change; register anything new
   there. Skipped frames get callbacks from `vblank_timer`, never immediately.
   A client commit with nothing new (no attach, no damage, no remap) changes no
   node and schedules no frame: its callbacks go through the scene's
@@ -270,7 +270,7 @@ chrome, capture, or retained panel painting. General rules remain in
   placement) is a field on the item, not a computation in `present_leaf`. A leaf
   or group leaves its `paint` list before the head is freed (`detach`,
   `destroy_group`). Buffer identity and damage are read from the source node by
-  `present`, textures, single-pixel colours, wait points and opaque regions by
+  `present`, textures, single-pixel colors, wait points and opaque regions by
   the pass. A tree's rounded clip (`rediwm_projection_set_tree_clip`) is a field
   on each item (`item.clip`), resolved after the tree's own zoom and scale; an
   xdg popup lives under its parent's tree and must carry
@@ -311,7 +311,7 @@ chrome, capture, or retained panel painting. General rules remain in
   *Picks*: `rediwm_projection_node_at` (graph for the world, wlroots for the
   layout trees), never `wlr_scene_node_at` on the root. GLES2 lets go of a
   plain buffer once uploaded, so "has content" is a buffer, a texture or a
-  single-pixel colour (`present_leaf`, `collect`).
+  single-pixel color (`present_leaf`, `collect`).
 * **Linear passes** (`scene_pass_linear.c`):
   an output with `[[outputs]] hdr = "on"` that `output/hdr.zig` lets blend in
   linear light (headless, nested, or a display that takes HDR10; in the
@@ -320,8 +320,8 @@ chrome, capture, or retained panel painting. General rules remain in
   `Server.buildOutputState`). Each frame draws only `pending_commit_damage`
   into it and then `rediwm_scene_pass_encode`s the swapchain buffer's age
   damage; scan-out or a failed frame makes the next one draw it whole. Every
-  colour a shader reads goes through `LIN()` (sRGB as displayed, gamma 2.2, to
-  linear BT.2020, 1.0 = SDR white): a new draw kind or colour uniform must too,
+  color a shader reads goes through `LIN()` (sRGB as displayed, gamma 2.2, to
+  linear BT.2020, 1.0 = SDR white): a new draw kind or color uniform must too,
   or it shows too bright or dark on such outputs only. Glass blurs in FP16; a
   blur keeps the encoding it was taken in, so switching re-takes it. With no
   linear output nothing of this is compiled or allocated, and the plain
@@ -339,19 +339,19 @@ chrome, capture, or retained panel painting. General rules remain in
   setting. While the signal is on, night light is the encode's matrix
   (`night_light/color.zig` `hdrAdjust`) and the gamma table stays neutral,
   client gamma ramps fail, and software cursors are locked (wlroots'
-  GLES2 cursor path ignores colour transforms). No headless test reaches this
+  GLES2 cursor path ignores color transforms). No headless test reaches this
   path.
-* **Client colour** (`scene_pass_color.c`, `scene_pass_yuv.c`). Set the pass
-  source for both textures and single-pixel surface colours. The managed
+* **Client color** (`scene_pass_color.c`, `scene_pass_yuv.c`). Set the pass
+  source for both textures and single-pixel surface colors. The managed
   shader decodes the straight sample and restores alpha before blending.
   The pass destination supplies absolute PQ scaling and selects SDR highlight
   roll-off. A change in desktop white or signal invalidates the retained
   image and blurs. The EGLImage for a tagged video buffer includes the plane
   modifiers, YCbCr matrix and range. Its lifetime follows the buffer addon.
-  Changes to only a colour description touch the node so projection damages
+  Changes to only a color description touch the node so projection damages
   its previous pixels. Live previews follow the same committed metadata.
   Preferred descriptions follow the primary visible output and its committed
-  colour serial. wlroots initialises late feedback objects to SDR, so
+  color serial. wlroots initializes late feedback objects to SDR, so
   `surface_feedback.c` refreshes them before a preferred-description query.
   `zig build test-hdr` and `tests/hdr_content.py` exercise these paths.
 * **Captures of linear outputs are SDR** (phase 5, `capture_sdr.c`): an

@@ -19,8 +19,11 @@ Runs as root. The greeter (`rediwm --greeter`) is untrusted input.
   connection and its last frame on `config.vt`; the session gets its
   VT through the daemon: from inside wlroots' wait for an active seat (after
   TakeControl put its VT in graphics mode) it writes `V` on the pipe, the
-  worker reports `session_vt`, and the daemon activates the VT it allocated
-  (a session cannot `SwitchTo` while inactive). On its first presented frame
+  worker reports `session_vt`. The daemon activates only the VT it allocated
+  once it has both that request and the greeter's one-way `quiet` message.
+  `state.LoginSwitch` limits the wait for `quiet` to 700 ms from overlap
+  start, keeping the original first-frame deadline. No other greeter request
+  is valid during overlap. On its first presented frame
   it writes `R`, reported as `session_ready`. Only then
   does the daemon close the greeter's connection and stop it. A session that
   ends before that brings `config.vt` back, blanks it, and replaces the

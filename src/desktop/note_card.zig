@@ -10,36 +10,41 @@ const Editor = @import("../files/editor.zig").Editor;
 const store = @import("note_store.zig");
 const Rect = ui.window_chrome.Rect;
 const a = std.heap.c_allocator;
-const panel_corner_radius = 14;
+const nowMs = @import("app.zig").nowMs;
 
 pub const shadow: i32 = 12;
 pub const min_width: i32 = 176;
 pub const min_height: i32 = 100;
 pub const Field = enum { title, body };
-pub const Hit = enum { none, header, title, body, pin, close };
+pub const Hit = enum { none, header, dot, title, body, pin, close };
 
 const Geometry = struct {
     panel: Rect,
     header: Rect,
+    dot: Rect,
+    radius: f32,
     title: Rect,
     pin: Rect,
     close: Rect,
     body: area.Rect,
 
     fn init(w: i32, h: i32) Geometry {
-        const bar = @min(48, h);
-        const side = @min(34, bar);
-        const close_x = w - 11 - side;
+        const bar = @min(30, h);
+        const side = @min(26, bar);
+        const close_x = w - 8 - side;
         const pin_x = close_x - side - 4;
         const button_y = @divTrunc(bar - side, 2);
-        const text_top = bar + 16;
+        const text_top = bar + 8;
+        const padding = 10;
         return .{
             .panel = .{ .x = 0, .y = 0, .w = w, .h = h },
+            .radius = @min(ui.theme.global.radius_lg, @as(f32, @floatFromInt(@min(w, h))) / 2),
+            .dot = .{ .x = 8, .y = button_y, .w = side, .h = side },
             .header = .{ .x = 0, .y = 0, .w = w, .h = bar },
-            .title = .{ .x = 44, .y = 0, .w = @max(1, pin_x - 50), .h = bar },
+            .title = .{ .x = 36, .y = 0, .w = @max(1, pin_x - 42), .h = bar },
             .pin = .{ .x = pin_x, .y = button_y, .w = side, .h = side },
             .close = .{ .x = close_x, .y = button_y, .w = side, .h = side },
-            .body = .{ .x = 20, .y = @floatFromInt(text_top), .w = @floatFromInt(@max(1, w - 40)), .h = @floatFromInt(@max(1, h - text_top - 12)) },
+            .body = .{ .x = padding, .y = @floatFromInt(text_top), .w = @floatFromInt(@max(1, w - 2 * padding)), .h = @floatFromInt(@max(1, h - text_top - 6)) },
         };
     }
 };
@@ -48,6 +53,7 @@ pub fn hit(w: i32, h: i32, x: f64, y: f64) Hit {
     const geo = Geometry.init(w, h);
     if (!geo.panel.contains(x, y)) return .none;
     if (!geo.header.contains(x, y)) return .body;
+    if (geo.dot.contains(x, y)) return .dot;
     if (geo.pin.contains(x, y)) return .pin;
     if (geo.close.contains(x, y)) return .close;
     if (geo.title.contains(x, y)) return .title;
@@ -75,6 +81,7 @@ pub const Card = struct {
     goal_x: ?f64 = null,
     reveal_cursor: bool = false,
     selecting: bool = false,
+    glide: area.CaretGlide = .{},
     buttons: [2]ui.button_interaction.Control = @splat(.{}),
 
     pub fn init() Card {
@@ -122,6 +129,7 @@ pub const Card = struct {
 
     pub fn point(self: *Card, field: Field, w: i32, h: i32, scale: f32, x: f64, y: f64, drag: bool, shift: bool) void {
         if (drag and !self.selecting) return;
+        self.glide.caret.noteJump(nowMs());
         const geo = Geometry.init(w, h);
         const edit = self.editor(field);
         const text = edit.text.items;
@@ -210,9 +218,9 @@ pub const Card = struct {
             self.body.scroll = ui.text_area.scrollToLine(self.body.scroll, self.lines.lineOf(self.body.cursor), face.pitch(), geo.body.h, self.lines.lines.items.len);
         } else self.clampScroll(geo.body, face.pitch());
         self.reveal_cursor = false;
-        area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.body, face, palette, focus == .body, self.body.scroll));
+        area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.glide, &self.body, face, palette, focus == .body, self.body.scroll));
         if (focus != null) {
-            if (trace_phase) |phase| paintFocusRail(cr, geo.panel, phase);
+            if (trace_phase) |phase| paintFocusRail(cr, geo, phase, palette.accent);
         }
     }
 
@@ -224,7 +232,7 @@ pub const Card = struct {
         const text = if (save_failed and !focused) i18n.tr("Unsaved — retrying…") else self.title.text.items;
         const extent = face.measure().of(text);
         cairo.setSource(cr, palette.accent);
-        c.cairo_rectangle(cr, 16, @floatFromInt(geo.header.h - 2), 24 + @min(width, extent + 8), 2);
+        c.cairo_rectangle(cr, 12, @floatFromInt(geo.header.h - 2), 20 + @min(width, extent + 8), 2);
         c.cairo_fill(cr);
         if (!focused) {
             self.title.scroll = 0;
@@ -247,7 +255,7 @@ pub const Card = struct {
         c.cairo_clip(cr);
         var line = [_]ui.text_area.Line{.{ .start = 0, .end = text.len }};
         const layout = ui.text_area.Layout{ .lines = .fromOwnedSlice(&line) };
-        area.paint(cr, .{ .x = x - self.title.scroll, .y = y, .w = width + self.title.scroll, .h = face.pitch() }, text, &layout, paintOptions(&self.title, face, palette, true, 0));
+        area.paint(cr, .{ .x = x - self.title.scroll, .y = y, .w = width + self.title.scroll, .h = face.pitch() }, text, &layout, paintOptions(&self.glide, &self.title, face, palette, true, 0));
     }
 
     fn paintButtons(self: *Card, cr: *c.cairo_t, geo: Geometry, hover: Hit, pressed: Hit, palette: ui.theme.Theme) void {
@@ -264,8 +272,8 @@ pub const Card = struct {
             });
             ui.widgets.button.paint(&layer.renderer, target, .{
                 .variant = .ghost,
-                .icon = if (part == .close) .close else if (self.pinned) .pin_off else .pin,
-                .icon_scale = 0.51,
+                .icon = if (part == .close) .close else .pin,
+                .icon_scale = 0.62,
                 .label = if (part == .close) i18n.tr("Delete Note") else if (self.pinned) i18n.tr("Unpin") else i18n.tr("Pin"),
             }, control.state);
         }
@@ -276,13 +284,14 @@ fn toBox(rect: Rect) cairo.Rect {
     return .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .w = @floatFromInt(rect.w), .h = @floatFromInt(rect.h) };
 }
 
-fn paintOptions(edit: *const Editor, face: area.ScaledFont, palette: ui.theme.Theme, focused: bool, scroll: f64) area.Options {
+fn paintOptions(glide: *area.CaretGlide, edit: *const Editor, face: area.ScaledFont, palette: ui.theme.Theme, focused: bool, scroll: f64) area.Options {
     return .{
         .size = face.size,
         .font = face.font,
         .focused = focused,
         .selection = edit.selection(),
         .cursor = edit.cursor,
+        .glide = glide,
         .scroll = scroll,
         .fg = palette.fg,
         .selection_color = palette.selectionColor(),
@@ -298,6 +307,9 @@ fn accentColor(accent: store.Accent, fallback: [4]f32) [4]f32 {
         .red => .{ 0.98, 0.26, 0.31, 1 },
         .orange => .{ 1, 0.66, 0.32, 1 },
         .purple => .{ 0.68, 0.45, 0.92, 1 },
+        .yellow => .{ 1, 0.84, 0.23, 1 },
+        .blue => .{ 0.29, 0.62, 1, 1 },
+        .pink => .{ 1, 0.47, 0.75, 1 },
         .green => .{ 0.33, 0.78, 0.57, 1 },
     };
 }
@@ -306,7 +318,7 @@ fn paintPanel(cr: *c.cairo_t, geo: Geometry, opacity: u8, palette: ui.theme.Them
     const w: f64 = @floatFromInt(geo.panel.w);
     const h: f64 = @floatFromInt(geo.panel.h);
     const bar: f64 = @floatFromInt(geo.header.h);
-    const radius = @min(panel_corner_radius, w / 2, h / 2);
+    const radius = geo.radius;
     cairo.drawShadow(cr, .{ .x = 0, .y = 0, .w = w, .h = h }, radius, 3, 10, 0.1);
     var fill = palette.app_bg;
     fill[3] = @as(f32, @floatFromInt(opacity)) / 100;
@@ -327,28 +339,28 @@ fn paintPanel(cr: *c.cairo_t, geo: Geometry, opacity: u8, palette: ui.theme.Them
     c.cairo_set_line_width(cr, 1);
     c.cairo_stroke(cr);
     cairo.setSource(cr, palette.accent);
-    c.cairo_arc(cr, 24, bar / 2, 7, 0, 2 * std.math.pi);
+    c.cairo_arc(cr, geo.dot.centerX(), geo.dot.centerY(), 6, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
 }
 
-fn paintFocusRail(cr: *c.cairo_t, panel: Rect, phase: f32) void {
+fn paintFocusRail(cr: *c.cairo_t, geo: Geometry, phase: f32, accent: [4]f32) void {
     const field = ui.widgets.field;
-    const box = toBox(panel);
-    const radius = @min(panel_corner_radius, box.w / 2, box.h / 2);
+    const box = toBox(geo.panel);
+    const radius = geo.radius;
     const center = field.traceCenter(box, radius, phase) orelse return;
 
     // Rail and dot share the card's rounded edge. Draw straight into the
     // existing note raster instead of allocating another card-sized layer.
     const inset = field.trace_inset;
     cairo.roundedPath(cr, box.x + inset, box.y + inset, box.w - 2 * inset, box.h - 2 * inset, @max(0, radius - inset));
-    cairo.setSource(cr, .{ 1, 0.72, 0.24, 0.56 });
+    cairo.setSource(cr, field.traceColor(accent, 0, 0.56));
     c.cairo_set_line_width(cr, 1.2);
     c.cairo_stroke(cr);
 
-    cairo.setSource(cr, .{ 1, 0.72, 0.24, 0.42 });
+    cairo.setSource(cr, field.traceColor(accent, 0, 0.42));
     c.cairo_arc(cr, center.x, center.y, 1.85, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
-    cairo.setSource(cr, .{ 1, 0.93, 0.72, 0.95 });
+    cairo.setSource(cr, field.traceColor(accent, 0.55, 0.95));
     c.cairo_arc(cr, center.x, center.y, 0.95, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
 }

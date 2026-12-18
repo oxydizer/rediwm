@@ -15,6 +15,14 @@ pub fn storeResults(self: *Service, results: *io_job_results.Results) void {
     self.results.put(results);
 }
 
+/// Keeps cut results only while the submitting window is still open.
+pub fn storeCutResults(self: *Service, results: *io_job_results.Results) void {
+    self.lock();
+    defer self.unlock();
+    if (self.findSlot(results.origin) == null) return results.destroy();
+    self.cut_results.put(results);
+}
+
 /// Creates a job's record. `from_reservation` consumes the live slot that
 /// `submit_job` admission reserved.
 pub fn createJobRecord(self: *Service, record: JobRecord, from_reservation: bool) !void {

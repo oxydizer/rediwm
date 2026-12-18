@@ -290,7 +290,7 @@ pub const Document = struct {
         const pos = document.cursor;
         const text = document.text.items;
         if (right and pos == text.len or !right and pos == 0) return pos;
-        // Only the text near the cursor is analysed, so moving along a single
+        // Only the text near the cursor is analyzed, so moving along a single
         // enormous line costs the same as along a short one.
         const from = if (!right and pos > 0) pos - 1 else pos;
         const floor = from -| boundary_reach;
@@ -458,7 +458,7 @@ test "moving by character or word inside an enormous line looks only nearby" {
     try std.testing.expect(word > d.cursor and word - d.cursor < 16);
 }
 
-test "double-click word ranges include Unicode and exclude neighbouring words" {
+test "double-click word ranges include Unicode and exclude neighboring words" {
     var d = try Document.init("hello café, snow 雪!\r\n");
     defer d.deinit();
     for ([_]usize{ 0, 2, 4 }) |pos| try std.testing.expectEqualStrings("hello", d.text.items[d.wordRange(pos)[0]..d.wordRange(pos)[1]]);

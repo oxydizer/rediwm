@@ -244,11 +244,11 @@ pub const Client = struct {
         };
         if (self.watch == null) self.watch = daemon_watch.Watch.init(a, socket) catch null;
         if (command) |item| self.perform(mem, socket, username, item.action) catch |err| {
-            if (err == error.Cancelled) return err;
+            if (err == error.RequestCanceled) return err;
             state.action_error = err;
         };
         state.cups = cups.load(a, self.io, socket, username, self.wake_worker) catch |err| {
-            if (err == error.Cancelled) return err;
+            if (err == error.RequestCanceled) return err;
             state.failure = err;
             self.subscription_attempted = self.subscription_id != null;
             return state;
@@ -269,7 +269,7 @@ pub const Client = struct {
             } else |err| if (err == error.FileNotFound) .missing else .unavailable;
         }
         if (self.want_catalog) data.drivers = cups.drivers(owned, self.io, socket, username, self.wake_worker) catch |err| blk: {
-            if (err == error.Cancelled) return err;
+            if (err == error.RequestCanceled) return err;
             data.drivers_error = err;
             break :blk &.{};
         };
@@ -278,7 +278,7 @@ pub const Client = struct {
         for (data.printers) |*printer| if (std.mem.eql(u8, printer.name, state.selected)) {
             state.groups = options.parseAttributes(owned, printer.attributes) catch &.{};
             state.ppd = cups.ppd(owned, self.io, socket, username, printer.name, self.wake_worker) catch |err| blk: {
-                if (err == error.Cancelled) return err;
+                if (err == error.RequestCanceled) return err;
                 break :blk "";
             };
             if (state.ppd.len > 0) {
@@ -287,7 +287,7 @@ pub const Client = struct {
             }
             if (std.mem.startsWith(u8, printer.device_uri, "ipp://")) {
                 _ = cups.probe(owned, self.io, printer.device_uri, username, self.wake_worker) catch |err| {
-                    if (err == error.Cancelled) return err;
+                    if (err == error.RequestCanceled) return err;
                     printer.network_reachable = false;
                     break;
                 };
@@ -367,7 +367,7 @@ pub const Client = struct {
                 }
                 const state = self.load(command, generation) catch |err| {
                     self.loading.store(false, .release);
-                    if (err == error.Cancelled) {
+                    if (err == error.RequestCanceled) {
                         if (!self.stop.load(.acquire)) self.reload.store(true, .release);
                     } else {
                         _ = c.pthread_mutex_lock(&self.mutex);

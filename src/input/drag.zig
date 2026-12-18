@@ -87,7 +87,7 @@ pub fn startDrag(listener: *wl.Listener(*wlr.Drag), drag: *wlr.Drag) void {
 }
 
 /// Escape during a drag abandons it. Destroying the source tells its client the
-/// drag was cancelled, and ending the grab then leaves the target, hides the
+/// drag was canceled, and ending the grab then leaves the target, hides the
 /// icon and forgets the drag. The button is still held; its release reaches
 /// the client under the pointer like any other, so nothing is dropped.
 pub fn finishTilingGrab(input: *Input, commit: bool) void {
@@ -114,9 +114,11 @@ pub fn cancelDrag(input: *Input) bool {
         input.dock_drag.cancel(input);
         return true;
     }
-    if (input.tiling_grab != null) {
+    if (input.tiling_grab) |grab| {
+        const seam = grab.isSeam();
+        if (seam) input.cancelled_seam_button = grab.button;
         input.finishTilingGrab(false);
-        input.processCursorMotion(0);
+        if (seam) input.refreshPointer() else input.processCursorMotion(0);
         return true;
     }
     const drag = input.seat.drag orelse return false;

@@ -1,5 +1,7 @@
-//! Appearance app colours: applying the accent to GTK and Qt apps and reporting the result.
+//! Appearance app colors: applying the accent to GTK and Qt apps and reporting the result.
 
+const Server = @import("../../Server.zig");
+const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 const std = @import("std");
 const layout = @import("ui").layout;
@@ -44,15 +46,8 @@ pub fn onFollowChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const self = section(owner);
     const server = self.cc.server;
     if (server.greeter_mode) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "follow_app_colors", on) catch |err| {
-        self.app_colors_message = i18n.fmt(&self.app_colors_message_buf, i18n.tr("Could not save application color preference: {reason}."), .{ .reason = @errorName(err) }) catch "";
-        self.cc.refresh();
-        return;
-    };
-    server.config.compositor.follow_app_colors = on;
-    self.app_colors_message = "";
-    manager.sync(server);
-    self.cc.refresh();
+    save_jobs.queueWith(server, setting_save.saveCompositor, .{ "follow_app_colors", on }, .{}, on, colorsSaved) catch |err|
+        colorsSaved(server, on, err);
 }
 
 fn status(self: *Section) []const u8 {
@@ -79,7 +74,7 @@ fn status(self: *Section) []const u8 {
                 i18n.tr("Qt 5 colors applied. Install qt6ct for Qt 6 apps. Restart apps; sign in again if their colors do not change."),
             .follow => return i18n.tr("Automatic updates are off. Applications keep the last applied colors."),
             // Never recorded as the shown action (`app_colors.syncDialogOrder`).
-            .dialog_order => {},
+            .dialog_order, .gtk_window_controls => {},
         }
     }
     return i18n.tr("Uses the main theme. Apply again after changing it; restart apps to see the colors.");
@@ -92,4 +87,18 @@ fn failure(self: *Section, err: anyerror) []const u8 {
         error.InvalidManagedCss => i18n.tr("The RediWM block in gtk.css is incomplete. Repair it before applying colors."),
         else => i18n.fmt(&self.app_colors_message_buf, i18n.tr("Could not apply app colors: {reason}. Check your configuration files and permissions."), .{ .reason = @errorName(err) }) catch i18n.tr("Could not apply app colors. Check your configuration files and permissions."),
     };
+}
+
+fn colorsSaved(server: *Server, enabled: bool, result: anyerror!void) void {
+    if (result) |_| {
+        server.config.compositor.follow_app_colors = enabled;
+        manager.sync(server);
+        if (server.input.open_control_center) |cc| cc.appearance.app_colors_message = "";
+    } else |err| {
+        if (server.input.open_control_center) |cc| {
+            const self = &cc.appearance;
+            self.app_colors_message = i18n.fmt(&self.app_colors_message_buf, i18n.tr("Could not save application color preference: {reason}."), .{ .reason = @errorName(err) }) catch "";
+        }
+    }
+    if (server.input.open_control_center) |cc| cc.refresh();
 }

@@ -163,7 +163,7 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
     paints = false;
   } else {
     // What the output pass draws from: the buffer, or the texture left when GLES2
-    // uploaded it and let the buffer go, or a single-pixel colour.
+    // uploaded it and let the buffer go, or a single-pixel color.
     const struct rediwm_buffer *sb = rediwm_buffer_from_node(l->source);
     paints = paints && item->content.opacity > 0 &&
              (sb->buffer || sb->texture || sb->is_single_pixel_buffer ||

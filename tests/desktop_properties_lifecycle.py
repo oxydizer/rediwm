@@ -126,12 +126,12 @@ def run_mode(mode: str, cycles: int = 12) -> None:
                     "paused metadata unexpectedly executed"
                 )
             held = result.count("properties lifecycle: scanner worker held")
-            cancelled = result.count("properties lifecycle: held scanner cancelled")
+            canceled = result.count("properties lifecycle: held scanner canceled")
             if mode == "active":
                 assert held >= cycles // 2 + 1, "insufficient outstanding scanner jobs"
-                assert cancelled == held, f"held scanner jobs not cancelled: {cancelled}/{held}"
+                assert canceled == held, f"held scanner jobs not canceled: {canceled}/{held}"
             else:
-                assert held == cancelled == 0, "paused metadata started a scanner"
+                assert held == canceled == 0, "paused metadata started a scanner"
             expected = cycles + 1
             for event, number in (
                 ("properties lifecycle: reaper created", 1),

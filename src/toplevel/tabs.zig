@@ -5,6 +5,7 @@ const Toplevel = @import("../Toplevel.zig");
 const geometry = @import("../geometry.zig");
 const nowMs = Toplevel.nowMs;
 
+const chrome = @import("../chrome.zig");
 const chrome_tabs = @import("../chrome_tabs.zig");
 const max_tabs = @import("ui").tab_strip.max_tabs;
 const title_tabs = @import("ui").widgets.title_tabs;
@@ -27,14 +28,13 @@ pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrom
         .hover = toplevel.tab_hover,
         .drag = toplevel.tab_drag,
         .drop_index = toplevel.tab_drop,
-        // With border controls the titlebar has no buttons to keep room for.
-        .controls = !@import("../chrome.zig").border_controls,
+        .controls = !chrome.border_controls and !toplevel.verticalChrome(),
+        .close_only = chrome.border_controls,
     };
     const tabs = storage orelse {
         toplevel.tab_first = 0;
         return strip;
     };
-    strip.controls = !toplevel.verticalChrome();
     const selected = fillTabs(toplevel, tabs, &strip);
     const geom = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, metrics.density, strip);
     if (selected < strip.first) strip.first = selected;
@@ -171,7 +171,7 @@ pub fn hoverTab(toplevel: *Toplevel, x: f64, y: f64) void {
     toplevel.syncChrome(false, nowMs()) catch {};
 }
 
-/// Selects the neighbouring tab, wrapping around. In a tab group the step
+/// Selects the neighboring tab, wrapping around. In a tab group the step
 /// crosses into the next member's tabs.
 pub fn stepTab(toplevel: *Toplevel, forward: bool) void {
     if (toplevel.tab_group != null) {
@@ -243,7 +243,7 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
     return toplevel.tab_drag.dragging();
 }
 
-/// The button came up: a press that never travelled selects the tab, a
+/// The button came up: a press that never traveled selects the tab, a
 /// reorder that ended elsewhere asks the client to move it. In a tab group a
 /// reorder that ends among another member's tabs goes where a drop from
 /// outside would (`reorderAcross`). The client commits the result; until

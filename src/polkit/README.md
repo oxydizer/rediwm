@@ -108,13 +108,15 @@ fixed-storage editor rather than the ordinary heap-owned text input. Its 510-byt
 storage lives in a separate mlocked, MADV_DONTDUMP mapping. Editing scrubs deleted
 bytes; submission and every terminal path wipe the field. Both masked and echo-on
 rendering use uncached shaping, horizontal scrolling and sensitive panel buffers
-that are scrubbed instead of pooled. There is no password reveal control, clipboard
+that are scrubbed instead of pooled. The eye reveals a hidden response only for the current prompt. There is no clipboard
 copy/cut/paste, IME, or widget-tree exposure for responses.
 
-Tab/Shift+Tab navigate input, Cancel, Authenticate and action id. Enter submits,
+Tab/Shift+Tab navigate the field, its eye when present, Details, the buttons in
+display order and the action id when expanded. Enter submits from the field,
 Escape cancels, arrows/Home/End move within the response, and Ctrl+U clears it.
 Selecting the action id and pressing Ctrl+C copies only that public identifier.
-The identity is resolved through NSS and the lock icon comes from `assets/icons/lock.svg`.
+Details shows the policy message, action id and NSS account name and UID.
+The agent receives no verified requesting app name or privilege level.
 Helper info/errors remain visible across the following prompt. The UI displays
 Attempt N of 3 and clears the field before each retry.
 
@@ -129,7 +131,7 @@ returns to the current live toplevel without forwarding held authentication keys
 Locking closes the helper, hides the dialog and wipes entered response bytes,
 while retaining the active request ahead of the FIFO. Requests arriving while
 locked are queued. Successful unlock restarts that conversation at the same
-attempt number; a failed unlock leaves it suspended. Cancelling a hidden request
+attempt number; a failed unlock leaves it suspended. Canceling a hidden request
 removes it permanently. No helper is started while suspended. Session deactivation
 outside a lock cancels all requests; deactivation while locked preserves the
 suspension. Removing the visible dialog's output cancels the active request.

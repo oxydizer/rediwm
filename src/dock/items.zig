@@ -43,7 +43,7 @@ pub fn fixedCount(self: *const Self) usize {
     return self.shortcutCount() + self.pin_count;
 }
 
-/// Looks the configured pins up in the catalogue; apps that are no longer
+/// Looks the configured pins up in the catalog; apps that are no longer
 /// installed stay in the config but are not shown.
 pub fn resolvePins(self: *Self) void {
     _ = self.pin_arena.reset(.retain_capacity);
@@ -118,7 +118,7 @@ pub fn openWindowPicker(self: *Self, index: usize) bool {
     return output.server.input.window_menu.node != null;
 }
 
-/// Where the dock rests in `area`: centred along and flush with its edge.
+/// Where the dock rests in `area`: centered along and flush with its edge.
 pub fn place(self: *Self, area: wlr.Box) void {
     self.box.x = area.x + @divTrunc(area.width - self.box.width, 2);
     self.box.y = area.y + @divTrunc(area.height - self.box.height, 2);

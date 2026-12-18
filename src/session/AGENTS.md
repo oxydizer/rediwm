@@ -33,17 +33,20 @@ ext-session-lock) are in the root `AGENTS.md`.
   bounded regular files with matching ownership and no symlinks. Never load
   a user's config or discover packs in the greeter. Account changes reset
   the palette and wallpaper before loading the next snapshot.
-* The snapshot's `hdr` file is evidence, not intent (`output/hdr_login.zig`):
-  an output is listed only after the session committed HDR10 on it while
-  lit, with its monitor hash and mode; blanking and client power-off are not
-  evidence, a refusal or SDR commit while lit is. `login_hdr.zig` writes it
-  from an idle source (never in a commit), carries the last publication for
-  connectors without evidence, and drops connectors no longer set
-  `hdr = "on"`. The greeter (`Server.greeter_hdr`, pointing into the shown
-  account's snapshot) sends HDR only on a matching connector, monitor and
-  mode, and an unlisted connector is off. No file (older session) or a bad
-  one is null: fall back to `greeter.toml`. Clear the pointer before
-  freeing the snapshot. The greeter's mode still comes from `greeter.toml`.
+* The snapshot's `hdr` file (v3) records the last successful lit mode,
+  scale and HDR state for both SDR and HDR displays (`output/hdr_login.zig`).
+  Blanking, disabling and client power-off leave that evidence untouched.
+  `login_hdr.zig` captures owned evidence at idle. Only the login appearance
+  worker writes to disk and advances the last published evidence after a
+  successful replacement. It carries unobserved connectors and clears HDR
+  if the account no longer requests it. Version 2 remains HDR-only.
+* The greeter borrows `Server.greeter_outputs` from the shown account.
+  Clear the pointer before freeing the snapshot. Match both connector and
+  monitor, resolve the mode through Settings' supported choices before the
+  first commit and on account changes, and use the scale and HDR evidence
+  only at the matching resolution and refresh. Fall back to `greeter.toml`
+  or the preferred mode. A valid list turns HDR off for missing or mismatched
+  entries. A missing or invalid file leaves the greeter's HDR policy intact.
 
 * **Idle inhibitors** come from two places: idle-inhibit-v1 surfaces count
   only while visible (re-checked on map, move, minimize, camera and output
@@ -55,9 +58,11 @@ ext-session-lock) are in the root `AGENTS.md`.
 
 * **The greeter leaves on a quiet frame** (`greeter_leave.zig`): after
   rediwm-dm accepts a session, the login UI fades out over the account
-  wallpaper (raised to full strength), the cursor is held hidden, and the
-  greeter exits once every lit output presented that frame (a timer bounds
-  it). Nothing on the way out may commit a disabled output or draw black:
+  wallpaper (raised to full strength) over 320 ms from the first draw.
+  Reuse the final status raster and keep the cursor hidden. Report `quiet`
+  once all lit outputs present the wallpaper, then wait for the daemon to
+  release the greeter. A timeout allows exit without reporting presentation.
+  Nothing on the way out may commit a disabled output or draw black:
   that frame stays on screen for the session to rise out of
   (`plans/greeter-handover.md`). `Reveal.cover` (fade to black) is only for
   a greeter that is replaced (`.disconnected`).
@@ -66,7 +71,9 @@ ext-session-lock) are in the root `AGENTS.md`.
   window in the handed-over frame, which the greeter can read back), its
   wallpaper fades in with no lock background or UI (`from_desktop`), night
   light eases off, and `dm_handoff.leaving` tells rediwm-dm, which starts
-  the greeter beside the session and stops it with SIGTERM. The lock takes
+  the greeter beside the session and stops it with SIGTERM. After the frame
+  is ready, allow pending appearance writes up to one second to finish
+  without blocking the event loop. The lock takes
   no input on the way out. Without rediwm-dm's pipe, logout terminates at
   once.
 
@@ -82,7 +89,7 @@ ext-session-lock) are in the root `AGENTS.md`.
   watches only while an attempt runs. Don't add a periodic tick (a 100 ms one
   cost ~10 wakeups/s for as long as the session stayed locked).
 * **Lock volume/brightness** (`lock_controls.zig`): sliders at the bottom
-  centre of the built-in lock, the pointer/touch way to what the hardware keys
+  center of the built-in lock, the pointer/touch way to what the hardware keys
   already do behind it. Never in the greeter (no audio, no external tools) and
   hidden under an ext-session-lock client's surface. They are their own small
   raster (`View.controls_node`), so a drag never re-rasters the clock, avatar
@@ -103,3 +110,19 @@ ext-session-lock) are in the root `AGENTS.md`.
   Named saves still complete synchronously. Run
   `python3 tests/workspaces.py --persistence-only` for blocked sync, shutdown
   and restart coverage.
+
+## Managed session logs
+
+* Keep compositor stdout and stderr off the regular log file. The supervisor
+  owns one nonblocking socket relay across compositor restarts. Only its
+  worker writes to disk, including output from native libraries. The bounded
+  socket can drop or truncate log output under pressure. Do not make the
+  producer wait for room. Logout only waits briefly for the worker to drain.
+
+## Desktop state writes
+
+* Load remembered sizes and Launcher history at startup. During the live session,
+  use the in-memory values and enqueue owned data for the desktop-state worker.
+  Keep the latest pending size for each app and the latest complete Launcher
+  snapshot. Do not hold the queue lock during file I/O or wait for queue space.
+  The worker skips unchanged data and drains after client teardown.

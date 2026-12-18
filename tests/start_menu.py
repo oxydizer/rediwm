@@ -13,7 +13,7 @@ import time
 from PIL import Image, ImageChops
 
 from desktop_zoom import build_client
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -102,10 +102,10 @@ def run():
                 for _ in repeated:
                     key(14)
 
-                # The menu is sized to the output, so aim at its centre (the result list).
+                # The menu is sized to the output, so aim at its center (the result list).
                 menu = client.get_shell_state()["start_menu"]["box"]
-                centre = (menu["x"] + menu["width"] // 2, menu["y"] + menu["height"] // 2)
-                hit = client.hit_test(*centre)
+                center = (menu["x"] + menu["width"] // 2, menu["y"] + menu["height"] // 2)
+                hit = client.hit_test(*center)
                 assert hit.get("target_type") in ("panel", "widget", "window", "start_menu"), hit
 
                 key(30)  # Search for 'a', rebuilding and laying out the tree.
@@ -120,7 +120,7 @@ def run():
                 assert ImageChops.difference(searched, selected).getbbox(), "selection did not repaint"
 
                 key(14)  # Clear search, then scroll to load a different set of icons.
-                client.move_cursor(*centre)
+                client.move_cursor(*center)
                 client.wait_for_frame(timeout_ms=2000)
                 hovered = capture_now("hovered")
                 client.scroll(0, 180)
@@ -292,7 +292,7 @@ def run_super_tap():
                     client.key(code, True)
                     client.key(code, False)
 
-                def assert_cancelled(label, cancel):
+                def assert_canceled(label, cancel):
                     assert menu_state() == "closed", menu_state()
                     client.key(125, True)
                     cancel()
@@ -310,7 +310,7 @@ def run_super_tap():
                     client.wait_for("menu_closed", timeout_ms=5000)
 
                 # A Super chord is a modifier combination, not a standalone tap.
-                assert_cancelled("Super+A", lambda: (
+                assert_canceled("Super+A", lambda: (
                     client.key(30, True),
                     client.key(30, False),
                 ))
@@ -322,10 +322,10 @@ def run_super_tap():
                     client.pointer_button(272, True)
                     client.pointer_button(272, False)
 
-                assert_cancelled("mouse click", click)
+                assert_canceled("mouse click", click)
 
                 # Wheel input also invalidates the pending tap.
-                assert_cancelled("scroll", lambda: client.scroll(0, 40))
+                assert_canceled("scroll", lambda: client.scroll(0, 40))
 
                 # Gesture begin events must cancel before gesture policy
                 # decides whether to consume or forward the gesture.
@@ -333,24 +333,24 @@ def run_super_tap():
                     client.action("pinch", {"phase": "begin", "fingers": 2})
                     client.action("pinch", {"phase": "end"})
 
-                assert_cancelled("pinch", pinch)
+                assert_canceled("pinch", pinch)
 
                 def swipe():
                     client.action("swipe", {"phase": "begin", "fingers": 3})
                     client.action("swipe", {"phase": "end"})
 
-                assert_cancelled("swipe", swipe)
+                assert_canceled("swipe", swipe)
 
                 def hold():
                     client.action("hold", {"phase": "begin", "fingers": 2})
                     client.action("hold", {"phase": "end"})
 
-                assert_cancelled("hold", hold)
+                assert_canceled("hold", hold)
 
                 # Pointer movement over the taskbar must cancel even though
                 # this location inhibits starting a camera pan.
                 client.move_cursor(640, 700)
-                assert_cancelled(
+                assert_canceled(
                     "pointer movement over taskbar",
                     lambda: client.move_cursor(650, 700),
                 )
@@ -446,7 +446,7 @@ def run_reopen():
 
 
 # Keycodes for the chords the selection tests drive.
-KEY = {"a": 30, "c": 46, "v": 47, "x": 45, "backspace": 14,
+KEY = {"super": 125, "a": 30, "c": 46, "v": 47, "x": 45, "backspace": 14,
        "ctrl": 29, "shift": 42, "left": 105, "right": 106, "home": 102, "end": 107}
 
 
@@ -477,7 +477,7 @@ def run_selection():
     """
     with tempfile.TemporaryDirectory(prefix="rediwm-selection-test-") as directory:
         tmp = Path(directory)
-        # An opaque selection in a colour nothing else in the field uses, so a
+        # An opaque selection in a color nothing else in the field uses, so a
         # highlighted pixel is unambiguous. Also proves the [theme] keys parse.
         config = "\n".join(["[theme]",
                             'selection = "rgba(0,255,0,1)"',
@@ -588,18 +588,118 @@ def run_selection():
                 # And Ctrl+V reads someone else's clipboard back in. The read
                 # is asynchronous — the text comes down a pipe on the event
                 # loop — so it lands a frame or two after the keystroke.
-                subprocess.run(["wl-copy", "PASTED"], env=env, timeout=5)
+                # With history off by default, an unmarked one-shot offer
+                # must still be available for the user's first paste.
+                subprocess.run(["wl-copy", "--paste-once", "PASTED"], env=env, timeout=5)
                 time.sleep(.3)
                 chord(KEY["v"], "ctrl")
                 wait_for(lambda: query() == "PASTED", f"Ctrl+V never arrived (query is {query()!r})", timeout=5)
                 print("Selection: Ctrl+A/C/X/V against the real seat clipboard, "
                       "shift-selection, drag-select and the highlight all passed")
+                (tmp / "rediwm-config.toml").write_text(config + "[compositor]\nclipboard_history = true\n")
+                client.reload_config()
+                check_clipboard_history(client, tmp, env, chord)
         except Exception:
             print((tmp / "compositor.log").read_text())
             raise
         finally:
             log.close()
             stop_process(process)
+
+
+def check_clipboard_history(client, tmp, env, chord):
+    """Use real seat transfers, including an editor that must receive the paste."""
+    from io import BytesIO
+
+    def publish(data, mime="text/plain", *flags):
+        subprocess.run(["wl-copy", "--type", mime, *flags], env=env, input=data, check=True, timeout=5)
+        time.sleep(.12)
+
+    def read(mime="text/plain"):
+        return subprocess.check_output(["wl-paste", "--no-newline", "--type", mime], env=env, timeout=5)
+
+    def picker():
+        chord(KEY["v"], "super")
+        client.wait_for("menu_opened", timeout_ms=5000)
+
+    def close():
+        chord(1)
+        client.wait_for("menu_closed", timeout_ms=5000)
+
+    # Replace an open Start search. Neither the search query nor any of the
+    # clipboard rows should be readable through the Start inspection APIs.
+    original = "First line — 雪\nSecond line\n".encode()
+    publish(original)
+    publish(b"Second copy")
+    picker()
+    client.type_text("first")
+    assert client.get_shell_state()["start_menu"]["search_text"] is None
+    try:
+        client.get_widget_tree("start_menu")
+    except IPCError as err:
+        assert "PanelNotOpen" in str(err), err
+    else:
+        raise AssertionError("clipboard text exposed in Start's widget tree")
+    chord(25, "ctrl")  # Pin the filtered item.
+    close()
+    publish(b"Next item")
+    picker()
+    chord(KEY["c"], "ctrl")
+    assert read() == original, "pin did not stay first"
+    chord(111)  # Delete removes the pin, without clearing the current clipboard.
+    assert read() == original
+    chord(KEY["c"], "ctrl")
+    assert read() == b"Next item"
+    close()
+
+    # History must not consume a sensitive one-shot offer or a PRIMARY copy.
+    publish(b"keep private", "text/plain", "--sensitive", "--paste-once")
+    assert read() == b"keep private"
+    publish(b"primary", "text/plain", "--primary")
+    picker()
+    chord(KEY["c"], "ctrl")
+    assert read() == b"Next item"
+    close()
+
+    png = BytesIO()
+    Image.effect_noise((512, 384), 64).save(png, format="PNG")
+    publish(png.getvalue(), "image/png")
+    publish(b"cut\nfile:///tmp/example%20file\n", "x-special/gnome-copied-files")
+    publish(b"Another copy")
+    picker()
+    chord(108)  # Down to the URI list.
+    chord(KEY["c"], "ctrl")
+    assert read("x-special/gnome-copied-files") == b"copy\nfile:///tmp/example%20file\n"
+    client.type_text("image")
+    chord(KEY["c"], "ctrl")
+    assert read("image/png") == png.getvalue()
+    close()
+
+    path = tmp / "history.txt"
+    path.write_bytes(b"")
+    app_env = dict(env, HOME=str(tmp), XDG_DATA_HOME=str(tmp / "data"), XDG_STATE_HOME=str(tmp / "state"),
+                   XDG_CONFIG_HOME=str(tmp / "config"), XDG_CACHE_HOME=str(tmp / "cache"), DBUS_SESSION_BUS_ADDRESS="")
+    editor = subprocess.Popen([ROOT / "zig-out/bin/rediwm-editor", path], env=app_env)
+    try:
+        window = wait_for(lambda: next((w for w in client.get_windows() if w["app_id"] == "rediwm-editor"), None), "editor")
+        client.focus_window(window["id"])
+        picker()
+        client.type_text("second copy")
+        chord(28)  # Enter must paste into the app, without another Ctrl+V.
+        client.wait_for("menu_closed", timeout_ms=5000)
+        wait_for(lambda: any(w["title"].startswith("* history.txt") for w in client.get_windows()), "history paste")
+        chord(31, "ctrl")
+        wait_for(lambda: path.read_bytes() == b"Second copy", "wrong editor contents")
+    finally:
+        stop_process(editor)
+    # Disabling collection must close the picker and leave the next offer alone.
+    picker()
+    (tmp / "rediwm-config.toml").write_text("[compositor]\nclipboard_history = false\n")
+    client.reload_config()
+    client.wait_for("menu_closed", timeout_ms=5000)
+    publish(b"after opt-out", "text/plain", "--paste-once")
+    assert read() == b"after opt-out"
+    print("Clipboard history: privacy, search, pins, deletion, files, PNG and editor paste passed")
 
 
 def run_highlight_reload():
@@ -767,7 +867,8 @@ def run_launcher():
                     assert not any(w.get("name") == "app_tile" for w in widgets())
                     click(hover_button(client, out, "Launcher App 3", "Pin"))
                     state = tmp / "state" / "rediwm" / "launcher"
-                    assert "P\tlauncher-3.desktop" in state.read_text()
+                    wait_for(lambda: state.is_file() and "P\tlauncher-3.desktop" in state.read_text(),
+                             "Launcher did not persist the pin")
                     assert menu()["search_text"] == "Launcher App 3", "pinning lost search"
                     # A broad query selects the matching pin ahead of App 0.
                     client.key_down_up(14)
@@ -777,7 +878,7 @@ def run_launcher():
                     wait_for(lambda: (tmp / "launched-3").exists(), "selected app did not launch")
                     toggle()
                     client.wait_for("menu_opened", timeout_ms=5000)
-                    # Reload colours and dimensions while open; geometry stays centred.
+                    # Reload colors and dimensions while open; geometry stays centered.
                     (tmp / "rediwm-config.toml").write_text(config.replace('#102030', '#304050') + 'start_menu_width = 600\n')
                     client.reload_config()
                     client.wait_for_frame()
@@ -814,7 +915,7 @@ def run_launcher():
             finally:
                 stop_process(process)
                 log.close()
-            # Pins and recents survive a completely new compositor/catalogue.
+            # Pins and recents survive a completely new compositor/catalog.
             process, log = spawn_compositor(tmp, scale=scale, config_content=config, env_extra=env)
             try:
                 with IPCClient(tmp) as client:
@@ -858,7 +959,9 @@ def run_launcher():
                     client.move_cursor(box["x"] + 10, box["y"] + 10)
                     client.pointer_button(272, True)
                     client.pointer_button(272, False)
-                    assert "P\tlauncher-3.desktop" not in (tmp / "state" / "rediwm" / "launcher").read_text()
+                    history = tmp / "state" / "rediwm" / "launcher"
+                    wait_for(lambda: "P\tlauncher-3.desktop" not in history.read_text(),
+                             "Launcher did not persist the unpin")
             finally:
                 stop_process(process)
                 log.close()
@@ -964,7 +1067,7 @@ def run_windows(controls="buttons", launcher=False):
                 def named(name):
                     return [w for w in widgets() if w.get("name") == name]
 
-                def centre(w):
+                def center(w):
                     b = w["global_box"]
                     return round(b["x"] + b["width"] / 2), round(b["y"] + b["height"] / 2)
 
@@ -979,10 +1082,10 @@ def run_windows(controls="buttons", launcher=False):
                     client.wait_for_panel_settled("start_menu")
                     tree = widgets()
                     text = next(w for w in tree if w["role"] == "text" and w["label"] == "Window Fixture")
-                    x, y = centre(text)
+                    x, y = center(text)
                     row = next(w for w in tree if w["role"] == "row" and w["global_box"]["x"] <= x < w["global_box"]["x"] + w["global_box"]["width"]
                                and w["global_box"]["y"] <= y < w["global_box"]["y"] + w["global_box"]["height"])
-                    client.click_at(*centre(row))
+                    client.click_at(*center(row))
                     wait_for(lambda: named("drill_back"), "a running app did not open to its windows")
 
                 def titles():
@@ -992,7 +1095,7 @@ def run_windows(controls="buttons", launcher=False):
                     """Scroll a card control into its actual hit-test viewport."""
                     def visible():
                         viewport = named("results")[0]["global_box"]
-                        x, y = centre(find())
+                        x, y = center(find())
                         if viewport["y"] + 10 <= y < viewport["y"] + viewport["height"] - 10:
                             return x, y
                         client.move_cursor(round(viewport["x"] + 24), round(viewport["y"] + viewport["height"] / 2))
@@ -1149,7 +1252,7 @@ def run_windows(controls="buttons", launcher=False):
                 client.wait_for_frame()
                 assert close_all_button()["global_box"] == before_scroll, "window actions moved while previews scrolled"
                 assert named("drill_open_windows")[0]["global_box"] == heading, "Open Windows heading scrolled with the previews"
-                client.click_at(*centre(close_all_button()))
+                client.click_at(*center(close_all_button()))
                 wait_for(lambda: not client.get_windows(), "Close All Windows left windows")
                 wait_for(lambda: not named("drill_back"), "the menu stayed on a closed app")
                 print("Running apps open to their windows: focus, close, back and close all")

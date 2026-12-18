@@ -106,6 +106,8 @@ pub const Strip = struct {
     /// Window controls sit right of the strip (the titlebar). An app's own
     /// strip inside its window has none and may run to the edge.
     controls: bool = true,
+    /// Border mode leaves only the window Close button at the end.
+    close_only: bool = false,
     first: usize = 0,
     hover: u64 = 0,
     /// A button before the first tab: the application's icon, opening its menu.
@@ -195,8 +197,8 @@ pub fn geometry(width: i32, density: f32, strip: Strip) Geometry {
     const h = @max(18, height - 12 * density);
     const y = (height - h) / 2;
     // Room is kept before the window controls so the titlebar can always be grabbed.
-    var right = if (strip.controls)
-        @as(f32, @floatFromInt(window_chrome.controlRectFor(width, .minimize, metrics).x)) - (10 + drag_gap) * density
+    var right = if (strip.controls or strip.close_only)
+        @as(f32, @floatFromInt(window_chrome.controlRectFor(width, if (strip.close_only) .close else .minimize, metrics).x)) - (10 + drag_gap) * density
     else
         @as(f32, @floatFromInt(width)) - 8 * density;
     var left: f32 = 8 * density;
@@ -261,6 +263,7 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
     h.update(std.mem.asBytes(&strip.hover));
     h.update(std.mem.asBytes(&strip.leading));
     h.update(std.mem.asBytes(&strip.controls));
+    h.update(std.mem.asBytes(&strip.close_only));
     // Only a drag that has begun changes what is painted.
     const dragging = strip.drag.dragging();
     h.update(std.mem.asBytes(&dragging));
@@ -292,7 +295,7 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
 
 /// A press on a tab that may become a reorder. The owner feeds it the pointer
 /// (`press`, `motion`, `release`) and paints each visible tab at `rect`, so the
-/// dragged tab follows the pointer and its neighbours step aside. Nothing is
+/// dragged tab follows the pointer and its neighbors step aside. Nothing is
 /// reordered until `release` returns the final index; the owner then moves the
 /// tab (a window group, or an app told over the protocol).
 pub const Drag = struct {
@@ -321,7 +324,7 @@ pub const Drag = struct {
     pub fn pressed(drag: Drag) bool {
         return drag.id != 0;
     }
-    /// True once the pointer has travelled past the threshold.
+    /// True once the pointer has traveled past the threshold.
     pub fn dragging(drag: Drag) bool {
         return drag.id != 0 and drag.moved;
     }
@@ -373,8 +376,8 @@ pub const Drag = struct {
     pub fn rawTarget(drag: Drag, layout: Geometry) usize {
         if (layout.count == 0) return drag.from;
         const pitch = layout.pitch();
-        const centre = drag.x - drag.grab + (pitch - 4) / 2;
-        const slot = @floor((centre - layout.start()) / pitch);
+        const center = drag.x - drag.grab + (pitch - 4) / 2;
+        const slot = @floor((center - layout.start()) / pitch);
         const last: f32 = @floatFromInt(layout.count - 1);
         return layout.first + @as(usize, @intFromFloat(std.math.clamp(slot, 0, last)));
     }

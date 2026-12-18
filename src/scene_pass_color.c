@@ -1,5 +1,5 @@
-// Source colour state is scoped to a single surface, including its uniform
-// single-pixel representation. Borders, shadows and shell colours stay SDR.
+// Source color state is scoped to a single surface, including its uniform
+// single-pixel representation. Borders, shadows and shell colors stay SDR.
 #include "scene_pass_internal.h"
 #include "node.h"
 #include <stdio.h>

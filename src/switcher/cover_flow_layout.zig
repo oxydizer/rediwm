@@ -1,6 +1,6 @@
 //! Cover-flow geometry: where each window's card is drawn for a scroll
 //! position. A card is a flat rectangle standing on a floor, turned about its
-//! vertical axis and seen through a pinhole camera at eye level. Neighbours
+//! vertical axis and seen through a pinhole camera at eye level. Neighbors
 //! turn their side nearer the selection away from the viewer, so their outer
 //! sides stand tall and the row narrows toward the middle, as in iTunes; the
 //! projection is a quad whose left and right sides stay vertical, which is
@@ -23,7 +23,7 @@ pub const Stage = struct {
     max_x: f64,
 };
 
-/// The selected card faces the viewer. Neighbours turn by `angle`, their
+/// The selected card faces the viewer. Neighbors turn by `angle`, their
 /// middles `recess` further back, which brings their outer sides level with
 /// the selected card. The first tucks its inner side `tuck` behind the
 /// selected card's side and each next one stands `stride` further out,
@@ -35,7 +35,7 @@ const recess = 0.45;
 const camera_distance = 2.6;
 
 /// Across an output: the selected card about a third of the width, which
-/// leaves room for three neighbours a side, and the eye a little above the
+/// leaves room for three neighbors a side, and the eye a little above the
 /// middle so the reflections and the label have room below.
 pub fn stage(area: Box) Stage {
     const card_height = area.height * 0.42;
@@ -95,12 +95,12 @@ pub fn place(area: Stage, offset: f64, size: Size, focus_width: f64) Quad {
     // A card on the right turns its left side away and its right side
     // toward the viewer; a card on the left the reverse.
     const turn = -side * angle * amount;
-    // Every neighbour's middle is where a full-width card's would be, so the
+    // Every neighbor's middle is where a full-width card's would be, so the
     // steps along the row stay even whatever the windows' shapes. The first
     // one's inner side, far back, lands just behind the selected card's side.
     const target = focus_width / 2 - tuck * card_width;
     const first = firstMiddle(target, card_width / 2, card_width, distance);
-    // A narrower first neighbour moves in by what it lacks, so its inner side
+    // A narrower first neighbor moves in by what it lacks, so its inner side
     // still meets the selection; by the second card the steps are even again.
     const blend = if (@abs(offset) <= 1) amount else @max(0, 2 - @abs(offset));
     const inward = (first - firstMiddle(target, size.width / 2, card_width, distance)) * blend;
@@ -134,7 +134,7 @@ pub fn place(area: Stage, offset: f64, size: Size, focus_width: f64) Quad {
     };
 }
 
-/// Where the first neighbour's middle goes, for a card `half` wide on each
+/// Where the first neighbor's middle goes, for a card `half` wide on each
 /// side, so that its inner side, turned away, lands at `target` on screen.
 fn firstMiddle(target: f64, half: f64, card_width: f64, distance: f64) f64 {
     return target * (distance + recess * card_width + half * @sin(angle)) / distance + half * @cos(angle);

@@ -109,7 +109,7 @@ pub const Operation = struct {
     thread: ?std.Thread = null,
     done: std.atomic.Value(bool) = .init(false),
     err: ?anyerror = null,
-    cancelled: bool = false,
+    canceled: bool = false,
     document: ?Document = null,
 
     pub fn start(kind: Kind, io: std.Io, tab_id: usize, path: []const u8, bytes: []const u8, expected: ?Stamp) !*Operation {
@@ -268,7 +268,7 @@ pub const Operation = struct {
         const parsed = try std.json.parseFromSlice(@import("../files/chooser.zig").Result, a, result, .{});
         defer parsed.deinit();
         if (parsed.value.paths.len == 0) {
-            self.cancelled = true;
+            self.canceled = true;
             return;
         }
         const chosen = parsed.value.paths[0];

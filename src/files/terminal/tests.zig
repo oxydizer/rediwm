@@ -40,7 +40,7 @@ test "terminal accepts chunked Unicode and escape sequences, attributes and alte
     tc.ft_resize(t, 0, 0);
     try std.testing.expectEqual(@as(i32, 30), tc.ft_cols(t));
 }
-test "terminal keeps underline styles and SGR 58 colours, as Neovim sends them" {
+test "terminal keeps underline styles and SGR 58 colors, as Neovim sends them" {
     const t = tc.ft_new(4, 40) orelse return error.OutOfMemory;
     defer tc.ft_free(t);
     const styled = tc.FT_UNDERLINE | tc.FT_UNDERLINE_DOUBLE | tc.FT_UNDERLINE_CURLY |
@@ -60,9 +60,9 @@ test "terminal keeps underline styles and SGR 58 colours, as Neovim sends them" 
     };
     for (expected, 0..) |attrs, col| try std.testing.expectEqual(attrs, (try cell(t, 0, @intCast(col))).attrs & styled);
 
-    // Neovim's colon form with an empty colour space, the plain colon form,
+    // Neovim's colon form with an empty color space, the plain colon form,
     // the semicolon forms (whose arguments must not read as SGR 2, 5 or 0),
-    // and 59 back to the text colour.
+    // and 59 back to the text color.
     feed(t, "\r\n\x1b[4:3;58:2::200:10:20mg\x1b[58:2:1:2:3mh\x1b[58;2;4;0;6mi\x1b[58;5;196mj\x1b[59mk\x1b[58:5:1;1ml");
     const colored = [_]?[3]u8{ .{ 200, 10, 20 }, .{ 1, 2, 3 }, .{ 4, 0, 6 }, .{ 255, 0, 0 }, null };
     for (colored, 0..) |rgb, col| {
@@ -79,15 +79,15 @@ test "terminal keeps underline styles and SGR 58 colours, as Neovim sends them" 
     try std.testing.expectEqualSlices(u8, &.{ 11, 22, 33 }, &indexed.ul);
     try std.testing.expect(indexed.attrs & tc.FT_BOLD != 0);
 
-    // SGR 0 and a later underline without 58 drop the colour; DECSC/DECRC
-    // keep the colour and dotted style; a non-underlined cell reports neither.
+    // SGR 0 and a later underline without 58 drop the color; DECSC/DECRC
+    // keep the color and dotted style; a non-underlined cell reports neither.
     feed(t, "\r\n\x1b[4:4;58:2::9:9:9m\x1b7\x1b[0;4mmm\x1b8\x1b[2Cn\x1b[24mo");
     for ([_]i32{ 0, 1, 3 }) |col| try std.testing.expect((try cell(t, 2, col)).attrs & tc.FT_UNDERLINE_COLOR == 0);
     try std.testing.expect((try cell(t, 2, 0)).attrs & tc.FT_UNDERLINE != 0);
     try std.testing.expectEqual(tc.FT_UNDERLINE | tc.FT_UNDERLINE_DOTTED, (try cell(t, 2, 2)).attrs & styled);
     try std.testing.expectEqualSlices(u8, &.{ 9, 9, 9 }, &(try cell(t, 2, 2)).ul);
 
-    // The colour scrolls into the history with its cell.
+    // The color scrolls into the history with its cell.
     for (0..6) |_| feed(t, "\r\n");
     tc.ft_resize(t, 4, 36);
     tc.ft_scroll(t, tc.ft_history(t));
@@ -116,7 +116,7 @@ test "patterned terminal underlines keep their pixels across runs and repaint cl
     const cairo = @import("ui").cairo;
     const t = tc.ft_new(2, 10) orelse return error.OutOfMemory;
     defer tc.ft_free(t);
-    // An explicit underline colour draws the same ink through each foreground change.
+    // An explicit underline color draws the same ink through each foreground change.
     feed(t, "\x1b[4:4;58:2::255:0:0m   \x1b[32m     \x1b[0m\r\n");
     feed(t, "\x1b[4:5;58:2::255:0:0m   \x1b[32m     \x1b[0m");
     const view: paint.View = .{

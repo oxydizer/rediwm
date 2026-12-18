@@ -78,6 +78,17 @@ output placement, drags or Xwayland. General rules remain in
   Check `tests/decorations.py`, `tests/kde_decorations.py` and
   `tests/appearance_chrome.py`.
 
+* Border mode keeps one Close button on RediWM headers, to the right of
+  a horizontal tab strip. When RediWM only adds a rim around a client
+  header, leave its buttons to the client. The painted Close box supplies
+  hit testing and the window widget tree; it uses the same close request
+  as Buttons mode, including for tab groups.
+* GTK apps that use the session's window button preference get Close
+  only in Border mode. Only a native seat session writes the setting;
+  the app settings worker owns the write. Buttons mode and normal logout
+  restore the prior GSettings override, if the setting still holds our
+  value. Apps that set their own layout are unchanged.
+
 ## Vertical titlebars
 
 * `ui/widgets/title_rail.zig` supplies frame-local control and tab geometry
@@ -103,7 +114,7 @@ output placement, drags or Xwayland. General rules remain in
   in frame coordinates until painting. Publication of the first or last
   tab can change frame insets and must refit tiled and maximized windows.
 * `toplevel/rail.zig` holds a window's outer width during expansion and
-  coalesces changes behind the client configure acknowledgement. Keep
+  coalesces changes behind the client configure acknowledgment. Keep
   `pending_extra` separate from the displayed `extra` until the matching
   commit so the divider and client buffer move together. Parking
   keeps the window mapped. Its offset is visual, and focus restores it.

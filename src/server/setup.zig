@@ -159,9 +159,19 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     if (!renderer.isGles2()) renderer.events.lost.add(&server.renderer_lost);
     errdefer if (!renderer.isGles2()) server.renderer_lost.link.remove();
     try initSession(server, world_tree);
+    @import("../session/login_hdr.zig").start(server);
+    server.saveLoginTheme();
+    if (!greeter) {
+        server.window_sizes.preload(io, environ) catch |err|
+            log.warn("load window sizes: {s}", .{@errorName(err)});
+        server.launcher_history.load(server);
+        const app_float = @import("../app_float.zig");
+        app_float.preload(app_float.contextOf(server));
+    }
     @import("../config_runtime/app_colors.zig").sync(server);
     // Qt and GTK 3 apps follow the dialog button order too.
     @import("../config_runtime/app_colors.zig").syncDialogOrder(server);
+    @import("../config_runtime/app_colors.zig").syncGtkWindowControls(server);
 }
 
 fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
@@ -175,8 +185,6 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     const wl_server = server.wl_server;
     if (!greeter and session != null) server.login_appearance_dir = @import("../session/login_appearance.zig").writableDirectory(@import("../main.zig").gpa);
     errdefer if (server.login_appearance_dir) |dir| @import("../main.zig").gpa.free(dir);
-    server.saveLoginTheme();
-    @import("../session/login_hdr.zig").start(server);
 
     if (!greeter) {
         const app_theme = @import("config").app_theme;
@@ -237,6 +245,8 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     errdefer server.shell.deinit();
     try server.input.init(server);
     errdefer server.input.deinit();
+    if (!greeter) server.clipboard_history.start(server);
+    errdefer server.clipboard_history.deinit();
     if (!greeter) server.extra_protocols = @import("../extra_protocols.zig").create(server) orelse return error.ExtraProtocolsCreateFailed;
     errdefer @import("../extra_protocols.zig").rediwm_protocols_destroy(server.extra_protocols);
     if (!greeter) server.fifo = @import("../fifo.zig").Manager.create(server) catch return error.FifoManagerCreateFailed;

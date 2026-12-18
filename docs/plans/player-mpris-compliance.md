@@ -17,7 +17,7 @@ TrackList interfaces.
 | `rediwm-player` | `src/player/` (C, GIO) | Owns the audio device and **one** track. Sole owner of `org.mpris.MediaPlayer2.rediwm`. Exits when the track ends, on `Stop`, on `Quit`. |
 | Files link | `src/files/player_link.c` | One GLib thread **per Files window** (`App.audio_link`). Watches the bus name, reads `GetAll` on `PropertiesChanged`/`Seeked`, sends `OpenUri`/`PlayPause`/`Stop`/`Seek`, spawns the player when the name has no owner. |
 | Files playlist | `player_link.c` `folder_tracks`, `app_audio_playlist.zig` | **The only queue that exists.** Built in the link thread from the playing track's folder (`.wav .wave .flac .mp3`, sorted by path), frozen until a track from another folder plays. Each window builds its own copy. |
-| Files Prev/Next | `app_audio_bar.zig`, `app_audio_playlist.zig` | `neighbour(±1)` in the local snapshot, then `OpenUri` of that path. Previous restarts the track (relative `Seek(-elapsed)`) when ≥ 3 s in or when there is no previous entry. |
+| Files Prev/Next | `app_audio_bar.zig`, `app_audio_playlist.zig` | `neighbor(±1)` in the local snapshot, then `OpenUri` of that path. Previous restarts the track (relative `Seek(-elapsed)`) when ≥ 3 s in or when there is no previous entry. |
 | External controllers | `src/media/` (popup, native media keys in `keyboard/process.zig`), `playerctl` | Pure MPRIS consumers, capability-gated (`selection.zig` `eligible`, `presentation.zig` `canSetPosition`). Hardware keys and the popup share one client. |
 | Tray | `src/player/tray.c` | Toggle, ±10 s, Stop; calls the same `player_*` functions. |
 
@@ -31,7 +31,7 @@ means the player also runs **without Files** (desktop icons, `xdg-open`).
   exists when the player was started from the desktop or `xdg-open`.
 * Next/Previous from the popup, media keys or `playerctl` cannot work: the
   player has nothing to navigate. This is the confirmed defect, and the
-  consumer is right to grey the buttons out.
+  consumer is right to gray the buttons out.
 * Track end exits the player, so there is no automatic advance anywhere today.
 * The player outlives Files by design (`g_spawn_async`, own app scope), so a
   queue held by Files cannot serve the player once Files closes.
@@ -57,24 +57,24 @@ Legend: **gap** = violates the spec or a handoff requirement; *ok* = compliant;
 
 | Item | Today | Spec | Verdict |
 |---|---|---|---|
-| `CanGoNext` / `CanGoPrevious` | always `false` | reflect whether Next/Previous does something; signalled | **gap** |
+| `CanGoNext` / `CanGoPrevious` | always `false` | reflect whether Next/Previous does something; signaled | **gap** |
 | `Next` / `Previous` | silently ignored ("no queue") | move in the queue; at the end, stop; keep paused/stopped state | **gap** |
 | `mpris:trackid` | constant `/org/rediwm/Player/Track/1` | unique per track; `NoTrack` when none | **gap** |
 | `SetPosition` | compares against the constant; **clamps** out-of-range positions | stale ID → ignore; negative or > length → ignore | **gap** (stale check meaningless; clamping instead of ignoring) |
 | `Seek` | clamps to the last frame, then the track ends and the player exits | past the end acts like `Next`; negative clamps to 0 | **gap** |
-| `CanPlay` / `CanPause` / `CanSeek` | always `true` | depend on a current track (and seekability); signalled | **gap** (wrong between name acquisition and first open, and when no track) |
-| `CanControl` | always `true` | constant, not signalled | *ok* — the handoff lists it, but a constant `true` is what the spec asks for |
-| `PlaybackStatus` | signalled | — | *ok*; but `Stopped` is never emitted before exit (track end, `Stop`, `Quit`): observers only see the name vanish — *note* |
+| `CanPlay` / `CanPause` / `CanSeek` | always `true` | depend on a current track (and seekability); signaled | **gap** (wrong between name acquisition and first open, and when no track) |
+| `CanControl` | always `true` | constant, not signaled | *ok* — the handoff lists it, but a constant `true` is what the spec asks for |
+| `PlaybackStatus` | signaled | — | *ok*; but `Stopped` is never emitted before exit (track end, `Stop`, `Quit`): observers only see the name vanish — *note* |
 | `Metadata` | trackid, title, url, length; empty map with no track | trackid required while a track is current | *ok*; *note*: publish `NoTrack` trackid instead of an empty map (`presentation.zig` already understands it) |
-| `Position` | from the engine cursor, µs; not signalled | not signalled | *ok* (seek while playing updates the cursor at once, so `Seeked` carries the new position) |
+| `Position` | from the engine cursor, µs; not signaled | not signaled | *ok* (seek while playing updates the cursor at once, so `Seeked` carries the new position) |
 | `Rate` | declared **read-only**, 1.0 | **read/write**; 1.0 for fixed-rate players; setting 0.0 = Pause | **gap** (access mode) |
 | `MinimumRate` / `MaximumRate` | 1.0 | ≤ 1 / ≥ 1 | *ok* |
-| `Volume` | read/write, clamped to [0, 1.5] | negative → 0; signalled | **gap**: changes are not signalled. Upper clamp 1.5 is allowed (spec permits > 1) |
+| `Volume` | read/write, clamped to [0, 1.5] | negative → 0; signaled | **gap**: changes are not signaled. Upper clamp 1.5 is allowed (spec permits > 1) |
 | `Stop` | exits the process | stops; later `Play` restarts the track | *note*: deliberate lifecycle (src/player/AGENTS.md). Keep (decision D4) |
 | `Play` with no track | no-op | no-op | *ok* |
 | `OpenUri` | plays; error `InvalidArgs` if unplayable | unsupported → no-op, may error | **gap**: on a decode failure `player_open` clears the track and **quits the process**, so a bad `OpenUri` kills the music already playing |
 | `Seeked` | after Seek/SetPosition | when position jumps | *ok* |
-| `PropertiesChanged` | only `PlaybackStatus` + `Metadata`, always both | every signalled property that changed | **gap** (capabilities never signalled; `Volume` never signalled) |
+| `PropertiesChanged` | only `PlaybackStatus` + `Metadata`, always both | every signaled property that changed | **gap** (capabilities never signaled; `Volume` never signaled) |
 | `LoopStatus`, `Shuffle` | absent | optional | *ok*; no repeat/shuffle exists anywhere, so none to preserve. Do not add |
 
 ### Files side (consumer, but part of the consistency requirement)
@@ -174,7 +174,7 @@ The popup ignores TrackList; nothing changes for it.
 
 ### Notifications
 
-* `mpris_changed()` keeps the last published value of each signalled property
+* `mpris_changed()` keeps the last published value of each signaled property
   and emits one `PropertiesChanged` with only the ones that differ:
   `PlaybackStatus`, `Metadata`, `Volume`, `CanGoNext`, `CanGoPrevious`,
   `CanPlay`, `CanPause`, `CanSeek`. Emitted from the main loop only, after
@@ -256,7 +256,7 @@ run here, the Files side is built and tested by the owner.
    reuse for paths already in it.
 4. **MPRIS Player compliance** — track IDs, `NoTrack`, `SetPosition`/`Seek`
    rules, dynamic `Can*`, diffing `PropertiesChanged`, `Rate` writable,
-   `Volume` signalled, `Stopped` before exit.
+   `Volume` signaled, `Stopped` before exit.
 5. **TrackList interface** — properties, methods, signals.
 6. **Files as a view** — link reads the track list and capabilities; bar and
    playlist use `Next`/`Previous`/`GoTo`/`SetPosition`; `folder_tracks`
@@ -281,7 +281,7 @@ paused stays paused across `Next`; auto-advance and exit after the last;
 stale `SetPosition` (old ID, `NoTrack`, out of range, negative) leaves
 position and track untouched; `OpenUri` of a bad file keeps the current track;
 `OpenUri` inside vs outside the queue; missing entry skipped; `Rate` writes;
-`Volume` signalled; `AddTrack` → `NotSupported`; `Stopped` seen before the
+`Volume` signaled; `AddTrack` → `NotSupported`; `Stopped` seen before the
 name vanishes.
 
 Files integration: extend `tests/files_audio.py` — Next/Previous by

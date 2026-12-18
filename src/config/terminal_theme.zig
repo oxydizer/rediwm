@@ -1,4 +1,4 @@
-//! Per-launch Foot colours and terminal background opacity. No user terminal
+//! Per-launch Foot colors and terminal background opacity. No user terminal
 //! configuration is overwritten.
 const std = @import("std");
 const Theme = @import("ui").theme.Theme;
@@ -60,7 +60,7 @@ fn hex(a: A, color: [4]f32) ![]const u8 {
 
 /// Newer Foot has dark/light palettes; older Foot has a single [colors].
 /// Strings are owned by the caller's arena. Pack overrides precede explicit
-/// command-line overrides, so a custom launcher can still choose its colours.
+/// command-line overrides, so a custom launcher can still choose its colors.
 pub fn argv(a: A, args: []const []const u8, theme: Theme, opacity: ?f32, modern: bool) ![]const []const u8 {
     var result: std.ArrayList([]const u8) = .empty;
     try result.append(a, args[0]);

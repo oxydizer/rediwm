@@ -140,7 +140,7 @@ JobRecord {
 ```
 
 * Records hold no pointers and no slices, so a copy of one is always valid. The
-  `submit_tag` lets a window recognise the job it just submitted. The `label`
+  `submit_tag` lets a window recognize the job it just submitted. The `label`
   lets any window name a job it did not submit.
 * A window keeps a `cursor`. `fetchChanges(cursor)` returns the records whose
   `revision` is greater than the cursor, in revision order, with a `more` flag.
@@ -326,8 +326,8 @@ starts in S3. The coordinator exemption list is empty.
 * Draining shutdown (threading §10); headless drain after the last window.
 * Closing the last window while ordinary jobs run asks first: keep them running
   in the background, or cancel them. Archive extractions are listed as being
-  cancelled in either case (threading §10).
-* While headless, each job's end (completed, failed, or cancelled because a
+  canceled in either case (threading §10).
+* While headless, each job's end (completed, failed, or canceled because a
   conflict had no one to answer it) sends a desktop notification. Once the shell
   panel exists (S6), the notifications stay as a fallback for a shell without it.
 * Automatic retirement (§6).
@@ -599,7 +599,7 @@ Each pass the coordinator finds the jobs writing into that folder: those whose
 destination is the folder (their roots land there) or an ancestor of it (the
 folder is inside their tree, found by name). The **view snapshot** lists their
 entries there, each with its job and entry id, name, kind, state (pending,
-running, done, failed, skipped, cancelled) and bytes done and total, plus the
+running, done, failed, skipped, canceled) and bytes done and total, plus the
 count in all. `unwatch_view` drops it; closing the window drops all of its views
 (the close sweep, §6). A snapshot carries the watch's generation, so a window
 ignores one for a folder it has left.
@@ -612,7 +612,7 @@ sends `promote_subtree`. Both name the job and entry from the snapshot row.
 **When it is written.** With the record of its job: at once on structural
 change (a level gained or lost entries, an entry changed state), and at most
 every 50 ms for progress. A paused job or one waiting on a conflict writes
-nothing. Only watched levels are serialised, so the cost per pass is bounded
+nothing. Only watched levels are serialized, so the cost per pass is bounded
 by the subscribed rows, never by the size of the job.
 
 **Delivery.** A snapshot is an owned buffer, like a reply (§8): the coordinator

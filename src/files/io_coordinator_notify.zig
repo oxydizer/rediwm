@@ -3,69 +3,31 @@
 //! jobs running, so nothing else would say how they ended. Methods of
 //! `Coordinator`, aliased there.
 //!
-//! `notify-send` is spawned and never waited for: the coordinator collects
-//! the child on a later pass (WNOHANG), so a slow notification daemon holds
-//! nothing up. Without `notify-send`, it says so once in the log.
+//! The coordinator queues notices only. The D-Bus client owns the text
+//! and performs transport on its worker.
 const std = @import("std");
-const platform = @import("platform");
+const NotifyClient = @import("dbus").NotifyClient;
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const io_service = @import("io_service.zig");
 const Coordinator = @import("io_coordinator.zig").Coordinator;
 
-pub const max_children = 8;
-
 pub const Notifier = struct {
-    io: std.Io,
-    children: [max_children]platform.child.Pid = undefined,
-    count: usize = 0,
-    missing: bool = false,
+    client: NotifyClient = .{},
     sink: ?*const fn (io_service.JobRecord, []const u8, []const u8) void = null,
 
-    /// Collects the notifications that are done.
-    pub fn reap(self: *Notifier) void {
-        var kept: usize = 0;
-        for (self.children[0..self.count]) |pid| {
-            if (platform.child.reap(pid)) |status| {
-                if (status != 0) std.log.warn("Files notification child failed: wait status {d}", .{status});
-                continue;
-            }
-            self.children[kept] = pid;
-            kept += 1;
-        }
-        self.count = kept;
+    pub fn deinit(self: *Notifier) void {
+        self.client.deinit();
     }
 
-    /// At shutdown: whatever is left is collected, killed if need be.
-    pub fn deinit(self: *Notifier) void {
-        self.reap();
-        if (self.count != 0) std.log.warn("Files notification shutdown: {d} pending children", .{self.count});
-        for (self.children[0..self.count]) |pid| platform.child.killAndReap(pid);
-        self.count = 0;
+    pub fn finish(self: *Notifier) void {
+        self.client.finish();
     }
 
     fn send(self: *Notifier, title: []const u8, body: []const u8) void {
-        self.reap();
-        if (self.missing) return;
-        if (self.count == max_children) {
-            std.log.warn("Files notification skipped: notifier capacity exhausted", .{});
-            return;
-        }
-        var child = std.process.spawn(self.io, .{
-            .argv = &.{ "notify-send", "--app-name=Files", "--icon=system-file-manager", title, body },
-            .stdin = .ignore,
-            .stdout = .ignore,
-            .stderr = .ignore,
-        }) catch |err| {
-            if (err == error.FileNotFound) {
-                self.missing = true;
-                std.log.info("Files cannot notify: notify-send is not installed", .{});
-            } else std.log.warn("Files notification spawn failed: {s}", .{@errorName(err)});
-            return;
+        self.client.enqueue("Files", "system-file-manager", title, body) catch |err| {
+            std.log.warn("Files notification could not be queued: {s}", .{@errorName(err)});
         };
-        self.children[self.count] = child.id.?;
-        child.id = null;
-        self.count += 1;
     }
 };
 
@@ -94,7 +56,7 @@ fn decide(self: *Notifier, record: io_service.JobRecord, window_open: bool) void
             .download => tr("Download finished"),
         },
         .completed_with_errors => tr("File operation finished with errors"),
-        .cancelled => tr("File operation cancelled"),
+        .canceled => tr("File operation canceled"),
         else => tr("File operation failed"),
     };
     var buf: [160]u8 = undefined;
@@ -108,7 +70,7 @@ fn decide(self: *Notifier, record: io_service.JobRecord, window_open: bool) void
 }
 
 test "notification policy is terminal and independent of unrelated windows" {
-    for ([_]io_service.JobState{ .completed, .completed_with_errors, .cancelled, .failed }) |state| {
+    for ([_]io_service.JobState{ .completed, .completed_with_errors, .canceled, .failed }) |state| {
         try std.testing.expect(shouldNotify(.{ .state = state, .desktop_notification = true }, true));
         try std.testing.expect(shouldNotify(.{ .state = state, .desktop_notification = true }, false));
         try std.testing.expect(!shouldNotify(.{ .state = state }, true));
@@ -126,7 +88,7 @@ test "notification sink receives distinct terminal outcomes and job identities" 
             const expected = switch (record.state) {
                 .completed => tr("Copy finished"),
                 .completed_with_errors => tr("File operation finished with errors"),
-                .cancelled => tr("File operation cancelled"),
+                .canceled => tr("File operation canceled"),
                 else => tr("File operation failed"),
             };
             ids[count] = record.id;
@@ -135,8 +97,8 @@ test "notification sink receives distinct terminal outcomes and job identities" 
         }
     };
     Capture.count = 0;
-    var notifier: Notifier = .{ .io = undefined, .sink = Capture.receive };
-    for ([_]io_service.JobState{ .completed, .completed_with_errors, .cancelled, .failed }, 0..) |state, index| {
+    var notifier: Notifier = .{ .sink = Capture.receive };
+    for ([_]io_service.JobState{ .completed, .completed_with_errors, .canceled, .failed }, 0..) |state, index| {
         var record: io_service.JobRecord = .{ .id = @intCast(index + 1), .kind = .copy, .state = state };
         record.setLabel("sample");
         decide(&notifier, record, true);
@@ -146,5 +108,4 @@ test "notification sink receives distinct terminal outcomes and job identities" 
     try std.testing.expectEqual(@as(usize, 4), Capture.count);
     try std.testing.expectEqualSlices(u64, &.{ 1, 2, 3, 4 }, &Capture.ids);
     for (Capture.titles) |matched| try std.testing.expect(matched);
-    try std.testing.expectEqual(@as(usize, 0), notifier.count);
 }

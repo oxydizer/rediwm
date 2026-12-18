@@ -149,7 +149,7 @@ def run():
                     shots.append(path)
 
                 # Grid view by name: notes.txt, song.wav, track.ogg, z-second.wav.
-                # song.wav's icon centre, in window-local pixels.
+                # song.wav's icon center, in window-local pixels.
                 b = box()
                 shot("grid-idle")
                 from ipc_client import IPCClient
@@ -191,11 +191,11 @@ def run():
                     move(40, 460)
                     action("pointer_button", {"button": 272, "pressed": False})
                     wait_for(lambda: int(mpris("Position").split()[1]) < 10_000_000,
-                             "slider drag did not seek backwards")
+                             "slider drag did not seek backward")
                     assert status() == 's "Paused"'
                     click(104, 463)
                     wait_for(lambda: int(mpris("Position").split()[1]) > 10_000_000,
-                             "slider click did not seek forwards")
+                             "slider click did not seek forward")
                     shot("player-paused")
                     # Previous is the player's (MPRIS CanGoPrevious): the first
                     # track has nothing before it, however long it has played.
@@ -296,7 +296,7 @@ def run():
                     time.sleep(.5)
                     shot("player-wide")
                     # A narrow window keeps the sidebar (160 px) and the
-                    # section: controls centre on y 484, the header on 358.
+                    # section: controls center on y 484, the header on 358.
                     action("set_window_size", {"id": win["id"], "width": 560, "height": 500})
                     wait_for(lambda: box()["width"] == 560, "Files did not resize")
                     time.sleep(.5)

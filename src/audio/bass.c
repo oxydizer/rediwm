@@ -301,7 +301,7 @@ static int connect_core(struct rediwm_bass *b) {
     if (!b->core) return -errno;
     /* Let filter-chain open its own core connection. Controlling an exported
      * node through its owning connection deadlocks the server's set-param
-     * busy/ping handshake (the acknowledgement queues behind the command). */
+     * busy/ping handshake (the acknowledgment queues behind the command). */
     pw_core_add_listener(b->core, &b->core_listener, &core_events, b);
     b->registry = pw_core_get_registry(b->core, PW_VERSION_REGISTRY, 0);
     if (!b->registry) {
@@ -406,7 +406,7 @@ fail:
     return NULL;
 }
 
-/* False once `deadline` has passed; true when signalled before it. */
+/* False once `deadline` has passed; true when signaled before it. */
 static bool wait_until(struct rediwm_bass *b, struct timespec *deadline) {
     return pw_thread_loop_timed_wait_full(b->loop, deadline) == 0;
 }

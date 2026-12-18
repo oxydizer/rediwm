@@ -26,7 +26,7 @@ float sdpoly(vec2 p) {
     return s * sqrt(d);
 }
 /* The same uniforms carry an analytic sector when npoly is -1. Fold */
-/* across its centre line: one finite radial edge covers both sides. */
+/* across its center line: one finite radial edge covers both sides. */
 float sdsector(vec2 p) {
     vec2 q = p - poly[0];
     float r = length(q);
@@ -69,7 +69,7 @@ float sdf(vec2 p, vec4 r) {
     return length(max(d, 0.)) + min(max(d.x, d.y), 0.) - rad;
 }
 float cov(float d) { return clamp(.5 - d, 0., 1.); }
-/* Linear passes decode every colour they read */
+/* Linear passes decode every color they read */
 /* and grade in linear light; elsewhere these are what the code said before. */
 
 #ifdef LINEAR
@@ -89,9 +89,9 @@ float cov(float d) { return clamp(.5 - d, 0., 1.); }
 
 #include "client_color.glsl"
 
-// A dimmed window (rediwm_scene_pass_set_dim): colour pulled toward its
-// luminance, then darker. Linear in the colour, so a premultiplied pixel and
-// its straight colour come out the same, and an undimmed one is not touched.
+// A dimmed window (rediwm_scene_pass_set_dim): color pulled toward its
+// luminance, then darker. Linear in the color, so a premultiplied pixel and
+// its straight color come out the same, and an undimmed one is not touched.
 vec3 grade(vec3 c) {
     if (dim.x <= 0. && dim.y <= 0.)
         return c;
@@ -152,7 +152,7 @@ float contrast_median(float a, float b, float c, float d, float e) {
 }
 #ifndef VULKAN
 // The stratified grids D3.6b compares (GLES only: they are selection
-// candidates, never drawn on Vulkan). Each tap sits at a cell centre:
+// candidates, never drawn on Vulkan). Each tap sits at a cell center:
 // 9/10 a 3x3, 11/12 a 5x3 grid of columns x rows. Votes decide exactly as
 // the five-point median does — the majority is (count + 1) / 2 — and the
 // diagnostic picks the median by counting, which no tie can confuse: the
@@ -283,7 +283,7 @@ void main() {
             c.a = 1.;
         if (mode < -.5) c.rgb = arctic_fog(c.rgb, at);
         c = SAMPLE(c);
-        // The texture's alpha is the glyph coverage; its colour is replaced.
+        // The texture's alpha is the glyph coverage; its color is replaced.
         // Black and white are the same in every encoding, so no LIN().
         // Mode 6 is the fallback diagnostic; 7 and 8 (the mean baseline)
         // take the contrast path below like 4 and 5.
@@ -294,7 +294,7 @@ void main() {
         if (mode > 3.5) c = c.a > 0. ? vec4(vec3(contrast_level() * c.a), c.a) : vec4(0.);
         c *= alpha * content;
     }
-    // A colour standing for such a part (a single-pixel buffer) ends with the
+    // A color standing for such a part (a single-pixel buffer) ends with the
     // image and the part too. One that stands for the whole image is unchanged.
 
 #ifdef POLY
@@ -305,7 +305,7 @@ void main() {
     }
 #endif
 
-    // Without a shape (every plain draw) the colour is written as it is: the
+    // Without a shape (every plain draw) the color is written as it is: the
     // plain programs are gone (stage 5, D4), and this costs one uniform branch.
     if (use_shape < .5) {
         pass_color = vec4(grade(c.rgb), c.a);

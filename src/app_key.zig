@@ -5,7 +5,7 @@
 //!
 //! The key is 32 bytes in `$XDG_STATE_HOME/rediwm/app_key` (0600), read once
 //! and kept in memory. It is made only when the user saves a choice
-//! (`hashCreating`); looking a window up never writes. Deleting the file
+//! (on the placement worker); looking a window up never writes. Deleting the file
 //! forgets every saved choice, since no stored hash matches a new key.
 const std = @import("std");
 const Io = std.Io;
@@ -52,6 +52,23 @@ pub fn hashCreating(context: Context, app_id: []const u8) ?Digest {
     return digest(secret, app_id);
 }
 
+/// Used only by the compositor thread; neither call touches the filesystem.
+pub fn hashCached(app_id: []const u8) ?Digest {
+    if (key) |*secret| return digest(secret, app_id);
+    return null;
+}
+
+/// Copies the published key into a worker-owned snapshot. The snapshot
+/// must wipe its copy when the compositor consumes the completion.
+pub fn copyKey(out: *?Key) void {
+    out.* = key;
+}
+
+/// A new key becomes usable only once the worker has written it.
+pub fn publishKey(secret: *const Key) void {
+    if (key == null) key = secret.*;
+}
+
 /// Wipes the key from memory. The next lookup reads the file again.
 pub fn deinit() void {
     if (key) |*secret| std.crypto.secureZero(u8, secret);
@@ -59,8 +76,8 @@ pub fn deinit() void {
     loaded = false;
 }
 
-fn load(context: Context) void {
-    if (loaded) return;
+pub fn load(context: Context) void {
+    if (loaded or context.greeter) return;
     loaded = true;
     key = read(context);
 }
@@ -85,13 +102,12 @@ fn read(context: Context) ?Key {
 /// A new key, saved through a temporary file and a rename. Null when the
 /// system has no entropy or the file cannot be written: a key that is not
 /// on disk would make choices that do not survive a restart.
-fn create(context: Context) ?Key {
+pub fn create(context: Context) ?Key {
+    if (context.greeter) return null;
     var secret: Key = undefined;
+    defer std.crypto.secureZero(u8, &secret);
     context.io.randomSecure(&secret) catch return null;
-    if (!write(context, &secret)) {
-        std.crypto.secureZero(u8, &secret);
-        return null;
-    }
+    if (!write(context, &secret)) return null;
     return secret;
 }
 
@@ -105,23 +121,13 @@ fn write(context: Context, secret: *const Key) bool {
     return writePrivate(context.io, path, secret);
 }
 
-/// Writes `bytes` to `path` with mode 0600 through `path.tmp` and a rename.
+/// Writes `bytes` to an exclusive temporary file with mode 0600,
+/// then replaces `path`. Other sessions never share the temp name.
 pub fn writePrivate(io: Io, path: []const u8, bytes: []const u8) bool {
-    var tmp_buffer: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = std.fmt.bufPrint(&tmp_buffer, "{s}.tmp", .{path}) catch return false;
-    // A stale temporary file keeps its old mode through createFile.
-    Io.Dir.cwd().deleteFile(io, tmp) catch {};
-    const file = Io.Dir.cwd().createFile(io, tmp, .{ .permissions = .fromMode(0o600) }) catch return false;
-    file.writeStreamingAll(io, bytes) catch {
-        file.close(io);
-        Io.Dir.cwd().deleteFile(io, tmp) catch {};
-        return false;
-    };
-    file.close(io);
-    Io.Dir.rename(.cwd(), tmp, .cwd(), path, io) catch {
-        Io.Dir.cwd().deleteFile(io, tmp) catch {};
-        return false;
-    };
+    var file = Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true, .permissions = .fromMode(0o600) }) catch return false;
+    defer file.deinit(io);
+    file.file.writeStreamingAll(io, bytes) catch return false;
+    file.replace(io) catch return false;
     return true;
 }
 

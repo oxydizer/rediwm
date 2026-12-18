@@ -67,9 +67,9 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         const pos = self.indexAt(text_x, y - self.viewTop());
         if (self.drag_word) |initial| {
             const range = tab.doc.wordRange(self.port().characterAt(text_x, y - self.viewTop()));
-            const backwards = pos < initial[0];
-            tab.doc.anchor = if (backwards) initial[1] else initial[0];
-            tab.doc.cursor = if (backwards) range[0] else @max(initial[1], range[1]);
+            const backward = pos < initial[0];
+            tab.doc.anchor = if (backward) initial[1] else initial[0];
+            tab.doc.cursor = if (backward) range[0] else @max(initial[1], range[1]);
         } else tab.doc.move(pos, true);
         self.changed();
     }
@@ -92,7 +92,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
         self.cancelDrag();
         return;
     }
-    const search_control = if (self.find_open and !self.menu_open and self.close_tab == null) self.searchHit(self.px, self.py) else null;
+    const search_control = if (!self.menu_open and self.close_tab == null) self.searchHit(self.px, self.py) else null;
     if (search_control == null or search_control.? != self.search_focus) @import("app_search.zig").interruptSearchClicks(self);
     self.cancelDrag();
     const last_click = self.last_text_click;
@@ -135,9 +135,9 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
         self.stripAction(self.strip.press(@floatFromInt(self.w), self.stripTabs(&storage), @truncate(self.current().id), self.px, self.py));
     } else if (@import("compare_view.zig").headerHit(self, self.px, self.py)) |control| {
         @import("compare_view.zig").act(self, control);
-    } else if (self.find_open and self.py < self.viewTop()) {
-        if (self.searchHit(self.px, self.py)) |control| @import("app_search.zig").pressSearch(self, control);
-    } else if (self.py < @as(f64, @floatFromInt(self.h)) - status_h) {
+    } else if (search_control) |control| {
+        @import("app_search.zig").pressSearch(self, control);
+    } else if (self.py >= self.viewTop() and self.py < @as(f64, @floatFromInt(self.h)) - status_h) {
         if (self.px > @as(f64, @floatFromInt(self.w)) - scrollbar.gutter(theme.global.scrollbar_width)) {
             if (self.scrollbarGeometry()) |bar| {
                 const scroll = self.scrollOffset();
@@ -251,7 +251,8 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     }
     if (sym == c.XKB_KEY_F10 and !self.ctrl and !self.alt) {
         // Under the compositor's titlebar the menu hangs from the leading button.
-        self.toggleMenu(if (self.strip_in_titlebar) self.menu_anchor else @as(f64, @floatFromInt(self.w)) - 8);
+        const anchor = if (self.strip_in_titlebar) self.menu_anchor else @as(f64, @floatFromInt(self.w)) - 8;
+        self.toggleMenu(anchor, self.strip_in_titlebar);
         return;
     }
     if (self.menu_open and self.sub_selected != null) {
@@ -318,6 +319,10 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         },
         c.XKB_KEY_q, c.XKB_KEY_Q => {
             self.requestClose();
+            return;
+        },
+        c.XKB_KEY_grave => if (!self.alt and !self.shift) {
+            @import("app_search.zig").toggleDrawer(self);
             return;
         },
         c.XKB_KEY_f, c.XKB_KEY_F => {

@@ -135,7 +135,7 @@ pub fn onKey(self: *App, sym: u32, text: []const u8) void {
 }
 
 /// Labels over their links' first cells, accent badges like the selection's
-/// colour family; typed letters fade.
+/// color family; typed letters fade.
 pub fn paint(self: *App, cr: *c.cairo_t) void {
     const state = &self.hints;
     if (!state.active) return;

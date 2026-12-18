@@ -312,6 +312,359 @@ def workspace_entry():
     print("PASS: snapped windows join a scrolling workspace and undo restores their snaps", flush=True)
 
 
+
+def lattice_swaps():
+    """Both the numbered grid and the Border rim use the same strip commands."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-lattice-swaps-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling") + 'window_controls = "border"\nwindow_grid_flick = false\n' + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            a, b, c = [s.launch(f"lattice-{name}") for name in "abc"]
+            keys = {wid: s.window(wid)["workspace_order"] for wid in (a, b, c)}
+
+            def expect_columns(expected):
+                wanted = [[keys[wid] for wid in column] for column in expected]
+                return wait_for(lambda: [[m["id"] for m in col["members"]]
+                                         for col in s.workspace(1)["columns"]] == wanted,
+                                f"strip columns did not become {expected}")
+
+            expect_columns([[a], [b], [c]])
+            ipc.action("tiling_action", {"action": "consume_left", "id": c})
+            expect_columns([[a], [b, c]])
+
+            def open_grid(wid):
+                ipc.focus_window(wid)
+                s.settle_all()
+                x, y, w, h = s.frame(wid)
+                origin = (x + w // 2, y + h // 2)
+                assert ipc.hit_test(*origin)["window_id"] == wid
+                ipc.move_cursor(*origin)
+                s.chord("g")
+                return origin
+
+            def undo():
+                s.chord("z")
+                expect_columns([[a], [b, c]])
+
+            open_grid(a)
+            ipc.key_down_up(77)  # Physical KP_6 (or KP_Right with Num Lock off).
+            expect_columns([[b, c], [a]])
+            undo()
+            open_grid(a)
+            ipc.key_press("9")
+            expect_columns([[b], [a, c]])
+            undo()
+            open_grid(a)
+            ipc.key_press("3")
+            expect_columns([[c], [b, a]])
+            undo()
+
+            # Right-click the opening point, which is the grid's center.
+            # If it toggles to More instead of closing, Super+G below
+            # closes the lingering grid, and the following 6 cannot swap.
+            ipc.click_at(*open_grid(a), button=273)
+            open_grid(a)
+            ipc.key_press("6")
+            expect_columns([[b, c], [a]])
+            undo()
+
+            # An edge hit is a geometry test: derive it from the actual
+            # frame and Border thickness instead of a fixed screen point.
+            ipc.focus_window(a)
+            s.settle_all()
+            x, y, w, h = s.frame(a)
+            border = ipc.get_window_debug(a)["frame_border"]
+            assert border > 0
+            x = x + w - (border + 1) // 2
+            y = y + h // 2
+            assert ipc.hit_test(x, y)["window_id"] == a
+            ipc.click_at(x, y)
+            expect_columns([[b, c], [a]])
+
+            # Mirror the order: while B/C is on the left, 7 exchanges A
+            # with just the upper-left neighbor rather than the column.
+            open_grid(a)
+            ipc.key_press("7")
+            expect_columns([[a, c], [b]])
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: Lattice keys and Border rim swap one member or a whole column", flush=True)
+
+
+def border_unstack_half():
+    """The leading member can leave a quarter stack for the empty half."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-unstack-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling") + 'window_controls = "border"\n' + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"border-unstack-{name}") for name in "ab"]
+            keys = {window: s.window(window)["workspace_order"] for window in (a, b)}
+
+            def expect_columns(expected):
+                wanted = [[keys[window] for window in col] for col in expected]
+                wait_for(lambda: [[m["id"] for m in col["members"]]
+                                  for col in s.workspace(1)["columns"]] == wanted,
+                         f"expected Border operation to produce {expected}")
+
+            def click_rim(window, edge):
+                ipc.focus_window(window)
+                s.settle_all()
+                x, y, width, height = s.frame(window)
+                rim = ipc.get_window_debug(window)["frame_border"]
+                assert rim > 0
+                inset = max(1, rim // 2)
+                point = (x + width // 8, y + inset) if edge == "upper-left" else (
+                    x + width - 1 - inset, y + height // 2)
+                assert ipc.hit_test(*point)["window_id"] == window
+                ipc.click_at(*point)
+
+            expect_columns([[a], [b]])
+            click_rim(b, "upper-left")
+            expect_columns([[b, a]])
+            click_rim(b, "right")
+            expect_columns([[a], [b]])
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: Border right-half snap takes the leading member out of the quarter stack", flush=True)
+
+
+def border_inactive():
+    """An inactive tile's rim can swap or stack it without stealing focus."""
+    for gap in (0, 3, 8):
+        border_inactive_with_gap(gap)
+
+
+def border_inactive_with_gap(gap):
+    with tempfile.TemporaryDirectory(prefix=f"rediwm-border-inactive-{gap}-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        # Also exercise focus-follows-mouse: it must not activate a window
+        # when the pointer is over one of its compositor-owned rim controls.
+        config = BASE.format(mode="scrolling").replace("window_gap = 8", f"window_gap = {gap}") + (
+            'window_controls = "border"\nfocus_follows_mouse = true\n') + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"border-inactive-{name}") for name in "ab"]
+            keys = {wid: s.window(wid)["workspace_order"] for wid in (a, b)}
+
+            def expect_columns(expected):
+                wanted = [[keys[wid] for wid in col] for col in expected]
+                wait_for(lambda: [[m["id"] for m in col["members"]]
+                                  for col in s.workspace(1)["columns"]] == wanted,
+                         f"expected strip columns {expected}")
+
+            def expect_focus():
+                state = ipc.get_input_state()
+                assert state["keyboard_focused_window_id"] == a, state
+
+            def click_inactive_rim(edge):
+                s.settle_all()
+                expect_focus()
+                x, y, width, height = s.frame(b)
+                rim = ipc.get_window_debug(b)["frame_border"]
+                assert rim > 0
+                inset = max(1, rim // 2)
+                # Test the actual rim; derive the segment from the live frame.
+                points = {
+                    "left": (x + inset, y + height // 2),
+                    "right": (x + width - 1 - inset, y + height // 2),
+                    "upper-left": (x + inset, y + height // 8),
+                    "lower-left": (x + inset, y + height - 1 - height // 8),
+                }
+                point = points[edge]
+                hit = ipc.hit_test(*point)
+                assert hit["window_id"] == b and hit["target_type"] == "chrome", (edge, hit)
+                ipc.move_cursor(*point)
+                state = ipc.get_input_state()
+                assert state["cursor_name"] == "pointer", (edge, state)
+                expect_focus()
+                ipc.pointer_button(0x110, True)
+                try:
+                    expect_focus()
+                finally:
+                    ipc.pointer_button(0x110, False)
+                expect_focus()
+
+            expect_columns([[a], [b]])
+            s.settle_all()
+            ax, _, aw, _ = s.frame(a)
+            bx, _, _, _ = s.frame(b)
+            assert bx - (ax + aw) == max(3, gap), ("unexpected Border gutter", gap, ax, aw, bx)
+            ipc.focus_window(a)
+            click_inactive_rim("left")
+            expect_columns([[b], [a]])
+            click_inactive_rim("right")
+            expect_columns([[a], [b]])
+            click_inactive_rim("upper-left")
+            expect_columns([[b, a]])
+            expect_focus()
+            s.chord("z")
+            expect_columns([[a], [b]])
+            click_inactive_rim("lower-left")
+            expect_columns([[a, b]])
+            expect_focus()
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print(f"PASS: inactive Border rim swaps and stacks without taking focus at {gap}px gap", flush=True)
+
+
+def border_resize_seam():
+    """The reserved gutter trades space without stealing rim clicks or focus."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-resize-seam-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling").replace("window_gap = 8", "window_gap = 0")
+        config += 'window_controls = "border"\nfocus_follows_mouse = true\n' + MOTION_OFF
+        config += '[theme]\nborder_glow_enabled = true\nborder_glow = "#00ff00ff"\n'
+        s = Session(tmp, config, env_extra={"REDIWM_THEME": str(tmp / "rediwm-config.toml")})
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"resize-seam-{name}") for name in "ab"]
+            ipc.focus_window(a)
+
+            def focus():
+                assert ipc.get_input_state()["keyboard_focused_window_id"] == a
+
+            def drag(horizontal, cancel=False):
+                s.settle_all()
+                ax, ay, aw, ah = s.frame(a)
+                bx, by, bw, bh = s.frame(b)
+                if horizontal:
+                    assert bx - ax - aw == 3, (s.frame(a), s.frame(b))
+                    x, y = ax + aw, ay + ah // 2
+                    amount = aw // 8
+                    target = (x + amount, y)
+                else:
+                    assert by - ay - ah == 3, (s.frame(a), s.frame(b))
+                    x, y = ax + aw // 2, ay + ah
+                    amount = ah // 8
+                    target = (x, y + amount)
+                ipc.move_cursor(x, y)
+                assert ipc.get_input_state()["cursor_name"] == "grab", ipc.get_input_state()
+                focus()
+                ipc.pointer_button(0x110, True)
+                try:
+                    assert ipc.get_input_state()["cursor_name"] == "grabbing", ipc.get_input_state()
+                    focus()
+                    ipc.move_cursor(*target)
+                    if horizontal:
+                        expected = ((ax, ay, aw + amount, ah), (bx + amount, by, bw - amount, bh))
+                    else:
+                        expected = ((ax, ay, aw, ah + amount), (bx, by + amount, bw, bh - amount))
+                    wait_for(lambda: (s.frame(a), s.frame(b)) == expected, "seam did not resize both tiles")
+                    focus()
+                    if cancel:
+                        ipc.key_press("Escape")
+                        wait_for(lambda: (s.frame(a), s.frame(b)) == ((ax, ay, aw, ah), (bx, by, bw, bh)),
+                                 "Escape did not restore both tile sizes")
+                finally:
+                    ipc.pointer_button(0x110, False)
+                focus()
+
+            s.settle_all()
+            ax, ay, aw, ah = s.frame(a)
+            sx, sy = ax + aw, ay + ah // 2
+
+            def rim_glow(x):
+                ipc.wait_for_frame()
+                sample = ipc.sample_pixels(x, sy - 4, 2, 8)
+                colors = sample.get("SamplePixels", sample)["pixels"]
+                return max(((p >> 8) & 255) - max((p >> 16) & 255, p & 255) for p in colors)
+
+            left_rim = sx - 2
+            right_rim = s.frame(b)[0]
+            away = (ax + aw // 2, sy)
+            ipc.move_cursor(*away)
+            left_rest, right_rest = rim_glow(left_rim), rim_glow(right_rim)
+            ipc.move_cursor(sx - 14, sy)
+            assert ipc.get_input_state()["cursor_name"] != "grab", "proximity widened the seam hit area"
+            wait_for(lambda: rim_glow(left_rim) > left_rest + 10 and rim_glow(right_rim) > right_rest + 10,
+                     "the two facing rims did not glow before the pointer reached the seam")
+            ipc.move_cursor(*away)
+            wait_for(lambda: rim_glow(left_rim) <= left_rest + 5 and rim_glow(right_rim) <= right_rest + 5,
+                     "the facing rims stayed lit")
+
+            drag(horizontal=True)
+            drag(horizontal=True, cancel=True)
+            ipc.action("tiling_action", {"action": "consume_left", "id": b})
+            # Strip membership and frame positions update before both XDG
+            # clients can commit their new sizes. Wait for the actual gutter.
+            def stacked_frames():
+                ax, ay, aw, ah = s.frame(a)
+                bx, by, bw, _ = s.frame(b)
+                return ax == bx and aw == bw and by - (ay + ah) == 3
+
+            try:
+                wait_for(stacked_frames, "clients did not commit the two stacked sizes")
+            except AssertionError as error:
+                raise AssertionError(str(error), s.frame(a), s.frame(b), s.workspace(1)["columns"]) from error
+            drag(horizontal=False)
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: zero-gap Border seam resizes both tiles, preserves focus and cancels cleanly", flush=True)
+
+
+def border_tiled_drag():
+    """A tiled rim click still acts, but dragging it cannot move the tile."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-tiled-drag-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        s = Session(tmp, BASE.format(mode="scrolling") + 'window_controls = "border"\n' + MOTION_OFF)
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"border-drag-{name}") for name in "ab"]
+            ipc.focus_window(a)
+            s.settle_all()
+            frames = {win: s.frame(win) for win in (a, b)}
+            x, y, width, height = frames[a]
+            thickness = ipc.get_window_debug(a)["frame_border"]
+            assert thickness > 0
+            rim = (x + width // 2, y + max(1, thickness // 2))
+            hit = ipc.hit_test(*rim)
+            assert hit["window_id"] == a and hit["target_type"] == "chrome", hit
+            for button in (0x110, 0x111):
+                ipc.move_cursor(*rim)
+                ipc.pointer_button(button, True)
+                try:
+                    ipc.move_cursor(rim[0], y + height // 2)
+                    grab = ipc.get_input_state()
+                    assert grab["cursor_mode"] == "passthrough" and grab.get("grabbed_window_id") is None, grab
+                    # A drag that returns to the same rim must not become a click.
+                    ipc.move_cursor(*rim)
+                finally:
+                    ipc.pointer_button(button, False)
+                s.settle_all()
+                assert {win: s.frame(win) for win in (a, b)} == frames
+                assert not s.window(a)["is_maximized"], "the canceled drag acted as a click"
+            ipc.click_at(*rim)
+            wait_for(lambda: s.window(a)["is_maximized"], "a plain top rim click no longer maximizes")
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: a tiled Border rim cancels drags and still accepts clicks", flush=True)
+
+
 def floating_border_quarter():
     """An explicitly floating window uses a screen quarter, even with an empty strip."""
     with tempfile.TemporaryDirectory(prefix="rediwm-scroll-border-quarter-") as directory:
@@ -994,6 +1347,11 @@ if __name__ == "__main__":
     if only in (None, "keyboard"): keyboard_strip()
     if only in (None, "floating-snap"): floating_snap()
     if only in (None, "floating-border-quarter"): floating_border_quarter()
+    if only in (None, "border-unstack-half"): border_unstack_half()
+    if only in (None, "border-tiled-drag"): border_tiled_drag()
+    if only in (None, "border-inactive"): border_inactive()
+    if only in (None, "border-resize-seam"): border_resize_seam()
+    if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()
     if only in (None, "cover-flow"): cover_flow_order()

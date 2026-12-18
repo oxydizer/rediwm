@@ -19,7 +19,7 @@ uniform decision. Elements:
 - application button (chip) titles;
 - other monochrome indicators.
 
-Full-colour application icons and semantic colours keep their colours.
+Full-color application icons and semantic colors keep their colors.
 
 ## Constraints carried over
 
@@ -31,25 +31,25 @@ Full-colour application icons and semantic colours keep their colours.
   (`contrast_effect`), and shaped mode 4 samples five points of that glass's
   blur under the node's box.
 - Vulkan stays on the ordinary draw (separate batch).
-- Every element falls back to its theme colour when materials are not Clear
+- Every element falls back to its theme color when materials are not Clear
   Air, the glass has no usable blur, or the pass cannot do it.
 
 ## What the source shows
 
-Mode 4 recolours every covered pixel of a texture. The clock works because its
+Mode 4 recolors every covered pixel of a texture. The clock works because its
 raster is text over transparent pixels. Every other control mixes glyphs with
-pixels that must keep their colour:
+pixels that must keep their color:
 
-| Control | Raster today (one buffer node each) | Must keep colour |
+| Control | Raster today (one buffer node each) | Must keep color |
 |---|---|---|
 | Tray (wifi, wired, volume, power, desktop mode) | Hover pill (`paintTrayPixel`, `hover_fill × hover`), then the icon in `lerp(tray_icon, tray_icon_hover, hover)`; the icon shrinks with `press` | Alerts: muted volume and offline network draw in `danger`, which blinks dimmer offline |
 | Input source tray item | Hover pill, then text label | none |
-| Transfers tray item | Hover pill, then strokes and track (icon colour, track at 22 % alpha), progress arc in `accent`, attention dot in `accent`, failure dot in `danger` | Arc, dots |
-| Start button | Hover or open highlight (`start_button_hover`, transparent at rest), open indicator dot (`start_button_indicator`), logo tinted by `start_button_logo_color`, or the "R" fallback glyph, or a custom `start_button_icon` | Indicator dot; a custom full-colour icon |
-| Chips | Themed button body (`chip_button.paintBody`: surface, relief, hover elevation, selected tint, proximity glow, attention outline in `danger`), full-colour icon tile, title (`chip_text`, with title-only column repaints) | Body, icon tile, attention outline |
-| Battery | Badge: border, background, level fill (`full`, `low`, `critical`), shimmer, charging bolt | Level fill and its colours |
+| Transfers tray item | Hover pill, then strokes and track (icon color, track at 22 % alpha), progress arc in `accent`, attention dot in `accent`, failure dot in `danger` | Arc, dots |
+| Start button | Hover or open highlight (`start_button_hover`, transparent at rest), open indicator dot (`start_button_indicator`), logo tinted by `start_button_logo_color`, or the "R" fallback glyph, or a custom `start_button_icon` | Indicator dot; a custom full-color icon |
+| Chips | Themed button body (`chip_button.paintBody`: surface, relief, hover elevation, selected tint, proximity glow, attention outline in `danger`), full-color icon tile, title (`chip_text`, with title-only column repaints) | Body, icon tile, attention outline |
+| Battery | Badge: border, background, level fill (`full`, `low`, `critical`), shimmer, charging bolt | Level fill and its colors |
 | Capture indicator | `danger` pill ("Stop sharing") | All of it (semantic) |
-| App tray (StatusNotifier) | Application icons | All of it (full colour) |
+| App tray (StatusNotifier) | Application icons | All of it (full color) |
 
 ## Design
 
@@ -58,7 +58,7 @@ pixels that must keep their colour:
 Each adaptive control gets a second buffer node directly above its existing
 one:
 
-- The glyph layer holds only the monochrome glyph, painted in the colour
+- The glyph layer holds only the monochrome glyph, painted in the color
   painted today (alpha is coverage).
 - The existing node keeps everything else: pills, bodies, tiles, dots, fills.
 - Only the glyph layer names the glass.
@@ -75,11 +75,11 @@ The split is a one-off structural change. It repaints only on the state
 changes that repaint today (hover, press, title, level). A backdrop change
 repaints nothing.
 
-### 2. What lies under a glyph: the `under` colour
+### 2. What lies under a glyph: the `under` color
 
 A glyph over its own translucent fill (hover pill, start highlight, chip body)
 should be judged against that fill over the glass, not the glass alone. The
-node therefore also carries `contrast_under`: the premultiplied colour of its
+node therefore also carries `contrast_under`: the premultiplied color of its
 own flat fill beneath the glyph (for chips, the button surface for its state
 without relief or glow). The clock's value is 0.
 
@@ -102,7 +102,7 @@ box, which the hover repaint already damages today.
 
 ### 3. Semantic states suspend adaptation
 
-While a glyph shows a semantic colour, its layer names no glass
+While a glyph shows a semantic color, its layer names no glass
 (`contrast_effect = 0`). The name change restyles it whole. This covers:
 
 - muted or offline tray alerts, including the offline blink, which keeps
@@ -111,12 +111,12 @@ While a glyph shows a semantic colour, its layer names no glass
 - any transfers state other than idle.
 
 Semantic parts that sit beside a glyph stay in the body layer and keep their
-colours: the start indicator dot, the chip attention outline, the battery
+colors: the start indicator dot, the chip attention outline, the battery
 level fill.
 
 ### 4. Policy
 
-`taskbar/paint.zig` `clockContrastEffect` generalises to
+`taskbar/paint.zig` `clockContrastEffect` generalizes to
 `contrastEffect(preset, presentation, serial, element_state)`. It is pure and
 unit-tested. `syncMaterial` applies it to every glyph layer each sync, so a
 recreated glass is picked up at once. `hideMaterial` clears all of them.
@@ -142,8 +142,8 @@ scrolled control is clipped identically in both layers.
 | D1 tray | Glyph layers for wifi, wired, volume, power, desktop mode, input source; transfers while idle only; alert suspension; `under` from the hover pill | Two-layer vs single-raster pixel equality at scales 1, 1.25, 1.5 and 2; alert names no glass; hover changes `under` without a backdrop repaint; policy unit tests |
 | D2 start button | Logo layer (tinted logo or "R" glyph); custom untinted icon excluded; indicator dot stays in the body | Equality; exclusion; open/hover `under` |
 | D3 chip titles | Only in themes passing the resting-alpha gate (≤ 0.25, to be confirmed); a title node per chip; the title-only repaint path moves onto it; `under` = chip surface for its state; horizontal bars only (vertical and icons-only have no titles) | Equality incl. title-only repaints; clipping under scroll, flip and reveal; per-chip independent decisions in `test-glass` (two chips over light and dark glass sample separately) |
-| D4 battery | Border and monochrome charging bolt into a glyph layer; level fill, background and shimmer stay | Equality; level colours unchanged |
-| D5 measurement and qualification | GPU time per frame (`scene_baseline.py` GPU timing) with all layers adaptive versus clock only; scene item counts; raster memory; idle frames; threshold consistency between neighbours | Native visual matrix: the remaining clock items, plus hover, alert, chip scroll and title changes |
+| D4 battery | Border and monochrome charging bolt into a glyph layer; level fill, background and shimmer stay | Equality; level colors unchanged |
+| D5 measurement and qualification | GPU time per frame (`scene_baseline.py` GPU timing) with all layers adaptive versus clock only; scene item counts; raster memory; idle frames; threshold consistency between neighbors | Native visual matrix: the remaining clock items, plus hover, alert, chip scroll and title changes |
 
 Order: clock native qualification → D0 + D1 → D5 measurement checkpoint
 (mandatory) → D2 → D3 (after the threshold is confirmed) → D4.
@@ -156,19 +156,19 @@ Order: clock native qualification → D0 + D1 → D5 measurement checkpoint
   (transparent fragments skip sampling). Glyph areas are a few thousand device
   pixels each. D5 measures the cost rather than estimating it.
 - **CPU:** no new repaint triggers. Tray glyphs in adaptive mode could skip the
-  hover colour lerp, which removes repaints.
+  hover color lerp, which removes repaints.
 - **Memory:** about one extra glyph-sized raster per control. Chip title
   rasters span the title rect only.
 
 ## Alternatives rejected
 
-- **Recolour by key colour in the shader** (only pixels matching the theme
+- **Recolor by key color in the shader** (only pixels matching the theme
   foreground): antialiased glyph edges over a hover pill do not match the key,
-  and they leave fringes. Full-colour icons can contain the key colour.
+  and they leave fringes. Full-color icons can contain the key color.
 - **Suspend adaptation while hovered or pressed instead of `under`:** pops
-  between theme colour and black or white at the threshold during the hover
+  between theme color and black or white at the threshold during the hover
   animation.
-- **Per-pixel adaptive colour:** breaks the requirement of one uniform colour
+- **Per-pixel adaptive color:** breaks the requirement of one uniform color
   per control, and multiplies taps.
 
 ## Owner decisions (2026-12-10)
@@ -178,13 +178,13 @@ Order: clock native qualification → D0 + D1 → D5 measurement checkpoint
 2. **Transfers: idle only** for the first implementation. The glyph layer
    names the glass only while the summary shows a plain arrow: no active
    transfer, no attention, no failure. Any other state names no glass, so the
-   arc, track and dots draw exactly as today in theme and accent colours.
+   arc, track and dots draw exactly as today in theme and accent colors.
 3. **Chip titles only on sufficiently transparent buttons.** Theme-defined
-   title colours stay on opaque buttons. The threshold is below.
+   title colors stay on opaque buttons. The threshold is below.
 4. **Battery included:** the border and the monochrome charging bolt go into
    a glyph layer (D4). The level fill (`full`, `low`, `critical`), background
-   and shimmer keep their colours in the body layer.
-5. **Independent decisions between neighbours are accepted.** No CPU-managed
+   and shimmer keep their colors in the body layer.
+5. **Independent decisions between neighbors are accepted.** No CPU-managed
    tolerance or hysteresis state.
 6. **StatusNotifier application icons stay excluded.**
 
@@ -193,7 +193,7 @@ Order: clock native qualification → D0 + D1 → D5 measurement checkpoint
 A theme qualifies for adaptive chip titles when the **resting** alpha of
 `taskbar_surface` is **≤ 0.25**. Hover, pressed and selected states do not
 re-evaluate the gate; their fill only changes `under`. So no state change
-mid-animation switches between adaptive and theme colour, and a hover never
+mid-animation switches between adaptive and theme color, and a hover never
 pops.
 
 Rationale:
@@ -228,14 +228,14 @@ shipped themes, so a new theme's classification is visible in review.
   - Switching between split and combined happens only on the material,
     theme or semantic changes that already repaint the control.
   - Glyph rasters cover the glyph's own box, not the control's hit area.
-  - In adaptive mode, glyph colour animation (the tray hover lerp) is not
-    repainted, because the shader replaces the colour. Only `under` changes.
+  - In adaptive mode, glyph color animation (the tray hover lerp) is not
+    repainted, because the shader replaces the color. Only `under` changes.
 - **Hover transitions near the threshold (D1 tests):**
   - A renderer gate drives `under` through a hover ramp over a glass blur
     whose luminance sits just above, then just below, 0.179. Each step's
     decision must be the one computed from the composited luminance. The
-    whole control must be one colour at every step. Across the ramp the
-    colour must change at most once, at the crossing.
+    whole control must be one color at every step. Across the ramp the
+    color must change at most once, at the crossing.
   - A `test-glass` case checks that each step's `under` change damages that
     tray glyph's whole box and nothing else.
 
@@ -282,12 +282,12 @@ the base for D1–D4 and the D5 workloads:
   - no-glass fallback;
   - idle frames against the materials-off baseline (same glass and blur).
 - **Backgrounds.** They never reach the luminance extremes of black or white
-  ink. A control's colour is read from which extreme its pixels reach, and
+  ink. A control's color is read from which extreme its pixels reach, and
   it must be one of them.
 - **Full redraws.** Switching between two wallpaper files with identical
   pixels redraws every output whole, which gives the reference for partial
   damage.
-- **Theme colour.** A theme-colour fallback is recognised by ink that stays
+- **Theme color.** A theme-color fallback is recognized by ink that stays
   the same over light and dark backgrounds.
 - **Workloads.** `WORKLOADS` (idle, drag across bar, light/dark swap, reveal
   cycles) and `Session.measure` are the building blocks for the native D5
@@ -330,7 +330,7 @@ Authorized after the clock's native qualification (19/19 at `7639dd8b`).
   raster the size of the tray item's, mostly transparent.
 - **Glyph reuse.** The glyph raster is repainted only when `glyph_layers.key`
   changes. The key covers kind, box, bar size, scale, part position, press,
-  colour, volume icon, desktop mode, transfers direction and input label. A
+  color, volume icon, desktop mode, transfers direction and input label. A
   hover step therefore repaints the pill alone, and the glyph's `under`
   (`hoverUnder`: hover fill × hover, premultiplied) follows it.
 - **Naming the glass.** `syncMaterial` names the glass on split glyph layers
@@ -344,16 +344,16 @@ Authorized after the clock's native qualification (19/19 at `7639dd8b`).
   against body plus glyph composited with `over`, within one level, at scales
   1, 1.25, 1.5 and 2, hover 0, 0.5 and 1, press 1 and 0.92.
 - `gate_backdrop_contrast`: a fill over the blur, and a hover ramp near the
-  threshold (one colour, at most one turn).
+  threshold (one color, at most one turn).
 - Projection: a fill change restyles the node.
 - `tests/taskbar_contrast.py`:
   - The tray items (desktop mode, power, volume) join `CONTROLS`, so every
     existing scenario covers them.
   - `tray_hover`: live hover in and out over grays around the threshold, one
-    colour per frame and at most one turn.
+    color per frame and at most one turn.
   - `tray_lifecycle`: items removed and added back by reload leave no glyph
     behind and adapt again.
-  - `tray_alert`: a muted volume keeps its danger colour, if an audio service
+  - `tray_alert`: a muted volume keeps its danger color, if an audio service
     exists.
 
 ### D0+D1 regression investigation (2026-12-10)
@@ -387,7 +387,7 @@ reload paths, both confirmed by instrumentation and fixed:
   (`taskbar/tick.zig`): under another presentation a render flattens
   every tray item to one raster (`tray_split` false); returning to Clear
   Air marked nothing dirty, so `render` never ran again, `syncMaterial`
-  named no glyph, and the tray stayed theme-coloured (the clock, named
+  named no glyph, and the tray stayed theme-colored (the clock, named
   unconditionally, adapted) until an unrelated event repainted the bar.
   The tick now reconciles `tray_split` against the wanted policy for
   every shown item before the raster dirty gate, so a frame after the
@@ -466,7 +466,7 @@ the timing builds. Raw median/p99 availability must be checked in the
 local JSON before reporting those values.
 
 Owner accepts these limitations for D0+D1. Repeat targeted measurements
-if later layers introduce a regression. Vulkan remains theme-colour
+if later layers introduce a regression. Vulkan remains theme-color
 fallback until parity is implemented after D2–D4. The Control Center
 taskbar-material toggle remains required before merge.
 
@@ -484,7 +484,7 @@ threshold requires owner confirmation before implementation.
 ## D3.5d: taskbar backdrop integrity (2026-12-12)
 
 Investigation of the taskbar surface flicker when a floating window moves
-towards, across or away from the bar under Clear Air (batch D3.5d.1–.4).
+toward, across or away from the bar under Clear Air (batch D3.5d.1–.4).
 The earlier title-glyph flicker did not reproduce again; the surface
 flicker remains, in recordings with shadows on and off. Shadows are not
 necessary for it. The recordings do not establish whether the backdrop
@@ -557,7 +557,7 @@ image 292×47):
 None. Every mechanism the audit traced behaves as designed for the
 reported scenario. In particular the per-frame re-take during a window
 move is *correct*, and the blur's content changing as a window crosses
-the padded strip is the designed optical behaviour, not a defect.
+the padded strip is the designed optical behavior, not a defect.
 
 ### Remaining hypotheses (ranked, each with its discriminator)
 
@@ -581,7 +581,7 @@ the padded strip is the designed optical behaviour, not a defect.
    rotation, an interactive grab). If no experiment resolves the flicker,
    the capture itself is suspect and the next batch instruments capture
    geometry and per-frame content identity.
-5. **Legitimate optics.** The recordings may show the designed behaviour:
+5. **Legitimate optics.** The recordings may show the designed behavior:
    a window's blurred image sweeping through the bar's backdrop, with the
    surface change misread as a defect. The owner's native comparison
    against a photograph of the same wallpaper unblurred decides this.
@@ -589,7 +589,7 @@ the padded strip is the designed optical behaviour, not a defect.
 ### Diagnostic experiments (D3.5d.2)
 
 `REDIWM_D3_EXPERIMENT`, read once per process, disabled by default; the
-build is byte-identical in behaviour with it unset. Selection is logged
+build is byte-identical in behavior with it unset. Selection is logged
 once (`D3 experiment ... active`), never per frame.
 
 | Value | Output repaint | Backdrop refresh |
@@ -642,7 +642,7 @@ step, both the bar's mid-height strip and the clock's box as damage
 tracking left them must equal a full reconstruction of the same scene
 (an identical-pixel wallpaper switch) within the tolerance the damage
 audit itself uses (2 levels at integral scale, 3 at fractional); the
-clock must be one colour and match the reference; the stationary bar
+clock must be one color and match the reference; the stationary bar
 must hold still across frames; a move inside the capture region must
 re-take the blur while a move far outside re-takes none; and the reverse
 sweep must not leave the window's pixels behind.
@@ -664,7 +664,7 @@ Experiments and test as above, awaiting the owner's native runs on the
 RX 6700 XT to discriminate the hypotheses. No production correction is
 proposed yet: nothing confirmed is broken, and every candidate fix
 (threshold hysteresis, forced refresh, wider damage) either changes
-designed behaviour or costs the damage tracking this renderer exists to
+designed behavior or costs the damage tracking this renderer exists to
 keep. Production changes follow the experiments' verdict.
 
 ## D3.5 native results (2026-12-12)
@@ -695,7 +695,7 @@ device pixels phase against the capture grid the border appears and
 disappears from the blurred image frame to frame. The exact renderer
 defect is not yet identified; the isolated yellow flash that remains at
 one specific position under full-resolution capture is consistent with a
-sampling-phase artefact but is single-frame, not the repeating flicker.
+sampling-phase artifact but is single-frame, not the repeating flicker.
 
 Working tree on handoff: the full-resolution experiment was still applied
 uncommitted (`src/scene_output_draw.c`: capture factor `4 * (float)v->scale`
@@ -724,7 +724,7 @@ improvements:
 Approved policy: adaptive contrast follows the **dominant local
 luminance**, not isolated bright or dark features. The objective is the
 spatial median of relative luminance over the relevant background area —
-never the median RGB colour. A thin golden line surrounded by dark gray
+never the median RGB color. A thin golden line surrounded by dark gray
 (window border, text or image content alike) must not turn white
 foreground ink black.
 
@@ -756,7 +756,7 @@ by the same vote contract (strict majority against 0.179, majority
 | Stratified 3×3 median | 9 | 9 | 10 | `REDIWM_D3_CONTRAST_GRID=3x3` |
 | Stratified 5×3 median | 15 | 11 | 12 | `REDIWM_D3_CONTRAST_GRID=5x3` |
 
-Grid taps sit at cell centres, ((i + .5) / columns, (j + .5) / rows); the
+Grid taps sit at cell centers, ((i + .5) / columns, (j + .5) / rows); the
 mean baseline is the control and takes precedence over a grid. Both
 variables are read once per process and logged once, like the other
 `REDIWM_D3_*` diagnostics; unset, the build behaves as the five-point
@@ -816,7 +816,7 @@ text is `chipTitleRect` (title rect) ⊂ part box; the `.2` and `.8` tap
 columns sit over the icon tile and padding on narrow chips, and the
 `under` fill, measured over the title rect alone, is composited box-wide.
 The same holds for the tray (a glyph raster of the body's box) and the
-clock (its part box, where the ink is centred). Denser x-stratification
+clock (its part box, where the ink is centered). Denser x-stratification
 would put proportionally more taps over the icon region, which argues
 against 5 columns without first revisiting the domain. Changing the
 sampling rectangle to the title rect is a separate change with its own
@@ -828,7 +828,7 @@ owner wants it.
 feature the study throws at it, matches the dense area median on all
 thin families under the production blur, and its only disagreements are
 transient flip-position offsets on broad edges where one turn per pass
-is the designed behaviour. The 3×3 and 5×3 buy ≈ 1–2 % of cases at 1.8×
+is the designed behavior. The 3×3 and 5×3 buy ≈ 1–2 % of cases at 1.8×
 and 3× the per-fragment taps, and the 5×3's extra columns land mostly
 outside the title ink. The grids stay available for native confirmation.
 
@@ -886,7 +886,7 @@ decision) is closed, on the evidence now in hand:
 - The production blur makes the feature a sentinel would detect invisible
   to the decision: a 2 px border at σ = 24 px peaks at ≈ 0.025 luminance
   over dark content, far below the 0.179 any tap compares against
-  (`tools/contrast_coverage.py`, σ = 0.25 rows). The native behaviour
+  (`tools/contrast_coverage.py`, σ = 0.25 rows). The native behavior
   agrees — no foreground flip is attributable to the border under the
   median.
 - The residual flicker is capture-side (the D3.6a matrix removes it only
@@ -894,7 +894,7 @@ decision) is closed, on the evidence now in hand:
   act on pixels the capture never delivered.
 - The median already follows the dominant luminance, and the remaining
   decision variance is broad-edge flip positions — one turn per pass,
-  the designed behaviour — which a sentinel cannot improve without
+  the designed behavior — which a sentinel cannot improve without
   hysteresis (forbidden) or semantic window-border identification (the
   policy rejects it).
 
@@ -911,7 +911,7 @@ runs before a revised design plan. What stands:
 - **Analytical**: the retained median and the mean control fetch the same
   five taps per covered fragment and differ by a handful of scalar
   compares — no CPU-side work, raster, allocation or damage difference
-  exists by construction (the decision is a GPU-side colour choice over
+  exists by construction (the decision is a GPU-side color choice over
   unchanged glyph rasters). The retained-but-unqualified grids cost 1.8×
   and 3× the fragment taps.
 - **Headless (complete before suspension)**: the D5 methodology — one
@@ -950,7 +950,7 @@ renderer modification.
 ### D3.6a: five-point spatial median (2026-12-12)
 
 The decision method only; sample positions, luminance conversion,
-threshold, backdrop mapping, underlay composition and foreground colour
+threshold, backdrop mapping, underlay composition and foreground color
 policy are untouched.
 
 - **Shader** (`shaped.frag.glsl`, `contrast_level`): the five taps are taken
@@ -970,9 +970,9 @@ policy are untouched.
   range-gated so 7/8 take the contrast path. Unset, the build behaves as
   the median alone.
 - **Gates** (`scene_pass_test_backdrop.c`): a per-tap-cell gate whose box
-  equals its capture region, so each tap sits at the centre of its own
+  equals its capture region, so each tap sits at the center of its own
   3×3 cell and per-cell grays set the taps independently (the σ-8 blur's
-  discrete kernel is under one percent at the cell borders; the centre
+  discrete kernel is under one percent at the cell borders; the center
   cell, 5 image px from its edge, loses 2 % — the median-value cell is a
   corner). Cases: uniform dark/bright; 0–5 bright taps (the majority
   transition, at three); a lone bright tap at each position, adjacent and
@@ -1006,7 +1006,7 @@ rediwm                      # the median decision (production)
 REDIWM_D3_CONTRAST_MEAN=1 rediwm    # the D3.5 mean baseline
 ```
 
-Drag the bordered dark window towards and across the bar, both ways, and
+Drag the bordered dark window toward and across the bar, both ways, and
 watch a title and the clock. For the capture matrix, add the experimental
 capture factor (`src/scene_output_draw.c`,
 `rediwm_scene_pass_begin_backdrop(pass, c->region, 4 * (float)v->scale)`

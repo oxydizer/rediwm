@@ -354,8 +354,11 @@ pub fn buildWindowWidgetTree(
             try appendTabWidget(toplevel, widgets, allocator, name, name, rail.rect(layout.control(action)), is_visible, false, false);
         }
     }
-    if (!vertical) for (controls) |control| {
-        const crect = chrome.controlRectFor(toplevel.chrome_width - toplevel.controlInsets().right, control.kind, toplevel.chromeMetrics());
+    if (!vertical or chrome.border_controls) for (controls) |control| {
+        const crect = if (chrome.border_controls) blk: {
+            if (control.kind != .close) continue;
+            break :blk toplevel.border_close.bounds orelse continue;
+        } else chrome.controlRectFor(toplevel.chrome_width - toplevel.controlInsets().right, control.kind, toplevel.chromeMetrics());
         const cpt = toplevel.frameWorld(@floatFromInt(crect.x), @floatFromInt(crect.y));
         const cw = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(crect.w)) * toplevel.worldScale())));
         const ch = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(crect.h)) * toplevel.worldScale())));

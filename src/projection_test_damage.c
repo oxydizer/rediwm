@@ -3,7 +3,7 @@
 // Included by projection_test.c, in its one unit with the projection.
 
 // What a changed shape does to the output, and to the pointer. The views of a
-// window do not move when its border colour changes, so the rim is damaged by the
+// window do not move when its border color changes, so the rim is damaged by the
 // projection itself; and a point the shape cuts away goes to what is below.
 // Damage is in output pixels and the points below are in layout coordinates, at
 // whatever scale an earlier test left the output.
@@ -55,7 +55,7 @@ static void test_clip_output(struct rediwm_scene_outputs *scene, struct rediwm_s
   assert(pick(p, 300.5, 200.5, &nx, &ny) == client_leaf->own);
   clear_damage(out);
 
-  // A shape appearing, a different border colour, and the shape going away each
+  // A shape appearing, a different border color, and the shape going away each
   // damage the rim and only the rim. Nothing else moved.
   assert(rediwm_projection_set_tree_clip(&frame->node, &spec));
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
@@ -145,7 +145,7 @@ static void test_shadow_output(struct rediwm_scene_outputs *scene, struct rediwm
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
   assert(layout_damaged(out, 85, 140) && layout_damaged(out, 270, 140));
   clear_damage(out);
-  // A different colour damages it in place.
+  // A different color damages it in place.
   spec.color[3] = .5f;
   assert(rediwm_projection_set_tree_shadow(&shadow_tree->node, &spec));
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
@@ -310,7 +310,7 @@ static void test_damage_events(struct rediwm_scene_outputs *scene) {
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
   seen = events_since(p, &cursor, NULL);
   assert(seen.count == 2 && event_is(&seen.last[1], la->item.id, 40, 30, 100, 60));
-  // Naming a contrast effect recolours the whole box, and reaches the pass in the content.
+  // Naming a contrast effect recolors the whole box, and reaches the pass in the content.
   rediwm_buffer_set_contrast_effect(a, 7);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
   seen = events_since(p, &cursor, NULL);

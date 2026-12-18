@@ -164,7 +164,7 @@ pub const Launched = struct {
         @memcpy(self.app_buf[0..self.app_len], value[0..self.app_len]);
     }
 };
-/// White glyph from the shell icon set, centred in a transparent square so it
+/// White glyph from the shell icon set, centered in a transparent square so it
 /// sits in the same box as the themed icons. Rasters live for the process,
 /// like `icon_cache`'s, because snapshots only borrow their pixels.
 const BuiltinIcon = struct { glyph: @import("ui").layout.IconId, entry: icons.Entry };

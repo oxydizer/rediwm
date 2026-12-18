@@ -199,7 +199,7 @@ fn openOnNode(encoder: ?*const av.AVCodec, node: [:0]const u8, width: i32, heigh
         hardware.node[node.len] = 0;
         return hardware;
     }
-    reason.* = "the NV12 frame pool did not initialise";
+    reason.* = "the NV12 frame pool did not initialize";
     var unref: ?*av.AVBufferRef = frames;
     av.av_buffer_unref(&unref);
     device.deinit();

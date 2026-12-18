@@ -3,7 +3,7 @@
 // Included by scene_pass_test.c, in its one unit with scene_pass.c.
 
 // ---- Dimming: a window that is not the focus is graded in the pass ----------------
-// What rediwm_scene_pass_set_dim documents, worked out here on its own: the colour is
+// What rediwm_scene_pass_set_dim documents, worked out here on its own: the color is
 // pulled toward its luminance by the saturation taken away, then everything is scaled
 // by the brightness left. On premultiplied values, as the pass has them.
 static void graded(const double in[3], double brightness, double saturation, double out[3]) {
@@ -118,7 +118,7 @@ static void gate_opaque_cover(struct rediwm_scene_renderer *r, struct wlr_buffer
         piece(pass, &s, s.box, BODY, NULL);
         finish(pass);
         read_image(r, buf, ref);
-        // Border colour equals the body's here, so the cover may include the ring.
+        // Border color equals the body's here, so the cover may include the ring.
         struct rediwm_snap cover[3];
         int n = rediwm_clip_opaque(&w.clip, cover);
         check(n > 0, "no opaque cover at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);

@@ -5,13 +5,14 @@
 | Keys | Action |
 | --- | --- |
 | Super+Space | centered app launcher |
+| Super+V | clipboard history (when enabled) |
 | Super+Shift+Space | next keyboard layout or input method |
 | Super+T / E / B | terminal / Files / browser |
 | Super+Q, Super+F, Super+M | close, fullscreen, maximize |
 | Super+Shift+arrows | tile halves and quarters |
 | Super+click, Super+G, Menu | window grid (Super+click: with Border controls, or `window_grid = true`) |
 | Super+Shift+W | switch between your last stacking and tiled modes |
-| Super+arrows | slide to the neighbouring desktop |
+| Super+arrows | slide to the neighboring desktop |
 | Super+Ctrl+arrows | focus the window in that direction |
 | Alt+Tab | window switcher |
 | Super+1..5, Super+=/-/0 | window zoom |
@@ -39,6 +40,37 @@ The taskbar's **Desktop mode** item (off by default; turn it on in Settings →
 Appearance) shows the current mode. Left-click it to switch modes, or
 right-click it to choose **Classic**, **Canvas**, **Tiling** or **Scrolling** from a menu. A checkmark
 shows which mode is active.
+
+### Clipboard history
+
+Clipboard history is **off by default**. Enable it in **Settings → Desktop**
+or set `clipboard_history = true` under `[compositor]`. RediWM will read
+new copies automatically. It skips recognized sensitivity hints, but can
+retain unmarked secrets and consume one-time offers before you paste.
+Turning history off clears all entries, including pins.
+
+Press **Super+V** to open the clipboard. Type to filter, move with the arrow
+keys and press **Enter** or click a row to paste. **Ctrl+C** puts the item on
+the clipboard without pasting. **Esc** or **Super+V** closes the panel.
+
+Paste sends **Ctrl+V** to the focused application or **Ctrl+Shift+V** to
+RediTerm. If an application expects another shortcut, use **Ctrl+C**, close
+the panel and paste with the application’s own shortcut.
+
+**P** pins or unpins the selected row. Use **Ctrl+P** while typing in the
+search field, or **Ctrl+F** to start a search with the letter P. **Delete**
+removes a history entry and leaves the current clipboard unchanged. Click
+the Pinned or Recent heading to collapse that section.
+
+History keeps up to 50 items and 32 MiB of content in memory. Pins survive
+new copies, and all entries expire when RediWM exits. Text and file lists
+can be up to 1 MiB each and PNG images up to 16 MiB. Search checks the
+first 8 KiB of each entry. Restoring a cut file list copies the files. The primary selection used for middle-click stays
+separate.
+
+To change the shortcut, look
+for **Clipboard History** in **Settings → Keyboard Shortcuts** or bind
+`toggle_clipboard` in the config.
 
 ### Hybrid zones
 
@@ -77,12 +109,12 @@ New windows open in a column to the right of the focused column.
 Each display shows its own workspace. Moving focus along one strip
 scrolls that display, and its windows and menus stop at the display edge.
 Floating windows stay in place.
-Settings → Desktop lets you change the initial column width, centring, and
+Settings → Desktop lets you change the initial column width, centering, and
 the layout of individual workspaces.
 
 ### Floating windows
 
-Super+V floats the focused window or puts it back in the layout. The same
+Super+Ctrl+V floats the focused window or puts it back in the layout. The same
 choice is in the window menu: click the app icon at the left of a titlebar,
 or right-click the window's taskbar button (the way in for apps that draw
 their own titlebar). The menu can also save a choice for the whole app:
@@ -107,7 +139,7 @@ Reconnecting it returns its strip and restores each display's workspace selectio
 | Super+Ctrl+arrows | Adjust column width or window height in 32 px steps |
 | Super+W | Cycle the focused column through the width presets |
 | Super+[ / ] | Join the adjacent column or leave a shared column on that side |
-| Super+V | Float the focused window or return it to the strip |
+| Super+Ctrl+V | Float the focused window or return it to the strip |
 
 With a touchpad or mouse:
 
@@ -130,7 +162,7 @@ While a strip moves, a thin bar along the display's edge shows which stretch
 of it is on screen (it follows the mini-map setting). **Super+A** zooms the
 display out over its whole strip: click a window, or pick one with the arrow
 keys and Enter, and the strip goes there; Escape leaves it as it was. Columns
-opening or closing push their neighbours aside smoothly.
+opening or closing push their neighbors aside smoothly.
 
 ## Mouse
 
@@ -165,11 +197,11 @@ each configured zoom step. Both fade after the zoom settles.
 
 Press **Super+A** to spread the canvas windows into separate live previews on
 the monitor under the pointer. Four windows form a 2×2 grid; five form two
-centred above three. Previews preserve aspect ratios and fill the screen with
+centered above three. Previews preserve aspect ratios and fill the screen with
 only narrow gaps between them. Offscreen and minimized windows are included; hidden tabs
 are excluded.
 
-Hovering a preview enlarges it by about 10% and lifts it above its neighbours;
+Hovering a preview enlarges it by about 10% and lifts it above its neighbors;
 scrolling up over it zooms it further around the pointer, and scrolling down
 returns it to the hover size.
 
@@ -180,7 +212,7 @@ The spread changes only presentation: window positions, sizes and saved depths
 stay intact. This overview applies to canvas mode.
 
 With `focus_zoom` enabled, accepting a window applies its normal focus boost or
-camera depth. Cancelling still restores the original view.
+camera depth. Canceling still restores the original view.
 
 The action is `toggle_overview`. Its default Super+A binding is added to existing
 canvas configs unless that key is already assigned. Set `"super+a" = "noop"`
@@ -188,7 +220,7 @@ under `[keybinds]` to disable it, or change it in Settings → Keyboard Shortcut
 
 ## Window switcher
 
-Alt+Tab cycles windows; Alt+Shift+Tab cycles backwards. Release Alt to focus
+Alt+Tab cycles windows; Alt+Shift+Tab cycles backward. Release Alt to focus
 the selected window, or press Escape to cancel.
 
 Choose **Settings → Appearance → Motion & feedback → Window switcher → Circular**,
@@ -200,12 +232,12 @@ switcher_style = "circular"
 ```
 
 Windows from the same app share a stack around the circle, with a badge in the
-centre showing how many; stepping onto that app's stack fans it open. The
-selected window's title appears in the centre. Previews fan around the hub
+center showing how many; stepping onto that app's stack fans it open. The
+selected window's title appears in the center. Previews fan around the hub
 with their top edge at the outer rim; tall windows are cropped at the bottom.
 Up to three cards per app and eight apps per page are visible. Tab and
 Shift+Tab move between apps, so a quick Alt+Tab always returns to the previous
-app; while the switcher is open, the key above Tab (Shift for backwards) or
+app; while the switcher is open, the key above Tab (Shift for backward) or
 Up/Down steps through the selected app's windows, most recently used first.
 With only one app open, Tab steps through its windows. Small outputs and renderers without polygon support
 use the horizontal strip. Set `switcher_style = "linear"` to use the default
@@ -215,7 +247,7 @@ horizontal strip.
 
 Choose **Cover flow** in the same setting, or `switcher_style = "cover_flow"`.
 Windows stand as live cards in a row on a glossy floor: the selected one faces
-you, and its neighbours turn their inner sides away, three to a side, each with
+you, and its neighbors turn their inner sides away, three to a side, each with
 a fading reflection. Card edges are antialiased at every angle. Tab and
 Shift+Tab, or ← and → while Alt is held, move along the row; click a card to
 pick it.
@@ -281,21 +313,21 @@ give way to a thin control band round each window:
 | Corner | tile to that quarter |
 | Bottom edge | minimize |
 
-Drag the band to move the window.
+Drag the band to move a floating window. A tiled window’s border handles clicks, not window moves. RediWM-decorated windows keep a Close button; supported GTK apps draw their own Close button.
 Un-maximizing a window returns it to its tile. In scrolling mode, half and
 quarter snaps move a floating window into the strip; a window you set to
 float keeps its quarter snaps, and a second click on the same corner restores
 its frame. A segment that would not change anything shows a faint tint
-instead of the accent.
+instead of the accent. In Scrolling mode, hover an inactive window’s rim to use its controls without taking keyboard focus. Facing rims can swap neighboring windows or columns; corner controls can also stack windows. Drag the divider between scrolling tiles to resize both together. Press Escape during the drag to restore the previous sizes.
 
 **The window grid** opens with Super+click on a window (on by default with
 Border controls; set `window_grid = true` to use it with buttons too), or with
 Super+G or the Menu key at the pointer. Its nine cells tile, maximize,
-minimize and close. The centre cell, **More**, opens a second grid: Always on
+minimize and close. The center cell, **More**, opens a second grid: Always on
 Top, Fullscreen, Close, previous and next workspace, Float or Tile, Always
 float this app, and Undo. Hovering a cell outlines where the window will land.
-Click a cell, press its digit (1 is top left), or move the pointer out of the
-grid through a cell (`window_grid_flick`). Escape or returning to the centre
+Click a cell, press its keypad digit (7 is top left, 1 is bottom left), or move the pointer out of the
+grid through a cell (`window_grid_flick`). Right-click, Escape or returning to the center
 cancels.
 
 ## Settings

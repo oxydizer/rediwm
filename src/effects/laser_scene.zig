@@ -253,11 +253,13 @@ pub const Projector = struct {
             @min(rect.w / @as(f32, @floatFromInt(self.final.width)), rect.h / @as(f32, @floatFromInt(self.final.height)))
         else
             1;
+        const accent = ui.theme.shellPalette().accent;
         const look: laser.Look = .{
             .outline_phase = outline_phase,
             .beams = config.projection_beams,
             .radius = cornerRadius(self.kind) * std.math.clamp(shrink, 0, 1),
             .color = beamColor(self.active),
+            .rim_color = accent[0..3].*,
             .intensity = std.math.clamp(config.projection_beam_intensity, 0.08, 1),
             .haze = @import("popup_material.zig").beamHaze(config),
             .sheen = config.projection_sheen and Hub.motionAllowed(server),

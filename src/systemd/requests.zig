@@ -274,7 +274,7 @@ pub fn accept(self: *Client, req: *const Request, msg: wire.Message) !void {
             const authorized = try body.boolean();
             self.unlocking = false;
             self.unlocked = authorized;
-            if (authorized) self.changed() else self.inform(@import("i18n").tr("Authentication was cancelled or denied."));
+            if (authorized) self.changed() else self.inform(@import("i18n").tr("Authentication was canceled or denied."));
         },
         .reload => {
             self.action_pending = false;

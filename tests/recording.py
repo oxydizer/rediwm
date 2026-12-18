@@ -310,7 +310,7 @@ def run_failpoints():
                 # The device failure exercises fallback even on a host without VAAPI.
                 fallthrough_case("av_hwdevice_ctx_create", None)
                 if expected_backend(clean.size).startswith("VAAPI"):
-                    fallthrough_case("av_hwframe_ctx_init", "the NV12 frame pool did not initialise")
+                    fallthrough_case("av_hwframe_ctx_init", "the NV12 frame pool did not initialize")
                     fallthrough_case("avcodec_open2", "the h264_vaapi encoder did not open")
                 else:
                     print("SKIP: deeper VAAPI failures need a working VAAPI encoder")
@@ -403,8 +403,8 @@ def run_dmabuf_vaapi(*, size=(1280, 720), node=None):
 
     `tests/recorder_dmabuf_vaapi.c` imports a GBM DMA-BUF into VAAPI,
     converts RGB to NV12 on the GPU through the video processor, encodes
-    h264_vaapi from the same surfaces and verifies the colour. A node
-    whose VAAPI driver cannot do this skips; a converted colour that is
+    h264_vaapi from the same surfaces and verifies the color. A node
+    whose VAAPI driver cannot do this skips; a converted color that is
     not the source's is a failure on any machine. See
     docs/plans/recording-gpu-resident-capture.md.
     """
@@ -425,7 +425,7 @@ def run_dmabuf_vaapi(*, size=(1280, 720), node=None):
                 result = subprocess.run([str(probe), str(node), str(size[0]), str(size[1]), "120", str(movie), pixel_format],
                                         capture_output=True, text=True, timeout=120)
                 if result.returncode == 4:
-                    raise AssertionError(f"a converted colour was wrong on {node}:\n{result.stdout}{result.stderr}")
+                    raise AssertionError(f"a converted color was wrong on {node}:\n{result.stdout}{result.stderr}")
                 if result.returncode != 0:
                     print(f"dmabuf-vaapi: {node.name} refused the {pixel_format} import "
                           f"({result.stderr.strip().splitlines()[-1] if result.stderr.strip() else result.returncode})")
@@ -444,6 +444,48 @@ def run_dmabuf_vaapi(*, size=(1280, 720), node=None):
                 return medians
     print("SKIP: no render node imports DMA-BUFs into VAAPI on this machine")
     return {}
+
+
+def check_nvenc_probe_colors(rgb, frames):
+    if len(rgb) != 3 * frames:
+        raise AssertionError(f"decoded {len(rgb) // 3} frames, expected {frames}")
+    for i in range(frames):
+        pixel = tuple(rgb[3 * i:3 * i + 3])
+        channel = i % 3
+        if pixel[channel] < 160 or max(c for j, c in enumerate(pixel) if j != channel) > 80:
+            raise AssertionError(f"frame {i}: expected dominant channel {channel}, got {pixel}")
+
+
+def run_dmabuf_nvenc(node):
+    """Qualify the NVIDIA import route, without using the live recorder."""
+    frames = 120
+    with tempfile.TemporaryDirectory(prefix="rediwm-dmabuf-nvenc-") as directory:
+        tmp = Path(directory)
+        flags = subprocess.check_output([
+            "pkg-config", "--cflags", "--libs", "egl", "glesv2", "gbm",
+            "libdrm", "libavcodec", "libavutil",
+        ], text=True).split()
+        probe = tmp / "recorder-dmabuf-nvenc"
+        subprocess.run([
+            "cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+            str(Path(__file__).with_name("recorder_dmabuf_nvenc.c")),
+            "-o", str(probe), *flags, "-ldl",
+        ], check=True, timeout=60)
+        movie = tmp / "probe.h264"
+        with movie.open("xb") as output:
+            result = subprocess.run([
+                str(probe), node, f"--frames={frames}", "--emit-h264",
+            ], stdout=output, timeout=60)
+        if result.returncode != 0:
+            return result.returncode
+        rgb = subprocess.check_output([
+            "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-i", str(movie),
+            "-vf", "scale=1:1:flags=area,format=rgb24",
+            "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", "-",
+        ], timeout=30)
+        check_nvenc_probe_colors(rgb, frames)
+        print(f"PASS: decoded all {frames} test colors in order")
+    return 0
 
 
 def run_dmabuf_sync():
@@ -898,6 +940,10 @@ if __name__ == "__main__":
         run_frame_costs()
     elif "--dmabuf-vaapi" in sys.argv:
         run_dmabuf_vaapi()
+    elif "--dmabuf-nvenc" in sys.argv:
+        if len(sys.argv) != 3 or sys.argv[1] != "--dmabuf-nvenc":
+            sys.exit("usage: tests/recording.py --dmabuf-nvenc /dev/dri/renderDNNN")
+        sys.exit(run_dmabuf_nvenc(sys.argv[2]))
     elif "--dmabuf-sync" in sys.argv:
         run_dmabuf_sync()
     elif "--dmabuf-blit" in sys.argv:

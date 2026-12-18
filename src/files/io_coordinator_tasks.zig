@@ -277,13 +277,33 @@ fn collect(self: *Coordinator, from: Lane) void {
 }
 
 /// Applies a prepared plan to its planning job, unless the job was
-/// cancelled meanwhile or the plan failed.
+/// canceled meanwhile or the plan failed.
 fn applyPrepared(self: *Coordinator, job_id: JobId, plan_result: *anyerror!io_transfer_plan.TransferPlan) void {
     const entry = self.preparing.fetchRemove(job_id) orelse return;
-    if (entry.value.cancelled) return self.endPlanningJob(job_id, .cancelled, null);
+    if (entry.value.canceled) return self.endPlanningJob(job_id, .canceled, null);
     const plan = if (plan_result.*) |*plan| plan else |err| return self.endPlanningJob(job_id, .failed, err);
+    if (self.published.getPtr(job_id)) |published| {
+        if (published.report_cut_results) {
+            published.cut_sources = copyCutSources(self.allocator, plan) catch |err| {
+                std.log.warn("Files could not track cut sources for job {d}: {s}", .{ job_id, @errorName(err) });
+                return self.endPlanningJob(job_id, .failed, err);
+            };
+        }
+    }
     self.applyTransferPlan(job_id, entry.value.mode, plan) catch |err|
         return self.endPlanningJob(job_id, .failed, err);
+}
+
+fn copyCutSources(allocator: std.mem.Allocator, plan: *const io_transfer_plan.TransferPlan) ![][]u8 {
+    const paths = try allocator.alloc([]u8, plan.sources.items.len);
+    errdefer allocator.free(paths);
+    var copied: usize = 0;
+    errdefer for (paths[0..copied]) |path| allocator.free(path);
+    for (plan.sources.items, paths) |source, *path| {
+        path.* = try allocator.dupe(u8, source.requested_path);
+        copied += 1;
+    }
+    return paths;
 }
 
 /// Turns a prepared plan into the roots and operations of a planning

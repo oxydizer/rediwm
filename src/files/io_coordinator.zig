@@ -50,7 +50,7 @@ pub const StagingCleanup = struct {
 /// A submit whose plan is being prepared on a worker.
 const Preparing = struct {
     mode: io_service.TransferMode,
-    cancelled: bool = false,
+    canceled: bool = false,
 };
 
 /// The last record written for a job, and when progress and the speed
@@ -79,6 +79,9 @@ pub const Published = struct {
     /// Submitted by an endpoint client: its per-source results are built
     /// when it ends (`io_coordinator_results.zig`).
     report_results: bool = false,
+    report_cut_results: bool = false,
+    /// Clipboard spellings in planned root order; execution may use resolved paths.
+    cut_sources: ?[][]u8 = null,
 
     /// Permit one retry before explicitly abandoning a missing terminal record.
     fn noteTerminalPublicationFailure(self: *Published) bool {
@@ -111,6 +114,11 @@ pub const Published = struct {
         if (self.destination_path) |path| allocator.free(path);
         self.source_path = null;
         self.destination_path = null;
+        if (self.cut_sources) |sources| {
+            for (sources) |source| allocator.free(source);
+            allocator.free(sources);
+            self.cut_sources = null;
+        }
     }
 };
 
@@ -224,6 +232,16 @@ pub const Coordinator = struct {
         io: std.Io,
         service: *io_service.Service,
     ) !void {
+        return self.initWithAddress(allocator, io, service, "");
+    }
+
+    pub fn initWithAddress(
+        self: *Coordinator,
+        allocator: Allocator,
+        io: std.Io,
+        service: *io_service.Service,
+        notification_bus_address: []const u8,
+    ) !void {
         self.* = .{
             .allocator = allocator,
             .service = service,
@@ -251,7 +269,8 @@ pub const Coordinator = struct {
         self.staging_tasks = try io_service_tasks.create(&self.task_context, .staging);
         errdefer self.staging_tasks.deinit();
         self.deletion_context = .{ .allocator = allocator, .io = io };
-        self.notifier = .{ .io = io };
+        self.notifier = .{ .client = @import("dbus").NotifyClient.init(notification_bus_address) };
+        errdefer self.notifier.deinit();
         self.deletion_pool = try io_deletion.create(&self.deletion_context);
         errdefer self.deletion_pool.deinit();
 
@@ -261,11 +280,14 @@ pub const Coordinator = struct {
 
     /// Begins the drain and waits for it: no new submits, accepted ordinary
     /// work finishes, archive extractions and jobs no one can answer are
-    /// cancelled, then the thread tears the Runtime down and exits. The
+    /// canceled, then the thread tears the Runtime down and exits. The
     /// caller is the process owner after every window is gone (threading §10).
     pub fn deinit(self: *Coordinator) void {
         self.service.beginShutdown();
         if (self.thread) |thread| thread.join();
+        // After the last job can enqueue a notice, give the transport one
+        // bounded drain before tearing down the process.
+        self.notifier.finish();
         var published = self.published.valueIterator();
         while (published.next()) |entry| entry.freePaths(self.allocator);
         self.published.deinit(self.allocator);
@@ -298,7 +320,6 @@ pub const Coordinator = struct {
             self.staging_tasks.deinit();
             self.discardTaskBacklog();
             self.deletion_pool.deinit();
-            self.notifier.deinit();
             self.runtime.deinit();
             self.allocator.destroy(self.runtime);
         }
@@ -544,6 +565,7 @@ pub const Coordinator = struct {
             .record = record,
             .conflict_policy = request.conflict_policy,
             .report_results = payload.report_results,
+            .report_cut_results = payload.report_cut_results,
             .staged_source = request.staging_resource_id,
         });
         self.published.getPtr(job_id).?.setPaths(self.allocator, if (request.sources.len > 0) request.sources[0].path else null, request.destination_path);
@@ -582,7 +604,7 @@ pub const Coordinator = struct {
     }
 
     /// Ends a job that never left `planning`: discards it and retires its
-    /// record as cancelled or failed.
+    /// record as canceled or failed.
     pub fn endPlanningJob(self: *Coordinator, job_id: JobId, state: io_service.JobState, err: ?anyerror) void {
         _ = self.runtime.manager.discardPlanningJob(job_id);
         var entry = self.published.fetchRemove(job_id) orelse return;
@@ -626,7 +648,7 @@ pub const Coordinator = struct {
             .resume_job => try self.runtime.manager.resumeJob(command.job_id),
             .cancel_job => if (self.cancelDeletion(command.job_id)) {} else if (self.preparing.getPtr(command.job_id)) |preparing| {
                 // Still being prepared: the plan is discarded on return.
-                preparing.cancelled = true;
+                preparing.canceled = true;
                 if (self.published.getPtr(command.job_id)) |entry| {
                     entry.record.cancel_requested = true;
                     self.service.updateJobRecord(entry.record) catch {};
@@ -791,6 +813,8 @@ pub const Coordinator = struct {
                 // Before the final record is written, so the submitter
                 // finds them when it reads that record.
                 if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
+                if (entry.cut_sources) |sources|
+                    @import("io_coordinator_results.zig").storeCutResults(self, summary.id, next.origin_window_id, sources);
                 notify.jobEnded(self, next);
             }
             const previous = entry.record;
@@ -883,7 +907,7 @@ test "terminal claim survives failed record publication without consuming retry"
     try std.testing.expect(next.state != entry.record.state);
     var other: Published = .{ .record = .{ .id = 2, .state = .running } };
     var other_next = other.record;
-    other_next.state = .cancelled;
+    other_next.state = .canceled;
     try std.testing.expect(other.claimTerminal(&other_next, 300));
 }
 

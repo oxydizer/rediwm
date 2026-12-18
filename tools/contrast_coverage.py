@@ -16,7 +16,7 @@ features survive sampling at all only before the blur; the blurred rows
 say what production can ever see.
 
 Pure analysis, no renderer: the pass gates cover the renderer's own
-behaviour (src/scene_pass_test_backdrop.c). Deterministic; prints one
+behavior (src/scene_pass_test_backdrop.c). Deterministic; prints one
 table. Run: python3 tools/contrast_coverage.py
 """
 import math

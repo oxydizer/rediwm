@@ -82,7 +82,7 @@ test "the material covers the rounded surface as one strip behind the controls" 
     try expectEqual([4]f32{ tint_rgb[0], tint_rgb[1], tint_rgb[2], look.tint }, g.mesh.color);
     try expectEqual([4]f32{ smoke_rgb[0], smoke_rgb[1], smoke_rgb[2], look.smoke }, g.mesh.core_color);
     try expectEqual([2]f32{ 1, 1.5 }, g.mesh.fade);
-    const centre: laser.Point = .{ rect.x + radius, rect.y + radius };
+    const center: laser.Point = .{ rect.x + radius, rect.y + radius };
     for (g.mesh.vertices[0..g.mesh.count]) |v| {
         // Only material rows: never a beam, rim, smoke-overlay or scan row.
         try expect(v[3] >= 12 and v[3] <= 13);
@@ -91,7 +91,7 @@ test "the material covers the rounded surface as one strip behind the controls" 
         try expect(p[0] >= rect.x - 0.01 and p[0] <= rect.x + rect.w + 0.01);
         try expect(p[1] >= rect.y - 0.01 and p[1] <= rect.y + rect.h + 0.01);
         // Clipped to the rounded corner, not the square one.
-        if (p[0] < centre[0] and p[1] < centre[1]) try expect(std.math.hypot(p[0] - centre[0], p[1] - centre[1]) <= radius + 0.05);
+        if (p[0] < center[0] and p[1] < center[1]) try expect(std.math.hypot(p[0] - center[0], p[1] - center[1]) <= radius + 0.05);
     }
     // The full-height middle: rows on the ends of both arcs, full width.
     const top = 2 * material.corner_rows;

@@ -126,7 +126,7 @@ const Check = struct {
     worker: *Worker,
     job: *const Job,
 
-    fn cancelled(context: *anyopaque) bool {
+    fn canceled(context: *anyopaque) bool {
         const self: *Check = @ptrCast(@alignCast(context));
         return !current(self.worker, self.job, true);
     }
@@ -139,7 +139,7 @@ fn scan(w: *Worker, job: *const Job) void {
     const mem = result.arena.allocator();
 
     var check: Check = .{ .worker = w, .job = job };
-    const limits: git.Limits = .{ .deadline_ms = git.nowMs() + budget_ms, .context = &check, .cancelled = Check.cancelled };
+    const limits: git.Limits = .{ .deadline_ms = git.nowMs() + budget_ms, .context = &check, .canceled = Check.canceled };
     const found = git.detectWithin(mem, w.io, w.environ, job.dir, &limits) catch return;
     switch (found) {
         .none => {

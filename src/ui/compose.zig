@@ -132,7 +132,7 @@ pub const Compose = struct {
     }
 
     /// One key press. Null: not part of a sequence, type it as usual. Empty:
-    /// a sequence is pending (or was cancelled by this key); type nothing.
+    /// a sequence is pending (or was canceled by this key); type nothing.
     /// Otherwise the composed text, in `buf` (at least 8 bytes). Call it only
     /// for presses without Ctrl, Alt or Super, and `reset` when those go down.
     /// `locale` is the user's language (`LANG`-style); an unusable one falls

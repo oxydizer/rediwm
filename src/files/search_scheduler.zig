@@ -154,7 +154,7 @@ const SessionQueue = struct {
 
     /// A present value means the directory is queued at that priority.
     /// null priority means it has already been dispatched. Entries remain here
-    /// until the session generation is replaced or cancelled. Depth is kept
+    /// until the session generation is replaced or canceled. Depth is kept
     /// alongside the deduplication record so queue entries stay compact.
     seen: std.StringHashMapUnmanaged(SeenDirectory) = .empty,
     seen_path_bytes: usize = 0,
@@ -234,7 +234,7 @@ pub const Scheduler = struct {
         self: *Scheduler,
         lease: sessions.SessionLease,
     ) !void {
-        if (lease.isCancelled()) return error.CancelledSession;
+        if (lease.isCanceled()) return error.CanceledSession;
 
         if (self.find(lease.id)) |index| {
             var old = &self.sessions.items[index];
@@ -333,7 +333,7 @@ pub const Scheduler = struct {
         batch: *const discovery.SearchBatch,
         priority: Priority,
     ) !usize {
-        if (lease.isCancelled()) return error.CancelledSession;
+        if (lease.isCanceled()) return error.CanceledSession;
 
         // Validate the complete batch before mutating scheduler state. A
         // malformed later entry must not leave earlier children queued.
@@ -378,7 +378,7 @@ pub const Scheduler = struct {
         path: []const u8,
         priority: Priority,
     ) !bool {
-        if (lease.isCancelled()) return error.CancelledSession;
+        if (lease.isCanceled()) return error.CanceledSession;
 
         const index = self.find(lease.id) orelse return error.UnknownSession;
         var session = &self.sessions.items[index];

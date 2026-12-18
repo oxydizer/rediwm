@@ -113,12 +113,12 @@ matching the software path's BT.709 limited reference.
 | `tests/recorder_timings.c` | recorder (LD_PRELOAD) | per-frame `sws_scale`, `av_hwframe_get_buffer`, `av_hwframe_transfer_data`, `avcodec_send_frame`, `avcodec_receive_packet` |
 | `tests/capture_copy_timings.c` | compositor (LD_PRELOAD) | `wlr_ext_image_copy_capture_frame_v1_copy_buffer` and the `wlr_texture_read_pixels` readback inside it |
 | `tests/recorder_frame_costs.c` | standalone | isolated copy/conversion/upload costs, deterministic content, any size and negotiated format |
-| `tests/recorder_dmabuf_vaapi.c` | standalone | the full C2 VAAPI pipeline: GBM → VAAPI import → VPP → `h264_vaapi`, both negotiated format classes (8-bit `xrgb8888`, packed 10-bit `x2rgb10`), with a colour check |
+| `tests/recorder_dmabuf_vaapi.c` | standalone | the full C2 VAAPI pipeline: GBM → VAAPI import → VPP → `h264_vaapi`, both negotiated format classes (8-bit `xrgb8888`, packed 10-bit `x2rgb10`), with a color check |
 | `tests/recorder_dmabuf_sync.c` | standalone, two processes | the implicit-synchronization contract: an exec'd EGL writer against this process's VAAPI reader over a shared two-buffer ring |
 
 Drivers, in `tests/recording.py`: `--timings` (in-situ decomposition of a real headless recording at the ~29 Hz constant-damage load, with
 delivery rate and compositor occupancy), `--frame-costs` (the isolated sweep at 720p/1080p/1440p and the three negotiated SHM format
-classes), `--dmabuf-vaapi` (the feasibility prototype per render node and format; a wrong converted colour fails, a node without the
+classes), `--dmabuf-vaapi` (the feasibility prototype per render node and format; a wrong converted color fails, a node without the
 capability skips), `--dmabuf-sync` (the bidirectional synchronization probe; torn frames on a capable node fail), `--dmabuf-blit` (the
 compositor's DMA-BUF blit cost under the same harness, renderer and size as `--timings`).
 
@@ -174,7 +174,7 @@ node and sizes, format classes identical to the SHM rows:
 | DMA-BUF import (PRIME 2, modifier-aware) | one-time, per pool buffer | 17 µs | 16 µs | 17 µs | 19 µs |
 | VPP submit (`vaEndPicture`) | CPU execution, async | 38 / 108 / 4982 | 36 / 62 / 5032 | 38 / 58 | 39 / 67 |
 | VPP sync (`vaSyncSurface`) | GPU execution + wait | 188 / 215 / 366 | 189 / 209 / 523 | 349 | 408 |
-| Colour check (BT.709 limited red) | exactness | Y 63 / U 102 / V 240 | Y 62 / U 102 / V 239 | Y 63 / U 102 / V 240 | Y 63 / U 102 / V 240 |
+| Color check (BT.709 limited red) | exactness | Y 63 / U 102 / V 240 | Y 62 / U 102 / V 239 | Y 63 / U 102 / V 240 | Y 63 / U 102 / V 240 |
 
 Native-modifier (driver-tiled) buffers import alongside linear ones
 (5–6 µs), the packed 10-bit format imports through
@@ -205,7 +205,7 @@ content. Phase 1 is the control (writer `glFinish` before signaling).
 
 | Phase | Frames | Torn | Verdict |
 | --- | --- | --- | --- |
-| control (writer-side completion) | 100 | 0 | probe sane, stream live (both colours seen) |
+| control (writer-side completion) | 100 | 0 | probe sane, stream live (both colors seen) |
 | implicit (no fences anywhere) | 400 | 0 | **implicit `dma_resv` held in both directions** |
 
 This verifies, on the C2 hardware stack, both hazards the sponsor
@@ -287,7 +287,7 @@ All citations are the 0.20.2 tag; wlroots headers are the installed
 
 | Backend | Verdict | Evidence |
 | --- | --- | --- |
-| VAAPI (AMD, Intel) | **Viable and prototyped** — `tests/recorder_dmabuf_vaapi.c` runs the whole chain on the RX 6700 XT: import 17–23 µs one-time, VPP colour-exact, `h264_vaapi` encodes from imported surfaces. Intel uses the same PRIME import and VPP entrypoints its qualified Batch B encode uses. | prototype, source |
+| VAAPI (AMD, Intel) | **Viable and prototyped** — `tests/recorder_dmabuf_vaapi.c` runs the whole chain on the RX 6700 XT: import 17–23 µs one-time, VPP color-exact, `h264_vaapi` encodes from imported surfaces. Intel uses the same PRIME import and VPP entrypoints its qualified Batch B encode uses. | prototype, source |
 | NVENC via CUDA | **Viable via a custom EGL bridge (Route C); FFmpeg-only variant as secondary** — see below. | source/symbol level; no NVIDIA driver on this machine |
 | Cross-vendor (compositor GPU ≠ encoder GPU) | **Not viable** — NVIDIA's kernel driver refuses foreign DMA-BUFs (open-gpu-kernel-modules issues #175/#1037, Feb 2026), and no cross-vendor kernel import exists elsewhere either. C2 binds capture allocation to the compositor-named device and selects an encoder on that same device; a hybrid machine whose encoder GPU differs falls back to the B2 SHM path. | web-reported, multiple sources |
 
@@ -309,7 +309,7 @@ remain hardware-gated.
   `VK_EXT_image_drm_format_modifier`); FFmpeg 7.1+ ships the
   Vulkan↔CUDA interop (`cuImportExternalMemory`, `cuda@vulkan`
   derivation, present in the installed build's strings), with one
-  `cuMemcpy2DAsync` per plane into CUDA frames. Two behaviours cannot
+  `cuMemcpy2DAsync` per plane into CUDA frames. Two behaviors cannot
   be verified without NVIDIA hardware: modifier import of compositor
   buffers (RGB/linear reported fine; NV12+tiled partially broken,
   NVIDIA bug #644) and the direct no-blit re-export path. A ~150-line
@@ -326,18 +326,16 @@ remain hardware-gated.
   capture does dmabuf→EGLImage→CUDA→NVENC, GStreamer accepts GLMemory
   in nvh264enc. Prerequisites: `EGL_EXT_image_dma_buf_import(_modifiers)`
   (advertised and RGB-proven on 620.x drivers), CUDA 13.x (driver
-  620.85.02 qualifies). The recorder controls the allocation, so it
-  demands the LINEAR modifier and sidesteps the known "CUDA cannot
-  register a tiled EGLImage" failure (Screenray blits to linear first
-  for the same reason). Costs: a hand-declared EGL + `libcuda` ABI root
-  in `src/c/` (dlopen-style, failing cleanly to the next backend with
+  620.85.02 qualifies). The recorder must use a modifier offered by the
+  compositor and supported by GBM, EGL and CUDA. Requiring LINEAR rules
+  out the tested RTX 3070 Ti Laptop GPU. The adapter needs a hand-declared
+  EGL + `libcuda` ABI root in `src/c/` (dlopen-style, failing cleanly
+  to the next backend with
   a named reason — the `recorder_failpoints.c` discipline), plus the
   fence handshake through `src/platform/dmabuf_sync.h`. This is a
-  candidate architecture, **not a demonstrated capability**: before
-  any activation, the C2b probe chain must verify on physical NVIDIA
-  hardware that (i) the negotiated modifier is importable and
-  registrable, (ii) the CUarray ownership stays with the recorder's
-  registration while NVENC retains the frame, (iii) encoder retention
+  candidate for live capture. Before activation, verify that (i) the negotiated
+  modifier is importable and registrable, (ii) the CUarray ownership
+  stays with the recorder's registration while NVENC retains the frame, (iii) encoder retention
   of registered frames behaves as `nvenc.c`'s ≤64 cache promises, and
   (iv) buffer reuse after release never reaches a still-encoding
   CUarray. Every one of those has a named failure in the probe chain.
@@ -362,7 +360,7 @@ table above; "the same load" is the `--timings` constant-damage driver.
 | 2 | Recorder loses the CPU conversion+upload stages | `--timings` recorder stages, 1080p | conversion and upload stages: **0 samples**; total remaining recorder CPU per frame (VPP submit + encode handoff + dispatch) median ≤ **400 µs** (baseline: 1656 µs conversion+upload at 720p, ~3.3 ms at 1080p) |
 | 3 | GPU conversion stays cheap | dmabuf-vaapi VPP statistics, 1080p | submit+sync median ≤ **600 µs** (prototyped: 387 µs) |
 | 4 | Frame delivery is not lost | same 12 s constant-damage load, SHM vs DMA-BUF | frame count ≥ **95%** of the SHM run at the same size (SHM delivery measured: 28.7 fps at the 33 ms ceiling) |
-| 5 | Colour and quality unchanged | dmabuf-vaapi colour check + decoded frame vs compositor screenshot | BT.709 limited reference within the prototype's tolerances; mean channel difference < **7** (the existing recording suites' tolerance) |
+| 5 | Color and quality unchanged | dmabuf-vaapi color check + decoded frame vs compositor screenshot | BT.709 limited reference within the prototype's tolerances; mean channel difference < **7** (the existing recording suites' tolerance) |
 | 6 | Memory bounded | pool accounting | capture pool ≤ **4** DMA-BUFs; recorder peak RSS growth vs SHM baseline ≤ **24 MB** at 1080p |
 | 7 | Nonblocking backpressure proven | failpoint-stall one side, `--timings` the other | encoder stalled: compositor capture-copy unchanged, compositor stays responsive (lock test passes during recording); capture stalled: encoder drains and finalizes normally |
 | 8 | Independent fallback proven | recorder_failpoints-style injection per path | every cell of the fallback matrix runs, records and publishes, each naming its chosen path in the log; the all-failure cell is byte-identical to today's software+SHM recording |
@@ -400,22 +398,23 @@ activation is explicitly *not* granted by C1).
   same way), physical AMD + Intel gates. **C2a is independent of C2b**:
   it proceeds, qualifies and can ship on its own schedule; NVIDIA
   adapter feasibility never blocks it.
-* **C2b — NVIDIA EGL/CUDA import feasibility and NVENC adapter.** Route C
-  is a candidate architecture, not a demonstrated capability: the batch
-  *starts* with the eight-step named-reason probe chain (driver → EGL
-  device → extensions → linear-modifier allocation → EGLImage import →
-  CUDA registration → CUARRAY frames ctx + `h264_nvenc` open →
-  one-frame encode, then sustained encode and ring reuse), which on the
-  target machine verifies modifier compatibility, CUDA array ownership,
-  encoder retention and buffer reuse before any activation is proposed.
-  On this machine the chain stops at step one with "no CUDA driver" and
-  recording proceeds unchanged — the whole batch stays locally
-  qualifiable except its success path, which is the NVIDIA hardware
-  gate (RTX 3070 Ti, driver 620.85.02). The `libcuda`/EGL ABI is
-  hand-declared and dlopen'd per repo rules. The ~150-line Route B
-  (FFmpeg Vulkan interop) probe rides along as the optional secondary,
-  run once on the NVIDIA machine to decide whether the smaller
-  long-term surface exists.
+* **C2b — NVIDIA EGL/CUDA import feasibility and NVENC adapter.** The isolated
+  Route C probe passed on an RTX 3070 Ti Laptop GPU with driver 620.85.02
+  and FFmpeg n9.1. All four linear attempts returned EINVAL. GBM reported
+  ARGB8888 modifier `0x0300000000e08014` for rendering. Requesting that
+  modifier explicitly succeeded for all four slots. NVENC released every
+  frame, each slot was used 30 times, and all 120 colors decoded in order.
+  The modifier is a result for this device and frame size (1280×720).
+  Live capture still needs to verify the compositor offers it.
+  Route B (FFmpeg Vulkan interop) remains an optional comparison.
+  Run the isolated Route C fixture with
+  [`tests/recording.py --dmabuf-nvenc`](../../TESTING.md#nvidia-dma-buf-feasibility-c2b).
+  It writes GPU test patterns into the same type of GBM allocation as the
+  recorder, checks whether NVENC releases all four frame leases, and decodes
+  the temporary stream to detect stale buffers and channel swaps. It does
+  not qualify Wayland capture synchronization, add a runtime backend, or
+  change the existing SHM/NVENC route.
+
 * **C2c — cross-device compatibility, independent fallback, resource
   accounting, endurance.** The completion batch: hybrid and
   multi-node matrices (capture device bound to the compositor-named
@@ -466,7 +465,7 @@ chose to send, now through the same protocol's DMA-BUF destination.
 The recorder creates at most four DMA-BUFs using Wayland's asynchronous
 import request, which can reject a buffer while leaving the connection
 usable for SHM. Each exported plane descriptor is closed after
-marshalling. Each capture buffer is imported into VA-API once, and VPP
+marshaling. Each capture buffer is imported into VA-API once, and VPP
 produces NV12 for the existing encoder pool using BT.709 limited range.
 The capture source's implicit fence orders producer writes before VPP
 reads. Synchronizing the VPP destination completes the source read

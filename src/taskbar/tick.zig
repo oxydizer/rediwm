@@ -83,7 +83,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
         }
     }
     if (!bar.battery_shimmer.sweep.settled(now_ms)) animating = true;
-    // Press scales around the centre: convert the device-pixel step to the
+    // Press scales around the center: convert the device-pixel step to the
     // amount that moves the outer edge by that distance.
     const press_quantum = 2 * anim.rasterPixelQuantum(bar.wlr_output.scale);
     const start_hover = bar.start.hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());

@@ -199,12 +199,17 @@ pub const Manager = struct {
             if (!toplevel.isMapped()) return .{ .err = "WindowNotVisible" };
 
             const shadow_margin: i32 = @intFromFloat(@ceil(@import("ui").theme.global.shadow_size));
+            // A shadow that follows the light can fall to either side or up.
+            const shadow_offset = @import("ui").theme.global.shadowOffset();
+            const extra_left: i32 = @intFromFloat(@ceil(@max(0, -shadow_offset[0])));
+            const extra_right: i32 = @intFromFloat(@ceil(@max(0, shadow_offset[0])));
+            const extra_top: i32 = @intFromFloat(@ceil(@max(0, -shadow_offset[1])));
             const origin = mgr.server.world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
             const corner = mgr.server.world.toLayout(@floatFromInt(toplevel.x + toplevel.chrome_width), @floatFromInt(toplevel.y + toplevel.chrome_height));
-            const win_x: i32 = @as(i32, @intFromFloat(@round(origin.x))) - shadow_margin;
-            const win_y: i32 = @as(i32, @intFromFloat(@round(origin.y))) - shadow_margin;
-            const win_w: i32 = @as(i32, @intFromFloat(@round(corner.x))) - @as(i32, @intFromFloat(@round(origin.x))) + 2 * shadow_margin;
-            const win_h: i32 = @as(i32, @intFromFloat(@round(corner.y))) - @as(i32, @intFromFloat(@round(origin.y))) + 2 * shadow_margin + @as(i32, @intFromFloat(@ceil(@import("ui").theme.global.shadow_offset_y)));
+            const win_x: i32 = @as(i32, @intFromFloat(@round(origin.x))) - shadow_margin - extra_left;
+            const win_y: i32 = @as(i32, @intFromFloat(@round(origin.y))) - shadow_margin - extra_top;
+            const win_w: i32 = @as(i32, @intFromFloat(@round(corner.x))) - @as(i32, @intFromFloat(@round(origin.x))) + 2 * shadow_margin + extra_left + extra_right;
+            const win_h: i32 = @as(i32, @intFromFloat(@round(corner.y))) - @as(i32, @intFromFloat(@round(origin.y))) + 2 * shadow_margin + extra_top + @as(i32, @intFromFloat(@ceil(shadow_offset[1])));
 
             const ix = @max(win_x, out_box.x);
             const iy = @max(win_y, out_box.y);

@@ -1,7 +1,7 @@
 //! Box drawing (U+2500–257F), block elements and shades (U+2580–259F),
 //! braille (U+2800–28FF) and Powerline separators (U+E0B0–E0BF) drawn as
 //! shapes instead of font glyphs, the way foot and kitty do: they fill the
-//! cell exactly and join their neighbours at any font, size and scale.
+//! cell exactly and join their neighbors at any font, size and scale.
 //! Work happens in device pixels on the cell's snapped edges (rounded as
 //! `ui.cairo.pixelRect` rounds the cell background), and line thickness
 //! comes from the unrounded cell width, which every cell shares, so lines
@@ -90,7 +90,7 @@ fn thickness(weight: Weight, light: f64) f64 {
 }
 
 /// One direction of a glyph: the arms running along it (before and after the
-/// centre) and the arms across it, which decide where those arms stop.
+/// center) and the arms across it, which decide where those arms stop.
 const Axis = struct {
     cell: Cell,
     vertical: bool,
@@ -209,7 +209,7 @@ fn lines(cr: *c.cairo_t, cell: Cell, codepoint: u32) void {
     }
 }
 
-/// A rounded corner: straight from the edges along the light lines' centres,
+/// A rounded corner: straight from the edges along the light lines' centers,
 /// bending through a quarter circle as wide as the narrower half of the cell.
 fn arc(cr: *c.cairo_t, cell: Cell, horizontal: Axis, dx: f64, dy: f64) void {
     const stroke = cell.light;

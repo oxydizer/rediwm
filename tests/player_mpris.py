@@ -181,7 +181,7 @@ def run():
             assert bus.get("PlaybackStatus") == "Playing"
             assert bus.get("CanGoNext") is False and bus.get("CanGoPrevious") is True
             assert any(changed_props(s)[1].get("CanGoNext") is False for s in bus.since(mark, "PropertiesChanged")), \
-                "CanGoNext change was not signalled"
+                "CanGoNext change was not signaled"
             bus.call("Next")  # no effect at the end
             time.sleep(.2)
             assert url().endswith("/c.wav") and bus.get("PlaybackStatus") == "Playing"
@@ -219,7 +219,7 @@ def run():
             mark = bus.mark()
             bus.set("Volume", "d", 0.5)
             wait_for(lambda: any(changed_props(s)[1].get("Volume") == 0.5 for s in bus.since(mark, "PropertiesChanged")),
-                     "Volume change was not signalled")
+                     "Volume change was not signaled")
             bus.set("Volume", "d", -1)
             assert bus.get("Volume") == 0
             bus.set("Volume", "d", 1)
@@ -300,7 +300,7 @@ def run():
             mark = bus.mark()
             bus.set("LoopStatus", "s", "None")
             wait_for(lambda: any(changed_props(s)[1].get("LoopStatus") == "None" for s in bus.since(mark, "PropertiesChanged")),
-                     "LoopStatus change was not signalled")
+                     "LoopStatus change was not signaled")
             bus.call("Seek", "x", 2 * SECOND)
             wait_for(lambda: url().endswith("/d.wav"), "the end of a track did not play the next one", timeout=5)
             assert bus.get("CanGoNext") is False

@@ -331,7 +331,7 @@ fn onAppVolumeChanged(owner: ?*anyopaque, index: usize, value: f32) void {
 
 fn formatBalance(buf: []u8, balance: f32) []const u8 {
     const percent: u32 = @intFromFloat(@round(@abs(balance) * 100));
-    if (percent == 0) return i18n.tr("Centre");
+    if (percent == 0) return i18n.trc("audio balance", "Center");
     return std.fmt.bufPrint(buf, "{s} {d}%", .{ if (balance < 0) i18n.trc("balance", "L") else i18n.trc("balance", "R"), percent }) catch "?";
 }
 

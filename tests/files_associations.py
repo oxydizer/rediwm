@@ -114,9 +114,9 @@ def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimag
     wait_for(appimage_marker.exists, 'double-click did not run the executable AppImage')
     assert appimage_marker.read_text() == ''
     appimage_marker.unlink()
-    # The start menu's live catalogue and its own Exec parser must see the
+    # The start menu's live catalog and its own Exec parser must see the
     # new launcher too, including the same punctuation-heavy image path.
-    def launch_from_catalogue():
+    def launch_from_catalog():
         try:
             ipc.launch(entry.name)
         except IPCError as error:
@@ -124,7 +124,7 @@ def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimag
                 return False
             raise
         return True
-    wait_for(launch_from_catalogue, 'the application catalogue did not discover the AppImage')
+    wait_for(launch_from_catalog, 'the application catalog did not discover the AppImage')
     wait_for(appimage_marker.exists, 'the start menu launcher did not run the AppImage')
     assert appimage_marker.read_text() == '--fixture\n'
     appimage_marker.unlink()
@@ -180,11 +180,11 @@ def run():
             path.mkdir(parents=True, exist_ok=True)
         (icons / "index.theme").write_text('[Icon Theme]\nName=Test\nDirectories=48x48/apps\n'
                                           '[48x48/apps]\nSize=48\nType=Fixed\nContext=Applications\n')
-        colours = {"openscad": "#ff0000", "specific-file": "#0000ff", "override-app": "#ff00ff", "application-x-generic": "#00ff00"}
-        for name, colour in colours.items():
+        colors = {"openscad": "#ff0000", "specific-file": "#0000ff", "override-app": "#ff00ff", "application-x-generic": "#00ff00"}
+        for name, color in colors.items():
             (icons / f"48x48/apps/{name}.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">'
-                f'<rect width="48" height="48" fill="{colour}"/></svg>')
+                f'<rect width="48" height="48" fill="{color}"/></svg>')
         types = [("application/x-openscad", "scad", None),
                  ("application/x-rediwm-specific", "specific", "specific-file"),
                  ("application/x-rediwm-override", "override", None),
@@ -280,7 +280,7 @@ def run():
                     return
                 if not open_with_only and "--appimage-only" in sys.argv:
                     check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env)
-                    print("PASS: AppImage context action, metadata, defaults, idempotence, browser callback and catalogue launch")
+                    print("PASS: AppImage context action, metadata, defaults, idempotence, browser callback and catalog launch")
                     return
                 def picker():
                     key(102)  # Home selects the first file.
@@ -373,7 +373,7 @@ def run():
                     with Image.open(screenshot) as image:
                         # One navigation row: the icon band sits 40 px higher.
                         return all(image.convert("RGB").getpixel((int(box["x"] + 278 + i % 3 * 239),
-                            int(box["y"] + 106 + i // 3 * grid_row_height))) == colour for i, colour in enumerate(expected))
+                            int(box["y"] + 106 + i // 3 * grid_row_height))) == color for i, color in enumerate(expected))
                 if "--properties-only" not in sys.argv:
                     wait_for(correct_icons, "MIME/app/fallback icon pixels differ")
                     # Real GIO opening must honor the same association, including %f

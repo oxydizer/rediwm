@@ -169,7 +169,7 @@ fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
     }
 }
 
-/// Bottom centre of the work area, or just above a dock on the bottom edge,
+/// Bottom center of the work area, or just above a dock on the bottom edge,
 /// auto-hiding or not, so the two never overlap.
 fn position(self: *Osd, output: *Output) void {
     const state = self.state orelse return;

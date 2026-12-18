@@ -291,8 +291,8 @@ def run(new_file_only=False):
             prompt=capture('trash-above-window')
             assert difference(covered,prompt).crop((400,250,880,440)).getbbox(), 'Trash dialog is hidden behind the client'
             click(650,414)  # Cancel must reach the dialog, not the covered client.
-            cancelled=capture('trash-cancelled')
-            assert difference(prompt,cancelled).crop((400,250,880,440)).getbbox(), 'Cancel did not dismiss the desktop dialog'
+            canceled=capture('trash-canceled')
+            assert difference(prompt,canceled).crop((400,250,880,440)).getbbox(), 'Cancel did not dismiss the desktop dialog'
             assert launcher.exists(), 'Cancel removed the launcher'
             move(0,0)
             action('set_zoom',{'percent':70})
@@ -307,8 +307,8 @@ def run(new_file_only=False):
             zoom_prompt=capture('zoom-trash-above-window')
             assert difference(zoom_covered,zoom_prompt).crop(dialog_region).getbbox(), 'Zoomed Trash dialog is hidden'
             click(*project(650,414))
-            zoom_cancelled=capture('zoom-trash-cancelled')
-            assert difference(zoom_prompt,zoom_cancelled).crop(dialog_region).getbbox(), 'Zoomed Cancel missed the dialog'
+            zoom_canceled=capture('zoom-trash-canceled')
+            assert difference(zoom_prompt,zoom_canceled).crop(dialog_region).getbbox(), 'Zoomed Cancel missed the dialog'
             assert launcher.exists(), 'Zoomed Cancel removed the launcher'
             move(0,0)
             action('set_zoom',{'percent':100})
@@ -411,9 +411,9 @@ def run(new_file_only=False):
             wait_for(lambda: (desktop/'Preview.txt').exists(), 'confirm button did not preserve the extension')
             time.sleep(.3)
             key(60)
-            action('type_text',{'text':'Cancelled'})
+            action('type_text',{'text':'Canceled'})
             click(1256,116)
-            assert (desktop/'Preview.txt').exists() and not (desktop/'Cancelled.txt').exists(), 'cancel button renamed the file'
+            assert (desktop/'Preview.txt').exists() and not (desktop/'Canceled.txt').exists(), 'cancel button renamed the file'
             time.sleep(.2)
             key(60)
             action('type_text',{'text':'Escaped'})
@@ -451,7 +451,7 @@ def run(new_file_only=False):
             action('type_text',{'text':'Created Folder'});key(28)
             wait_for(lambda: (desktop/'Created Folder').is_dir(),'New Folder name was not selected or editor lost focus')
             assert set(desktop.iterdir()) == before | {desktop/'Created Folder'}
-            # Cancelling must leave the filesystem unchanged.
+            # Canceling must leave the filesystem unchanged.
             before = set(desktop.iterdir())
             click(300,300,273);click(340,315)
             time.sleep(.3);key(1)
@@ -719,7 +719,7 @@ def run(new_file_only=False):
             time.sleep(.2)
             assert trashed_file.exists(), 'Desktop emptied Trash before confirmation'
             key(1)
-            assert trashed_file.exists(), 'Cancelling Empty Trash deleted contents'
+            assert trashed_file.exists(), 'Canceling Empty Trash deleted contents'
             click(48,172,273);click(200,224)
             time.sleep(.2)
             assert trashed_file.exists(), 'Clicking Empty Trash bypassed confirmation'

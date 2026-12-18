@@ -1,4 +1,4 @@
-//! Obtain a connection labelled by security-context-v1, then discard the
+//! Obtain a connection labeled by security-context-v1, then discard the
 //! unrestricted connection and the listener before any PDF is parsed.
 const std = @import("std");
 const wl = @import("wayland").client.wl;

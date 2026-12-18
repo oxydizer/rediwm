@@ -32,7 +32,7 @@ def build_client(tmp):
 
 
 def check_surface_effects(ipc, tmp, client_log, send, color, capture, pixel, expect):
-    # Surface-only commits multiply premultiplied colour and alpha.
+    # Surface-only commits multiply premultiplied color and alpha.
     send("alpha 2147483648")
     expect(capture(), 100, 100, (0, 255, 0))
     send("commit-child")

@@ -1,4 +1,4 @@
-//! Chrome colours (borders and fill) and painting the window controls with SDF coverage.
+//! Chrome colors (borders and fill) and painting the window controls with SDF coverage.
 
 const std = @import("std");
 const sdf = @import("ui").sdf;
@@ -98,7 +98,7 @@ pub const Controls = struct {
     scale: f32,
     maximized: bool,
     glyph_scale: f32,
-    // Every glyph lies within 7.6 glyph units of its button's centre (the
+    // Every glyph lies within 7.6 glyph units of its button's center (the
     // close cross's corners), and its ramp reaches 0.5 / (scale * glyph_scale)
     // beyond that: farther away on either axis its coverage is zero. 9 units
     // leave room for rounding.
@@ -143,7 +143,7 @@ pub const Controls = struct {
         return @abs(px - btn.centerX()) <= controls.glyph_reach and @abs(py - btn.centerY()) <= controls.glyph_reach;
     }
 
-    pub fn paint(controls: *const Controls, base: Color, px: f32, py: f32) Color {
+    fn paintChip(controls: *const Controls, base: Color, px: f32, py: f32) Color {
         var color = base;
         if (controls.chip) |chip| {
             const box = chip.box;
@@ -154,6 +154,24 @@ pub const Controls = struct {
             const amount = edgeCoverage(distance, controls.scale);
             if (amount > 0) color = Color.fromRgba(chip.fill).scaled(amount * controls.chip_alpha).over(color);
         }
+        return color;
+    }
+
+    fn paintCloseGlyph(controls: *const Controls, color: Color, px: f32, py: f32) Color {
+        const btn = controls.close_btn;
+        if (!controls.reaches(btn, px, py)) return color;
+        const glyph_scale = controls.glyph_scale;
+        const coverage_at_pixel = closeIconCoverage(btn.centerX() + (px - btn.centerX()) / glyph_scale, btn.centerY() + (py - btn.centerY()) / glyph_scale, btn, controls.diag, controls.scale * glyph_scale);
+        return if (coverage_at_pixel > 0) controls.close_ink.scaled(coverage_at_pixel).over(color) else color;
+    }
+
+    /// Border mode keeps the Buttons mode Close chip and ink, without the other glyphs.
+    pub fn paintCloseOnly(controls: *const Controls, base: Color, px: f32, py: f32) Color {
+        return controls.paintCloseGlyph(controls.paintChip(base, px, py), px, py);
+    }
+
+    pub fn paint(controls: *const Controls, base: Color, px: f32, py: f32) Color {
+        var color = controls.paintChip(base, px, py);
         const glyph_scale = controls.glyph_scale;
         if (controls.reaches(controls.min_btn, px, py)) {
             const btn = controls.min_btn;
@@ -165,12 +183,7 @@ pub const Controls = struct {
             const max_cov = maximizeIconCoverage(btn.centerX() + (px - btn.centerX()) / glyph_scale, btn.centerY() + (py - btn.centerY()) / glyph_scale, btn, controls.scale * glyph_scale, controls.maximized);
             if (max_cov > 0) color = controls.max_ink.scaled(max_cov).over(color);
         }
-        if (controls.reaches(controls.close_btn, px, py)) {
-            const btn = controls.close_btn;
-            const close_cov = closeIconCoverage(btn.centerX() + (px - btn.centerX()) / glyph_scale, btn.centerY() + (py - btn.centerY()) / glyph_scale, btn, controls.diag, controls.scale * glyph_scale);
-            if (close_cov > 0) color = controls.close_ink.scaled(close_cov).over(color);
-        }
-        return color;
+        return controls.paintCloseGlyph(color, px, py);
     }
 };
 
@@ -222,4 +235,23 @@ pub fn devicePixels(logical: i32, scale: f32) i32 {
 
 pub inline fn clamp01(value: f32) f32 {
     return @max(0, @min(1, value));
+}
+
+test "Border Close paints the same pixels as Buttons Close" {
+    const metrics: window_chrome.Metrics = .{};
+    const min = window_chrome.controlRectFor(400, .minimize, metrics);
+    const max = window_chrome.controlRectFor(400, .maximize, metrics);
+    const close = window_chrome.controlRectFor(400, .close, metrics);
+    const slot = window_chrome.controlSlot(.close);
+    const transparent = Color.fromRgba(@splat(0));
+    for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| for ([_]f32{ 0, 0.5, 1 }) |alpha| {
+        const buttons = Controls.init(min, max, close, slot, alpha, std.math.sqrt1_2, scale, metrics.contentScale(), false);
+        const border = Controls.init(close, close, close, slot, alpha, std.math.sqrt1_2, scale, metrics.contentScale(), false);
+        const width: usize = @intCast(devicePixels(close.w, scale));
+        for (0..width) |y| for (0..width) |x| {
+            const px = @as(f32, @floatFromInt(close.x)) + (@as(f32, @floatFromInt(x)) + 0.5) / scale;
+            const py = @as(f32, @floatFromInt(close.y)) + (@as(f32, @floatFromInt(y)) + 0.5) / scale;
+            try std.testing.expectEqual(buttons.paint(transparent, px, py).argb(), border.paintCloseOnly(transparent, px, py).argb());
+        };
+    };
 }

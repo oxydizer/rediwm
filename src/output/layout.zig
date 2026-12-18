@@ -54,9 +54,16 @@ pub fn hasFullscreenWindow(output: *Output) bool {
     return false;
 }
 
-/// Apply and persist one output patch, shared by IPC and Settings. Mode and scale
-/// are tested/committed together; a failed publication restores the previous state.
-pub fn applyAndPersist(output: *Output, requested: @import("config").output_config.Patch) !void {
+const persistence = @import("persist.zig");
+
+pub fn applyAndPersist(output: *Output, requested: @import("config").output_config.Patch, reply: persistence.Reply) !void {
+    try persistence.submit(output.server, &.{.{ .id = output.id, .patch = requested }}, reply);
+}
+
+pub fn planPersist(output: *Output, requested: @import("config").output_config.Patch, state: *wlr.Output.State) !struct {
+    patch: @import("config").output_config.Patch,
+    changes_state: bool,
+} {
     try requested.validate();
     if (output.idle_blanked and (requested.enabled == null or requested.enabled == false)) return error.OutputUnavailable;
     const out = output.wlr_output;
@@ -81,8 +88,6 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
             break;
         }
     }
-    var state = wlr.Output.State.init();
-    defer state.finish();
     const mode_changed = patch.width != null or patch.height != null or patch.refresh_mhz != null;
     var width = out.width;
     var height = out.height;
@@ -92,7 +97,7 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
         if (width > 32768 or height > 32768) return error.InvalidOutputConfig;
         const refresh = patch.refresh_mhz orelse saved.refresh_mhz;
         const mode = resolveDisplayMode(out, width, height, refresh) orelse return error.RejectedMode;
-        mode.setState(&state);
+        mode.setState(state);
         patch.width = mode.width;
         patch.height = mode.height;
         patch.refresh_mhz = mode.refresh;
@@ -102,7 +107,7 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
         const scale = if (patch.auto_scale)
             automaticScale(server, out, width, height)
         else
-            patch.scale orelse scaleForDimensions(server, out, width, height);
+            patch.scale orelse scaleForDimensions(server, out, width, height, patch.refresh_mhz orelse out.refresh);
         state.setScale(scale);
         if (!mode_changed and !out.isDrm() and out.modes.empty() and scale != out.scale) {
             const logical_width: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(out.width)) / out.scale));
@@ -120,32 +125,8 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
     const transform_changed = patch.transform != null and wlTransform(patch.transform.?) != out.transform;
     if (transform_changed) state.setTransform(wlTransform(patch.transform.?));
     const changes_state = mode_changed or scale_changed or transform_changed;
-    if (changes_state and !out.testState(&state)) return error.RejectedMode;
-    var prepared = @import("config").output_save.prepare(gpa, server.io, server.config.path, std.mem.span(out.name), patch, server.environ) catch |err| {
-        log.warn("could not stage output settings: {}", .{err});
-        return error.OutputSaveFailed;
-    };
-    defer prepared.deinit();
-
-    var previous = wlr.Output.State.init();
-    defer previous.finish();
-    previous.setScale(out.scale);
-    previous.setTransform(out.transform);
-    if (out.current_mode) |mode| previous.setMode(mode) else previous.setCustomMode(out.width, out.height, out.refresh);
-    if (changes_state and !out.commitState(&state)) return error.RejectedMode;
-    prepared.publish() catch |err| {
-        log.warn("could not publish output settings: {}", .{err});
-        if (changes_state) {
-            const restored = out.commitState(&previous);
-            output.refreshConfiguration();
-            if (!restored) return error.OutputRollbackFailed;
-        }
-        return error.OutputSaveFailed;
-    };
-    const config = prepared.config.?;
-    prepared.config = null; // Ownership moves into the server.
-    @import("../config_runtime/watcher.zig").applyLoadedConfig(server, config);
-    output.refreshConfiguration();
+    if (changes_state and !out.testState(state)) return error.RejectedMode;
+    return .{ .patch = patch, .changes_state = changes_state };
 }
 
 /// Moves outputs to new layout positions (Settings' display arrangement).
@@ -153,17 +134,8 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
 /// can't shuffle it later. Windows ride along with their output, as on other
 /// desktops. A failure stops the remaining moves but still carries the
 /// windows of the outputs that did move.
-pub fn arrange(server: *Server, placements: []const Placement) !void {
-    const Toplevel = @import("../Toplevel.zig");
-    const Carried = struct {
-        toplevel: *Toplevel,
-        output: *Output,
-        from: wlr.Box,
-        /// Layout position before the move: the camera may change with the bounds.
-        layout_x: i32,
-        layout_y: i32,
-    };
-    var carried: std.ArrayList(Carried) = .empty;
+pub fn arrange(server: *Server, placements: []const Placement, reply: persistence.Reply) !void {
+    var carried: std.ArrayList(persistence.Carried) = .empty;
     defer carried.deinit(gpa);
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |toplevel| {
@@ -178,44 +150,27 @@ pub fn arrange(server: *Server, placements: []const Placement) !void {
         server.output_layout.getBox(output.wlr_output, &from);
         const position = server.world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
         try carried.append(gpa, .{
-            .toplevel = toplevel,
-            .output = output,
+            .window = toplevel.id,
+            .output = output.id,
             .from = from,
+            .x = toplevel.x,
+            .y = toplevel.y,
             .layout_x = @intFromFloat(@round(position.x)),
             .layout_y = @intFromFloat(@round(position.y)),
         });
     }
 
-    var failure: ?anyerror = null;
+    var requests: std.ArrayList(persistence.Request) = .empty;
+    defer requests.deinit(gpa);
     for (placements) |placement| {
         const out = placement.output.wlr_output;
         var box: wlr.Box = undefined;
         server.output_layout.getBox(out, &box);
-        const pinned = if (configured(server, out)) |config| config.x != null and config.y != null else false;
+        const pinned = if (configured(server, out)) |cfg| cfg.x != null and cfg.y != null else false;
         if (pinned and box.x == placement.x and box.y == placement.y) continue;
-        placement.output.applyAndPersist(.{ .x = placement.x, .y = placement.y }) catch |err| {
-            log.warn("output {s}: could not move to {d},{d}: {}", .{ out.name, placement.x, placement.y, err });
-            failure = err;
-            break;
-        };
+        try requests.append(gpa, .{ .id = placement.output.id, .patch = .{ .x = placement.x, .y = placement.y } });
     }
-
-    for (carried.items) |entry| {
-        const toplevel = entry.toplevel;
-        if (!toplevel.in_world or !entry.output.isAvailable()) continue;
-        var to: wlr.Box = undefined;
-        server.output_layout.getBox(entry.output.wlr_output, &to);
-        if (to.x == entry.from.x and to.y == entry.from.y) continue;
-        if (toplevel.isMaximized() or toplevel.isFullscreen() or toplevel.tile != null) {
-            _ = toplevel.moveToOutput(entry.output);
-            continue;
-        }
-        toplevel.finishMoveAnimation();
-        const world = server.world.toWorld(@floatFromInt(entry.layout_x + to.x - entry.from.x), @floatFromInt(entry.layout_y + to.y - entry.from.y));
-        toplevel.setPosition(@intFromFloat(@round(world.x)), @intFromFloat(@round(world.y)));
-    }
-    if (carried.items.len > 0) server.scheduleFrames();
-    if (failure) |err| return err;
+    try persistence.start(server, requests.items, reply, carried.items);
 }
 
 pub fn refreshConfiguration(output: *Output) void {
@@ -299,7 +254,13 @@ pub fn applyConfig(output: *Output) void {
                 defer mode_state.finish();
                 mode.setState(&mode_state);
                 if (transform_changed) mode_state.setTransform(wlTransform(configuredTransform(output.server, out)));
-                if (!out.testState(&mode_state) or !out.commitState(&mode_state)) {
+                // A different greeter account can change both timing and HDR.
+                // Negotiate the signal for the target mode in the same commit.
+                const accepted = if (output.server.greeter_mode)
+                    @import("hdr.zig").commitEnablingOutput(output, &mode_state)
+                else
+                    out.testState(&mode_state) and out.commitState(&mode_state);
+                if (!accepted) {
                     log.warn("output {s}: saved display mode rejected", .{out.name});
                 } else {
                     @import("gamma.zig").refresh(output);
@@ -328,7 +289,7 @@ pub fn applyConfig(output: *Output) void {
     restoreReconnectedWindows(output);
 }
 
-/// Automatic layout can move existing outputs when a neighbour changes size.
+/// Automatic layout can move existing outputs when a neighbor changes size.
 pub fn syncLayout(server: *Server) void {
     server.session_startup.refreshFrameWait();
     auto_place.arrange(server);

@@ -139,7 +139,7 @@ def settings_resize(scale):
                     footer = frame["y"] + frame["height"] - (box["y"] + box["height"])
                     assert footer == 1, ("footer height", footer)
                     # The ring is max(1, round(border * scale)) device pixels at the bottom
-                    # of the frame, so the body colour is certain only above it.
+                    # of the frame, so the body color is certain only above it.
                     ring = max(1, round(scale))
                     for y in range(join - 3, join - ring + 1):
                         pixel = image.getpixel((x, y))
@@ -155,14 +155,14 @@ def settings_resize(scale):
 
 
 def workspace_focus(scale):
-    """Focus colours both border paths, CSD input survives, and gaps have mode defaults."""
+    """Focus colors both border paths, CSD input survives, and gaps have mode defaults."""
     with tempfile.TemporaryDirectory(prefix="rediwm-workspace-borders-") as directory:
         tmp = Path(directory)
         build_client(tmp)
         wallpaper = tmp / "wallpaper.png"
         Image.new("RGB", (64, 64), (48, 50, 56)).save(wallpaper)
         live = tmp / "live"
-        live.write_text("ff101215\n")  # Colour only; configure replies still own size.
+        live.write_text("ff101215\n")  # Color only; configure replies still own size.
         config = (f'[compositor]\nxwayland = false\nwallpaper = "{wallpaper}"\n'
                   '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
                   '[theme]\nwindow_bg = "#101215"\nshadow = "#00000000"\n')
@@ -336,7 +336,7 @@ def run(scale, background=(48, 50, 56), chrome_alpha=0.98):
                     # One shape clips the client too: its bottom corners are
                     # transparent, so the wallpaper shows there (no shadow here),
                     # and a click on one reaches what is below. Interior
-                    # pixels next to the arc keep the client's colour.
+                    # pixels next to the arc keep the client's color.
                     for cx, cy in ((x, y + h - 1), (x + w - 1, y + h - 1)):
                         pixel = image.getpixel((round(cx * scale) if cx == x else round((cx + 1) * scale) - 1,
                                                 round((cy + 1) * scale) - 1))
@@ -350,7 +350,7 @@ def run(scale, background=(48, 50, 56), chrome_alpha=0.98):
                         hit = ipc.hit_test(cx + inward * 30, cy - 30)
                         assert hit["target_type"] == "window", ("client interior is not the window's", scale, hit)
                     # Straight borders and the surrounding wallpaper
-                    # bound every colour in an antialiased corner. The old
+                    # bound every color in an antialiased corner. The old
                     # straight-alpha interpolation overshot this by ~40 levels.
                     straight = [image.getpixel((round((x + w / 2) * scale), row))
                                 for edge in (y, y + h - 1)

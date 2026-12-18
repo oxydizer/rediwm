@@ -3,6 +3,7 @@
 //! (`pointer_down` is false). Window refit waits for that commit: doing it on
 //! every step configures every tiled and maximized client.
 
+const save_jobs = @import("../config_runtime/save_jobs.zig");
 const std = @import("std");
 const theme = @import("ui").theme;
 const text = @import("ui").text;
@@ -98,7 +99,7 @@ pub fn applyPreview(cc: *ControlCenter) void {
 
 fn previewChrome(server: *Server) void {
     text.setFontPreferences(theme.global.font, theme.global.mono_font, theme.global.font_rendering);
-    // The bar picks up colours and metrics. Windows stay where they are.
+    // The bar picks up colors and metrics. Windows stay where they are.
     server.previewTaskbarGeometry();
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |toplevel| toplevel.repaintTheme();
@@ -131,7 +132,7 @@ pub fn flush(cc: *ControlCenter) void {
     if (live.theme) @import("sections/appearance_themes.zig").saveThemeChange(server, live.theme_geometry);
     var committed = live.night_light;
     if (live.night_light) {
-        setting_save.saveNightLight(main.gpa, server.io, server.config.path, "temperature", server.config.night_light.temperature) catch |err| {
+        save_jobs.queue(server, setting_save.saveNightLight, .{ "temperature", server.config.night_light.temperature }, .{}) catch |err| {
             std.log.warn("could not save night_light temperature: {}", .{err});
         };
     }
@@ -152,7 +153,7 @@ pub fn flush(cc: *ControlCenter) void {
 
 fn saveKey(server: *Server, comptime key: []const u8) void {
     const value = @field(server.config.compositor, key);
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, value) catch |err| {
+    save_jobs.queue(server, setting_save.saveCompositor, .{ key, value }, .{}) catch |err| {
         std.log.warn("could not save {s}: {}", .{ key, err });
     };
 }

@@ -129,7 +129,8 @@ pub fn stepService(self: *App) void {
     if (!link.dirty and !link.reader.pending) return;
     link.dirty = false;
     var records: [16]io_service.JobRecord = undefined;
-    link.last_fetch = link.reader.fetch(handle, &records) catch |err| {
+    var cut_results: [records.len]?*@import("io_job_results.zig").Results = undefined;
+    link.last_fetch = link.reader.fetchWithCutResults(handle, &records, &cut_results) catch |err| {
         if (err == error.WindowClosed) app_requests.deinitPending(self);
         std.log.warn("Files job records unreadable: {s}", .{@errorName(err)});
         link.reader.pending = false;
@@ -138,9 +139,10 @@ pub fn stepService(self: *App) void {
     const fetched = link.last_fetch orelse return;
     if (fetched.resync) link.jobs.clear();
     for (records[0..fetched.count]) |record| link.jobs.apply(record);
-    for (records[0..fetched.count]) |record| {
+    for (records[0..fetched.count], cut_results[0..fetched.count]) |record, result| {
+        defer if (result) |owned| owned.destroy();
         if (record.origin_window_id != handle.window_id) continue;
-        if (app_transfers.onRecord(self, record)) continue;
+        if (app_transfers.onRecord(self, record, if (result) |owned| owned.items else &.{})) continue;
         if (@import("app_archives.zig").onRecord(self, record)) continue;
         if (!record.state.isTerminal()) continue;
         const deletion = link.take(record.submit_tag) orelse continue;
@@ -168,7 +170,7 @@ fn finishDeletion(self: *App, kind: io_service.DeletionKind, record: io_service.
             .trash => tr("Items moved to Trash"),
             .empty_trash => tr("Trash emptied"),
         }, false),
-        .cancelled => self.setStatusNotice(tr("Cancelled"), false),
+        .canceled => self.setStatusNotice(tr("Canceled"), false),
         else => failNotice(self, kind, record.error_code),
     }
     self.refresh();

@@ -1,11 +1,14 @@
 // Read the platform plugin's real QPalette, including the Qt6 Accent role, and
-// the frame colour Chromium's Qt mode derives from an active title bar.
+// the frame color Chromium's Qt mode derives from an active title bar.
 #include <QApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QImage>
 #include <QPainter>
 #include <QPalette>
 #include <QStyle>
 #include <QStyleOptionTitleBar>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <cstdio>
@@ -48,7 +51,32 @@ static void sample(const QPalette &p) {
     std::fflush(stdout);
 }
 
+// Qt's development files and the qt*ct command don't prove that the
+// platform theme is installed in the library paths of this Qt build.
+// Report a broken symlink too, so the palette test still fails for it.
+static int platformThemeFiles(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const auto relative = QStringLiteral("platformthemes/libqt6ct.so");
+#else
+    const auto relative = QStringLiteral("platformthemes/libqt5ct.so");
+#endif
+    QJsonArray roots;
+    QJsonArray candidates;
+    for (const QString &root : app.libraryPaths()) {
+        roots.append(root);
+        const QFileInfo plugin(QDir(root).filePath(relative));
+        if (plugin.exists() || plugin.isSymLink())
+            candidates.append(plugin.filePath());
+    }
+    const QJsonObject out{{"roots", roots}, {"candidates", candidates}};
+    std::puts(QJsonDocument(out).toJson(QJsonDocument::Compact).constData());
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && QByteArray(argv[1]) == "--platform-theme-files")
+        return platformThemeFiles(argc, argv);
     QApplication app(argc, argv);
     sample(app.palette());
     if (app.arguments().contains("--watch")) {

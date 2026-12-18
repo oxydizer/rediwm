@@ -27,7 +27,7 @@ fn nextBoundary(bytes: []const u8, pos: usize) usize {
 
 /// Prepares `data` for a cursor move: `extend` starts (or keeps) a selection
 /// anchored where the caret was, anything else drops the selection. Called by
-/// every motion below so the two behaviours stay in one place.
+/// every motion below so the two behaviors stay in one place.
 fn beginMove(data: *layout.TextInputData, extend: bool) void {
     if (extend) {
         if (data.selection_anchor == null) data.selection_anchor = data.cursor_pos;

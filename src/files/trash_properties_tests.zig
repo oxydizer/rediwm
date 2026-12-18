@@ -82,7 +82,7 @@ test "the window counts the Trash and draws a pack's trash artwork" {
     state.draw(cr, w, h, null, cfg, std.testing.io);
     c.cairo_surface_flush(surface);
 
-    // Centre of the icon tile: the pack's artwork, not the built-in glyph.
+    // Center of the icon tile: the pack's artwork, not the built-in glyph.
     const g = state.geometry(w, h);
     const x: usize = @intFromFloat(g.box.x + 24 + 32);
     const y: usize = @intFromFloat(g.box.y + 66 + @max(0, @as(f32, @floatFromInt((@import("ui").window_chrome.Metrics{}).titlebarHeight())) - 49) + 32);

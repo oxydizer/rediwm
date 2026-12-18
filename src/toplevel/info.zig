@@ -398,5 +398,5 @@ pub fn chromeAcceptsInput(buffer: *sn.Buffer, sx: *f64, sy: *f64) callconv(.c) b
     const py = @as(f32, @floatCast(local.y)) + 0.5;
     if (!toplevel.insideFrame(px, py)) return false;
 
-    return toplevel.onTitle(local.x, local.y);
+    return toplevel.controlAt(local.x, local.y) != null or toplevel.onTitle(local.x, local.y);
 }
