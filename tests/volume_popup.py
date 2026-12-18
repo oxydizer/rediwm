@@ -263,8 +263,19 @@ def run(scale, top, theme):
                     wait(lambda: ipc.get_shell_state().get("control_center", {}).get("category") == "audio", "Audio Settings link")
                     click_tray()
                     wait(opened, "mixer reopens after Settings")
-                    (tmp / "rediwm-config.toml").write_text(config.replace("xwayland = false", 'xwayland = false\ntaskbar_items = ["clock", "-volume"]'))
+                    layout = [
+                        "left:start", "left:windows", "right:capture", "right:tray", "~right:transfers",
+                        "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode",
+                        "~right:input_source", "-right:volume", "right:clock", "-right:power",
+                    ]
+                    updated = tmp / "rediwm-config.next.toml"
+                    updated.write_text(config.replace("xwayland = false",
+                                                       f"xwayland = false\ntaskbar_items = {json.dumps(layout)}"))
+                    updated.replace(tmp / "rediwm-config.toml")
                     ipc.reload_config()
+                    wait(lambda: all(item["name"] != "volume" for item in
+                                     ipc.get_shell_state()["taskbars"][0]["right_items"]),
+                         "Volume anchor disappeared from the taskbar")
                     wait(lambda: not opened(), "removing the anchor closes popup")
                     assert compositor.poll() is None
                 print(f"PASS: native volume mixer ({scale}x, {'top' if top else 'bottom'}, {theme})")
