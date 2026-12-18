@@ -381,9 +381,13 @@ def run():
                 manifest_path = replacement / "theme.toml"
                 manifest_path.write_text(manifest_path.read_text().replace('version = "1.0"', 'version = "2.0"').replace('window_bg = "#142850"', 'window_bg = "#204060"'))
                 ipc.action("theme.install", {"path": str(replacement), "replace": True})
-                tokens = ipc.action("get_theme")["tokens"]
+                def replacement_tokens():
+                    tokens = ipc.action("get_theme")["tokens"]
+                    expected = (32/255, 64/255, 96/255, 1)
+                    return tokens if all(abs(a - b) < .001 for a, b in zip(tokens["window_bg"], expected)) else None
+
+                tokens = wait_for(replacement_tokens, "installed theme replacement was not applied")
                 assert all(abs(a - b) < .001 for a, b in zip(tokens["accent"], [17/255, 34/255, 51/255, 1]))
-                assert all(abs(a - b) < .001 for a, b in zip(tokens["window_bg"], [32/255, 64/255, 96/255, 1]))
                 exported = tmp / "exported.rediwm-theme"
                 export_env = dict(env, REDIWM_CONFIG=str(tmp / "rediwm-config.toml"))
                 helper(export_env, "share", "exported", tmp / "rediwm-config.toml", tmp / "data/rediwm/themes/test-pack/wallpapers/test.png", tmp / "data/rediwm/themes/test-pack/logo.svg", exported)
