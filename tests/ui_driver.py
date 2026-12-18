@@ -633,6 +633,7 @@ class UIDriver:
         "playlist": "playlist",
         "status": "status_segments",
         "terminal": "terminal_controls",
+        "filmstrip": "filmstrip",
     }
 
     def _client_region(self, snapshot: Dict[str, Any], region: str) -> Optional[List[Dict[str, Any]]]:
@@ -653,7 +654,7 @@ class UIDriver:
     def _identity_matches(self, region: str, item: Dict[str, Any], identity: Any) -> bool:
         if isinstance(identity, dict):
             return all(item.get(k) == v for k, v in identity.items())
-        if region in ("entry", "audio_button"):
+        if region in ("entry", "audio_button", "filmstrip"):
             return item.get("name") == identity
         if region == "crumb":
             return item.get("index") == identity

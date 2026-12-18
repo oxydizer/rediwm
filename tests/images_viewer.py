@@ -8,6 +8,7 @@ import time
 import sys
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, ROOT
+from ui_driver import UIDriver
 from files_browser import wait_for
 
 
@@ -38,7 +39,7 @@ def run(scale):
                    XDG_CACHE_HOME=str(tmp / "cache"), XDG_STATE_HOME=str(tmp / "state"), REDIWM_CONFIG=str(config),
                    WLR_BACKENDS="headless", REDIWM_FILES_DEVICES="0", WLR_HEADLESS_OUTPUTS="1",
                    WLR_RENDERER=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
-                   REDIWM_SCALE=str(scale), DBUS_SESSION_BUS_ADDRESS="")
+                   REDIWM_SCALE=str(scale), REDIWM_IPC_AUTOMATION="1", DBUS_SESSION_BUS_ADDRESS="")
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("REDIWM_SOCKET", None)
         processes = []
@@ -55,6 +56,8 @@ def run(scale):
             sock = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
             display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
             with IPCClient(sock) as ipc:
+                ui = UIDriver(ipc)
+
                 def windows(app):
                     return [w for w in ipc.get_windows() if w["app_id"] == app]
 
@@ -73,13 +76,6 @@ def run(scale):
                 def expect_title(prefix):
                     return wait_for(lambda: (w := viewer()) and w["title"].startswith(prefix) and w,
                                     "viewer did not reach " + prefix)
-
-                def click_client(window, x, y):
-                    box = ipc.get_window_debug(window["id"])["client_box"]
-                    ipc.move_cursor(box["x"] + x, box["y"] + y)
-                    for pressed in (True, False):
-                        ipc.action('pointer_button', {"button": 272, "pressed": pressed})
-                    time.sleep(.15)
 
                 def capture(name):
                     time.sleep(.25)
@@ -166,10 +162,10 @@ def run(scale):
                 key(33, ctrl=True)
                 ipc.action('type_text', {"text": ".png"})
                 key(28)
-                file_box = ipc.get_window_debug(file_win["id"])["client_box"]
-                click_client(file_win, file_box["width"] - 152, 80)
-                key(108)
-                key(28)
+                ui.client_click(file_win, "sort")
+                ui.wait_client(file_win, lambda snap: (snap.get("menu") or {}).get("kind") == "sort",
+                               what="Files sort popup")
+                ui.client_click(file_win, {"menu": "name_desc"})
                 key(102)
                 key(57)
                 sorted_win = expect_title("f quote'\nline.png")
@@ -190,12 +186,21 @@ def run(scale):
                 # Maximizing expands the filmstrip to both canvas edges. Click
                 # its far-right tile, which used to be empty centered padding.
                 ipc.maximize(win["id"])
-                time.sleep(.6)
+                wait_for(lambda: (current := viewer()) and current["id"] == win["id"] and current["is_maximized"],
+                         "standalone Images Viewer did not maximize")
+                ipc.wait_for("window_geometry_settled", window_id=win["id"])
                 key(107)
                 key(105)
                 expect_title("e palette.png")
-                box = ipc.get_window_debug(win["id"])["client_box"]
-                click_client(win, box["width"] - 24, box["height"] - 74)
+                filmstrip = ui.client_snapshot(win)
+                target = {"filmstrip": "f quote'\nline.png"}
+                last = ui.client_locate(win, target, snapshot=filmstrip)["rect"]
+                first = ui.client_locate(win, {"filmstrip": "a landscape.png"}, snapshot=filmstrip)["rect"]
+                assert filmstrip["width"] == ipc.get_window_debug(win["id"])["client_box"]["width"]
+                right_gap = filmstrip["width"] - (last["x"] + last["w"])
+                assert 0 < right_gap < 24 and abs(first["x"] - right_gap) <= 1, (first, last, right_gap)
+                assert all(tile["rect"]["x"] <= last["x"] for tile in filmstrip["filmstrip"]), filmstrip
+                ui.client_click(win, target, at={"x": .9, "y": .5})
                 expect_title("f quote'\nline.png")
                 # Return through the recent-image cache and restore sizing.
                 key(102)

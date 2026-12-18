@@ -208,6 +208,7 @@ pub const App = struct {
     pub const cursorName = app_render.cursorName;
     pub const render = app_render.render;
 
+    pub const inspectionSnapshot = @import("app_inspection.zig").snapshot;
     pub const onLoop = app_host.onLoop;
     pub const pollFds = app_host.pollFds;
     pub const timeoutMs = app_host.timeoutMs;

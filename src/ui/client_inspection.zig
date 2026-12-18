@@ -134,6 +134,8 @@ pub const Snapshot = struct {
     playlist_close: ?Rect = null,
     status_segments: []const Control = &.{},
     terminal_controls: []const Control = &.{},
+    /// Images Viewer: only thumbnails with live pointer targets, named by displayed filename.
+    filmstrip: []const Entry = &.{},
     menu: ?MenuState = null,
     dialog: ?DialogState = null,
     chooser: ?ChooserState = null,
