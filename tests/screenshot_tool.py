@@ -10,18 +10,19 @@ import tempfile
 import time
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 
-PICKER_WIDTH = 400
-PICKER_BUTTON_X = {"screenshot": 56, "video": 161, "monitor": 281, "cancel": 374}
+PICKER_PANEL = "capture_picker"
 
 # Screenshot-YYYY-MM-DD_HH-MM-SS.png, with the collision suffix before the
 # extension when a same-second capture or an existing file took the name.
 SHOT_NAME = re.compile(r"^Screenshot-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d{3})?\.png$")
 
 
-def picker_button_x(logical_width, button):
-    return max(0, (logical_width - PICKER_WIDTH) // 2) + PICKER_BUTTON_X[button]
+def click_picker_button(ipc, identity):
+    """Click the live toolbar without knowing its width, position or labels."""
+    return UIDriver(ipc).panel_click(PICKER_PANEL, identity)
 
 
 def screenshot_shortcut(ipc):
@@ -64,6 +65,7 @@ def run(scale, displays="1"):
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
 
                 output = ipc.get_outputs()[-1]
+                ui = UIDriver(ipc)
                 def move(x, y):
                     ipc.move_cursor(x, y, output=output["name"])
                 move(200, 200)
@@ -76,6 +78,13 @@ def run(scale, displays="1"):
                 def open_picker():
                     screenshot_shortcut(ipc)
                     ipc.wait_for_frame()
+                    box = ui.panel_target(PICKER_PANEL, "cancel")["global_box"]
+                    assert output["x"] <= box["x"] < output["x"] + output["logical_width"], (box, output)
+                    assert output["y"] <= box["y"] < output["y"] + output["logical_height"], (box, output)
+
+                def picker_closed():
+                    return not next(panel["open"] for panel in ipc.list_panels()["panels"]
+                                    if panel["name"] == PICKER_PANEL)
 
                 def click(x, y):
                     move(x, y)
@@ -128,18 +137,22 @@ def run(scale, displays="1"):
                 ipc.pointer_button(273, False)
                 assert len(files()) == 1
                 open_picker()
-                click(picker_button_x(round(clean.width / scale), "cancel"), 45)
+                click_picker_button(ipc, "cancel")
+                assert picker_closed(), "Cancel did not close the picker"
                 assert len(files()) == 1
 
                 # Wait for the success toast to leave before comparing full output.
                 time.sleep(4)
                 before_full = image("before-full")
                 open_picker()
-                width = round(clean.width / scale)
-                click(picker_button_x(width, "video"), 45)
-                click(picker_button_x(width, "screenshot"), 45)
+                assert ui.panel_target(PICKER_PANEL, "screenshot")["selected"]
+                click_picker_button(ipc, "video")
+                assert ui.panel_target(PICKER_PANEL, "video")["selected"]
+                click_picker_button(ipc, "screenshot")
+                assert ui.panel_target(PICKER_PANEL, "screenshot")["selected"]
                 assert len(files()) == 1 and not (tmp / "Videos").exists(), "mode buttons started a capture"
-                click(picker_button_x(width, "monitor"), 45)
+                click_picker_button(ipc, "monitor")
+                assert picker_closed(), "Full Screen did not close the picker"
                 wait_for(lambda: len(files()) == 2, "Full Screen was not saved")
                 full = next(p for p in files() if p != region)
                 wait_for(lambda: clipboard_matches(full), "full-screen clipboard differs from PNG")

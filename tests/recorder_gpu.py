@@ -16,7 +16,7 @@ from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from memory_retention import drm_memory
 from recording import (build_failpoints, build_timings, expected_backend, probe,
                        recording_shortcut, run_dmabuf_vaapi, timing_stats)
-from screenshot_tool import picker_button_x, wait_for
+from screenshot_tool import click_picker_button, wait_for
 
 
 def packet_data(movie):
@@ -147,7 +147,7 @@ def run_gpu_capture():
                 start = Path(log.name).stat().st_size
                 videos = tmp / "Videos"
                 recording_shortcut(ipc)
-                ipc.click_at(picker_button_x(screen.width, "monitor"), 45)
+                click_picker_button(ipc, "monitor")
                 wait_for_capture_sessions(ipc, 1, "managed recorder did not start")
                 wait_for(lambda: next(videos.glob("*.part-*"), None), "managed recorder received no frames")
                 for position in range(6):
