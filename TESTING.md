@@ -21,6 +21,15 @@ Run `python3 tests/ui_panel_targets.py` for the resolver checks, then
 `python3 tests/ui_panel_targets.py --live` after a Debug build to verify
 Start clicks and typing with a bottom taskbar at 1× and a left taskbar at 1.5×.
 
+For Start and Launcher window cards, identify the target with its IPC window
+ID: `drill_window_<id>`, `drill_window_<id>_float`, or
+`drill_window_<id>_close`. The app row uses its desktop file ID, and the
+drill-down actions use IDs such as `drill_action_close_all`. Read the live
+tree before each click; rim tests still take points from the identified
+card's bounds because rim geometry is under test. Run the two suites with
+`python3 tests/start_menu.py --window-band-only` and
+`python3 tests/start_menu.py --launcher-window-cards-only`.
+
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and
 keyboard input at scales 1 and 1.5.

@@ -122,6 +122,7 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
         const detail = a.dupe(u8, view.detail(&buf, workspace, if (spaces.active and spaces.tiles(top.workspace_id)) auto_tiling.isFloating(top) else null, top.minimized, top == focused)) catch return null;
         ids.append(a, top.id) catch return null;
         windows.append(a, .{
+            .id = top.id,
             .title = a.dupe(u8, if (top.title().len > 0) top.title() else result.name) catch return null,
             .detail = detail,
             .focused = top == focused,

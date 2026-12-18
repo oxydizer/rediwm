@@ -141,6 +141,7 @@ pub fn itemFor(menu: *StartMenu, windows: *const Windows, index: usize, in_list:
     const count = if (entry) |found| windows.count(found.id, found.startup_wm_class) else 0;
     return .{
         .index = index,
+        .desktop_id = if (entry) |app| app.id else null,
         .name = result.name,
         // The All list names a category; search results say what the app is.
         .detail = if (!in_list) "" else if (menu.model.query.items.len == 0 and entry != null)

@@ -603,6 +603,8 @@ pub const Widget = struct {
 
     // --- Widget identity ---
     name: ?[]const u8 = null,
+    /// Optional stable widget-tree identity and path segment, independent of the layout name.
+    automation_id: ?[]const u8 = null,
     kind: WidgetKind,
     children: []Widget = &.{},
     /// Optional artwork above this widget's background and below its children.
