@@ -21,7 +21,9 @@ def run(scale):
                    WLR_RENDERER_ALLOW_SOFTWARE="1", LANG="C", LC_ALL="C")
         compositor, log = spawn_compositor(
             tmp, scale=str(scale), env_extra=env,
-            config_content='[compositor]\nxwayland = false\nfocus_zoom = "keep"\n[animations]\nenabled = false\n',
+            config_content=('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
+                            '[animations]\nenabled = false\n'
+                            '[theme]\napp_bg = "#193151"\nwindow_fg = "#f0d86a"\n'),
             binary=os.environ.get("REDIWM_TEST_BINARY"))
         app = None
         try:
@@ -63,9 +65,16 @@ def run(scale):
 
                 def initial_readout():
                     frame = readout()
-                    # The window can be mapped before the first glyph is
-                    # presented. Do not use a blank screenshot as zero.
-                    return frame if any(low != high for low, high in frame.getextrema()) else None
+                    # A mapped window can still show desktop pixels until its
+                    # first buffer arrives. Require both fixture colors.
+                    background = frame.getpixel((2, frame.height // 2))
+                    if any(abs(actual - expected) > 3 for actual, expected in zip(background, (25, 49, 81))):
+                        return None
+                    foreground = (240, 216, 106)
+                    return frame if any(
+                        all(abs(actual - expected) <= 8 for actual, expected in zip(pixel, foreground))
+                        for pixel in frame.getdata()
+                    ) else None
 
                 zero = wait_for(initial_readout, "initial zero was not painted")
 
