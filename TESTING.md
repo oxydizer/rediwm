@@ -37,7 +37,12 @@ prompts expose `desktop_delete/close`, `cancel`, `confirm`, and `permanent`
 (when present). The tree reports current projected bounds and rejects
 obscured controls. Run `python3 tests/desktop_icons.py` and repeat with
 `--dialog-order leading`. Keep icon placement, drag, and rubber-band geometry
-checks separate from popup control targeting.
+checks separate from popup control targeting. The `desktop_icons` panel
+uses `home` and `trash` for built-ins, and `file_<encoded path>` for files
+and folders (unpadded URL-safe Base64 of the absolute path bytes).
+A volume uses its current mount ID and encoded path. The icon tree reads
+the real input cell, including fixed or camera-projected placement.
+Re-read it after a move or rename; a rename gives the icon a new path ID.
 
 Run `python3 tests/settings_layout.py` for Settings card reflow, independent
 sidebar scrolling, search in collapsed sections, editable slider values and

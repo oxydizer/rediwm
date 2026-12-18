@@ -1,10 +1,10 @@
-//! Desktop popup controls: inspect the same geometry that handles seat input.
+//! Desktop icons and popup controls: inspect the same geometry that handles seat input.
 const std = @import("std");
 const Desktop = @import("../desktop/embedded.zig").Desktop;
 const protocol = @import("protocol.zig");
 const scene = @import("../scene_data.zig");
 
-pub const Panel = enum { desktop_menu, desktop_inline, desktop_delete };
+pub const Panel = enum { desktop_menu, desktop_inline, desktop_delete, desktop_icons };
 
 pub fn panelForPath(path: []const u8) ?Panel {
     const prefix = path[0 .. std.mem.indexOfScalar(u8, path, '/') orelse path.len];
@@ -36,13 +36,14 @@ fn globalBox(desktop: *const Desktop, bounds: Bounds) protocol.RectData {
     return .{ .x = round(origin.x), .y = round(origin.y), .width = round(end.x) - round(origin.x), .height = round(end.y) - round(origin.y) };
 }
 
-fn centerHits(desktop: *Desktop, bounds: Bounds, box: protocol.RectData) bool {
+fn centerHits(desktop: *Desktop, bounds: Bounds, box: protocol.RectData, icon_index: ?usize) bool {
     // Use the same rounded center as click_widget. A covered or clipped
-    // popup must not send a click to the window in front of it.
+    // control must not send a click to the window in front of it.
     const x = @round(@as(f64, @floatFromInt(box.x)) + @as(f64, @floatFromInt(box.width)) * 0.5);
     const y = @round(@as(f64, @floatFromInt(box.y)) + @as(f64, @floatFromInt(box.height)) * 0.5);
     return switch (scene.hitTest(desktop.server, x, y)) {
-        .desktop => |hit| hit.desktop == desktop and bounds.contains(hit.x, hit.y),
+        .desktop => |hit| hit.desktop == desktop and bounds.contains(hit.x, hit.y) and
+            (if (icon_index) |index| desktop.app.hit(hit.x, hit.y) == index else true),
         else => false,
     };
 }
@@ -55,10 +56,16 @@ const Builder = struct {
     allocator: std.mem.Allocator,
 
     fn add(self: Builder, name: []const u8, role: []const u8, bounds: Bounds) !void {
+        return self.addNode(name, role, bounds, null);
+    }
+
+    fn addNode(self: Builder, name: []const u8, role: []const u8, bounds: Bounds, icon_index: ?usize) !void {
         const box = globalBox(self.desktop, bounds);
         const left = round(bounds.x - self.root.x);
         const top = round(bounds.y - self.root.y);
         const visible = box.width > 0 and box.height > 0;
+        const app = &self.desktop.app;
+        const blocked = icon_index != null and (app.menu or app.edit != .none or app.dragging);
         try self.nodes.append(self.allocator, .{
             .id = self.nodes.items.len + 1,
             .parent_index = 0,
@@ -74,7 +81,9 @@ const Builder = struct {
             },
             .global_box = box,
             .visible = visible,
-            .clipped = visible and !centerHits(self.desktop, bounds, box),
+            .clipped = visible and !blocked and !centerHits(self.desktop, bounds, box, icon_index),
+            .is_disabled = blocked,
+            .selected = if (icon_index) |index| app.icons.items[index].selected else null,
         });
     }
 };
@@ -85,15 +94,21 @@ pub fn build(
     nodes: *std.ArrayList(protocol.WidgetNodeData),
     allocator: std.mem.Allocator,
 ) !bool {
-    if (desktop.output == null or desktop.overlay_rect == null or !desktop.overlay.node.visible()) return false;
+    if (desktop.output == null) return false;
     const app = &desktop.app;
     const active = switch (panel) {
         .desktop_menu => app.menu,
         .desktop_inline => app.editingName(),
         .desktop_delete => app.edit == .trash,
+        .desktop_icons => desktop.tree.node.visible(),
     };
     if (!active) return false;
-    const root = Bounds.fromGrid(app.promptRect() orelse return false);
+    const root = if (panel == .desktop_icons)
+        Bounds.fromGrid(.{ .x = 0, .y = 0, .w = app.geometry.w, .h = app.geometry.h })
+    else blk: {
+        if (desktop.overlay_rect == null or !desktop.overlay.node.visible()) return false;
+        break :blk Bounds.fromGrid(app.promptRect() orelse return false);
+    };
     const name = @tagName(panel);
     const box = globalBox(desktop, root);
     try nodes.append(allocator, .{
@@ -107,6 +122,14 @@ pub fn build(
     });
     const builder: Builder = .{ .desktop = desktop, .panel = panel, .root = root, .nodes = nodes, .allocator = allocator };
     switch (panel) {
+        .desktop_icons => {
+            for (app.icons.items, 0..) |icon, index| {
+                // Removed icons may still be fading, but they no longer accept input.
+                if (icon.removed != null or !app.valid(icon.cell)) continue;
+                const identity = try iconIdentity(allocator, icon.item);
+                try builder.addNode(identity, "desktop_icon", Bounds.fromGrid(app.geometry.rect(icon.cell)), index);
+            }
+        },
         .desktop_menu => {
             const entries = @import("../desktop/app_actions.zig").menuEntries(app);
             const count = @min(entries.len, app.menu_layout.count);
@@ -133,4 +156,17 @@ pub fn build(
         },
     }
     return true;
+}
+
+// Encode path bytes, not the visible label or the icon's current cell. The
+// URL-safe alphabet keeps even non-UTF-8 names within one IPC path segment.
+fn iconIdentity(allocator: std.mem.Allocator, item: @import("../desktop/watcher.zig").Item) ![]const u8 {
+    if (item.builtin != .none) return @tagName(item.builtin);
+    const encoder = std.base64.url_safe_no_pad.Encoder;
+    const path_bytes = try allocator.alloc(u8, encoder.calcSize(item.path.len));
+    const encoded_path = encoder.encode(path_bytes, item.path);
+    if (item.volume) |volume| {
+        return std.fmt.allocPrint(allocator, "volume_{d}_{s}", .{ volume.target.mount_id, encoded_path });
+    }
+    return std.fmt.allocPrint(allocator, "file_{s}", .{encoded_path});
 }

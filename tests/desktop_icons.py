@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The compositor-drawn desktop: inotify, input, transfers and persistence on an isolated headless output."""
 import argparse
+import base64
+import math
 import json
 import os
 from pathlib import Path
@@ -11,7 +13,7 @@ import time
 import tomllib
 from PIL import Image, ImageChops
 from ipc_client import IPCClient
-from ui_driver import UIDriver
+from ui_driver import PanelTargetError, UIDriver
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,6 +110,36 @@ def run(new_file_only=False, dialog_order="trailing"):
                 button(True,code)
                 button(False,code)
                 time.sleep(.12)
+            def icon_id(target):
+                if isinstance(target, Path):
+                    path = base64.urlsafe_b64encode(os.fsencode(target)).decode("ascii").rstrip("=")
+                    return "file_" + path
+                return target  # Typed Home and Trash IDs, independent of localization.
+
+            def icon_box(target):
+                return ui.panel_target("desktop_icons", icon_id(target))["global_box"]
+
+            def box_center(box):
+                return (math.floor(box["x"] + box["width"] / 2 + .5),
+                        math.floor(box["y"] + box["height"] / 2 + .5))
+
+            def icon_click(target, code=272):
+                ui.panel_click("desktop_icons", icon_id(target), button=code)
+                time.sleep(.12)
+
+            def double_click_icon(target):
+                icon_click(target)
+                time.sleep(.05)
+                icon_click(target)
+
+            def drag_icon_by_row(target, rows):
+                # The destination is an empty grid cell; use the current
+                # projected height rather than a fixed row pitch.
+                box = icon_box(target)
+                x, y = box_center(box)
+                move(x,y);button(True);time.sleep(.18)
+                move(x,y + rows * box["height"]);time.sleep(.05);button(False)
+
             def menu(identity):
                 ui.panel_click("desktop_menu", identity)
                 action("wait_for_frame")
@@ -181,9 +213,11 @@ def run(new_file_only=False, dialog_order="trailing"):
             launcher=desktop/'Launch.desktop'
             marker=tmp/'launched'
             launcher.write_text('[Desktop Entry]\nType=Application\nName=Launch Test\nIcon=folder\nExec=touch "'+str(marker)+'" %U\n')
-            time.sleep(.5)
+            identity = icon_id(launcher)
+            wait_for(lambda: any(node.get("semantic_id") == identity
+                                 for node in ui.widgets("desktop_icons")), "launcher not published in widget tree")
             # Like a download, it is not executable: it shows as the file it is and never runs.
-            click(1200,60);time.sleep(.05);click(1200,60)
+            double_click_icon(launcher)
             time.sleep(.8)
             assert not marker.exists(), 'an untrusted desktop launcher ran'
             # The Desktop notification covers the launcher while hovered.
@@ -193,7 +227,7 @@ def run(new_file_only=False, dialog_order="trailing"):
                 wait_for(lambda: not action('get_notifications')['Notifications']['toasts'], 'toast still visible')
             dismiss_toasts()
             # Allow Launching, the last row of its menu, marks it executable.
-            click(1200,60,273)
+            icon_click(launcher,273)
             menu("allow_launching")
             wait_for(lambda: os.access(launcher, os.X_OK), 'Allow Launching did not mark the launcher executable')
             click(600,400)
@@ -209,7 +243,7 @@ def run(new_file_only=False, dialog_order="trailing"):
                 time.sleep(1.4)
                 fixed_zoom=capture('icons-fixed-'+str(percent))
                 assert difference(icons,fixed_zoom).crop((0,0,1280,660)).getbbox() is None, 'fixed icons scaled with camera'
-            click(1200,60);time.sleep(.05);click(1200,60)
+            double_click_icon(launcher)
             wait_for(marker.exists,'fixed icon click after pan did not launch')
             marker.unlink()
             action('set_camera', {'x': 0, 'y': 0})
@@ -241,17 +275,15 @@ def run(new_file_only=False, dialog_order="trailing"):
                 assert box and all(abs(a-b)<=2 for a,b in zip(box,expected)), ('icon projection mismatch',percent,box,expected)
             def project(x,y):
                 return (round((x-cam['x'])*z), round((y-cam['y'])*z))
-            upper = project(1200,60)
-            lower = project(1200,180)
-            click(*upper);time.sleep(.05);click(*upper)
+            double_click_icon(launcher)
             wait_for(marker.exists,'zoomed double click did not launch')
             marker.unlink()
             time.sleep(.45)
-            move(*upper);button(True);time.sleep(.18);move(*lower);time.sleep(.05);button(False)
+            drag_icon_by_row(launcher, 1)
             layout=tmp/'config/rediwm-desktop/layout.toml'
             wait_for(lambda: layout.exists() and 'cell_row = 1' in layout.read_text(),'zoomed drag did not persist')
             time.sleep(.45)
-            move(*lower);button(True);time.sleep(.18);move(*upper);time.sleep(.05);button(False)
+            drag_icon_by_row(launcher, -1)
             wait_for(lambda: 'cell_row = 0' in layout.read_text(),'zoomed drag back did not persist')
             move(0,0)
             action('set_zoom',{'percent':100})
@@ -261,16 +293,16 @@ def run(new_file_only=False, dialog_order="trailing"):
                 lambda: all(abs(action('get_camera')['Camera'][axis]) <= 1
                             for axis in ('x','y')),
                 'camera did not return to origin')
-            click(1200,60)
+            icon_click(launcher)
             selected=capture('selected')
             assert difference(icons,selected).getbbox(), 'selection did not draw'
-            click(1200,60)
+            icon_click(launcher)
             time.sleep(.05)
-            click(1200,60)
+            icon_click(launcher)
             wait_for(marker.exists,'double click did not launch')
             # Drag one cell down, then check persisted layout and restart.
             time.sleep(.45)
-            move(1200,60);button(True);time.sleep(.18);move(1200,180);time.sleep(.05);button(False)
+            drag_icon_by_row(launcher, 1)
             layout=tmp/'config/rediwm-desktop/layout.toml'
             wait_for(lambda: layout.exists() and 'cell_row = 1' in layout.read_text(),'drag did not persist')
             set_desktop(False);time.sleep(.3);set_desktop(True)
@@ -288,7 +320,7 @@ def run(new_file_only=False, dialog_order="trailing"):
             time.sleep(.4)
             key(1)
             # Reacquiring focus after Escape must allow keyboard activation.
-            click(1200,180)
+            icon_click(launcher)
             marker.unlink()
             key(28)
             wait_for(marker.exists,'keyboard focus not reacquired')
@@ -302,7 +334,7 @@ def run(new_file_only=False, dialog_order="trailing"):
             action('set_window_size',{'id':cover_id,'width':800,'height':500})
             action('move_window_to',{'id':cover_id,'x':240,'y':100})
             time.sleep(.4)
-            click(1200,180,273)
+            icon_click(launcher,273)
             covered=capture('covered-before-trash')
             menu("move_to_trash")  # The row is in a clamped context menu.
             prompt=capture('trash-above-window')
@@ -318,7 +350,7 @@ def run(new_file_only=False, dialog_order="trailing"):
             assert cam['zoom_percent'] == 70, cam
             z = .7
             dialog_region = (*project(400,250), *project(880,440))
-            click(*project(1200,180),273)
+            icon_click(launcher,273)
             zoom_covered=capture('zoom-covered-before-trash')
             menu("move_to_trash")
             zoom_prompt=capture('zoom-trash-above-window')
@@ -337,7 +369,7 @@ def run(new_file_only=False, dialog_order="trailing"):
                 'camera did not return to origin')
             cover.terminate();cover.wait(timeout=3);processes.remove(cover)
             wait_for(lambda: not action('windows')['Windows'], 'cover window did not close')
-            click(1200,180)
+            icon_click(launcher)
             # Shared deletion dialog: close and cancel preserve the selected file.
             key(111)
             preview = capture('delete-dialog')
@@ -378,7 +410,7 @@ def run(new_file_only=False, dialog_order="trailing"):
             for name in ('Trash A.txt', 'Trash B.txt'):
                 (desktop/name).write_text('trash fixture')
             time.sleep(.5)
-            click(1200,60)
+            icon_click(desktop/'Trash A.txt')
             action('key',{'keycode':29,'pressed':True});key(30);action('key',{'keycode':29,'pressed':False})
             trash_failure.touch()
             key(111)
@@ -423,7 +455,7 @@ def run(new_file_only=False, dialog_order="trailing"):
             for name, region in regions.items():
                 assert delta.crop(region).getbbox() is None, f'{name} remained highlighted'
             key(1)
-            click(1200,60)
+            icon_click(desktop/'Alpha.txt')
             before_rename=capture('before-rename')
             key(60) # F2 selects the stem, leaving the extension intact.
             editor=capture('rename-editor')
@@ -432,7 +464,14 @@ def run(new_file_only=False, dialog_order="trailing"):
             action('type_text',{'text':'Preview'})
             inline("confirm")  # Checkmark is outside the text field.
             wait_for(lambda: (desktop/'Preview.txt').exists(), 'confirm button did not preserve the extension')
-            time.sleep(.3)
+            wait_for(lambda: any(node.get("semantic_id") == icon_id(desktop/'Preview.txt')
+                                 for node in ui.widgets("desktop_icons")), "rename not published in widget tree")
+            try:
+                icon_box(desktop/'Alpha.txt')
+            except PanelTargetError as exc:
+                assert "not found by path or semantic ID" in str(exc), exc
+            else:
+                raise AssertionError("old Desktop icon identity survived rename")
             key(60)
             action('type_text',{'text':'Canceled'})
             inline("cancel")
@@ -442,10 +481,13 @@ def run(new_file_only=False, dialog_order="trailing"):
             action('type_text',{'text':'Escaped'})
             key(1)
             assert (desktop/'Preview.txt').exists(), 'Escape renamed the file'
-            click(1200,60)
+            icon_click(desktop/'Preview.txt')
             key(60)
             # Clicking and dragging selects text without moving the icon.
-            move(1048,116);button(True);move(1198,116);button(False)
+            field = ui.panel_target("desktop_inline", "name")["global_box"]
+            field_y = field["y"] + field["height"] // 2
+            move(field["x"] + 2,field_y);button(True)
+            move(field["x"] + field["width"] - 2,field_y);button(False)
             action('type_text',{'text':'Dragged.txt'})
             key(28)
             wait_for(lambda: (desktop/'Dragged.txt').exists(), 'pointer selection did not replace the whole filename')
@@ -463,7 +505,7 @@ def run(new_file_only=False, dialog_order="trailing"):
             action('type_text',{'text':'Renamed.txt'})
             key(28)
             wait_for(lambda: (desktop/'Renamed.txt').exists(),'inline rename failed')
-            click(1200,280);time.sleep(.05);click(1200,280)
+            double_click_icon(desktop/'Folder')
             wait_for(files_marker.exists,'folder did not open rediwm-files')
             assert files_marker.read_text()==str(desktop/'Folder')
             # Creation is deferred until the inline editor is confirmed.
@@ -603,10 +645,7 @@ def run(new_file_only=False, dialog_order="trailing"):
                 return None
 
             wait_for(lambda: icon_cell(destination) is not None, 'pasted icon has no saved position')
-            before_col, before_row = icon_cell(destination)
-            columns = (1280 - 32) // 96
-            start_x = (2 * (columns - 1 - before_col) + 1) * 1280 // (2 * columns)
-            start_y = 12 + before_row * 112 + 56
+            start_x, start_y = box_center(icon_box(destination))
             assert start_x > 600, 'crossing fixture must start outside the client window'
             assert 150 <= 240 < 410, 'crossing fixture must end inside the client window'
             move(start_x,start_y);button(True);time.sleep(.18);move(240,240);time.sleep(.1);button(False)
@@ -705,26 +744,26 @@ def run(new_file_only=False, dialog_order="trailing"):
                 for window in action('windows')['Windows']:
                     if window['app_id']=='rediwm-files': action('close_window', {'id': window['id']})
                 wait_for(lambda: not action('windows')['Windows'], 'Files did not close')
-            click(48,60,273);menu("open")
+            icon_click("home",273);menu("open")
             wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(home), 'Home context-menu click did not open Home')
             close_files()
             files_marker.unlink()
-            click(48,172,273);menu("open")
+            icon_click("trash",273);menu("open")
             wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(trash_dir), 'Trash context-menu click did not open Trash')
             close_files()
             real_files.unlink()
             files_marker.unlink()
             # Home now offers Open and Properties; two Down presses wrap to Open.
-            click(48,60,273);key(108);key(108);key(28)
+            icon_click("home",273);key(108);key(108);key(28)
             wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(home), 'Home menu should wrap from Properties to Open')
             files_marker.unlink()
-            click(48,172,273);key(108);key(108);key(108);key(28)
+            icon_click("trash",273);key(108);key(108);key(108);key(28)
             wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(trash_dir), 'Trash menu should wrap from Properties to Open')
             files_marker.unlink()
             # Properties is the Files window for the Trash itself: items and size, no permissions.
             card=(430,230,850,450)
             def trash_properties(name):
-                click(48,172,273);menu("properties")
+                icon_click("trash",273);menu("properties")
                 time.sleep(.5)
                 return capture(name)
             before_properties = capture('before-trash-properties')
@@ -742,12 +781,12 @@ def run(new_file_only=False, dialog_order="trailing"):
             trashed_file=trash_dir/'empty-trash.txt';trashed_file.write_text('fixture')
             metadata = trash_info/'empty-trash.txt.trashinfo'
             metadata.write_text('[Trash Info]\nPath=/fixture/empty-trash.txt\nDeletionDate=2026-01-01T00:00:00\n')
-            click(48,172,273);menu("empty_trash")
+            icon_click("trash",273);menu("empty_trash")
             time.sleep(.2)
             assert trashed_file.exists(), 'Desktop emptied Trash before confirmation'
             key(1)
             assert trashed_file.exists(), 'Canceling Empty Trash deleted contents'
-            click(48,172,273);menu("empty_trash")
+            icon_click("trash",273);menu("empty_trash")
             time.sleep(.2)
             assert trashed_file.exists(), 'Clicking Empty Trash bypassed confirmation'
             delete("confirm")  # Resolve the destructive action in either footer order.
