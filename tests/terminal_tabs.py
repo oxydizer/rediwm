@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-from ipc_client import stop_process
+from ipc_client import IPCError, stop_process
 from screenshot_tool import screenshot_shortcut
 from terminal_menu import click_titlebar_option, open_titlebar_menu
 from xwayland_support import wait_for
@@ -160,8 +160,25 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
     ipc.wait_for("window_geometry_settled", window_id=detached)
     ipc.action("reset_camera")
     ipc.wait_for_frame()
-    ipc.drag(*tab_point(detached, "tab/1"), *tab_point(original, "tab/1"))
-    ipc.wait_for("window_closed", window_id=detached)
+    source = tab_point(detached, "tab/1")
+    target = tab_point(original, "tab/1")
+    # Establish the strip drag before leaving it vertically. A single
+    # diagonal jump can cross the source strip before the grab engages.
+    ipc.move_cursor(*source)
+    ipc.wait_for_frame()
+    ipc.pointer_button(272, True)
+    try:
+        ipc.move_cursor(source[0] + 14, source[1])
+        ipc.wait_for_frame()
+        ipc.move_cursor(*target)
+        ipc.wait_for_frame()
+    finally:
+        ipc.pointer_button(272, False)
+    try:
+        ipc.wait_for("window_closed", window_id=detached)
+    except IPCError as error:
+        raise AssertionError(("terminal tab did not rejoin", source, target,
+                              ipc.hit_test(*target), windows())) from error
     wait_title(original, "live tab")
     ipc.focus_window(original)
     ipc.wait_for("window_focused", window_id=original)
