@@ -19,8 +19,6 @@ const scrollbar = @import("ui").widgets.scrollbar;
 const IconId = @import("ui").layout.IconId;
 const a = @import("app.zig").a;
 const toolbar_buttons = @import("app.zig").toolbar_buttons;
-const toolbar_button_y = @import("app.zig").toolbar_button_y;
-const toolbar_button_h = @import("app.zig").toolbar_button_h;
 
 fn drawContentGlow(
     cr: *c.api.cairo_t,
@@ -442,10 +440,11 @@ pub fn renderToolbar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_stroke(cr);
 
     for (toolbar_buttons) |item| {
-        const x = item.x;
-        const y = toolbar_button_y;
-        const w = item.w;
-        const h = toolbar_button_h;
+        const bounds = item.rect();
+        const x = bounds.x;
+        const y = bounds.y;
+        const w = bounds.w;
+        const h = bounds.h;
         switch (item.act) {
             .toggle_sidebar => self.renderButtonIcon(cr, x, y, w, h, .view_grid, tr("Toggle sidebar"), item.act),
             .prev_page => self.renderButtonText(cr, x, y, w, h, "◀", item.act),

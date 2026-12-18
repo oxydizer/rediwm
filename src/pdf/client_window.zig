@@ -15,6 +15,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
     switch (event) {
         .global => |global| {
             const iface = std.mem.span(global.interface);
+            self.inspection.bind(registry, global.name, iface, global.version);
             self.cursor.bind(registry, global.name, iface, global.version);
             if (std.mem.eql(u8, iface, "wl_compositor")) {
                 self.compositor = registry.bind(global.name, wl.Compositor, @min(global.version, 5)) catch null;

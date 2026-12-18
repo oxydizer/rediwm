@@ -13,8 +13,7 @@ const ui_theme = @import("ui").theme;
 const Action = @import("app.zig").Action;
 const a = @import("app.zig").a;
 const toolbar_buttons = @import("app.zig").toolbar_buttons;
-const toolbar_button_y = @import("app.zig").toolbar_button_y;
-const toolbar_button_h = @import("app.zig").toolbar_button_h;
+const shellRect = @import("app.zig").shellRect;
 
 pub fn buttonProximity(
     self: *const App,
@@ -33,12 +32,7 @@ pub fn buttonProximity(
         if (item.act != action) continue;
 
         return button_widget.sampleProximity(
-            .{
-                .x = @floatCast(item.x),
-                .y = @floatCast(toolbar_button_y),
-                .w = @floatCast(item.w),
-                .h = @floatCast(toolbar_button_h),
-            },
+            shellRect(item.rect()),
             @floatCast(x),
             @floatCast(y),
             .{
@@ -491,7 +485,7 @@ pub fn handleToolbarClick(self: *App) void {
     }
 
     for (toolbar_buttons) |item| {
-        if (self.px >= item.x and self.px <= item.x + item.w and self.py >= toolbar_button_y and self.py <= toolbar_button_y + toolbar_button_h) {
+        if (item.rect().contains(self.px, self.py)) {
             self.triggerAction(item.act);
             return;
         }
@@ -616,7 +610,7 @@ test "PDF toolbar proximity samples buttons and detects redraws" {
 
     const button = toolbar_buttons[1];
     const x = button.x + button.w / 2;
-    const y = toolbar_button_y - 4;
+    const y = button.rect().y - 4;
 
     const sample = buttonProximity(&app, button.act, x, y);
     try std.testing.expectApproxEqAbs(@as(f32, 4), sample.distance, 0.001);

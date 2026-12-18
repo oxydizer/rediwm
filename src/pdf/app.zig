@@ -65,7 +65,15 @@ pub const Action = enum {
 };
 
 /// Toolbar buttons left to right, shared by painting and hit testing.
-pub const ToolbarButton = struct { x: f64, w: f64, act: Action };
+pub const ToolbarButton = struct {
+    x: f64,
+    w: f64,
+    act: Action,
+
+    pub fn rect(self: ToolbarButton) Rect {
+        return .{ .x = self.x, .y = toolbar_button_y, .w = self.w, .h = toolbar_button_h };
+    }
+};
 pub const toolbar_buttons = [_]ToolbarButton{
     .{ .x = 10.0, .w = 32.0, .act = .toggle_sidebar },
     .{ .x = 52.0, .w = 32.0, .act = .prev_page },

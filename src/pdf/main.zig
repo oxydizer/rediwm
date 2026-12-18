@@ -2,6 +2,7 @@
 const std = @import("std");
 const platform = @import("platform");
 const ClientCursor = @import("ui").client_cursor;
+const Inspection = @import("ui").client_inspection;
 const Outputs = @import("app_kit").Outputs;
 const BufferPool = @import("app_kit").window_buffer.Pool;
 const wl = @import("wayland").client.wl;
@@ -36,6 +37,7 @@ pub const Client = struct {
     compositor: ?*wl.Compositor = null,
     shm: ?*wl.Shm = null,
     outputs: Outputs = .{},
+    inspection: Inspection = .{},
     scale: i32 = 1,
     seat: ?*wl.Seat = null,
     pointer: ?*wl.Pointer = null,
@@ -243,6 +245,8 @@ pub fn run(init: std.process.Init.Minimal) !void {
     self.surface = try self.compositor.?.createSurface();
     defer self.surface.destroy();
     self.surface.setListener(*Client, Client.surfaceEvent, &self);
+    self.inspection.attach(self.surface, &self, onInspection);
+    defer self.inspection.deinit();
 
     try self.cursor.createFallback(self.compositor.?, self.shm.?);
 
@@ -272,6 +276,48 @@ pub fn run(init: std.process.Init.Minimal) !void {
     self.surface.commit();
 
     try runLoop(&self);
+}
+
+fn onInspection(ctx: *anyopaque, serial: u32, _: u32, _: u32) void {
+    const self: *Client = @ptrCast(@alignCast(ctx));
+    const app = &self.app;
+    const toolbar = app.toolbarRect();
+    const titlebar_y: f64 = @floatFromInt(self.titlebarHeight());
+    var controls: [app_mod.toolbar_buttons.len]Inspection.Control = undefined;
+    var count: usize = 0;
+    for (app_mod.toolbar_buttons) |button| {
+        const rect = button.rect();
+        const visible_width = @min(rect.w, toolbar.w - rect.x);
+        if (visible_width <= 0) continue;
+        controls[count] = .{
+            .id = @tagName(button.act),
+            .rect = .{ .x = rect.x, .y = titlebar_y + rect.y, .w = visible_width, .h = rect.h },
+            .enabled = app.dialog == .none and switch (button.act) {
+                .prev_page => app.current_page > 0,
+                .next_page => app.current_page + 1 < app.n_pages,
+                .print => app.n_pages > 0 and !app.loading,
+                else => true,
+            },
+        };
+        count += 1;
+    }
+    const viewport = app.canvasArea();
+    const snapshot: Inspection.Snapshot = .{
+        .width = app.w,
+        .height = app.h + self.titlebarHeight(),
+        .scale = self.scale,
+        .folder = "",
+        .list_view = false,
+        .location_field = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+        .toolbar = controls[0..count],
+        .breadcrumbs = &.{},
+        .sidebar_rows = &.{},
+        .viewport = .{ .x = viewport.x, .y = titlebar_y + viewport.y, .w = viewport.w, .h = viewport.h },
+        .entries = &.{},
+        .entries_offset = 0,
+        .entries_total = 0,
+    };
+    _ = self.inspection.answer(serial, &snapshot, a);
 }
 
 fn fieldTraceFocus(self: *const Client) app_mod.Focus {

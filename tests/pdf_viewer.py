@@ -11,6 +11,7 @@ import warnings
 import cairo
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, ROOT
+from ui_driver import UIDriver
 from files_browser import wait_for
 
 
@@ -380,10 +381,12 @@ def run(scale: int = 1):
                     ipc.focus_window(win["id"])
                     expect_title("(1/2)")
                     box = ipc.get_window_debug(win["id"])["client_box"]
-                    ipc.move_cursor(int(box["x"] + 612), int(box["y"] + 22))
-                    time.sleep(0.1)
-                    for pressed in (True, False):
-                        ipc.action("pointer_button", {"button": 272, "pressed": pressed})
+                    ui = UIDriver(ipc)
+                    ui.client_click(win, "next_page")
+                    expect_title("(2/2)")
+                    ui.client_click(win, "prev_page")
+                    expect_title("(1/2)")
+                    ui.client_click(win, "print")
                     job = wait_for(lambda: portal.jobs and portal.jobs[0], "Print button did not reach the portal")
                     assert job["data"] == doc_path.read_bytes(), "printed bytes differ from the document"
                     assert job["title"] == doc_path.name and job["parent"] == "", job
