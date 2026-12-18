@@ -105,49 +105,58 @@ const icon_menu = [_]MenuEntry{
     .{ .action = .allow_launching, .label = i18n.msg("Allow Launching") },
 };
 
+// Keep these tables at file scope: menuEntries returns borrowed slices.
+const volume_menu = [_]MenuEntry{
+    icon_menu[0],
+    .{ .action = .eject, .label = i18n.msg("Eject") },
+    icon_menu[6],
+};
+const note_menu = [_]MenuEntry{
+    .{ .action = .note_accent, .label = i18n.msg("Accent color") },
+    .{ .action = .note_opacity, .label = i18n.msg("Background opacity") },
+    .{ .action = .delete_note, .label = i18n.msg("Delete Note") },
+};
+const accent_menu = [_]MenuEntry{
+    .{ .action = .accent_theme, .label = i18n.msg("Theme") },
+    .{ .action = .accent_red, .label = i18n.msg("Red") },
+    .{ .action = .accent_orange, .label = i18n.msg("Orange") },
+    .{ .action = .accent_purple, .label = i18n.msg("Purple") },
+    .{ .action = .accent_green, .label = i18n.msg("Green") },
+    .{ .action = .accent_yellow, .label = i18n.msg("Yellow") },
+    .{ .action = .accent_blue, .label = i18n.msg("Blue") },
+    .{ .action = .accent_pink, .label = i18n.msg("Pink") },
+};
+const opacity_menu = [_]MenuEntry{
+    .{ .action = .opacity_40, .label = i18n.msg("40%") },
+    .{ .action = .opacity_60, .label = i18n.msg("60%") },
+    .{ .action = .opacity_80, .label = i18n.msg("80%") },
+    .{ .action = .opacity_100, .label = i18n.msg("100%") },
+};
+const home_menu = [_]MenuEntry{ icon_menu[0], icon_menu[6] };
+const trash_menu = [_]MenuEntry{ icon_menu[0], .{ .action = .empty_trash, .label = i18n.msg("Empty Trash…") }, icon_menu[6] };
+const background_menu = [_]MenuEntry{
+    .{ .action = .new_folder, .label = i18n.msg("New Folder") },
+    .{ .action = .new_file, .label = i18n.msg("New File") },
+    .{ .action = .new_note, .label = i18n.msg("New Sticky Note") },
+    .{ .action = .add_application, .label = i18n.msg("Add Application…") },
+    .{ .action = .paste, .label = i18n.msg("Paste") },
+    .{ .action = .change_wallpaper, .label = i18n.msg("Change Wallpaper") },
+    .{ .action = .desktop_settings, .label = i18n.msg("Desktop Settings") },
+};
+
 pub fn menuEntries(self: *const App) []const MenuEntry {
-    if (menuVolume(self)) return &.{
-        icon_menu[0],
-        .{ .action = .eject, .label = i18n.msg("Eject") },
-        icon_menu[6],
-    };
+    if (menuVolume(self)) return &volume_menu;
     return switch (self.menu_page) {
-        .note => &.{
-            .{ .action = .note_accent, .label = i18n.msg("Accent color") },
-            .{ .action = .note_opacity, .label = i18n.msg("Background opacity") },
-            .{ .action = .delete_note, .label = i18n.msg("Delete Note") },
-        },
-        .accent => &.{
-            .{ .action = .accent_theme, .label = i18n.msg("Theme") },
-            .{ .action = .accent_red, .label = i18n.msg("Red") },
-            .{ .action = .accent_orange, .label = i18n.msg("Orange") },
-            .{ .action = .accent_purple, .label = i18n.msg("Purple") },
-            .{ .action = .accent_green, .label = i18n.msg("Green") },
-            .{ .action = .accent_yellow, .label = i18n.msg("Yellow") },
-            .{ .action = .accent_blue, .label = i18n.msg("Blue") },
-            .{ .action = .accent_pink, .label = i18n.msg("Pink") },
-        },
-        .opacity => &.{
-            .{ .action = .opacity_40, .label = i18n.msg("40%") },
-            .{ .action = .opacity_60, .label = i18n.msg("60%") },
-            .{ .action = .opacity_80, .label = i18n.msg("80%") },
-            .{ .action = .opacity_100, .label = i18n.msg("100%") },
-        },
+        .note => &note_menu,
+        .accent => &accent_menu,
+        .opacity => &opacity_menu,
         else => switch (self.menuBuiltin()) {
-            .home => &.{ icon_menu[0], icon_menu[6] },
-            .trash => &.{ icon_menu[0], .{ .action = .empty_trash, .label = i18n.msg("Empty Trash…") }, icon_menu[6] },
+            .home => &home_menu,
+            .trash => &trash_menu,
             .none => if (self.menu_icon) |index|
                 if (self.untrustedLauncher(index)) &icon_menu else icon_menu[0 .. icon_menu.len - 1]
             else
-                &.{
-                    .{ .action = .new_folder, .label = i18n.msg("New Folder") },
-                    .{ .action = .new_file, .label = i18n.msg("New File") },
-                    .{ .action = .new_note, .label = i18n.msg("New Sticky Note") },
-                    .{ .action = .add_application, .label = i18n.msg("Add Application…") },
-                    .{ .action = .paste, .label = i18n.msg("Paste") },
-                    .{ .action = .change_wallpaper, .label = i18n.msg("Change Wallpaper") },
-                    .{ .action = .desktop_settings, .label = i18n.msg("Desktop Settings") },
-                },
+                &background_menu,
         },
     };
 }
