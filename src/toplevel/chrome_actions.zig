@@ -54,7 +54,7 @@ pub fn chromeHitAt(toplevel: *Toplevel, sx: f64, sy: f64) ChromeHit {
         @import("../scroll_tiling.zig").scrolling(toplevel.server, toplevel.workspace_id))
     blk: {
         const strip = &toplevel.server.world.workspaces.tiler.strips[toplevel.workspace_id - 1];
-        const gap: f64 = @floatFromInt(strip.gap);
+        const gap: f64 = @floatFromInt(strip.inner_gap);
         const width: f64 = @floatFromInt(toplevel.chrome_width);
         const height: f64 = @floatFromInt(toplevel.chrome_height);
         break :blk sx >= -gap and sy >= -gap and sx < width + gap and sy < height + gap;

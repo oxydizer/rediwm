@@ -229,6 +229,7 @@ cursor_mode: enum { passthrough, move, resize, pan } = .passthrough,
 hovered_toplevel: ?*Toplevel = null,
 /// The window whose edge highlight follows the pointer (`updateBorderGlow`).
 glow_toplevel: ?*Toplevel = null,
+glow_peer: ?*Toplevel = null,
 hovered_taskbar: ?*Taskbar = null,
 taskbar_drag: ?TaskbarDragSession = null,
 /// The window whose published tab is pressed (a click, or a reorder once the pointer travels).
@@ -237,6 +238,8 @@ tab_drag: ?*Toplevel = null,
 /// A press on a control band segment: a click runs the segment's command,
 /// travel past `snap.click_slop_px` moves the window.
 band_press: ?BandPress = null,
+/// Escape canceled the seam grab; swallow the paired mouse release.
+cancelled_seam_button: ?u32 = null,
 /// The window grid (Super+click); one across all outputs.
 window_grid: @import("window_grid.zig").Grid = .{},
 /// A Super+press on a window: a click opens the window grid, travel past
@@ -636,6 +639,7 @@ pub fn detachToplevel(input: *Input, toplevel: *Toplevel) void {
     }
     if (input.hovered_toplevel == toplevel) input.hovered_toplevel = null;
     if (input.glow_toplevel == toplevel) input.glow_toplevel = null;
+    if (input.glow_peer == toplevel) input.glow_peer = null;
     input.drag_dodge.detach(toplevel);
     input.drag_tab_hover.detach(toplevel);
     input.drag_taskbar_hover.detach(toplevel);

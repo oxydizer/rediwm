@@ -502,7 +502,7 @@ def border_inactive_with_gap(gap):
             s.settle_all()
             ax, _, aw, _ = s.frame(a)
             bx, _, _, _ = s.frame(b)
-            assert bx - (ax + aw) == gap, ("fixture did not get the requested gap", gap, ax, aw, bx)
+            assert bx - (ax + aw) == max(3, gap), ("unexpected Border gutter", gap, ax, aw, bx)
             ipc.focus_window(a)
             click_inactive_rim("left")
             expect_columns([[b], [a]])
@@ -522,6 +522,105 @@ def border_inactive_with_gap(gap):
         finally:
             s.stop()
     print(f"PASS: inactive Border rim swaps and stacks without taking focus at {gap}px gap", flush=True)
+
+
+def border_resize_seam():
+    """The reserved gutter trades space without stealing rim clicks or focus."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-border-resize-seam-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling").replace("window_gap = 8", "window_gap = 0")
+        config += 'window_controls = "border"\nfocus_follows_mouse = true\n' + MOTION_OFF
+        config += '[theme]\nborder_glow_enabled = true\nborder_glow = "#00ff00ff"\n'
+        s = Session(tmp, config, env_extra={"REDIWM_THEME": str(tmp / "rediwm-config.toml")})
+        try:
+            ipc = s.ipc
+            a, b = [s.launch(f"resize-seam-{name}") for name in "ab"]
+            ipc.focus_window(a)
+
+            def focus():
+                assert ipc.get_input_state()["keyboard_focused_window_id"] == a
+
+            def drag(horizontal, cancel=False):
+                s.settle_all()
+                ax, ay, aw, ah = s.frame(a)
+                bx, by, bw, bh = s.frame(b)
+                if horizontal:
+                    assert bx - ax - aw == 3, (s.frame(a), s.frame(b))
+                    x, y = ax + aw, ay + ah // 2
+                    amount = aw // 8
+                    target = (x + amount, y)
+                else:
+                    assert by - ay - ah == 3, (s.frame(a), s.frame(b))
+                    x, y = ax + aw // 2, ay + ah
+                    amount = ah // 8
+                    target = (x, y + amount)
+                ipc.move_cursor(x, y)
+                assert ipc.get_input_state()["cursor_name"] == "grab", ipc.get_input_state()
+                focus()
+                ipc.pointer_button(0x110, True)
+                try:
+                    assert ipc.get_input_state()["cursor_name"] == "grabbing", ipc.get_input_state()
+                    focus()
+                    ipc.move_cursor(*target)
+                    if horizontal:
+                        expected = ((ax, ay, aw + amount, ah), (bx + amount, by, bw - amount, bh))
+                    else:
+                        expected = ((ax, ay, aw, ah + amount), (bx, by + amount, bw, bh - amount))
+                    wait_for(lambda: (s.frame(a), s.frame(b)) == expected, "seam did not resize both tiles")
+                    focus()
+                    if cancel:
+                        ipc.key_press("Escape")
+                        wait_for(lambda: (s.frame(a), s.frame(b)) == ((ax, ay, aw, ah), (bx, by, bw, bh)),
+                                 "Escape did not restore both tile sizes")
+                finally:
+                    ipc.pointer_button(0x110, False)
+                focus()
+
+            s.settle_all()
+            ax, ay, aw, ah = s.frame(a)
+            sx, sy = ax + aw, ay + ah // 2
+
+            def rim_glow(x):
+                ipc.wait_for_frame()
+                sample = ipc.sample_pixels(x, sy - 4, 2, 8)
+                colors = sample.get("SamplePixels", sample)["pixels"]
+                return max(((p >> 8) & 255) - max((p >> 16) & 255, p & 255) for p in colors)
+
+            left_rim = sx - 2
+            right_rim = s.frame(b)[0]
+            away = (ax + aw // 2, sy)
+            ipc.move_cursor(*away)
+            left_rest, right_rest = rim_glow(left_rim), rim_glow(right_rim)
+            ipc.move_cursor(sx - 14, sy)
+            assert ipc.get_input_state()["cursor_name"] != "grab", "proximity widened the seam hit area"
+            wait_for(lambda: rim_glow(left_rim) > left_rest + 10 and rim_glow(right_rim) > right_rest + 10,
+                     "the two facing rims did not glow before the pointer reached the seam")
+            ipc.move_cursor(*away)
+            wait_for(lambda: rim_glow(left_rim) <= left_rest + 5 and rim_glow(right_rim) <= right_rest + 5,
+                     "the facing rims stayed lit")
+
+            drag(horizontal=True)
+            drag(horizontal=True, cancel=True)
+            ipc.action("tiling_action", {"action": "consume_left", "id": b})
+            # Strip membership and frame positions update before both XDG
+            # clients can commit their new sizes. Wait for the actual gutter.
+            def stacked_frames():
+                ax, ay, aw, ah = s.frame(a)
+                bx, by, bw, _ = s.frame(b)
+                return ax == bx and aw == bw and by - (ay + ah) == 3
+
+            try:
+                wait_for(stacked_frames, "clients did not commit the two stacked sizes")
+            except AssertionError as error:
+                raise AssertionError(str(error), s.frame(a), s.frame(b), s.workspace(1)["columns"]) from error
+            drag(horizontal=False)
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: zero-gap Border seam resizes both tiles, preserves focus and cancels cleanly", flush=True)
 
 
 def border_tiled_drag():
@@ -1251,6 +1350,7 @@ if __name__ == "__main__":
     if only in (None, "border-unstack-half"): border_unstack_half()
     if only in (None, "border-tiled-drag"): border_tiled_drag()
     if only in (None, "border-inactive"): border_inactive()
+    if only in (None, "border-resize-seam"): border_resize_seam()
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()

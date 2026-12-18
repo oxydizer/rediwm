@@ -577,7 +577,8 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             input.clearTaskbarHover();
             const toplevel = hit_chrome.toplevel;
             const chrome_hit = toplevel.chromeHitAt(hit_chrome.sx, hit_chrome.sy);
-            if (focus_follows_mouse and chrome_hit != .band and !toplevel.rail.parked) {
+            const resize_seam = chrome_hit == .resize and @import("../tiling_grab.zig").seamAt(input, toplevel) != null;
+            if (focus_follows_mouse and chrome_hit != .band and !resize_seam and !toplevel.rail.parked) {
                 input.server.world.focus(toplevel);
             }
             toplevel.hoverTab(hit_chrome.sx, hit_chrome.sy);
@@ -585,7 +586,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                 .resize => |edges| {
                     input.hovered_resize_edges = edges;
                     input.setHover(toplevel, null);
-                    input.setNamedCursor(edges.cursorName());
+                    input.setNamedCursor(if (resize_seam) "grab" else edges.cursorName());
                 },
                 .control => |kind| {
                     input.hovered_resize_edges = null;

@@ -36,9 +36,12 @@ pub const Options = struct {
     /// A new column's width.
     width: f64 = 0.5,
     fullscreen_box: ?Box = null,
+    border_seams: bool = false,
 };
 
 pub const min_fraction = 0.05;
+/// Minimum interior gutter and painted divider in logical pixels.
+pub const border_seam_width: i32 = 3;
 const min_weight = 0.05;
 const max_weight = 20;
 
@@ -132,6 +135,8 @@ pub const Strip = struct {
     fullscreen_box: ?Box = null,
     direction: Direction = .horizontal,
     gap: i32 = 0,
+    inner_gap: i32 = 0,
+    border_seams: bool = false,
     content: i32 = 0,
     extent: i32 = 0,
 
@@ -259,6 +264,7 @@ pub const Strip = struct {
             strip.columns.items[index].fresh = true;
         }
         strip.fullscreen_box = options.fullscreen_box;
+        strip.border_seams = options.border_seams;
         strip.arrange(viewport, requested_gap, options.direction);
         try strip.expelOverflow(allocator, .admission);
     }
@@ -273,11 +279,11 @@ pub const Strip = struct {
 
     /// A column's main size for `fraction`: n columns of 1/n fill the content.
     pub fn widthPixels(strip: *const Strip, fraction: f64) i32 {
-        return @max(1, @as(i32, @intFromFloat(@round(fraction * strip.column_span))) - strip.gap);
+        return @max(1, @as(i32, @intFromFloat(@round(fraction * strip.column_span))) - strip.inner_gap);
     }
 
     fn fractionFor(strip: *const Strip, pixels: i32) f64 {
-        return clampFraction(@as(f64, @floatFromInt(pixels + strip.gap)) / @max(1, strip.column_span));
+        return clampFraction(@as(f64, @floatFromInt(pixels + strip.inner_gap)) / @max(1, strip.column_span));
     }
 
     /// The view range: the leading edge, up to the end of the strip.
@@ -562,7 +568,7 @@ pub const Strip = struct {
         for (column.cells.items) |other| if (other.member.active) {
             total += other.weight;
         };
-        const gaps: i32 = strip.gap * @as(i32, @intCast(column.stackCount() - 1));
+        const gaps: i32 = strip.inner_gap * @as(i32, @intCast(column.stackCount() - 1));
         const available: f64 = @floatFromInt(@max(2, strip.crossExtent() - gaps));
         const size = std.math.clamp(@as(f64, @floatFromInt(pixels)), 1, available - 1);
         const rest = total - cell.weight;

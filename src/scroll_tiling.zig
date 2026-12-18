@@ -28,6 +28,7 @@ pub fn options(server: *Server, id: u8) scroll.Options {
         .direction = direction(server, id),
         .width = server.config.compositor.scroll_column_width,
         .fullscreen_box = full,
+        .border_seams = @import("chrome.zig").border_controls,
     };
 }
 
@@ -172,7 +173,10 @@ pub fn sync(server: *Server, id: u8, members: []const scroll.Member) !bool {
     if (box.width <= 0 or box.height <= 0) return false;
     strip.width_scale = if (@import("hybrid_zones.zig").settings(&server.world.workspaces, id)) |zone| @as(f64, @floatFromInt(zone.zoom)) / 100 else 1;
     try strip.sync(gpa, members, box, server.config.compositor.windowGap(), options(server, id));
-    if (focusKey(server, id)) |key| {
+    const resizing_seam = if (server.input.tiling_grab) |grab| grab.workspace == id and grab.isSeam() else false;
+    if (resizing_seam) {
+        strip.clampView();
+    } else if (focusKey(server, id)) |key| {
         _ = showColumn(server, id, key);
     } else if (scroll_motion.settlingTo(server, id)) |target| {
         // The strip shrank under a settling release.

@@ -433,6 +433,7 @@ pub fn syncResizeGrab(toplevel: *Toplevel, width: i32, height: i32) void {
     toplevel.resize_grab.node.setEnabled((!toplevel.isMaximized() or chrome.border_controls) and !toplevel.rail.parked);
     toplevel.resize_grab.node.setPosition(-reach, -reach);
     toplevel.resize_grab.setDestSize(width + 2 * reach, height + 2 * reach);
+    @import("resize_seam_visual.zig").sync(toplevel);
 }
 
 /// The shape that clips the whole window, titlebar, client and subsurfaces, in
