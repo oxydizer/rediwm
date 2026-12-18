@@ -141,6 +141,7 @@ pub const App = struct {
                 .cancel => self.button(tr("Cancel"), cancel_id, 120),
                 .force => self.button(tr("Force quit"), force_id, 120),
             };
+            widget.name = if (footer_actions[index].id == .force) "force_quit" else "cancel";
             if (footer_actions[index].id == .force) widget.kind.button.variant = .primary;
         }
         self.modal.children = &self.modal_buttons;
@@ -174,8 +175,10 @@ pub const App = struct {
             self.button(tr("My processes"), 0, 148),
             self.button(tr("Pause updates"), 1, 130),
         };
+        for (&self.toolbar, [_][]const u8{ "search", "process_scope", "pause_updates" }) |*widget, name| widget.name = name;
         for (&self.headers, titles, proportions, 0..) |*header, title, width, i| {
             header.* = self.button(title.get(), 10 + i, 0);
+            header.name = ([_][]const u8{ "sort_name", "sort_pid", "sort_user", "sort_cpu", "sort_memory", "sort_state" })[i];
             header.width = .{ .percent = width };
             header.kind.button.variant = .ghost;
             header.kind.button.alignment = .left;
@@ -185,12 +188,15 @@ pub const App = struct {
             self.button(tr("End process"), 2, 124),
             self.button(tr("Force quit…"), 3, 124),
         };
+        self.footer[1].name = "end_process";
+        self.footer[2].name = "force_quit";
         self.footer[1].kind.button.destructive = true;
         for (self.cards[0..2], 0..) |*card, i| card.* = .{
             .name = if (i == 0) "monitor_cpu_card" else "monitor_ram_card",
             .kind = .{ .row = .{ .owner = self, .id = 30 + i, .on_click = clicked, .underlay = true } },
         };
         self.cards[2] = self.button(tr("Collapse"), 32, 28);
+        self.cards[2].name = "collapse_card";
         self.cards[2].height = .{ .fixed = 28 };
         self.cards[2].kind.button.icon = .minimize;
         self.cards[2].kind.button.variant = .ghost;
@@ -261,7 +267,7 @@ pub const App = struct {
         self.clampScroll();
         self.dirty = true;
     }
-    fn manageable(self: *const App) bool {
+    pub fn manageable(self: *const App) bool {
         const row = self.model.selectedProcess() orelse return false;
         return row.uids != null and proc.owned(row.uids.?, self.model.uid) and !row.protected and row.state != 'Z' and row.state != 'X';
     }
@@ -605,6 +611,7 @@ pub const App = struct {
             self.paintConfirmation(cr, confirmation);
         }
     }
+    pub const inspectionSnapshot = @import("app_inspection.zig").snapshot;
     pub const paintSummary = summary.paint;
     pub const paintTable = table.paint;
     pub const paintFooter = footer_view.paint;
