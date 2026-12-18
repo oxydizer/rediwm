@@ -1176,22 +1176,38 @@ def run_windows(controls="buttons", launcher=False):
                 if launcher:
                     left, right = (w["global_box"] for w in named("drill_window"))
                     assert left["y"] == right["y"] and left["x"] + left["width"] < right["x"], (left, right)
-                # This is a rim geometry test: select the right-hand card in Launcher.
-                target = max(fixture_ids.values(), key=lambda wid: by_id(card_id(wid))["global_box"]["x"]) \
-                    if launcher else fixture_ids["Fixture A"]
+                # This is a geometry test: exercise the uppermost Start rim
+                # or the right-hand Launcher rim, independent of fixture order.
+                card_boxes = {wid: by_id(card_id(wid))["global_box"] for wid in fixture_ids.values()}
+                if launcher:
+                    target = max(card_boxes, key=lambda wid: card_boxes[wid]["x"])
+                else:
+                    target = min(card_boxes, key=lambda wid: (card_boxes[wid]["y"], card_boxes[wid]["x"]))
 
                 def maximized():
                     return next(w for w in client.get_windows() if w["id"] == target)["is_maximized"]
 
-                def top_rim():
-                    box = by_id(card_id(target))["global_box"]
-                    return round(box["x"] + box["width"] / 2), round(box["y"] + 2)
+                def click_top_rim():
+                    def visible_point():
+                        box = by_id(card_id(target))["global_box"]
+                        viewport = ui.panel_target("start_menu", "start_menu/results")["global_box"]
+                        x, y = round(box["x"] + box["width"] / 2), box["y"] + 2
+                        if viewport["y"] <= y < viewport["y"] + viewport["height"]:
+                            return x, y
+                        client.move_cursor(*center({"global_box": viewport}))
+                        client.scroll(0, 60 if y >= viewport["y"] + viewport["height"] else -60)
+                        return None
 
-                client.click_at(*top_rim())
+                    point = wait_for(visible_point, f"{mode} window {target}: top rim stayed outside its viewport")
+                    hit = client.hit_test(*point)
+                    assert hit["target_type"] == "start_menu", (mode, target, point, hit)
+                    client.click_at(*point)
+
+                click_top_rim()
                 wait_for(maximized, f"{mode} top rim did not maximize its window in {controls} mode")
                 assert client.get_shell_state()["start_menu"]["state"] == "open", "rim click fell through to activation"
                 client.wait_for("window_geometry_settled", window_id=target)
-                client.click_at(*top_rim())
+                click_top_rim()
                 wait_for(lambda: not maximized(), f"{mode} top rim did not restore its window in {controls} mode")
                 client.wait_for("window_geometry_settled", window_id=target)
                 assert client.get_shell_state()["start_menu"]["state"] == "open"
