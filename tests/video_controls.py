@@ -431,9 +431,13 @@ def drop_video(ipc, env, tmp, win, sender, movie_title):
             # Drag from the source's content to the video's picture, not its controls.
             ipc.move_cursor(round(src_box["x"] + src_box["width"] * .35),
                             round(src_box["y"] + src_box["height"] * .4))
+            wait(lambda: ipc.get_input_state()["pointer_focused_window_id"] == src,
+                 "pointer focuses the drag sender")
             ipc.pointer_button(272, True)
             try:
-                wait(lambda: re.search(r"\.start_drag\([^\n]+\n.*?wl_pointer#\d+\.leave\(", sender_log.read_text(), re.S), "compositor starts drag grab")
+                # The client request is observable without assuming the compositor
+                # sends wl_pointer.leave before the pointer crosses into the player.
+                wait(lambda: ".start_drag(" in sender_log.read_text(), "client requests drag grab")
                 ipc.move_cursor(round(dest["x"] + dest["width"] * .27),
                                 round(dest["y"] + dest["height"] * .4))
                 wait(lambda: '.target("text/uri-list")' in sender_log.read_text(), "player accepts URI lists")
