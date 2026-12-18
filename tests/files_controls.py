@@ -582,7 +582,9 @@ def run():
                 payload = trash_files / "empty-trash-fixture.txt"
                 payload.write_text("keep until confirmed")
                 info = trash_files.parent / "info"
-                info.mkdir(exist_ok=True)
+                info.mkdir(mode=0o700, exist_ok=True)
+                for path in (trash_files.parent, trash_files, info):
+                    path.chmod(0o700)
                 metadata = info / (payload.name + ".trashinfo")
                 metadata.write_text(
                     "[Trash Info]\nPath=" + (home / payload.name).as_uri().removeprefix("file://")
@@ -605,10 +607,13 @@ def run():
                 trash_entry_unchanged("Cancel changed Trash")
                 title("Home")
                 empty_trash_dialog()
-                key(15)  # Tab skips the unavailable permanent-delete toggle.
-                key(28)
-                wait_for(lambda: not any(trash_files.iterdir()) and not metadata.exists(),
-                         "Confirmed Empty Trash left payloads or their metadata")
+                key(28)  # Unfocused Enter confirms; the first Tab would expose Cancel.
+                try:
+                    wait_for(lambda: not any(trash_files.iterdir()) and not metadata.exists(),
+                             "Confirmed Empty Trash left payloads or their metadata")
+                except TimeoutError:
+                    print(f"TRASH STATE: payload={payload.exists()} metadata={metadata.exists()}")
+                    raise
                 title("Home")
 
                 # Recent below Trash uses shared history, newest opened first,

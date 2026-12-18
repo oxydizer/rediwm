@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ESC, ENTER, TAB = 1, 28, 15
 CTRL, SHIFT = 29, 42
-KEY_A, KEY_N, KEY_X, KEY_L, F2 = 30, 49, 45, 38, 60
+KEY_A, KEY_B, KEY_E, KEY_N, KEY_X, KEY_L, F2 = 30, 48, 18, 49, 45, 38, 60
 HOME, UP, LEFT, RIGHT, DOWN, DELETE, MENU = 102, 103, 105, 106, 108, 111, 127
 
 
@@ -39,8 +39,8 @@ def run():
         data = tmp / "data"
         trash = data / "Trash"
         files, info = trash / "files", trash / "info"
-        for d in (home, files, info, tmp / "bin", tmp / "state"):
-            d.mkdir(parents=True)
+        for d in (home, trash, files, info, tmp / "bin", tmp / "state"):
+            d.mkdir(mode=0o700, parents=True)
         log = tmp / "gio.log"
 
         def put(name, origin, content="", folder=False, meta=True):
@@ -126,11 +126,10 @@ def run():
                     key(DELETE)
                     time.sleep(.4)
 
-                def select(index):
-                    """Select the index-th item of the (name-sorted) listing."""
-                    key(HOME)
-                    for _ in range(index):
-                        key(RIGHT)
+                def select_name(unique_initial):
+                    """Use Files' type-to-select shortcut, independent of sort order."""
+                    time.sleep(1.05)  # Wait for the previous prefix to expire.
+                    key(unique_initial)
 
                 def menu(*downs):
                     key(MENU)
@@ -143,9 +142,8 @@ def run():
                 title("Trash")
                 settle()
 
-                # Folders sort first: d dir, a.txt, b.txt, c.txt, e.txt, nometa.txt (.hidden is hidden).
                 # An entry without a .trashinfo cannot say where it belongs: Restore is faded and explains itself.
-                select(5)
+                select_name(KEY_N)
                 menu(2)
                 shot("menu-no-metadata")
                 key(ENTER)
@@ -155,11 +153,16 @@ def run():
                 assert (files / "nometa.txt").exists() and not (home / "nometa.txt").exists()
 
                 # Restore one item from its context menu: Open, Copy, Restore, Delete Permanently, Properties.
-                select(1)
+                select_name(KEY_A)
                 menu(2)
                 shot("menu-item")
                 key(ENTER)
-                wait_for(lambda: (home / "a.txt").exists(), "Restore did not put a.txt back")
+                try:
+                    wait_for(lambda: (home / "a.txt").exists(), "Restore did not put a.txt back")
+                except TimeoutError:
+                    print("TRASH STATE: remaining=" + ",".join(sorted(item.name for item in files.iterdir()))
+                          + " restored=" + ",".join(sorted(item.name for item in home.iterdir())))
+                    raise
                 assert (home / "a.txt").read_text() == "alpha"
                 gone(files / "a.txt")
                 gone(info / "a.txt.trashinfo")
@@ -167,7 +170,7 @@ def run():
                 settle()
 
                 # Move to Trash is not offered: Delete deletes permanently, after confirmation.
-                select(3)  # d dir, b.txt, c.txt, e.txt
+                select_name(KEY_E)
                 delete_key()
                 shot("dialog-delete")
                 key(ESC)
@@ -187,7 +190,7 @@ def run():
                 key(ENTER)
                 key(KEY_N, CTRL)  # New File
                 key(ENTER)
-                select(1)  # b.txt
+                select_name(KEY_B)
                 key(F2)
                 ipc.type_text("renamed")  # would go to a rename dialog; there is none
                 time.sleep(.5)
