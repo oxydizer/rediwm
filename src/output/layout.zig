@@ -137,6 +137,7 @@ pub fn planPersist(output: *Output, requested: @import("config").output_config.P
 pub fn arrange(server: *Server, placements: []const Placement, reply: persistence.Reply) !void {
     var carried: std.ArrayList(persistence.Carried) = .empty;
     defer carried.deinit(gpa);
+    std.log.debug("arrange-carry: capture mode={s} workspace_active={}", .{ @tagName(server.world.workspaces.mode), server.world.workspaces.active });
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |toplevel| {
         // Workspace geometry follows its assigned output in syncOutputs.
@@ -145,7 +146,13 @@ pub fn arrange(server: *Server, placements: []const Placement, reply: persistenc
         const center = toplevel.frameWorld(@floatFromInt(@divTrunc(toplevel.chrome_width, 2)), @floatFromInt(@divTrunc(toplevel.chrome_height, 2)));
         const layout_center = server.world.toLayout(center.x, center.y);
         // Only windows actually shown on an output; canvas beyond them stays put.
-        const output = atLayout(server, layout_center.x, layout_center.y) orelse continue;
+        const output = atLayout(server, layout_center.x, layout_center.y) orelse {
+            std.log.debug("arrange-carry: capture id={d} no output center=({d},{d})", .{ toplevel.id, layout_center.x, layout_center.y });
+            continue;
+        };
+        std.log.debug("arrange-carry: capture id={d} output={s} world=({d},{d}) center=({d},{d})", .{
+            toplevel.id, std.mem.span(output.wlr_output.name), toplevel.x, toplevel.y, layout_center.x, layout_center.y,
+        });
         var from: wlr.Box = undefined;
         server.output_layout.getBox(output.wlr_output, &from);
         const position = server.world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
