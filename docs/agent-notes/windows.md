@@ -78,13 +78,13 @@ output placement, drags or Xwayland. General rules remain in
   Check `tests/decorations.py`, `tests/kde_decorations.py` and
   `tests/appearance_chrome.py`.
 
-* Border mode keeps one Close button at the right of a horizontal tab
-  strip, or just inside the upper rim if the window has no header. It
-  does not reserve client space or take over a rim segment. Its painted
-  box also supplies hit testing and the window widget tree. It uses the
-  same close request as Buttons mode, including for tab groups.
+* Border mode keeps one Close button on RediWM headers, to the right of
+  a horizontal tab strip. When RediWM only adds a rim around a client
+  header, leave its buttons to the client. The painted Close box supplies
+  hit testing and the window widget tree; it uses the same close request
+  as Buttons mode, including for tab groups.
 * GTK apps that use the session's window button preference get Close
-  only in Border mode. Only the primary login session writes the setting;
+  only in Border mode. Only a native seat session writes the setting;
   the app settings worker owns the write. Buttons mode and normal logout
   restore the prior GSettings override, if the setting still holds our
   value. Apps that set their own layout are unchanged.

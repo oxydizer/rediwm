@@ -74,9 +74,11 @@ pub fn syncDialogOrder(server: *Server) void {
 
 fn mayWriteGtkWindowControls(server: *Server) bool {
     const session = @import("../session/launch_policy.zig");
-    const view = session.viewFromEnviron(server.environ);
-    return !server.greeter_mode and !session.isNested(view) and
-        session.isTruthy(view.login_session) and session.isTruthy(view.primary);
+    // The backend's seat session is the proof that we own a real display.
+    // Activation publication is a separate lease and may be disabled,
+    // including on a direct DRM launch from a TTY.
+    return !server.greeter_mode and server.session != null and
+        !session.isNested(session.viewFromEnviron(server.environ));
 }
 
 pub fn syncGtkWindowControls(server: *Server) void {

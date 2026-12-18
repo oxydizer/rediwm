@@ -1,5 +1,6 @@
 //! The one button in Border mode. Keep it clear of the rim hit zones, without
-//! adding a titlebar or changing the client's frame extents.
+//! changing frame extents. When RediWM only adds the rim, the existing
+//! client header retains ownership of its window buttons.
 const std = @import("std");
 const Toplevel = @import("../Toplevel.zig");
 const chrome = @import("../chrome.zig");
@@ -64,6 +65,7 @@ fn paintButton(buffer: *PanelBuffer, raster: *const paint.Controls) void {
 /// header space when possible; otherwise float the button just inside the rim.
 fn layout(top: *Toplevel) ?chrome.Rect {
     if (!chrome.border_controls or !top.hasServerDecorations() or top.rail.parked) return null;
+    if (@import("chrome_metrics.zig").borderOnlyChrome(top)) return null;
 
     const border = chrome.frameBorder();
     const metrics = top.chromeMetrics();

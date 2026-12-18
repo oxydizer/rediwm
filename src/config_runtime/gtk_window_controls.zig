@@ -1,6 +1,6 @@
 //! The native GTK 3 Wayland backend reads the GNOME window-button key directly.
 //! The GTK Settings portal exports the same key for GTK apps using the portal.
-//! Change it only in the primary login session, on the app settings worker.
+//! Change it only in a native seat session, on the app settings worker.
 const std = @import("std");
 
 extern fn g_settings_schema_source_get_default() ?*anyopaque;
