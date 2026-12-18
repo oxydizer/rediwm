@@ -579,7 +579,17 @@ def border_resize_seam():
             drag(horizontal=True)
             drag(horizontal=True, cancel=True)
             ipc.action("tiling_action", {"action": "consume_left", "id": b})
-            wait_for(lambda: len(s.workspace(1)["columns"]) == 1, "did not stack the pair")
+            # Strip membership and frame positions update before both XDG
+            # clients can commit their new sizes. Wait for the actual gutter.
+            def stacked_frames():
+                ax, ay, aw, ah = s.frame(a)
+                bx, by, bw, _ = s.frame(b)
+                return ax == bx and aw == bw and by - (ay + ah) == 2
+
+            try:
+                wait_for(stacked_frames, "clients did not commit the two stacked sizes")
+            except AssertionError as error:
+                raise AssertionError(str(error), s.frame(a), s.frame(b), s.workspace(1)["columns"]) from error
             drag(horizontal=False)
         except Exception:
             s.dump_log()
