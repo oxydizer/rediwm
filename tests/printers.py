@@ -31,18 +31,32 @@ def cups_ready(ui):
             and not any(w.get('name') == 'printers_status' for w in widgets))
 
 
-def select_printer(ipc, ui, index):
-    wait_for(lambda: not ui.find('printers_printer', panel='control_center')['is_disabled'],
+def open_printers_page(ui):
+    ui.click('control_center/settings_sidebar/nav/printers', panel='control_center')
+    ui.wait_settled('control_center')
+
+
+def select_printer(ipc, ui, queue):
+    panel = 'control_center'
+    path = f'{panel}/settings_content/printers_printer'
+    wait_for(lambda: not ui.find('printers_printer', panel=panel)['is_disabled'],
              'printer selector enabled', timeout=15)
-    widget = ui.scroll_into_view('printers_printer', panel='control_center')
-    ui.click(widget, panel='control_center')
+    ui.scroll_into_view('printers_printer', panel=panel)
+    selector = ui.panel_target(panel, path)
+    # The option starts with the CUPS queue name, then localized state text.
+    matches = [i for i, option in enumerate(selector['options'])
+               if option.partition(' · ')[0] == queue]
+    assert len(matches) == 1, f'Expected exactly one option for queue {queue!r}; found {len(matches)}'
+    ui.panel_click(panel, path)
     ipc.key_press('Home')
-    for _ in range(index):
+    for _ in range(matches[0]):
         ipc.key_press('Down')
     ipc.key_press('Return')
     wait_for(lambda: cups_ready(ui), 'selected printer ready', timeout=15)
-    ui.wait_settled('control_center')
-    assert ui.find('printers_printer', panel='control_center')['selected_index'] == index
+    ui.wait_settled(panel)
+    selector = ui.panel_target(panel, path)
+    index = selector['selected_index']
+    assert index is not None and selector['options'][index].partition(' · ')[0] == queue, selector
 
 
 def attribute(tag, name, value):
@@ -319,12 +333,12 @@ def run(scale):
                 ui.wait_settled('control_center')
                 assert not scheduler.calls(), 'CUPS must remain untouched until Printers is shown'
                 assert not printer_workers(process), 'printer worker must not exist before its page is shown'
-                click('printers')
+                open_printers_page(ui)
                 ready()
                 assert any(operation == 0x4002 for operation, _ in scheduler.calls())
                 assert any(operation == 0x000a and fields.get('my-jobs') is True and fields.get('which-jobs') == 'all'
                            for operation, fields in scheduler.calls()), scheduler.calls()
-                select_printer(ipc, ui, 0)
+                select_printer(ipc, ui, 'Label_Test')
                 assert any('Label' in text for text in labels()), labels()
                 names = {w.get('name') for w in ui.widgets()}
                 assert 'printers_cancel_17' in names, 'active jobs remain visible'
@@ -354,9 +368,9 @@ def run(scale):
                     captured = tmp / 'printers-preview.png'
                     ipc.screenshot(str(captured))
                     Path(preview).write_bytes(captured.read_bytes())
-                select_printer(ipc, ui, 1)
+                select_printer(ipc, ui, 'Office_Test')
                 assert 'Resolution: Unavailable' in labels(), 'hostile dpcm resolution must be unavailable, without overflowing'
-                select_printer(ipc, ui, 0)
+                select_printer(ipc, ui, 'Label_Test')
 
                 for job_state in (4, 6, None):
                     scheduler.configure(job_state=job_state)
@@ -462,7 +476,7 @@ def run(scale):
                 ui.wait_settled('control_center')
                 assert named('audio')['selected'], 'clearing search must keep the current page'
                 assert not printer_workers(process), 'clearing search must not restart a hidden printer worker'
-                click('printers')
+                open_printers_page(ui)
                 ready()
                 wait_for(lambda: len(printer_workers(process)) == 1, 'printer worker after returning to Printers')
 
@@ -481,7 +495,7 @@ def run(scale):
                 count = len(scheduler.calls())
                 time.sleep(1)
                 assert len(scheduler.calls()) == count, 'hidden Printers must release its activity'
-                click('printers')
+                open_printers_page(ui)
                 ready()
                 wait_for(lambda: len(scheduler.calls()) > count, 'refresh when shown again')
                 window = next(window for window in ipc.get_windows() if window.get('app_id') == 'rediwm-settings')
@@ -529,7 +543,7 @@ def endpoint_errors(scale):
                         ui = UIDriver(ipc)
                         ipc.open_control_center()
                         ui.wait_settled('control_center')
-                        ui.click(ui.find('printers', panel='control_center'), panel='control_center')
+                        open_printers_page(ui)
                         def expected_error():
                             text = ui.find('printers_status', panel='control_center').get('label', '') or ''
                             return ('unavailable' in text.lower() or 'not running' in text.lower()) if endpoint == 'missing' else ('encrypted' in text.lower() or 'unsupported' in text.lower() or 'not supported' in text.lower())
@@ -926,9 +940,9 @@ def setup_and_tools(scale, queue_rename=True, preview=False):
                 ipc.open_control_center()
                 ui.wait_settled('control_center')
                 assert not calls() and not scheduler.calls(), 'opening Settings must not administer or contact CUPS'
-                click('printers')
+                open_printers_page(ui)
                 ready()
-                select_printer(ipc, ui, 0)
+                select_printer(ipc, ui, 'Label_Test')
                 click('printers_resume')
                 wait_for(lambda: called('PrinterSetEnabled', lambda args: args == ['Label_Test', True]), 'resume queue')
                 assert not any(w.get('name') == 'printers_accepting' for w in ui.widgets()), 'management starts collapsed'
@@ -997,7 +1011,7 @@ def setup_and_tools(scale, queue_rename=True, preview=False):
                 assert scheduler.printed[2]['print-scaling'] == 'none', scheduler.printed
                 click('printers_test_printed')
                 ready()
-                select_printer(ipc, ui, 1)
+                select_printer(ipc, ui, 'Office_Test')
                 ready()
                 if not named('printers_label')['checked']:
                     click('printers_label')
@@ -1006,7 +1020,7 @@ def setup_and_tools(scale, queue_rename=True, preview=False):
                 click('printers_calibrate')
                 wait_for(lambda: any('No supported resolution' in label for label in labels()), 'the other queue must use its own 203 dpi instead of the first ruler 300 dpi')
                 assert not any(widget.get('name') == 'printers_apply_resolution' for widget in ui.widgets()), 'another queue must not inherit the 300 dpi ruler receipt'
-                select_printer(ipc, ui, 0)
+                select_printer(ipc, ui, 'Label_Test')
                 ready()
                 fill('printers_measured_width', '75.074')
                 fill('printers_measured_height', '112.611')
@@ -1187,7 +1201,7 @@ def setup_and_tools(scale, queue_rename=True, preview=False):
                 # mutation through another backend. Refresh selects anew.
                 helper.terminate()
                 helper.wait(timeout=5)
-                select_printer(ipc, ui, 0)
+                select_printer(ipc, ui, 'Office_Test')
                 click('printers_disable')
                 wait_for(lambda: 'printer authorization helper unavailable. refresh before trying again.' in ' '.join(labels()).lower(), 'lost helper requires explicit refresh')
                 assert named('printers_add')['is_disabled'] and named('printers_disable')['is_disabled'] and named('printers_connection')['is_disabled'], 'a failed helper request must disable administration until refresh'
@@ -1243,7 +1257,7 @@ def tcp_reading(scale):
                 ui = UIDriver(ipc)
                 ipc.open_control_center()
                 ui.wait_settled('control_center')
-                ui.click(ui.find('printers', panel='control_center'), panel='control_center')
+                open_printers_page(ui)
                 wait_for(lambda: cups_ready(ui), 'private TCP scheduler', timeout=15)
                 assert any(operation == 0x4002 for operation, _ in endpoint.events), endpoint.events
                 assert ui.find('printers_add', panel='control_center')['is_disabled'], 'remote scheduler must never administer local CUPS'

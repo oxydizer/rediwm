@@ -20,7 +20,7 @@ import tempfile
 import time
 
 from printers import (SetupScheduler, CUPS_CONNECT_HOOK, request_attributes,
-                      attribute, cups_ready, IPCClient, UIDriver, spawn_compositor,
+                      attribute, cups_ready, IPCClient, UIDriver, open_printers_page, spawn_compositor,
                       stop_process, wait_for)
 
 
@@ -318,7 +318,7 @@ def ui_test(scale):
                     ui.wait_settled('control_center')
                 ipc.open_control_center()
                 ui.wait_settled('control_center')
-                click('printers')
+                open_printers_page(ui)
                 wait_for(lambda: cups_ready(ui), 'direct page loaded', timeout=15)
                 assert not helper_pids(process.pid), 'a read-only page must not start the administration helper'
                 click('printers_resume')
@@ -366,7 +366,7 @@ def ui_test(scale):
                 wait_for(lambda: not helper_pids(process.pid, zombies=True), 'hiding the page ends the helper', timeout=5)
                 assert scheduler.state()['queues']['Label_Test']['accepting']
                 scheduler.auth = False
-                click('printers')
+                open_printers_page(ui)
                 wait_for(lambda: cups_ready(ui), 'reopened direct page')
                 click('printers_add')
                 click('printers_discover')
