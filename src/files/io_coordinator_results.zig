@@ -19,6 +19,33 @@ pub fn storeResults(self: *Coordinator, job_id: io_service.JobId, origin: io_ser
     self.service.storeResults(results);
 }
 
+/// Publishes only original cut entries whose source was removed. Failed
+/// planning jobs never reach here. A closed window has nothing to update.
+pub fn storeCutResults(self: *Coordinator, job_id: io_service.JobId, origin: io_service.WindowId, sources: []const []const u8) void {
+    if (!self.service.isWindowOpen(origin)) return;
+    const results = buildCutResults(self, job_id, origin, sources) catch |err| {
+        std.log.warn("Files could not report cut results for job {d}: {s}", .{ job_id, @errorName(err) });
+        return;
+    };
+    if (results) |owned| self.service.storeCutResults(owned);
+}
+
+fn buildCutResults(self: *Coordinator, job_id: io_service.JobId, origin: io_service.WindowId, sources: []const []const u8) !?*io_job_results.Results {
+    const moved = try self.runtime.manager.movedRootIndices(self.allocator, job_id);
+    defer self.allocator.free(moved);
+    if (moved.len == 0) return null;
+    const results = try io_job_results.Results.create(self.allocator, job_id, origin);
+    errdefer results.destroy();
+    const arena = results.allocator();
+    const items = try arena.alloc(io_job_results.Result, moved.len);
+    for (moved, items) |index, *item| {
+        if (index >= sources.len) return error.MismatchedCutRoots;
+        item.* = .{ .source = try arena.dupe(u8, sources[index]), .status = .done };
+    }
+    results.items = items;
+    return results;
+}
+
 fn build(self: *Coordinator, job_id: io_service.JobId, origin: io_service.WindowId) !*io_job_results.Results {
     const manager = &self.runtime.manager;
     const outcomes = try manager.rootOutcomes(self.allocator, job_id);

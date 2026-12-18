@@ -245,6 +245,8 @@ pub const Service = struct {
     /// Results of endpoint clients' transfers, until their connection takes
     /// them (`io_job_results.zig`). Guarded by the mutex.
     results: io_job_results.Store = .{},
+    /// Cut clipboard results are consumed by the submitting window.
+    cut_results: io_job_results.Store = .{},
     stopping: std.atomic.Value(bool) = .init(false),
     /// An endpoint client's conflict waits for a person and no window is
     /// open: the UI thread opens one that shows only the dialog. Written by
@@ -287,6 +289,7 @@ pub const Service = struct {
         for (self.external_ids) |id| std.debug.assert(id == 0);
         std.debug.assert(self.pending_normal_commands == 0);
         self.results.deinit();
+        self.cut_results.deinit();
         // Submits the coordinator never took (it did not run): their
         // payloads are still owned here.
         while (self.external_submits.pop()) |routed| {
@@ -594,12 +597,22 @@ pub const Service = struct {
 
     /// Fail-fast table read for a window (UI thread). See
     /// `io_job_table.Table.fetch` for the ordering and resync contract.
-    fn fetchChanges(self: *Service, window_id: WindowId, out: []JobRecord) !FetchResult {
+    fn fetchChanges(self: *Service, window_id: WindowId, out: []JobRecord, cut_results: ?[]?*io_job_results.Results) !FetchResult {
         if (!self.tryLock()) return error.ServiceBusy;
         defer self.unlock();
         const slot = self.findSlot(window_id) orelse return error.WindowClosed;
         const index = self.ensureConsumer(slot, window_id);
-        return self.table.fetch(index, out);
+        const fetched = self.table.fetch(index, out);
+        if (cut_results) |results| {
+            std.debug.assert(results.len == out.len);
+            for (out[0..fetched.count], results[0..fetched.count]) |record, *result| {
+                result.* = if (record.origin_window_id == window_id and record.state.isTerminal())
+                    self.cut_results.take(record.id, window_id)
+                else
+                    null;
+            }
+        }
+        return fetched;
     }
 
     fn copyRateHistory(self: *Service, window_id: WindowId, job_id: JobId, out: []u64) !usize {
@@ -626,6 +639,7 @@ pub const Service = struct {
     pub const getJobRecord = records.getJobRecord;
     pub const appendRateSample = records.appendRateSample;
     pub const storeResults = records.storeResults;
+    pub const storeCutResults = records.storeCutResults;
 
     /// Marks the window closing with one compare-and-swap. Takes no lock,
     /// cannot fail and never waits, so window teardown cannot stall the UI
@@ -661,6 +675,7 @@ pub const Service = struct {
         if (slot.normal_commands.count != 0 or slot.control_commands.count != 0)
             return;
         self.table.detach(self.slotIndex(slot));
+        self.cut_results.dropOrigin(slotId(slot.word.load(.acquire)));
         if (!self.closed_windows.push(slotId(slot.word.load(.acquire)))) self.closed_overflow = true;
         slot.reset();
         signalWake(self.command_wake_fd);
@@ -828,7 +843,13 @@ pub const Handle = struct {
     /// outcomes first. Fails fast with `ServiceBusy`; retry on a later
     /// event-loop iteration (threading §3).
     pub fn fetchChanges(self: Handle, out: []JobRecord) !FetchResult {
-        return self.service.fetchChanges(self.window_id, out);
+        return self.service.fetchChanges(self.window_id, out, null);
+    }
+
+    /// Takes the owned cut results alongside terminal job records, under
+    /// the same fail-fast lock. The caller destroys each non-null result.
+    pub fn fetchChangesWithCutResults(self: Handle, out: []JobRecord, results: []?*io_job_results.Results) !FetchResult {
+        return self.service.fetchChanges(self.window_id, out, results);
     }
 
     /// The next reply to one of this window's requests, or null. The caller

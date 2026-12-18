@@ -217,6 +217,12 @@ pub fn step(self: *Client) !void {
     @import("client_dnd.zig").stepFolderDwell(self);
     self.stepFieldTrace(app_mod.nowMs());
     self.app.stepService();
+    // A finished move can change the cut selection after handleClipboard.
+    // Publish it before polling; an idle window may not get another wake.
+    if (self.app.clipboard_revision != self.clipboard_revision) {
+        try self.publishClipboard();
+        self.clipboard_revision = self.app.clipboard_revision;
+    }
     @import("app_chooser_completion.zig").sync(&self.app);
     self.app.syncBookmarkGeneration();
     self.stepArchiveDrag();

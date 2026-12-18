@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Real Files peers: text editing, external clipboard, partial moves and retained buffers."""
+import argparse
 import os
 from pathlib import Path
 import re
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 from urllib.parse import unquote, urlparse
@@ -14,7 +14,7 @@ from files_browser import wait_for
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 
 
-def run(scale="1"):
+def run(scale="1", cut_remainder_only=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-files-fixes-") as directory:
         tmp = Path(directory)
         home = tmp / "Home"
@@ -96,6 +96,55 @@ def run(scale="1"):
                     key(28)
                     time.sleep(.25)
 
+                def cut_remainder(app_log):
+                    mime = "x-special/gnome-copied-files"
+                    partial = source / "partial.txt"
+                    conflict = source / "a.txt"
+                    target = dest / conflict.name
+                    if not target.exists():
+                        target.write_text("keep destination")
+                    original_target = target.read_text()
+                    partial.write_text("moved")
+                    offer(f"cut\n{partial.as_uri()}\n{conflict.as_uri()}\n", mime)
+
+                    def shown():
+                        return app_log.read_text().count("Files shows conflict ")
+                    def cut_payload():
+                        result = subprocess.run(["wl-paste", "--no-newline", "--type", mime],
+                                                env=env, capture_output=True, text=True, timeout=5)
+                        return result.stdout.splitlines() if result.returncode == 0 else None
+
+                    before = shown()
+                    key(47, ctrl=True)
+                    wait_for(lambda: (dest / partial.name).exists() and not partial.exists(),
+                             "first source did not move")
+                    wait_for(lambda: shown() > before, "second source did not show a conflict")
+                    key(1)  # Escape cancels the move.
+                    expected = ["cut", conflict.as_uri()]
+                    wait_for(lambda: cut_payload() == expected, "canceled move lost cut remainder")
+                    assert conflict.exists()
+                    assert target.read_text() == original_target
+
+                    before = shown()
+                    key(47, ctrl=True)
+                    wait_for(lambda: shown() > before, "remaining source could not be pasted again")
+                    log_start = app_log.stat().st_size
+                    key(31, alt=True)  # Skip must leave this source on the cut clipboard.
+                    def skipped():
+                        with app_log.open() as log:
+                            log.seek(log_start)
+                            return any("Files conflict dialog " in line and line.endswith(" closed") for line in log.read().splitlines())
+                    wait_for(skipped, "Skip did not close the conflict")
+                    assert cut_payload() == expected
+                    assert conflict.exists()
+                    assert target.read_text() == original_target
+
+                if cut_remainder_only:
+                    _, _, app_log = start(dest)
+                    cut_remainder(app_log)
+                    print(f"PASS: canceled move and Skip preserve the remaining cut file at {scale}x")
+                    return
+
                 first, proc, first_log = start(source)
                 key(38, ctrl=True)  # Ctrl+L, Ctrl+A must stay in the path field.
                 key(30, ctrl=True)
@@ -171,21 +220,7 @@ def run(scale="1"):
                 key(47, ctrl=True)
                 wait_for(lambda: (dest / "move.txt").exists() and not (source / "move.txt").exists(), "external cut failed")
 
-                # First item moves, second conflicts. Canceling preserves the remainder.
-                (source / "partial.txt").write_text("partial")
-                offer("cut\n" + (source / "partial.txt").as_uri() + "\n" + (source / "a.txt").as_uri(), "x-special/gnome-copied-files")
-                key(47, ctrl=True)
-                wait_for(lambda: (dest / "partial.txt").exists(), "partial move did not start")
-                time.sleep(.2)
-                key(1)
-                time.sleep(.2)
-                assert paths() == [source / "a.txt"], "canceled move lost cut remainder"
-                assert (source / "a.txt").exists()
-                key(47, ctrl=True)
-                time.sleep(.2)
-                key(31)  # Skip conflict; still keep source on clipboard.
-                time.sleep(.2)
-                assert paths() == [source / "a.txt"]
+                cut_remainder(logs[0])
 
                 # A stalled sender must not block keyboard delivery. Changing
                 # the selection interrupts its receive without leaking the pipe.
@@ -328,4 +363,8 @@ def run(scale="1"):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1] if len(sys.argv) > 1 else "1")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("scale", nargs="?", default="1")
+    parser.add_argument("--cut-remainder-only", action="store_true")
+    args = parser.parse_args()
+    run(args.scale, args.cut_remainder_only)

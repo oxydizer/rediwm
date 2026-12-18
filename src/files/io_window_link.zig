@@ -82,7 +82,15 @@ pub const Reader = struct {
     /// One bounded read. Returns null when the Service was busy; the
     /// window then retries on its next iteration.
     pub fn fetch(self: *Reader, handle: io_service.Handle, out: []io_service.JobRecord) !?io_service.FetchResult {
-        const result = handle.fetchChanges(out) catch |err| switch (err) {
+        return self.finishFetch(handle.fetchChanges(out));
+    }
+
+    pub fn fetchWithCutResults(self: *Reader, handle: io_service.Handle, out: []io_service.JobRecord, results: []?*@import("io_job_results.zig").Results) !?io_service.FetchResult {
+        return self.finishFetch(handle.fetchChangesWithCutResults(out, results));
+    }
+
+    fn finishFetch(self: *Reader, fetched: anyerror!io_service.FetchResult) !?io_service.FetchResult {
+        const result = fetched catch |err| switch (err) {
             error.ServiceBusy => {
                 self.pending = true;
                 return null;
