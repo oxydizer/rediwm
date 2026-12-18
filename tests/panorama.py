@@ -586,7 +586,33 @@ def test_settings(s):
     set_projected_slider("panorama_zoom", 73)
     set_projected_slider("panorama_peripheral_zoom", 112)
     assert persisted()["panorama_zoom"] == 73
-    set_projected_slider("panorama_angle", 99)
+    angle = ui.scroll_into_view("panorama_angle", panel="control_center")
+    box, track = angle["global_box"], angle["box"]
+    expected_angle = 99
+    fraction = (expected_angle - angle["min"]) / (angle["max"] - angle["min"])
+    guess = round(box["x"] + box["width"] * fraction)
+    y = box["y"] + box["height"] // 2
+    # At zero perspective the center track is horizontal. Verify the
+    # projected click through the same inverse hit test that feeds Settings.
+    for x in sorted(range(max(box["x"], guess - 3),
+                          min(box["x"] + box["width"], guess + 4)),
+                    key=lambda x: abs(x - guess)):
+        hit = s.ipc.hit_test(x - output["x"], y - output["y"], output=output["name"])
+        if hit["target_type"] != "control_center":
+            continue
+        local_x, local_y = hit["local_x"], hit["local_y"]
+        along = (local_x - track["x"]) / track["width"]
+        if not (0 <= along < 1 and track["y"] <= local_y < track["y"] + track["height"]):
+            continue
+        raw = angle["min"] + along * (angle["max"] - angle["min"])
+        if expected_angle - 0.5 <= raw < expected_angle + 0.5:
+            ui.panel_click("control_center", angle["path"],
+                           at={"x": (x - box["x"]) / box["width"],
+                               "y": (y - box["y"]) / box["height"]})
+            break
+    else:
+        raise AssertionError(("no projected point hits the 99% angle step", angle))
+    wait_slider("panorama_angle", lambda value: value == expected_angle)
     s.ipc.move_cursor(w // 2, h // 2)
     screenshot(s, "angled")
     assert top_border("angled", w // 20) + 15 < top_border("angled", w // 5)
