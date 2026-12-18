@@ -41,8 +41,10 @@ def scenario(grow_left):
             slow_before = ipc.get_window_debug(slow_id)["client_box"]["width"]
             fast_before = ipc.get_window_debug(fast_id)["client_box"]["width"]
             native_client = session.clients["resize-left" if grow_left else "resize-right"]
-            # Grab the inward-facing frame edge, derived from live geometry.
-            x = left_x + left_w - 1 if grow_left else right_x + 1
+            # Start both drags from the same shared divider (the right rim
+            # of the left window). Pause the grab owner in one case and its
+            # peer in the other so both configure paths are exercised.
+            x = left_x + left_w - 1
             y = left_y + left_h // 2
             ipc.move_cursor(x, y)
             ipc.pointer_button(272, True)
