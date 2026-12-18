@@ -76,7 +76,8 @@ fn paint(top: *Top, line: *Line, force: bool) void {
     const resting = tokens.window_band_fill orelse [4]f32{ fill[0], fill[1], fill[2], 0.17 };
     const accent = tokens.window_band_hover orelse tokens.accent;
     const box = line.box;
-    if (force) set(line.base, box, blend(background, fill, resting[3]));
+    const base = blend(background, fill, resting[3]);
+    if (force) set(line.base, box, base);
 
     const input = &top.server.input;
     const p = top.frameLocal(input.cursor.x, input.cursor.y);
@@ -108,7 +109,7 @@ fn paint(top: *Top, line: *Line, force: bool) void {
             .{ .x = box.x, .y = low, .width = box.width, .height = high - low }
         else
             .{ .x = low, .y = box.y, .width = high - low, .height = box.height };
-        set(rect, part, blend(background, accent, @max(resting[3], brightness * @as(f32, @floatFromInt(level)) / 64)));
+        set(rect, part, blend(base.rgba, accent, brightness * accent[3] * @as(f32, @floatFromInt(level)) / 64));
     }
 }
 
