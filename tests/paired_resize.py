@@ -23,10 +23,18 @@ def scenario(mode, grow_first, vertical=False):
         ipc = session.ipc
         paused = None
         pressed = False
+        alt = False
+        button = 272
         try:
             fixture = {"REDIWM_TEST_NO_CHILD": "1", "REDIWM_TEST_FILL": "ff2468ac"}
             first = session.launch("resize-first", **fixture)
             second = session.launch("resize-second", **fixture)
+            canvas = mode == "canvas"
+            if canvas:
+                # Their on-screen halves still touch despite a different
+                # client-to-screen scale and a zoomed desktop camera.
+                ipc.set_zoom(second, 85)
+                session.settled(second)
             if mode == "tiling":
                 wait_for(lambda: all(session.window(w)["placement"] == "automatic"
                                      for w in (first, second)), "two automatic tiles")
@@ -39,6 +47,12 @@ def scenario(mode, grow_first, vertical=False):
                     wait_for(lambda: session.window(window)["placement"] == "manual", "manual half tile")
                     session.settled(window)
             session.settle_all()
+            if canvas:
+                # Zoom after snapping, so the projected gap is no longer
+                # the configured gap in screen pixels.
+                ipc.action("set_zoom", {"percent": 70})
+                wait_for(lambda: ipc.query("get_camera")["zoom_percent"] == 70, "Canvas camera zoom")
+                ipc.wait_for_frame()
 
             # Use the exact window geometry to locate the inward-facing rim.
             start, cross = (1, 0) if vertical else (0, 1)
@@ -46,9 +60,25 @@ def scenario(mode, grow_first, vertical=False):
             size_key = "height" if vertical else "width"
             start_key = "y" if vertical else "x"
 
+            camera = ipc.query("get_camera") if canvas else {"x": 0, "y": 0, "zoom_percent": 100}
+            camera_zoom = camera["zoom_percent"] / 100
+            tolerance = 2 if canvas else 0
+            scales = {w: ipc.get_window_debug(w)["effective_zoom"] if canvas else 1
+                      for w in (first, second)}
+
+            def frame(w):
+                fx, fy, fw, fh = session.frame(w)
+                return (round((fx - camera["x"]) * camera_zoom),
+                        round((fy - camera["y"]) * camera_zoom),
+                        round(fw * scales[w]),
+                        round(fh * scales[w]))
+
+            def close(pixel, expected):
+                return abs(pixel - expected) <= tolerance
+
             def initial_frames():
-                a, b = session.frame(first), session.frame(second)
-                return (a, b) if a[start] + a[size] <= b[start] and a[cross] == b[cross] else None
+                a, b = frame(first), frame(second)
+                return (a, b) if a[start] + a[size] <= b[start] and close(a[cross], b[cross]) else None
 
             a, b = wait_for(initial_frames, f"{mode} {'vertical' if vertical else 'horizontal'} divider")
             gap = b[start] - a[start] - a[size]
@@ -62,8 +92,15 @@ def scenario(mode, grow_first, vertical=False):
             seam = a[start] + a[size] - 1
             middle = a[cross] + a[cross_size] // 2
             x, y = (middle, seam) if vertical else (seam, middle)
+            if canvas and not grow_first:
+                # Canvas also supports interior Alt+right drag. Its quadrant
+                # selects two edges, but touching halves only share one.
+                x -= 40
+                ipc.key(56, True)
+                alt = True
+                button = 273
             ipc.move_cursor(x, y)
-            ipc.pointer_button(272, True)
+            ipc.pointer_button(button, True)
             pressed = True
             assert ipc.get_input_state()["cursor_mode"] == "resize", ipc.get_input_state()
 
@@ -72,12 +109,12 @@ def scenario(mode, grow_first, vertical=False):
             os.waitid(os.P_PID, paused.pid, os.WSTOPPED)
 
             def frames_follow(delta):
-                first_frame, second_frame = session.frame(first), session.frame(second)
-                assert first_frame[start] == a[start] and second_frame[start] + second_frame[size] == b[start] + b[size], (
-                    first_frame, second_frame)
-                return (first_frame[start] + first_frame[size] == a[start] + a[size] + delta
-                        and second_frame[start] == b[start] + delta
-                        and second_frame[start] - (first_frame[start] + first_frame[size]) == gap)
+                first_frame, second_frame = frame(first), frame(second)
+                assert close(first_frame[start], a[start]) and close(second_frame[start] + second_frame[size],
+                                                                    b[start] + b[size]), (first_frame, second_frame)
+                return (close(first_frame[start] + first_frame[size], a[start] + a[size] + delta)
+                        and close(second_frame[start], b[start] + delta)
+                        and close(second_frame[start] - (first_frame[start] + first_frame[size]), gap))
 
             for distance in (54, 92):
                 delta = distance if grow_first else -distance
@@ -87,8 +124,10 @@ def scenario(mode, grow_first, vertical=False):
                 assert client_size(slow_id) == slow_before
                 wait_for(lambda: client_size(fast_id) < fast_before, "fast client commits while slow client is paused")
 
-            client_start = round(ipc.get_window_debug(slow_id)["client_box"][start_key])
-            fill_start = client_start + slow_before if grow_first else client_start
+            debug = ipc.get_window_debug(slow_id)
+            client_inset = debug["client_box"][start_key] - debug["chrome_box"][start_key]
+            client_start = round(frame(slow_id)[start] + client_inset * scales[slow_id])
+            fill_start = client_start + round(slow_before * scales[slow_id]) if grow_first else client_start
             inset = abs(delta) // 4
             # Sample the body away from the pointer and its resize glow.
             sample_cross = middle + a[cross_size] // 4
@@ -105,15 +144,19 @@ def scenario(mode, grow_first, vertical=False):
             assert near != far, "the missing pixels should carry a gradient, not a flat strip"
 
             # Release before the slow client has processed any resize request.
-            ipc.pointer_button(272, False)
+            ipc.pointer_button(button, False)
             pressed = False
+            if alt:
+                ipc.key(56, False)
+                alt = False
             assert frames_follow(delta), (session.frame(first), session.frame(second))
             paused.send_signal(signal.SIGCONT)
             paused = None
             session.settled(slow_id)
             session.settled(fast_id)
             assert frames_follow(delta), (session.frame(first), session.frame(second))
-            wait_for(lambda: client_size(slow_id) == slow_before + abs(delta), "final slow client size")
+            gain = round(abs(delta) / scales[slow_id])
+            wait_for(lambda: abs(client_size(slow_id) - slow_before - gain) <= tolerance, "final slow client size")
             # A client commit can settle geometry before the next output frame.
             # Move the pointer well inside the opposite app first, so this
             # samples the app rather than the cursor or resize hover feedback.
@@ -147,7 +190,9 @@ def scenario(mode, grow_first, vertical=False):
                 paused.send_signal(signal.SIGCONT)
             try:
                 if pressed:
-                    ipc.pointer_button(272, False)
+                    ipc.pointer_button(button, False)
+                if alt:
+                    ipc.key(56, False)
             finally:
                 session.stop()
 

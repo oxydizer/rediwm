@@ -120,15 +120,17 @@ fn effectiveMinWidth(constraints: SizeConstraints) i32 {
     return min_width;
 }
 
-/// Resize two opposite horizontal edges from one pointer delta. Both widths
-/// share one integer delta, clamped to the intersection of both clients'
-/// constraints, so their common boundary cannot split.
+pub const PairScale = struct { active: f64 = 1, peer: f64 = 1 };
+
+/// Both edges share a single delta in world space. Intersect their constraints
+/// in that space, then round once per client when their Canvas zooms differ.
 pub fn computeCoupledHorizontalClientSizes(
     active_snapshot: ResizeSnapshot,
     peer_snapshot: ResizeSnapshot,
     cursor_x: f64,
     active_constraints: SizeConstraints,
     peer_constraints: SizeConstraints,
+    scale: PairScale,
 ) ?CoupledClientSizes {
     const direction: i32 = if (active_snapshot.edges.right and peer_snapshot.edges.left)
         1
@@ -139,28 +141,24 @@ pub fn computeCoupledHorizontalClientSizes(
 
     const active_min = effectiveMinWidth(active_constraints);
     const peer_min = effectiveMinWidth(peer_constraints);
-    const lower_from_active = active_min - active_snapshot.initial_client_width;
+    if (!std.math.isFinite(scale.active) or !std.math.isFinite(scale.peer) or scale.active <= 0 or scale.peer <= 0) return null;
+    const lower_from_active = units(active_min - active_snapshot.initial_client_width) * scale.active;
     const lower_from_peer = if (peer_constraints.max_width > 0)
-        peer_snapshot.initial_client_width - peer_constraints.max_width
+        units(peer_snapshot.initial_client_width - peer_constraints.max_width) * scale.peer
     else
-        std.math.minInt(i32);
+        -std.math.inf(f64);
     const upper_from_active = if (active_constraints.max_width > 0)
-        active_constraints.max_width - active_snapshot.initial_client_width
+        units(active_constraints.max_width - active_snapshot.initial_client_width) * scale.active
     else
-        std.math.maxInt(i32);
-    const upper_from_peer = peer_snapshot.initial_client_width - peer_min;
+        std.math.inf(f64);
+    const upper_from_peer = units(peer_snapshot.initial_client_width - peer_min) * scale.peer;
     const lower = @max(lower_from_active, lower_from_peer);
     const upper = @min(upper_from_active, upper_from_peer);
 
-    // If constraints changed so that no shared boundary is feasible, keep
-    // the existing boundary instead of allowing independent clamps to split.
-    const raw_delta = (cursor_x - active_snapshot.initial_cursor_x) *
-        @as(f64, @floatFromInt(direction));
-    const bounded_delta = if (lower <= upper)
-        std.math.clamp(raw_delta, @as(f64, @floatFromInt(lower)), @as(f64, @floatFromInt(upper)))
-    else
-        0;
-    const delta: i32 = @intFromFloat(@round(bounded_delta));
+    // If constraints change so that no shared boundary is feasible, keep
+    // the existing boundary rather than letting each app clamp on its own.
+    const raw_delta = (cursor_x - active_snapshot.initial_cursor_x) * scale.active * units(direction);
+    const delta = if (lower <= upper) std.math.clamp(raw_delta, lower, upper) else 0;
 
     var active_size = computeDesiredClientSize(
         active_snapshot,
@@ -174,9 +172,13 @@ pub fn computeCoupledHorizontalClientSizes(
         peer_snapshot.initial_cursor_y,
         peer_constraints,
     );
-    active_size.width = active_snapshot.initial_client_width + delta;
-    peer_size.width = peer_snapshot.initial_client_width - delta;
+    active_size.width = active_snapshot.initial_client_width + @as(i32, @intFromFloat(@round(delta / scale.active)));
+    peer_size.width = peer_snapshot.initial_client_width - @as(i32, @intFromFloat(@round(delta / scale.peer)));
     return .{ .active = active_size, .peer = peer_size };
+}
+
+fn units(count: i32) f64 {
+    return @floatFromInt(count);
 }
 
 pub fn computeDesiredClientSize(
@@ -427,13 +429,28 @@ test "coupled horizontal resize clamps one shared boundary to both clients" {
     const active_limits = SizeConstraints{ .min_width = 200, .max_width = 1000 };
     const peer_limits = SizeConstraints{ .min_width = 300, .max_width = 900 };
 
-    const grow = computeCoupledHorizontalClientSizes(active, peer, 600, active_limits, peer_limits).?;
+    const grow = computeCoupledHorizontalClientSizes(active, peer, 600, active_limits, peer_limits, .{}).?;
     try std.testing.expectEqual(@as(i32, 1000), grow.active.width);
     try std.testing.expectEqual(@as(i32, 600), grow.peer.width);
 
-    const shrink = computeCoupledHorizontalClientSizes(active, peer, -400, active_limits, peer_limits).?;
+    const shrink = computeCoupledHorizontalClientSizes(active, peer, -400, active_limits, peer_limits, .{}).?;
     try std.testing.expectEqual(@as(i32, 700), shrink.active.width);
     try std.testing.expectEqual(@as(i32, 900), shrink.peer.width);
+}
+
+test "Canvas tiles with different zooms move the same divider distance" {
+    const active = createSnapshot(100, 200, 0, 0, 600, 600, 0, 1, 0, .{ .right = true });
+    const peer = createSnapshot(125, 250, 601, 0, 750, 750, 0, 1, 0, .{ .left = true });
+    const scales: PairScale = .{ .active = 1, .peer = 0.8 };
+    const grow = computeCoupledHorizontalClientSizes(active, peer, 180, .{}, .{}, scales).?;
+    try std.testing.expectEqual(@as(i32, 680), grow.active.width);
+    try std.testing.expectEqual(@as(i32, 650), grow.peer.width);
+    const capped = computeCoupledHorizontalClientSizes(active, peer, 180, .{}, .{ .min_width = 700 }, scales).?;
+    try std.testing.expectEqual(@as(i32, 640), capped.active.width);
+    try std.testing.expectEqual(@as(i32, 700), capped.peer.width);
+    const reversed = computeCoupledHorizontalClientSizes(peer, active, 225, .{}, .{}, .{ .active = 0.8, .peer = 1 }).?;
+    try std.testing.expectEqual(@as(i32, 650), reversed.active.width);
+    try std.testing.expectEqual(@as(i32, 680), reversed.peer.width);
 }
 
 test "quadrant selection for Alt + right-drag" {
