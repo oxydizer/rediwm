@@ -545,9 +545,9 @@ def run(new_file_only=False, dialog_order="trailing"):
             before = set(desktop.glob('*.desktop'))
             click(800,150,273);menu("add_application")
             action('type_text',{'text':'No such installed application'})
-            ipc.wait_for_frame()
+            action("wait_for_frame")
             key(28)
-            ipc.wait_for_frame()
+            action("wait_for_frame")
             assert set(desktop.glob('*.desktop')) == before, 'empty search added an application'
             action('key', {'keycode':29,'pressed':True}) # Clear the search using Ctrl+A.
             key(30)
