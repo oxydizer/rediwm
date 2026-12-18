@@ -97,14 +97,8 @@ def run_two_outputs():
                     try:
                         wait(at_destination, "settings window carried")
                     except AssertionError:
-                        log.flush()
-                        carry = [line.strip() for line in (tmp / "compositor.log").read_text().splitlines()
-                                 if "arrange-carry:" in line]
-                        window = next((w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings"), {})
-                        positions = {name: (out["x"], out["y"]) for name, out in outputs().items()}
-                        raise AssertionError(("settings window carried", expected, before, settings_box(),
-                                              positions, {key: window.get(key) for key in ("id", "x", "y")},
-                                              *carry[-8:])) from None
+                        raise AssertionError(("settings window carried", expected, before,
+                                              settings_box(), outputs(), saved_outputs())) from None
 
                 def wait_saved_positions(expected):
                     def matches():

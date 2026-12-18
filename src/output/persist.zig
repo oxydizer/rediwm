@@ -60,6 +60,12 @@ pub fn start(server: *Server, requests: []const Request, reply: Reply, carried: 
         tx.destroy();
         return;
     }
+    // The event loop can paint between output publishes. Do not clamp the
+    // captured windows against that interim layout; finish carries them
+    // into the final layout if the user has not moved them in the meantime.
+    for (tx.carried) |entry| {
+        if (server.findToplevelById(entry.window)) |top| top.output_arrangement_pending = true;
+    }
 }
 
 fn liveOutput(server: *Server, id: usize) ?*Output {
@@ -262,19 +268,15 @@ fn enqueueNext(server: *Server, tx: *Transaction) !bool {
 
 fn finish(server: *Server, tx: *Transaction, failure: ?anyerror) void {
     server.config_disk.?.endExclusive(tx.lease);
-    if (tx.carried.len > 0)
-        log.debug("arrange-carry: finish entries={d} error={s}", .{ tx.carried.len, if (failure) |err| @errorName(err) else "none" });
     for (tx.carried) |entry| {
-        const output = liveOutput(server, entry.output) orelse continue;
         const top = server.findToplevelById(entry.window) orelse continue;
+        // Release the hold on errors and output removal as well as success.
+        top.output_arrangement_pending = false;
+        const output = liveOutput(server, entry.output) orelse continue;
         if (!top.in_world or !output.isAvailable()) continue;
+        if (server.input.grabbed_toplevel == top or top.isResizing()) continue;
         var to: wlr.Box = undefined;
         server.output_layout.getBox(output.wlr_output, &to);
-        const pos = server.world.toLayout(@floatFromInt(top.x), @floatFromInt(top.y));
-        log.debug("arrange-carry: finish id={d} from=({d},{d}) to=({d},{d}) before_world=({d},{d}) now_world=({d},{d}) now_layout=({d},{d}) forced={}", .{
-            top.id, entry.from.x, entry.from.y, to.x, to.y, entry.x, entry.y, top.x, top.y, pos.x, pos.y,
-            top.isMaximized() or top.isFullscreen() or top.tile != null,
-        });
         if (to.x == entry.from.x and to.y == entry.from.y) continue;
         if (top.isMaximized() or top.isFullscreen() or top.tile != null) {
             _ = top.moveToOutput(output);
@@ -282,7 +284,6 @@ fn finish(server: *Server, tx: *Transaction, failure: ?anyerror) void {
             top.finishMoveAnimation();
             const world = server.world.toWorld(@floatFromInt(entry.layout_x + to.x - entry.from.x), @floatFromInt(entry.layout_y + to.y - entry.from.y));
             top.setPosition(@intFromFloat(@round(world.x)), @intFromFloat(@round(world.y)));
-            log.debug("arrange-carry: moved id={d} to_world=({d},{d})", .{ top.id, top.x, top.y });
         }
     }
     if (tx.carried.len > 0) server.scheduleFrames();
