@@ -80,6 +80,7 @@ STAGE=$(mktemp -d "$OUT/.readme-shots.XXXXXXXX")
 scene=preflight
 open_panel=
 escape_ui=false
+joined_tabs=()
 cleanup() {
   if [[ -n "$open_panel" ]]; then
     act close_panel "{\"panel\":\"$open_panel\"}" >/dev/null 2>&1 || :
@@ -87,6 +88,10 @@ cleanup() {
   if [[ "$escape_ui" == true ]]; then
     key Escape >/dev/null 2>&1 || :
   fi
+  local id
+  for id in "${joined_tabs[@]}"; do
+    act tab_group_leave "{\"id\":$id}" >/dev/null 2>&1 || :
+  done
   if ! show_terminal; then
     printf 'Screenshot: Restore the capture terminal from the taskbar.\n' >&2
   fi
@@ -235,14 +240,23 @@ arrange() {
 }
 
 # --- Shots -------------------------------------------------------------------
+join_demo_tab() {
+  act tab_group_join "{\"id\":$1,\"into\":$2}"
+  joined_tabs+=("$1")
+}
+focus_demo_editor() {
+  # Restore selects a hidden member, but is a no-op on a visible front.
+  # Focus works in both cases without toggling fullscreen or maximization.
+  act focus_window "{\"id\":$EDITOR}"
+  wait_cond "{\"window_focused\":{\"id\":$EDITOR}}"
+  wait_cond "{\"window_geometry_settled\":{\"id\":$EDITOR}}"
+}
 shot_hero() {      # tab group + Start projected over it
   arrange
   TERM_ID=$(ensure rediwm-terminal)
-  act tab_group_join "{\"id\":$FILES,\"into\":$EDITOR}"
-  act tab_group_join "{\"id\":$TERM_ID,\"into\":$EDITOR}"
-  act restore_window "{\"id\":$EDITOR}"
-  wait_cond "{\"window_focused\":{\"id\":$EDITOR}}"
-  wait_cond "{\"window_geometry_settled\":{\"id\":$EDITOR}}"
+  join_demo_tab "$FILES" "$EDITOR"
+  join_demo_tab "$TERM_ID" "$EDITOR"
+  focus_demo_editor
   open_panel=start_menu
   act open_start_menu
   wait_cond '{"panel_settled":{"panel":"start_menu"}}'
@@ -252,6 +266,7 @@ shot_hero() {      # tab group + Start projected over it
   open_panel=
   act tab_group_leave "{\"id\":$FILES}"
   act tab_group_leave "{\"id\":$TERM_ID}"
+  joined_tabs=()
   act close_window "{\"id\":$TERM_ID}"
   wait_cond "{\"window_closed\":{\"id\":$TERM_ID}}"
 }
@@ -294,13 +309,13 @@ shot_tabs() {
   EDITOR=$(ensure rediwm-editor ${SHOT_FILE:+"$SHOT_FILE"})
   TERM_ID=$(ensure rediwm-terminal)
   place "$FILES" $((W * 15 / 100)) $((H * 10 / 100)) $((W * 70 / 100)) $((H * 75 / 100))
-  act tab_group_join "{\"id\":$EDITOR,\"into\":$FILES}"; settle
-  act tab_group_join "{\"id\":$TERM_ID,\"into\":$FILES}"; settle
-  act restore_window "{\"id\":$EDITOR}"
-  wait_cond "{\"window_focused\":{\"id\":$EDITOR}}"
-  wait_cond "{\"window_geometry_settled\":{\"id\":$EDITOR}}"
+  join_demo_tab "$EDITOR" "$FILES"; settle
+  join_demo_tab "$TERM_ID" "$FILES"; settle
+  focus_demo_editor
   shot tabs
-  act tab_group_leave "{\"id\":$TERM_ID}"; act tab_group_leave "{\"id\":$EDITOR}"; settle
+  act tab_group_leave "{\"id\":$TERM_ID}"; act tab_group_leave "{\"id\":$EDITOR}"
+  joined_tabs=()
+  settle
 }
 
 shot_window-grid() {
