@@ -231,15 +231,40 @@ pub fn controlRectFor(frame_width: i32, kind: ControlKind, metrics: Metrics) Rec
     };
 }
 
+const close_half_length: f32 = 7.5;
+const close_half_stroke: f32 = 0.95;
+
 pub fn closeIconCoverage(px: f32, py: f32, btn: Rect, diag: f32, scale: f32) f32 {
-    // Match the other controls with a compact, 12px diagonal cross.
-    const cx = btn.centerX();
-    const cy = btn.centerY();
+    return closeCoverage(px, py, btn.centerX(), btn.centerY(), diag, scale);
+}
+
+/// Scale the same cross to an exact ink size in device pixels. The caller
+/// supplies the pixel's offset from the painted center, not a rounded origin.
+pub fn sizedCloseIconCoverage(dx: f32, dy: f32, span: f32) f32 {
+    const diag = std.math.sqrt1_2;
+    const scale = span / (2 * (close_half_length + close_half_stroke) * diag);
+    return closeCoverage(dx / scale, dy / scale, 0, 0, diag, scale);
+}
+
+fn closeCoverage(px: f32, py: f32, cx: f32, cy: f32, diag: f32, scale: f32) f32 {
     const distance = @min(
-        sdOrientedBox(px, py, cx, cy, 7.5, 0.95, diag, diag),
-        sdOrientedBox(px, py, cx, cy, 7.5, 0.95, diag, -diag),
+        sdOrientedBox(px, py, cx, cy, close_half_length, close_half_stroke, diag, diag),
+        sdOrientedBox(px, py, cx, cy, close_half_length, close_half_stroke, diag, -diag),
     );
     return edgeCoverage(distance, scale);
+}
+
+test "sized close cross is centered on both odd and even pixel grids" {
+    for ([_]u32{ 21, 32 }) |size| {
+        const center = @as(f32, @floatFromInt(size)) / 2;
+        for (0..size) |row| for (0..size) |column| {
+            const x = @as(f32, @floatFromInt(column)) + 0.5 - center;
+            const y = @as(f32, @floatFromInt(row)) + 0.5 - center;
+            const coverage = sizedCloseIconCoverage(x, y, center);
+            try std.testing.expectApproxEqAbs(coverage, sizedCloseIconCoverage(-x, y, center), 1e-5);
+            try std.testing.expectApproxEqAbs(coverage, sizedCloseIconCoverage(x, -y, center), 1e-5);
+        };
+    }
 }
 
 inline fn sdOrientedBox(px: f32, py: f32, cx: f32, cy: f32, half_w: f32, half_h: f32, cos_a: f32, sin_a: f32) f32 {

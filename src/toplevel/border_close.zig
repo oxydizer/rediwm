@@ -5,6 +5,7 @@ const Toplevel = @import("../Toplevel.zig");
 const chrome = @import("../chrome.zig");
 const sn = @import("../node.zig");
 const ui = @import("ui");
+const Color = @import("../chrome_paint.zig").Color;
 const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 
 pub const State = struct {
@@ -16,9 +17,9 @@ pub const State = struct {
 const Paint = struct {
     side: i32,
     scale: f32,
+    glyph: i32,
     radius: f32,
-    background: [4]f32,
-    outline: [4]f32,
+    hover_fill: [4]f32,
     ink: [4]f32,
 };
 
@@ -31,14 +32,14 @@ pub fn sync(top: *Toplevel) !void {
     };
 
     const tokens = &ui.theme.global;
-    const hot = top.hovered_control == .close;
+    const side: f32 = @floatFromInt(bounds.w);
     const paint: Paint = .{
         .side = bounds.w,
         .scale = top.render_scale,
-        .radius = tokens.radius,
-        .background = if (hot) tokens.window_close_hover else tokens.surface,
-        .outline = tokens.window_border,
-        .ink = if (hot) tokens.window_close_fg else tokens.window_fg,
+        .glyph = @min(top.chromeMetrics().iconSize(), @max(1, bounds.w - 2)),
+        .radius = ui.window_chrome.cornerRadius(tokens.chrome_round_buttons, side, side, tokens.radius),
+        .hover_fill = if (top.hovered_control == .close) ui.theme.shellPalette().surface_hover else @splat(0),
+        .ink = tokens.window_fg,
     };
     const node = state.node orelse blk: {
         const node = try top.frame_tree.createSceneBuffer(null);
@@ -53,17 +54,7 @@ pub fn sync(top: *Toplevel) !void {
     if (state.paint == null or !std.meta.eql(state.paint.?, paint)) {
         const buffer = try PanelBuffer.createUnpooled(paint.side, paint.side, paint.scale);
         defer buffer.base.drop();
-        var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, paint.scale);
-        const side: f32 = @floatFromInt(paint.side);
-        renderer.fillRect(0, 0, side, side, .{
-            .color = paint.background,
-            .radius = @min(paint.radius, side / 2),
-            .border_width = 1,
-            .border_color = paint.outline,
-        });
-        const glyph = side * 0.52;
-        const inset = (side - glyph) / 2;
-        renderer.drawIcon(inset, inset, glyph, glyph, .{ .id = .close, .color = paint.ink });
+        paintButton(buffer, paint);
         node.setBuffer(&buffer.base);
         node.setDestSize(bounds.w, bounds.h);
         state.paint = paint;
@@ -74,26 +65,46 @@ pub fn sync(top: *Toplevel) !void {
     node.node.setEnabled(true);
 }
 
+fn paintButton(buffer: *PanelBuffer, paint: Paint) void {
+    var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, paint.scale);
+    const side: f32 = @floatFromInt(paint.side);
+    if (paint.hover_fill[3] > 0) renderer.fillRect(0, 0, side, side, .{ .color = paint.hover_fill, .radius = paint.radius });
+
+    const ink = Color.fromRgba(paint.ink);
+    const center = @as(f32, @floatFromInt(buffer.width)) / 2;
+    const span = center * 2 * @as(f32, @floatFromInt(paint.glyph)) / side;
+    const stride: usize = @intCast(buffer.width);
+    for (buffer.pixels, 0..) |*pixel, index| {
+        const dx = @as(f32, @floatFromInt(index % stride)) + 0.5 - center;
+        const dy = @as(f32, @floatFromInt(index / stride)) + 0.5 - center;
+        const coverage = ui.window_chrome.sizedCloseIconCoverage(dx, dy, span);
+        if (coverage > 0) pixel.* = ink.scaled(coverage).over(Color.fromPremultiplied(pixel.*)).argb();
+    }
+}
+
 /// The visible rectangle is retained for picking and inspection. Use existing
 /// header space when possible; otherwise float the button just inside the rim.
 fn layout(top: *Toplevel) ?chrome.Rect {
     if (!chrome.border_controls or !top.hasServerDecorations() or top.rail.parked) return null;
 
     const border = chrome.frameBorder();
-    const padding = @max(2, top.chromeMetrics().length(4));
+    const metrics = top.chromeMetrics();
+    const icon = chrome.iconRect(0, metrics);
+    const padding = @max(2, metrics.length(4));
     const header = top.titlebarHeight();
     const vertical = top.verticalChrome();
     const top_tabs = top.hasTabStrip() and !top.sideTabs();
     const header_room = header - border - padding;
     const in_header = (!vertical or top_tabs) and header_room >= 16;
-    const preferred_side = @max(20, top.chromeMetrics().length(24));
+    const preferred_side = @max(20, icon.w + 2 * padding);
     const side = @min(if (in_header) @min(preferred_side, header_room) else preferred_side, @min(top.chrome_width, top.chrome_height) - 2 * (border + padding));
     if (side < 12) return null;
     const hover_header: i32 = if (vertical and top.rail.visibility == .on_hover)
         @import("ui").widgets.title_rail.header_height
     else
         0;
-    const y = if (in_header) border + @divTrunc(header - border - side, 2) else @max(@max(border, header), hover_header) + padding;
+    const icon_row = icon.y - @divTrunc(side - icon.h, 2);
+    const y = if (in_header) std.math.clamp(icon_row, border, header - side) else @max(@max(border, header), hover_header) + padding;
     if (y + side > top.chrome_height - border) return null;
 
     const rail = top.railLayout();
@@ -107,7 +118,8 @@ fn layout(top: *Toplevel) ?chrome.Rect {
         const insets = ui.window_shape.rowInsets(polygon, @floatFromInt(top.chrome_width), @floatFromInt(y), @floatFromInt(y + side));
         right = @max(right, insets.right + chrome.outerBorder());
     }
-    const x = top.chrome_width - right - padding - side;
+    const mirrored_inset = icon.x - @divTrunc(side - icon.w, 2);
+    const x = top.chrome_width - @max(right + padding, mirrored_inset) - side;
     if (x < left + padding) return null;
     return .{ .x = x, .y = y, .w = side, .h = side };
 }
