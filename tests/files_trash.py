@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ESC, ENTER, TAB = 1, 28, 15
 CTRL, SHIFT = 29, 42
-KEY_A, KEY_B, KEY_E, KEY_N, KEY_X, KEY_L, F2 = 30, 48, 18, 49, 45, 38, 60
-HOME, UP, LEFT, RIGHT, DOWN, DELETE, MENU = 102, 103, 105, 106, 108, 111, 127
+KEY_A, KEY_N, KEY_X, KEY_L, F2 = 30, 49, 45, 38, 60
+HOME, UP, LEFT, RIGHT, DOWN, DELETE, F10 = 102, 103, 105, 106, 108, 111, 68
 
 
 def fake_gio_empty(files):
@@ -55,16 +55,21 @@ def run():
                 (info / (name + ".trashinfo")).write_text(
                     "[Trash Info]\nPath=" + quote(str(origin), safe="/") + "\nDeletionDate=2026-11-03T12:00:00\n")
 
-        put("a.txt", home / "a.txt", "alpha")
-        put("b.txt", home / "gone" / "dir" / "b.txt", "bravo")
-        put("c.txt", home / "c.txt", "charlie")
-        (home / "c.txt").write_text("current")
-        put("d dir", home / "d dir", "delta", folder=True)
-        put("e.txt", home / "e.txt", "echo")
-        put(".hidden", home / ".hidden", "shy")
-        put("nometa.txt", home / "nometa.txt", "no metadata", meta=False)
+        empty_only = "--empty-trash-only" in sys.argv
+        if empty_only:
+            put("left.txt", home / "left.txt", "l")
+        else:
+            put("a.txt", home / "a.txt", "alpha")
+            put("b.txt", home / "gone" / "dir" / "b.txt", "bravo")
+            put("c.txt", home / "c.txt", "charlie")
+            (home / "c.txt").write_text("current")
+            put("d dir", home / "d dir", "delta", folder=True)
+            put("e.txt", home / "e.txt", "echo")
+            put(".hidden", home / ".hidden", "shy")
+            put("nometa.txt", home / "nometa.txt", "no metadata", meta=False)
         (info / "ghost.txt.trashinfo").write_text("[Trash Info]\nPath=" + str(home / "ghost.txt") + "\n")
-        (trash / "directorysizes").write_text("5 50 d%20dir\n7 70 other\n")
+        if not empty_only:
+            (trash / "directorysizes").write_text("5 50 d%20dir\n7 70 other\n")
 
         # Log Move to Trash. The GIO empty fallback only touches the fixture.
         gio = tmp / "bin" / "gio"
@@ -126,24 +131,62 @@ def run():
                     key(DELETE)
                     time.sleep(.4)
 
-                def select_name(unique_initial):
-                    """Use Files' type-to-select shortcut, independent of sort order."""
-                    time.sleep(1.05)  # Wait for the previous prefix to expire.
-                    key(unique_initial)
+                def select(index):
+                    # The isolated profile opens the name-sorted grid, folders first.
+                    key(HOME)
+                    for _ in range(index):
+                        key(RIGHT)
 
                 def menu(*downs):
-                    key(MENU)
+                    key(F10, SHIFT)  # KEY_COMPOSE (127) is not the Menu key.
                     for _ in range(downs[0] if downs else 0):
                         key(DOWN)
 
                 def gone(path):
                     return wait_for(lambda: not path.exists(), f"{path.name} was not removed")
 
+                def check_empty_trash():
+                    # Empty Trash from the background menu. Verify the effect,
+                    # regardless of whether the backend is native or uses GIO.
+                    pending = files / "left.txt"
+                    pending_info = info / "left.txt.trashinfo"
+                    orphan = info / "ghost.txt.trashinfo"
+                    orphan_text = orphan.read_text()
+
+                    def open_empty_confirmation():
+                        key(ESC)
+                        key(ESC)
+                        menu(0)
+                        key(ENTER)  # opens the confirmation
+                        assert pending.read_text() == "l" and pending_info.is_file(), (
+                            "Empty Trash ran before confirmation")
+
+                    open_empty_confirmation()
+                    shot("dialog-empty")
+                    key(ESC)
+                    assert pending.read_text() == "l" and pending_info.is_file(), (
+                        "Cancel did not preserve the trashed entry")
+                    open_empty_confirmation()
+                    key(ENTER)
+                    wait_for(lambda: not any(files.iterdir()) and not pending_info.exists(),
+                             "Empty Trash left payloads or their metadata")
+                    if sys.platform == "linux":
+                        # The native backend only deletes metadata bound to items
+                        # it removed; it does not sweep unrelated records.
+                        assert orphan.read_text() == orphan_text
+                    else:
+                        wait_for(lambda: not any(info.iterdir()),
+                                 "GIO fallback did not sweep orphaned metadata")
+
                 title("Trash")
                 settle()
+                if empty_only:
+                    check_empty_trash()
+                    print("PASS: Trash view Empty Trash cancel and confirm")
+                    return
 
                 # An entry without a .trashinfo cannot say where it belongs: Restore is faded and explains itself.
-                select_name(KEY_N)
+                select(5)
                 menu(2)
                 shot("menu-no-metadata")
                 key(ENTER)
@@ -153,7 +196,7 @@ def run():
                 assert (files / "nometa.txt").exists() and not (home / "nometa.txt").exists()
 
                 # Restore one item from its context menu: Open, Copy, Restore, Delete Permanently, Properties.
-                select_name(KEY_A)
+                select(1)
                 menu(2)
                 shot("menu-item")
                 key(ENTER)
@@ -170,7 +213,7 @@ def run():
                 settle()
 
                 # Move to Trash is not offered: Delete deletes permanently, after confirmation.
-                select_name(KEY_E)
+                select(3)
                 delete_key()
                 shot("dialog-delete")
                 key(ESC)
@@ -190,7 +233,7 @@ def run():
                 key(ENTER)
                 key(KEY_N, CTRL)  # New File
                 key(ENTER)
-                select_name(KEY_B)
+                select(1)
                 key(F2)
                 ipc.type_text("renamed")  # would go to a rename dialog; there is none
                 time.sleep(.5)
@@ -248,37 +291,7 @@ def run():
                 key(63)
                 settle()
 
-                # Empty Trash from the background menu. Verify the effect,
-                # regardless of whether the backend is native or uses GIO.
-                pending = files / "left.txt"
-                pending_info = info / "left.txt.trashinfo"
-                orphan = info / "ghost.txt.trashinfo"
-                orphan_text = orphan.read_text()
-
-                def open_empty_confirmation():
-                    key(ESC)
-                    key(ESC)
-                    menu(0)
-                    key(ENTER)  # opens the confirmation
-                    assert pending.read_text() == "l" and pending_info.is_file(), (
-                        "Empty Trash ran before confirmation")
-
-                open_empty_confirmation()
-                shot("dialog-empty")
-                key(ESC)
-                assert pending.read_text() == "l" and pending_info.is_file(), (
-                    "Cancel did not preserve the trashed entry")
-                open_empty_confirmation()
-                key(ENTER)
-                wait_for(lambda: not any(files.iterdir()) and not pending_info.exists(),
-                         "Empty Trash left payloads or their metadata")
-                if sys.platform == "linux":
-                    # The native backend only deletes metadata bound to items
-                    # it removed; it does not sweep unrelated records.
-                    assert orphan.read_text() == orphan_text
-                else:
-                    wait_for(lambda: not any(info.iterdir()),
-                             "GIO fallback did not sweep orphaned metadata")
+                check_empty_trash()
 
                 # Elsewhere nothing changed: Move to Trash still goes through gio, and New works.
                 plain = tmp / "plain"
