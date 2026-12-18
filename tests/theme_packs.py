@@ -23,6 +23,7 @@ FIXTURE = ROOT / "tests/fixtures/theme-pack"
 PINK = (244, 44, 160)
 HOME_COLOR = (32, 211, 231)
 TRASH_COLOR = (180, 91, 237)
+MANAGE_THEME_PATH = "control_center/settings_content/appearance"
 
 
 def helper(env, *args, ok=True):
@@ -31,12 +32,18 @@ def helper(env, *args, ok=True):
     return result
 
 
+def click_theme_action(ui, name):
+    panel = "control_center"
+    ui.scroll_into_view(name, panel=panel)
+    ui.panel_click(panel, f"{MANAGE_THEME_PATH}/{name}")
+
+
 def reset_theme(ipc):
     ipc.action("open_appearance")
     ipc.wait_for_panel_settled("control_center")
     ui = UIDriver(ipc)
     ui.open_disclosure("theme_actions")
-    ui.click(ui.scroll_into_view("theme_reset"))
+    click_theme_action(ui, "theme_reset")
     ipc.action("close_panel", {"panel": "control_center"})
 
 
@@ -404,7 +411,7 @@ def run():
                 ipc.action("open_appearance")
                 ui = UIDriver(ipc)
                 ui.open_disclosure("theme_actions")
-                ui.wait_present("theme_reset")
+                ipc.wait_for_widget_present(f"{MANAGE_THEME_PATH}/theme_reset")
                 ipc.wait_for_panel_settled("control_center")
                 ipc.move_cursor(2, 2)
                 nav = ui.scroll_into_view("network")
@@ -417,7 +424,7 @@ def run():
                 glyph = Image.open(glyph_shot).convert("RGB").crop((x, y, x+20, y+20))
                 fg = tuple(round(c*255) for c in ipc.action("get_theme")["tokens"]["window_fg"][:3])
                 assert sum(color == fg for color in glyph.getdata()) > 275, "shell glyph override missing"
-                ui.click("theme_reset")
+                click_theme_action(ui, "theme_reset")
                 reset_config = tomllib.loads(config_file.read_text())
                 assert reset_config["theme"] == {"base": "test-pack"}
                 assert "taskbar_theme" not in reset_config
@@ -437,7 +444,7 @@ def run():
                 before_remove = tomllib.loads(config_file.read_text())
                 ipc.action("open_appearance")
                 ui.open_disclosure("theme_actions")
-                ui.click(ui.scroll_into_view("theme_remove"))
+                click_theme_action(ui, "theme_remove")
                 wait_for(lambda: all(p["id"] != "test-pack" for p in ipc.query("theme.list")["packs"]), "active pack was not removed")
                 assert ipc.query("theme.list")["active"] == "rediwm-dark"
                 ipc.action("close_panel", {"panel": "control_center"})
