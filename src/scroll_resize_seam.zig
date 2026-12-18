@@ -114,6 +114,32 @@ pub fn pick(strip: *const Strip, owner: Key, x: i32, y: i32) ?Seam {
     return null;
 }
 
+/// Find the nearest shared seam while the pointer is still inside either
+/// neighbor. This drives paint only; the resize hit area remains the gutter.
+pub fn pickNear(strip: *const Strip, owner: Key, x: i32, y: i32, reach: u32) ?Seam {
+    if (!strip.border_seams) return null;
+    const box = strip.rectangle(owner) orelse return null;
+    const Anchor = struct { x: i32, y: i32, distance: u32 };
+    const right = box.x + box.width;
+    const bottom = box.y + box.height;
+    const candidates = [_]Anchor{
+        .{ .x = box.x - 1, .y = y, .distance = @abs(x - (box.x - 1)) },
+        .{ .x = right, .y = y, .distance = @abs(x - right) },
+        .{ .x = x, .y = box.y - 1, .distance = @abs(y - (box.y - 1)) },
+        .{ .x = x, .y = bottom, .distance = @abs(y - bottom) },
+    };
+    var nearest: ?Seam = null;
+    var best = reach;
+    for (candidates) |candidate| {
+        if (candidate.distance >= best) continue;
+        if (pick(strip, owner, candidate.x, candidate.y)) |pair| {
+            nearest = pair;
+            best = candidate.distance;
+        }
+    }
+    return nearest;
+}
+
 const Limits = struct { min: i32, max: i32 };
 
 fn mainLimits(strip: *const Strip, index: usize, original_size: i32) Limits {
@@ -208,6 +234,9 @@ test "zero-gap Border columns trade width without widening the outside edges" {
     try std.testing.expect(pick(&strip, b, second.x, 350) == null);
     const pair = pick(&strip, a, gap, 350) orelse return error.MissingSeam;
     try std.testing.expectEqual(pair, pick(&strip, b, gap + 1, 350).?);
+    try std.testing.expectEqual(pair, pickNear(&strip, a, gap - 14, 350, 56).?);
+    try std.testing.expectEqual(pair, pickNear(&strip, b, gap + 14, 350, 56).?);
+    try std.testing.expect(pickNear(&strip, a, gap - 56, 350, 56) == null);
     var before = try strip.clone(std.testing.allocator);
     defer before.deinit(std.testing.allocator);
     try std.testing.expect(resize(&strip, &before, pair, 90));

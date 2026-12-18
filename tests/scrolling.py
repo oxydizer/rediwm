@@ -531,7 +531,8 @@ def border_resize_seam():
         build_client(tmp)
         config = BASE.format(mode="scrolling").replace("window_gap = 8", "window_gap = 0")
         config += 'window_controls = "border"\nfocus_follows_mouse = true\n' + MOTION_OFF
-        s = Session(tmp, config)
+        config += '[theme]\nborder_glow_enabled = true\nborder_glow = "#00ff00ff"\n'
+        s = Session(tmp, config, env_extra={"REDIWM_THEME": str(tmp / "rediwm-config.toml")})
         try:
             ipc = s.ipc
             a, b = [s.launch(f"resize-seam-{name}") for name in "ab"]
@@ -580,19 +581,24 @@ def border_resize_seam():
             ax, ay, aw, ah = s.frame(a)
             sx, sy = ax + aw, ay + ah // 2
 
-            def seam_pixels():
+            def rim_glow(x):
                 ipc.wait_for_frame()
-                sample = ipc.sample_pixels(sx, sy - 4, 2, 8)
-                return sample.get("SamplePixels", sample)["pixels"]
+                sample = ipc.sample_pixels(x, sy - 4, 2, 8)
+                colors = sample.get("SamplePixels", sample)["pixels"]
+                return max(((p >> 8) & 255) - max((p >> 16) & 255, p & 255) for p in colors)
 
+            left_rim = sx - 2
+            right_rim = s.frame(b)[0]
             away = (ax + aw // 2, sy)
             ipc.move_cursor(*away)
-            resting = seam_pixels()
+            left_rest, right_rest = rim_glow(left_rim), rim_glow(right_rim)
             ipc.move_cursor(sx - 14, sy)
             assert ipc.get_input_state()["cursor_name"] != "grab", "proximity widened the seam hit area"
-            wait_for(lambda: seam_pixels() != resting, "seam did not glow before the pointer reached it")
+            wait_for(lambda: rim_glow(left_rim) > left_rest + 10 and rim_glow(right_rim) > right_rest + 10,
+                     "the two facing rims did not glow before the pointer reached the seam")
             ipc.move_cursor(*away)
-            wait_for(lambda: seam_pixels() == resting, "seam glow did not clear")
+            wait_for(lambda: rim_glow(left_rim) <= left_rest + 5 and rim_glow(right_rim) <= right_rest + 5,
+                     "the facing rims stayed lit")
 
             drag(horizontal=True)
             drag(horizontal=True, cancel=True)
