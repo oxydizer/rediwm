@@ -210,6 +210,44 @@ test "reserved control admission remains available when normal capacity is full"
     try std.testing.expectEqual(service_mod.CommandKind.cancel_job, second.command.kind);
 }
 
+test "stage release follows the already-admitted copy without losing control priority" {
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var handle = try service.registerWindow();
+    defer handle.close();
+
+    const resource_id = 9;
+    const paths = [_][]const u8{"/staging/nested"};
+    var copy: service_mod.Command = .{
+        .kind = .submit_job,
+        .submit_tag = 3,
+        .payload = try service_mod.OwnedPayload.createTransfer(std.testing.allocator, .copy, "/destination", &paths),
+    };
+    defer copy.deinitPayload();
+    copy.payload.?.data.transfer.staging_resource_id = resource_id;
+    try handle.trySend(normalCommand(1));
+    try handle.trySendOwned(&copy);
+    try handle.trySend(normalCommand(2));
+    // An unrelated disposal is still an urgent control. The release for
+    // this copy cannot overtake its submit or lose its reserved slot.
+    try handle.trySend(.{ .kind = .dispose_resource, .resource_id = resource_id + 1 });
+    try handle.trySend(.{ .kind = .dispose_resource, .resource_id = resource_id });
+
+    var batch: [5]service_mod.RoutedCommand = undefined;
+    const count = service.receiveCommands(&batch);
+    defer for (batch[0..count]) |*entry| entry.command.deinitPayload();
+    try std.testing.expectEqual(batch.len, count);
+    try std.testing.expectEqual(service_mod.CommandKind.dispose_resource, batch[0].command.kind);
+    try std.testing.expectEqual(resource_id + 1, batch[0].command.resource_id);
+    try std.testing.expectEqual(@as(u64, 1), batch[1].command.submit_tag);
+    try std.testing.expectEqual(service_mod.CommandKind.submit_job, batch[2].command.kind);
+    try std.testing.expectEqual(@as(u64, 3), batch[2].command.submit_tag);
+    try std.testing.expectEqual(service_mod.CommandKind.dispose_resource, batch[3].command.kind);
+    try std.testing.expectEqual(resource_id, batch[3].command.resource_id);
+    try std.testing.expectEqual(@as(u64, 2), batch[4].command.submit_tag);
+}
+
 test "command draining is round-robin across windows" {
     var service: service_mod.Service = .{};
     try service.init();

@@ -138,6 +138,13 @@ pub fn Ring(comptime T: type, comptime capacity: usize) type {
     };
 }
 
+const QueuedControl = struct {
+    command: Command,
+    // A resource release must follow the already-admitted copy that will
+    // take ownership of it, even when both are queued before a drain.
+    prior_staged_submit: ?JobId = null,
+};
+
 /// A window slot's identity and lifecycle in one atomic word, so that
 /// registering and closing a window take no lock and cannot race a reuse of
 /// the slot (ABA): `(id << 2) | state`, and 0 means free.
@@ -165,7 +172,7 @@ const WindowSlot = struct {
     /// (closing -> free) under it. Every other field is guarded by the mutex.
     word: std.atomic.Value(u64) = .init(0),
     normal_commands: Ring(Command, command_capacity_per_window) = .{},
-    control_commands: Ring(Command, control_capacity_per_window) = .{},
+    control_commands: Ring(QueuedControl, control_capacity_per_window) = .{},
     /// Replies waiting for the window, and slots reserved for requests
     /// still in flight. Together at most `reply_slots_per_window`.
     replies: Ring(ReplyEvent, reply_slots_per_window) = .{},
@@ -373,8 +380,8 @@ pub const Service = struct {
     }
 
     /// Called only by the service coordinator. Commands are selected
-    /// round-robin across windows; control commands precede normal commands
-    /// within each window.
+    /// round-robin across windows; controls precede normal commands within
+    /// each window except a resource release waiting for its staged copy.
     pub fn tryReceiveCommand(self: *Service) ?RoutedCommand {
         self.lock();
         defer self.unlock();
@@ -413,6 +420,27 @@ pub const Service = struct {
         return self.external_submits.pop();
     }
 
+    fn stagedSubmitForResource(slot: *const WindowSlot, resource_id: ResourceId) ?JobId {
+        const queue = &slot.normal_commands;
+        for (0..queue.count) |offset| {
+            const command = &queue.items[(queue.head + offset) % queue.items.len];
+            if (command.kind != .submit_job) continue;
+            const payload = command.payload orelse continue;
+            if (payload.data == .transfer and payload.data.transfer.staging_resource_id == resource_id)
+                return command.job_id;
+        }
+        return null;
+    }
+
+    fn hasQueuedSubmit(slot: *const WindowSlot, job_id: JobId) bool {
+        const queue = &slot.normal_commands;
+        for (0..queue.count) |offset| {
+            const command = &queue.items[(queue.head + offset) % queue.items.len];
+            if (command.kind == .submit_job and command.job_id == job_id) return true;
+        }
+        return false;
+    }
+
     /// Caller holds the lock.
     fn popWindowCommand(self: *Service) ?RoutedCommand {
         for (0..max_windows) |_| {
@@ -423,10 +451,18 @@ pub const Service = struct {
             if (word == 0) continue;
             const window_id = slotId(word);
 
-            if (slot.control_commands.pop()) |command| {
-                const routed = RoutedCommand{ .window_id = window_id, .command = command };
-                self.recycleClosedSlot(slot);
-                return routed;
+            if (slot.control_commands.count != 0) {
+                const head = slot.control_commands.items[slot.control_commands.head];
+                const blocked = if (head.prior_staged_submit) |job_id|
+                    hasQueuedSubmit(slot, job_id)
+                else
+                    false;
+                if (!blocked) {
+                    const control = slot.control_commands.pop().?;
+                    const routed = RoutedCommand{ .window_id = window_id, .command = control.command };
+                    self.recycleClosedSlot(slot);
+                    return routed;
+                }
             }
             if (slot.normal_commands.pop()) |command| {
                 self.pending_normal_commands -= 1;
@@ -466,8 +502,14 @@ pub const Service = struct {
                 signalWake(self.update_wake_fd);
                 return;
             } else {
-                if (!slot.control_commands.push(command.*))
-                    return error.ControlQueueFull;
+                const prior_staged_submit = if (command.kind == .dispose_resource)
+                    stagedSubmitForResource(slot, command.resource_id)
+                else
+                    null;
+                if (!slot.control_commands.push(.{
+                    .command = command.*,
+                    .prior_staged_submit = prior_staged_submit,
+                })) return error.ControlQueueFull;
             },
             .normal => {
                 if (slot.normal_commands.count == command_capacity_per_window)
