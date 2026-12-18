@@ -83,10 +83,13 @@ def run(scale, external_theme=False):
                     ui.open_disclosure("window_chrome")
 
                 def slider(name, fraction):
-                    widget = ui.scroll_into_view(name)
-                    box = widget["global_box"]
-                    ipc.click_at(rounded(box["x"] + min(box["width"] - 1, box["width"] * fraction)),
-                                 rounded(box["y"] + box["height"] / 2))
+                    panel = "control_center"
+                    widget = ui.scroll_into_view(name, panel=panel)
+                    path = widget["path"]
+                    width = ui.panel_target(panel, path)["global_box"]["width"]
+                    # Keep the end click one logical pixel inside the control.
+                    at_x = min(1 - 1 / width, fraction)
+                    ui.panel_click(panel, path, at={"x": at_x, "y": 0.5})
                     ipc.wait_for_panel_settled("control_center")
 
                 def close_settings():
