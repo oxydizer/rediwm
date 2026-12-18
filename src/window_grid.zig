@@ -418,7 +418,7 @@ fn layoutFace(slot: Slot, command: ?window_commands.Command) Face {
         .label = if (chosen.swap.side == .before) i18n.tr("Swap Left") else i18n.tr("Swap Right"),
         .glyph = .swap,
     };
-    const restore = if (command) |chosen| chosen == .restore or (chosen == .layout and chosen.layout == .floating) else false;
+    const restore = if (command) |chosen| chosen == .restore or chosen == .restore_strip_column or (chosen == .layout and chosen.layout == .floating) else false;
     const part: [4]f32 = if (restore) .{ 0.3, 0.3, 0.4, 0.4 } else switch (slot) {
         .top => .{ 0, 0, 1, 1 },
         .bottom => .{ 0.15, 0.78, 0.7, 0.22 },

@@ -511,7 +511,7 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
         manager.strips[top.workspace_id - 1].getMember(key(top))
     else
         manager.trees[top.workspace_id - 1].getMember(key(top))) orelse return null;
-    if (drop.strip) |place| return prepareStripDrop(top, drop.workspace, value, place);
+    if (drop.strip) |place| return prepareStripDrop(top, drop.workspace, value, place, null);
     var copy = try server.world.workspaces.tiler.trees[drop.workspace - 1].clone(gpa);
     var keep = false;
     defer if (!keep) copy.deinit(gpa);
@@ -550,7 +550,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 
     const target = scrolling.snapDrop(strip, member.key, tile);
     if (target.join) |join| {
-        if (try prepareStripDrop(top, workspace, member, join)) |drop| {
+        if (try prepareStripDrop(top, workspace, member, join, null)) |drop| {
             var prepared = drop;
             const original = strip.locate(join.join.anchor).?;
             const candidate = &prepared.strip.?;
@@ -562,7 +562,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
             prepared.deinit();
         }
     }
-    return prepareStripDrop(top, workspace, member, target.column);
+    return prepareStripDrop(top, workspace, member, target.column, null);
 }
 
 /// Where `top` would show after snapping into `tile` of the strip, scrolled
@@ -571,6 +571,10 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 pub fn stripSnapPreview(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) ?@import("wlroots").Box {
     var prepared = (prepareStripSnap(top, workspace, tile) catch return null) orelse return null;
     defer prepared.deinit();
+    return stripDropLanding(top, &prepared);
+}
+
+fn stripDropLanding(top: *Top, prepared: *const PreparedDrop) @import("wlroots").Box {
     const strip = &prepared.strip.?;
     const view = strip.revealView(key(top), scrolling.center(top.server));
     const shift: i32 = @as(i32, @intFromFloat(@round(strip.view))) - @as(i32, @intFromFloat(@round(view)));
@@ -588,9 +592,40 @@ pub fn stripSnapFits(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) b
     return @import("snap.zig").landsIn(rect, .{ .x = viewport.x, .y = viewport.y, .width = viewport.width, .height = viewport.height }, tile);
 }
 
-/// `tile` is the half or quarter asked for: its control band segment, or the
-/// same key, restores the window (`Toplevel.strip_slot`).
+/// Record the source column before a corner joins it to another one.
 pub fn commitStripSnap(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreGeometry, tile: @import("snap.zig").Tile) void {
+    const strip = &top.server.world.workspaces.tiler.strips[top.workspace_id - 1];
+    const home = if (tile == .left or tile == .right) null else @import("scroll_quarter_restore.zig").Return.fromSnap(strip, &prepared.strip.?, key(top));
+    commitStripGeometry(top, prepared, origin);
+    top.strip_slot = tile;
+    top.strip_column_return = if (home) |placement| .{ .workspace = top.workspace_id, .placement = placement } else null;
+}
+
+fn prepareStripColumnRestore(top: *Top) !?PreparedDrop {
+    const saved = top.strip_column_return orelse return null;
+    if (saved.workspace != top.workspace_id or !scrolling.isMember(top)) return null;
+    const strip = &top.server.world.workspaces.tiler.strips[top.workspace_id - 1];
+    const drop = saved.placement.drop(strip, key(top)) orelse return null;
+    return prepareStripDrop(top, top.workspace_id, layoutMember(top, state(top), true, .none), drop, saved.placement.width);
+}
+
+pub fn stripColumnRestorePreview(top: *Top) ?@import("wlroots").Box {
+    var prepared = (prepareStripColumnRestore(top) catch return null) orelse return null;
+    defer prepared.deinit();
+    return stripDropLanding(top, &prepared);
+}
+
+pub fn restoreStripColumn(top: *Top) void {
+    var transaction = @import("layout_undo.zig").Transaction.begin(top.server, &.{top.workspace_id});
+    defer transaction.finish();
+    var prepared = (prepareStripColumnRestore(top) catch return) orelse return;
+    defer prepared.deinit();
+    commitStripGeometry(top, &prepared, top.auto_restore);
+    top.strip_slot = null;
+    top.strip_column_return = null;
+}
+
+fn commitStripGeometry(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreGeometry) void {
     const target = &top.server.world.workspaces.tiler.strips[top.workspace_id - 1];
     target.deinit(gpa);
     target.* = prepared.strip.?;
@@ -598,12 +633,11 @@ pub fn commitStripSnap(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreG
     top.auto_restore = origin;
     setFloating(top, false);
     top.server.world.workspaces.tiler.flushNow(top.server);
-    top.strip_slot = tile;
 }
 
 /// A strip with `value` moved where `place` says, or null when that leaves
 /// it where it was or the column it joins cannot take it.
-fn prepareStripDrop(top: *Top, workspace: u8, value: layout.Member, place: scroll.Drop) !?PreparedDrop {
+fn prepareStripDrop(top: *Top, workspace: u8, value: layout.Member, place: scroll.Drop, restore_width: ?f64) !?PreparedDrop {
     const manager = &top.server.world.workspaces.tiler;
     const strip = &manager.strips[workspace - 1];
     // A window alone in its column keeps that column's width.
@@ -618,7 +652,7 @@ fn prepareStripDrop(top: *Top, workspace: u8, value: layout.Member, place: scrol
     copy.remove(gpa, value.key);
     var member = value;
     member.anchor = null;
-    if (!try copy.insertDrop(gpa, member, place, width)) return null;
+    if (!try copy.insertDrop(gpa, member, place, restore_width orelse width)) return null;
     try copy.rearrange(gpa);
     if (copy.eql(strip)) return null;
     const at = copy.locate(value.key) orelse return null;
@@ -635,6 +669,7 @@ pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {
     const server = top.server;
     // Dragged to another place in the strip: no segment stands for it now.
     top.strip_slot = null;
+    top.strip_column_return = null;
     var transaction = @import("layout_undo.zig").Transaction.begin(server, &.{ top.workspace_id, drop.workspace });
     defer transaction.finish();
     if (prepared.tree) |tree| {

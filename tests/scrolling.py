@@ -398,46 +398,84 @@ def lattice_swaps():
 
 
 def border_unstack_half():
-    """The leading member can leave a quarter stack for the empty half."""
-    with tempfile.TemporaryDirectory(prefix="rediwm-border-unstack-") as directory:
+    """Start each route from two fresh tiled columns."""
+    for route in ("border-6", "border-7", "border-1", "grid-7", "grid-1"):
+        border_unstack_case(route)
+        print(f"PASS: {route} returns a stacked tile to its own column", flush=True)
+
+
+def border_unstack_case(route):
+    with tempfile.TemporaryDirectory(prefix=f"rediwm-{route}-unstack-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        config = BASE.format(mode="scrolling") + 'window_controls = "border"\n' + MOTION_OFF
+        config = BASE.format(mode="scrolling") + 'window_controls = "border"\nwindow_grid_flick = false\n' + MOTION_OFF
         s = Session(tmp, config)
         try:
             ipc = s.ipc
-            a, b = [s.launch(f"border-unstack-{name}") for name in "ab"]
+            a = s.launch("border-unstack-a")
+            s.settled(a)
+            b = s.launch("border-unstack-b")
+            s.settle_all()
             keys = {window: s.window(window)["workspace_order"] for window in (a, b)}
 
-            def expect_columns(expected):
-                wanted = [[keys[window] for window in col] for col in expected]
-                wait_for(lambda: [[m["id"] for m in col["members"]]
-                                  for col in s.workspace(1)["columns"]] == wanted,
-                         f"expected Border operation to produce {expected}")
+            def columns():
+                return [[m["id"] for m in col["members"]]
+                        for col in s.workspace(1)["columns"]]
 
-            def click_rim(window, edge):
-                ipc.focus_window(window)
+            def expect_columns(expected, step):
+                wanted = [[keys[window] for window in col] for col in expected]
+                try:
+                    wait_for(lambda: columns() == wanted, f"{route}: {step}")
+                except AssertionError as exc:
+                    raise AssertionError(
+                        f"{route}: {step}; expected columns {wanted!r}, got {columns()!r}; "
+                        f"A frame={s.frame(a)!r}, B frame={s.frame(b)!r}, "
+                        f"B placement={s.window(b)['placement']!r}"
+                    ) from exc
+
+            def click_rim(edge):
                 s.settle_all()
-                x, y, width, height = s.frame(window)
-                rim = ipc.get_window_debug(window)["frame_border"]
+                x, y, width, height = s.frame(b)
+                rim = ipc.get_window_debug(b)["frame_border"]
                 assert rim > 0
                 inset = max(1, rim // 2)
-                point = (x + width // 8, y + inset) if edge == "upper-left" else (
-                    x + width - 1 - inset, y + height // 2)
-                assert ipc.hit_test(*point)["window_id"] == window
-                ipc.click_at(*point)
+                # Exercise the side legs of the L-shaped corners with real
+                # pointer events, using the current visible frame.
+                point = {
+                    "7": (x + inset, y + height // 8),
+                    "1": (x + inset, y + height - 1 - height // 8),
+                    "6": (x + width - 1 - inset, y + height // 2),
+                }[edge]
+                hit = ipc.hit_test(*point)
+                assert hit["window_id"] == b and hit["target_type"] == "chrome", (route, edge, point, hit)
+                ipc.move_cursor(*point)
+                state = ipc.get_input_state()
+                assert state["cursor_name"] == "pointer", (route, edge, point, state)
+                ipc.pointer_button(0x110, True)
+                ipc.pointer_button(0x110, False)
 
-            expect_columns([[a], [b]])
-            click_rim(b, "upper-left")
-            expect_columns([[b, a]])
-            click_rim(b, "right")
-            expect_columns([[a], [b]])
+            def press_grid(digit):
+                s.settle_all()
+                x, y, width, height = s.frame(b)
+                ipc.move_cursor(x + width // 2, y + height // 2)
+                s.chord("g")
+                ipc.key_press(digit)
+
+            expect_columns([[a], [b]], "initial columns")
+            ipc.focus_window(b)
+            controls, digit = route.split("-")
+            action = press_grid if controls == "grid" else click_rim
+            corner = "7" if digit == "6" else digit
+            action(corner)
+            expect_columns([[b, a]] if corner == "7" else [[a, b]], f"first {corner} creates a stack")
+            action(digit)
+            expect_columns([[a], [b]], f"{digit} restores the two columns")
+            assert s.window(b)["placement"] == "automatic", route
         except Exception:
             s.dump_log()
             raise
         finally:
             s.stop()
-    print("PASS: Border right-half snap takes the leading member out of the quarter stack", flush=True)
 
 
 def border_inactive():

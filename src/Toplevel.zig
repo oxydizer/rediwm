@@ -324,6 +324,8 @@ maximize_from: ?tiling.Tile = null,
 /// the keyboard or a control band segment: that segment restores it. Cleared
 /// whenever the window leaves the strip.
 strip_slot: ?tiling.Tile = null,
+/// Saved only when a quarter snap merged this window's own strip column.
+strip_column_return: ?@import("scroll_quarter_restore.zig").Saved = null,
 /// The layout the window grid's float toggle left, to toggle back to.
 last_layout: ?tiling.Layout = null,
 fullscreen_restore: ?RestoreGeometry = null,
