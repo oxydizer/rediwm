@@ -23,6 +23,34 @@ def qt_style_built(major):
     return (QT_STYLE_DIR / f"qt{major}/styles/librediwm-style.so").exists()
 
 
+def require_qt6(package):
+    return package == "Qt6Widgets" and os.environ.get("REDIWM_TEST_REQUIRE_QT6") == "1"
+
+
+def toolkit_available(package):
+    if not subprocess.run(["pkg-config", "--exists", package]).returncode:
+        return True
+    assert not require_qt6(package), "Qt6Widgets development files are required for this run"
+    print("SKIP: app palette probe for", package)
+    return False
+
+
+def qt_platform_theme_files(binary, package, env):
+    """Return discovered plugins or skip only a genuinely absent optional stack."""
+    result = subprocess.run([str(binary), "--platform-theme-files"], env=env,
+                            text=True, capture_output=True, timeout=20, check=True)
+    details = json.loads(result.stdout)
+    if details["candidates"]:
+        return details
+    tool = "qt" + package[2] + "ct"
+    # The manual export fixture supplies fake commands only to test file
+    # writing. Check the real host PATH here, not the compositor's fake PATH.
+    message = f"{package}: no {tool} platform plugin under {details['roots']}"
+    assert not (require_qt6(package) or shutil.which(tool)), message
+    print("SKIP:", message)
+    return None
+
+
 def lightness(color):
     """CIE L* of a #rrggbb color."""
     linear = [(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
@@ -195,16 +223,23 @@ Path(sys.argv[1]).write_text(json.dumps({k: os.environ[k] for k in keys if k in 
                         ("libadwaita-1", "app_colors_gtk_client.c", "cc", ["-DUSE_ADWAITA"]),
                         ("Qt5Widgets", "app_colors_qt_client.cpp", "c++", ["-fPIC"]),
                         ("Qt6Widgets", "app_colors_qt_client.cpp", "c++", ["-fPIC"])):
-                    if subprocess.run(["pkg-config", "--exists", package]).returncode:
-                        print("SKIP: app palette probe for", package)
+                    if not toolkit_available(package):
                         continue
                     binary = tmp / package
                     flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", package], text=True).split()
                     subprocess.run([compiler, str(root / source), "-o", str(binary), *extra, *flags], check=True, capture_output=True)
-                    result = subprocess.run([str(binary)], env=child_env, text=True, capture_output=True, timeout=20, check=True)
+                    probe_env = child_env
+                    plugin = None
+                    if package.startswith("Qt"):
+                        plugin = qt_platform_theme_files(binary, package, child_env)
+                        if plugin is None:
+                            continue
+                        probe_env = dict(child_env, QT_DEBUG_PLUGINS="1")
+                    result = subprocess.run([str(binary)], env=probe_env, text=True, capture_output=True, timeout=20)
+                    assert result.returncode == 0, (package, result.returncode, plugin, result.stderr)
                     assert "Theme parser error" not in result.stderr and "Theme parsing error" not in result.stderr, result.stderr
                     colors = json.loads(result.stdout)
-                    assert colors["bg"] == "#123456" and colors["fg"] == "#e1e2e3", (package, colors, result.stderr)
+                    assert colors["bg"] == "#123456" and colors["fg"] == "#e1e2e3", (package, colors, plugin, result.stderr)
                     if "accent" in colors:
                         assert colors["accent"] == "#abcdef" and colors["on_accent"] == "#000000", colors
                         assert colors["disabled"] != colors["fg"], colors
@@ -351,15 +386,17 @@ def test_follow_private(tmp):
                 ('Qt5Widgets', 'app_colors_qt_client.cpp', 'c++', ['-fPIC']),
                 ('Qt6Widgets', 'app_colors_qt_client.cpp', 'c++', ['-fPIC']),
             ):
-                if subprocess.run(['pkg-config', '--exists', package]).returncode:
-                    print('SKIP live palette:', package)
+                if not toolkit_available(package):
                     continue
                 if package.startswith('Qt') and not shutil.which('qt' + package[2] + 'ct'):
-                    print('SKIP live palette plugin:', package)
+                    assert not require_qt6(package), "qt6ct is required for live Qt6 palette tests"
+                    print('SKIP live palette helper:', package)
                     continue
                 binary = tmp / package
                 flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', package], text=True).split()
                 subprocess.run([compiler, str(root / source), '-o', str(binary), *extra, *flags], check=True, capture_output=True)
+                if package.startswith("Qt"):
+                    qt_platform_theme_files(binary, package, child_env)
                 variants = [(package, child_env)]
                 if package.startswith('Qt') and qt_style_built(package[2]):
                     # RediWM's style recognizes Chromium by its Qt shim library.
@@ -535,6 +572,8 @@ if __name__ == '__main__':
         test_follow_private(Path(sys.argv[-1]))
     elif '--follow-only' in sys.argv:
         test_follow_colors()
+    elif '--manual-only' in sys.argv:
+        test_app_colors()
     else:
         test_app_colors()
         test_follow_colors()
