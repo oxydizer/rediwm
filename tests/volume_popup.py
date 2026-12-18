@@ -157,19 +157,23 @@ def run(scale, top, theme):
                     first = play("Mixer first")
                     second = play("Mixer second")
                     first_slider = f"stream_volume_{first}"
-                    click_main(first_slider)
-                    ipc.key_press("End")
-                    ipc.key_press("Left")
-                    click_main(f"stream_mute_{first}")
-
                     def state(index):
                         return next(stream for stream in published("sink-inputs") if stream["index"] == index)
 
                     def percentages(stream):
                         return {value["value_percent"] for value in stream["volume"].values()}
 
-                    wait(lambda: state(first)["mute"] and percentages(state(first)) == {"95%"},
-                         "first stream adjusted and muted")
+                    # The mouse click changes the level to the midpoint. Let
+                    # PipeWire publish it before sending a keyboard update.
+                    click_main(first_slider)
+                    wait(lambda: percentages(state(first)) != {"100%"}, "stream slider click changed volume")
+                    ipc.key_press("End")
+                    wait(lambda: percentages(state(first)) == {"100%"}, "End set the first stream to 100%")
+                    ipc.key_press("Left")
+                    wait(lambda: percentages(state(first)) == {"95%"}, "Left set the first stream to 95%")
+                    click_main(f"stream_mute_{first}")
+                    wait(lambda: state(first)["mute"], "first stream muted")
+                    assert percentages(state(first)) == {"95%"}, state(first)
                     assert not state(second)["mute"] and percentages(state(second)) == {"100%"}
                     third = play("Mixer third")
                     fourth = play("Mixer fourth")
@@ -214,11 +218,13 @@ def run(scale, top, theme):
                     # get_shell_state scopes this named tray item to the
                     # second output; the taskbar widget tree is primary-only.
                     other_volume = anchor(1)
-                    ipc.click_at(*other_volume)
+                    second_output = ipc.get_shell_state()["taskbars"][1]["output"]
+                    output_box = next(o for o in ipc.get_outputs() if o["name"] == second_output)
+                    ipc.click_at(other_volume[0] - output_box["x"], other_volume[1] - output_box["y"],
+                                 output=second_output)
                     other_sample = other_volume[0], other_volume[1] + direction * 65
                     wait(lambda: ipc.hit_test(*other_sample)["target_type"] == "volume_popup", "popup moves to second output")
                     assert not opened()
-                    second_output = ipc.get_shell_state()["taskbars"][1]["output"]
                     ipc.action("set_output_config", {"output": second_output, "enabled": False})
                     wait(lambda: any(o["name"] == second_output and not o["enabled"] for o in ipc.get_outputs()),
                          "second output disabled")
