@@ -26,7 +26,7 @@ def scenario(grow_left):
             fixture = {"REDIWM_TEST_NO_CHILD": "1", "REDIWM_TEST_FILL": "ff2468ac"}
             left = session.launch("resize-left", **fixture)
             right = session.launch("resize-right", **fixture)
-            for window, key, placement in ((left, 87, "left"), (right, 88, "right")):
+            for window, key, placement in ((left, "F11", "left"), (right, "F12", "right")):
                 ipc.focus_window(window)
                 session.chord(key)
                 wait_for(lambda: session.window(window)["placement"] == "manual",
