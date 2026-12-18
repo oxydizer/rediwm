@@ -473,16 +473,20 @@ def test_settings(s):
     s.ipc.wait_for_panel_settled("control_center")
     ui.click("control_center/settings_sidebar/nav/desktop", panel="control_center")
     s.ipc.wait_for_panel_settled("control_center")
+    def click_setting(name, **kwargs):
+        target = ui.scroll_into_view(name, panel="control_center")
+        ui.click(target["path"], panel="control_center", **kwargs)
+
     assert ui.find("panorama_mode")["label"] == "Enter Panorama"
     path = s.tmp / "rediwm-config.toml"
     for name, fraction, key, expected in (
         ("panorama_angle", 0, "panorama_angle", 0),
         ("panorama_width", 0.99, "panorama_width", 30),
     ):
-        ui.click(name, fraction=fraction)
+        click_setting(name, fraction=fraction)
         s.ipc.wait_for_panel_settled("control_center")
         assert tomllib.loads(path.read_text())["compositor"][key] == expected
-    ui.click("panorama_mode")
+    click_setting("panorama_mode")
     s.ipc.wait_for_panel_settled("control_center")
     assert ui.find("panorama_mode")["label"] == "Exit Panorama"
     image = screenshot(s, "flat")
@@ -505,8 +509,7 @@ def test_settings(s):
         assert abs(top_border("flat", x) - center_top) <= 1, x
 
     # Without perspective the outer edges have nothing to grow toward.
-    ui.scroll_into_view("panorama_peripheral_height")
-    ui.click("panorama_peripheral_height", fraction=0.2)
+    click_setting("panorama_peripheral_height", fraction=0.2)
     s.ipc.wait_for_panel_settled("control_center")
     assert tomllib.loads(path.read_text())["compositor"]["panorama_peripheral_height"] == 20
     screenshot(s, "flat-peripheral")
@@ -516,17 +519,14 @@ def test_settings(s):
     path.write_text(path.read_text().replace("panorama_peripheral_height = 20", "panorama_peripheral_height = 100"))
     s.ipc.reload_config()
 
-    ui.scroll_into_view("panorama_zoom")
-    ui.click("panorama_zoom", fraction=0.2)
+    click_setting("panorama_zoom", fraction=0.2)
     s.ipc.wait_for_panel_settled("control_center")
     assert tomllib.loads(path.read_text())["compositor"]["panorama_zoom"] == 73
-    ui.scroll_into_view("panorama_peripheral_zoom")
-    ui.click("panorama_peripheral_zoom", fraction=0.8)
+    click_setting("panorama_peripheral_zoom", fraction=0.8)
     s.ipc.wait_for_panel_settled("control_center")
     compositor = tomllib.loads(path.read_text())["compositor"]
     assert compositor["panorama_zoom"] == 73 and compositor["panorama_peripheral_zoom"] == 112
-    ui.scroll_into_view("panorama_height")
-    ui.click("panorama_height", fraction=0.1)
+    click_setting("panorama_height", fraction=0.1)
     s.ipc.wait_for_panel_settled("control_center")
     assert tomllib.loads(path.read_text())["compositor"]["panorama_height"] == 55
     screenshot(s, "short")
@@ -537,15 +537,13 @@ def test_settings(s):
     screenshot(s, "reloaded-height")
     assert abs(top_border("reloaded-height", w // 10) - usable * .125 * device_scale) <= 3
 
-    ui.scroll_into_view("panorama_angle")
-    ui.click("panorama_angle", fraction=0.99)
+    click_setting("panorama_angle", fraction=0.99)
     s.ipc.wait_for_panel_settled("control_center")
     assert tomllib.loads(path.read_text())["compositor"]["panorama_angle"] > 95
     s.ipc.move_cursor(w // 2, h // 2)
     screenshot(s, "angled")
     assert top_border("angled", w // 20) + 15 < top_border("angled", w // 5)
-    ui.scroll_into_view("panorama_mode")
-    ui.click("panorama_mode")
+    click_setting("panorama_mode")
     s.ipc.wait_for_panel_settled("control_center")
     assert ui.find("panorama_mode")["label"] == "Enter Panorama"
 
