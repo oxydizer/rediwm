@@ -66,12 +66,13 @@ enabled = false
                 def dock():
                     return ui.widgets('dock')
                 def button(name):
-                    return next(w for w in dock() if w['name'] == name)
+                    return ui.panel_target('dock', f'dock/{name}')
                 def center(widget):
                     b = widget['global_box']
                     return round(b['x'] + b['width'] / 2), round(b['y'] + b['height'] / 2)
                 def click(widget):
-                    ipc.click_at(*center(widget))
+                    path = widget['path']
+                    ui.panel_click(path.split('/', 1)[0], path)
                     ipc.wait_for_frame()
                 def shot(name):
                     path = tmp / (name + '.png')
@@ -91,7 +92,7 @@ enabled = false
                 assert not dock(), 'dock must default off'
                 ipc.action('open_control_center')
                 ipc.wait_for_panel_settled('control_center')
-                click(ui.find('Appearance', panel='control_center'))
+                click(ui.find('appearance', panel='control_center', role='row'))
                 toggle = ui.scroll_into_view('dock_enabled')
                 assert toggle['on'] is False
                 click(toggle)
@@ -266,9 +267,7 @@ enabled = false
                 wait_for(shortcuts_only, 'Settings shares its shortcut')
                 assert ImageChops.difference(settings_idle, pill('settings', 'settings-running')).getbbox()
                 # A running shortcut has the same window actions as an unpinned app.
-                ipc.move_cursor(*center(button('settings')))
-                ipc.pointer_button(273, True)
-                ipc.pointer_button(273, False)
+                ui.panel_click('dock', 'dock/settings', button=273)
                 for code in (108, 28):  # Down selects Close; Enter activates it.
                     ipc.key(code, True)
                     ipc.key(code, False)
@@ -347,13 +346,14 @@ enabled = false
                         triple = count_badge(ipc, ui, shortcut, scale, tmp / 'badge-triple.png')
                         assert ImageChops.difference(double, triple).getbbox(), 'count did not change from two to three'
                         click(button(shortcut))
-                        close = ui.find(f'close_window_{third["id"]}', panel='window_picker')
-                        ipc.move_cursor(*center(ui.find(f'window_{third["id"]}', panel='window_picker')))
+                        row_path = ui.find(f'window_{third["id"]}', panel='window_picker')['path']
+                        ui.panel_hover('window_picker', row_path)
                         ipc.wait_for_frame()
+                        close = ui.find(f'close_window_{third["id"]}', panel='window_picker')
                         box = close['global_box']
                         close_box = tuple(round(v * scale) for v in (box['x'], box['y'], box['x'] + box['width'], box['y'] + box['height']))
                         resting = shot(f'{shortcut}-close-rest').crop(close_box)
-                        ipc.move_cursor(*center(close))
+                        ui.panel_hover('window_picker', close['path'])
                         ipc.wait_for_frame()
                         assert ImageChops.difference(resting, shot(f'{shortcut}-close-hover').crop(close_box)).getbbox(), 'close button has no hover feedback'
                         click(close)
@@ -370,9 +370,7 @@ enabled = false
                         assert ImageChops.difference(idle, pill(shortcut, f'{app_id}-one-left')).getbbox(), 'pill disappeared with a window left'
                     if shortcut == 'files':
                         before_removal = cfg.read_text()
-                        ipc.move_cursor(*center(button(shortcut)))
-                        ipc.pointer_button(273, True)
-                        ipc.pointer_button(273, False)
+                        ui.panel_click('dock', f'dock/{shortcut}', button=273)
                         assert not ui.widgets('window_picker'), 'right click opened a window picker'
                         for code in (103, 28):  # Up selects Remove from dock.
                             ipc.key(code, True)
@@ -542,15 +540,10 @@ def context_menu():
                     return client, win['id']
 
                 def menu(name):
-                    widget = wait_for(lambda: next((w for w in ui.widgets('dock') if w['name'] == name), None), name)
-                    box = widget['global_box']
-                    x = round(box['x'] + box['width'] / 2)
-                    ipc.move_cursor(x, round(box['y'] + box['height'] / 2))
-                    ipc.pointer_button(273, True)
-                    ipc.pointer_button(273, False)
+                    wait_for(lambda: name in names(), name)
+                    ui.panel_click('dock', f'dock/{name}', button=273)
                     ipc.wait_for_frame()
-                    height = 83 if name.startswith('window_') else 44
-                    return x, ui.widgets('dock')[0]['global_box']['y'] - height - 4
+                    return wait_for(lambda: ui.widgets('dock_menu'), 'dock context menu')
 
                 def key(code):
                     ipc.key(code, True)
@@ -558,8 +551,13 @@ def context_menu():
 
                 first, wid = launch('dock.removed')
                 second, other_id = launch('dock.removed')
-                x, y = menu(f'window_{wid}')
-                ipc.click_at(x + 20, y + 41)  # Separator is inert.
+                menu(f'window_{wid}')
+                close_box = ui.panel_target('dock_menu', 'close')['global_box']
+                force_box = ui.panel_target('dock_menu', 'force_close')['global_box']
+                # Click halfway into the actual gap to test its inert geometry.
+                upper = close_box['y'] + close_box['height']
+                assert force_box['y'] > upper
+                ipc.click_at(close_box['x'] + close_box['width'] // 2, (upper + force_box['y']) // 2)
                 assert len(ipc.get_windows()) == 2
                 key(1)  # Escape
                 menu(f'window_{wid}')
@@ -572,23 +570,29 @@ def context_menu():
                 ipc.reload_config()
                 assert {f'window_{wid}', f'window_{other_id}'} <= names()
 
-                x, y = menu('terminal')
-                ipc.click_at(x + 20, y + 22)
+                menu('terminal')
+                ui.panel_click('dock_menu', 'remove')
                 wait_for(lambda: 'terminal' not in names(), 'shortcut removed')
                 assert tomllib.loads(cfg.read_text())['compositor']['dock_hidden_shortcuts'] == ['terminal']
                 assert '# keep this comment' in cfg.read_text()
 
                 client, close_id = launch('dock.close')
-                x, y = menu(f'window_{close_id}')
-                ipc.click_at(x + 20, y + 22)
+                menu(f'window_{close_id}')
+                ui.panel_click('dock_menu', 'close')
                 wait_for(lambda: all(w['id'] != close_id for w in ipc.get_windows()), 'Close')
                 assert client.wait(timeout=5) == 0
                 client, hung_id = launch('dock.hung')
                 ipc.action('minimize_window', {'id': hung_id})
                 client.send_signal(signal.SIGSTOP)
-                menu(f'window_{hung_id}')
-                key(108)
-                key(108)  # Down selects Force Close, skipping the separator.
+                rows = menu(f'window_{hung_id}')
+                # Walk real keyboard focus rather than assuming the number
+                # of actions before Force Close.
+                for _ in range(len(rows) - 1):
+                    key(108)
+                    if ui.panel_target('dock_menu', 'force_close')['selected']:
+                        break
+                else:
+                    raise AssertionError('keyboard navigation missed Force Close')
                 key(28)
                 wait_for(lambda: all(w['id'] != hung_id for w in ipc.get_windows()), 'Force Close')
                 assert client.wait(timeout=5) == -signal.SIGKILL
@@ -654,8 +658,10 @@ def context_menu():
                 wait_for(lambda: names() == {'applications', 'files', 'terminal', 'settings', f'window_{reopened}'}, 'shortcuts restored')
                 assert ui.widgets('dock')[0]['global_box']['height'] == 96, 'dock height lost after restart'
                 # A dock menu stays above the dock with a top taskbar, too.
-                x, y = menu('settings')
-                ipc.click_at(x + 20, y + 22)
+                menu('settings')
+                menu_box = ui.widgets('dock_menu')[0]['global_box']
+                assert menu_box['y'] + menu_box['height'] <= ui.widgets('dock')[0]['global_box']['y']
+                ui.panel_click('dock_menu', 'remove')
                 wait_for(lambda: 'settings' not in names(), 'menu anchored to dock')
             print(f'PASS: dock context menu, Close, Force Close, shortcut removal, running apps always shown, dismissal, anonymous windows, persistence ({scale}x)')
         except Exception:
@@ -976,7 +982,7 @@ def pinning():
                     return tomllib.loads(cfg.read_text())['compositor'].get('dock_pinned_apps', [])
 
                 def box(name):
-                    return next(w for w in ui.widgets('dock') if w['name'] == name)['global_box']
+                    return ui.panel_target('dock', f'dock/{name}')['global_box']
 
                 def center(b):
                     return round(b['x'] + b['width'] / 2), round(b['y'] + b['height'] / 2)
@@ -986,20 +992,17 @@ def pinning():
                         ipc.open_start_menu()
                     ipc.wait_for_panel_settled('start_menu')
 
-                def row(label):
-                    tree = ui.widgets('start_menu')
-                    if not any(w['role'] == 'text' and w['label'] == label for w in tree):
+                def app_identity(name):
+                    return f'app_row_{name}.desktop'
+
+                def row(name):
+                    identity = app_identity(name)
+                    if not any(w.get('semantic_id') == identity for w in ui.widgets('start_menu')):
                         # Pinned & Recent shows only some apps: switch to All.
-                        ipc.click_at(*center(next(w for w in tree if w.get('name') == 'view_all')['global_box']))
+                        view_all = ui.find('view_all', panel='start_menu')
+                        ui.panel_click('start_menu', view_all['path'])
                         ipc.wait_for_frame()
-                        tree = ui.widgets('start_menu')
-                    text = next(w for w in tree if w['role'] == 'text' and w['label'] == label)
-                    x, y = center(text['global_box'])
-                    # Tiles share a line, so the row must hold the label both ways.
-                    found = next(w for w in tree if w['role'] == 'row' and
-                                 w['global_box']['x'] <= x < w['global_box']['x'] + w['global_box']['width'] and
-                                 w['global_box']['y'] <= y < w['global_box']['y'] + w['global_box']['height'])
-                    return center(found['global_box'])
+                    return center(ui.panel_target('start_menu', identity)['global_box'])
 
                 def shot(name):
                     path = tmp / (name + '.png')
@@ -1120,7 +1123,7 @@ def pinning():
                 wait_for(lambda: pins() == ['pin-two.desktop', 'pin-one.desktop'], 'pin moved to the end')
                 wait_for(lambda: order() == before_drags, 'dock follows the pin moved to the end')
                 assert not ipc.get_windows()
-                ipc.click_at(*center(box('pin_pin-one.desktop')))
+                ui.panel_click('dock', 'dock/pin_pin-one.desktop')
                 wait_for(lambda: len(ipc.get_windows()) == 1, 'pinned app launched')
                 assert not any(n.startswith('window_') for n in names()), 'a pinned app also got a window button'
                 single = count_badge(ipc, ui, 'pin_pin-one.desktop', scale, tmp / 'pin-badge-single.png')
@@ -1128,7 +1131,7 @@ def pinning():
                 assert not any(n.startswith('window_') for n in names())
                 double = count_badge(ipc, ui, 'pin_pin-one.desktop', scale, tmp / 'pin-badge-double.png')
                 assert ImageChops.difference(single, double).getbbox(), 'pinned app has no window count'
-                ipc.click_at(*center(box('pin_pin-one.desktop')))
+                ui.panel_click('dock', 'dock/pin_pin-one.desktop')
                 wait_for(lambda: len([w for w in ui.widgets('window_picker') if w['role'] == 'row']) == 2, 'pinned window picker')
                 ipc.key(1, True)
                 ipc.key(1, False)
@@ -1138,19 +1141,16 @@ def pinning():
 
                 # A click on a row still launches, and the menu closes.
                 open_menu()
-                ipc.click_at(*row('pin-two'))
+                row('pin-two')  # Ensure the app is on the displayed page.
+                ui.panel_click('start_menu', app_identity('pin-two'))
                 wait_for(lambda: len(ipc.get_windows()) == 4, 'row click launched')
                 wait_for(lambda: not ipc.get_shell_state()['start_menu'], 'row click closed the menu')
 
                 # Unpinning keeps the windows, now as their own buttons. A running
                 # pin offers Close, Force Close and Unpin.
-                x, y = center(box('pin_pin-one.desktop'))
-                ipc.move_cursor(x, y)
-                ipc.pointer_button(right, True)
-                ipc.pointer_button(right, False)
+                ui.panel_click('dock', 'dock/pin_pin-one.desktop', button=right)
                 ipc.wait_for_frame()
-                menu_top = ui.widgets('dock')[0]['global_box']['y'] - 122 - 4
-                ipc.click_at(x + 20, menu_top + 6 + 2 * 39 + 16)
+                ui.panel_click('dock_menu', 'unpin')
                 wait_for(lambda: pins() == ['pin-two.desktop'], 'unpinned')
                 wait_for(lambda: 'pin_pin-one.desktop' not in names(), 'pin button removed')
                 assert len([n for n in names() if n.startswith('window_')]) == 3, names()
@@ -1326,35 +1326,32 @@ def positions():
                                 indicator = (cx - 12 * size / 68, box['y'] + indicator_cross,
                                              cx + 12 * size / 68, box['y'] + indicator_cross + thickness)
                             active = crop(shot('active'), indicator)
-                            ipc.click_at(*center(item(f'window_{wid}')))
+                            ui.panel_click('dock', f'dock/window_{wid}')
                             wait_for(lambda: next(w for w in ipc.get_windows() if w['id'] == wid)['is_minimized'], 'side dock minimize')
                             ipc.move_cursor(5, 5)
                             ipc.wait_for_frame()
                             minimized = crop(shot('minimized'), indicator)
                             assert ImageChops.difference(active, minimized).getbbox(), f'{position} running indicator missing'
-                            ipc.click_at(*center(item(f'window_{wid}')))
+                            ui.panel_click('dock', f'dock/window_{wid}')
                             wait_for(lambda: not next(w for w in ipc.get_windows() if w['id'] == wid)['is_minimized'], 'side dock restore')
                             ipc.action('fullscreen_window', {'id': wid})
                             wait_for(lambda: not ui.widgets('dock'), 'fullscreen hides positioned dock')
                             ipc.action('fullscreen_window', {'id': wid})
                             wait_for(lambda: ui.widgets('dock'), 'positioned dock restored after fullscreen')
-                            # Remove Settings by clicking the actual inward menu.
-                            px, py = center(item('settings'))
-                            ipc.move_cursor(px, py)
-                            ipc.pointer_button(273, True)
-                            ipc.pointer_button(273, False)
+                            # Assert the menu opens inward using the laid-out
+                            # menu and dock extents, then click its named action.
+                            ui.panel_click('dock', 'dock/settings', button=273)
                             ipc.wait_for_frame()
+                            menu_box = ui.widgets('dock_menu')[0]['global_box']
                             if position == 'top':
-                                mx, my = px, box['y'] + box['height'] + 4
+                                assert menu_box['y'] >= box['y'] + box['height']
                             elif position == 'bottom':
-                                mx, my = px, box['y'] - 48
+                                assert menu_box['y'] + menu_box['height'] <= box['y']
                             elif position == 'left':
-                                mx, my = box['x'] + box['width'] + 4, py
+                                assert menu_box['x'] >= box['x'] + box['width']
                             else:
-                                mx, my = box['x'] - 220, py
-                            mx = min(max(mx, x0), x0 + width - 216)
-                            my = min(max(my, y0), y0 + height - 44)
-                            ipc.click_at(mx + 30, my + 22)
+                                assert menu_box['x'] + menu_box['width'] <= box['x']
+                            ui.panel_click('dock_menu', 'remove')
                             wait_for(lambda: not any(w['name'] == 'settings' for w in ui.widgets('dock')), f'{position} menu not usable')
                             assert tomllib.loads(cfg.read_text())['compositor']['dock_hidden_shortcuts'] == ['settings']
                 # Restart preserves a side dock without an Appearance window.

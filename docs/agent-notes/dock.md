@@ -83,3 +83,9 @@ taskbar, OSD and input integration. General rules remain in
   draws icons from a desaturated copy except while lit. All of it is theme
   state (`base_key`); lit-ness comes from the button state already in each
   item's key.
+
+* Integration tests can address a shortcut, pin or window by its current
+  `dock/<item_id>` widget. The context menu exposes `dock_menu/<action>`,
+  such as `remove`, `close`, `force_close`, and `unpin`, using the same
+  row geometry as the pointer handler. Window groups still use the
+  `window_picker` tree. Start-menu drag sources use `app_row_<desktop_id>`.

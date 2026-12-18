@@ -204,6 +204,16 @@ pub fn handleInspectRequest(
             } } };
         },
         .get_widget_tree => |args| {
+            if (std.mem.eql(u8, args.panel, "dock_menu")) {
+                const menu = &server.input.window_menu;
+                if (!menu.hasDockActions()) return .{ .err = "PanelNotOpen" };
+                var widgets: std.ArrayList(protocol.WidgetNodeData) = .empty;
+                try @import("dock_menu_widgets.zig").build(menu, &widgets, allocator);
+                return .{ .ok = .{ .widget_tree = .{
+                    .panel = args.panel,
+                    .widgets = try widgets.toOwnedSlice(allocator),
+                } } };
+            }
             if (std.mem.eql(u8, args.panel, "capture_picker")) {
                 const picker = &server.screenshot_selector;
                 const box = handlers_widgets.capturePickerBox(picker) orelse return .{ .err = "PanelNotOpen" };

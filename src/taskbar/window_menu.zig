@@ -331,6 +331,28 @@ pub const Menu = struct {
         return padding + @as(i32, @intCast(index - self.first_row)) * (self.rowHeight() + self.rowGap());
     }
 
+    pub fn hasDockActions(self: *const Menu) bool {
+        return self.node != null and self.dock != null and self.window_ids.len == 0 and self.tray_menu == .none;
+    }
+
+    pub const DockAction = struct { name: []const u8, box: wlr.Box, visible: bool, selected: bool };
+
+    /// Report the same row positions and viewport that pointer hit testing uses.
+    pub fn dockAction(self: *const Menu, index: usize) DockAction {
+        const visible = index >= self.first_row and index < self.first_row + self.visible_rows;
+        return .{
+            .name = @tagName(self.actions()[index]),
+            .box = .{
+                .x = self.box.x + padding,
+                .y = if (visible) self.box.y + self.rowY(index) else self.box.y,
+                .width = self.box.width - 2 * padding,
+                .height = self.rowHeight(),
+            },
+            .visible = visible,
+            .selected = self.selected == index,
+        };
+    }
+
     fn hit(self: *const Menu, x: f64, y: f64) ?usize {
         const lx = x - @as(f64, @floatFromInt(self.box.x));
         const ly = y - @as(f64, @floatFromInt(self.box.y));
