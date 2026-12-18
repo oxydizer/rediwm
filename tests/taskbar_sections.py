@@ -21,6 +21,8 @@ def click_editor(ui, name, fraction=0.5):
 
 
 def check_desktop_mode_menu(ipc, cfg):
+    ui = UIDriver(ipc)
+    panel = 'desktop_mode_menu'
     for edge in ('top', 'bottom'):
         cfg.write_text('[compositor]\nxwayland = false\ndesktop_mode = "canvas"\n'
                        f'taskbar_position = "{edge}"\n'
@@ -31,35 +33,43 @@ def check_desktop_mode_menu(ipc, cfg):
         def mode_item():
             return next((w for w in ipc.get_widget_tree('taskbar')['widgets']
                          if w['name'] == 'desktop_mode'), None)
-        b = wait_for(mode_item, 'desktop mode item')['global_box']
-        x, y = round(b['x'] + b['width'] / 2), round(b['y'] + b['height'] / 2)
-        def open_menu():
-            ipc.click_at(x, y, button=0x111)
+        wait_for(mode_item, 'desktop mode item')
+
+        def open_menu(active):
+            anchor = ui.panel_target('taskbar', 'tray_desktop_mode')['global_box']
+            ui.panel_click('taskbar', 'tray_desktop_mode', button=0x111)
             ipc.wait_for_frame()
+            tree = ipc.get_widget_tree(panel)['widgets']
+            menu = tree[0]['global_box']
+            rows = [row for row in tree if row['role'] == 'row']
+            assert [row['semantic_id'] for row in rows] == ['classic', 'canvas', 'tiling', 'scrolling'], rows
+            assert [row['semantic_id'] for row in rows if row['selected']] == [active], rows
+            x = anchor['x'] + anchor['width'] / 2
+            assert menu['x'] <= x < menu['x'] + menu['width'], (menu, anchor)
+            if edge == 'top':
+                assert menu['y'] >= anchor['y'] + anchor['height'], (menu, anchor)
+            else:
+                assert menu['y'] + menu['height'] <= anchor['y'], (menu, anchor)
+
         def check_mode(mode):
             assert mode_item()['label'] == mode
             assert (ipc.get_workspaces()[0]['name'] == 'Canvas') == (mode == 'Canvas')
             assert tomllib.loads(cfg.read_text())['compositor']['desktop_mode'] == mode.lower()
 
-        open_menu()
+        open_menu('canvas')
         ipc.key_press('Escape')
         check_mode('Canvas')
-        open_menu()
-        # Classic, Canvas, Tiling and Scrolling, in that order from the top.
-        modes = ('Classic', 'Canvas', 'Tiling', 'Scrolling')
-        def row_y(mode):
-            index = modes.index(mode)
-            return b['y'] + b['height'] + 26 + 34 * index if edge == 'top' else b['y'] - 26 - 34 * (len(modes) - 1 - index)
-        ipc.click_at(x, row_y('Tiling'))
+        open_menu('canvas')
+        ui.panel_click(panel, 'tiling')
         check_mode('Tiling')
-        open_menu()
-        ipc.click_at(x, row_y('Tiling'))
+        open_menu('tiling')
+        ui.panel_click(panel, 'tiling')
         check_mode('Tiling')  # choosing the checked row is idempotent
-        open_menu()
-        ipc.click_at(x, row_y('Scrolling'))
+        open_menu('tiling')
+        ui.panel_click(panel, 'scrolling')
         check_mode('Scrolling')
         assert ipc.get_workspaces()[0]['layout'] == 'scrolling', ipc.get_workspaces()
-        open_menu()
+        open_menu('scrolling')
         ipc.key_press('Down')
         ipc.key_press('Down')
         ipc.key_press('Return')

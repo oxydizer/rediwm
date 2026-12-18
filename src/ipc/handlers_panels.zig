@@ -98,10 +98,18 @@ pub fn resolveInputSources(output: *Output) ?PanelRoot {
     return .{ .root = &menu.picker_root, .box = menu.box };
 }
 
+/// Only the taskbar Desktop Mode chooser, not unrelated window menus.
+fn resolveDesktopModeMenu(output: *Output) ?PanelRoot {
+    const menu = &output.server.input.window_menu;
+    if (menu.output != output or menu.node == null or menu.tray_menu != .desktop_mode) return null;
+    return .{ .root = &menu.picker_root, .box = menu.box };
+}
+
 pub const panel_registry = [_]PanelRegistryEntry{
     .{ .name = "dock", .resolve = resolveDock },
     .{ .name = "window_picker", .resolve = resolveWindowPicker },
     .{ .name = "input_sources", .resolve = resolveInputSources },
+    .{ .name = "desktop_mode_menu", .resolve = resolveDesktopModeMenu },
     .{ .name = "start_menu", .resolve = resolveStartMenu },
     .{ .name = "control_center", .resolve = resolveControlCenter },
     .{ .name = "power_menu", .resolve = resolvePowerMenu },

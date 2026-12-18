@@ -505,6 +505,13 @@ pub const Menu = struct {
         renderer.palette = ui.theme.global;
         popup_style.background(&renderer, buf, width, @floatFromInt(self.box.height), 0, 0, false, surface);
         renderer.palette = palette;
+        // The mode chooser exposes the actual painted rows, like the
+        // existing input-source and window pickers.
+        const mode_rows: ?[]ui.layout.Widget = if (self.tray_menu == .desktop_mode) blk: {
+            self.picker_root = .{ .kind = .container };
+            _ = self.picker_arena.reset(.retain_capacity);
+            break :blk self.picker_arena.allocator().alloc(ui.layout.Widget, self.actions().len) catch null;
+        } else null;
         if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
             const y: f32 = @floatFromInt(self.rowY(i));
             const checked = switch (action) {
@@ -520,7 +527,10 @@ pub const Menu = struct {
                 .h = row_height,
             };
             const sample = self.glowSample(row_rect);
+            const mode_name = if (action == .desktop_mode) @tagName(action.desktop_mode) else null;
             const row: ui.layout.Widget = .{
+                .name = mode_name,
+                .automation_id = mode_name,
                 // A chosen mode reads as the selected row; a toggle only shows its check.
                 .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked and action == .desktop_mode } },
                 .computed_x = padding,
@@ -535,10 +545,17 @@ pub const Menu = struct {
                 },
             };
             ui.paint.paint(&row, &renderer);
+            if (mode_rows) |rows| rows[i] = row;
             const label_insets: f32 = if (action == .desktop_mode or action == .always_on_top) 58 else 36;
             renderer.drawText(18, y, @max(0, width - label_insets), row_height, .{ .content = action.label(), .font_size = palette.font_size, .color = if (action == .force_close) palette.danger else palette.window_fg });
             if (checked) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = palette.accent });
         }
+        if (mode_rows) |rows| self.picker_root = .{
+            .kind = .container,
+            .computed_width = width,
+            .computed_height = @floatFromInt(self.box.height),
+            .children = rows,
+        };
         node.setBuffer(&buf.base);
         node.setDestSize(self.box.width, self.box.height);
         node.setFilterMode(.bilinear);
