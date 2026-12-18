@@ -425,12 +425,18 @@ def border_unstack_half():
                 # These clicks exercise the physical rim; all points come
                 # from the current frame and are checked against hit testing.
                 point = {
-                    "upper-left": (x + width // 8, y + inset),
-                    "lower-left": (x + width // 8, y + height - 1 - inset),
+                    # Use the vertical legs of the L-shaped corner zones.
+                    # The bottom edge can be claimed by the output or a seam.
+                    "upper-left": (x + inset, y + height // 8),
+                    "lower-left": (x + inset, y + height - 1 - height // 8),
                     "right": (x + width - 1 - inset, y + height // 2),
                 }[edge]
-                assert ipc.hit_test(*point)["window_id"] == window
-                ipc.click_at(*point)
+                hit = ipc.hit_test(*point)
+                assert hit["window_id"] == window and hit["target_type"] == "chrome", (edge, point, hit)
+                ipc.move_cursor(*point)
+                state = ipc.get_input_state()
+                assert state["cursor_name"] == "pointer", (edge, point, state)
+                ipc.click()
 
             expect_columns([[a], [b]])
             click_rim(b, "upper-left")
