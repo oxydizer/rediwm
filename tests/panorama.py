@@ -498,6 +498,35 @@ def test_settings(s):
         click_setting(name, fraction=fraction)
         wait_slider(name, lambda value: value == expected)
 
+    def set_projected_slider(name, expected):
+        # A projected widget's box can extend beyond the pane that receives
+        # pointer events. Use real keyboard input and only edit the slider
+        # once the widget tree reports that its semantic target has focus.
+        def target():
+            return ui.find(name, panel="control_center")
+
+        for _ in range(len(ui.widgets("control_center")) + 1):
+            slider = target()
+            if slider["is_focused"]:
+                break
+            s.ipc.key_press("Tab")
+        else:
+            raise AssertionError((name, "slider could not receive Tab focus", target()))
+
+        current = int(slider["value"])
+        step = int(slider["step"])
+        assert step > 0 and slider["min"] <= expected <= slider["max"], slider
+        assert (expected - current) % step == 0, (expected, slider)
+        while current != expected:
+            delta = expected - current
+            forward = delta > 0
+            page = abs(delta) >= 10 * step
+            key = ("Page_Up" if forward else "Page_Down") if page else ("Right" if forward else "Left")
+            assert target()["is_focused"], (name, key, target())
+            s.ipc.key_press(key)
+            current += (1 if forward else -1) * step * (10 if page else 1)
+            wait_slider(name, lambda value: value == current)
+
     set_slider("panorama_angle", 0, 0)
     set_slider("panorama_width", 0.99, 30)
     click_setting("panorama_mode")
@@ -534,10 +563,10 @@ def test_settings(s):
     # page. Do not find the next slider in the old page's layout.
     wait_slider("panorama_peripheral_height", lambda value: value == 100)
 
-    set_slider("panorama_zoom", 0.2, 73)
-    set_slider("panorama_peripheral_zoom", 0.8, 112)
+    set_projected_slider("panorama_zoom", 73)
+    set_projected_slider("panorama_peripheral_zoom", 112)
     assert persisted()["panorama_zoom"] == 73
-    set_slider("panorama_height", 0.1, 55)
+    set_projected_slider("panorama_height", 55)
     screenshot(s, "short")
     assert abs(top_border("short", w // 10) - usable * .225 * device_scale) <= 3
 
@@ -547,8 +576,7 @@ def test_settings(s):
     screenshot(s, "reloaded-height")
     assert abs(top_border("reloaded-height", w // 10) - usable * .125 * device_scale) <= 3
 
-    click_setting("panorama_angle", fraction=0.99)
-    wait_slider("panorama_angle", lambda value: value is not None and value > 95)
+    set_projected_slider("panorama_angle", 99)
     s.ipc.move_cursor(w // 2, h // 2)
     screenshot(s, "angled")
     assert top_border("angled", w // 20) + 15 < top_border("angled", w // 5)
