@@ -82,9 +82,7 @@ pub const Desktop = struct {
     wallpaper_views: std.ArrayList(WallpaperView) = .empty,
     wake: ?*wl.EventSource = null,
     timer: ?*wl.EventSource = null,
-    notification_timer: ?*wl.EventSource = null,
-    notification_children: [8]platform.child.Pid = undefined,
-    notification_count: usize = 0,
+    external_notifications: @import("dbus").NotifyClient = .{},
     properties_executor: ?*@import("properties_executor.zig").Executor = null,
     properties_sizes: ?*@import("../files/dirsize.zig").Pool = null,
     properties_wake: ?*wl.EventSource = null,
@@ -193,8 +191,8 @@ pub const Desktop = struct {
         errdefer self.wake.?.remove();
         self.timer = try loop.addTimer(*Desktop, deadline, self);
         errdefer self.timer.?.remove();
-        self.notification_timer = try loop.addTimer(*Desktop, notificationDeadline, self);
-        errdefer self.notification_timer.?.remove();
+        self.external_notifications = .init(server.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse "");
+        errdefer self.external_notifications.deinit();
         // Explicit headless-test hook until the Properties menu submits requests.
         // Use the real event-loop registration and retirement paths. "paused"
         // leaves a queued metadata read for Desktop.destroy to cancel.
@@ -218,10 +216,7 @@ pub const Desktop = struct {
     pub fn destroy(self: *Desktop) void {
         if (self.server.storage_owner) |owner| owner.detachDesktop();
         self.retireProperties();
-        if (self.notification_timer) |source| source.remove();
-        self.reapNotifications();
-        if (self.notification_count != 0) log.warn("desktop notification shutdown: {d} pending children", .{self.notification_count});
-        for (self.notification_children[0..self.notification_count]) |pid| platform.child.killAndReap(pid);
+        self.external_notifications.deinit();
         embedded_drag.cancelOwn(self);
         if (self.wake) |source| source.remove();
         if (self.timer) |source| source.remove();
@@ -787,63 +782,21 @@ pub const Desktop = struct {
         return @ptrCast(@alignCast(ctx.?));
     }
 
-    fn reapNotifications(self: *Desktop) void {
-        var kept: usize = 0;
-        for (self.notification_children[0..self.notification_count]) |pid| {
-            if (platform.child.reap(pid)) |status| {
-                if (status != 0) log.warn("desktop notification child failed: wait status {d}", .{status});
-                continue;
-            }
-            self.notification_children[kept] = pid;
-            kept += 1;
-        }
-        self.notification_count = kept;
-    }
-
-    fn notificationDeadline(self: *Desktop) c_int {
-        self.reapNotifications();
-        if (self.notification_count != 0) self.armNotificationTimer();
-        return 0;
-    }
-
-    fn armNotificationTimer(self: *Desktop) void {
-        if (self.notification_timer) |timer| timer.timerUpdate(100) catch |err| {
-            log.warn("desktop notification timer failed: {}", .{err});
-        };
-    }
-
-    fn notifyExternal(self: *Desktop, message: []const u8) !void {
-        self.reapNotifications();
-        if (self.notification_count == self.notification_children.len) return error.NotificationCapacity;
-        var env = try self.server.environ.createMap(a);
-        defer env.deinit();
-        try self.server.applyChildEnv(&env);
-        var child = try std.process.spawn(self.server.io, .{
-            .argv = &.{ "notify-send", "--app-name=Desktop", "--", @import("i18n").tr("Desktop"), message },
-            .environ_map = &env,
-            .stdin = .ignore,
-            .stdout = .ignore,
-            .stderr = .ignore,
-        });
-        self.notification_children[self.notification_count] = child.id.?;
-        child.id = null;
-        self.notification_count += 1;
-        self.armNotificationTimer();
-    }
-
     const vtable: host_mod.Host.VTable = .{
         .notify = struct {
             fn f(ctx: ?*anyopaque, message: []const u8) void {
                 const self = from(ctx);
+                const title = @import("i18n").tr("Desktop");
                 if (self.server.config.notifications.daemon.len != 0) {
-                    self.notifyExternal(message) catch |err| log.warn("desktop external notification failed: {}: {s}", .{ err, message });
+                    self.external_notifications.enqueue("Desktop", "", title, message) catch |err|
+                        log.warn("desktop external notification failed: {}: {s}", .{ err, message });
                     return;
                 }
                 const manager = self.server.notifications orelse {
                     log.warn("desktop notification unavailable: {s}", .{message});
                     return;
                 };
-                _ = manager.postNotification("Desktop", 0, "", @import("i18n").tr("Desktop"), message, &.{}, 1, false, false, 0, "", null) catch |err| {
+                _ = manager.postNotification("Desktop", 0, "", title, message, &.{}, 1, false, false, 0, "", null) catch |err| {
                     log.warn("desktop notification failed: {}: {s}", .{ err, message });
                 };
             }

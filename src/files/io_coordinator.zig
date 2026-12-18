@@ -224,6 +224,16 @@ pub const Coordinator = struct {
         io: std.Io,
         service: *io_service.Service,
     ) !void {
+        return self.initWithAddress(allocator, io, service, "");
+    }
+
+    pub fn initWithAddress(
+        self: *Coordinator,
+        allocator: Allocator,
+        io: std.Io,
+        service: *io_service.Service,
+        notification_bus_address: []const u8,
+    ) !void {
         self.* = .{
             .allocator = allocator,
             .service = service,
@@ -251,7 +261,8 @@ pub const Coordinator = struct {
         self.staging_tasks = try io_service_tasks.create(&self.task_context, .staging);
         errdefer self.staging_tasks.deinit();
         self.deletion_context = .{ .allocator = allocator, .io = io };
-        self.notifier = .{ .io = io };
+        self.notifier = .{ .client = @import("dbus").NotifyClient.init(notification_bus_address) };
+        errdefer self.notifier.deinit();
         self.deletion_pool = try io_deletion.create(&self.deletion_context);
         errdefer self.deletion_pool.deinit();
 
@@ -266,6 +277,9 @@ pub const Coordinator = struct {
     pub fn deinit(self: *Coordinator) void {
         self.service.beginShutdown();
         if (self.thread) |thread| thread.join();
+        // After the last job can enqueue a notice, give the transport one
+        // bounded drain before tearing down the process.
+        self.notifier.finish();
         var published = self.published.valueIterator();
         while (published.next()) |entry| entry.freePaths(self.allocator);
         self.published.deinit(self.allocator);
@@ -298,7 +312,6 @@ pub const Coordinator = struct {
             self.staging_tasks.deinit();
             self.discardTaskBacklog();
             self.deletion_pool.deinit();
-            self.notifier.deinit();
             self.runtime.deinit();
             self.allocator.destroy(self.runtime);
         }

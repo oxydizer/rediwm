@@ -687,3 +687,24 @@ picture mode alongside the results.
    snapshot. Try an unavailable refresh, a different monitor on the same
    connector, and a malformed file. Check the fallback to `greeter.toml` or
    the preferred mode and ensure that every account can still sign in.
+
+### Native notification delivery
+
+Run `zig build test-notification-client --summary failures` for the bounded
+queue, copied message fields, and delivery to a fake external daemon on a
+private D-Bus session. The fixture replaces the daemon and checks that the
+client does not replay a timed-out call, and that shutdown does not wait for
+a missing reply.
+
+Run `REDIWM_TEST_RENDERER=gles2 zig build test-notification-client-builtin
+--summary failures` for one native Files-style notice to the compositor's
+built-in daemon on a separate private bus. Check that it appears once in
+notification history, with the original app name, title, and body.
+
+Files uses the configured session bus; Desktop uses that client only for
+an external daemon and keeps its in-process path for the built-in one.
+A queue admission is not a delivery confirmation. The worker logs
+saturation, unavailable connections and unconfirmed delivery. It never
+replays a call already accepted by the transport. Files gives queued
+notices a short best-effort drain at process exit, after its coordinator
+has ended. RediTerm is outside #283's migration.
