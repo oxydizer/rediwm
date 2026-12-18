@@ -65,6 +65,32 @@ pub fn trailingLine(strip: *const Strip, owner: Key, along: bool) ?scroll.Box {
         axes.make(axes.main(gap), axes.cross(gap) + offset, axes.mainLen(gap), width);
 }
 
+/// Back only the rounded corners that meet a tight seam. Probe the gutter
+/// beside each corner using the same adjacency rules as the resize handle.
+pub fn cornerBacking(strip: *const Strip, owner: Key, frame: scroll.Box, depth: i32) [4]?scroll.Box {
+    var boxes: [4]?scroll.Box = @splat(null);
+    if (!strip.border_seams or strip.inner_gap > scroll.border_seam_width or depth <= 0) return boxes;
+    const size = @min(depth, @min(frame.width, frame.height));
+    if (size <= 0) return boxes;
+    const right = frame.x + frame.width;
+    const bottom = frame.y + frame.height;
+    for ([_]bool{ false, true, false, true }, [_]bool{ false, false, true, true }, &boxes) |is_right, is_bottom, *box| {
+        const inside_x = if (is_right) right - 1 else frame.x;
+        const inside_y = if (is_bottom) bottom - 1 else frame.y;
+        const outside_x = if (is_right) right else frame.x - 1;
+        const outside_y = if (is_bottom) bottom else frame.y - 1;
+        if (pick(strip, owner, outside_x, inside_y) == null and
+            pick(strip, owner, inside_x, outside_y) == null) continue;
+        box.* = .{
+            .x = if (is_right) frame.width - size else 0,
+            .y = if (is_bottom) frame.height - size else 0,
+            .width = size,
+            .height = size,
+        };
+    }
+    return boxes;
+}
+
 pub fn pick(strip: *const Strip, owner: Key, x: i32, y: i32) ?Seam {
     if (!strip.border_seams or strip.inner_gap == 0) return null;
     const from = strip.locate(owner) orelse return null;
@@ -265,6 +291,8 @@ test "a stack seam trades space only between its two adjacent members" {
     const first = strip.rectangle(a).?;
     const middle = strip.rectangle(b).?;
     const last = strip.rectangle(c).?;
+    const backed = cornerBacking(&strip, b, middle, 10);
+    for (backed) |corner| try std.testing.expect(corner != null);
     const pair = pick(&strip, a, first.x + @divTrunc(first.width, 2), first.y + first.height) orelse return error.MissingSeam;
     try std.testing.expect(!pair.along);
     var before = try strip.clone(std.testing.allocator);
@@ -274,4 +302,32 @@ test "a stack seam trades space only between its two adjacent members" {
     try std.testing.expectEqual(first.height + 45, strip.rectangle(a).?.height);
     try std.testing.expectEqual(middle.height - 45, strip.rectangle(b).?.height);
     try std.testing.expectEqual(last, strip.rectangle(c).?);
+}
+
+test "tight seams back both ends on both tiles, without filling open corners" {
+    const allocator = std.testing.allocator;
+    const first: Key = .{ .id = 1 };
+    const second: Key = .{ .id = 2 };
+    const members = [_]scroll.Member{ .{ .key = first }, .{ .key = second } };
+    const viewport: scroll.Box = .{ .x = 80, .y = 24, .width = 1000, .height = 700 };
+    for ([_]scroll.Direction{ .horizontal, .vertical }) |direction| {
+        var strip: Strip = .{};
+        defer strip.deinit(allocator);
+        const opts: scroll.Options = .{ .direction = direction, .border_seams = true };
+        try strip.sync(allocator, &members, viewport, 0, opts);
+        const a = strip.rectangle(first).?;
+        const b = strip.rectangle(second).?;
+        const first_boxes = cornerBacking(&strip, first, a, 12);
+        const second_boxes = cornerBacking(&strip, second, b, 12);
+        const expected_first: [4]bool = if (direction == .horizontal) .{ false, true, false, true } else .{ false, false, true, true };
+        const expected_second: [4]bool = if (direction == .horizontal) .{ true, false, true, false } else .{ true, true, false, false };
+        for (first_boxes, expected_first) |box, expected| try std.testing.expectEqual(expected, box != null);
+        for (second_boxes, expected_second) |box, expected| try std.testing.expectEqual(expected, box != null);
+        try std.testing.expectEqual(scroll.Box{ .x = a.width - 12, .y = a.height - 12, .width = 12, .height = 12 }, first_boxes[3].?);
+        try std.testing.expectEqual(scroll.Box{ .x = 0, .y = 0, .width = 12, .height = 12 }, second_boxes[0].?);
+        try std.testing.expectEqual([4]?scroll.Box{ null, null, null, null }, cornerBacking(&strip, first, a, 0));
+
+        try strip.sync(allocator, &members, viewport, 8, opts);
+        try std.testing.expectEqual([4]?scroll.Box{ null, null, null, null }, cornerBacking(&strip, first, strip.rectangle(first).?, 12));
+    }
 }
