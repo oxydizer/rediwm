@@ -252,7 +252,8 @@ desktop_switch_ms = 3000
                 ui = UIDriver(ipc)
 
                 def mode_item():
-                    return next((w for w in ui.widgets("taskbar") if w.get("semantic_id") == "tray_desktop_mode"), None)
+                    tree = ipc.get_widget_tree("taskbar")["widgets"]
+                    return next((w for w in tree if w.get("semantic_id") == "tray_desktop_mode"), None)
                 assert mode_item() is None, "the desktop mode item defaults off"
                 if outputs == 1:
                     from PIL import Image, ImageChops
