@@ -40,6 +40,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     files.root_module.addImport("wayland", wayland);
+    files.root_module.addImport("dbus", ctx.dbus_mod);
     inline for (.{ "wayland-client", "xkbcommon", "gio-2.0", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
     files.root_module.linkSystemLibrary("libarchive", .{});
     files.root_module.addImport("c_archive", ctx.c.archive);

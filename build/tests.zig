@@ -292,6 +292,30 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     dbus_step.dependOn(&run_dbus_tests.step);
     dbus_step.dependOn(&dbus_integration.step);
 
+    const notify_fixture = b.addExecutable(.{
+        .name = "notification-client-test",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/notify_client_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    notify_fixture.root_module.addImport("dbus", dbus_mod);
+    notify_fixture.root_module.addImport("wayland", wayland);
+    const notify_checks = b.addSystemCommand(&.{ "dbus-run-session", "--", "env", "REDIWM_PRIVATE_NOTIFY_TEST=1" });
+    notify_checks.addArtifactArg(notify_fixture);
+    const notify_step = b.step("test-notification-client", "Test native notification delivery on an isolated D-Bus session");
+    const notify_unit_tests = b.addTest(.{ .root_module = dbus_mod, .filters = &.{ "Notify encodes", "queue limits" } });
+    notify_step.dependOn(&b.addRunArtifact(notify_unit_tests).step);
+    notify_step.dependOn(&notify_checks.step);
+    const notify_builtin = b.addSystemCommand(&.{ "dbus-run-session", "--", "python3" });
+    notify_builtin.addFileArg(b.path("tests/native_notifications.py"));
+    notify_builtin.addArtifactArg(notify_fixture);
+    notify_builtin.step.dependOn(b.getInstallStep());
+    b.step("test-notification-client-builtin", "Test the native client against RediWM's built-in daemon").dependOn(&notify_builtin.step);
+    dbus_step.dependOn(&notify_checks.step);
+
     const polkit_service = b.addExecutable(.{
         .name = "polkit-test-service",
         .root_module = b.createModule(.{ .root_source_file = b.path("src/polkit_test_service.zig"), .target = target, .optimize = optimize, .link_libc = true }),
@@ -470,6 +494,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files_tests.root_module.linkSystemLibrary(lib, .{});
     files_tests.root_module.linkSystemLibrary("libarchive", .{});
     files_tests.root_module.addImport("c_archive", ctx.c.archive);
+    files_tests.root_module.addImport("dbus", dbus_mod);
     addThumbCodec(b, files_tests.root_module);
     addVolumes(b, files_tests.root_module);
     addPlayerLink(b, files_tests.root_module);
