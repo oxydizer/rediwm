@@ -31,6 +31,8 @@ def query(index):
     os.write(1, b"\x1b[16t")
     Path(f"cell-{index}.txt").write_bytes(read_until(b"t"))
 
+# The harness starts sampling only after the window draws at output density.
+read_until(b" ")
 if len(sys.argv) > 1:
     for index in range(int(sys.argv[1]), int(sys.argv[2])):
         query(index)
@@ -57,7 +59,23 @@ def check_font_zoom(ipc, work, launch, windows, title, chord):
         app = launch("-e", sys.executable, "-c", FONT_ZOOM_PROBE, *(str(index) for index in indexes))
         ipc.wait_for("window_mapped", app_id="rediwm-terminal")
         title("font zoom ready")
-        ipc.focus_window(windows()[0]["id"])
+        window_id = windows()[0]["id"]
+        ipc.focus_window(window_id)
+        ipc.wait_for("window_focused", window_id=window_id)
+        scale = ipc.get_outputs()[0]["scale"]
+
+        def output_density_ready():
+            debug = ipc.get_window_debug(window_id)
+            box = debug["client_box"]
+            return (box["width"] > 0 and box["height"] > 0
+                    and abs(debug["buffer_width"] - box["width"] * scale) <= 2
+                    and abs(debug["buffer_height"] - box["height"] * scale) <= 2)
+
+        # The child can set its title and send CSI before the first
+        # fractional-scale buffer. Never compare that 1x cell to 1.5x zoom.
+        wait_for(output_density_ready, lambda: ("Terminal density did not settle",
+                                                scale, ipc.get_window_debug(window_id)))
+        ipc.key_down_up(SPACE)
         return app
 
     app = open_probe()
