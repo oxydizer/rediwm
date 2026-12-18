@@ -376,7 +376,7 @@ def settings(scale):
                     for _ in range(12):
                         widget = find(name)
                         if widget['visible'] and not widget['clipped']:
-                            ui.panel_click('control_center', name)
+                            ui.panel_click('control_center', widget['path'])
                             ui.wait_settled('control_center')
                             return
                         outer = next(w for w in ui.widgets() if w['role'] == 'scroll_container')
