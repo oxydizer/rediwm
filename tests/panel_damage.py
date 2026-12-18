@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Isolated panel invalidation and repaint-history checks, including fractional scale."""
 import argparse
+from itertools import count
+import json
 from pathlib import Path
 import tempfile
 import time
 
 from PIL import Image, ImageChops
+from desktop_zoom import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
 from ui_driver import UIDriver
 
@@ -95,7 +98,32 @@ def settings_glide(scale):
             log.close()
 
 
-def settings_resize(ipc, tmp, scale):
+def wait_for_wallpaper_thumbnails(ipc, tmp, scale, colors):
+    """Compare paints with the same decoded thumbnails, not with placeholders."""
+    nodes = ipc.get_widget_tree("control_center")["widgets"]
+    points = []
+    for index in range(len(colors)):
+        name = f"wallpaper_tile_{index}"
+        matches = [node for node in nodes if node.get("name") == name]
+        assert len(matches) == 1 and matches[0]["visible"], (name, matches)
+        tile = matches[0]["global_box"]
+        # Sample inside the image, above the checkbox, even when the bottom
+        # of the tile is clipped by the Appearance viewport.
+        points.append((round((tile["x"] + 12) * float(scale)),
+                       round((tile["y"] + 12) * float(scale))))
+    shots = count()
+
+    def decoded():
+        path = tmp / f"settings-wallpaper-{next(shots)}.png"
+        ipc.screenshot(str(path))
+        with Image.open(path) as image:
+            rgb = image.convert("RGB")
+            return all(rgb.getpixel(point) == color for point, color in zip(points, colors))
+
+    wait_for(decoded, "Appearance did not paint both fixture wallpaper thumbnails")
+
+
+def settings_resize(ipc, tmp, scale, wallpaper_colors):
     """Resize once per frame, including navigation and page breakpoints."""
     ui = UIDriver(ipc)
     ipc.open_control_center()
@@ -111,6 +139,8 @@ def settings_resize(ipc, tmp, scale):
         for width in (1120, 1119, 1120):
             ipc.action("set_window_size", {"id": window["id"], "width": width, "height": 560})
             ui.wait_settled("control_center")
+        if page == "appearance":
+            wait_for_wallpaper_thumbnails(ipc, tmp, scale, wallpaper_colors)
         ipc.action("reset_panel_stats")
         sizes = (1100, 1050, 1020, 990, 920, 890, 770, 740, 670, 650, 630, 660, 760, 900, 1000, 1100)
         for width in sizes:
@@ -157,12 +187,22 @@ def settings_resize(ipc, tmp, scale):
 def run(scale):
     with tempfile.TemporaryDirectory(prefix="rediwm-panel-damage-") as directory:
         tmp = Path(directory)
-        process, log = spawn_compositor(tmp, scale=scale, config_content="[input]\n", env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
+        pictures = tmp / "pictures"
+        pictures.mkdir()
+        wallpaper_colors = ((24, 112, 176), (180, 66, 108))
+        for index, color in enumerate(wallpaper_colors):
+            Image.new("RGB", (64, 36), color).save(pictures / f"wallpaper-{index}.png")
+        wallpaper = json.dumps(str(pictures / "wallpaper-0.png"))
+        process, log = spawn_compositor(
+            tmp, scale=scale,
+            config_content=f"[compositor]\nwallpaper = {wallpaper}\n[input]\n",
+            env_extra={"DBUS_SESSION_BUS_ADDRESS": ""},
+        )
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("catalog_published", timeout_ms=10000)
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                settings_resize(ipc, tmp, scale)
+                settings_resize(ipc, tmp, scale, wallpaper_colors)
                 ipc.action('set_anim_time', {"ms": 1000})
                 for panel, action in (("start_menu", "open_start_menu"), ("control_center", "open_control_center"), ("power_menu", "open_power_menu")):
                     ipc.action(action)
