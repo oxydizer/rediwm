@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Clear Air Calendar uses the live backdrop without recoloring its body."""
 import argparse
+import calendar
+from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import time
@@ -24,6 +26,9 @@ popup_material_animated = false
 enabled = false
 [night_light]
 enabled = false
+[region]
+first_day_of_week = "sunday"
+timezone = "UTC"
 """
 
 
@@ -134,7 +139,15 @@ def run(binary, scale, projected, captures):
                 wallpaper = tmp / "split.png"
                 split.save(wallpaper)
                 set_wallpaper(wallpaper)
+                # Calendar's today marker is an intentional opaque accent, not
+                # fallback fill. Use the fixture's Sunday-first UTC date grid.
+                today = datetime.now(timezone.utc).date()
                 image = screenshot("split")
+                assert datetime.now(timezone.utc).date() == today, "Calendar fixture crossed UTC midnight"
+                first = (calendar.monthrange(today.year, today.month)[0] + 1) % 7
+                row, column = divmod(first + today.day - 1, 7)
+                tx, ty = 25 + column * 47, 188 + row * 38
+                marker = rect(tx, ty, tx + 37, ty + 37)
 
                 def grid(left, right):
                     return rgb_pixels(image.crop(rect(left, 193, right, 332)))
@@ -144,8 +157,15 @@ def run(binary, scale, projected, captures):
 
                 split_light = sum(neutral(p) and min(p) > 170 for p in grid(26, 135))
                 bright_grid = grid(229, 344)
-                split_dark = sum(neutral(p) and max(p) < 85 for p in bright_grid)
-                check(sum(min(p) > 200 for p in bright_grid) * 10 >= len(bright_grid) * 9,
+                left, top, right, _ = rect(229, 193, 344, 332)
+                width = right - left
+                bright_background = [
+                    pixel for i, pixel in enumerate(bright_grid)
+                    if not (marker[0] <= left + i % width < marker[2] and
+                            marker[1] <= top + i // width < marker[3])
+                ]
+                split_dark = sum(neutral(p) and max(p) < 85 for p in bright_background)
+                check(sum(min(p) > 200 for p in bright_background) * 10 >= len(bright_background) * 9,
                       "light half is covered by a fallback fill")
                 print(f"Split wallpaper day ink: light/dark counts={split_light}/{split_dark}")
                 check(split_light >= 12, "dark half lost its day numbers")
