@@ -49,6 +49,7 @@ def run():
         try:
             sock = wait_for(lambda: next(iter(tmp.glob("rediwm-*.sock")), None), "IPC")
             with IPCClient(str(sock)) as ipc:
+                ui = UIDriver(ipc)
                 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
                 def owned():
                     return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", GLib.Variant("(s)", (BACKEND,)), None, Gio.DBusCallFlags.NONE, 1000, None).unpack()[0]
@@ -91,10 +92,9 @@ def run():
                     assert result and not isinstance(result[0], Exception), result
                     wait_for(lambda: not windows(), "dialog closes")
                     return result[0]
-                def click(window, x, y):
+                def click(window, target):
                     ipc.wait_for("window_geometry_settled", window_id=window["id"])
-                    ipc.click_at(round(window["x"] + 1 + x), round(window["y"] + 45 + y))
-                    time.sleep(.15)
+                    ui.client_click(window, target)
 
                 # The app's exported window (xdg-foreign) parents the chooser,
                 # which is modal to it unless the app asks otherwise.
@@ -152,7 +152,7 @@ def run():
 
                 for multiple in (False, True):
                     request = start("OpenFile", {"filters": filters, "multiple": GLib.Variant("b", multiple)})
-                    click(request[3], 70, 162)  # Recent, below Trash
+                    click(request[3], {"sidebar": {"kind": "builtin", "id": "Recent"}})
                     if multiple:
                         key(30, ctrl=True)
                     else:
@@ -164,10 +164,10 @@ def run():
                 print("Recent opens full paths across folders with filters and multiple selection", flush=True)
 
                 request = start("OpenFile", {"filters": GLib.Variant("a(sa(us))", [("Text files", [(0, "*.txt")]), ("Images", [(0, "*.png")])])})
-                click(request[3], 650, 490)
+                click(request[3], {"chooser": "filter"})
                 key(108)
                 key(28)
-                click(request[3], 350, 108)  # First filtered row
+                click(request[3], {"entry": {"name": "image.png"}})
                 key(28)
                 code, result = finish(request)
                 assert code == 0 and result["uris"] == [(docs / "image.png").as_uri()], result
@@ -308,7 +308,7 @@ def run():
 
                 request = start("OpenFile", {"directory": GLib.Variant("b", True)})
                 # Breadcrumb Home goes up without typing.
-                click(request[3], 192, 28)
+                click(request[3], {"crumb": {"path": str(home)}})
                 key(28)
                 code, result = finish(request)
                 assert code == 0 and result["uris"] == [home.as_uri()], result
