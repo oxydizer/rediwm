@@ -268,9 +268,8 @@ enabled = false
                 assert ImageChops.difference(settings_idle, pill('settings', 'settings-running')).getbbox()
                 # A running shortcut has the same window actions as an unpinned app.
                 ui.panel_click('dock', 'dock/settings', button=273)
-                for code in (108, 28):  # Down selects Close; Enter activates it.
-                    ipc.key(code, True)
-                    ipc.key(code, False)
+                wait_for(lambda: ui.widgets('dock_menu'), 'Settings shortcut menu opens')
+                ui.panel_click('dock_menu', 'close')
                 wait_for(lambda: not ipc.get_shell_state()['control_center'], 'shortcut menu closes Settings')
                 ipc.wait_for_frame()
                 ipc.wait_for('catalog_published', timeout_ms=10000)
