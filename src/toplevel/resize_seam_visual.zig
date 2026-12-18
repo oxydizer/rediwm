@@ -67,7 +67,7 @@ fn set(rect: *sn.Rect, box: scroll.Box, color: col.Premul) void {
     rect.node.setEnabled(true);
 }
 
-fn seamColor() col.Premul {
+pub fn seamColor() col.Premul {
     const tokens = theme.global;
     const fill = tokens.window_band_fill orelse tokens.window_fg;
     return blend(tokens.window_bg, fill, if (tokens.window_band_fill != null) fill[3] else 0.17);

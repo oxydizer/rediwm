@@ -417,7 +417,7 @@ pub fn startResize(
         .dirty = false,
         .pacing_output = pacing_output,
     };
-    @import("../effects/window_move.zig").startResize(toplevel);
+    if (!input.resize_session.?.presentsPair()) @import("../effects/window_move.zig").startResize(toplevel);
 
     toplevel.setResizing(true);
     if (peer) |peer_toplevel| peer_toplevel.setResizing(true);
@@ -517,6 +517,7 @@ pub fn cancelResize(input: *Input) void {
             session.snapshot.initial_client_height,
         );
         toplevel.setPosition(session.snapshot.initial_frame_x, session.snapshot.initial_frame_y);
+        if (session.presentsPair()) @import("../toplevel/paired_resize.zig").cancel(toplevel, session.snapshot);
     }
     if (peer) |pair| {
         if (pair.toplevel.isMapped()) {
@@ -526,6 +527,7 @@ pub fn cancelResize(input: *Input) void {
                 pair.snapshot.initial_client_height,
             );
             pair.toplevel.setPosition(pair.snapshot.initial_frame_x, pair.snapshot.initial_frame_y);
+            if (session.presentsPair()) @import("../toplevel/paired_resize.zig").cancel(pair.toplevel, pair.snapshot);
         }
     }
     input.processCursorMotion(0);
@@ -535,6 +537,14 @@ pub fn flushResizeConfigure(input: *Input, output: *Output) void {
     const session = &(input.resize_session orelse return);
     if (session.pacing_output != null and session.pacing_output != output) return;
     const toplevel = session.toplevel;
+    // Present both frames before rendering, independent of either client's
+    // outstanding configure. The client requests below remain backpressured.
+    if (session.presentsPair()) {
+        const paired = @import("../toplevel/paired_resize.zig");
+        if (session.dirty) paired.present(toplevel, session.latest_desired_size);
+        const peer = session.peer.?;
+        if (peer.dirty) paired.present(peer.toplevel, peer.latest_desired_size);
+    }
     if (session.dirty and session.outstanding_configure == .none) {
         const desired = @import("../effects/window_move.zig").resizeSize(
             toplevel,

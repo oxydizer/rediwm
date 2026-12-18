@@ -42,6 +42,20 @@ pub fn applySizeClip(toplevel: *Toplevel) void {
     // scene_tree is then still the bare placeholder tree from createXwayland,
     // with no subsurface tree to clip.
     if (!toplevel.isInitialized()) return;
+    const paired = @import("paired_resize.zig");
+    if (paired.target(toplevel)) |size| {
+        const client = toplevel.clientGeometry();
+        const offset = paired.contentOffset(toplevel, client.width);
+        toplevel.setSizeClip(.{
+            // wlroots clips in root-surface coordinates, not in the
+            // XDG window geometry's coordinate space.
+            .x = client.x + @max(0, -offset),
+            .y = client.y,
+            .width = @min(size.width, client.width),
+            .height = @min(size.height, client.height),
+        });
+        return;
+    }
     if (!toplevel.rail.park.active() and toplevel.rail.outer == 0 and toplevel.size_w.settle_ms == 0 and toplevel.size_h.settle_ms == 0) {
         toplevel.setSizeClip(null);
         return;
