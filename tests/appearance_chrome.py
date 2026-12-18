@@ -149,7 +149,9 @@ def run(scale, external_theme=False):
                     slider("other_app_chrome", (index + .5) / 3)
                     wait_for(lambda: (ipc.get_window_debug(win_id)["titlebar_height"] > 0) == (policy != "never"),
                              f"live {policy} chrome")
-                    assert tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["other_app_chrome"] == policy
+                    wait_for(lambda: tomllib.loads((tmp / "rediwm-config.toml").read_text())
+                             .get("compositor", {}).get("other_app_chrome") == policy,
+                             f"saved {policy} chrome policy")
                 assert ui.scroll_into_view("chrome_height")["value"] == 46
                 assert ui.scroll_into_view("chrome_control_gap")["value"] == 4
                 close_settings()
