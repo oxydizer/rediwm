@@ -19,8 +19,9 @@
 #
 # Optional: SHOT_DIR (a folder Files opens, default $HOME), SHOT_FILE (a text
 # or source file for the Editor), OUT (default docs/screenshots).
-# SHOT_IMAGE and SHOT_TRACK are required if viewer and media are requested,
-# including in the full batch. Files must be accessible in the capture session.
+# SHOT_IMAGE is required for viewer. Media generates a quiet demo track if
+# SHOT_TRACK is unset. Use --hide-terminal as the first argument when running
+# inside the focused RediWM Terminal of a dedicated nested session.
 #
 # Shots: hero start-menu launcher tabs window-grid media desktop files
 #        settings editor clock system-monitor viewer theme-editor themes
@@ -36,11 +37,26 @@ for bin in rediwm-msg jq python3; do
   command -v "$bin" >/dev/null || die "$bin is required."
 done
 
+control_terminal=
+terminal_hidden=false
+hide_terminal=false
+if [[ ${1:-} == --hide-terminal ]]; then
+  hide_terminal=true
+  shift
+fi
+demo_track=false
 shots=("$@")
 [[ ${#shots[@]} -gt 0 ]] || shots=(hero start-menu launcher tabs window-grid media desktop files settings editor clock system-monitor viewer theme-editor themes)
 for scene in "${shots[@]}"; do
   case "$scene" in
-    media) [[ -n "${SHOT_TRACK:-}" && -f "$SHOT_TRACK" && -r "$SHOT_TRACK" ]] || die "media needs a readable SHOT_TRACK." ;;
+    media)
+      if [[ -z "${SHOT_TRACK:-}" ]]; then
+        command -v ffmpeg >/dev/null || die "Install ffmpeg or set SHOT_TRACK."
+        demo_track=true
+      else
+        [[ -f "$SHOT_TRACK" && -r "$SHOT_TRACK" ]] || die "media needs a readable SHOT_TRACK."
+      fi
+      ;;
     viewer) [[ -n "${SHOT_IMAGE:-}" && -f "$SHOT_IMAGE" && -r "$SHOT_IMAGE" ]] || die "viewer needs a readable SHOT_IMAGE." ;;
     themes) [[ -t 0 ]] || die "themes needs a terminal so you can switch themes between shots." ;;
     hero|start-menu|launcher|tabs|window-grid|desktop|files|settings|editor|clock|system-monitor|theme-editor) ;;
@@ -71,6 +87,9 @@ cleanup() {
   if [[ "$escape_ui" == true ]]; then
     key Escape >/dev/null 2>&1 || :
   fi
+  if ! show_terminal; then
+    printf 'Screenshot: Restore the capture terminal from the taskbar.\n' >&2
+  fi
   rm -rf -- "$STAGE"
 }
 trap cleanup EXIT
@@ -99,20 +118,55 @@ settle() { sleep "${1:-0.8}"; }   # let animations and projection finish
 wait_cond() {
   act wait_for "$(jq -cn --argjson condition "$1" --argjson ms "${2:-10000}" '{condition:$condition,timeout_ms:$ms}')"
 }
-win_id() { q windows | ok | jq -r --arg a "$1" 'map(select(.app_id==$a and (.is_minimized|not))) | if length > 1 then error("multiple visible windows for " + $a) else .[0].id // empty end'; }
+win_id() { q windows | ok | jq -r --arg a "$1" --arg keep "$control_terminal" 'map(select(.app_id==$a and (.is_minimized|not) and (.id|tostring)!=$keep)) | if length > 1 then error("multiple visible windows for " + $a) else .[0].id // empty end'; }
+pick_terminal() {
+  local pair owner pid=$$ parent
+  q outputs | ok | jq -e 'map(select(.enabled == true)) | length == 1 and (.[0].name | startswith("WL-"))' >/dev/null ||
+    die "--hide-terminal requires the dedicated nested RediWM session."
+  pair=$(q windows | ok | jq -er '.[] | select(.is_focused and .app_id == "rediwm-terminal" and (.pid | type == "number")) | "\(.id) \(.pid)"') ||
+    die "Run this command from the focused nested RediWM Terminal."
+  read -r control_terminal owner <<<"$pair"
+  [[ "$control_terminal" =~ ^[0-9]+$ && "$owner" =~ ^[1-9][0-9]*$ ]] || die "Invalid capture terminal identity."
+  while (( pid > 1 )); do
+    [[ "$pid" == "$owner" ]] && return 0
+    parent=$(ps -o ppid= -p "$pid") || break
+    read -r pid <<<"$parent"
+    [[ "$pid" =~ ^[0-9]+$ ]] || break
+  done
+  die "The focused terminal did not launch this script. Use its own shell."
+}
+hide_control_terminal() {
+  [[ -n "$control_terminal" ]] || return 0
+  terminal_hidden=true
+  act minimize_window "{\"id\":$control_terminal}"
+  q windows | ok | jq -e --arg id "$control_terminal" 'any(.[]; (.id|tostring)==$id and .is_minimized)' >/dev/null ||
+    die "Could not minimize the capture terminal."
+}
+show_terminal() {
+  [[ "$terminal_hidden" == true ]] || return 0
+  act restore_window "{\"id\":$control_terminal}" || return 1
+  terminal_hidden=false
+}
 shell()  { q shell-state | ok; }
 move()   { act move_cursor "{\"x\":$1,\"y\":$2}"; }
 key()    { act key_press "{\"key\":\"$1\"}"; }
 
 launch() {   # launch <app-id> [args...]: prints the window id
   local app=$1; shift
-  if [[ $# -gt 0 ]]; then
+  if [[ "$app" == rediwm-terminal && -n "$control_terminal" && $# -eq 0 ]]; then
+    act spawn '{"argv":["rediwm-terminal"]}'
+  elif [[ $# -gt 0 ]]; then
     act spawn "$(jq -n --arg a "$app" '$ARGS.positional as $p | {argv: ([$a] + $p)}' --args "$@")"
   else
     act launch_app "{\"desktop_id\":\"$app.desktop\"}"
   fi
   wait_cond "{\"window_mapped\":{\"app_id\":\"$app\"}}"
-  local id; id=$(win_id "$app")
+  local id= attempt
+  for ((attempt=0; attempt<100; attempt++)); do
+    id=$(win_id "$app")
+    [[ -n "$id" ]] && break
+    sleep 0.1
+  done
   [[ "$id" =~ ^[0-9]+$ ]] || die "No visible $app window after launch."
   wait_cond "{\"window_geometry_settled\":{\"id\":$id}}"
   echo "$id"
@@ -128,7 +182,7 @@ place() {    # place <id> x y w h
 close_all() {
   local id
   local windows
-  windows=$(q windows | ok | jq -r '.[] | select((.app_id // "")|test("^rediwm-")) | .id')
+  windows=$(q windows | ok | jq -r --arg keep "$control_terminal" '.[] | select((.id|tostring)!=$keep and ((.app_id // "")|test("^rediwm-"))) | .id')
   while read -r id; do
     [[ -n "$id" ]] || continue
     act close_window "{\"id\":$id}"
@@ -335,7 +389,9 @@ shot_settings() {
 shot_themes() {    # themes are switched by hand in Settings → Appearance
   local i=1 theme
   for theme in "Amber Dusk" "Graphite Scarlet" "Arctic Blue" "Classic 95"; do
+    show_terminal
     read -rp "  Switch to $theme in Settings → Appearance, then press Enter " _
+    hide_control_terminal
     arrange; act focus_window "{\"id\":$EDITOR}"; settle 1.5
     shot "theme-$i"; i=$((i + 1))
   done
@@ -346,6 +402,16 @@ rediwm-msg version >/dev/null || die "Cannot reach the dedicated session."
 get_output_size
 # Validate that automation is enabled without moving the pointer.
 act move_cursor_relative '{"dx":0,"dy":0}' || die "Enable [ipc] automation in the capture session."
+if [[ "$demo_track" == true ]]; then
+  SHOT_TRACK="$STAGE/rediwm-demo.flac"
+  ffmpeg -nostdin -hide_banner -loglevel error -f lavfi \
+    -i 'sine=frequency=440:duration=30' -af 'volume=0.08' -c:a flac \
+    -metadata title='RediWM Demo' "$SHOT_TRACK"
+fi
+if [[ "$hide_terminal" == true ]]; then
+  pick_terminal
+  hide_control_terminal
+fi
 for scene in "${shots[@]}"; do
   printf '>> %s\n' "$scene"
   "shot_$scene"
