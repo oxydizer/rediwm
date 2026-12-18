@@ -576,6 +576,24 @@ def border_resize_seam():
                     ipc.pointer_button(0x110, False)
                 focus()
 
+            s.settle_all()
+            ax, ay, aw, ah = s.frame(a)
+            sx, sy = ax + aw, ay + ah // 2
+
+            def seam_pixels():
+                ipc.wait_for_frame()
+                sample = ipc.sample_pixels(sx, sy - 4, 2, 8)
+                return sample.get("SamplePixels", sample)["pixels"]
+
+            away = (ax + aw // 2, sy)
+            ipc.move_cursor(*away)
+            resting = seam_pixels()
+            ipc.move_cursor(sx - 14, sy)
+            assert ipc.get_input_state()["cursor_name"] != "grab", "proximity widened the seam hit area"
+            wait_for(lambda: seam_pixels() != resting, "seam did not glow before the pointer reached it")
+            ipc.move_cursor(*away)
+            wait_for(lambda: seam_pixels() == resting, "seam glow did not clear")
+
             drag(horizontal=True)
             drag(horizontal=True, cancel=True)
             ipc.action("tiling_action", {"action": "consume_left", "id": b})

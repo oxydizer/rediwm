@@ -14,6 +14,57 @@ pub const Seam = struct {
     second_size: i32,
 };
 
+/// The actual gap between two facing, overlapping rectangles.
+fn gutterBetween(axes: Axes, near: scroll.Box, far: scroll.Box, along: bool, gap: i32) ?scroll.Box {
+    const end = if (along) axes.main(near) + axes.mainLen(near) else axes.cross(near) + axes.crossLen(near);
+    const start = if (along) axes.main(far) else axes.cross(far);
+    if (start - end != gap) return null;
+    const low = if (along) @max(axes.cross(near), axes.cross(far)) else @max(axes.main(near), axes.main(far));
+    const high = if (along)
+        @min(axes.cross(near) + axes.crossLen(near), axes.cross(far) + axes.crossLen(far))
+    else
+        @min(axes.main(near) + axes.mainLen(near), axes.main(far) + axes.mainLen(far));
+    if (high <= low) return null;
+    return if (along) axes.make(end, low, gap, high - low) else axes.make(low, end, high - low, gap);
+}
+
+/// The line is owned only by the leading tile, so no shared edge is painted
+/// twice. A wide configured gap keeps its space around the centered line.
+pub fn trailingLine(strip: *const Strip, owner: Key, along: bool) ?scroll.Box {
+    if (!strip.border_seams or strip.inner_gap == 0) return null;
+    const from = strip.locate(owner) orelse return null;
+    const source = strip.getMember(owner) orelse return null;
+    if (!source.active or source.cover != .none) return null;
+    const box = strip.rectangle(owner) orelse return null;
+    const axes = Axes.of(strip.direction);
+    var result: ?scroll.Box = null;
+    for (strip.columns.items, 0..) |column, i| {
+        if ((i != from.column) != along or column.cover != .none) continue;
+        for (column.cells.items) |cell| {
+            if (!cell.member.active or cell.member.cover != .none or std.meta.eql(owner, cell.member.key)) continue;
+            const far = cell.rect orelse continue;
+            const gap = gutterBetween(axes, box, far, along, strip.inner_gap) orelse continue;
+            // Fixed-width clients can leave empty space inside a column.
+            if (along and (axes.mainLen(box) != strip.columns.items[from.column].size or axes.mainLen(far) != column.size)) continue;
+            if (result) |old| {
+                const low = if (along) @min(axes.cross(old), axes.cross(gap)) else @min(axes.main(old), axes.main(gap));
+                const high = if (along)
+                    @max(axes.cross(old) + axes.crossLen(old), axes.cross(gap) + axes.crossLen(gap))
+                else
+                    @max(axes.main(old) + axes.mainLen(old), axes.main(gap) + axes.mainLen(gap));
+                result = if (along) axes.make(axes.main(gap), low, axes.mainLen(gap), high - low) else axes.make(low, axes.cross(gap), high - low, axes.crossLen(gap));
+            } else result = gap;
+        }
+    }
+    const gap = result orelse return null;
+    const width = @min(2, strip.inner_gap);
+    const offset = @divTrunc(strip.inner_gap - width, 2);
+    return if (along)
+        axes.make(axes.main(gap) + offset, axes.cross(gap), width, axes.crossLen(gap))
+    else
+        axes.make(axes.main(gap), axes.cross(gap) + offset, axes.mainLen(gap), width);
+}
+
 pub fn pick(strip: *const Strip, owner: Key, x: i32, y: i32) ?Seam {
     if (!strip.border_seams or strip.inner_gap == 0) return null;
     const from = strip.locate(owner) orelse return null;
@@ -38,15 +89,11 @@ pub fn pick(strip: *const Strip, owner: Key, x: i32, y: i32) ?Seam {
             const first_a = if (outside_main) axes.main(a) < peer_main else axes.cross(a) < peer_cross;
             const near = if (first_a) a else b;
             const far = if (first_a) b else a;
-            const end = if (outside_main) axes.main(near) + axes.mainLen(near) else axes.cross(near) + axes.crossLen(near);
-            const start = if (outside_main) axes.main(far) else axes.cross(far);
-            const p = if (outside_main) main else cross;
-            if (p < end or p >= start or start - end != strip.inner_gap) continue;
+            const gutter = gutterBetween(axes, near, far, outside_main, strip.inner_gap) orelse continue;
+            if (x < gutter.x or x >= gutter.x + gutter.width or y < gutter.y or y >= gutter.y + gutter.height) continue;
             if (outside_main) {
-                if (cross < peer_cross or cross >= peer_cross + axes.crossLen(b)) continue;
                 if (axes.mainLen(a) != strip.columns.items[from.column].size or axes.mainLen(b) != column.size) continue;
             } else {
-                if (main < peer_main or main >= peer_main + axes.mainLen(b)) continue;
                 // A max-constrained client can occupy less than its cell. Do
                 // not infer the old weights from those centered frames.
                 var used: i32 = 0;
@@ -155,6 +202,8 @@ test "zero-gap Border columns trade width without widening the outside edges" {
     const first = strip.rectangle(a).?;
     const second = strip.rectangle(b).?;
     const gap = first.x + first.width;
+    try std.testing.expectEqual(scroll.Box{ .x = gap, .y = first.y, .width = 2, .height = first.height }, trailingLine(&strip, a, true).?);
+    try std.testing.expect(trailingLine(&strip, b, true) == null);
     try std.testing.expect(pick(&strip, a, gap - 1, 350) == null);
     try std.testing.expect(pick(&strip, b, second.x, 350) == null);
     const pair = pick(&strip, a, gap, 350) orelse return error.MissingSeam;

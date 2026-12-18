@@ -12,6 +12,7 @@ const BandSlot = @import("ui").window_chrome.Slot;
 /// The picked Border control owns the glow even when another window has
 /// keyboard focus. Away from the control band, keep the usual focus glow.
 pub fn updateBorderGlow(input: *Input, hit: scene_data.Hit) void {
+    @import("../toplevel/resize_seam_visual.zig").pointerMoved(input.server);
     if (chrome.border_controls and hit == .chrome) {
         const picked = hit.chrome;
         const chrome_hit = picked.toplevel.chromeHitAt(picked.sx, picked.sy);
@@ -36,6 +37,7 @@ pub fn updateBorderGlow(input: *Input, hit: scene_data.Hit) void {
 /// A compositor grab owns the pointer even outside the window's current box.
 /// Refresh again when chrome applies a size: client replies can follow motion.
 pub fn updateGrabBorderGlow(input: *Input) void {
+    @import("../toplevel/resize_seam_visual.zig").pointerMoved(input.server);
     if (input.cursor_mode != .move and input.cursor_mode != .resize) return;
     input.setBorderGlowTarget(input.grabbed_toplevel);
 }
