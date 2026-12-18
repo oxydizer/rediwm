@@ -16,7 +16,8 @@ import threading
 import time
 
 from PIL import Image
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 M = (1 << 64) - 1
 SECRET = [0xa0761d6478bd642f, 0xe7037ed1a0b428db, 0x8ebc6af09c88c6e3, 0x589965cc75374cc3]
@@ -188,6 +189,7 @@ def run(scale, theme=None):
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                ui = UIDriver(ipc)
                 display = wait_for(lambda: next((p.name for p in tmp.iterdir() if p.name.startswith("wayland-") and not p.name.endswith(".lock")), None), "the Wayland socket")
 
                 def items():
@@ -199,8 +201,7 @@ def run(scale, theme=None):
                 fake = FakeFiles(tmp / f"files-io-{wyhash(display.encode()):x}.sock", snapshot_jobs(home))
                 wait_for(lambda: items()[1]["transfers"]["visible"], "the Transfers item")
                 wait_for(lambda: ("Subscribe", {}) in fake.commands(), "Subscribe")
-                bar, found = items()
-                box = found["transfers"]["box"]
+                box = ui.panel_target("taskbar", "tray_transfers")["global_box"]
                 icon = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
                 assert ipc.hit_test(*icon)["widget"] == "tray", ipc.hit_test(*icon)
                 suffix = f"{scale}{'-' + theme if theme else ''}"
@@ -218,74 +219,70 @@ def run(scale, theme=None):
                 crop = tuple(round(v * pixels) for v in (box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]))
                 shot.crop(crop).resize(((crop[2] - crop[0]) * 4, (crop[3] - crop[1]) * 4), Image.NEAREST).save(f"/tmp/rediwm-transfers-icon-zoom-{suffix}.png")
 
-                ipc.click_at(*icon)
-                time.sleep(0.35)
-                point = icon[0], bar["box"]["y"] - 40
-                hit = wait_for(lambda: (lambda h: h if h["target_type"] == "transfers_popup" else None)(ipc.hit_test(*point)), "the panel")
+                panel = "transfers_popup"
+
+                def popup_nodes():
+                    try:
+                        return ipc.get_widget_tree(panel)["widgets"]
+                    except IPCError as exc:
+                        if str(exc) == "PanelNotOpen":
+                            return []
+                        raise
+
+                def open_popup():
+                    ui.panel_click("taskbar", "tray_transfers")
+                    wait_for(lambda: any(node["path"] == panel and node["visible"]
+                                         for node in popup_nodes()), "the settled Transfers panel")
+
+                def click_job(action, job_id):
+                    identity = f"{action}_{job_id}"
+                    wait_for(lambda: any(node.get("semantic_id") == identity
+                                         for node in popup_nodes()), identity)
+                    ui.scroll_into_view(identity, panel=panel)
+                    ui.panel_click(panel, identity)
+
+                open_popup()
                 capture("panel")
 
-                def find(widget):
-                    """The first point (scanning the panel, scrolling down a
-                    screenful at a time) whose hit is `widget`."""
-                    origin_x, origin_y = point[0] - hit["local_x"], point[1] - hit["local_y"]
-                    top = max(int(origin_y), 0)
-                    for _ in range(6):
-                        for y in range(top, int(point[1]), 4):
-                            for x in range(int(origin_x), int(origin_x + 400), 6):
-                                if ipc.hit_test(x, y).get("widget") == widget:
-                                    return x, y
-                        ipc.move_cursor(*point)
-                        ipc.scroll(0, 300)
-                        ipc.wait_for_frame()
-                    raise AssertionError(f"no {widget} in the panel")
-
-                pause = find("pause")
-                ipc.click_at(*pause)
-                wait_for(lambda: any(c == "PauseJob" for c, _ in fake.commands()), "PauseJob")
-                cancel = find("cancel")
-                ipc.click_at(*cancel)
+                click_job("pause", 1)
+                wait_for(lambda: ("PauseJob", {"job_id": 1}) in fake.commands(), "PauseJob for job 1")
+                click_job("cancel", 1)
                 capture("cancel-armed")
                 assert not any(c == "CancelJob" for c, _ in fake.commands()), "one press canceled"
-                ipc.click_at(*cancel)
-                wait_for(lambda: any(c == "CancelJob" for c, _ in fake.commands()), "CancelJob")
-                resolve = find("resolve")
-                ipc.click_at(*resolve)
+                click_job("cancel", 1)
+                wait_for(lambda: ("CancelJob", {"job_id": 1}) in fake.commands(), "CancelJob for job 1")
+                click_job("resolve", 3)
                 opened = wait_for(lambda: [p for c, p in fake.commands() if c == "OpenWindow"], "OpenWindow")
                 assert opened[0]["job_id"] == 3 and opened[0]["path"] == f"{home}/Documents", opened
                 assert opened[0].get("activation_token"), opened
-                wait_for(lambda: ipc.hit_test(*point)["target_type"] != "transfers_popup", "the panel to close")
+                wait_for(lambda: not popup_nodes(), "the panel to close")
 
                 # Stop seeding, resume a failed download and choose another's files.
                 failed = job(TORRENT + 3, kind="download", state="failed", label="Recording",
                              completed_bytes=40 * MB, total_bytes=100 * MB,
                              retryable=True, download_error="Permission denied")
                 fake.change([job(i, state="cancelled", removed=True) for i in (2, 3, 4)] + [failed])
-                ipc.click_at(*icon)
-                time.sleep(0.35)
-                hit = wait_for(lambda: (lambda h: h if h["target_type"] == "transfers_popup" else None)(ipc.hit_test(*point)), "the panel for downloads")
-                ipc.click_at(*find("stop_seeding"))
+                open_popup()
+                click_job("stop_seeding", TORRENT + 1)
                 wait_for(lambda: ("PauseJob", {"job_id": TORRENT + 1}) in fake.commands(), "PauseJob for the seeding download")
-                ipc.click_at(*find("resume"))
+                click_job("resume", TORRENT + 3)
                 wait_for(lambda: ("ResumeJob", {"job_id": TORRENT + 3}) in fake.commands(), "ResumeJob for the failed download")
                 fake.change([job(TORRENT + 3, kind="download", state="running", label="Recording",
                                  completed_bytes=40 * MB, total_bytes=100 * MB)])
-                ipc.click_at(*find("choose"))
+                click_job("choose", TORRENT + 2)
                 chosen = wait_for(lambda: [p for c, p in fake.commands() if c == "OpenWindow" and p.get("job_id") == TORRENT + 2], "OpenWindow for the download")
                 assert "transfers" not in chosen[0] and chosen[0]["path"] == f"{home}/Downloads", chosen
-                wait_for(lambda: ipc.hit_test(*point)["target_type"] != "transfers_popup", "the panel to close again")
+                wait_for(lambda: not popup_nodes(), "the panel to close again")
 
                 # Jobs finish and retire: done rows, a cleared icon.
                 fake.change([job(1, state="completed", completed_bytes=1229 * MB, total_bytes=1229 * MB, destination=f"{home}/Downloads/ISOs", label="archlinux-2026.11.01-x86_64.iso", removed=True),
                              job(5, kind="delete", state="failed", label="old-builds", removed=True),
                              job(6, label="active-transfer.bin", completed_bytes=1, total_bytes=10)])
-                ipc.click_at(*icon)
-                time.sleep(0.35)
-                hit = wait_for(lambda: (lambda h: h if h["target_type"] == "transfers_popup" else None)(ipc.hit_test(*point)), "the panel again")
+                open_popup()
                 capture("finished")
-                clear = find("clear_done")
-                ipc.click_at(*clear)
+                ui.panel_click(panel, "clear_done")
                 wait_for(lambda: items()[1]["transfers"]["visible"], "the active transfer to keep the item visible")
-                wait_for(lambda: ipc.hit_test(*point)["target_type"] == "transfers_popup", "the panel to stay open while a transfer is active")
+                wait_for(lambda: popup_nodes(), "the panel to stay open while a transfer is active")
 
                 fake.change([job(1, state="completed", completed_bytes=1229 * MB, total_bytes=1229 * MB, destination=f"{home}/Downloads/ISOs", label="archlinux-2026.11.01-x86_64.iso", removed=True),
                              job(5, kind="delete", state="failed", label="old-builds", removed=True),
@@ -296,11 +293,9 @@ def run(scale, theme=None):
                 wait_for(lambda: items()[1]["transfers"]["visible"], "finished jobs to keep the item")
                 time.sleep(0.3)
                 capture("disconnected")
-                hit = wait_for(lambda: (lambda h: h if h["target_type"] == "transfers_popup" else None)(ipc.hit_test(*point)), "the panel after Files left")
-                clear = find("clear_done")
-                ipc.click_at(*clear)
+                ui.panel_click(panel, "clear_done")
                 wait_for(lambda: not items()[1]["transfers"]["visible"], "the item to hide once cleared")
-                wait_for(lambda: ipc.hit_test(*point)["target_type"] != "transfers_popup", "the panel to close after clearing the last jobs")
+                wait_for(lambda: not popup_nodes(), "the panel to close after clearing the last jobs")
         finally:
             if fake:
                 fake.close()

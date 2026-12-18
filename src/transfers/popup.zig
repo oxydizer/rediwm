@@ -239,7 +239,7 @@ pub const Popup = struct {
     }
 
     /// Header and footer controls, outside the scrolled list.
-    fn fixed(focus: Focus) bool {
+    pub fn fixed(focus: Focus) bool {
         return focus == .pause_all or focus == .open_files or focus == .clear_done;
     }
 

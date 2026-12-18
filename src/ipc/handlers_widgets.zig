@@ -124,6 +124,8 @@ fn calendarNode(cal: *const @import("../calendar.zig").Calendar, path: []const u
     return null;
 }
 
+const transfers_widgets = @import("transfers_widgets.zig");
+
 const CapturePicker = @import("../screenshot/selector.zig");
 const CaptureToolbar = @import("../screenshot/toolbar.zig");
 
@@ -659,6 +661,10 @@ pub fn findWidgetNode(
         const box = capturePickerBox(picker) orelse return null;
         return capturePickerNode(picker, box, path, allocator);
     }
+    if (transfers_widgets.isPath(path)) {
+        const popup = server.input.open_transfers orelse return null;
+        return transfers_widgets.find(popup, path, allocator);
+    }
     if (isCalendarPath(path)) {
         const cal = server.input.open_calendar orelse return null;
         return calendarNode(cal, path, allocator);
@@ -749,6 +755,12 @@ pub fn resolveWidget(
         const node = try capturePickerNode(picker, box, path, allocator) orelse return .not_found;
         if (!node.visible) return .not_visible;
         if (node.is_disabled) return .disabled;
+        return .{ .ok = node };
+    }
+    if (transfers_widgets.isPath(path)) {
+        const popup = server.input.open_transfers orelse return .panel_not_open;
+        const node = try transfers_widgets.find(popup, path, allocator) orelse return .not_found;
+        if (!node.visible or node.clipped) return .not_visible;
         return .{ .ok = node };
     }
     if (isCalendarPath(path)) {

@@ -571,6 +571,12 @@ verify that it returns to Default immediately while the others remain unchanged;
 then change a global default and check that the reset device inherits it after
 reload, reconnection and restart.
 
+Transfers: `python3 tests/transfers_panel.py` uses a fake Files endpoint in
+a private runtime directory. Repeat with `--scale 1.5`. The suite opens the
+taskbar item by `tray_transfers` and targets painted controls in
+`transfers_popup` by their action and job ID (for example, `pause_1`). The
+tree's job viewport supplies bounds for scrolling clipped controls into view.
+
 Power policy: `python3 tests/power_settings.py` uses private PowerProfiles and
 logind services, fake sysfs events, and a fake brightnessctl. Repeat with
 `REDIWM_TEST_SCALE=1.5`. Also run `tests/idle.py`, `tests/power.py`,
