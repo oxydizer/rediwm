@@ -296,9 +296,11 @@ pub fn setAutoTile(toplevel: *Toplevel, rect: wlr.Box, animate: bool) void {
         .width = @max(1, rect.width - toplevel.horizontalFrame()),
         .height = @max(1, rect.height - toplevel.titlebarHeight() - footer),
     };
-    // An unchanged tile keeps a glide in flight (an earlier reflow, a restore).
     if (toplevel.auto_target) |previous| {
-        if (std.meta.eql(previous, target)) return;
+        // The logical position already reflects any glide in flight. A tab
+        // handoff can move it independently of the cached tile, so compare both.
+        const in_place = toplevel.x == target.x and toplevel.y == target.y;
+        if (in_place and std.meta.eql(previous, target)) return;
         // Only moved, as when a strip scrolls: the client hears nothing (X11
         // gets its new position through commitPosition, as on a canvas pan).
         if (previous.width == target.width and previous.height == target.height) {
