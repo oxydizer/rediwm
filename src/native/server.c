@@ -1,0 +1,409 @@
+// Single headless output. All protocol objects we implement are version 1.
+#define _POSIX_C_SOURCE 200809L
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "xdg-server.h"
+#include "surface_layout.h"
+
+extern uint32_t frame_time_ms(void);
+
+enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
+struct server {
+  struct wl_display *display;
+  struct wl_list surfaces;
+  pixman_image_t *output;
+  char path[128], temporary[128];
+  int failed;
+};
+
+struct surface {
+  struct server *server;
+  struct wl_list link, frames;
+  struct wl_resource *base, *shell, *role, *top, *pending;
+  struct wl_listener buffer_destroy;
+  bool attached, constructed;
+  enum { INITIAL, CONFIGURED, ACKED } phase;
+  struct wl_array serials;
+  int32_t dx, dy;
+  int64_t x, y;
+  pixman_image_t *image;
+};
+
+// Bottom to top in creation order. Intersect before converting coordinates
+// to Pixman integers. Full repaint makes damage and opaque hints optional.
+static void draw(struct surface *surface) {
+  if (!surface->top || !surface->image) return;
+  int width = pixman_image_get_width(surface->image);
+  int height = pixman_image_get_height(surface->image);
+  if (surface->x <= -width || surface->x >= WIDTH ||
+      surface->y <= -height || surface->y >= HEIGHT) return;
+  int x = surface->x, y = surface->y;
+  struct surface_crop crop = {x < 0 ? -x : 0, y < 0 ? -y : 0,
+                             x > 0 ? WIDTH - x : WIDTH, y > 0 ? HEIGHT - y : HEIGHT};
+  struct surface_layout layout = {0, 0, width, height, width, height};
+  pixman_region32_t opaque;
+  pixman_region32_init(&opaque);
+  if (surface_layout_apply(&layout, crop, &opaque))
+    pixman_image_composite32(PIXMAN_OP_OVER, surface->image, NULL, surface->server->output,
+                             layout.x, layout.y, 0, 0, x + crop.x, y + crop.y,
+                             layout.dest_width, layout.dest_height);
+  pixman_region32_fini(&opaque);
+}
+
+static bool publish(struct server *server) {
+  FILE *file = fopen(server->temporary, "wbx");
+  if (!file) return false;
+  bool ok = fwrite(pixman_image_get_data(server->output), sizeof(uint32_t),
+                   WIDTH * HEIGHT, file) == WIDTH * HEIGHT;
+  if (fclose(file) == 0 && ok && rename(server->temporary, server->path) == 0) return true;
+  unlink(server->temporary);
+  return false;
+}
+
+static void repaint(struct server *server) {
+  if (server->failed) return;
+  uint32_t *pixels = pixman_image_get_data(server->output);
+  for (int i = 0; i < WIDTH * HEIGHT; i++) pixels[i] = 0xff000000;
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link) draw(surface);
+  if (!publish(server)) {
+    perror("publish headless output");
+    server->failed = 1;
+    wl_display_terminate(server->display);
+  }
+}
+
+static void unmap(struct surface *surface) {
+  wl_array_release(&surface->serials);
+  wl_array_init(&surface->serials);
+  surface->phase = INITIAL;
+  surface->x = surface->y = 0;
+  if (!surface->image) return;
+  pixman_image_unref(surface->image);
+  surface->image = NULL;
+  repaint(surface->server);
+}
+
+static void clear_pending(struct surface *surface) {
+  if (surface->pending) wl_list_remove(&surface->buffer_destroy.link);
+  surface->pending = NULL;
+  surface->attached = false;
+}
+
+static void buffer_gone(struct wl_listener *listener, void *data) {
+  struct surface *surface = wl_container_of(listener, surface, buffer_destroy);
+  clear_pending(surface);
+}
+
+static void attach(struct wl_client *client, struct wl_resource *resource,
+                   struct wl_resource *buffer, int32_t x, int32_t y) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  clear_pending(surface);
+  surface->attached = true;
+  surface->dx = x;
+  surface->dy = y;
+  surface->pending = buffer;
+  if (buffer) wl_resource_add_destroy_listener(buffer, &surface->buffer_destroy);
+}
+
+// Retain owned pixels, never client storage. Copy byte rows so offsets and
+// padding need not satisfy Pixman's alignment requirements.
+static pixman_image_t *snapshot(struct wl_client *client, struct wl_resource *resource) {
+  struct wl_shm_buffer *buffer = wl_shm_buffer_get(resource);
+  if (!buffer) {
+    wl_client_post_implementation_error(client, "only SHM buffers are supported");
+    return NULL;
+  }
+  int width = wl_shm_buffer_get_width(buffer), height = wl_shm_buffer_get_height(buffer);
+  int stride = wl_shm_buffer_get_stride(buffer);
+  uint32_t format = wl_shm_buffer_get_format(buffer);
+  if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE ||
+      stride < width * 4 || (format != WL_SHM_FORMAT_XRGB8888 && format != WL_SHM_FORMAT_ARGB8888)) {
+    wl_client_post_implementation_error(client, "unsupported SHM dimensions, stride or format");
+    return NULL;
+  }
+  pixman_image_t *image = pixman_image_create_bits(
+      format == WL_SHM_FORMAT_XRGB8888 ? PIXMAN_x8r8g8b8 : PIXMAN_a8r8g8b8,
+      width, height, NULL, 0);
+  if (!image) {
+    wl_client_post_no_memory(client);
+    return NULL;
+  }
+  wl_shm_buffer_begin_access(buffer);
+  const unsigned char *source = wl_shm_buffer_get_data(buffer);
+  for (int y = 0; y < height; y++)
+    memcpy(pixman_image_get_data(image) + y * width, source + (size_t)y * stride, width * 4);
+  wl_shm_buffer_end_access(buffer);
+  return image;
+}
+
+static void unlink_frame(struct wl_resource *resource) {
+  wl_list_remove(wl_resource_get_link(resource));
+}
+
+static void frame(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  struct wl_resource *callback = wl_resource_create(client, &wl_callback_interface, 1, id);
+  if (!callback) return wl_client_post_no_memory(client);
+  wl_resource_set_implementation(callback, NULL, NULL, unlink_frame);
+  wl_list_insert(surface->frames.prev, wl_resource_get_link(callback));
+}
+
+static void finish_frames(struct surface *surface, bool presented) {
+  uint32_t time = frame_time_ms();
+  while (!wl_list_empty(&surface->frames)) {
+    struct wl_resource *callback = wl_resource_from_link(surface->frames.next);
+    if (presented) wl_callback_send_done(callback, time);
+    wl_resource_destroy(callback);
+  }
+}
+
+// State requests may overlap. An ack consumes its serial and all earlier ones.
+static void configure(struct surface *surface) {
+  uint32_t *serial = wl_array_add(&surface->serials, sizeof *serial);
+  if (!serial) return wl_resource_post_no_memory(surface->role);
+  *serial = wl_display_next_serial(surface->server->display);
+  struct wl_array states = {0};
+  xdg_toplevel_send_configure(surface->top, 0, 0, &states);
+  xdg_surface_send_configure(surface->role, *serial);
+  if (surface->phase == INITIAL) surface->phase = CONFIGURED;
+}
+
+static void commit(struct wl_client *client, struct wl_resource *resource) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  if (surface->role && !surface->top)
+    return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "missing role");
+  if (surface->pending) {
+    if (surface->role && surface->phase != ACKED)
+      return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "configure first");
+    pixman_image_t *image = snapshot(client, surface->pending);
+    if (!image) return;
+    if (surface->image) pixman_image_unref(surface->image);
+    surface->image = image;
+    surface->x += surface->dx;
+    surface->y += surface->dy;
+    wl_buffer_send_release(surface->pending);
+    if (surface->top) repaint(surface->server);
+  } else if (surface->attached && surface->image) {
+    unmap(surface);
+  } else if (surface->top && surface->phase == INITIAL) {
+    configure(surface);
+  }
+  clear_pending(surface);
+  if (surface->top && surface->image && !surface->server->failed) finish_frames(surface, true);
+}
+
+// On disconnect libwayland may destroy the three resources in any order.
+static void resource_gone(struct wl_resource *resource) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  if (resource == surface->base) {
+    surface->base = NULL;
+    clear_pending(surface);
+    finish_frames(surface, false);
+  }
+  if (resource == surface->top) surface->top = NULL;
+  if (resource == surface->role) {
+    surface->role = NULL;
+    surface->shell = NULL;
+  }
+  unmap(surface);
+  if (!surface->base && !surface->role && !surface->top) {
+    wl_list_remove(&surface->link);
+    free(surface);
+  }
+}
+
+static struct wl_resource *create(struct wl_client *client, uint32_t id,
+                                  const struct wl_interface *interface,
+                                  const void *requests, void *data, wl_resource_destroy_func_t gone) {
+  struct wl_resource *resource = wl_resource_create(client, interface, 1, id);
+  if (resource) wl_resource_set_implementation(resource, requests, data, gone);
+  else wl_client_post_no_memory(client);
+  return resource;
+}
+
+static void destroy(struct wl_client *client, struct wl_resource *resource) {
+  wl_resource_destroy(resource);
+}
+
+static void destroy_surface(struct wl_client *client, struct wl_resource *resource) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  if ((resource == surface->base && surface->role) || (resource == surface->role && surface->top))
+    return wl_client_post_implementation_error(client, "destroy role objects first");
+  wl_resource_destroy(resource);
+}
+
+// No incremental damage, input hit testing or occlusion optimization yet.
+static void rectangle(struct wl_client *client, struct wl_resource *resource,
+                      int32_t x, int32_t y, int32_t width, int32_t height) {}
+static void hint(struct wl_client *client, struct wl_resource *resource, struct wl_resource *value) {}
+
+static void create_region(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
+  static const struct wl_region_interface requests = {
+    .destroy = destroy, .add = rectangle, .subtract = rectangle};
+  create(client, id, &wl_region_interface, &requests, NULL, NULL);
+}
+
+static void create_surface(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
+  static const struct wl_surface_interface requests = {
+      .destroy = destroy_surface, .attach = attach, .damage = rectangle, .frame = frame,
+      .set_opaque_region = hint, .set_input_region = hint, .commit = commit};
+  struct surface *surface = calloc(1, sizeof *surface);
+  if (!surface) return wl_client_post_no_memory(client);
+  surface->base = create(client, id, &wl_surface_interface, &requests, surface, resource_gone);
+  if (!surface->base) return free(surface);
+  surface->server = wl_resource_get_user_data(resource);
+  surface->buffer_destroy.notify = buffer_gone;
+  wl_array_init(&surface->serials);
+  wl_list_init(&surface->frames);
+  wl_list_insert(surface->server->surfaces.prev, &surface->link);
+}
+
+static void bind_compositor(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+  static const struct wl_compositor_interface requests = {
+      .create_surface = create_surface, .create_region = create_region};
+  create(client, id, &wl_compositor_interface, &requests, data, NULL);
+}
+
+// The headless policy leaves sizing to the client and ignores window hints.
+static void text_hint(struct wl_client *client, struct wl_resource *resource, const char *text) {}
+static void size_hint(struct wl_client *client, struct wl_resource *resource, int32_t width, int32_t height) {
+  if (width < 0 || height < 0)
+    wl_client_post_implementation_error(client, "negative size constraint");
+}
+static void minimize(struct wl_client *client, struct wl_resource *resource) {}
+static void state_hint(struct wl_client *client, struct wl_resource *resource) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  if (surface->phase != INITIAL) configure(surface);
+}
+static void fullscreen(struct wl_client *client, struct wl_resource *resource, struct wl_resource *output) {
+  state_hint(client, resource);
+}
+static void move(struct wl_client *client, struct wl_resource *resource,
+                 struct wl_resource *seat, uint32_t serial) {}
+static void resize(struct wl_client *client, struct wl_resource *resource,
+                   struct wl_resource *seat, uint32_t serial, uint32_t edges) {}
+static void menu(struct wl_client *client, struct wl_resource *resource,
+                 struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y) {}
+
+static void get_toplevel(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
+  static const struct xdg_toplevel_interface requests = {
+      .destroy = destroy, .set_parent = hint, .set_title = text_hint, .set_app_id = text_hint,
+      .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = size_hint,
+      .set_min_size = size_hint, .set_maximized = state_hint, .unset_maximized = state_hint,
+      .set_fullscreen = fullscreen, .unset_fullscreen = state_hint, .set_minimized = minimize};
+  struct surface *surface = wl_resource_get_user_data(resource);
+  if (surface->constructed)
+    return wl_resource_post_error(resource, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "already constructed");
+  surface->top = create(client, id, &xdg_toplevel_interface, &requests, surface, resource_gone);
+  surface->constructed = true;
+}
+
+static void ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  struct wl_array *serials = &surface->serials;
+  uint32_t *entry;
+  wl_array_for_each(entry, serials) {
+    if (*entry != serial) continue;
+    serials->size -= (entry + 1 - (uint32_t *)serials->data) * sizeof *entry;
+    memmove(serials->data, entry + 1, serials->size);
+    surface->phase = ACKED;
+    return;
+  }
+  wl_client_post_implementation_error(client, "unexpected configure serial");
+}
+
+static void positioner(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
+  wl_client_post_implementation_error(client, "positioners are unsupported");
+}
+static void popup(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                  struct wl_resource *parent, struct wl_resource *position) {
+  wl_client_post_implementation_error(client, "popups are unsupported");
+}
+static void pong(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {}
+
+static void get_role(struct wl_client *client, struct wl_resource *resource,
+                     uint32_t id, struct wl_resource *base) {
+  static const struct xdg_surface_interface requests = {
+      .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = popup,
+      .set_window_geometry = rectangle, .ack_configure = ack};
+  struct surface *surface = wl_resource_get_user_data(base);
+  if (surface->role || surface->image || surface->pending)
+    return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
+  surface->role = create(client, id, &xdg_surface_interface, &requests, surface, resource_gone);
+  surface->shell = resource;
+  surface->constructed = false;
+}
+
+static void destroy_shell(struct wl_client *client, struct wl_resource *resource) {
+  struct server *server = wl_resource_get_user_data(resource);
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link)
+    if (surface->shell == resource)
+      return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_DEFUNCT_SURFACES, "live xdg_surface");
+  wl_resource_destroy(resource);
+}
+
+static void bind_shell(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+  static const struct xdg_wm_base_interface requests = {
+      .destroy = destroy_shell, .get_xdg_surface = get_role, .create_positioner = positioner, .pong = pong};
+  create(client, id, &xdg_wm_base_interface, &requests, data, NULL);
+}
+
+static int stop(int signal_number, void *data) {
+  wl_display_terminate(data);
+  return 0;
+}
+
+int run_headless(const char *socket) {
+  const char *runtime = getenv("XDG_RUNTIME_DIR");
+  struct stat info;
+  const char *allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+  if (!runtime || *runtime != '/' || stat(runtime, &info) || !S_ISDIR(info.st_mode) ||
+      info.st_uid != getuid() || (info.st_mode & 077) ||
+      strncmp(socket, "native-", 7) || !socket[7] || strspn(socket, allowed) != strlen(socket) || strlen(socket) > 80) {
+    fprintf(stderr, "require a private XDG_RUNTIME_DIR and socket name native-NAME\n");
+    return 2;
+  }
+  umask(077);
+  if (chdir(runtime) || !lstat(socket, &info)) {
+    fprintf(stderr, "runtime unavailable or socket already exists\n");
+    return 1;
+  }
+  struct server server = {0};
+  snprintf(server.path, sizeof server.path, "%s.argb", socket);
+  snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
+  if (!lstat(server.path, &info)) return 1;
+  wl_list_init(&server.surfaces);
+  server.display = wl_display_create();
+  if (!server.display) return 1;
+  struct wl_event_loop *loop = wl_display_get_event_loop(server.display);
+  struct wl_event_source *term = wl_event_loop_add_signal(loop, SIGTERM, stop, server.display);
+  struct wl_event_source *interrupt = wl_event_loop_add_signal(loop, SIGINT, stop, server.display);
+  server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
+  if (!term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
+      !wl_global_create(server.display, &wl_compositor_interface, 1, &server, bind_compositor) ||
+      !wl_global_create(server.display, &xdg_wm_base_interface, 1, &server, bind_shell) ||
+      wl_display_add_socket(server.display, socket)) {
+    fprintf(stderr, "cannot initialize native headless output\n");
+    server.failed = 1;
+  } else {
+    repaint(&server);
+    if (!server.failed) {
+      printf("ready %s\n", socket);
+      fflush(stdout);
+      wl_display_run(server.display);
+    }
+    wl_display_destroy_clients(server.display);
+    unlink(server.path);
+  }
+  if (interrupt) wl_event_source_remove(interrupt);
+  if (term) wl_event_source_remove(term);
+  wl_display_destroy(server.display);
+  if (server.output) pixman_image_unref(server.output);
+  return server.failed;
+}
