@@ -65,6 +65,8 @@ static void device_sector(struct rediwm_pass_sector *out, const struct rediwm_se
 static void shape_for(struct rediwm_pass_shape *s, const struct rediwm_clip *c, const struct output_view *v) {
     const struct rediwm_snap f = rediwm_edges_snap(c->edges);
     s->box = device_box((struct wlr_box){f.x, f.y, f.width, f.height}, v);
+    memset(s->liquid, 0, sizeof(s->liquid));
+    memset(s->cloth_edge, 0, sizeof(s->cloth_edge));
     float radii[4];
     for (int i = 0; i < 4; i++) radii[i] = (float)(c->radii[i] * v->scale);
     device_radii(s->radii, radii, v->transform);
@@ -251,11 +253,67 @@ static void cut_to_damage(pixman_region32_t *layout, const struct output_view *v
     if (x2 <= x1 || y2 <= y1) return;
     pixman_region32_intersect_rect(layout, layout, x1, y1, (unsigned)(x2 - x1), (unsigned)(y2 - y1));
 }
-bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
-        struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop) {
+struct cloth_band { int first, end, offset; };
+
+// Convert the fractional remainder of this strip's translation to a ramp
+// in shape-local device coordinates, including flipped and rotated outputs.
+static void cloth_edge(struct rediwm_pass_shape *shape, const struct rediwm_clip *clip,
+        const struct output_view *v, struct rediwm_bend bend, const struct cloth_band *band) {
+    const struct rediwm_snap box = rediwm_edges_snap(clip->edges);
+    if (box.width <= 0 || box.height <= 0) return;
+    const double first = band->first, end = band->end;
+    const double points[3][2] = {{0, first}, {0, end}, {1, first}};
+    const double transposed[3][2] = {{first, 0}, {end, 0}, {first, 1}};
+    float at[3][2];
+    device_points(at, bend.vertical ? transposed : points, 3, box, &shape->box, v->transform);
+    float *edge = shape->cloth_edge;
+    edge[0] = (at[2][0] - at[0][0]) * .5f;
+    edge[1] = (at[2][1] - at[0][1]) * .5f;
+    const int axis = edge[0] != 0 ? 1 : 0;
+    const float length = at[1][axis] - at[0][axis];
+    if (!length) return;
+    const double from = rediwm_bend_position(bend, first - .5);
+    const double to = rediwm_bend_position(bend, end - .5);
+    edge[2] = 2 * (to - from) / length;
+    edge[3] = 2 * (from - band->offset) - at[0][axis] * edge[2];
+}
+
+// Map the strip axes into the same device coordinates for every leaf,
+// including the shadow. Rotations and flips only change the two basis vectors.
+static void liquid_shape(struct rediwm_pass_shape *shape, const struct rediwm_liquid *flow,
+        const struct output_view *v) {
+    const struct rediwm_snap f = flow->frame;
+    const struct wlr_box box = device_box((struct wlr_box){f.x, f.y, f.width, f.height}, v);
+    if (box.width <= 0 || box.height <= 0) return;
+    const double points[3][2] = {{f.x, f.y}, {f.x + f.width, f.y}, {f.x, f.y + f.height}};
+    float at[3][2];
+    device_points(at, points, 3, f, &box, v->transform);
+    float (*data)[4] = shape->liquid;
+    data[0][0] = box.x - shape->box.x + at[0][0];
+    data[0][1] = box.y - shape->box.y + at[0][1];
+    data[0][2] = ceilf(liquid_pad(flow) * v->scale);
+    for (int i = 0; i < 2; i++) {
+        data[1][i] = at[flow->vertical ? 2 : 1][i] - at[0][i];
+        data[1][2 + i] = at[flow->vertical ? 1 : 2][i] - at[0][i];
+        data[2][i] = flow->upper[i];
+        data[2][2 + i] = flow->lower[i];
+        data[3][i] = flow->lift[i];
+    }
+}
+
+static bool draw_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
+        struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop,
+        const struct cloth_band *band) {
     if (backdrop && (rediwm_pane_is_view(e->item.pane) || rediwm_pane_is_card(e->item.pane))) return true;
     struct wlr_box dst = device_box(e->box, v);
-    if (misses_damage(&dst, damage)) return true;
+    const struct rediwm_liquid *flow = &e->item.content.liquid;
+    const bool liquid = flow->frame.width != 0;
+    struct wlr_box extent = dst;
+    if (liquid) {
+        const struct rediwm_snap bounds = liquid_bounds(rediwm_edges_snap(e->item.edges), flow);
+        extent = device_box((struct wlr_box){bounds.x, bounds.y, bounds.width, bounds.height}, v);
+    }
+    if (misses_damage(&extent, damage)) return true;
     pixman_region32_t clip, blend, core;
     pixman_region32_init(&clip);
     pixman_region32_init(&blend);
@@ -263,7 +321,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
     bool graded = false;
     bool client_source = false;
     if (backdrop) {
-        pixman_region32_union_rect(&clip, &clip, dst.x, dst.y, dst.width, dst.height);
+        pixman_region32_union_rect(&clip, &clip, extent.x, extent.y, extent.width, extent.height);
         if (e->item.pane == REDIWM_PANE_DESKTOP && out->panorama.source.width) {
             const struct wlr_box area = device_box(out->panorama.source, v);
             pixman_region32_t mat;
@@ -312,9 +370,10 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
     // proves fully covered and opaque) as before, without the shape, and the rest
     // (corners, ring, anything translucent) through the shape.
     struct rediwm_pass_shape shape;
-    const bool shaped = e->item.clip != NULL;
-    if (shaped) {
+    const bool shaped = e->item.clip != NULL || liquid;
+    if (e->item.clip) {
         shape_for(&shape, e->item.clip, v);
+        if (band) cloth_edge(&shape, e->item.clip, v, e->item.content.bend, band);
         pixman_region32_copy(&core, &e->opaque);
         device_region(&core, v, false);
         // One rectangle, deeper than the corner arcs and the ring. The model's cover
@@ -333,6 +392,10 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         pixman_region32_subtract(&clip, &clip, &core);
     }
     const struct rediwm_content *c = &e->item.content;
+    if (liquid) {
+        if (!e->item.clip) shape = (struct rediwm_pass_shape){.box = dst};
+        liquid_shape(&shape, flow, v);
+    }
     if (shaped) memcpy(shape.sector_texture_rect, c->sector_rect, sizeof(shape.sector_texture_rect));
     // A window that is not the focus is drawn dimmed, whole: the pass grades each
     // draw (the interior, the rim and the ring alike) until it is reset below.
@@ -349,6 +412,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         moved.edges.y2 += sh->offset_y;
         struct rediwm_pass_shape at;
         shape_for(&shape, &sh->shape, v);
+        if (liquid) liquid_shape(&shape, flow, v);
         shape_for(&at, &moved, v);
         struct rediwm_pass_shadow shadow = {
             .offset_x = (float)(at.box.x - shape.box.x), .offset_y = (float)(at.box.y - shape.box.y),
@@ -367,7 +431,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         else if (pixman_region32_not_empty(&clip)) rediwm_scene_pass_add_rect_shaped(pass, &rect, &shape);
     } else {
         struct rediwm_buffer *b = rediwm_buffer_from_node(e->transport);
-        client_source = rediwm_renderer_is_vulkan(out->output->renderer) || c->transfer_function != 0 || c->primaries != 0 || c->color_encoding != 0;
+        client_source = b->smoke || rediwm_renderer_is_vulkan(out->output->renderer) || c->transfer_function != 0 || c->primaries != 0 || c->color_encoding != 0;
         if (client_source) rediwm_scene_pass_set_source(pass, b);
         if (b->is_single_pixel_buffer) {
             const uint32_t *color = b->single_pixel_buffer_color;
@@ -442,4 +506,49 @@ done:
     pixman_region32_fini(&blend);
     pixman_region32_fini(&core);
     return ok;
+}
+
+// Draw maximal runs of equal displacement. Shift the view instead of the
+// texture so the shadow, clip, ring and subsurfaces all bend together.
+bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
+        struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop) {
+    const struct rediwm_bend bend = e->item.content.bend;
+    if (!bend.span) return draw_entry(r, e, out, pass, v, damage, backdrop, NULL);
+    const bool vertical = bend.vertical;
+    const int start = vertical ? e->box.x : e->box.y;
+    const int end = start + (vertical ? e->box.width : e->box.height);
+    const int low = vertical ? v->logical.x : v->logical.y;
+    const int high = low + (vertical ? v->logical.width : v->logical.height);
+    const int limit = end < high ? end : high;
+    for (int first = start > low ? start : low; first < limit;) {
+        int offset = rediwm_bend_offset(bend, first);
+        int next = first + 1;
+        while (next < limit && rediwm_bend_offset(bend, next) == offset) next++;
+        struct wlr_box strip = v->logical;
+        if (vertical) { strip.x = first; strip.width = next - first; }
+        else { strip.y = first; strip.height = next - first; }
+        const struct cloth_band run = {first, next, offset};
+        first = next;
+        strip = device_box(strip, v);
+        if (misses_damage(&strip, damage)) continue;
+        pixman_region32_t cut;
+        pixman_region32_init_rect(&cut, strip.x, strip.y, strip.width, strip.height);
+        pixman_region32_intersect(&cut, &cut, damage);
+        const int dx = vertical ? 0 : offset, dy = vertical ? offset : 0;
+        struct output_view shifted = *v;
+        shifted.logical.x -= dx;
+        shifted.logical.y -= dy;
+        struct entry band = *e;
+        band.item.viewport.x -= dx;
+        band.item.viewport.y -= dy;
+        pixman_region32_init(&band.visible);
+        pixman_region32_copy(&band.visible, &e->visible);
+        pixman_region32_translate(&band.visible, -dx, -dy);
+        bool ok = draw_entry(r, &band, out, pass, &shifted, &cut, backdrop, &run);
+        e->sampled |= band.sampled;
+        pixman_region32_fini(&band.visible);
+        pixman_region32_fini(&cut);
+        if (!ok) return false;
+    }
+    return true;
 }

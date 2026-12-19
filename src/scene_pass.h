@@ -62,6 +62,11 @@ struct rediwm_pass_shape {
   // Top-left, top-right, bottom-right, bottom-left. A radius larger than half
   // the short side is capped to it.
   float radii[4];
+  // Signed half-step in device pixels, then slope and intercept of the
+  // subpixel displacement across a cloth band. Zero for rigid shapes.
+  float cloth_edge[4];
+  // Frame origin and padding, main/cross basis, upper/lower travel, lift.
+  float liquid[4][4];
   // A polygon instead of the rounded rectangle when `poly_count` is 3 or more:
   // its vertices in device pixels from the box's corner, and `radii` is not used.
   // Simple, no two neighboring vertices the same, either winding.
@@ -135,6 +140,10 @@ void rediwm_scene_pass_add_rect_shaped(struct wlr_render_pass *,
 void rediwm_scene_pass_add_texture_shaped(struct wlr_render_pass *,
     const struct wlr_render_texture_options *, const struct rediwm_pass_shape *);
 struct rediwm_wallpaper_fog {
+    float ripples[5][4]; // texture center, front distance and amplitude
+    float wave_frames[5][4]; // half size, corner radius and band width in logical pixels
+    float wave_light[4];
+    float extent[2]; // logical size of the uncropped image
     float phase; // one full drift cycle, from 0 to 1
     float center[2], displacement[2]; // in wallpaper texture coordinates
 };
@@ -281,7 +290,8 @@ struct rediwm_pass_card {
     float radius[2];     // corner radii in card coordinates
     float reflection[3]; // opacity at the floor (0: none), gap and fade depth in card heights
     float opacity;
-    float accent[4];     // hover ring, straight color; alpha is its strength
+    float fold;          // signed side of the shared edge on a cube face
+    float accent[4];     // hover ring or cube shade, straight color and strength
 };
 void rediwm_scene_renderer_release_cards(struct rediwm_scene_renderer *);
 bool rediwm_scene_pass_begin_card(struct wlr_render_pass *, int width, int height);

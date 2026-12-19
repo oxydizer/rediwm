@@ -199,6 +199,7 @@ fn showColumn(server: *Server, id: u8, key: scroll.Key) bool {
     if (scroll_motion.holdsView(server, id)) return false;
     const strip = &server.world.workspaces.tiler.strips[id - 1];
     const at = strip.locate(key) orelse return false;
+    const previous = strip.view;
     var changed = false;
     if (scroll_motion.settlingTo(server, id)) |target| {
         if (target <= strip.maxView() and strip.columnCovers(at.column, target)) return false;
@@ -211,6 +212,7 @@ fn showColumn(server: *Server, id: u8, key: scroll.Key) bool {
         strip.view = view;
         changed = true;
     }
+    if (changed) server.world.workspaces.tiler.motions[id - 1].liquid.begin(previous, key, @import("ui").anim.nowMs());
     return changed;
 }
 

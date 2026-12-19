@@ -59,6 +59,68 @@ def check_desktop_mode_menu(ipc, cfg):
         check_mode('Canvas')
 
 
+def check_desktop_cube():
+    """On a split wallpaper the two faces repeat the color boundary mid-turn."""
+    from scrolling import Session
+    with tempfile.TemporaryDirectory(prefix='rediwm-desktop-cube-') as directory:
+        tmp = Path(directory)
+        wallpaper = tmp / 'split.png'
+        image = Image.new('RGB', (160, 90), '#ed3523')
+        image.paste('#224ae3', (80, 0, 160, 90))
+        image.save(wallpaper)
+        base = f'''[compositor]
+xwayland = false
+desktop_mode = "canvas"
+wallpaper = "{wallpaper}"
+taskbar_items = ["left:start","left:windows","center:desktop_mode","right:tray","right:battery","~right:wifi","right:volume","right:clock"]
+[desktop]
+enabled = false
+[animations]
+reduced_motion = "off"
+'''
+        session = Session(tmp, base)
+        try:
+            ipc = session.ipc
+            ui = UIDriver(ipc)
+            output = ipc.get_outputs()[0]['name']
+
+            def step(ms):
+                ipc.action('set_anim_time', {'ms': ms})
+                ipc.wait_for_frame()
+
+            def check(ms, expected):
+                step(ms)
+                path = tmp / f'cube-{ms}.png'
+                ipc.screenshot(path=str(path), output=output)
+                with Image.open(path) as shot:
+                    # Sample the stationary wallpaper outside the cube and
+                    # both halves of each projected face at eye level.
+                    colors = [shot.getpixel((round(shot.width * u), shot.height // 2))
+                              for u in (.02, .18, .4, .6, .82, .98)]
+                    assert ''.join('R' if c[0] > c[2] else 'B' for c in colors) == expected, (ms, colors)
+
+            step(1000)
+            ui.panel_click('taskbar', 'tray_desktop_mode')
+            check(1260, 'RRBRBB')
+            # Reverse before the first turn completes.
+            ui.panel_click('taskbar', 'tray_desktop_mode')
+            check(1520, 'RRBRBB')
+            check(1900, 'RRRBBB')
+            for start, config in (
+                (2000, base.replace('[desktop]', 'desktop_mode_cube = false\n[desktop]')),
+                (3000, base.replace('reduced_motion = "off"', 'reduced_motion = "on"')),
+            ):
+                (tmp / 'rediwm-config.toml').write_text(config)
+                ipc.reload_config()
+                step(start)
+                ui.panel_click('taskbar', 'tray_desktop_mode')
+                check(start + 260, 'RRRBBB')
+            assert ipc.get_perf()['output_failed_commits'] == 0
+        finally:
+            session.stop()
+    print('PASS: desktop cube, wallpaper, reversal, opt-out and reduced motion')
+
+
 def run():
     scale = float(os.environ.get('REDIWM_TEST_SCALE', '1'))
     with tempfile.TemporaryDirectory(prefix='rediwm-taskbar-sections-') as directory:
@@ -109,6 +171,11 @@ def run():
                 assert not any(w['name'] in ('tray/1', 'wired') for w in bar()), 'Wi-Fi and Ethernet follow the hardware: none here'
                 ipc.action('open_appearance')
                 ipc.wait_for_panel_settled('control_center')
+                assert ui.scroll_into_view('desktop_mode_cube')['on']
+                ui.click('desktop_mode_cube', panel='control_center')
+                wait_for(lambda: tomllib.loads(cfg.read_text())['compositor'].get('desktop_mode_cube') is False,
+                         'desktop cube opt-out saved')
+
                 def clock_image(name):
                     image_path = tmp / f'clock-{name}.png'
                     ipc.screenshot(str(image_path))
@@ -306,6 +373,7 @@ def run():
                 ui = UIDriver(ipc)
                 ui.open_disclosure('taskbar_clock')
                 ui.open_disclosure('taskbar_items')
+                assert not ui.scroll_into_view('desktop_mode_cube')['on'], 'cube opt-out survives restart'
                 assert ui.scroll_into_view('clock_bold')['on'], 'Bold clock survives restart'
                 assert ui.scroll_into_view('clock_italic')['on'], 'Italic clock survives restart'
                 assert any(w['name'] == 'power' for w in ui.widgets('taskbar')), 'Power survives restart'
@@ -446,5 +514,6 @@ def check_side_taskbar():
 
 if __name__ == '__main__':
     if '--side-only' not in sys.argv:
+        check_desktop_cube()
         run()
     check_side_taskbar()

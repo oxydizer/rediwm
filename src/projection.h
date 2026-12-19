@@ -74,6 +74,11 @@ bool rediwm_projection_node_at(struct rediwm_projection *, double lx, double ly,
 bool rediwm_projection_node_at_in(struct rediwm_projection *, struct rediwm_node *subtree,
                                   double lx, double ly, struct rediwm_hit *);
 // Window scale relative to its parent camera, around the frame origin.
+void rediwm_projection_motion_point(const struct rediwm_node *, double *x, double *y, bool inverse);
+struct rediwm_liquid;
+bool rediwm_projection_set_liquid(struct rediwm_node *, const struct rediwm_liquid *);
+bool rediwm_projection_set_tree_motion(struct rediwm_node *, double sx, double sy,
+                                         const float *bend, double pin, double span, bool vertical);
 bool rediwm_projection_set_tree_zoom(struct rediwm_node *, double);
 // Relative presentation scale. Composes with parent camera and window zoom.
 bool rediwm_projection_set_tree_scale(struct rediwm_node *, double);

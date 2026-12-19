@@ -21,6 +21,7 @@ pub fn deinit(server: *Server) void {
     if (!server.renderer.isGles2()) server.renderer_lost.link.remove();
     @import("../effects/window_move.zig").cancel(server);
     @import("../effects/window_minimize.zig").cancelAll(server);
+    @import("../effects/desktop_cube.zig").cancelAll(server);
     if (server.theme_job) |job| job.deinit();
     server.theme_job = null;
     server.undo.clear();
