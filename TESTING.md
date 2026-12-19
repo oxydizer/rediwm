@@ -371,7 +371,9 @@ original size before timed playback.
 Compare a ReleaseSafe wlroots compositor and native desktops under the
 same isolated headless parent. Run from the checkout root on Linux with
 Pillow and the frame latency probe dependencies. Pass one or more native
-binaries after `--native` to compare GLES, Vulkan and Pixman.
+binaries after `--native` to compare GLES, Vulkan and Pixman. Supply
+`--vk-driver /usr/share/vulkan/icd.d/intel_icd.json` or the corresponding
+ICD manifest for your GPU when testing Vulkan with isolated data directories.
 
 ```sh
 zig build -Doptimize=ReleaseSafe --prefix zig-out/normal
@@ -386,8 +388,8 @@ The default sweep moves a static 640×400 surface at 60, 120, 240 and
 100%. Check elapsed time against the requested duration plus 80 ms of
 drain time and compare parent commits alongside CPU. For GLES with a
 compatible parent, add `--require-direct` to verify that DMA-BUF output
-starts and the drag causes no GLES readback. A separate paced
-client reports discarded commits and p95 commit-to-presentation time
+starts and the drag causes no GLES readback. A second drag with a paced
+client checks callback progress and reports discarded commits and p95 commit-to-presentation time
 with `--presentation`. Headless timings measure the nested pipeline only.
 Repeat runs on an otherwise idle system before comparing results.
 

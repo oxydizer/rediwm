@@ -50,6 +50,8 @@ def run(args, probe, hook, binary, size, rate, root, stack):
         inner = root
         socket = root / "native-inner"
         extra = {"LD_PRELOAD": readback.build(root)} if args.require_direct else {}
+        if args.vk_driver:
+            extra["VK_DRIVER_FILES"] = args.vk_driver.resolve(strict=True)
         child = start([binary, display.name, socket.name], "child", inner, **extra)
     window, = wait_for(ipc.get_windows, "Expected one nested desktop")
     key = window["id"]
@@ -82,12 +84,13 @@ def run(args, probe, hook, binary, size, rate, root, stack):
         if rect and (rect[2] - rect[0], rect[3] - rect[1]) == WINDOW:
             return rect
 
-    left, top, right, bottom = wait_for(bounds, "Missing or ambiguous green probe")
-    for offset in range(5, -1, -1):
-        ipc.move_cursor((left + right) // 2 + offset, (top + bottom) // 2)
-        time.sleep(.06)
-    ipc.pointer_button(0x110, True)
-    time.sleep(.1)
+    def grab():
+        left, top, right, bottom = wait_for(bounds, "Missing or ambiguous green probe")
+        for offset in range(5, -1, -1):
+            ipc.move_cursor((left + right) // 2 + offset, (top + bottom) // 2)
+            time.sleep(.06)
+        ipc.pointer_button(0x110, True)
+        time.sleep(.1)
 
     def move(index):
         angle = index / rate * math.pi
@@ -96,6 +99,7 @@ def run(args, probe, hook, binary, size, rate, root, stack):
         ipc.move_cursor(x, y)
         return (x - WINDOW[0] // 2, y - WINDOW[1] // 2, x + WINDOW[0] // 2, y + WINDOW[1] // 2)
 
+    grab()
     warmup = move(max(1, rate // 4))
     wait_for(lambda: bounds() == warmup, "Probe did not follow the initial move")
     initial = move(0)
@@ -127,15 +131,31 @@ def run(args, probe, hook, binary, size, rate, root, stack):
                   parent_commits=stats["output_commits"])
     if args.presentation:
         stop_process(client)
-        started = start([probe, "paced", str(args.seconds), report], "paced", inner,
-                        WAYLAND_DISPLAY=socket.name)
-        assert started.wait(timeout=args.seconds + 6) == 0
+        wait_for(lambda: bounds() is None, "Static probe still visible")
+        animated = start([probe, "paced-drag", str(args.seconds + 4), report], "paced", inner,
+                         WAYLAND_DISPLAY=socket.name)
+        grab()
+        move(0)
+        wait_for(lambda: bounds() == initial, "Paced move request ignored")
+        begin = time.monotonic_ns()
+        for index in range(1, rate * args.seconds + 1):
+            time.sleep(max(0, index / rate - (time.monotonic_ns() - begin) / 1e9))
+            move(index + rate // 4)
+        end = time.monotonic_ns()
+        ipc.pointer_button(0x110, False)
+        assert animated.wait(timeout=6) == 0
+        # Both compositors share the private parent's monotonic clock.
+        records = [line for line in report.read_text().splitlines() if begin <= int(line.split()[0]) < end]
+        assert len(records) >= args.seconds * 2, "Frame callbacks stalled during the drag"
+        report.write_text("\n".join(records))
         latencies = probe_latencies(report)
         assert latencies, "No presentation feedback"
-        result.update(paced_p95_ms=round(percentile(latencies, 95), 2),
-                      paced_discarded=sum(line.split()[1] == "0" for line in report.read_text().splitlines()))
+        result.update(paced_p95_ms=round(percentile(latencies, 95), 2), paced_commits=len(records),
+                      paced_discarded=sum(line.split()[1] == "0" for line in records))
     log = (root / "child").read_text()
     assert "using Pixman" not in log, "Unexpected renderer fallback"
+    result["renderer"] = next((line for line in log.splitlines() if line.startswith(
+        ("native GLES renderer:", "native Vulkan renderer:"))), "wlroots GLES" if binary == args.normal else "Pixman")
     result["dma_buf_output"] = "native nested DMA-BUF output" in log if binary != args.normal else None
     print(json.dumps(result), flush=True)
 
@@ -150,6 +170,7 @@ def main():
     parser.add_argument("--seconds", type=int, default=5)
     parser.add_argument("--idle", type=int, default=3)
     parser.add_argument("--presentation", action="store_true")
+    parser.add_argument("--vk-driver", type=Path, help="Vulkan ICD manifest for the private desktop")
     parser.add_argument("--require-direct", action="store_true",
                         help="Require native GLES DMA-BUF output and no readback during the drag")
     args = parser.parse_args()

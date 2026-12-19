@@ -55,7 +55,7 @@ struct nested {
   struct wl_buffer *direct;
   bool gpu_current;
   int width, height;
-  bool configured, dirty, closed, deferred;
+  bool configured, dirty, closed, deferred, rendering_tick;
 };
 
 static void discard(struct slot *slot) {
@@ -124,25 +124,33 @@ static void parent_tick(void *data, struct wl_callback *callback, uint32_t time)
   struct nested *nested = server->backend->data;
   wl_callback_destroy(callback);
   nested->frame = NULL;
+  // Motion can queue a new render before every parent tick. Complete
+  // only callbacks that traveled with the previous submission, even if
+  // another render is already waiting, then collect the new batch.
+  complete_frames(server, 0, true);
+  server->frame_pending = 0;
   if (nested->deferred && !nested->closed) {
     nested->deferred = false;
+    nested->rendering_tick = true;
     repaint(server);
     return;
   }
-  // A blocked publication must reach the parent before we pace that client.
-  if (!nested->dirty && !nested->closed && !server->render_idle) frame_ready(server);
+  if (!nested->dirty && !nested->closed) schedule_callbacks(server);
 }
 
 static bool arm_frame(struct server *server) {
   struct nested *nested = server->backend->data;
   static const struct wl_callback_listener listener = {.done = parent_tick};
   nested->frame = wl_surface_frame(nested->surface);
-  return nested->frame && wl_callback_add_listener(nested->frame, &listener, server) == 0;
+  if (!nested->frame || wl_callback_add_listener(nested->frame, &listener, server)) return false;
+  submit_frames(server, 0);
+  return true;
 }
 
 static bool request_frame(struct server *server) {
   struct nested *nested = server->backend->data;
   if (!nested->configured || nested->dirty || nested->closed || nested->frame) return true;
+  nested->rendering_tick = false;
   if (!arm_frame(server)) return false;
   wl_surface_commit(nested->surface);
   return flush(nested);
@@ -245,6 +253,10 @@ static bool commit_buffer(struct server *server, struct wl_buffer *buffer, struc
   else
     wl_surface_damage(nested->surface, 0, 0, server->logical.width, server->logical.height);
   wl_surface_commit(nested->surface);
+  // A deferred render used this parent tick already. Waiting for another
+  // one before waking the client would halve its animation rate.
+  if (nested->rendering_tick) complete_frames(server, 0, true);
+  nested->rendering_tick = false;
   return true;
 }
 
@@ -299,7 +311,10 @@ static bool present(struct server *server) {
     nested->direct = NULL;
     if (buffer) {
       if (!commit_buffer(server, buffer, server->damage)) return false;
-    } else if (server->frame_pending && !request_frame(server)) return false;
+    } else {
+      nested->rendering_tick = false;
+      if (server->frame_pending && !request_frame(server)) return false;
+    }
     return flush(nested);
   }
   int width = pixman_image_get_width(server->output);
@@ -328,6 +343,7 @@ static bool present(struct server *server) {
       // A feedback request still needs a presentation opportunity even
       // when the client attached a new buffer with identical pixels.
       if (!needs_submission(server)) {
+        nested->rendering_tick = false;
         nested->submitted->repair = (struct rediwm_snap){0};
         nested->dirty = false;
         if (server->frame_pending && !request_frame(server)) return false;

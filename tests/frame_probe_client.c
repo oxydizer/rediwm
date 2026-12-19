@@ -1,8 +1,9 @@
 // Probe client for frame_latency.py: commits frames and records, for each, when it
 // was committed and when the display showed it (wp_presentation feedback).
 //
-//   frame_probe_client paced|event|drag SECONDS OUTPUT_FILE
+//   frame_probe_client paced|event|drag|paced-drag SECONDS OUTPUT_FILE
 // drag: a static green surface that requests a move on primary press.
+// paced-drag: request the next frame throughout an interactive move.
 //
 // paced: animates, one commit per frame callback (a game or video player).
 // event: commits on every pointer motion over its window (drawing, dragging, a
@@ -191,12 +192,15 @@ static void global_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d;
 static const struct wl_registry_listener registry_listener = {global, global_remove};
 
 int main(int argc, char **argv) {
-  if (argc != 4 || (strcmp(argv[1], "paced") && strcmp(argv[1], "event") && strcmp(argv[1], "drag"))) {
-    fprintf(stderr, "usage: %s paced|event|drag SECONDS OUTPUT_FILE\n", argv[0]);
+  if (argc == 4) {
+    bool paced_drag = !strcmp(argv[1], "paced-drag");
+    dragging = paced_drag || !strcmp(argv[1], "drag");
+    paced = paced_drag || !strcmp(argv[1], "paced");
+  }
+  if (argc != 4 || (!paced && !dragging && strcmp(argv[1], "event"))) {
+    fprintf(stderr, "usage: %s paced|event|drag|paced-drag SECONDS OUTPUT_FILE\n", argv[0]);
     return 2;
   }
-  dragging = !strcmp(argv[1], "drag");
-  paced = !strcmp(argv[1], "paced");
   double seconds = atof(argv[2]);
   display = wl_display_connect(NULL);
   if (!display) { fprintf(stderr, "no display\n"); return 1; }
