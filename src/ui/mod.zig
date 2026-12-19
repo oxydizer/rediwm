@@ -14,7 +14,7 @@ pub const button_interaction = @import("button_interaction.zig");
 pub const interaction_surface = @import("interaction_surface.zig");
 pub const trackpad_navigation = @import("trackpad_navigation.zig");
 
-pub const folder_dwell = @import("folder_dwell.zig");
+pub const folder_dwell = @import("widget_toolkit").FolderDwell;
 
 pub const widgets = struct {
     pub const radio_list = @import("widgets/radio_list.zig");

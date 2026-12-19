@@ -3,9 +3,11 @@
 pub const Rect = @import("geometry.zig").Rect;
 pub const Grid = @import("grid.zig").Grid;
 
+pub const FolderDwell = @import("folder_dwell.zig");
 pub const dialog_footer = @import("dialog_footer.zig");
 
 test {
     _ = dialog_footer;
+    _ = FolderDwell;
     _ = @import("grid.zig");
 }
