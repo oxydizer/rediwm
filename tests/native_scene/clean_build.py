@@ -95,6 +95,10 @@ def verify(package=False):
         subprocess.run(["make", "-C", "tests/native_scene", "smoke"], check=True)
         subprocess.run(["python3", "tests/native_scene/smoke.py", "zig-out/native-scene", "--nested",
                         "--desktop", PREFIX / "bin/rediwm-native-desktop", "--bundled"], check=True)
+        # Exercise input and a saved file with the actual archive binaries.
+        # The isolated namespace has no DRM nodes or physical input devices.
+        subprocess.run(["python3", "tests/native_scene/kms.py", "--editor",
+                        PREFIX / "bin/rediwm-editor", PREFIX / "bin/rediwm-native-desktop"], check=True)
         return
     subprocess.run(["make", "-C", "tests/native_scene", "apps-build"], check=True)
     subprocess.run(["make", "-C", "tests/native_scene", "desktop"], check=True)
