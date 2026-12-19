@@ -89,7 +89,9 @@ let
   # "hash mismatch" error prints the new value as "got").
   zigDeps = zig_0_17.fetchDeps {
     inherit pname version src;
-    hash = "sha256-OuL4uLzhNt31hDugu5YUVYaRbB3vjrkPmSXv63bRhF0=";
+    # The full package also builds RediTerm, so prefetch lazy libvterm for Nix.
+    fetchAll = true;
+    hash = "sha256-wWUzaz1grmsPxv5Uth3P8KgEY/XaDXNRrniF8c4IeGc=";
   };
 in
 stdenv.mkDerivation {
