@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.key_down_up(9)
     ipc.focus_window(identity)
     client.expect("focus 0")
-    assert not any(line.startswith("key ") for line in client.events[before_sibling:])
+    assert not any(line.startswith("key ") for line in client.events[before_sibling:]), client.events[before_sibling:]
     sibling.terminate()
     sibling.wait(timeout=5)
     exercise(ipc, identity, client, overlay)
@@ -158,6 +158,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     print("Calculator passed: paint, digit, clear and Ctrl+Q")
     if "--interop" in sys.argv[2:]:
         import interop
+        interop.popups(launch, root, child, ipc, box, identity if desktop_binary else None)
         interop.presentation(launch, root, child, out)
         interop.pixels(launch, root, child, ipc, box)
         interop.video(launch, root, child, ipc, box, out.parent / "bin/rediwm-video", identity if desktop_binary else None)

@@ -22,12 +22,53 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t serial, struc
 static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
   printf("motion %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
 }
+static void popup_configure(void *data, struct xdg_popup *popup, int32_t x, int32_t y,
+                            int32_t width, int32_t height) {
+  assert(x == 4 && y == 3 && width == 4 && height == 3);
+  puts("popup configured");
+}
+
+static void popup_ack(void *data, struct xdg_surface *role, uint32_t serial) {
+  struct window_observer *window = data;
+  xdg_surface_ack_configure(role, serial);
+  wl_surface_attach(window->popup_surface, window->popup_buffer, 0, 0);
+  wl_surface_commit(window->popup_surface);
+}
+
+static void popup_done(void *data, struct xdg_popup *popup) {
+  struct window_observer *window = data;
+  xdg_popup_destroy(popup);
+  xdg_surface_destroy(window->popup_role);
+  wl_surface_destroy(window->popup_surface);
+  puts("popup dismissed");
+}
+
+static void open_popup(struct window_observer *window, uint32_t serial) {
+  static const struct xdg_popup_listener listener = {.configure = popup_configure, .popup_done = popup_done};
+  static const struct xdg_surface_listener config = {.configure = popup_ack};
+  struct xdg_positioner *position = xdg_wm_base_create_positioner(window->shell);
+  xdg_positioner_set_size(position, 4, 3);
+  xdg_positioner_set_anchor_rect(position, 0, 0, 4, 3);
+  xdg_positioner_set_anchor(position, XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
+  xdg_positioner_set_gravity(position, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+  window->popup_surface = wl_compositor_create_surface(window->compositor);
+  wl_surface_set_user_data(window->popup_surface, window);
+  window->popup_role = xdg_wm_base_get_xdg_surface(window->shell, window->popup_surface);
+  xdg_surface_add_listener(window->popup_role, &config, window);
+  struct xdg_popup *popup = xdg_surface_get_popup(window->popup_role, window->role, position);
+  xdg_positioner_destroy(position);
+  xdg_popup_add_listener(popup, &listener, window);
+  xdg_popup_grab(popup, window->seat, serial);
+  wl_surface_commit(window->popup_surface);
+}
+
 static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
                    uint32_t code, uint32_t state) {
   printf("button %u %u %u\n", code, state, serial);
   struct window_observer *window = data;
   if (!window || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
-  enum { primary = 0x110, secondary = 0x111, middle = 0x112 };
+  enum { primary = 0x110, secondary = 0x111, middle = 0x112, side = 0x113 };
+  if (code == side) open_popup(window, serial);
   if (code == middle) {
     if (window->maximized) xdg_toplevel_unset_maximized(window->top);
     else xdg_toplevel_set_maximized(window->top);

@@ -160,7 +160,7 @@ static bool apply(struct surface *surface, struct update *update) {
   }
   rediwm_buffer_set_image(surface->visual.buffer, update->image);
   rediwm_buffer_set_dest_size(surface->visual.buffer, update->width, update->height);
-  if (surface->top) window_apply(surface, update);
+  if (surface->top || surface->popup.parent) window_apply(surface, update);
   map_content(surface);
   rediwm_buffer_set_source(surface->visual.buffer, update->source);
   rediwm_buffer_set_transform(surface->visual.buffer, update->transform);

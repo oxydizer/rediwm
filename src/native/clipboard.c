@@ -2,7 +2,7 @@
 // the recipient's descriptor. No synchronous reads in the display loop.
 #define _POSIX_C_SOURCE 200809L
 #include "clipboard.h"
-#include "server.h"
+#include "seat.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -77,15 +77,7 @@ static void publish(struct clipboard *clipboard) {
 void clipboard_focus(struct clipboard *clipboard, struct wl_client *client) {
   if (client == clipboard->focus) return;
   clipboard->focus = client;
-  clipboard->count = clipboard->next = 0;
   publish(clipboard);
-}
-
-void clipboard_input(struct clipboard *clipboard, struct wl_resource *device, uint32_t serial) {
-  if (wl_resource_get_client(device) != clipboard->focus) return;
-  clipboard->serials[clipboard->next] = serial;
-  clipboard->next = (clipboard->next + 1) % SELECTION_SERIALS;
-  if (clipboard->count < SELECTION_SERIALS) clipboard->count++;
 }
 
 static void source_gone(struct wl_resource *resource) {
@@ -145,15 +137,11 @@ static void set_selection(struct wl_client *client, struct wl_resource *device,
   struct selection_source *source = resource ? wl_resource_get_user_data(resource) : NULL;
   if (source && (source->used || source->drag))
     return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "selection source already used");
-  bool valid = false;
-  for (unsigned i = 0; i < clipboard->count; i++)
-    if (clipboard->serials[i] == serial) valid = true;
   if (source) source->used = true;
-  if (!valid || client != clipboard->focus) {
+  if (client != clipboard->focus || !seat_take_serial(clipboard->seat, client, serial)) {
     if (source) wl_data_source_send_cancelled(resource);
     return;
   }
-  clipboard->count = clipboard->next = 0;
   if (clipboard->source) wl_data_source_send_cancelled(clipboard->source->resource);
   clipboard->source = source;
   publish(clipboard);
@@ -188,7 +176,8 @@ static void bind_manager(struct wl_client *client, void *data, uint32_t version,
   wl_resource_set_implementation(manager, &requests, data, NULL);
 }
 
-bool clipboard_init(struct clipboard *clipboard, struct wl_display *display) {
+bool clipboard_init(struct clipboard *clipboard, struct seat *seat, struct wl_display *display) {
+  clipboard->seat = seat;
   wl_list_init(&clipboard->devices);
   wl_list_init(&clipboard->offers);
   return wl_global_create(display, &wl_data_device_manager_interface, 3, clipboard, bind_manager) != NULL;

@@ -291,3 +291,54 @@ def timelines(launch, runtime, child, out):
     assert any(line.startswith("presented es2 ") for line in fixture.events), fixture.events
     assert fixture.process.wait(timeout=5) == 0
     print("Native timelines passed: delayed acquire, independent progress and release after last use")
+
+
+def popups(launch, runtime, child, ipc, box, desktop_id=None):
+    from desktop_zoom import build_client as build_zoom
+    directory = runtime / "popup"
+    directory.mkdir()
+    build_zoom(directory)
+    observer = Observer(launch([directory / "client"], WAYLAND_DISPLAY=child,
+                               REDIWM_TEST_COMMANDS="1", REDIWM_TEST_NO_CHILD="1",
+                               REDIWM_TEST_FILL="ff304050", REDIWM_TEST_POPUP_SLIDE="1"))
+    _, width, height = observer.expect("configure").split()
+    width, height = int(width), int(height)
+
+    def command(value):
+        observer.process.stdin.write(value + "\n")
+        observer.process.stdin.flush()
+
+    def pixel(x, y):
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(box["x"] + x, box["y"] + y)["pixels"][0]
+
+    # The zoom fixture's popup is 100 by 60. Straddle the live window's
+    # bottom right corner, then pick the part beyond both parent edges.
+    x, y = width - 50, height - 30
+    wait_for(lambda: pixel(x, y) == 0xff304050, "popup parent did not map")
+    command(f"reopen {x} {y}")
+    observer.expect(f"popup {x} {y} 100 60")
+    wait_for(lambda: pixel(width + 1, height + 1) == 0xffffff00, "popup clipped to its parent")
+    ipc.move_cursor(box["x"] + width + 1, box["y"] + height + 1)
+    observer.expect("enter popup 51.000 31.000")
+    command("nested 50 30")
+    observer.expect("nested 50 30 100 60")
+    wait_for(lambda: pixel(width + 1, height + 1) == 0xff00ffff, "submenu missing")
+    observer.expect("enter nested 1.000 1.000")
+    command("close-nested")
+    observer.expect("nested closed")
+    wait_for(lambda: pixel(width + 1, height + 1) == 0xffffff00, "submenu survived close")
+    command("close-popup")
+    observer.expect("popup closed")
+    command("reopen -30 -20")
+    observer.expect("popup 0 0 100 60")
+    wait_for(lambda: pixel(0, 0) == 0xffffff00, "popup did not slide to the output")
+    if desktop_id is not None:
+        from ui_driver import UIDriver
+        controls = UIDriver(ipc).client_snapshot(desktop_id)["toolbar"]
+        assert len([item for item in controls if item["id"].startswith("taskbar/window/")]) == 1, controls
+    command("unmap")
+    wait_for(lambda: pixel(0, 0) not in (0xff304050, 0xffffff00), "parent unmap left a popup behind")
+    observer.process.terminate()
+    observer.process.wait(timeout=5)
+    print("Native popups passed: overhang, nested picking, slide, unmap and dismissal")

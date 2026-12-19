@@ -11,7 +11,7 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o window.o desktop.o tree.o pixels.o viewport.o presentation.o)
+native_objects := $(addprefix $(out)/,server.o window.o popup.o desktop.o tree.o pixels.o viewport.o presentation.o)
 protocol_objects := $(addprefix $(out)/,xdg.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(renderer),gles)
 libs += egl glesv2 libdrm
@@ -27,7 +27,7 @@ $(out)/gles_sources.h $(out)/draw_uniforms.h &: ../../tools/scene_shaders.py $(w
 	python3 ../../tools/scene_shaders.py embed $(out)
 endif
 common := $(native_objects) $(protocol_objects) $(out)/node.o
-node_headers := window.h ../node_core.h ../node_attachment.h ../scene_graph.h ../scene_sector.h
+node_headers := window.h popup.h ../node_core.h ../node_attachment.h ../scene_graph.h ../scene_sector.h
 $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) $(shell pkg-config --cflags wayland-server pixman-1) -c $< -o $@
 .PHONY: all
@@ -38,7 +38,7 @@ $(server): ../native_headless.zig ../platform/mod.zig ../resize.zig ../platform/
 
 $(out)/presentation.o: $(out)/presentation-protocol-server.h
 $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
-$(out)/server.o $(out)/window.o: $(out)/xdg-server.h
+$(out)/server.o $(out)/window.o $(out)/popup.o: $(out)/xdg-server.h
 $(out)/nested.o $(out)/seat.o $(out)/desktop.o: desktop.h
 $(out)/gles.o: ../surface_transform.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h

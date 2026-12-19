@@ -14,7 +14,10 @@ static void configure(struct surface *surface, struct rediwm_snap box, uint32_t 
   entry->state = state;
   entry->box = box;
   struct wl_array states = {.size = state ? sizeof state : 0, .data = &state};
-  xdg_toplevel_send_configure(surface->top, box.width, box.height, &states);
+  if (surface->popup.resource)
+    xdg_popup_send_configure(surface->popup.resource, box.x, box.y, box.width, box.height);
+  else
+    xdg_toplevel_send_configure(surface->top, box.width, box.height, &states);
   xdg_surface_send_configure(surface->role, entry->serial);
   if (surface->phase == INITIAL) surface->phase = CONFIGURED;
 }
@@ -61,6 +64,10 @@ void window_apply(struct surface *surface, struct update *update) {
   struct rediwm_snap actual = window_bounds(surface);
   int64_t x = (int64_t)ack->box.x - surface->window.geometry.x;
   int64_t y = (int64_t)ack->box.y - surface->window.geometry.y;
+  if (surface->popup.parent) {
+    x += surface->popup.parent->window.geometry.x;
+    y += surface->popup.parent->window.geometry.y;
+  }
   if (ack->edges & XDG_TOPLEVEL_RESIZE_EDGE_LEFT) x += ack->box.width - actual.width;
   if (ack->edges & XDG_TOPLEVEL_RESIZE_EDGE_TOP) y += ack->box.height - actual.height;
   rediwm_node_set_position(&surface->tree->node, rediwm_node_coordinate(x), rediwm_node_coordinate(y));
@@ -137,6 +144,7 @@ bool window_fullscreen(const struct surface *surface) {
 
 void window_minimize(struct surface *surface) {
   if (!surface->server->desktop_input || !surface->root || surface->minimized) return;
+  popup_close_children(surface);
   surface->minimized = true;
   rediwm_node_set_enabled(&surface->tree->node, false);
   desktop_windows_changed(surface->server);
@@ -147,6 +155,7 @@ static void minimize(struct wl_client *client, struct wl_resource *resource) {
   window_minimize(wl_resource_get_user_data(resource));
 }
 void window_configure(struct surface *surface) {
+  if (surface->popup.parent) return configure(surface, popup_placement(surface), 0, 0);
   uint32_t state = surface->fullscreen ? XDG_TOPLEVEL_STATE_FULLSCREEN :
                    surface->maximized ? XDG_TOPLEVEL_STATE_MAXIMIZED : 0;
   struct rediwm_snap box = surface->restore;

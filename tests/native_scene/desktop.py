@@ -221,6 +221,8 @@ def exercise_start(ipc, identity, client):
     ui.client_click(identity, "taskbar/start")
     client.expect("blur")
     ipc.key_down_up(28)
+    client.expect("focus 0")  # Enter closes the menu.
+    client.expect("blur")  # The directly launched process took focus.
     wait_for(lambda: len([control for control in ui.client_snapshot(identity)["toolbar"]
                           if control["id"].startswith("taskbar/window/")]) == 2,
              "Start did not map a second window", timeout=5)
@@ -230,8 +232,13 @@ def exercise_start(ipc, identity, client):
     wait_for(lambda: len([control for control in ui.client_snapshot(identity)["toolbar"]
                           if control["id"].startswith("taskbar/window/")]) == 1,
              "the newly launched app did not get keyboard focus", timeout=5)
-    client.expect("focus 0")
-    assert not any(event.startswith(("key 28 ", "key 1 ")) for event in client.events)
+    # A fast exit can return focus before Ctrl is released. Drain that
+    # transition through an explicit input round trip on the old window.
+    client.expect("focus")
+    ipc.key_down_up(48)
+    client.expect("key 48 1")
+    client.expect("key 48 0")
+    assert not any(event.startswith(("key 28 ", "key 1 ")) for event in client.events), client.events
     print("Native Start passed: app catalog, keyboard search, dismissal and launch focus")
 
 

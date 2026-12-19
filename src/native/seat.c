@@ -10,7 +10,7 @@
 #include "xdg-client.h"
 #include <math.h>
 
-enum { CHILD_VERSION = 5, PARENT_VERSION = 4 };
+enum { CHILD_VERSION = 5, PARENT_VERSION = 4, INPUT_HISTORY = 32 };
 
 extern void native_resize(int width, int height, double dx, double dy, bool top, bool bottom,
                           bool left, bool right, const struct size_limits *limits, struct rediwm_snap *result);
@@ -41,6 +41,9 @@ struct seat {
   int32_t rate, delay;
   struct wl_array keys;
   struct clipboard clipboard;
+  uint32_t input_serials[INPUT_HISTORY];
+  unsigned input_next, input_count;
+  bool dismiss_grab;
 };
 
 static bool owns(struct wl_resource *device, struct surface *target) {
@@ -53,6 +56,39 @@ static uint32_t serial(struct seat *seat) {
 
 static bool mapped(struct surface *surface) {
   return surface && surface->root && surface->base;
+}
+
+// A button release can precede the client's reply to its press. Keep a
+// short history, scoped to keyboard focus, and consume each serial once.
+static void remember_input(struct seat *seat, struct wl_resource *device, uint32_t serial) {
+  if (!owns(device, seat->focus)) return;
+  if (seat->input_count && seat->input_serials[(seat->input_next + INPUT_HISTORY - 1) % INPUT_HISTORY] == serial) return;
+  seat->input_serials[seat->input_next] = serial;
+  seat->input_next = (seat->input_next + 1) % INPUT_HISTORY;
+  if (seat->input_count < INPUT_HISTORY) seat->input_count++;
+}
+
+bool seat_take_serial(struct seat *seat, struct wl_client *client, uint32_t serial) {
+  if (!seat->focus || !seat->focus->base || wl_resource_get_client(seat->focus->base) != client) return false;
+  for (unsigned i = 0; i < seat->input_count; i++) {
+    if (seat->input_serials[i] != serial) continue;
+    seat->input_count = seat->input_next = 0;
+    return true;
+  }
+  return false;
+}
+
+static bool allow_popup(struct surface *surface, struct wl_resource *binding, uint32_t serial) {
+  struct seat *seat = surface->server->seat;
+  return wl_resource_get_user_data(binding) == seat && seat->focus == surface->popup.parent &&
+      !seat->grab.target && seat_take_serial(seat, wl_resource_get_client(binding), serial);
+}
+
+static struct surface *grab_root(struct seat *seat) {
+  struct surface *popup = popup_grab(seat->server);
+  if (!popup) return NULL;
+  while (popup->popup.parent && popup->popup.parent->popup.grabbed) popup = popup->popup.parent;
+  return popup;
 }
 
 static bool local_point(struct seat *seat, struct surface *surface, bool grabbed) {
@@ -141,8 +177,9 @@ static void focus(struct seat *seat, struct surface *target) {
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, seat->focus)) wl_keyboard_send_leave(resource, leave, seat->focus->base);
   seat->focus = target;
+  seat->input_count = seat->input_next = 0;
   clipboard_focus(&seat->clipboard, target ? wl_resource_get_client(target->base) : NULL);
-  seat->server->focused_window = target ? target->map_id : 0;
+  seat->server->focused_window = target ? target->root->map_id : 0;
   desktop_windows_changed(seat->server);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);
@@ -153,10 +190,15 @@ static void sync_focus(struct seat *seat) {
   // A disappearing grab owner must not redirect its releases to a sibling.
   seat->panel_hover = desktop_panel_motion(seat->server, wl_fixed_to_double(seat->x),
       wl_fixed_to_double(seat->y), seat->inside && (!seat->buttons || seat->panel_grab));
-  if (!seat->buttons) hover(seat, seat->panel_hover ? NULL : pick(seat));
+  struct surface *popup = popup_grab(seat->server);
+  if (!seat->buttons) {
+    struct surface *target = seat->panel_hover ? NULL : pick(seat);
+    if (popup && target && target->root != popup->popup.parent->root) target = NULL;
+    hover(seat, target);
+  }
   else if (!mapped(seat->hover) || !local_point(seat, seat->hover, true)) hover(seat, NULL);
   desktop_motion(seat->server, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
-                 seat->inside && !seat->hover && !seat->panel_hover && (!seat->buttons || seat->desktop_grab));
+                 seat->inside && !popup && !seat->hover && !seat->panel_hover && (!seat->buttons || seat->desktop_grab));
   // Selection survives parent keyboard leave, but never child unmap.
   if (!mapped(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
@@ -181,7 +223,8 @@ static void sync_focus(struct seat *seat) {
     }
   }
   const struct desktop_host *host = seat->server->desktop_input;
-  focus(seat, host && host->menu_open(host->context) ? NULL : seat->selected);
+  struct surface *target = mapped(popup) ? popup : seat->selected;
+  focus(seat, host && host->menu_open(host->context) ? NULL : target);
 }
 
 static void move_to(struct surface *surface, struct rediwm_snap box) {
@@ -260,6 +303,7 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial
   end_grab(seat, true);
   seat->press_serial = 0;
   seat->buttons = 0;
+  seat->dismiss_grab = false;
   seat->desktop_grab = false;
   seat->panel_grab = seat->panel_hover = false;
   desktop_panel_motion(seat->server, 0, 0, false);
@@ -325,6 +369,15 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t parent_seria
                    uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
   bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+  struct surface *popup = grab_root(seat);
+  if (seat->dismiss_grab || (popup && pressed && !seat->buttons && !seat->hover)) {
+    if (pressed) seat->buttons++;
+    else if (seat->buttons) seat->buttons--;
+    seat->dismiss_grab = seat->buttons != 0;
+    if (popup) popup_dismiss(popup);
+    sync_focus(seat);
+    return;
+  }
   if (seat->panel_grab || (pressed && !seat->buttons && seat->panel_hover)) {
     if (pressed) seat->buttons++;
     else if (seat->buttons) seat->buttons--;
@@ -367,7 +420,7 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t parent_seria
   }
   wl_resource_for_each(resource, &seat->pointers) {
     if (!owns(resource, seat->hover)) continue;
-    clipboard_input(&seat->clipboard, resource, event);
+    remember_input(seat, resource, event);
     wl_pointer_send_button(resource, event, time, code, state);
     frame(resource);
   }
@@ -409,6 +462,8 @@ static void keyboard_out(void *data, struct wl_keyboard *keyboard, uint32_t pare
                          struct wl_surface *surface) {
   struct seat *seat = data;
   seat->active = false;
+  struct surface *popup = grab_root(seat);
+  if (popup) popup_dismiss(popup);
   seat->consumed_escape = false;
   end_grab(seat, true);
   seat->keys.size = 0;
@@ -435,7 +490,7 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
     desktop_changed(seat->server);
     return;
   }
-  if (pressed && host && !seat->buttons) {
+  if (pressed && host && !seat->buttons && !popup_grab(seat->server)) {
     int direction = host->cycle_direction(host->context, code);
     if (direction) return cycle_windows(seat, direction);
   }
@@ -464,7 +519,7 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
   uint32_t event = serial(seat);
   wl_resource_for_each(resource, &seat->keyboards) {
     if (!owns(resource, seat->focus)) continue;
-    clipboard_input(&seat->clipboard, resource, event);
+    remember_input(seat, resource, event);
     wl_keyboard_send_key(resource, event, time, code, state);
   }
 }
@@ -631,7 +686,8 @@ bool seat_init(struct server *server) {
   server->seat = seat;
   server->sync_focus = sync_focus;
   server->begin_grab = begin_grab;
-  return clipboard_init(&seat->clipboard, server->display) &&
+  server->allow_popup = allow_popup;
+  return clipboard_init(&seat->clipboard, seat, server->display) &&
       wl_global_create(server->display, &wl_seat_interface, CHILD_VERSION, seat, bind_seat) != NULL;
 }
 

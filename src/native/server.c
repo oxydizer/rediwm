@@ -151,6 +151,7 @@ void repaint(struct server *server) {
 }
 
 static void reset_role(struct surface *surface) {
+  popup_close_children(surface);
   wl_array_release(&surface->serials);
   wl_array_init(&surface->serials);
   surface->phase = INITIAL;
@@ -277,7 +278,7 @@ static void set_transform(struct wl_client *client, struct wl_resource *resource
 
 static void commit(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
-  if (surface->role && !surface->top)
+  if (surface->role && !surface->top && !surface->popup.resource)
     return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "missing role");
 #ifdef REDIWM_NATIVE_GLES
   if (!timeline_validate(surface)) return;
@@ -302,12 +303,13 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
         if (image) wl_buffer_send_release(surface->pending);
       }
       if (!image) return;
-    } else if (surface->top && surface->latest) {
+    } else if ((surface->top || surface->popup.resource) && surface->latest) {
+      popup_detach(surface);
       reset_role(surface);
     }
     if (surface->latest) pixman_image_unref(surface->latest);
     surface->latest = image;
-  } else if (surface->top && surface->phase == INITIAL) {
+  } else if ((surface->top || surface->popup.parent) && surface->phase == INITIAL) {
     window_configure(surface);
   }
   tree_commit(surface, dirty);
@@ -315,7 +317,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
 }
 
 // On disconnect libwayland may destroy the three resources in any order.
-static void resource_gone(struct wl_resource *resource) {
+void resource_gone(struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (resource == surface->base) {
     if (surface->alpha_modifier) wl_resource_set_user_data(surface->alpha_modifier, NULL);
@@ -329,6 +331,12 @@ static void resource_gone(struct wl_resource *resource) {
     discard_frames(&surface->committed_frames);
     tree_destroy(surface);
   }
+  if (resource == surface->popup.resource) {
+    if (surface->popup.dismiss) wl_event_source_remove(surface->popup.dismiss);
+    tree_cancel(surface);
+    popup_detach(surface);
+    surface->popup = (struct popup){0};
+  }
   if (resource == surface->top) {
     tree_cancel(surface);
     surface->top = NULL;
@@ -338,7 +346,7 @@ static void resource_gone(struct wl_resource *resource) {
     surface->shell = NULL;
   }
   unmap(surface);
-  if (!surface->base && !surface->role && !surface->top) {
+  if (!surface->base && !surface->role && !surface->top && !surface->popup.resource) {
     wl_list_remove(&surface->link);
     rediwm_node_destroy(&surface->tree->node);
     pixman_region32_fini(&surface->input);
@@ -347,7 +355,7 @@ static void resource_gone(struct wl_resource *resource) {
   }
 }
 
-static struct wl_resource *create_version(struct wl_client *client, uint32_t id, uint32_t version,
+struct wl_resource *create_version(struct wl_client *client, uint32_t id, uint32_t version,
                                   const struct wl_interface *interface,
                                   const void *requests, void *data, wl_resource_destroy_func_t gone) {
   struct wl_resource *resource = wl_resource_create(client, interface, version, id);
@@ -368,7 +376,7 @@ void destroy_request(struct wl_client *client, struct wl_resource *resource) {
 
 static void destroy_surface(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
-  if ((resource == surface->base && surface->role) || (resource == surface->role && surface->top))
+  if ((resource == surface->base && surface->role) || (resource == surface->role && (surface->top || surface->popup.resource)))
     return wl_client_post_implementation_error(client, "destroy role objects first");
   wl_resource_destroy(resource);
 }
@@ -460,19 +468,12 @@ static void get_toplevel(struct wl_client *client, struct wl_resource *resource,
   surface->constructed = true;
 }
 
-static void positioner(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
-  wl_client_post_implementation_error(client, "positioners are unsupported");
-}
-static void popup(struct wl_client *client, struct wl_resource *resource, uint32_t id,
-                  struct wl_resource *parent, struct wl_resource *position) {
-  wl_client_post_implementation_error(client, "popups are unsupported");
-}
 static void pong(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {}
 
 static void get_role(struct wl_client *client, struct wl_resource *resource,
                      uint32_t id, struct wl_resource *base) {
   static const struct xdg_surface_interface requests = {
-      .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = popup,
+      .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = get_popup,
       .set_window_geometry = window_geometry, .ack_configure = window_ack};
   struct surface *surface = wl_resource_get_user_data(base);
   if (surface->role || surface->was_child || surface->visual.buffer->image || surface->pending)
@@ -494,7 +495,7 @@ static void destroy_shell(struct wl_client *client, struct wl_resource *resource
 
 static void bind_shell(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
   static const struct xdg_wm_base_interface requests = {
-      .destroy = destroy_shell, .get_xdg_surface = get_role, .create_positioner = positioner, .pong = pong};
+      .destroy = destroy_shell, .get_xdg_surface = get_role, .create_positioner = create_positioner, .pong = pong};
   create_version(client, id, version, &xdg_wm_base_interface, &requests, data, NULL);
 }
 
@@ -529,6 +530,7 @@ int run_server(const char *socket, struct nested *nested,
   snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
   if (!nested && !lstat(server.path, &info)) return 1;
   wl_list_init(&server.surfaces);
+  wl_list_init(&server.popups);
   wl_list_init(&server.stack);
   wl_list_init(&server.transactions);
   wl_list_init(&server.output_bindings);

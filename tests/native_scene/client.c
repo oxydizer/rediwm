@@ -183,6 +183,12 @@ int main(int argc, char **argv) {
   assert(file && fwrite(pixels, sizeof pixels, 1, file) == 1 && fflush(file) == 0);
   struct wl_shm_pool *pool = wl_shm_create_pool(client.shm, fileno(file), sizeof pixels);
   fclose(file);
+  if (interactive) {
+    client.window.compositor = client.compositor;
+    client.window.shell = client.shell;
+    client.window.role = role;
+    client.window.popup_buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0], WL_SHM_FORMAT_XRGB8888);
+  }
   if (inset && !interactive) {
     assert(client.subcompositor);
     struct wl_surface *overhang = wl_compositor_create_surface(client.compositor);

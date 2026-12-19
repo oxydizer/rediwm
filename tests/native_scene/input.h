@@ -2,7 +2,11 @@
 #include <stdbool.h>
 #include <wayland-client.h>
 struct window_observer {
-  struct wl_surface *surface;
+  struct wl_surface *surface, *popup_surface;
+  struct wl_compositor *compositor;
+  struct wl_buffer *popup_buffer;
+  struct xdg_wm_base *shell;
+  struct xdg_surface *role, *popup_role;
   struct wl_seat *seat;
   struct xdg_toplevel *top;
   struct wp_viewport *viewport;

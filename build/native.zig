@@ -8,6 +8,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
     archive.addArgs(&.{ "archive", if (gles) "renderer=gles" else "renderer=pixman" });
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
+        "native/popup.c",        "native/popup.h",
         "native/window.c",       "native/window.h",
         "native/Makefile",       "native/server.c",
         "native/server.h",       "native/tree.c",

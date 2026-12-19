@@ -287,7 +287,10 @@ The parent also inspects the native taskbar and Start menu, restores a
 minimized window by pointer and keyboard, launches Calculator from a
 private catalog, and verifies a multi-buffer UTF-8 clipboard transfer by
 saving the pasted document in a second Editor process. The raw SHM client checks move, Escape, fixed-edge resize, size constraints
-and maximize/restore. Video also enters fullscreen and restores its
+and maximize/restore. It also opens a grabbed popup from a pointer event
+and dismisses it on the exposed output. The zoom fixture checks popup
+overhang, nested picking, slide constraints and parent unmap.
+Video also enters fullscreen and restores its
 original size before timed playback.
 
 Production keeps its wlroots output and buffer adapter.

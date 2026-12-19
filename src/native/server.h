@@ -1,6 +1,6 @@
 #pragma once
 #include "../surface_layout.h"
-#include "window.h"
+#include "popup.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
@@ -8,7 +8,7 @@ enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server {
   struct wl_display *display;
   struct rediwm_scene *scene;
-  struct wl_list surfaces, stack, output_bindings, transactions;
+  struct wl_list surfaces, popups, stack, output_bindings, transactions;
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];
@@ -22,6 +22,7 @@ struct server {
   struct rediwm_snap work_area;
   struct seat *seat;
   void (*sync_focus)(struct seat *);
+  bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
   bool (*publish)(struct server *);
   bool (*request_frame)(struct server *);
@@ -75,6 +76,7 @@ struct surface {
   struct wl_list children, pending_link, placements;
   struct rediwm_tree *tree;
   struct surface *parent, *root;
+  struct popup popup;
   struct wl_resource *subsurface;
   struct sync_surface *sync;
   struct update *cached;
@@ -114,6 +116,10 @@ void discard_frames(struct wl_list *frames);
 void schedule_callbacks(struct server *server);
 void frame_ready(struct server *server);
 
+void resource_gone(struct wl_resource *resource);
+struct wl_resource *create_version(struct wl_client *client, uint32_t id, uint32_t version,
+                                   const struct wl_interface *interface,
+                                   const void *requests, void *data, wl_resource_destroy_func_t gone);
 struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
                                     const struct wl_interface *interface,
                                     const void *requests, void *data, wl_resource_destroy_func_t gone);

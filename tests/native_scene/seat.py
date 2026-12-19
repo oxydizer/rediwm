@@ -108,6 +108,16 @@ def exercise_grabs(ipc, identity, window, work=None):
         window.expect("leave")
 
     wait_for(lambda: green(left, top), "interactive surface missing")
+    # The side button opens a grabbed 4x3 popup just beyond the raw
+    # surface's bottom right. Click exposed output outside the whole tree.
+    ipc.move_cursor(left + 1, top + 1)
+    ipc.click(0x113)
+    window.expect("popup configured")
+    wait_for(lambda: green(left + 4, top + 3), "grabbed popup missing")
+    ipc.move_cursor(parent["x"] + parent["width"] // 2, parent["y"] + parent["height"] // 2)
+    ipc.click(primary)
+    window.expect("popup dismissed")
+    wait_for(lambda: not green(left + 4, top + 3), "outside click left the grab visible")
     press(primary)
     old = left, top
     left += parent["width"] // 5

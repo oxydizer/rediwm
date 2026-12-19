@@ -207,8 +207,14 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   `resize.zig` model constrains dimensions. Placement follows the
   acknowledged commit, including when a fence delays it. Maximize and
   fullscreen follow the virtual output and preserve the floating box.
-  Minimization and parent hints have no policy yet. Positioners and
-  popups are unsupported and terminate the requesting connection.
+  The desktop implements minimization. Parent hints still lack policy.
+* xdg_positioner and xdg_popup v2 use the parent window geometry for
+  placement. The positioner applies flip, slide and resize constraints
+  against the work area. Child scene trees can extend beyond the owner.
+  Explicit popup grabs use the active seat and a recent child input
+  serial. An outside click dismisses the grabbed chain. Submenus detach
+  before their parent, and pointer and keyboard leave precede popup_done.
+  Repositioning and reactive positioning need xdg-shell v3.
 
 ## Exit gates
 
