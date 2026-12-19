@@ -173,15 +173,9 @@ def owned(root, launch, command, ipc, app, child, out, supervised, render=None):
     server = launch(wrapper, WAYLAND_DISPLAY="unused", DISPLAY=":unavailable", XAUTHORITY=str(root / "unused"))
     peer = Observer(server)
     if supervised:
-        log = root / "state/rediwm-native/session.log"
-
-        def acknowledged():
-            assert server.poll() is None, log.read_text() if log.exists() else server.returncode
-            if log.exists():
-                return next((line.split()[-1] for line in log.read_text().splitlines()
-                             if "native session ready on" in line), None)
-
-        child = wait_for(acknowledged, "no supervised Xwayland readiness", timeout=12)
+        from supervised import ready_socket
+        child = wait_for(lambda: ready_socket(server, root, root / "state"),
+                         "no supervised Xwayland readiness", timeout=12)
     else:
         peer.expect("ready " + child)
     auth, = list(root.glob("native-xauth-*"))

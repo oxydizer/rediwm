@@ -187,8 +187,9 @@ The check uses the local pacman database to inspect the required package
 closure, then mounts the extracted private prefix read-only in a disposable
 namespace. It validates launcher paths, the executable manifest, and each
 ELF dependency closure. It runs the packaged Calculator and Editor under
-the packaged desktop with a native headless parent. A second run drives
-the packaged desktop through simulated DRM, libseat and libinput, including
+the packaged desktop with a native headless parent, both directly and
+through the packaged session supervisor. Another run drives the desktop
+through simulated DRM, libseat and libinput, including
 a save and close in the packaged Editor. The host receives no installation.
 
 ## Rootless Xwayland
@@ -733,6 +734,21 @@ every physical pixel in a fullscreen checkerboard with the client input,
 matched the logical pointer position to a physical cursor pixel and
 checked scale recovery on unplug. No physical modesetting device was used.
 
+### Arch package and FreeBSD compile checks
+
+The ReleaseSafe Arch preview at `3502cb7c` passed the private-prefix
+checks above. Both entry points displayed the packaged Calculator and
+Editor without wlroots. With the isolated production parent, the extracted
+supervisor survived a locked crash and restored coverage on a new socket.
+The extracted desktop also passed accelerated GLX, Vulkan client pacing
+and render-node selection on this machine. The package was never installed.
+Keep its local Zig cache private to makepkg. Mixing the package builder's
+GCC LTO objects with Zig's LLD caused an earlier fresh link to fail.
+
+FreeBSD 15 cross-checks reached the stub link for the native desktop,
+applications and supervisor. They do not verify actual library linkage,
+device access, PAM, packaging or a running FreeBSD session.
+
 ### Next integration work
 
 The shared scene core now handles native image ownership, tree order and
@@ -744,8 +760,10 @@ fallback in place until physical sign-off.
 
 ### Physical checks still required
 
-Use a dedicated seat with a recovery session available. No physical display
-was taken over for the nested checks above.
+The active desktop cannot be used for qualification. Resume on a dedicated
+seat with inactive CRTCs and an independent recovery session. Start with
+the managed `--seat-card` entry point in the experimental KMS section.
+No physical display was taken over for the nested checks above.
 
 1. Record the GPU, driver, connectors, modes and active session. Verify the
    native backend can acquire the seat, test a modeset, submit a page flip

@@ -31,8 +31,17 @@ def check(binary, path, env, launch, send, expect):
     env.update(XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
                XDG_CACHE_HOME=str(root / "cache"), REDIWM_DESKTOP_BUILTINS="0")
     disable_clock(root, env)
-    child = env["WAYLAND_DISPLAY"]
-    server = launch(str(binary), "ready " + child, path.stem, child)
+    if "--session" in sys.argv:
+        from supervised import ready_socket
+        env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={root}/no-user-bus"
+        server = launch(str(binary.with_name("rediwm-native-session")), None, path.stem)
+
+        child = wait_for(lambda: ready_socket(server, root, root / "state"),
+                         "supervisor did not publish a private socket", timeout=10)
+        env["WAYLAND_DISPLAY"] = child
+    else:
+        child = env["WAYLAND_DISPLAY"]
+        server = launch(str(binary), "ready " + child, path.stem, child)
     # The default bar occupies a bottom strip. Compare the entire exposed
     # desktop and account for the window chip below it.
     def background_rows():
@@ -87,6 +96,7 @@ def check(binary, path, env, launch, send, expect):
     assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns), "idle desktop republished"
     server.terminate()
     assert server.wait(timeout=5) == 0
+    assert not (root / child).exists(), "desktop socket survived shutdown"
     print("Native desktop passed: wallpaper, worker rescan, client stacking, unmap and idle")
 
 

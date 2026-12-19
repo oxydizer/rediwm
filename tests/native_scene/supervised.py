@@ -5,6 +5,20 @@ from desktop_zoom import wait_for
 from seat import Observer
 
 
+def ready_socket(process, root, state, pid=None):
+    log = state / "rediwm-native/session.log"
+    messages = log.read_text() if log.exists() else ""
+    assert process.poll() is None, messages[-1200:]
+    for line in reversed(messages.splitlines()):
+        if "native session ready on " not in line:
+            continue
+        name = line.split()[-1]
+        if pid is not None and name != f"native-session-{pid}":
+            continue
+        if name.startswith("native-session-") and (root / name).is_socket():
+            return name
+
+
 def exercise(root, launch, desktop, parent, ipc, app, out):
     supervisor = desktop.with_name("rediwm-native-session")
     config = root / "native-session.toml"
@@ -16,14 +30,11 @@ def exercise(root, launch, desktop, parent, ipc, app, out):
 
     def generation(previous=None):
         def ready():
-            messages = log.read_text() if log.exists() else ""
-            assert process.poll() is None, messages[-1200:]
             for window in ipc.get_windows():
                 if window["app_id"] != app or window["id"] == previous:
                     continue
-                pid = window["pid"]
-                name = f"native-session-{pid}"
-                if f"native session ready on {name}" in messages and (root / name).is_socket():
+                name = ready_socket(process, root, state, window["pid"])
+                if name:
                     return window, name
         window, name = wait_for(ready, "supervisor never acknowledged the native desktop", timeout=12)
         ipc.wait_for("window_geometry_settled", window_id=window["id"])
