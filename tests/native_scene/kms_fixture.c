@@ -19,8 +19,20 @@
 enum { CRTC = 41, CONNECTOR = 59, WIDTH = 320, HEIGHT = 240, PITCH = WIDTH * 4 + 64,
        BUFFER_SIZE = PITCH * HEIGHT, SEGMENT = 1 << 20, FIRST_FB = 100 };
 static int card = -1, storage;
-static unsigned handles, live, registered, front, queued;
-static void *cookie;
+static unsigned handles, live, registered, front[2], queued[2];
+static void *cookie[2];
+static bool dual;
+enum { SECOND_WIDTH = 256, SECOND_HEIGHT = 192 };
+
+static bool dimensions(unsigned index, uint32_t w, uint32_t h) {
+  return index == 0 ? w == WIDTH && h == HEIGHT :
+                      dual && index == 1 && w == SECOND_WIDTH && h == SECOND_HEIGHT;
+}
+
+static unsigned head(uint32_t crtc) {
+  assert(crtc == CRTC || (dual && crtc == CRTC + 1));
+  return dual ? CRTC + 1 - crtc : 0;
+}
 static const char *scenario;
 
 static void event(const char *action, unsigned value) {
@@ -36,16 +48,19 @@ drmModeResPtr drmModeGetResources(int fd) {
   storage = atoi(getenv("REDIWM_TEST_SCANOUT_FD"));
   scenario = getenv("REDIWM_TEST_KMS_CASE");
   drmModeResPtr result = calloc(1, sizeof *result);
-  result->count_crtcs = result->count_connectors = 1;
-  result->crtcs = malloc(sizeof(uint32_t));
-  result->connectors = malloc(sizeof(uint32_t));
+  dual = !strcmp(scenario, "dual");
+  result->count_crtcs = result->count_connectors = dual ? 2 : 1;
+  result->crtcs = malloc(2 * sizeof(uint32_t));
+  result->connectors = malloc(2 * sizeof(uint32_t));
   *result->crtcs = CRTC;
   *result->connectors = CONNECTOR;
+  result->connectors[1] = CONNECTOR + 1;
+  result->crtcs[1] = CRTC + 1;
   return result;
 }
 
 drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
-  assert(fd == card && id == CRTC);
+  assert(fd == card && (id == CRTC || (dual && id == CRTC + 1)));
   drmModeCrtcPtr crtc = calloc(1, sizeof *crtc);
   crtc->crtc_id = id;
   crtc->mode_valid = !strcmp(scenario, "active");
@@ -53,7 +68,7 @@ drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
 }
 
 drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
-  assert(fd == card && id == CONNECTOR);
+  assert(fd == card && (id == CONNECTOR || (dual && id == CONNECTOR + 1)));
   drmModeConnectorPtr connector = calloc(1, sizeof *connector);
   connector->connector_id = id;
   connector->connection = DRM_MODE_CONNECTED;
@@ -63,12 +78,19 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
                                           .htotal = 800, .vtotal = 525};
   connector->modes[1] = (drmModeModeInfo){.hdisplay = WIDTH, .vdisplay = HEIGHT, .clock = 6000,
                                           .htotal = 400, .vtotal = 250, .type = DRM_MODE_TYPE_PREFERRED};
+  if (id != CONNECTOR) {
+    connector->modes[1].hdisplay = SECOND_WIDTH;
+    connector->modes[1].vdisplay = SECOND_HEIGHT;
+    connector->modes[1].clock = 7500;
+  }
   return connector;
 }
 
 uint32_t drmModeConnectorGetPossibleCrtcs(int fd, const drmModeConnector *connector) {
-  assert(fd == card && connector->connector_id == CONNECTOR);
-  return 1;
+  assert(fd == card);
+  // Only the first connector is flexible. A greedy assignment of CRTC
+  // zero to it would strand the second connector.
+  return dual && connector->connector_id == CONNECTOR ? 3 : 1;
 }
 
 int drmGetCap(int fd, uint64_t capability, uint64_t *value) {
@@ -79,9 +101,9 @@ int drmGetCap(int fd, uint64_t capability, uint64_t *value) {
 
 int drmModeCreateDumbBuffer(int fd, uint32_t w, uint32_t h, uint32_t bpp, uint32_t flags,
                             uint32_t *handle, uint32_t *pitch, uint64_t *size) {
-  assert(fd == card && w == WIDTH && h == HEIGHT && bpp == 32 && !flags);
+  assert(fd == card && dimensions(handles / 2, w, h) && bpp == 32 && !flags);
   *handle = ++handles;
-  assert(handles <= 2);
+  assert(handles <= (dual ? 4u : 2u));
   live |= 1u << handles;
   *pitch = PITCH;
   *size = BUFFER_SIZE;
@@ -98,7 +120,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
   static void *(*map)(void *, size_t, int, int, int, off_t);
   if (!map) map = dlsym(RTLD_NEXT, "mmap");
   if (card >= 0 && fd == card) {
-    assert(length == BUFFER_SIZE && (offset == 0 || offset == SEGMENT));
+    assert(length == BUFFER_SIZE && offset >= 0 && offset < 4 * SEGMENT && offset % SEGMENT == 0);
     fd = storage;
   }
   return map(addr, length, prot, flags, fd, offset);
@@ -106,7 +128,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 
 int drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t format, const uint32_t ids[4],
                   const uint32_t pitches[4], const uint32_t offsets[4], uint32_t *id, uint32_t flags) {
-  assert(fd == card && w == WIDTH && h == HEIGHT && !offsets[0] && !flags);
+  assert(fd == card && dimensions((ids[0] - 1) / 2, w, h) && !offsets[0] && !flags);
   assert(format == DRM_FORMAT_XRGB8888 && pitches[0] == PITCH);
   if (!strcmp(scenario, "allocation") && ids[0] == 2) return -ENOMEM;
   registered |= 1u << ids[0];
@@ -116,42 +138,46 @@ int drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t format, const uint32_
 
 int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
                    uint32_t *connectors, int count, drmModeModeInfoPtr mode) {
-  assert(fd == card && crtc == CRTC && !x && !y && strcmp(scenario, "active"));
+  unsigned index = head(crtc);
+  assert(fd == card && !x && !y && strcmp(scenario, "active"));
   if (fb) {
-    assert(count == 1 && *connectors == CONNECTOR && mode->hdisplay == WIDTH && !front);
+    assert(count == 1 && *connectors == CONNECTOR + index && dimensions(index, mode->hdisplay, mode->vdisplay) && !front[index]);
     if (!strcmp(scenario, "modeset")) { errno = EINVAL; return -1; }
-    front = fb - FIRST_FB;
-    event("enabled", front);
+    front[index] = fb - FIRST_FB;
+    event("enabled", front[index]);
   } else {
-    assert(front && !count && !mode);
-    queued = front = 0;
-    event("disabled", 0);
+    assert(front[index] && !count && !mode);
+    queued[index] = front[index] = 0;
+    event("disabled", index);
   }
   return 0;
 }
 
 int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
-  assert(fd == card && crtc == CRTC && flags == DRM_MODE_PAGE_FLIP_EVENT && !queued);
-  assert(front && fb - FIRST_FB != front);
+  unsigned index = head(crtc);
+  assert(fd == card && flags == DRM_MODE_PAGE_FLIP_EVENT && !queued[index]);
+  assert(front[index] && fb - FIRST_FB != front[index]);
   if (!strcmp(scenario, "flip")) { errno = EIO; return -1; }
-  queued = fb - FIRST_FB;
-  cookie = data;
-  event("queued", queued);
+  queued[index] = fb - FIRST_FB;
+  cookie[index] = data;
+  event("queued", queued[index]);
   return 0;
 }
 
 int drmHandleEvent(int fd, drmEventContextPtr context) {
-  uint32_t event_data[3];
-  assert(fd == card && queued && context->version >= 2);
+  uint32_t event_data[4];
+  assert(fd == card && context->version >= 2);
   assert(read(fd, event_data, sizeof event_data) == sizeof event_data);
-  front = queued;
-  queued = 0;
-  context->page_flip_handler(fd, event_data[0], event_data[1], event_data[2], cookie);
+  unsigned index = event_data[3];
+  assert(index < 2 && queued[index]);
+  front[index] = queued[index];
+  queued[index] = 0;
+  context->page_flip_handler(fd, event_data[0], event_data[1], event_data[2], cookie[index]);
   return 0;
 }
 
 int drmModeRmFB(int fd, uint32_t fb) {
-  assert(fd == card && !front && !queued);
+  assert(fd == card && !front[0] && !front[1] && !queued[0] && !queued[1]);
   unsigned bit = 1u << (fb - FIRST_FB);
   assert(registered & bit);
   registered &= ~bit;
@@ -232,7 +258,7 @@ int libseat_close_device(struct libseat *seat, int id) {
     seat->input = 0;
     return 0;
   }
-  assert(seat->active && id == seat->device && !live && !registered && !front);
+  assert(seat->active && id == seat->device && !live && !registered && !front[0] && !front[1]);
   seat->device = 0;
   card = -1;
   return 0;

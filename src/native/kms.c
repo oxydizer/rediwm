@@ -1,4 +1,4 @@
-// Single-output scanout on an inherited descriptor or a libseat device.
+// Scanout on an inherited descriptor or a libseat device.
 // Never replace an active CRTC.
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
@@ -14,6 +14,7 @@
 #include <xf86drmMode.h>
 #include "desktop.h"
 #include "direct_input.h"
+#include "kms_connectors.h"
 #include "seat.h"
 #include "presentation-protocol-server.h"
 
@@ -21,6 +22,17 @@ struct scanout {
   uint32_t handle, pitch, fb;
   uint64_t size;
   uint8_t *pixels;
+};
+
+struct controller {
+  struct kms *kms;
+  unsigned index;
+  struct kms_path path;
+  struct scanout buffers[2];
+  unsigned front;
+  bool enabled, pending;
+  struct wl_list feedback;
+  uint64_t sequence;
 };
 
 struct kms {
@@ -33,56 +45,14 @@ struct kms {
   int device_id;
   bool requested, started;
   int fd;
-  uint32_t connector, crtc;
-  drmModeModeInfo mode;
-  struct scanout buffers[2];
-  unsigned front;
-  bool enabled, pending, dirty;
-  struct wl_list feedback;
-  uint64_t sequence;
+  struct controller outputs[MAX_HEADS];
+  unsigned count, pending;
+  bool dirty;
 };
 
-static bool select_output(struct kms *kms) {
-  drmModeRes *resources = drmModeGetResources(kms->fd);
-  if (!resources) return false;
-  drmModeConnector *connector = NULL;
-  drmModeCrtc *crtc = NULL;
-  bool ok = false;
-  if (resources->count_connectors != 1 || resources->count_crtcs != 1) goto out;
-  kms->connector = resources->connectors[0];
-  kms->crtc = resources->crtcs[0];
-  crtc = drmModeGetCrtc(kms->fd, kms->crtc);
-  if (!crtc || crtc->mode_valid || crtc->buffer_id) goto out;
-  connector = drmModeGetConnector(kms->fd, kms->connector);
-  if (!connector || connector->connection != DRM_MODE_CONNECTED ||
-      !(drmModeConnectorGetPossibleCrtcs(kms->fd, connector) & 1)) goto out;
-  for (int i = 0; i < connector->count_modes; i++) {
-    drmModeModeInfo mode = connector->modes[i];
-    if (!mode.hdisplay || mode.hdisplay > MAX_SIDE || !mode.vdisplay || mode.vdisplay > MAX_SIDE ||
-        !mode.clock || !mode.htotal || !mode.vtotal) continue;
-    if (!ok || (mode.type & DRM_MODE_TYPE_PREFERRED)) kms->mode = mode;
-    ok = true;
-    if (mode.type & DRM_MODE_TYPE_PREFERRED) break;
-  }
-out:
-  if (connector) drmModeFreeConnector(connector);
-  if (crtc) drmModeFreeCrtc(crtc);
-  drmModeFreeResources(resources);
-  return ok;
-}
-
-static int refresh_mhz(const drmModeModeInfo *mode) {
-  uint64_t numerator = (uint64_t)mode->clock * 1000000;
-  uint64_t denominator = (uint64_t)mode->htotal * mode->vtotal;
-  if (mode->flags & DRM_MODE_FLAG_INTERLACE) numerator *= 2;
-  if (mode->flags & DRM_MODE_FLAG_DBLSCAN) denominator *= 2;
-  if (mode->vscan > 1) denominator *= mode->vscan;
-  uint64_t rate = (numerator + denominator / 2) / denominator;
-  return rate <= INT32_MAX ? (int)rate : 0;
-}
-
-static bool allocate(struct kms *kms, struct scanout *buffer) {
-  uint32_t width = kms->mode.hdisplay, height = kms->mode.vdisplay;
+static bool allocate(struct controller *output, struct scanout *buffer) {
+  struct kms *kms = output->kms;
+  uint32_t width = output->path.mode.width, height = output->path.mode.height;
   if (drmModeCreateDumbBuffer(kms->fd, width, height, 32, 0, &buffer->handle, &buffer->pitch, &buffer->size))
     return false;
   if (buffer->pitch < width * 4 || buffer->size < (uint64_t)height * buffer->pitch || buffer->size > SIZE_MAX)
@@ -102,28 +72,41 @@ static void discard(struct kms *kms, struct scanout *buffer) {
   if (buffer->handle) drmModeDestroyDumbBuffer(kms->fd, buffer->handle);
 }
 
-static bool submit(struct kms *kms) {
-  if (kms->pending || kms->fd < 0) return true;
+static bool submit_output(struct controller *output) {
+  struct kms *kms = output->kms;
   struct server *server = kms->server;
-  struct scanout *buffer = &kms->buffers[1 - kms->front];
-  const uint8_t *pixels = (const uint8_t *)pixman_image_get_data(server->output);
+  struct kms_path *path = &output->path;
+  struct rediwm_snap box = server->heads[output->index].box;
+  struct scanout *buffer = &output->buffers[1 - output->front];
   int stride = pixman_image_get_stride(server->output);
-  for (int y = 0; y < kms->mode.vdisplay; y++)
-    memcpy(buffer->pixels + (size_t)y * buffer->pitch, pixels + y * stride, kms->mode.hdisplay * 4);
-  if (!direct_input_cursor(kms->input, buffer->pixels, buffer->pitch)) return false;
-  kms->dirty = false;
-  if (!kms->enabled) {
-    if (drmModeSetCrtc(kms->fd, kms->crtc, buffer->fb, 0, 0, &kms->connector, 1, &kms->mode)) return false;
-    kms->front = 1 - kms->front;
-    kms->enabled = true;
+  const uint8_t *pixels = (const uint8_t *)pixman_image_get_data(server->output) +
+                          (size_t)box.y * stride + box.x * 4;
+  for (int y = 0; y < box.height; y++)
+    memcpy(buffer->pixels + (size_t)y * buffer->pitch, pixels + (size_t)y * stride, box.width * 4);
+  if (!direct_input_cursor(kms->input, box, buffer->pixels, buffer->pitch)) return false;
+  if (!output->enabled) {
+    if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
+    output->front = 1 - output->front;
+    output->enabled = true;
     return true;
   }
-  if (!sample_feedback(server, &kms->feedback, 0)) return false;
-  if (drmModePageFlip(kms->fd, kms->crtc, buffer->fb, DRM_MODE_PAGE_FLIP_EVENT, kms)) {
-    discard_samples(&kms->feedback, false);
+  if (!sample_feedback(server, &output->feedback, output->index)) return false;
+  if (drmModePageFlip(kms->fd, path->crtc, buffer->fb, DRM_MODE_PAGE_FLIP_EVENT, output)) {
+    discard_samples(&output->feedback, false);
     return false;
   }
-  kms->pending = true;
+  output->pending = true;
+  kms->pending++;
+  return true;
+}
+
+// Each output owns two scanout buffers. A group samples one scene and
+// waits for every flip before submitting another version of that scene.
+static bool submit(struct kms *kms) {
+  if (kms->pending || kms->fd < 0) return true;
+  kms->dirty = false;
+  for (unsigned i = 0; i < kms->count; i++)
+    if (!submit_output(&kms->outputs[i])) return false;
   return true;
 }
 
@@ -139,16 +122,19 @@ static bool request_frame(struct server *server) {
 }
 
 static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, void *data) {
-  struct kms *kms = data;
-  if (fd != kms->fd || !kms->pending) return;
+  struct controller *output = data;
+  struct kms *kms = output->kms;
+  if (fd != kms->fd || !output->pending) return;
   struct server *server = kms->server;
-  kms->front = 1 - kms->front;
-  kms->pending = false;
-  kms->sequence += (uint32_t)(sequence - (uint32_t)kms->sequence);
-  uint32_t interval = server->heads[0].mode.refresh_mhz ? 1000000000000ULL / server->heads[0].mode.refresh_mhz : 0;
-  presented(server, &kms->feedback, 0, seconds, usec * 1000, interval, kms->sequence >> 32,
+  output->front = 1 - output->front;
+  output->pending = false;
+  kms->pending--;
+  output->sequence += (uint32_t)(sequence - (uint32_t)output->sequence);
+  int rate = output->path.mode.refresh_mhz;
+  uint32_t interval = rate ? 1000000000000ULL / rate : 0;
+  presented(server, &output->feedback, 0, seconds, usec * 1000, interval, output->sequence >> 32,
             sequence, WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
-  if (!server->render_idle && !kms->dirty) frame_ready(server);
+  if (!kms->pending && !server->render_idle && !kms->dirty) frame_ready(server);
 }
 
 static int dispatch(int fd, uint32_t mask, void *data) {
@@ -166,17 +152,28 @@ static int dispatch(int fd, uint32_t mask, void *data) {
 static bool enable_output(struct kms *kms) {
   struct server *server = kms->server;
   if (fcntl(kms->fd, F_SETFD, FD_CLOEXEC) < 0) return false;
-  if (!select_output(kms)) {
-    fprintf(stderr, "KMS requires one connected output with one compatible inactive CRTC\n");
+  struct kms_path paths[MAX_HEADS];
+  unsigned count = kms_discover(kms->fd, paths);
+  if (!count) {
+    fprintf(stderr, "KMS needs connected outputs with compatible inactive CRTCs\n");
     return false;
   }
   uint64_t monotonic = 0;
   if (drmGetCap(kms->fd, DRM_CAP_TIMESTAMP_MONOTONIC, &monotonic) || !monotonic ||
       (!kms->started && !init_presentation(server, CLOCK_MONOTONIC))) return false;
-  const struct output_mode mode = {.width = kms->mode.hdisplay, .height = kms->mode.vdisplay,
-                                   .refresh_mhz = refresh_mhz(&kms->mode)};
-  if (!output_layout(server, &mode, 1)) return false;
-  if (!allocate(kms, &kms->buffers[0]) || !allocate(kms, &kms->buffers[1])) return false;
+  struct output_mode modes[MAX_HEADS];
+  for (unsigned i = 0; i < count; i++) {
+    struct controller *output = &kms->outputs[i];
+    *output = (struct controller){.kms = kms, .index = i, .path = paths[i]};
+    wl_list_init(&output->feedback);
+    modes[i] = paths[i].mode;
+  }
+  kms->count = count;
+  if (!output_layout(server, modes, count)) return false;
+  for (unsigned i = 0; i < count; i++) {
+    struct controller *output = &kms->outputs[i];
+    if (!allocate(output, &output->buffers[0]) || !allocate(output, &output->buffers[1])) return false;
+  }
   kms->events = wl_event_loop_add_fd(wl_display_get_event_loop(server->display), kms->fd,
                                       WL_EVENT_READABLE, dispatch, kms);
   if (!kms->events || (!kms->started && !seat_init(server))) return false;
@@ -194,7 +191,7 @@ static bool enable_output(struct kms *kms) {
   }
   server->batch_frames = false;
   repaint(server);
-  if (server->failed || !kms->enabled) return false;
+  if (server->failed || !kms->outputs[0].enabled) return false;
   server->batch_frames = true;
   if (!kms->started) {
     kms->started = true;
@@ -209,14 +206,18 @@ static void disable_output(struct kms *kms) {
   kms->input = NULL;
   if (kms->events) wl_event_source_remove(kms->events);
   kms->events = NULL;
-  discard_samples(&kms->feedback, false);
-  if (kms->enabled && drmModeSetCrtc(kms->fd, kms->crtc, 0, 0, 0, NULL, 0, NULL))
-    kms->server->failed = 1;
-  discard(kms, &kms->buffers[1]);
-  discard(kms, &kms->buffers[0]);
-  memset(kms->buffers, 0, sizeof kms->buffers);
-  kms->front = 0;
-  kms->enabled = kms->pending = false;
+  for (unsigned i = 0; i < kms->count; i++) {
+    struct controller *output = &kms->outputs[i];
+    discard_samples(&output->feedback, false);
+    if (output->enabled && drmModeSetCrtc(kms->fd, output->path.crtc, 0, 0, 0, NULL, 0, NULL))
+      kms->server->failed = 1;
+  }
+  while (kms->count) {
+    struct controller *output = &kms->outputs[--kms->count];
+    discard(kms, &output->buffers[1]);
+    discard(kms, &output->buffers[0]);
+  }
+  kms->pending = 0;
   if (kms->session && kms->device_id >= 0) {
     if (libseat_close_device(kms->session, kms->device_id) < 0) kms->server->failed = 1;
     kms->device_id = -1;
@@ -266,7 +267,6 @@ static bool start(struct server *server) {
     .enable_seat = enable_seat, .disable_seat = disable_seat};
   struct kms *kms = server->backend->data;
   kms->server = server;
-  wl_list_init(&kms->feedback);
   if (!kms->path) return enable_output(kms);
   kms->session = libseat_open_seat(&listener, kms);
   if (!kms->session) return false;

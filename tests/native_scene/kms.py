@@ -35,10 +35,10 @@ class Scanout:
         assert message.startswith(expected + " "), (self.scenario, expected, message, self.server.poll())
         return int(message.split()[1])
 
-    def complete(self):
+    def complete(self, head=0):
         self.sequence += 1
         seconds, ns = divmod(time.monotonic_ns(), 1_000_000_000)
-        self.control.sendall(struct.pack("=III", self.sequence, seconds, ns // 1000))
+        self.control.sendall(struct.pack("=IIII", self.sequence, seconds, ns // 1000, head))
         return seconds, ns // 1000 * 1000
 
     def image(self, index):
@@ -52,6 +52,61 @@ class Scanout:
             index = self.event("queued")
             self.complete()
         return index
+
+    def check_dual(self, launch, env, driver):
+        self.event("enabled")
+
+        def queued():
+            return self.event("queued"), self.event("queued")
+
+        def drain():
+            while select.select([self.control], [], [], .2)[0]:
+                queued()
+                self.complete(1)
+                self.complete(0)
+
+        drain()
+        client = Observer(launch([OUT / "native-scene/client", "dual"], env=env))
+        client.expect("mapped")
+        modes = [line for line in client.events if line.startswith("mode ")]
+        assert modes == ["mode NATIVE-1 0 320 240 60000", "mode NATIVE-2 320 256 192 75000"], modes
+        entered = {line for line in client.events if line.startswith("output-enter")}
+        assert entered == {"output-enter NATIVE-1", "output-enter NATIVE-2"}, client.events
+        # A 4x3 buffer straddles the seam. Verify distinct source columns
+        # in each controller's independent scanout, including row pitch.
+        left, right = queued()
+        assert self.pixel(left, 319, 2) == 0xff000101
+        assert self.pixel(right, 0, 2) == 0xff000102
+        self.complete(1)
+        assert not select.select([client.process.stdout], [], [], .1)[0], "frame before both flips"
+        self.complete(0)
+        drain()
+        client.expect("both presented")
+        client.process.stdin.write("s")
+        client.process.stdin.flush()
+        client.expect("configure 256 192 fullscreen")
+        client.expect("output-leave NATIVE-1")
+        left, right = queued()
+        assert self.pixel(left, 319, 2) != 0xff000101
+        assert self.pixel(right, 255, 191) == 0xff000203
+        self.complete(0)
+        self.complete(1)
+        drain()
+        # Feedback for the faster secondary must not wait for, or take
+        # its timestamp from, the primary's still outstanding flip.
+        probe = Observer(launch([driver.parent / "client", "2", "--fullscreen-output", "NATIVE-2"], env=env))
+        probe.expect("global 2")
+        queued()
+        stamp = self.complete(1)
+        report = parse_presented(probe.expect("presented initial"))
+        assert report["output"] == "NATIVE-2" and report["refresh"] == 1_000_000_000 // 75, report
+        assert (report["sec"], report["nsec"]) == stamp and report["seq"] == self.sequence, report
+        self.complete(0)
+        drain()
+        self.server.terminate()
+        assert self.server.wait(timeout=6) == 0
+        assert {self.event("disabled"), self.event("disabled")} == {0, 1}
+        assert self.event("released") == 0
 
     def check_input(self, client, source, commands, front, arrow_color):
         def inject(kind, first=0, second=0):
@@ -173,7 +228,7 @@ def run(binary, directory, scenario, driver):
         stack.enter_context(device)
         control.settimeout(6)
         storage = stack.enter_context(tempfile.TemporaryFile(dir=root))
-        storage.truncate(2 * SEGMENT)
+        storage.truncate(4 * SEGMENT)
         child = "native-kms"
         env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_RUNTIME_DIR=str(root),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
@@ -229,6 +284,10 @@ def run(binary, directory, scenario, driver):
 
         Observer(server).expect("ready native-kms")
         front = display.event("enabled")
+        if scenario == "dual":
+            display.check_dual(launch, env, driver)
+            assert not (root / child).exists()
+            return
         if scenario == "input":
             client = Observer(launch([OUT / "native-scene/client", "inset"], env=env))
             display.check_input(client, source, commands, front, arrow_color)
@@ -260,6 +319,6 @@ if __name__ == "__main__":
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual"):
                 run(binary, suite, scenario, driver)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input and unwind passed")

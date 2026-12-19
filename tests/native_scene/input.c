@@ -172,45 +172,55 @@ void observe_input(struct wl_registry *registry, uint32_t global, uint32_t versi
 static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
                             int32_t width, int32_t height, int32_t subpixel, const char *make,
                             const char *model, int32_t transform) {
-  assert(x == 0 && y == 0 && transform == WL_OUTPUT_TRANSFORM_NORMAL);
+  assert(y == 0 && transform == WL_OUTPUT_TRANSFORM_NORMAL);
+  if (data) ((struct test_output *)data)->x = x;
+  else assert(x == 0);
 }
 
 static void output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width,
                         int32_t height, int32_t refresh) {
   assert(flags & WL_OUTPUT_MODE_CURRENT);
-  printf("mode %d %d\n", width, height);
+  if (data) {
+    struct test_output *head = data;
+    head->width = width;
+    printf("mode %s %d %d %d %d\n", head->name, head->x, width, height, refresh);
+  } else printf("mode %d %d\n", width, height);
 }
 
 static void output_done(void *data, struct wl_output *output) { puts("output-done"); }
 static void output_scale(void *data, struct wl_output *output, int32_t scale) { assert(scale == 1); }
 static void output_name(void *data, struct wl_output *output, const char *name) {
-  assert(!strcmp(name, "NATIVE-1"));
+  if (data) snprintf(((struct test_output *)data)->name, sizeof ((struct test_output *)data)->name, "%s", name);
+  else assert(!strcmp(name, "NATIVE-1"));
 }
 static void description(void *data, struct wl_output *output, const char *text) {}
 
-struct wl_output *observe_output(struct wl_registry *registry, uint32_t global, uint32_t version) {
+struct wl_output *observe_output(struct wl_registry *registry, uint32_t global, uint32_t version, struct test_output *head) {
   static const struct wl_output_listener listener = {
     .geometry = output_geometry, .mode = output_mode, .done = output_done,
     .scale = output_scale, .name = output_name, .description = description};
   assert(version >= 4);
   struct wl_output *output = wl_registry_bind(registry, global, &wl_output_interface, 4);
-  wl_output_add_listener(output, &listener, NULL);
+  wl_output_add_listener(output, &listener, head);
   return output;
 }
 
 static void surface_enter(void *data, struct wl_surface *surface, struct wl_output *output) {
-  assert(data == output);
-  puts("output-enter");
+  if (data) {
+    assert(data == output);
+    puts("output-enter");
+  } else printf("output-enter %s\n", ((struct test_output *)wl_output_get_user_data(output))->name);
 }
 
 static void surface_leave(void *data, struct wl_surface *surface, struct wl_output *output) {
-  assert(data == output);
-  puts("output-leave");
+  if (data) {
+    assert(data == output);
+    puts("output-leave");
+  } else printf("output-leave %s\n", ((struct test_output *)wl_output_get_user_data(output))->name);
 }
 
 void observe_membership(struct wl_surface *surface, struct wl_output *output) {
   static const struct wl_surface_listener listener = {.enter = surface_enter, .leave = surface_leave};
-  assert(output);
   wl_surface_add_listener(surface, &listener, output);
 }
 

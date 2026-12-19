@@ -333,7 +333,10 @@ page flip while two clients commit, checks feedback and idle behavior,
 and verifies resource cleanup on early failure and shutdown. Its mock
 libseat broker checks pause and resume while a flip is outstanding.
 The private libinput fixture checks real Wayland events and the scanout
-cursor, including hotplug and a held modifier across a seat change. Expected
+cursor, including hotplug and a held modifier across a seat change.
+Two simulated controllers with different modes and restricted routing
+check seam pixels, output membership, fullscreen targeting, independent
+presentation timing and callback ordering. Expected
 failure cases print startup and presentation errors. No display connector
 or seat is opened by this test.
 

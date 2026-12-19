@@ -347,8 +347,9 @@ static void run_command(const char *command) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 2 || (argc == 3 && !strcmp(argv[2], "--follow-size")));
-  follow_size = argc == 3;
+  bool fullscreen = argc == 4 && !strcmp(argv[2], "--fullscreen-output");
+  assert(argc == 2 || (argc == 3 && !strcmp(argv[2], "--follow-size")) || fullscreen);
+  follow_size = argc == 3 || fullscreen;
   requested_version = (unsigned)atoi(argv[1]);
   assert(requested_version == 1 || requested_version == 2);
   setbuf(stdout, NULL);
@@ -371,6 +372,13 @@ int main(int argc, char **argv) {
   xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
   xdg_toplevel_set_app_id(toplevel, "rediwm.presentation-fixture");
   xdg_toplevel_set_title(toplevel, "Presentation timing fixture");
+  if (fullscreen) {
+    struct wl_output *target = NULL;
+    for (unsigned i = 0; i < output_count; i++)
+      if (!strcmp(outputs[i].name, argv[3])) target = outputs[i].proxy;
+    assert(target);
+    xdg_toplevel_set_fullscreen(toplevel, target);
+  }
   wl_surface_commit(surface);
   while (!configured) assert(wl_display_dispatch(display) >= 0);
   commit_feedback("initial");

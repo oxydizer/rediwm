@@ -302,7 +302,7 @@ failed:
   return NULL;
 }
 
-bool direct_input_cursor(struct direct_input *input, void *pixels, uint32_t pitch) {
+bool direct_input_cursor(struct direct_input *input, struct rediwm_snap box, void *pixels, uint32_t pitch) {
   if (!input || !input->pointers) return true;
   struct seat *seat = input->seat;
   struct cursor *cursor = &seat->cursor;
@@ -322,11 +322,11 @@ bool direct_input_cursor(struct direct_input *input, void *pixels, uint32_t pitc
     y = cursor->y;
   }
   pixman_image_t *target = pixman_image_create_bits(PIXMAN_x8r8g8b8,
-      pixman_image_get_width(seat->server->output), pixman_image_get_height(seat->server->output), pixels, pitch);
+      box.width, box.height, pixels, pitch);
   if (!target) return false;
   pixman_image_composite32(PIXMAN_OP_OVER, image, mask, target, 0, 0, 0, 0,
-      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->x) - x),
-      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->y) - y), width, height);
+      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->x) - x - box.x),
+      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->y) - y - box.y), width, height);
   pixman_image_unref(target);
   return true;
 }

@@ -93,12 +93,12 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 ifeq ($(kms),1)
-kms_object := $(out)/kms.o $(out)/direct_input.o
-$(kms_object): $(out)/%.o: %.c direct_input.h server.h $(node_headers) ../surface_layout.h seat.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
+kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o
+$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h server.h $(node_headers) ../surface_layout.h seat.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat libinput libudev xkbcommon wayland-client) -c $< -o $@
 endif
 
 .PHONY: archive
 archive: $(out)/librediwm-native.a
-$(out)/librediwm-native.a: $(nested_objects) $(common) $(kms_object)
+$(out)/librediwm-native.a: $(nested_objects) $(common) $(kms_objects)
 	$(AR) rcs $@ $^

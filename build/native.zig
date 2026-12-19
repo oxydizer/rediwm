@@ -45,6 +45,8 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
     if (kms) {
         archive.addArg("kms=1");
         archive.addFileInput(b.path("src/native/kms.c"));
+        archive.addFileInput(b.path("src/native/kms_connectors.c"));
+        archive.addFileInput(b.path("src/native/kms_connectors.h"));
         archive.addFileInput(b.path("src/native/direct_input.c"));
         archive.addFileInput(b.path("src/native/direct_input.h"));
         if (!gles) module.linkSystemLibrary("drm", .{});

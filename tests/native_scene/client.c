@@ -19,6 +19,9 @@ struct client {
   struct wl_subcompositor *subcompositor;
   struct wp_viewporter *viewporter;
   struct wl_output *output;
+  struct test_output heads[2];
+  int head_count;
+  bool dual;
   struct xdg_wm_base *shell;
   bool observe, geometry, tree, interactive;
   struct window_observer window;
@@ -36,9 +39,14 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   if (client->interactive && !strcmp(interface, "wp_cursor_shape_manager_v1"))
     client->window.shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
   if (client->observe && !strcmp(interface, "wl_output"))
-    client->output = observe_output(registry, name, version);
+    client->output = observe_output(registry, name, version, NULL);
+  if (client->dual && !strcmp(interface, "wl_output")) {
+    assert(client->head_count < 2);
+    struct test_output *head = &client->heads[client->head_count++];
+    head->output = observe_output(registry, name, version, head);
+  }
   if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version, client->interactive ? &client->window : NULL);
-  if ((client->geometry || client->interactive) && !strcmp(interface, "wp_viewporter"))
+  if ((client->geometry || client->interactive || client->dual) && !strcmp(interface, "wp_viewporter"))
     client->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
   if ((client->tree || client->observe) && !strcmp(interface, "wl_subcompositor"))
     client->subcompositor = wl_registry_bind(registry, name, &wl_subcompositor_interface, 1);
@@ -68,7 +76,7 @@ static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t he
                  struct wl_array *states) {
   (void)top;
   struct client *client = data;
-  if (client->interactive && client->configs >= 3 && width > 0 && height > 0) {
+  if ((client->interactive || client->dual) && client->configs >= 3 && width > 0 && height > 0) {
     uint32_t *state;
     const char *mode = "settled";
     wl_array_for_each(state, states) {
@@ -155,6 +163,46 @@ static int geometry_commands(struct client *client, struct wl_display *display,
   return command;
 }
 
+typedef uint32_t pixel_row[5];
+
+static struct wl_shm_pool *fixture_pixels(struct client *client, struct wl_surface *surface,
+                                          struct xdg_surface *role, bool inset, bool overlay) {
+  bool interactive = client->interactive;
+  // Include row padding and leave XRGB's unused byte clear.
+  pixel_row pixels[3] = {0};
+  for (int y = 0; y < 3; y++)
+    for (int x = 0; x < 4; x++)
+      pixels[y][x] = interactive ? 0x0000ff00u : inset ? 0x00ff0000u : overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
+  if (client->geometry || client->tree) {
+    pixels[2][0] = 0x0000ff00u;
+    for (int y = 0; y < 2; y++)
+      for (int x = 0; x < 4; x++) pixels[y][x] = x < 2 ? 0x00ff0000u : 0x000000ffu;
+  }
+  FILE *file = tmpfile();
+  assert(file && fwrite(pixels, sizeof pixels, 1, file) == 1 && fflush(file) == 0);
+  struct wl_shm_pool *pool = wl_shm_create_pool(client->shm, fileno(file), sizeof pixels);
+  fclose(file);
+  if (interactive) {
+    client->window.compositor = client->compositor;
+    client->window.shell = client->shell;
+    client->window.role = role;
+    client->window.cursor = wl_compositor_create_surface(client->compositor);
+    client->window.cursor_buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof(pixel_row), WL_SHM_FORMAT_XRGB8888);
+    client->window.popup_buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof(pixel_row), WL_SHM_FORMAT_XRGB8888);
+  }
+  if (inset && !interactive) {
+    assert(client->subcompositor);
+    struct wl_surface *overhang = wl_compositor_create_surface(client->compositor);
+    struct wl_subsurface *sub = wl_subcompositor_get_subsurface(client->subcompositor, overhang, surface);
+    wl_subsurface_set_position(sub, 5, 0);
+    struct wl_buffer *pixel = wl_shm_pool_create_buffer(pool, 0, 1, 1, sizeof(pixel_row),
+                                                        WL_SHM_FORMAT_XRGB8888);
+    wl_surface_attach(overhang, pixel, 0, 0);
+    wl_surface_commit(overhang);
+  }
+  return pool;
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2 && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
   bool overlay = !strcmp(argv[1], "overlay");
@@ -162,8 +210,9 @@ int main(int argc, char **argv) {
   bool inset = interactive || !strcmp(argv[1], "inset");
   bool hole = !strcmp(argv[1], "hole");
   struct client client = {.interactive = interactive, .observe = inset || hole, .geometry = !strcmp(argv[1], "geometry")};
+  client.dual = !strcmp(argv[1], "dual");
   client.tree = !strcmp(argv[1], "tree");
-  if (client.observe) setbuf(stdout, NULL);
+  if (client.observe || client.dual) setbuf(stdout, NULL);
   struct wl_display *display = wl_display_connect(getenv("WAYLAND_DISPLAY"));
   assert(display);
   struct wl_registry *registry = wl_display_get_registry(display);
@@ -173,7 +222,12 @@ int main(int argc, char **argv) {
   assert(client.compositor && client.shm && client.shell);
 
   struct wl_surface *surface = wl_compositor_create_surface(client.compositor);
-  if (client.observe) observe_membership(surface, client.output);
+  if (client.observe || client.dual) observe_membership(surface, client.output);
+  if (client.dual) {
+    assert(client.head_count == 2 && client.viewporter);
+    client.window.surface = surface;
+    client.window.viewport = wp_viewporter_get_viewport(client.viewporter, surface);
+  }
   struct xdg_surface *role = xdg_wm_base_get_xdg_surface(client.shell, surface);
   struct xdg_toplevel *top = xdg_surface_get_toplevel(role);
   const struct xdg_surface_listener config = {.configure = configure};
@@ -199,38 +253,7 @@ int main(int argc, char **argv) {
   wl_surface_set_opaque_region(surface, overlay ? NULL : region);
   wl_region_destroy(region);
 
-  // Include row padding and leave XRGB's unused byte clear.
-  uint32_t pixels[3][5] = {0};
-  for (int y = 0; y < 3; y++)
-    for (int x = 0; x < 4; x++)
-      pixels[y][x] = interactive ? 0x0000ff00u : inset ? 0x00ff0000u : overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
-  if (client.geometry || client.tree) {
-    pixels[2][0] = 0x0000ff00u;
-    for (int y = 0; y < 2; y++)
-      for (int x = 0; x < 4; x++) pixels[y][x] = x < 2 ? 0x00ff0000u : 0x000000ffu;
-  }
-  FILE *file = tmpfile();
-  assert(file && fwrite(pixels, sizeof pixels, 1, file) == 1 && fflush(file) == 0);
-  struct wl_shm_pool *pool = wl_shm_create_pool(client.shm, fileno(file), sizeof pixels);
-  fclose(file);
-  if (interactive) {
-    client.window.compositor = client.compositor;
-    client.window.shell = client.shell;
-    client.window.role = role;
-    client.window.cursor = wl_compositor_create_surface(client.compositor);
-    client.window.cursor_buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0], WL_SHM_FORMAT_XRGB8888);
-    client.window.popup_buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0], WL_SHM_FORMAT_XRGB8888);
-  }
-  if (inset && !interactive) {
-    assert(client.subcompositor);
-    struct wl_surface *overhang = wl_compositor_create_surface(client.compositor);
-    struct wl_subsurface *sub = wl_subcompositor_get_subsurface(client.subcompositor, overhang, surface);
-    wl_subsurface_set_position(sub, 5, 0);
-    struct wl_buffer *pixel = wl_shm_pool_create_buffer(pool, 0, 1, 1, sizeof pixels[0],
-                                                        WL_SHM_FORMAT_XRGB8888);
-    wl_surface_attach(overhang, pixel, 0, 0);
-    wl_surface_commit(overhang);
-  }
+  struct wl_shm_pool *pool = fixture_pixels(&client, surface, role, inset, overlay);
   const struct wl_buffer_listener release = {.release = released};
   const struct wl_callback_listener frame = {.done = done};
   int maps = 0;
@@ -239,17 +262,17 @@ int main(int argc, char **argv) {
     maps++;
     assert(wl_display_roundtrip(display) >= 0 && client.configs == maps * 3 - 2);
     if (client.tree) {
-      exercise_tree(display, client.compositor, client.subcompositor, surface, pool, sizeof pixels[0]);
+      exercise_tree(display, client.compositor, client.subcompositor, surface, pool, sizeof(pixel_row));
       wl_display_disconnect(display);
       return 0;
     }
     xdg_toplevel_set_maximized(top);
     xdg_toplevel_unset_maximized(top);
     assert(wl_display_roundtrip(display) >= 0 && client.configs == maps * 3);
-    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, 4, client.geometry ? 2 : 3, sizeof pixels[0],
+    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, 4, client.geometry ? 2 : 3, sizeof(pixel_row),
         overlay ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
     wl_buffer_add_listener(buffer, &release, &client);
-    struct wl_buffer *unused = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0],
+    struct wl_buffer *unused = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof(pixel_row),
                                                            WL_SHM_FORMAT_XRGB8888);
     wl_buffer_add_listener(unused, &release, &client);
     wl_surface_attach(surface, unused, 0, 0);
@@ -259,7 +282,10 @@ int main(int argc, char **argv) {
       wl_surface_set_buffer_scale(surface, 2);
       wl_surface_damage_buffer(surface, 0, 0, 4, 2);
     }
-    wl_surface_attach(surface, buffer, offset, offset);
+    if (client.dual) {
+      assert(client.heads[1].x == client.heads[0].width);
+      wl_surface_attach(surface, buffer, client.heads[1].x - 2, 1);
+    } else wl_surface_attach(surface, buffer, offset, offset);
     wl_buffer_destroy(unused);
     wl_surface_damage(surface, 0, 0, 4, 3);
     wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
@@ -273,6 +299,14 @@ int main(int argc, char **argv) {
     puts("mapped");
     fflush(stdout);
     if (client.observe) {
+      while (wl_display_dispatch(display) >= 0) {}
+      return 0;
+    }
+    if (client.dual) {
+      wait_frames(&client, display);
+      puts("both presented");
+      assert(getchar() == 's');
+      xdg_toplevel_set_fullscreen(top, client.heads[1].output);
       while (wl_display_dispatch(display) >= 0) {}
       return 0;
     }

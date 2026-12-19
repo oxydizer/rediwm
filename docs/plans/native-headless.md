@@ -179,18 +179,26 @@ descriptor mode provides output only.
 
 Run `make -C tests/native_scene kms` for a simulated device. Reserve real
 modesets for a dedicated test seat with an independent recovery session.
-The current backend accepts a single connected connector and a compatible
-inactive CRTC. It chooses the preferred supported mode, uses the same
-desktop and scene as nested output, and copies into two XRGB8888 dumb
-buffers with the kernel's row pitch. It leaves both buffers untouched
-while a flip is pending and presents the newest accumulated scene after
-completion. A callback-only commit requests another flip. The output
-reports the monotonic kernel timestamp and sequence to presentation
-clients and disables the CRTC on shutdown.
+The backend requires inactive CRTCs. It assigns a distinct compatible
+controller to each connected monitor, preferring the panel's advertised
+mode. A flexible connector can move to a different controller to leave a
+required one free. The initial layout is a horizontal row at scale 1.
+Each monitor has a wl_output, two XRGB8888 scanout buffers with the
+kernel's row pitch, a flip sequence and a refresh interval. The desktop
+uses one shared scene and the primary monitor hosts the taskbar. Fullscreen
+requests can select an output. The largest visible intersection determines
+the default output and presentation feedback. The layout has at most 16
+heads, up to 4096 pixels per side per head and 33,554,432 pixels total.
 
-Physical seat qualification, display hotplug, multi-monitor layout,
+The compositor waits for all pending flips before copying another shared
+scene. This bounds memory but ties group pacing to the slowest head.
+Presentation feedback still follows the individual controller's timestamp
+and sequence. A callback-only commit requests another flip. Shutdown
+disables each active CRTC before releasing its scanout buffers.
+
+Physical seat qualification, display hotplug, saved monitor positions,
 per-device preferences, atomic planes and forced revocation recovery
-are outstanding. The simulated driver cannot establish physical parity.
+remain outstanding. The simulated driver cannot establish physical parity.
 
 ## Child protocol boundary
 
@@ -380,7 +388,10 @@ failures. A simulated libseat broker disabled the seat with a flip
 pending, checked resource release and then enabled it with a fresh file
 descriptor. Simulated libinput events also verified cursor pixels,
 keyboard modifiers, clicks, high-resolution wheel conversion and loss
-of a held modifier across pause. No physical modesetting device was used.
+of a held modifier across pause. Two simulated outputs at 60 and 75 Hz
+checked cross-output pixels, entry and leave, reverse-order flip completion
+and fullscreen presentation timing on the second output. No physical
+modesetting device was used.
 
 ### Next integration work
 

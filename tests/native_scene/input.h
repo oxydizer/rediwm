@@ -17,7 +17,12 @@ struct window_observer {
   bool commit, maximized;
 };
 void observe_input(struct wl_registry *registry, uint32_t global, uint32_t version, struct window_observer *window);
-struct wl_output *observe_output(struct wl_registry *registry, uint32_t global, uint32_t version);
+struct test_output {
+  struct wl_output *output;
+  int x, width;
+  char name[32];
+};
+struct wl_output *observe_output(struct wl_registry *, uint32_t, uint32_t, struct test_output *);
 void observe_membership(struct wl_surface *surface, struct wl_output *output);
 
 struct drop_target {
