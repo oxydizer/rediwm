@@ -14,24 +14,21 @@ pub const Options = struct {
 /// A `size`-wide circle with its top-left corner at `x`, `y`.
 pub fn paint(renderer: *Renderer, x: f32, y: f32, size: f32, opts: Options) void {
     const colors = renderer.palette orelse theme.global;
+    const boxes = @import("widget_toolkit").avatar.layout(x, y, size, opts.ring);
     renderer.fillRect(x, y, size, size, .{
         .color = colors.surface_hover,
-        .radius = size / 2,
-        .border_width = if (opts.ring) size / 80 else 0,
+        .radius = boxes.radius,
+        .border_width = boxes.border_width,
         .border_color = colors.dim,
     });
     if (opts.image) |image| {
-        // Inside the ring rather than over it.
-        const inset: f32 = if (opts.ring) size / 60 else 0;
-        const inner = size - 2 * inset;
-        renderer.drawImageCover(x + inset, y + inset, inner, inner, inner / 2, image);
+        const box = boxes.image;
+        renderer.drawImageCover(box.x, box.y, box.w, box.h, box.w / 2, image);
         return;
     }
-    const head = size * 0.28;
-    renderer.fillRect(x + (size - head) / 2, y + size * 0.21, head, head, .{ .color = colors.dim, .radius = head / 2 });
-    const body_w = size * 0.55;
-    const body_h = size * 0.29;
-    renderer.fillRect(x + (size - body_w) / 2, y + size * 0.55, body_w, body_h, .{ .color = colors.dim, .radius = body_h / 2 });
+    for ([_]paint_mod.ClipRect{ boxes.head, boxes.shoulders }) |box| {
+        renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = colors.dim, .radius = box.h / 2 });
+    }
 }
 
 test "an image is center-cropped into the circle" {
