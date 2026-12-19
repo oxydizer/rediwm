@@ -34,6 +34,14 @@ pub const Command = union(enum) {
 /// that would not land on the tile's side (a lone window becomes the first
 /// column, on the left; a quarter with no neighbor stays a full column).
 pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
+    return resolveSlot(toplevel, slot, false);
+}
+
+pub fn forBorderSlot(toplevel: *Toplevel, slot: Slot) ?Command {
+    return resolveSlot(toplevel, slot, true);
+}
+
+fn resolveSlot(toplevel: *Toplevel, slot: Slot, border: bool) ?Command {
     if (toplevel.minimized) return if (slot == .bottom) .restore else null;
     const wanted: snap.Layout = switch (slot) {
         .bottom => return .minimize,
@@ -53,7 +61,7 @@ pub fn forSlot(toplevel: *Toplevel, slot: Slot) ?Command {
     {
         return if (canTile(toplevel) and auto_tiling.stripColumnRestorePreview(toplevel) != null) .restore_strip_column else null;
     }
-    if (swaps.resolve(toplevel, slot)) |result| return switch (result) {
+    if (swaps.resolve(toplevel, slot, border)) |result| return switch (result) {
         .ready => |swap| .{ .swap = swap },
         .unavailable => null,
     };

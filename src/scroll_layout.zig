@@ -397,9 +397,9 @@ pub const Strip = struct {
         last: Key,
     };
 
-    /// Visible windows in the next occupied column, in cross-axis order.
-    /// Never look through an off-screen or covered column to find a swap.
-    pub fn adjacentWindows(strip: *const Strip, key: Key, side: Side) ?AdjacentWindows {
+    /// Eligible windows in the immediate occupied column, in cross-axis order.
+    /// The grid needs a visible preview; Border commands use strip adjacency.
+    pub fn adjacentWindows(strip: *const Strip, key: Key, side: Side, visible_only: bool) ?AdjacentWindows {
         const source = strip.getMember(key) orelse return null;
         if (!source.active or source.cover != .none) return null;
         const at = strip.locate(key) orelse return null;
@@ -415,7 +415,7 @@ pub const Strip = struct {
             if (cell.member.cover != .none) return null;
             const rect = cell.rect orelse continue;
             const start = @as(i64, axes.main(rect));
-            if (start >= view_end or start + axes.mainLen(rect) <= view_start) continue;
+            if (visible_only and (start >= view_end or start + axes.mainLen(rect) <= view_start)) continue;
             if (first == null) first = cell.member.key;
             last = cell.member.key;
         }
