@@ -1,4 +1,4 @@
-// Cursorless SHM image-copy sessions. Stage the exact submission in
+// SHM image-copy sessions. Stage the exact submission in
 // compositor memory. Publish to the client only on presentation and
 // after checking source lifetime and the lock guard again.
 #include <stdlib.h>
@@ -21,7 +21,7 @@ struct session {
   struct wl_resource *resource, *frame, *buffer;
   struct wl_listener buffer_destroyed;
   int width, height;
-  bool active, requested, done;
+  bool active, requested, done, paint_cursor;
   pixman_image_t *image;
   uint64_t ticket;
 };
@@ -143,14 +143,19 @@ uint64_t capture_submit(struct server *server, unsigned head) {
       failed(session, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
       continue;
     }
+    struct surface *target = session->source.window ? window(&session->source) : NULL;
     if (session->source.window) {
-      if (!compose_window(window(&session->source), session->image, box)) {
+      if (!target || !compose_window(target, session->image, box)) {
         failed(session, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
         continue;
       }
     } else {
       pixman_image_composite32(PIXMAN_OP_SRC, server->output, NULL, session->image,
                                box.x, box.y, 0, 0, 0, 0, box.width, box.height);
+    }
+    if (session->paint_cursor && !server->backend->paint_cursor(server, head, target, session->image)) {
+      failed(session, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+      continue;
     }
     if (!ticket) ticket = ++server->capture_ticket;
     session->ticket = ticket;
@@ -278,7 +283,7 @@ static void session_gone(struct wl_resource *resource) {
   retire(session);
 }
 
-static void new_session(struct wl_client *client, uint32_t id, const struct source *source) {
+static void new_session(struct wl_client *client, uint32_t id, const struct source *source, bool paint_cursor) {
   static const struct ext_image_copy_capture_session_v1_interface requests = {
     .destroy = destroy_request, .create_frame = create_frame};
   struct session *session = calloc(1, sizeof *session);
@@ -289,6 +294,11 @@ static void new_session(struct wl_client *client, uint32_t id, const struct sour
   struct rediwm_snap box;
   unsigned index;
   if (!source || !geometry(source, &box, &index)) return ext_image_copy_capture_session_v1_send_stopped(session->resource);
+  // A nested parent can own the theme cursor without exposing its pixels.
+  const struct native_output *backend = source->server->backend;
+  if (paint_cursor && (!backend || !backend->paint_cursor))
+    return ext_image_copy_capture_session_v1_send_stopped(session->resource);
+  session->paint_cursor = paint_cursor;
   session->source = *source;
   session->active = true;
   wl_list_insert(&source->server->captures, &session->link);
@@ -300,8 +310,7 @@ static void create_session(struct wl_client *client, struct wl_resource *manager
                            struct wl_resource *resource, uint32_t options) {
   if (options & ~EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS)
     return wl_resource_post_error(manager, EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_ERROR_INVALID_OPTION, "invalid option");
-  // Parent theme cursors are not necessarily available as pixels.
-  new_session(client, id, options ? NULL : wl_resource_get_user_data(resource));
+  new_session(client, id, wl_resource_get_user_data(resource), options != 0);
 }
 
 static void cursor_session(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
@@ -309,7 +318,7 @@ static void cursor_session(struct wl_client *client, struct wl_resource *resourc
     return wl_resource_post_error(resource, EXT_IMAGE_COPY_CAPTURE_CURSOR_SESSION_V1_ERROR_DUPLICATE_SESSION,
                                   "duplicate cursor session");
   wl_resource_set_user_data(resource, resource);
-  new_session(client, id, NULL);
+  new_session(client, id, NULL, false);
 }
 
 static void create_cursor(struct wl_client *client, struct wl_resource *manager, uint32_t id,

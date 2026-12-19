@@ -247,7 +247,7 @@ class Scanout:
         client.expect("mode NATIVE-2 320 256 192 75000")
         drain()
 
-    def check_capture(self, launch, env, driver, front):
+    def check_capture(self, launch, env, driver, front, source, arrow_color):
         def send(peer, command):
             peer.process.stdin.write(command + "\n")
             peer.process.stdin.flush()
@@ -258,13 +258,43 @@ class Scanout:
         self.complete()
         self.settle(front)
         client.expect("presented")
-        send(client, "window_capture")
+        # Device addition positions the one-pixel fixture arrow at the
+        # output center, inside the 200x150 red client at the origin.
+        source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+        front = self.event("queued")
+        self.complete()
+        front = self.settle(front)
+        center = (320 // 2, 240 // 2)
+        assert self.pixel(front, *center) == arrow_color
+
+        def check_pixel(command, expected, size):
+            send(client, command)
+            self.event("queued")
+            self.complete()
+            self.settle(front)
+            client.expect("ready " + size)
+            sample = f"{center[0]} {center[1]}"
+            send(client, "sample " + sample)
+            channels = " ".join(map(str, struct.pack("<I", expected)))
+            client.expect(f"pixel {sample} {channels}")
+
+        for command, color, size in (("capture", 0xffff0000, "320 240 1"),
+                                     ("capture cursor", arrow_color, "320 240 1"),
+                                     ("window_capture", 0xffff0000, "200 150 0")):
+            check_pixel(command, color, size)
+            send(client, "end_window_capture")
+            client.expect("ended window capture")
+            self.settle(front)
+        check_pixel("window_capture cursor", arrow_color, "200 150 0")
+
+        # Another window's cursor must not leak into a window-only stream.
+        cover = Observer(launch([driver.parent / "capture/client"],
+                                env=dict(env, CAPTURE_APP_ID="capture.cover", CAPTURE_GREEN="1")))
         self.event("queued")
         self.complete()
         self.settle(front)
-        client.expect("ready 200 150 0")
-        send(client, "sample 10 10")
-        client.expect("pixel 10 10 0 0 255 255")
+        cover.expect("presented")
+        check_pixel("next_frame", 0xffff0000, "200 150 0")
 
         # Keep the capture's flip outstanding, engage a client lock, then
         # complete that old flip. It must neither copy nor confirm coverage.
@@ -485,7 +515,7 @@ def run(binary, directory, scenario, driver, editor):
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
-        if scenario in ("input", "hotplug"):
+        if scenario in ("input", "hotplug", "capture"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
             theme = icons / "default/cursors"
@@ -493,7 +523,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if scenario in ("seat", "input", "hotplug", "sleep", "login"):
+        if scenario in ("seat", "input", "hotplug", "capture", "sleep", "login"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -557,7 +587,7 @@ def run(binary, directory, scenario, driver, editor):
             server.terminate()
             assert server.wait(timeout=6) == 0
         elif scenario == "capture":
-            display.check_capture(launch, env, driver, front)
+            display.check_capture(launch, env, driver, front, source, arrow_color)
             server.terminate()
             assert server.wait(timeout=6) == 0
         elif scenario == "flip":

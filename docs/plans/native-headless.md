@@ -427,7 +427,7 @@ A broker's exit does not change the privileges of clients it admitted.
 
 ## Native capture
 
-The desktop implements cursorless ext-image-copy-capture-v1 for SHM.
+The desktop implements ext-image-copy-capture-v1 for SHM.
 An output source reads that monitor's region of the composed image. A
 window source composites the selected mapping and its subsurfaces into
 a transparent buffer. Occluding windows, unrelated shell UI, and separate
@@ -438,8 +438,14 @@ the lock and source again before writing to the client's SHM.
 Only trusted clients or contexts granted the capture group see the
 managers. Foreign-window capture additionally requires the windows group.
 Click Stop sharing on the taskbar to terminate current sessions. Lock,
-seat suspension and loss of a source also retire sessions. Cursor sessions,
-cursor-inclusive requests and DMA-BUF destinations remain unsupported.
+seat suspension and loss of a source also retire sessions.
+
+KMS supports the paint-cursors option. The same painter handles scanout
+and capture, using physical output pixels or logical window coordinates.
+Window capture includes the cursor only if the selected mapping or one of
+its subsurfaces owns pointer focus. A nested parent may supply cursor
+shapes without their pixels, so nested cursor-inclusive requests stop.
+Separate cursor sessions and DMA-BUF destinations remain unsupported.
 There is no portal consent UI on this experimental target. Use a private
 runtime with trusted clients.
 

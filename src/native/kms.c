@@ -23,6 +23,7 @@ struct scanout {
   uint32_t handle, pitch, fb;
   uint64_t size;
   uint8_t *pixels;
+  pixman_image_t *target;
 };
 
 struct controller {
@@ -63,14 +64,22 @@ static bool allocate(struct controller *output, struct scanout *buffer) {
   void *pixels = mmap(NULL, buffer->size, PROT_READ | PROT_WRITE, MAP_SHARED, kms->fd, offset);
   if (pixels == MAP_FAILED) return false;
   buffer->pixels = pixels;
+  buffer->target = pixman_image_create_bits(PIXMAN_x8r8g8b8, width, height, pixels, buffer->pitch);
+  if (!buffer->target) return false;
   uint32_t handles[4] = {buffer->handle}, pitches[4] = {buffer->pitch}, offsets[4] = {0};
   return !drmModeAddFB2(kms->fd, width, height, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &buffer->fb, 0);
 }
 
 static void discard(struct kms *kms, struct scanout *buffer) {
   if (buffer->fb) drmModeRmFB(kms->fd, buffer->fb);
+  if (buffer->target) pixman_image_unref(buffer->target);
   if (buffer->pixels) munmap(buffer->pixels, buffer->size);
   if (buffer->handle) drmModeDestroyDumbBuffer(kms->fd, buffer->handle);
+}
+
+static bool paint_cursor(struct server *server, unsigned head, struct surface *window, pixman_image_t *target) {
+  struct kms *kms = server->backend->data;
+  return direct_input_cursor(kms->input, &server->heads[head], window, target);
 }
 
 static bool submit_output(struct controller *output) {
@@ -85,7 +94,7 @@ static bool submit_output(struct controller *output) {
                           (size_t)box.y * stride + box.x * 4;
   for (int y = 0; y < box.height; y++)
     memcpy(buffer->pixels + (size_t)y * buffer->pitch, pixels + (size_t)y * stride, box.width * 4);
-  if (!direct_input_cursor(kms->input, head, buffer->pixels, buffer->pitch)) return false;
+  if (!paint_cursor(server, output->index, NULL, buffer->target)) return false;
   if (!output->enabled) {
     if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
     output->front = 1 - output->front;
@@ -392,7 +401,8 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
   if ((!path && fd < 3) || (path && (fd != -1 || !*path)) || getenv("WAYLAND_SOCKET")) return 2;
   struct kms kms = {.fd = fd, .path = path, .host = host, .device_id = -1};
   const struct native_output backend = {.model = "KMS", .description = "RediWM KMS output",
-                                        .data = &kms, .start = start, .finish = finish};
+                                        .data = &kms, .start = start, .finish = finish,
+                                        .paint_cursor = paint_cursor};
   int result = run_server(socket, &backend);
   if (kms.fd >= 0) close(kms.fd);
   return result;

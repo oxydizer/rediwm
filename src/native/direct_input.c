@@ -306,11 +306,18 @@ failed:
   return NULL;
 }
 
-bool direct_input_cursor(struct direct_input *input, const struct output_head *head, void *pixels, uint32_t pitch) {
+bool direct_input_cursor(struct direct_input *input, const struct output_head *head,
+                         struct surface *window, pixman_image_t *target) {
   if (!input || !input->pointers) return true;
   struct seat *seat = input->seat;
   struct cursor *cursor = &seat->cursor;
   if (!cursor->inside || cursor->hidden) return true;
+  // A window capture cannot reveal another window's pointer or cursor image.
+  if (window) {
+    struct surface *hover = seat->hover;
+    while (hover && hover->parent) hover = hover->parent;
+    if (hover != window) return true;
+  }
   pixman_image_t *image = input->arrow, *mask = NULL;
   int x = input->settings.hotspot_x, y = input->settings.hotspot_y;
   int width = input->settings.width, height = input->settings.height;
@@ -326,16 +333,13 @@ bool direct_input_cursor(struct direct_input *input, const struct output_head *h
     y = cursor->y;
   }
   if (width <= 0 || height <= 0) return true;
-  struct rediwm_snap position = output_pixels(head, (struct rediwm_snap){
+  struct rediwm_snap position = {
       rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->x) - x),
-      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->y) - y), width, height});
-  position.x = rediwm_node_coordinate((int64_t)position.x - head->pixels.x);
-  position.y = rediwm_node_coordinate((int64_t)position.y - head->pixels.y);
-  pixman_image_t *target = pixman_image_create_bits(PIXMAN_x8r8g8b8,
-      head->pixels.width, head->pixels.height, pixels, pitch);
-  if (!target) return false;
-  bool ok = output_blit(image, mask, target, cursor->image ? &cursor->image->source_matrix : NULL,
-                        (struct rediwm_snap){0, 0, width, height}, position);
-  pixman_image_unref(target);
-  return ok;
+      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->y) - y), width, height};
+  struct rediwm_snap origin = window ? window_bounds(window) : head->pixels;
+  if (!window) position = output_pixels(head, position);
+  position.x = rediwm_node_coordinate((int64_t)position.x - origin.x);
+  position.y = rediwm_node_coordinate((int64_t)position.y - origin.y);
+  return output_blit(image, mask, target, cursor->image ? &cursor->image->source_matrix : NULL,
+                     (struct rediwm_snap){0, 0, width, height}, position);
 }

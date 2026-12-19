@@ -11,11 +11,13 @@
 
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server;
+struct surface;
 struct native_output {
   const char *model, *description;
   void *data;
   bool (*start)(struct server *);
   void (*finish)(struct server *);
+  bool (*paint_cursor)(struct server *, unsigned head, struct surface *window, pixman_image_t *);
 };
 
 struct server {

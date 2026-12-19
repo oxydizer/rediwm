@@ -357,6 +357,9 @@ checks the initial locked and unlocked reports, application input isolation,
 competing lock clients, fallback after client death and a queued lock at
 startup. Two overlapping clients compare captured output and isolated
 window pixels. The taskbar control is checked under contrasting themes.
+The simulated seat compares the themed cursor pixel in scanout and
+monitor and window captures, repeats both with cursor painting off, and
+checks that a covering window's cursor stays out of window capture.
 A held capture flip verifies lock revocation before client publication.
 The KMS fixture holds one controller's flip and checks that
 `locked` waits for it, then checks every pixel after the lock client exits.
