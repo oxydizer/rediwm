@@ -362,6 +362,24 @@ pub fn build(b: *std.Build) void {
     run_media_input.addArtifactArg(compositor);
     run_media_input.addArtifactArg(media_bus_test);
     b.step("test-media-input", "Qualify headless native media keys and MPRIS delivery").dependOn(&run_media_input.step);
+    const lifecycle = b.addExecutable(.{
+        .name = "desktop-properties-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/desktop_properties_fixture.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    lifecycle.root_module.addImport("rediwm", compositor.root_module);
+    lifecycle.root_module.addImport("c_gfx", c_headers.gfx);
+    const run_lifecycle = b.addSystemCommand(&.{"python3"});
+    run_lifecycle.addFileArg(b.path("tests/desktop_properties_lifecycle.py"));
+    run_lifecycle.addArtifactArg(lifecycle);
+    b.step("test-desktop-properties-lifecycle", "Check desktop Properties worker teardown").dependOn(&run_lifecycle.step);
+
 
 
     const msg_cli = b.addExecutable(.{

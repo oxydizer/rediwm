@@ -7,6 +7,9 @@ const log = std.log.scoped(.desktop);
 const a = std.heap.c_allocator;
 const Desktop = @import("embedded.zig").Desktop;
 
+const root = @import("root");
+pub const lifecycle: ?type = if (@hasDecl(root, "DesktopPropertiesFixture")) root.DesktopPropertiesFixture else null;
+
 /// Lazy initialization: no Properties threads until the first request.
 pub fn ensurePropertiesExecutor(self: *Desktop) !*@import("properties_executor.zig").Executor {
     if (self.properties_executor) |executor| return executor;
@@ -15,7 +18,7 @@ pub fn ensurePropertiesExecutor(self: *Desktop) !*@import("properties_executor.z
         errdefer a.destroy(owner);
         try owner.start();
         self.server.desktop_properties_reaper = owner;
-        if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+        if (lifecycle != null) {
             log.info("properties lifecycle: reaper created", .{});
         }
         break :blk owner;
@@ -24,7 +27,7 @@ pub fn ensurePropertiesExecutor(self: *Desktop) !*@import("properties_executor.z
     errdefer executor.retire();
     self.properties_wake = try self.server.wl_server.getEventLoop().addFd(*Desktop, executor.wake, .{ .readable = true }, propertiesWake, self);
     self.properties_executor = executor;
-    if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+    if (lifecycle != null) {
         log.info("properties lifecycle: event source registered", .{});
     }
     return executor;
@@ -42,7 +45,7 @@ pub fn retireProperties(self: *Desktop) void {
     }
     if (self.properties_executor) |executor| executor.retire();
     self.properties_executor = null;
-    if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+    if (had_executor and lifecycle != null) {
         log.info("properties lifecycle: event source removed and executor retired", .{});
     }
 }
@@ -57,7 +60,7 @@ pub fn startPropertiesSizes(self: *Desktop) void {
             reaper.releaseReservation();
             return;
         };
-        if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null) {
+        if (lifecycle != null) {
             pool.holdWorkerForLifecycleTest();
         }
         self.properties_sizes = pool;
@@ -72,16 +75,15 @@ pub fn propertiesWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
     while (executor.take()) |completion| {
         defer completion.deinit();
         const outcome = self.app.properties_dialog.accept(completion);
-        if (outcome == .ready and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+        if (outcome == .ready and lifecycle != null) {
             log.info("properties lifecycle: metadata ready", .{});
         }
         switch (outcome) {
             .stale => {},
             .permission_updated => self.app.invalidate(),
             .ready => {
-                const test_scan = self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null;
-                if (self.app.edit == .properties or test_scan) self.startPropertiesSizes();
-                if (test_scan and self.app.properties_dialog.state.?.sizes != null) {
+                if (self.app.edit == .properties or lifecycle != null) self.startPropertiesSizes();
+                if (lifecycle != null and self.app.properties_dialog.state.?.sizes != null) {
                     log.info("properties lifecycle: scanner started", .{});
                 }
                 self.app.invalidate();

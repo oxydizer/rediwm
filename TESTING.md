@@ -8,6 +8,11 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `python3 tests/desktop_properties_lifecycle.py` to build and run the
+noninstalled headless compositor fixture. Use `zig build
+test-desktop-properties-lifecycle -Doptimize=ReleaseSafe` to exercise the
+same worker teardown and cancellation paths in an optimized build.
+
 Run `python3 tests/start_menu.py` with Pillow and wl-clipboard installed to
 check Super+V, private history, PNG and file offers, and paste into Editor.
 Before opting in, the test pastes an unmarked one-shot offer with Ctrl+V.

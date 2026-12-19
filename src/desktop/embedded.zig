@@ -191,21 +191,9 @@ pub const Desktop = struct {
         errdefer self.timer.?.remove();
         self.external_notifications = .init(server.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse "");
         errdefer self.external_notifications.deinit();
-        // Explicit headless-test hook until the Properties menu submits requests.
-        // Use the real event-loop registration and retirement paths. "paused"
-        // leaves a queued metadata read for Desktop.destroy to cancel.
-        if (server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE")) |mode| {
-            if (std.mem.eql(u8, mode, "active") or std.mem.eql(u8, mode, "paused")) {
-                const executor = try self.ensurePropertiesExecutor();
-                errdefer self.retireProperties();
-                if (std.mem.eql(u8, mode, "paused")) {
-                    _ = c.pthread_mutex_lock(&executor.mutex);
-                    executor.paused = true;
-                    _ = c.pthread_mutex_unlock(&executor.mutex);
-                }
-                const fixture = server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") orelse "/";
-                try self.app.properties_dialog.open(executor, &.{fixture}, null);
-            }
+        if (embedded_properties.lifecycle) |fixture| {
+            errdefer self.retireProperties();
+            try fixture.open(self);
         }
         self.syncLayout();
         return self;
