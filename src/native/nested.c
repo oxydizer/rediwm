@@ -120,6 +120,7 @@ struct submission {
   struct server *server;
   struct wl_list link, feedback;
   struct wp_presentation_feedback *parent;
+  uint64_t lock_epoch;
 };
 
 static void finish_submission(struct submission *submission) {
@@ -138,13 +139,23 @@ static void parent_presented(void *data, struct wp_presentation_feedback *feedba
                              uint32_t seconds_hi, uint32_t seconds_lo, uint32_t ns,
                              uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
   struct submission *submission = data;
+  lock_presented(submission->server, submission->lock_epoch);
   presented(submission->server, &submission->feedback, seconds_hi, seconds_lo, ns,
             refresh, seq_hi, seq_lo, flags);
   finish_submission(submission);
 }
 
 static void parent_discarded(void *data, struct wp_presentation_feedback *feedback) {
-  finish_submission(data);
+  struct submission *submission = data;
+  struct server *server = submission->server;
+  bool retry = submission->lock_epoch && submission->lock_epoch == lock_ticket(server);
+  finish_submission(submission);
+  if (!retry) return;
+  struct nested *nested = server->backend->data;
+  struct submission *other;
+  wl_list_for_each(other, &nested->batches, link)
+    if (other->lock_epoch == lock_ticket(server)) return;
+  repaint(server);
 }
 
 static bool submit_feedback(struct server *server) {
@@ -153,13 +164,14 @@ static bool submit_feedback(struct server *server) {
   struct nested *nested = server->backend->data;
   struct wl_list pending;
   if (!sample_feedback(server, &pending, 0)) return false;
-  if (wl_list_empty(&pending)) return true;
+  if (wl_list_empty(&pending) && !lock_ticket(server)) return true;
   struct submission *submission = calloc(1, sizeof *submission);
   if (!submission) {
     discard_samples(&pending, false);
     return false;
   }
   submission->server = server;
+  submission->lock_epoch = lock_ticket(server);
   wl_list_init(&submission->feedback);
   wl_list_insert_list(&submission->feedback, &pending);
   wl_list_insert(&nested->batches, &submission->link);
@@ -218,7 +230,7 @@ static bool present(struct server *server) {
     if (!damage.width) {
       // A feedback request still needs a presentation opportunity even
       // when the client attached a new buffer with identical pixels.
-      if (!pending_feedback(server)) {
+      if (!lock_ticket(server) && !pending_feedback(server)) {
         nested->dirty = false;
         if (server->frame_pending && !request_frame(server)) return false;
         break;

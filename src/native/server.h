@@ -2,6 +2,7 @@
 #include "../surface_layout.h"
 #include "popup.h"
 #include "output.h"
+#include "lock.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
@@ -33,7 +34,11 @@ struct server {
   bool desktop_selected;
   uint64_t newest_window, windows_revision, focused_window, pending_focus;
   struct rediwm_snap work_area;
+  struct lock guard, *locker;
+  uint64_t lock_epoch;
+  bool presentation_available;
   struct seat *seat;
+  void (*reset_input)(struct seat *);
   struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
   bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
@@ -114,7 +119,10 @@ struct surface {
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id, last_active;
-  bool attached, constructed, blocked, cursor_role, drag_role;
+  bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
+  struct wl_resource *lock_surface;
+  struct output_head *lock_head;
+  struct rediwm_snap lock_size;
   void (*cursor_commit)(struct surface *, int32_t dx, int32_t dy);
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;

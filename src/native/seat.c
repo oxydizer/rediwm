@@ -108,7 +108,7 @@ void seat_desktop_ready(struct seat *seat) {
 
 static void focus(struct seat *seat, struct surface *target) {
   const struct desktop_host *host = seat->server->desktop_input;
-  bool desktop = host && seat->active && !target;
+  bool desktop = host && !seat->server->locker && seat->active && !target;
   if (seat->desktop_focus != desktop) {
     seat->desktop_focus = desktop;
     if (desktop) desktop_modifiers(seat);
@@ -127,7 +127,7 @@ static void focus(struct seat *seat, struct surface *target) {
     if (owns(resource, seat->focus)) wl_keyboard_send_leave(resource, leave, seat->focus->base);
   seat->focus = target;
   seat->input_count = seat->input_next = 0;
-  clipboard_focus(&seat->clipboard, target ? wl_resource_get_client(target->base) : NULL);
+  clipboard_focus(&seat->clipboard, target && !seat->server->locker ? wl_resource_get_client(target->base) : NULL);
   window_focus(seat->server, target);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);
@@ -135,8 +135,29 @@ static void focus(struct seat *seat, struct surface *target) {
   text_sync(seat);
 }
 
+static void sync_lock(struct seat *seat) {
+  if (!seat->buttons) {
+    struct surface *target = seat->inside ? surface_at(seat->server, seat->x, seat->y, &seat->sx, &seat->sy) : NULL;
+    hover(seat, target && target->root->lock_head ? target : NULL);
+  } else if (!mapped(seat->hover) || !seat->hover->root->lock_head ||
+             !surface_local(seat->hover, seat->x, seat->y, true, &seat->sx, &seat->sy)) {
+    hover(seat, NULL);
+  }
+  if (!mapped(seat->selected) || !seat->selected->lock_head) seat->selected = NULL;
+  if (!seat->selected) {
+    struct surface *surface;
+    wl_list_for_each(surface, &seat->server->surfaces, link)
+      if (surface->lock_head && mapped(surface)) {
+        seat->selected = surface;
+        break;
+      }
+  }
+  focus(seat, seat->active && seat->keymap >= 0 ? seat->selected : NULL);
+}
+
 static void sync_focus(struct seat *seat) {
   touch_sync(&seat->touch);
+  if (seat->server->locker) return sync_lock(seat);
   drag_sync(seat);
   if (seat->grab.target && !mapped(seat->grab.target)) seat->grab.target = NULL;
   // A disappearing grab owner must not redirect its releases to a sibling.
@@ -183,6 +204,12 @@ static void sync_focus(struct seat *seat) {
 
 bool seat_touch_focus(struct seat *seat, struct surface *target) {
   const struct desktop_host *host = seat->server->desktop_input;
+  if (seat->server->locker) {
+    if (!target || !target->root->lock_head) return false;
+    seat->selected = target->root;
+    sync_lock(seat);
+    return true;
+  }
   if (host && host->menu_open(host->context)) return false;
   struct surface *popup = grab_root(seat);
   if (popup && (!target || popup->root != target->root)) {
@@ -397,7 +424,7 @@ void seat_button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
   }
   if (pressed) {
     if (!seat->buttons) {
-      seat->desktop_grab = seat->server->desktop_input && seat->inside && !seat->hover;
+      seat->desktop_grab = !seat->server->locker && seat->server->desktop_input && seat->inside && !seat->hover;
       if (seat->hover || seat->desktop_grab) {
         seat->server->desktop_selected = seat->desktop_grab;
         seat->selected = seat->hover ? seat->hover->root : NULL;
@@ -481,7 +508,7 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
     }
     return;
   }
-  const struct desktop_host *host = seat->server->desktop_input;
+  const struct desktop_host *host = seat->server->locker ? NULL : seat->server->desktop_input;
   // Keep shell-only presses out of wl_keyboard.enter and suppress their
   // matching releases even when dismissal restores the child immediately.
   bool pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
@@ -685,6 +712,25 @@ static void bind_seat(struct wl_client *client, void *data, uint32_t version, ui
   wl_seat_send_capabilities(binding, seat->capabilities);
 }
 
+static void reset_input(struct seat *seat) {
+  seat->touch.emulating = false;
+  seat_touch_events.cancel(&seat->touch, NULL);
+  seat->buttons = seat->press_serial = 0;
+  seat->panel_hover = seat->panel_grab = seat->desktop_grab = seat->dismiss_grab = false;
+  seat->consumed_escape = false;
+  seat->keys.size = 0;
+  seat->activation = (struct activation){0};
+  seat->selected = NULL;
+  seat->server->pending_focus = 0;
+  hover(seat, NULL);
+  focus(seat, NULL);
+  drag_cancel(seat);
+  end_grab(seat, true);
+  struct surface *popup = grab_root(seat);
+  if (popup) popup_dismiss(popup);
+  desktop_motion(seat->server, 0, 0, false);
+}
+
 bool seat_init(struct server *server) {
   struct seat *seat = calloc(1, sizeof *seat);
   if (!seat) return false;
@@ -700,6 +746,7 @@ bool seat_init(struct server *server) {
   wl_list_init(&seat->pointers);
   wl_list_init(&seat->keyboards);
   server->seat = seat;
+  server->reset_input = reset_input;
   server->sync_focus = sync_focus;
   server->begin_grab = begin_grab;
   server->allow_popup = allow_popup;

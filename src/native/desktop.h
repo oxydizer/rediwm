@@ -30,6 +30,8 @@ struct input_settings {
 // The host retains its App and worker until the Wayland loop returns.
 struct desktop_host {
   void *context;
+  bool startup_locked;
+  void (*announce_lock)(void *context, bool locked);
   int (*start)(void *context, void *loop, void *server);
   void (*stop)(void *context);
   bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);

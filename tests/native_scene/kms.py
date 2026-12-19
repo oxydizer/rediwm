@@ -67,6 +67,32 @@ class Scanout:
                 self.complete(0)
 
         drain()
+        if self.scenario == "lock":
+            locker = Observer(launch([driver.parent / "security/fixture", "lock"], env=env))
+            queued()
+            self.complete(1)
+            assert not select.select([locker.process.stdout], [], [], .15)[0], "lock before primary flip"
+            self.complete(0)
+            locker.expect("locked")
+            drain()
+            locker.process.stdin.write("exit\n")
+            locker.process.stdin.flush()
+            assert locker.process.wait(timeout=5) == 0
+            left, right = queued()
+            for index, w, h in ((left, 320, 240), (right, 256, 192)):
+                # A disappearing client leaves fully opaque blanking
+                # across every active row, excluding scanout pitch padding.
+                pixels = self.image(index)
+                assert all(pixels[row * PITCH:row * PITCH + w * 4] == b"\x00\x00\x00\xff" * w
+                           for row in range(h)), "abandoned lock did not cover both heads"
+            self.complete(0)
+            self.complete(1)
+            drain()
+            self.server.terminate()
+            assert self.server.wait(timeout=5) == 0
+            assert {self.event("disabled"), self.event("disabled")} == {0, 1}
+            assert self.event("released") == 0
+            return
         client = Observer(launch([OUT / "native-scene/client", "dual"], env=env))
         client.expect("mapped")
         modes = [line for line in client.events if line.startswith("mode ")]
@@ -317,7 +343,7 @@ def run(binary, directory, scenario, driver):
 
         Observer(server).expect("ready native-kms")
         front = display.event("enabled")
-        if scenario in ("dual", "hotplug"):
+        if scenario in ("dual", "hotplug", "lock"):
             display.check_dual(launch, env, driver, monitor)
             assert not (root / child).exists()
             return
@@ -359,6 +385,10 @@ if __name__ == "__main__":
         pointer_dir = tmp / "pointer"
         pointer_dir.mkdir()
         compile_client(pointer_dir)
+        from wlr_protocols import compile_fixture
+        security_dir = tmp / "security"
+        security_dir.mkdir()
+        compile_fixture(security_dir)
         driver = tmp / "kms_fixture.so"
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
@@ -367,6 +397,6 @@ if __name__ == "__main__":
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "hotplug"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "hotplug", "lock"):
                 run(binary, suite, scenario, driver)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, dual displays, hotplug and unwind passed")

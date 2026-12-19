@@ -4,6 +4,7 @@ from seat import Observer, exercise, exercise_grabs
 import os
 from pathlib import Path
 import select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,9 +28,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/no-system-bus",
                XDG_RUNTIME_DIR=runtime, TMPDIR=runtime)
 
-    def launch(args, *, stderr=None, **extra):
+    def launch(args, *, stderr=None, pass_fds=(), **extra):
         process = stack.enter_context(subprocess.Popen(
-            args, env=dict(env, **extra), stderr=stderr, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+            args, env=dict(env, **extra), pass_fds=pass_fds, stderr=stderr, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
         stack.callback(stop_process, process)
         return process
 
@@ -58,7 +59,16 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if "--isolated" in sys.argv[2:]:
         from isolated import isolated_command
         command = isolated_command(out / app, runtime, parent, child)
-    server = launch(command, WAYLAND_DISPLAY="unused")
+    if "--security" in sys.argv:
+        reports, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        stack.enter_context(reports)
+        stack.enter_context(endpoint)
+        reports.settimeout(6)
+        server = launch(command, WAYLAND_DISPLAY="unused", REDIWM_SESSION_FD=str(endpoint.fileno()),
+                        pass_fds=(endpoint.fileno(),))
+        endpoint.close()
+    else:
+        server = launch(command, WAYLAND_DISPLAY="unused")
     assert select.select([server.stdout], [], [], 5)[0]
     assert server.stdout.readline().strip() == "ready " + child
     ipc.wait_for("window_mapped", app_id=app)
@@ -68,9 +78,35 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if "--security" in sys.argv:
         import security
         security.exercise(root, launch, child, out)
+        security.exercise_lock(root, launch, child, out, ipc, identity, reports)
         ipc.close_window(identity)
         assert server.wait(timeout=5) == 0
         assert not (root / child).exists()
+        # Queue the supervisor's recovery command before the new desktop
+        # starts. An external lock client cannot take over a built-in guard.
+        reports, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        stack.enter_context(reports)
+        stack.enter_context(endpoint)
+        reports.settimeout(6)
+        reports.sendall(b"lock")
+        recovered = launch(command, WAYLAND_DISPLAY="unused", REDIWM_SESSION_FD=str(endpoint.fileno()),
+                           pass_fds=(endpoint.fileno(),))
+        endpoint.close()
+        assert reports.recv(32) == b"locked"
+        assert recovered.stdout.readline().strip() == "ready " + child
+        ipc.wait_for("window_mapped", app_id=app)
+        window, = [item for item in ipc.get_windows() if item["app_id"] == app]
+        ipc.wait_for("window_geometry_settled", window_id=window["id"])
+        area = ipc.get_window_debug(window["id"])["client_box"]
+        refusal = Observer(launch([root / "registry/fixture", "lock"], WAYLAND_DISPLAY=child))
+        refusal.expect("finished")
+        assert refusal.process.wait(timeout=5) == 0
+        ipc.wait_for_frame()
+        assert ipc.sample_pixels(area["x"] + area["width"] // 2,
+                                 area["y"] + area["height"] // 2)["pixels"] == [0xff000000]
+        ipc.close_window(window["id"])
+        assert recovered.wait(timeout=5) == 0 and reports.recv(32) == b""
+        print("Native startup guard passed: supervisor recovery before first frame")
         sys.exit(0)
 
     def observe(mode):

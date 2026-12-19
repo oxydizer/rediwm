@@ -7,6 +7,7 @@ const ui = @import("ui");
 const kit = @import("app_kit");
 const settings = kit.settings;
 const config = @import("config");
+const session_activation = @import("session/activation.zig");
 const wl = kit.wayland.server.wl;
 const scopes = @import("session/app_scope.zig");
 const desktop = @import("desktop/app.zig");
@@ -124,6 +125,10 @@ const Host = struct {
         defer a.free(path);
         std.Io.Dir.cwd().access(self.io, path, .{}) catch return null;
         return config.loader.load(path, a, self.io, self.env) catch null;
+    }
+
+    fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
+        session_activation.reportLocked(from(context).env, locked);
     }
 
     fn allowGlobal(context: ?*anyopaque, engine: [*c]const u8, app: [*c]const u8, name: [*c]const u8) callconv(.c) bool {
@@ -386,6 +391,7 @@ const Host = struct {
 };
 
 pub fn main(init: std.process.Init) u8 {
+    session_activation.setSessionFdInheritance(init.minimal.environ, false);
     const args = init.minimal.args.vector;
     const kms = @import("native_options").kms;
     const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
@@ -400,6 +406,8 @@ pub fn main(init: std.process.Init) u8 {
     defer Host.deinit();
     const callbacks = native.struct_desktop_host{
         .context = &host,
+        .startup_locked = session_activation.takeLockRequest(host.env),
+        .announce_lock = Host.announceLock,
         .start = Host.start,
         .stop = Host.stop,
         .allow_global = Host.allowGlobal,

@@ -13,7 +13,7 @@ Build from the repository root with `make -C src/native`. This invokes Zig
 0.17 for the entry point and shared platform clock, a C11 compiler, pkg-config
 and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell,
 viewporter and presentation-time XML plus staging single-pixel-buffer, xdg-dialog, security-context,
-ext-foreign-toplevel-list and alpha-modifier XML.
+ext-foreign-toplevel-list, ext-session-lock and alpha-modifier XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
 or source checkout are needed. Only clients and the opt-in nested executable
@@ -52,7 +52,7 @@ SIGINT or SIGTERM, including between clients. While running, open
 atomic replacement contains 320 × 240 native-endian 0xAARRGGBB words,
 top row first, opaque black background. This file exposes all clients'
 pixels. Use only trusted test clients in a disposable runtime directory.
-There is no resource quota or lock integration. The desktop variants
+There is no resource quota or production login integration. The desktop variants
 support security-context listeners. This does not isolate clients that
 can open the main socket directly.
 
@@ -121,7 +121,7 @@ Launch rechecks the desktop file. Only a new window owned by the launched
 process can take focus automatically. Matching the app ID alone ends the
 busy indication. This compact menu currently lacks live catalog refresh,
 history, settings results and the production window cards. The settings
-host, notification area, lock policy and login integration are outstanding.
+host, notification area, built-in authentication and login integration are outstanding.
 
 ## Opt-in EGL/GLES rendering
 
@@ -226,6 +226,23 @@ desktop does not yet reload these rules or expose production IPC.
 A foreign handle tracks a single mapping. All observers receive the same
 identifier, and remapping the same surface creates a new identifier.
 A broker's exit does not change the privileges of clients it admitted.
+
+## Native client lock
+
+On the desktop, ext-session-lock-v1 requires presentation feedback. The
+native lock reports its state on the existing session channel, retires
+input grabs and activation grants, disconnects input-method focus and
+excludes normal scene leaves from both renderers. A nested lock waits
+for confirmation from the parent compositor. A KMS lock waits for every
+active controller to complete a covered flip. An old submission cannot
+confirm a newer lock.
+
+Client loss leaves an opaque guard. Only an abandoned client lock accepts
+another lock client. A queued supervisor lock request starts behind the
+guard before the first frame and cannot be taken over by a client. The
+native target has no built-in authentication UI or PAM recovery yet.
+A supervisor-restored guard therefore stays covered for the lifetime of
+this experimental process. Keep production login on the default backend.
 
 ## Child protocol boundary
 

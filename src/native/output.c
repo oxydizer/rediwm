@@ -17,6 +17,7 @@ static void send_mode(struct output_head *head, struct wl_resource *resource) {
 }
 
 void output_resized(struct server *server) {
+  lock_resize(server);
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link)
     if (surface->top && surface->phase != INITIAL && (surface->maximized || surface->fullscreen))
@@ -65,6 +66,7 @@ void output_membership(struct scene_view *view, uint32_t mask) {
 
 static void remove_head(struct output_head *head) {
   struct server *server = head->server;
+  lock_output_gone(head);
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
     output_membership(&surface->visual, surface->visual.outputs & ~(1u << head->index));

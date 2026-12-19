@@ -47,8 +47,11 @@ static void collect(struct rediwm_buffer *buffer, int x, int y, void *data) {
   if (view->surface) {
     struct rediwm_tree *root = buffer->node.parent;
     while (root->node.parent != &server->scene->tree) root = root->node.parent;
-    view->surface->root = root->node.data;
-  }
+    struct surface *owner = root->node.data;
+    if (server->locker && (!owner || !owner->lock_head)) return;
+    if (!server->locker && owner && owner->lock_role) return;
+    view->surface->root = owner;
+  } else if (server->locker) return;
   struct rediwm_item *item = &view->item;
   item->kind = view->surface ? REDIWM_ITEM_SURFACE : REDIWM_ITEM_BUFFER;
   item->enabled = true;
@@ -94,7 +97,7 @@ struct surface *surface_at(struct server *server, wl_fixed_t x, wl_fixed_t y, wl
 static void map_content(struct surface *surface) {
   // A newly created child remains detached until its parent's commit,
   // even when its own buffer has already been applied in desync mode.
-  bool attached = surface->top || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
+  bool attached = surface->top || surface->lock_head || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
   bool enabled = surface->base && surface->visual.buffer->image && attached && !surface->minimized;
   if (enabled && !surface->map_id && surface->top) {
     surface->map_id = ++surface->server->newest_window;
@@ -199,6 +202,8 @@ static bool apply(struct surface *surface, struct update *update) {
   rediwm_buffer_set_image(surface->visual.buffer, update->image);
   rediwm_buffer_set_dest_size(surface->visual.buffer, update->width, update->height);
   if (surface->top || surface->popup.parent) window_apply(surface, update);
+  if (surface->lock_head)
+    rediwm_node_set_position(&surface->tree->node, surface->lock_head->box.x, surface->lock_head->box.y);
   map_content(surface);
   rediwm_buffer_set_source(surface->visual.buffer, update->source);
   rediwm_buffer_set_transform(surface->visual.buffer, update->transform);
@@ -318,7 +323,7 @@ void tree_commit(struct surface *surface, bool dirty) {
   update->dirty = dirty || surface->children_dirty || update->window.ack.box.width;
   surface->children_dirty = false;
   if (surface->latest) update->image = pixman_image_ref(surface->latest);
-  if (!resolve_geometry(surface, update)) return discard(update);
+  if (!resolve_geometry(surface, update) || !lock_validate(surface, update)) return discard(update);
   if ((update->limited && !pixman_region32_copy(&update->input, &surface->pending_input)) ||
       !capture_children(surface, update)) {
     discard(update);
@@ -445,7 +450,7 @@ static void get_subsurface(struct wl_client *client, struct wl_resource *manager
     .place_below = place_below, .set_sync = set_sync, .set_desync = set_desync};
   struct surface *surface = wl_resource_get_user_data(base);
   struct surface *parent = wl_resource_get_user_data(parent_base);
-  if (surface->role || surface->cursor_role || surface->drag_role || surface->constructed || surface->subsurface)
+  if (surface->role || surface->lock_role || surface->cursor_role || surface->drag_role || surface->constructed || surface->subsurface)
     return wl_resource_post_error(manager, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface already has role");
   for (struct surface *ancestor = parent; ancestor; ancestor = ancestor->parent)
     if (ancestor == surface)

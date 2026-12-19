@@ -318,7 +318,11 @@ Run `make -C tests/native_scene security` with the desktop and
 `wlr_protocols.py` fixture prerequisites. It compares registry visibility
 on the main socket and two security-context listeners. It also checks
 that an authorized window list survives broker exit and that observers
-agree on window identity through unmap and remap.
+agree on window identity through unmap and remap. A private session socket
+checks the initial locked and unlocked reports, application input isolation,
+competing lock clients, fallback after client death and a queued lock at
+startup. The KMS fixture holds one controller's flip and checks that
+`locked` waits for it, then checks every pixel after the lock client exits.
 
 Run `make -C tests/native_scene toolkits` with the desktop-input prerequisites,
 GTK 3 with PyGObject, Qt 6 with PySide6 and the Qt Wayland plugin, and

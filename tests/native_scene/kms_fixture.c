@@ -50,7 +50,7 @@ drmModeResPtr drmModeGetResources(int fd) {
   scenario = getenv("REDIWM_TEST_KMS_CASE");
   drmModeResPtr result = calloc(1, sizeof *result);
   bool hotplug = !strcmp(scenario, "hotplug");
-  bool pair = !strcmp(scenario, "dual") || hotplug;
+  bool pair = !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));

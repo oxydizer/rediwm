@@ -112,7 +112,7 @@ static void sync_fields(struct seat *seat, struct text_input *changed) {
   struct text_relay *relay = &seat->text;
   struct text_input *input, *best = NULL;
   wl_list_for_each(input, &relay->inputs, link) {
-    struct surface *target = seat->focus;
+    struct surface *target = seat->server->locker ? NULL : seat->focus;
     if (target && (!target->base || wl_resource_get_client(target->base) != wl_resource_get_client(input->resource)))
       target = NULL;
     if (input->entered != target) {

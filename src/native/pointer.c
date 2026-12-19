@@ -93,7 +93,7 @@ static void warp(struct wl_client *client, struct wl_resource *manager, struct w
                  struct wl_resource *pointer, wl_fixed_t sx, wl_fixed_t sy, uint32_t serial) {
   struct seat *seat = wl_resource_get_user_data(pointer);
   struct surface *surface = wl_resource_get_user_data(base);
-  if (!seat->inside || !seat->hover || !surface->root || seat->hover->root != surface->root ||
+  if (seat->server->locker || !seat->inside || !seat->hover || !surface->root || seat->hover->root != surface->root ||
       seat->transfer || seat->grab.target || serial != seat->cursor.child_serial) return;
   wl_fixed_t x, y;
   if (!coordinates(surface, sx, sy, &x, &y)) return;
@@ -210,7 +210,7 @@ void pointer_sync(struct seat *seat) {
   relative_sync(seat);
   struct constraint *current = seat->protocols.active;
   struct constraint *wanted = NULL;
-  if (seat->inside && seat->active && seat->hover && seat->focus && seat->hover->root == seat->focus->root &&
+  if (!seat->server->locker && seat->inside && seat->active && seat->hover && seat->focus && seat->hover->root == seat->focus->root &&
       !seat->grab.target && !seat->transfer && !seat->touch.emulating)
     wanted = seat->hover->constraint;
   bool changed = wanted && allowed(wanted);

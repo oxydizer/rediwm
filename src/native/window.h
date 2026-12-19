@@ -35,6 +35,7 @@ void window_focus(struct server *, struct surface *);
 void window_close(struct surface *);
 bool window_fullscreen(const struct surface *surface);
 void window_configure(struct surface *surface);
+bool window_take_configure(struct surface *, uint32_t serial);
 void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial);
 void window_geometry(struct wl_client *client, struct wl_resource *resource,
                      int32_t x, int32_t y, int32_t width, int32_t height);

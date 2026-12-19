@@ -51,7 +51,7 @@ void cursor_set(struct wl_client *client, struct wl_resource *pointer, uint32_t 
   struct cursor *cursor = &seat->cursor;
   if (!authorized(cursor, client, serial)) return;
   struct surface *surface = resource ? wl_resource_get_user_data(resource) : NULL;
-  if (surface && (surface->role || surface->drag_role || surface->constructed || surface->was_child))
+  if (surface && (surface->role || surface->lock_role || surface->drag_role || surface->constructed || surface->was_child))
     return wl_resource_post_error(pointer, WL_POINTER_ERROR_ROLE, "surface already has a role");
   detach(cursor);
   cursor->hidden = !surface;

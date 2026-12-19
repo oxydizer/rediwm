@@ -33,7 +33,7 @@ struct controller {
   unsigned front;
   bool enabled, pending;
   struct wl_list feedback;
-  uint64_t sequence;
+  uint64_t sequence, lock_epoch;
 };
 
 struct kms {
@@ -97,6 +97,7 @@ static bool submit_output(struct controller *output) {
     discard_samples(&output->feedback, false);
     return false;
   }
+  output->lock_epoch = lock_ticket(server);
   output->pending = true;
   kms->pending++;
   return true;
@@ -136,6 +137,7 @@ static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, 
   uint32_t interval = rate ? 1000000000000ULL / rate : 0;
   presented(server, &output->feedback, 0, seconds, usec * 1000, interval, output->sequence >> 32,
             sequence, WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
+  if (!kms->pending) lock_presented(server, output->lock_epoch);
   if (!kms->pending && !server->render_idle && !kms->dirty) frame_ready(server);
 }
 
@@ -158,6 +160,7 @@ static bool enable_output(struct kms *kms) {
   int found = kms_discover(kms->fd, true, paths);
   if (!found && kms->started && kms->session) {
     output_layout(server, NULL, 0);
+    lock_presented(server, lock_ticket(server));
     repaint(server);
     return true;
   }

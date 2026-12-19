@@ -207,13 +207,13 @@ void start_drag(struct wl_client *client, struct wl_resource *device, struct wl_
   if (source && source->used)
     return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "source already used");
   if (source) source->used = true;
-  if (!seat->buttons || serial != seat->press_serial || !seat->hover || seat->hover->base != origin ||
+  if (seat->server->locker || !seat->buttons || serial != seat->press_serial || !seat->hover || seat->hover->base != origin ||
       seat->transfer || seat->grab.target || !seat_take_serial(seat, client, serial)) {
     if (resource) wl_data_source_send_cancelled(resource);
     return;
   }
   struct surface *image = icon ? wl_resource_get_user_data(icon) : NULL;
-  if (image && (image->role || image->cursor_role || image->was_child || image->constructed))
+  if (image && (image->role || image->lock_role || image->cursor_role || image->was_child || image->constructed))
     return wl_resource_post_error(device, WL_DATA_DEVICE_ERROR_ROLE, "drag icon already has a role");
   struct data_drag *drag = calloc(1, sizeof *drag);
   if (!drag) return wl_client_post_no_memory(client);

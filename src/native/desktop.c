@@ -134,7 +134,7 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     int fd = host->start(host->context, loop, server);
     if (fd < 0) return false;
     server->desktop_input = host;
-    if (!security_init(server) || !foreign_init(server)) return false;
+    if (!security_init(server) || !foreign_init(server) || !lock_init(server)) return false;
     desktop->timer = wl_event_loop_add_timer(loop, deadline, desktop);
     desktop->wake = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, worker_ready, desktop);
     if (!desktop->wake || !desktop->timer) return false;
@@ -219,7 +219,7 @@ void desktop_order(struct server *server) {
   struct desktop *desktop = server->desktop;
   if (!desktop || !desktop->panel.buffer) return;
   struct rediwm_node *panel = &desktop->panel.buffer->node;
-  bool visible = desktop->panel_visible;
+  bool visible = desktop->panel_visible && !server->locker;
   struct rediwm_node *node;
   wl_list_for_each_reverse(node, &server->scene->tree.children, link) {
     if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
@@ -242,7 +242,7 @@ void desktop_order(struct server *server) {
 }
 
 bool desktop_panel_motion(struct server *server, double x, double y, bool inside) {
-  if (!server->desktop_input) return false;
+  if (!server->desktop_input || server->locker) return false;
   const struct desktop_host *host = server->desktop_input;
   bool changed = false;
   bool hit = host->panel_motion(host->context, x, y,

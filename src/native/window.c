@@ -55,8 +55,7 @@ void window_focus(struct server *server, struct surface *target) {
   desktop_windows_changed(server);
 }
 
-void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {
-  struct surface *surface = wl_resource_get_user_data(resource);
+bool window_take_configure(struct surface *surface, uint32_t serial) {
   struct wl_array *serials = &surface->serials;
   struct window_configure *entry;
   wl_array_for_each(entry, serials) {
@@ -65,8 +64,13 @@ void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t
     serials->size -= (entry + 1 - (struct window_configure *)serials->data) * sizeof *entry;
     memmove(serials->data, entry + 1, serials->size);
     surface->phase = ACKED;
-    return;
+    return true;
   }
+  return false;
+}
+
+void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {
+  if (window_take_configure(wl_resource_get_user_data(resource), serial)) return;
   wl_resource_post_error(resource, XDG_SURFACE_ERROR_INVALID_SERIAL, "unexpected configure serial");
 }
 

@@ -49,7 +49,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
   request->committed = true;
   char name[TOKEN_BYTES * 2 + 1] = {0};
   struct seat *seat = request->seat;
-  if (native_activation_token(name, sizeof name) && request->seat_valid && request->source &&
+  if (native_activation_token(name, sizeof name) && !seat->server->locker && request->seat_valid && request->source &&
       request->source == seat->server->focused_window && seat_take_serial(seat, client, request->serial)) {
     struct activation *activation = &seat->activation;
     unsigned index = activation->next;
@@ -83,7 +83,7 @@ static void activate(struct wl_client *client, struct wl_resource *manager,
     if (activation->tokens[i].expires <= now || strcmp(name, activation->tokens[i].name)) continue;
     memset(&activation->tokens[i], 0, sizeof activation->tokens[i]);
     struct surface *target = wl_resource_get_user_data(base);
-    if (target->top && target->map_id && target->visual.buffer->image && !seat->buttons &&
+    if (!seat->server->locker && target->top && target->map_id && target->visual.buffer->image && !seat->buttons &&
         !popup_grab(seat->server)) seat_activate_window(seat, target);
     return;
   }

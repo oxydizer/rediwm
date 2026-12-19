@@ -54,6 +54,7 @@ static void update(struct handle *handle, struct surface *surface) {
 }
 
 static void announce(struct server *server, struct subscription *subscription) {
+  if (server->locker) return;
   static const struct ext_foreign_toplevel_handle_v1_interface requests = {.destroy = destroy_request};
   struct wl_client *client = wl_resource_get_client(subscription->resource);
   struct surface *surface;
@@ -75,6 +76,7 @@ static void announce(struct server *server, struct subscription *subscription) {
 }
 
 void foreign_sync(struct server *server) {
+  if (server->locker) return;
   struct handle *handle, *next;
   wl_list_for_each_safe(handle, next, &server->handles, link) {
     struct surface *surface;
