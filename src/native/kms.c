@@ -33,7 +33,7 @@ struct controller {
   unsigned front;
   bool enabled, pending;
   struct wl_list feedback;
-  uint64_t sequence, lock_epoch;
+  uint64_t sequence, lock_epoch, capture_ticket;
 };
 
 struct kms {
@@ -97,6 +97,7 @@ static bool submit_output(struct controller *output) {
     discard_samples(&output->feedback, false);
     return false;
   }
+  output->capture_ticket = capture_submit(server, output->index);
   output->lock_epoch = lock_ticket(server);
   output->pending = true;
   kms->pending++;
@@ -137,6 +138,7 @@ static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, 
   uint32_t interval = rate ? 1000000000000ULL / rate : 0;
   presented(server, &output->feedback, 0, seconds, usec * 1000, interval, output->sequence >> 32,
             sequence, WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
+  capture_presented(server, output->capture_ticket, 0, seconds, usec * 1000);
   if (!kms->pending) lock_presented(server, output->lock_epoch);
   if (!kms->pending && !server->render_idle && !kms->dirty) frame_ready(server);
 }
@@ -200,6 +202,7 @@ static bool enable_output(struct kms *kms) {
     wl_event_source_remove(server->render_idle);
     server->render_idle = NULL;
   }
+  server->capture_suspended = false;
   server->batch_frames = false;
   repaint(server);
   if (server->failed || !kms->outputs[0].enabled) return false;
@@ -213,6 +216,8 @@ static bool enable_output(struct kms *kms) {
 
 static void disable_output(struct kms *kms) {
   if (kms->fd < 0) return;
+  kms->server->capture_suspended = true;
+  desktop_stop_capture(kms->server);
   direct_input_stop(kms->input);
   kms->input = NULL;
   if (kms->events) wl_event_source_remove(kms->events);

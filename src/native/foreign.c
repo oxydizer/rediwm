@@ -22,6 +22,11 @@ struct handle {
   char *title, *app;
 };
 
+uint64_t foreign_handle_id(struct wl_resource *resource) {
+  struct handle *handle = wl_resource_get_user_data(resource);
+  return handle ? handle->id : 0;
+}
+
 static void handle_gone(struct wl_resource *resource) {
   struct handle *handle = wl_resource_get_user_data(resource);
   if (!handle) return;

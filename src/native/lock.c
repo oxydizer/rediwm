@@ -151,6 +151,7 @@ static void engage(struct server *server, enum lock_origin origin) {
   // determines whether the desktop is protected.
   server->desktop_input->announce_lock(server->desktop_input->context, true);
   server->locker = &server->guard;
+  desktop_stop_capture(server);
   server->guard = (struct lock){.origin = origin, .restore_id = server->focused_window};
   server->reset_input(server->seat);
   desktop_windows_changed(server);

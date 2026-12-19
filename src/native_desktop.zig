@@ -346,7 +346,7 @@ const Host = struct {
     fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
         const self = from(context);
         const open = self.bar.start.open;
-        const id = self.bar.button(code, pressed, &self.app.?);
+        const id = self.bar.button(self.server, code, pressed, &self.app.?);
         if (open != self.bar.start.open) self.keys.reset();
         return id;
     }

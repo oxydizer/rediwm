@@ -134,7 +134,7 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     int fd = host->start(host->context, loop, server);
     if (fd < 0) return false;
     server->desktop_input = host;
-    if (!security_init(server) || !foreign_init(server) || !lock_init(server)) return false;
+    if (!security_init(server) || !foreign_init(server) || !lock_init(server) || !capture_init(server)) return false;
     desktop->timer = wl_event_loop_add_timer(loop, deadline, desktop);
     desktop->wake = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, worker_ready, desktop);
     if (!desktop->wake || !desktop->timer) return false;

@@ -3,6 +3,7 @@
 #include "popup.h"
 #include "output.h"
 #include "lock.h"
+#include "capture.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
@@ -21,6 +22,9 @@ struct server {
   struct wl_list surfaces, popups, stack, output_bindings, transactions;
   struct wl_list contexts, subscriptions, handles;
   uint64_t generation;
+  struct wl_list captures;
+  uint64_t capture_epoch, capture_ticket;
+  bool capture_suspended;
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];
@@ -51,6 +55,7 @@ struct server {
   uint32_t presentation_clock;
 };
 
+bool compose_window(struct surface *, pixman_image_t *, struct rediwm_snap);
 void ready(struct server *server);
 void repaint(struct server *server);
 int run_server(const char *socket, const struct native_output *backend);

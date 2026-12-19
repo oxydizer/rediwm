@@ -62,6 +62,8 @@ struct desktop_host {
 int run_kms(int fd, const char *path, const char *socket, const struct desktop_host *host);
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
+bool desktop_capturing(void *server);
+void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);
 bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
 

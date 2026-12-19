@@ -36,6 +36,32 @@ static void layout_view(struct server *server, struct scene_view *view) {
   view->layout = valid ? layout : (struct surface_layout){0};
 }
 
+static bool composite(struct scene_view *view, pixman_image_t *target, int sx, int sy,
+                      int x, int y, int width, int height) {
+#ifdef REDIWM_NATIVE_GLES
+  if (!gles_materialize(view->buffer->image)) return false;
+#endif
+  pixman_image_composite32(PIXMAN_OP_OVER, view->buffer->image, view->mask, target,
+                           sx, sy, 0, 0, x, y, width, height);
+  return true;
+}
+
+// Capture only this window's committed content and subsurfaces. Sampling
+// the output here would include occluders, shell controls and popups.
+bool compose_window(struct surface *window, pixman_image_t *target, struct rediwm_snap box) {
+  struct scene_view *view;
+  wl_list_for_each(view, &window->server->stack, link) {
+    struct surface *surface = view->surface;
+    if (!surface || surface->root != window || !view->item.content.opacity) continue;
+    while (surface->parent) surface = surface->parent;
+    if (surface != window) continue;
+    int64_t x = (int64_t)view->box.x - box.x, y = (int64_t)view->box.y - box.y;
+    if (x >= box.width || y >= box.height || x <= -view->box.width || y <= -view->box.height) continue;
+    if (!composite(view, target, 0, 0, x, y, view->box.width, view->box.height)) return false;
+  }
+  return true;
+}
+
 static void software_frame(struct server *server) {
   uint32_t *pixels = pixman_image_get_data(server->output);
   int count = pixman_image_get_width(server->output) * pixman_image_get_height(server->output);
@@ -43,18 +69,14 @@ static void software_frame(struct server *server) {
   struct scene_view *view;
   wl_list_for_each(view, &server->stack, link) {
     if (!view->outputs || !view->item.content.opacity) continue;
-#ifdef REDIWM_NATIVE_GLES
-    if (!gles_materialize(view->buffer->image)) {
+    const struct surface_layout *layout = &view->layout;
+    if (!composite(view, server->output, layout->x, layout->y, view->box.x + (int)layout->x,
+                   view->box.y + (int)layout->y, layout->dest_width, layout->dest_height)) {
       fprintf(stderr, "native DMA-BUF readback failed\n");
       server->failed = 1;
       wl_display_terminate(server->display);
       return;
     }
-#endif
-    const struct surface_layout *layout = &view->layout;
-    pixman_image_composite32(PIXMAN_OP_OVER, view->buffer->image, view->mask, server->output,
-                             layout->x, layout->y, 0, 0, view->box.x + (int)layout->x,
-                             view->box.y + (int)layout->y, layout->dest_width, layout->dest_height);
   }
 }
 
@@ -98,6 +120,7 @@ void repaint(struct server *server) {
     if (!surface->root) output_membership(&surface->visual, 0);
   struct scene_view *view;
   wl_list_for_each(view, &server->stack, link) layout_view(server, view);
+  capture_sync(server);
   if (server->sync_focus) server->sync_focus(server->seat);
   // Input and output membership follow every applied commit. Only the
   // final visible state in this dispatch needs an output buffer.
@@ -497,6 +520,7 @@ int run_server(const char *socket, const struct native_output *backend) {
   snprintf(server.path, sizeof server.path, "%s.argb", socket);
   snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
   if (!backend && !lstat(server.path, &info)) return 1;
+  wl_list_init(&server.captures);
   wl_list_init(&server.surfaces);
   wl_list_init(&server.popups);
   wl_list_init(&server.stack);

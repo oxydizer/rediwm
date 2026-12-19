@@ -54,6 +54,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         assert desktop_binary
         rules = root / "security.toml"
         rules.write_text('[[sandbox_allow]]\napp_id = "org.example.List"\nengine = "org.rediwm.test"\nallow = ["windows"]\n')
+        palette = ("10284d", "f6df26") if "--contrast" in sys.argv else ("753264", "36ffad")
+        with rules.open("a") as settings:
+            settings.write(f'[taskbar_theme]\ndanger = "#{palette[0]}"\nwindow_close_fg = "#{palette[1]}"\n')
         env["REDIWM_CONFIG"] = str(rules)
     command = [desktop_binary or out / app, parent, child]
     if "--isolated" in sys.argv[2:]:
@@ -78,7 +81,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if "--security" in sys.argv:
         import security
         security.exercise(root, launch, child, out)
-        security.exercise_lock(root, launch, child, out, ipc, identity, reports)
+        security.exercise_lock(root, launch, child, out, ipc, identity, reports, palette)
         ipc.close_window(identity)
         assert server.wait(timeout=5) == 0
         assert not (root / child).exists()

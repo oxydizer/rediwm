@@ -13,7 +13,8 @@ Build from the repository root with `make -C src/native`. This invokes Zig
 0.17 for the entry point and shared platform clock, a C11 compiler, pkg-config
 and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell,
 viewporter and presentation-time XML plus staging single-pixel-buffer, xdg-dialog, security-context,
-ext-foreign-toplevel-list, ext-session-lock and alpha-modifier XML.
+ext-foreign-toplevel-list, ext-session-lock, ext-image-capture-source,
+ext-image-copy-capture and alpha-modifier XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
 or source checkout are needed. Only clients and the opt-in nested executable
@@ -226,6 +227,24 @@ desktop does not yet reload these rules or expose production IPC.
 A foreign handle tracks a single mapping. All observers receive the same
 identifier, and remapping the same surface creates a new identifier.
 A broker's exit does not change the privileges of clients it admitted.
+
+## Native capture
+
+The desktop implements cursorless ext-image-copy-capture-v1 for SHM.
+An output source reads that monitor's region of the composed image. A
+window source composites the selected mapping and its subsurfaces into
+a transparent buffer. Occluding windows, unrelated shell UI, and separate
+popup trees stay out of it. Feedback follows the actual presented frame.
+The compositor stages pixels privately until confirmation, then checks
+the lock and source again before writing to the client's SHM.
+
+Only trusted clients or contexts granted the capture group see the
+managers. Foreign-window capture additionally requires the windows group.
+Click Stop sharing on the taskbar to terminate current sessions. Lock,
+seat suspension and loss of a source also retire sessions. Cursor sessions,
+cursor-inclusive requests and DMA-BUF destinations remain unsupported.
+There is no portal consent UI on this experimental target. Use a private
+runtime with trusted clients.
 
 ## Native client lock
 

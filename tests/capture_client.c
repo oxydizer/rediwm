@@ -16,11 +16,13 @@
 #include "xdg-decoration-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include <assert.h>
-#include <drm/drm_fourcc.h>
 #include <fcntl.h>
+#ifndef CAPTURE_SHM_ONLY
+#include <drm/drm_fourcc.h>
 #include <gbm.h>
 #define WLR_USE_UNSTABLE
 #include <wlr/render/gles2.h>
+#endif
 #include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -73,15 +75,17 @@ static struct wl_buffer *shm_capture_buffer;
 
 static uint8_t dmabuf_device_bytes[32];
 static size_t dmabuf_device_len;
-static uint32_t dmabuf_format_code;
 struct capture_format { uint32_t fourcc; uint64_t modifier; };
 static struct wl_array capture_formats;
 static bool collect_formats;
 
+#ifndef CAPTURE_SHM_ONLY
+static uint32_t dmabuf_format_code;
 static struct gbm_device *gbm_dev;
 static int gbm_fd = -1;
 static struct gbm_bo *gbm_active_bo;
 static void *gbm_map_data;
+#endif
 
 static void top_configure(void *data, struct xdg_toplevel *top, int32_t w, int32_t h, struct wl_array *states) {
   (void)data; (void)top; (void)w; (void)h; (void)states;
@@ -416,6 +420,7 @@ static void cycle_window_sources(void) {
   puts("cycled window sources");
 }
 
+#ifndef CAPTURE_SHM_ONLY
 // The dmabuf_device event carries a raw dev_t. Real clients (and this one)
 // resolve it through sysfs rather than assuming a fixed render node, since
 // nothing in the protocol guarantees which node the compositor will name.
@@ -526,6 +531,8 @@ static void begin_capture_dmabuf(void) {
   printf("ready %u %u %u\n", buf_width, buf_height, dmabuf_format_code);
 }
 
+#endif
+
 // Report a color hash and the number of pixels distinct from the first
 // pixel. Ignore the unused X byte so changes track visible color only.
 static void summarize_region(unsigned x, unsigned y, unsigned w, unsigned h) {
@@ -592,7 +599,11 @@ int main(void) {
       char line[128];
       if (!fgets(line, sizeof(line), stdin)) break;
       if (!strncmp(line, "capture_dmabuf", 14)) {
+#ifdef CAPTURE_SHM_ONLY
+        abort();
+#else
         begin_capture_dmabuf();
+#endif
       } else if (!strncmp(line, "end_window_capture", 18)) {
         close_shm_session();
         ext_image_capture_source_v1_destroy(source);

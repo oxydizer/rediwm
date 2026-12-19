@@ -22,6 +22,7 @@ const a = std.heap.c_allocator;
 const Bar = @This();
 const start_button = @import("start_button.zig");
 const start_id = std.math.maxInt(u64);
+const capture_id = start_id - 1;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -47,6 +48,8 @@ const Chip = struct {
 
 start: @import("native_start.zig") = .{},
 start_box: Box = .{},
+capturing: bool = false,
+capture_box: Box = .{},
 logo: ?@import("../icon_service.zig").Entry = null,
 windows: std.ArrayList(native.struct_desktop_window) = .empty,
 chips: std.ArrayList(Chip) = .empty,
@@ -186,10 +189,22 @@ fn arrange(self: *Bar) void {
     const cid = @backingInt(items.Item.clock);
     widths[wid] = @as(f32, @floatFromInt(count)) * (if (side) @as(f32, @floatFromInt(layout.rowPitch())) else preferred) +
         (if (side) 0 else @as(f32, @floatFromInt(count -| 1)) * gap);
+    const share = @backingInt(items.Item.capture);
+    const label_width = ui.text.measureWidth(Taskbar.capture_label, .manrope, chip_text.capture_text_size, 1) catch 0;
+    const capture_width = layout.captureWidthFor(label_width, if (side) box.height else null);
+    if (self.capturing) widths[share] = @floatFromInt(if (side) band else capture_width);
     widths[cid] = if (side) @floatFromInt(band) else clock_width;
     const inset: f32 = @floatFromInt(metrics.startButtonGap());
     const end: f32 = @floatFromInt(Taskbar.edge_pad);
     const arranged = items.arrange(self.sections, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
+    self.capture_box = .{};
+    if (self.capturing) if (arranged.x[share]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        self.capture_box = if (side)
+            .{ .x = @divTrunc(box.height - capture_width, 2), .y = pos, .width = capture_width, .height = band }
+        else
+            .{ .x = pos, .width = capture_width, .height = box.height };
+    };
     self.start_box = .{};
     if (arranged.x[sid]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
@@ -232,6 +247,11 @@ pub fn dismiss(self: *Bar) void {
 }
 
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
+    const capturing = native.desktop_capturing(server);
+    if (self.capturing != capturing) {
+        self.capturing = capturing;
+        self.dirty = true;
+    }
     if (self.revision != revision) {
         self.refreshWindows(server) catch return false;
         self.revision = revision;
@@ -294,6 +314,7 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     const pixels = ptr[0..@intCast(width * height)];
     const radius = shape.effectiveRadius(ui.theme.global.taskbar_radius, @min(width, height));
     const look = shape.Look{ .width = @floatFromInt(width), .height = @floatFromInt(height), .radius = radius, .outline = ui.theme.global.taskbar_outline_width, .flush = shape.flush(self.output, self.box, radius, false), .top = self.position == .top, .side = if (self.position.vertical()) self.position else null };
+    const capture = self.capture_box;
     const start = self.start_box;
     const sample = start_button.Paint{ .hover = if (self.hover == start_id) 1 else 0, .open_amt = if (self.start.open or self.pressed == start_id) 1 else 0 };
     for (pixels, 0..) |*pixel, i| {
@@ -304,9 +325,15 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
             const py = y + 0.5 - @as(f32, @floatFromInt(start.y));
             color = raster.paintStartPixel(start.x, self.logo, sample, start.height, x + 0.5, py, 1, .all).over(color);
         }
+        if (capture.width > 0) {
+            const py = y + 0.5 - @as(f32, @floatFromInt(capture.y));
+            const press = if (self.pressed == capture_id) Taskbar.press_scale else 1;
+            color = Taskbar.paintCapturePixel(capture.height, if (self.hover == capture_id) 1 else 0, press, @floatFromInt(capture.x), @floatFromInt(capture.width), x + 0.5, py, 1).over(color);
+        }
         pixel.* = color.argb();
     }
     for (self.chips.items) |chip| try self.drawChip(chip, pixels);
+    if (capture.width > 0) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, 1);
     const area = self.clock_box;
     if (area.width > 0) {
         const time = std.mem.trimStart(u8, std.mem.sliceTo(&self.clock_time, 0), " ");
@@ -328,6 +355,7 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
         }
     };
     if (hit and self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
+    if (hit and self.capture_box.contains(local_x, local_y)) id = capture_id;
     changed.* = self.start.motion(x, y, inside) or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
@@ -335,7 +363,7 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
     return hit or (inside and self.start.open);
 }
 
-pub fn button(self: *Bar, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
+pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
     const primary = 0x110;
     if (code != primary) return 0;
     if (self.start.open) {
@@ -347,6 +375,10 @@ pub fn button(self: *Bar, code: u32, pressed: bool, app: *@import("../desktop/ap
     self.pressed = if (pressed) self.hover else 0;
     self.dirty = true;
     if (pressed or last != self.hover) return 0;
+    if (last == capture_id) {
+        native.desktop_stop_capture(server);
+        return 0;
+    }
     if (last != start_id) return last;
     self.start.show(app);
     self.layoutMenu();
@@ -360,6 +392,12 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
     const mem = arena.allocator();
     var controls: std.ArrayList(Inspection.Control) = .empty;
     const empty = Inspection.Rect{ .x = 0, .y = 0, .w = 0, .h = 0 };
+    if (self.visible and self.capture_box.width > 0) {
+        var capture = self.capture_box;
+        capture.x += self.box.x;
+        capture.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/capture", .rect = capture.rect() }) catch return;
+    }
     if (self.visible and self.start_box.width > 0) {
         var start = self.start_box;
         start.x += self.box.x;

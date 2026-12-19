@@ -160,6 +160,41 @@ class Scanout:
         assert {self.event("disabled"), self.event("disabled")} == {0, 1}
         assert self.event("released") == 0
 
+    def check_capture(self, launch, env, driver, front):
+        def send(peer, command):
+            peer.process.stdin.write(command + "\n")
+            peer.process.stdin.flush()
+
+        front = self.settle(front)
+        client = Observer(launch([driver.parent / "capture/client"], env=env))
+        self.event("queued")
+        self.complete()
+        self.settle(front)
+        client.expect("presented")
+        send(client, "window_capture")
+        self.event("queued")
+        self.complete()
+        self.settle(front)
+        client.expect("ready 200 150 0")
+        send(client, "sample 10 10")
+        client.expect("pixel 10 10 0 0 255 255")
+
+        # Keep the capture's flip outstanding, engage a client lock, then
+        # complete that old flip. It must neither copy nor confirm coverage.
+        send(client, "next_frame")
+        client.expect("requested frame")
+        self.event("queued")
+        locker = Observer(launch([driver.parent / "security/fixture", "lock"], env=env))
+        client.expect("failed 2")
+        if "stopped" not in client.events:
+            client.expect("stopped")
+        self.complete()
+        self.event("queued")
+        assert not select.select([locker.process.stdout], [], [], .15)[0]
+        self.complete()
+        locker.expect("locked")
+        self.settle(front)
+
     def check_input(self, client, source, commands, front, arrow_color):
         def inject(kind, first=0, second=0):
             source.sendall(struct.pack("=iii", ord(kind), first, second))
@@ -363,6 +398,10 @@ def run(binary, directory, scenario, driver):
             display.settle(front)
             server.terminate()
             assert server.wait(timeout=6) == 0
+        elif scenario == "capture":
+            display.check_capture(launch, env, driver, front)
+            server.terminate()
+            assert server.wait(timeout=6) == 0
         elif scenario == "flip":
             # The worker wakes the real desktop even if its initial
             # wallpaper already reached scanout before this process ran.
@@ -389,6 +428,10 @@ if __name__ == "__main__":
         security_dir = tmp / "security"
         security_dir.mkdir()
         compile_fixture(security_dir)
+        from capture_fixture import build_client as build_capture
+        capture_dir = tmp / "capture"
+        capture_dir.mkdir()
+        build_capture(capture_dir, shm_only=True)
         driver = tmp / "kms_fixture.so"
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
@@ -397,6 +440,6 @@ if __name__ == "__main__":
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "hotplug", "lock"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "hotplug", "lock", "capture"):
                 run(binary, suite, scenario, driver)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, dual displays, hotplug and unwind passed")

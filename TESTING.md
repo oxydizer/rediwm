@@ -321,7 +321,10 @@ that an authorized window list survives broker exit and that observers
 agree on window identity through unmap and remap. A private session socket
 checks the initial locked and unlocked reports, application input isolation,
 competing lock clients, fallback after client death and a queued lock at
-startup. The KMS fixture holds one controller's flip and checks that
+startup. Two overlapping clients compare captured output and isolated
+window pixels. The taskbar control is checked under contrasting themes.
+A held capture flip verifies lock revocation before client publication.
+The KMS fixture holds one controller's flip and checks that
 `locked` waits for it, then checks every pixel after the lock client exits.
 
 Run `make -C tests/native_scene toolkits` with the desktop-input prerequisites,
