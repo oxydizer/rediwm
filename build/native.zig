@@ -1,0 +1,38 @@
+//! Assemble the independent native C backend and the production Zig desktop.
+const std = @import("std");
+const support = @import("support.zig");
+
+pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool) void {
+    const archive = b.addSystemCommand(&.{ "make", "-C" });
+    archive.addDirectoryArg(b.path("src/native"));
+    archive.addArgs(&.{ "archive", if (gles) "renderer=gles" else "renderer=pixman" });
+    const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
+    for ([_][]const u8{
+        "native/Makefile",  "native/server.c",   "native/server.h",       "native/tree.c",
+        "native/pixels.c",  "native/viewport.c", "native/presentation.c", "native/desktop.c",
+        "native/desktop.h", "native/nested.c",   "native/seat.c",         "native/seat.h",
+        "node.c",           "node_core.h",       "node_attachment.h",     "scene_graph.h",
+        "scene_sector.h",   "surface_layout.h",  "surface_transform.h",
+    }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+    if (gles) {
+        for ([_][]const u8{
+            "native/gles.c",        "native/gles.h", "native/dmabuf.c",   "native/dmabuf.h",
+            "native/sync.c",        "native/sync.h", "scene_dma_image.h", "scene_program_build.h",
+            "scene_pass_uniform.h",
+        }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+        archive.addFileInput(b.path("tools/scene_shaders.py"));
+        archive.addDirectoryArg2(b.path("src/shaders"), .{ .prefix = "shader_dir=", .make_absolute = true });
+        inline for (.{ "egl", "glesv2", "libdrm" }) |lib| module.linkSystemLibrary(lib, .{});
+    }
+    module.addObjectFile(objects.path(b, "librediwm-native.a"));
+    module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
+    support.addWallpaperCodec(b, module);
+    support.addVolumes(b, module);
+    inline for (.{ "wayland-server", "wayland-client", "pixman-1", "librsvg-2.0", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
+    b.installArtifact(b.addExecutable(.{
+        .name = "rediwm-native-desktop",
+        .root_module = module,
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    }));
+}

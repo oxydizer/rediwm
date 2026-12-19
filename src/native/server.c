@@ -601,6 +601,7 @@ int run_server(const char *socket, struct nested *nested,
     if (!server.failed) wl_display_run(server.display);
     server.publish = NULL; // Suppress repaints while destroying clients.
     wl_display_destroy_clients(server.display);
+    desktop_finish(&server);
 #ifdef REDIWM_NATIVE_GLES
     gles_finish(server.graphics);
 #endif

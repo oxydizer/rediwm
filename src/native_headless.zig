@@ -1,5 +1,5 @@
 const std = @import("std");
-const clock = @import("platform/clock.zig");
+const clock = @import("platform").clock;
 
 pub export fn frame_time_ms() u32 {
     return @truncate(@as(u64, @intCast(clock.monotonicMs())));
@@ -10,7 +10,7 @@ pub export fn frame_time_ns() u64 {
 }
 
 pub export fn native_wake_fd() c_int {
-    return @import("platform/wake.zig").create() orelse -1;
+    return @import("platform").wake.create() orelse -1;
 }
 
 extern fn run_headless(socket: [*:0]const u8) c_int;

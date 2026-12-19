@@ -1,7 +1,9 @@
 # Native compositor migration
 
-Only the standalone prototype below exists on this branch. The desktop still
-uses wlroots. There is no production backend selector or new DRM path.
+The production session still uses wlroots. The independent executables share
+RediWM's node tree, projected scene items, input geometry and shader code.
+A separate nested target also runs the desktop App and filesystem worker.
+There is no production backend selector or native modesetting path.
 
 ## Run headless
 
@@ -70,6 +72,23 @@ buffers carry full-frame damage. Busy buffers remain untouched until release,
 with intermediate repaints coalesced in Pixman. Parent events and blocked
 writes share the child event loop. Window close, SIGINT and SIGTERM exit
 cleanly. Loss of the parent connection exits with an error.
+
+## Run the nested desktop
+
+From the root, `zig build -Dnative-desktop=pixman` builds
+`zig-out/bin/rediwm-native-desktop`. Select `-Dnative-desktop=gles` for the
+GLES variant. Both use the production Zig modules, fonts, shell icons,
+theme and wallpaper codec. These are host builds and require the desktop
+graphics development libraries and the native build tools above. The build
+returns before creating the wlroots module or probing it for Vulkan.
+
+Pass the same explicit parent and child names as the nested executable.
+Use a disposable HOME, XDG_RUNTIME_DIR, XDG_CONFIG_HOME, XDG_DATA_HOME,
+XDG_STATE_HOME and XDG_CACHE_HOME. Keep the parent inside this private
+runtime and remove any inherited host display or bus variables. The real
+desktop worker watches and writes user state, including icon positions.
+The scene draws a desktop buffer below client trees. This target has no
+taskbar, login integration, lock policy or session services.
 
 ## Opt-in EGL/GLES rendering
 

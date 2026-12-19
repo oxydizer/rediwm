@@ -1,0 +1,106 @@
+// Wayland event-loop adapter for the production desktop App. The desktop
+// owns one ordinary scene buffer beneath all client surfaces.
+#include <stdlib.h>
+#include "desktop.h"
+#include "server.h"
+
+struct desktop {
+  struct server *server;
+  const struct desktop_host *host;
+  struct scene_view view;
+  struct wl_event_source *wake, *timer, *idle;
+  bool inside;
+  double x, y;
+};
+
+static bool update(struct desktop *desktop, bool wake, bool *changed) {
+  struct server *server = desktop->server;
+  const struct desktop_host *host = desktop->host;
+  int width = pixman_image_get_width(server->output);
+  int height = pixman_image_get_height(server->output);
+  int delay = 0;
+  *changed = host->step(host->context, width, height, wake, &delay);
+  if (wl_event_source_timer_update(desktop->timer, delay) < 0) return false;
+  if (!*changed) return true;
+
+  pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, width, height, NULL, 0);
+  if (!image) return false;
+  bool ok = host->paint(host->context, pixman_image_get_data(image));
+  if (ok) {
+    struct rediwm_buffer *buffer = desktop->view.buffer;
+    rediwm_buffer_set_image(buffer, image);
+    rediwm_buffer_set_source(buffer, (struct rediwm_source_box){0, 0, width, height});
+    rediwm_buffer_set_dest_size(buffer, width, height);
+  }
+  pixman_image_unref(image);
+  return ok;
+}
+
+static int dispatch(struct desktop *desktop, bool wake) {
+  bool changed;
+  if (!update(desktop, wake, &changed)) {
+    desktop->server->failed = 1;
+    wl_display_terminate(desktop->server->display);
+  } else if (changed) repaint(desktop->server);
+  return 0;
+}
+
+static int deadline(void *data) {
+  return dispatch(data, false);
+}
+
+static int worker_ready(int fd, uint32_t mask, void *data) {
+  return dispatch(data, true);
+}
+
+static void pointer_idle(void *data) {
+  struct desktop *desktop = data;
+  desktop->idle = NULL;
+  dispatch(desktop, false);
+}
+
+void desktop_motion(struct server *server, double x, double y, bool inside) {
+  struct desktop *desktop = server->desktop;
+  if (!desktop || (desktop->inside == inside && (!inside || (desktop->x == x && desktop->y == y)))) return;
+  desktop->inside = inside;
+  desktop->x = x;
+  desktop->y = y;
+  desktop->host->motion(desktop->host->context, x, y, inside);
+  if (!desktop->idle)
+    desktop->idle = wl_event_loop_add_idle(wl_display_get_event_loop(server->display), pointer_idle, desktop);
+}
+
+bool desktop_configure(struct server *server, const struct desktop_host *host) {
+  if (!host) return true;
+  if (!server->desktop) {
+    struct desktop *desktop = calloc(1, sizeof *desktop);
+    if (!desktop) return false;
+    server->desktop = desktop;
+    desktop->server = server;
+    desktop->host = host;
+    struct rediwm_buffer *buffer = rediwm_buffer_create_bound(&server->scene->tree, NULL, NULL);
+    if (!buffer) return false;
+    desktop->view.buffer = buffer;
+    buffer->node.data = &desktop->view;
+    rediwm_node_lower_to_bottom(&buffer->node);
+    int fd = host->start(host->context);
+    if (fd < 0) return false;
+    struct wl_event_loop *loop = wl_display_get_event_loop(server->display);
+    desktop->timer = wl_event_loop_add_timer(loop, deadline, desktop);
+    desktop->wake = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, worker_ready, desktop);
+    if (!desktop->wake || !desktop->timer) return false;
+  }
+  bool changed;
+  return update(server->desktop, false, &changed);
+}
+
+void desktop_finish(struct server *server) {
+  struct desktop *desktop = server->desktop;
+  if (!desktop) return;
+  if (desktop->idle) wl_event_source_remove(desktop->idle);
+  if (desktop->wake) wl_event_source_remove(desktop->wake);
+  if (desktop->timer) wl_event_source_remove(desktop->timer);
+  if (desktop->view.buffer) rediwm_node_destroy(&desktop->view.buffer->node);
+  free(desktop);
+  server->desktop = NULL;
+}

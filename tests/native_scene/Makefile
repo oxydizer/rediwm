@@ -51,3 +51,10 @@ dmabuf: gles
 .PHONY: timelines
 timelines: gles
 	python3 outer.py ../../zig-out/native-gles --interop --dmabuf --timelines
+
+.PHONY: desktop
+desktop: nested
+	cd ../.. && zig build -Dnative-desktop=pixman --prefix zig-out/native-desktop-pixman
+	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop
+	cd ../.. && zig build -Dnative-desktop=gles --prefix zig-out/native-desktop-gles
+	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop

@@ -106,6 +106,8 @@ static void sync_focus(struct seat *seat) {
   // A disappearing grab owner must not redirect its releases to a sibling.
   if (!seat->buttons) hover(seat, pick(seat));
   else if (!mapped(seat->hover) || !local_point(seat, seat->hover, true)) hover(seat, NULL);
+  desktop_motion(seat->server, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
+                 seat->inside && !seat->hover && !seat->buttons);
   // Selection survives parent keyboard leave, but never child unmap.
   if (!mapped(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
@@ -136,6 +138,7 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial
   seat->inside = false;
   seat->buttons = 0;
   hover(seat, NULL);
+  desktop_motion(seat->server, 0, 0, false);
 }
 
 static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {

@@ -272,6 +272,12 @@ destroys the protocol proxies and verifies the release timeline before and
 after teardown. A separate client gets a frame while the first is waiting.
 This mode uses the device reported by compositor feedback.
 
+Run `make -C tests/native_scene desktop` with Pillow and the shared UI
+dependencies to build and run the optional nested desktop in both renderer
+modes. Its parent is the independent headless executable. Disposable
+desktop files exercise the production worker, wallpaper decoding, icon
+addition and removal, stacking, unmap and idle snapshot stability.
+
 Production keeps wlroots transforms, buffer lifetime, damage and pacing.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
 (headless GLES2 with a render node) for production coverage.

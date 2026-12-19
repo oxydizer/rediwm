@@ -85,6 +85,13 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
 
     outer = launch("rediwm-native-headless", "ready " + parent, parent)
     server = outer
+    if "--desktop" in sys.argv:
+        assert nested, "desktop test needs a private headless parent"
+        import desktop
+        desktop.check(Path(sys.argv[sys.argv.index("--desktop") + 1]).resolve(), path, env, launch, send, expect)
+        outer.terminate()
+        assert outer.wait(timeout=5) == 0
+        sys.exit(0)
     if nested:
         binary = "rediwm-native-nested"
         for args, environment in [

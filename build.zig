@@ -87,35 +87,6 @@ pub fn build(b: *std.Build) void {
     // src/wlr/pixman.zig. Neither has a package dependency.
     const xkbcommon = b.createModule(.{ .root_source_file = b.path("src/wlr/xkbcommon.zig") });
     const pixman = b.createModule(.{ .root_source_file = b.path("src/wlr/pixman.zig") });
-    // One header-backed module supplies every compositor wlroots binding.
-    const wlr_facade = b.createModule(.{
-        .root_source_file = b.path("src/wlr/wlr.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    wlr_facade.addImport("wayland", wayland);
-    wlr_facade.addImport("pixman", pixman);
-    wlr_facade.addImport("xkbcommon", xkbcommon);
-    wlr_facade.linkSystemLibrary("wlroots-0.20", .{});
-    wlr_facade.linkSystemLibrary("xcb", .{});
-    wlr_facade.linkSystemLibrary("xcb-xinput", .{});
-    // Keyboard.setLayoutGroup calls xkbcommon directly (xkb_state_update_latched_locked).
-    wlr_facade.linkSystemLibrary("xkbcommon", .{});
-    const wlr_c = support.cTranslation(b, target, optimize, b.path("src/wlr/c.h"), &.{"wlroots-0.20"});
-
-    // These public wlroots headers include protocol headers which wlroots
-    // does not install. Generate them from the same XML as our Zig bindings.
-    inline for (.{ "wlr-output-power-management-unstable-v1", "wlr-layer-shell-unstable-v1" }) |name| {
-        const run = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
-        run.addFileArg(b.path("protocol/" ++ name ++ ".xml"));
-        const header = run.addOutputFileArg(name ++ "-protocol.h");
-        wlr_c.addIncludePath(header.dirname());
-    }
-    wlr_facade.addImport("wlr_c", b.createModule(.{ .root_source_file = wlr_c.getOutput() }));
-
-    const wlroots = wlr_facade;
-
     // Module roots enforce one-way dependencies: shared code cannot import Server.
     const memory_mod = b.createModule(.{ .root_source_file = b.path("src/memory/allocator.zig"), .target = target, .optimize = optimize });
     // The OS-specific parts (children, file watching, own path): std only.
@@ -171,15 +142,6 @@ pub fn build(b: *std.Build) void {
     // theme is an installed pack (theme_pack.zig finds share/rediwm/themes).
     inline for (embedded_themes) |id| ui_mod.addAnonymousImport("theme-" ++ id, .{ .root_source_file = b.path("assets/themes/" ++ id ++ ".toml") });
     ui_mod.addImport("theme-packs-all", allThemePacks(b));
-    inline for (installed_themes) |id| {
-        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/themes/" ++ id ++ ".toml"), .prefix, "share/rediwm/themes/" ++ id ++ "/theme.toml").step);
-    }
-    inline for (.{ "blackout", "gold" }) |id| b.getInstallStep().dependOn(&b.addInstallDirectory(.{
-        .source_dir = b.path("assets/themes/" ++ id),
-        .install_dir = .prefix,
-        .install_subdir = "share/rediwm/themes/" ++ id,
-    }).step);
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/wallpapers/wallpaper-gold.png"), .prefix, "share/rediwm/themes/gold/wallpapers/wallpaper-gold.png").step);
     const dbus_mod = b.createModule(.{ .root_source_file = b.path("src/dbus/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     dbus_mod.addImport("wayland", wayland);
     dbus_mod.addImport("platform", platform_mod);
@@ -234,6 +196,70 @@ pub fn build(b: *std.Build) void {
     app_kit_mod.addImport("wayland", wayland);
     app_kit_mod.addImport("c_gfx", c_headers.gfx);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
+
+    if (b.option(enum { pixman, gles }, "native-desktop", "Build only the opt-in nested desktop with this renderer")) |renderer| {
+        const desktop_module = b.createModule(.{
+            .root_source_file = b.path("src/native_desktop.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        desktop_module.addImport("key_file", key_file_mod);
+        desktop_module.addImport("ui", ui_mod);
+        desktop_module.addImport("app_kit", app_kit_mod);
+        desktop_module.addImport("wayland", wayland);
+        desktop_module.addImport("i18n", i18n_mod);
+        desktop_module.addImport("config", config_mod);
+        desktop_module.addImport("dbus", dbus_mod);
+        desktop_module.addImport("memory", memory_mod);
+        desktop_module.addImport("platform", platform_mod);
+        desktop_module.addImport("install_paths", layout.options);
+        desktop_module.addImport("c", c_headers.libc);
+        desktop_module.addImport("c_gfx", c_headers.gfx);
+        desktop_module.addImport("c_png", c_headers.png);
+        desktop_module.addImport("xkbcommon", xkbcommon);
+        @import("build/native.zig").add(b, desktop_module, renderer == .gles, use_llvm);
+        return;
+    }
+
+    // One header-backed module supplies every compositor wlroots binding.
+    const wlr_facade = b.createModule(.{
+        .root_source_file = b.path("src/wlr/wlr.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    wlr_facade.addImport("wayland", wayland);
+    wlr_facade.addImport("pixman", pixman);
+    wlr_facade.addImport("xkbcommon", xkbcommon);
+    wlr_facade.linkSystemLibrary("wlroots-0.20", .{});
+    wlr_facade.linkSystemLibrary("xcb", .{});
+    wlr_facade.linkSystemLibrary("xcb-xinput", .{});
+    // Keyboard.setLayoutGroup calls xkbcommon directly (xkb_state_update_latched_locked).
+    wlr_facade.linkSystemLibrary("xkbcommon", .{});
+    const wlr_c = support.cTranslation(b, target, optimize, b.path("src/wlr/c.h"), &.{"wlroots-0.20"});
+
+    // These public wlroots headers include protocol headers which wlroots
+    // does not install. Generate them from the same XML as our Zig bindings.
+    inline for (.{ "wlr-output-power-management-unstable-v1", "wlr-layer-shell-unstable-v1" }) |name| {
+        const run = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
+        run.addFileArg(b.path("protocol/" ++ name ++ ".xml"));
+        const header = run.addOutputFileArg(name ++ "-protocol.h");
+        wlr_c.addIncludePath(header.dirname());
+    }
+    wlr_facade.addImport("wlr_c", b.createModule(.{ .root_source_file = wlr_c.getOutput() }));
+
+    const wlroots = wlr_facade;
+
+    inline for (installed_themes) |id| {
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/themes/" ++ id ++ ".toml"), .prefix, "share/rediwm/themes/" ++ id ++ "/theme.toml").step);
+    }
+    inline for (.{ "blackout", "gold" }) |id| b.getInstallStep().dependOn(&b.addInstallDirectory(.{
+        .source_dir = b.path("assets/themes/" ++ id),
+        .install_dir = .prefix,
+        .install_subdir = "share/rediwm/themes/" ++ id,
+    }).step);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/wallpapers/wallpaper-gold.png"), .prefix, "share/rediwm/themes/gold/wallpapers/wallpaper-gold.png").step);
 
     const theme_helper = b.addExecutable(.{
         .name = "rediwm-theme",

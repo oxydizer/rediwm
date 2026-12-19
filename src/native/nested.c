@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "seat.h"
+#include "desktop.h"
 #include "xdg-client.h"
 #include "presentation-protocol-client.h"
 
@@ -21,6 +22,7 @@ struct slot {
 
 struct nested {
   const char *parent;
+  const struct desktop_host *host;
   struct seat *seat;
   struct server *server;
   struct wp_presentation *presentation;
@@ -225,6 +227,10 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
   xdg_surface_ack_configure(role, serial);
   bool initial = !nested->configured;
   nested->configured = true;
+  if (!desktop_configure(server, nested->host)) {
+    fail(server);
+    return;
+  }
   repaint(server);
   if (initial && !server->failed) ready(server);
 }
@@ -306,7 +312,7 @@ static void create_window(void *data, struct wl_callback *sync, uint32_t serial)
   xdg_surface_add_listener(nested->role, &role, server);
   xdg_toplevel_add_listener(nested->top, &top, server);
   xdg_toplevel_set_title(nested->top, "RediWM Native");
-  xdg_toplevel_set_app_id(nested->top, "rediwm-native-nested");
+  xdg_toplevel_set_app_id(nested->top, nested->host ? "rediwm-native-desktop" : "rediwm-native-nested");
   wl_surface_commit(nested->surface);
 }
 
@@ -371,11 +377,11 @@ static void finish(struct nested *nested) {
   }
 }
 
-int run_nested(const char *parent, const char *socket) {
+int run_nested(const char *parent, const char *socket, const struct desktop_host *host) {
   if (!*parent || strchr(parent, '/') || !strcmp(parent, socket) || getenv("WAYLAND_SOCKET")) {
     fprintf(stderr, "require distinct parent and child socket basenames and unset WAYLAND_SOCKET\n");
     return 2;
   }
-  struct nested nested = {.parent = parent};
+  struct nested nested = {.parent = parent, .host = host};
   return run_server(socket, &nested, start, finish);
 }

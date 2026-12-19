@@ -15,6 +15,7 @@ struct server {
   int failed;
   struct nested *nested;
   struct graphics *graphics;
+  struct desktop *desktop;
   struct seat *seat;
   void (*sync_focus)(struct seat *);
   bool (*publish)(struct server *);
@@ -116,3 +117,8 @@ void take_feedback(struct server *server, struct wl_list *list);
 void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi, uint32_t seconds_lo,
                uint32_t ns, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags);
 void snapshot_presented(struct server *server);
+
+struct desktop_host;
+bool desktop_configure(struct server *server, const struct desktop_host *host);
+void desktop_motion(struct server *server, double x, double y, bool inside);
+void desktop_finish(struct server *server);
