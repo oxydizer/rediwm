@@ -9,6 +9,7 @@ import sys
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, ROOT
 from files_browser import wait_for
+from ui_driver import UIDriver
 
 
 def run(scale):
@@ -38,7 +39,7 @@ def run(scale):
                    XDG_CACHE_HOME=str(tmp / "cache"), XDG_STATE_HOME=str(tmp / "state"), REDIWM_CONFIG=str(config),
                    WLR_BACKENDS="headless", REDIWM_FILES_DEVICES="0", WLR_HEADLESS_OUTPUTS="1",
                    WLR_RENDERER=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
-                   REDIWM_SCALE=str(scale), DBUS_SESSION_BUS_ADDRESS="")
+                   REDIWM_SCALE=str(scale), DBUS_SESSION_BUS_ADDRESS="", REDIWM_IPC_AUTOMATION="1")
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("REDIWM_SOCKET", None)
         processes = []
@@ -55,6 +56,7 @@ def run(scale):
             sock = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
             display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
             with IPCClient(sock) as ipc:
+                ui = UIDriver(ipc)
                 def windows(app):
                     return [w for w in ipc.get_windows() if w["app_id"] == app]
 
@@ -166,13 +168,20 @@ def run(scale):
                 key(33, ctrl=True)
                 ipc.action('type_text', {"text": ".png"})
                 key(28)
-                file_box = ipc.get_window_debug(file_win["id"])["client_box"]
-                click_client(file_win, file_box["width"] - 152, 80)
-                key(108)
-                key(28)
+                ui.client_click(file_win, "sort")
+                ui.wait_client(file_win, lambda s: (s.get("menu") or {}).get("kind") == "sort",
+                               what="the Files Sort menu")
+                ui.client_click(file_win, {"menu": "name_desc"})
+                sorted_first = "f quote'\nline.png"
+                ui.wait_client(file_win, lambda s: s.get("entries") and
+                               s["entries"][0].get("name") == sorted_first,
+                               what="the descending filtered list")
                 key(102)
+                ui.wait_client(file_win, lambda s: any(
+                    e.get("name") == sorted_first and e.get("selected") for e in s.get("entries", [])),
+                    what="Home to select the first descending result")
                 key(57)
-                sorted_win = expect_title("f quote'\nline.png")
+                sorted_win = expect_title(sorted_first)
                 assert "(1/5)" in sorted_win["title"], sorted_win
                 key(106)
                 expect_title("e palette.png")
