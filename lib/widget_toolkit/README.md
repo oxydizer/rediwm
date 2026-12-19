@@ -27,3 +27,7 @@ exe.root_module.addImport("widget_toolkit", toolkit.module("widget_toolkit"));
 Use `@import("widget_toolkit")` for `Rect` and `dialog_footer`. Pin a revision:
 the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.
+
+The `toggle` module places an on/off switch thumb for flat and shaded
+controls. The host supplies the track box and animation position; it keeps
+its own colors, focus, timing, and reduced-motion policy.
