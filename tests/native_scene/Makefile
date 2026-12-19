@@ -73,3 +73,8 @@ touch: desktop
 .PHONY: clean-build
 clean-build:
 	python3 clean_build.py
+
+.PHONY: toolkits
+toolkits: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --toolkits
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --toolkits

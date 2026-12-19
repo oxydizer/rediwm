@@ -135,6 +135,9 @@ static void set_selection(struct wl_client *client, struct wl_resource *device,
                           struct wl_resource *resource, uint32_t serial) {
   struct clipboard *clipboard = wl_resource_get_user_data(device);
   struct selection_source *source = resource ? wl_resource_get_user_data(resource) : NULL;
+  // GTK 3 repeats set_selection after announcing SAVE_TARGETS. The
+  // current source already owns the selection. Do not cancel or regrant it.
+  if (source && source == clipboard->source) return;
   if (source && (source->used || source->drag))
     return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "selection source already used");
   if (source) source->used = true;

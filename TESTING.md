@@ -306,6 +306,11 @@ overhang, nested picking, slide constraints and parent unmap.
 Video also enters fullscreen and restores its
 original size before timed playback.
 
+Run `make -C tests/native_scene toolkits` with the desktop-input prerequisites,
+GTK 3 with PyGObject, Qt 6 with PySide6 and the Qt Wayland plugin, and
+GTK 4 Zenity. The private parent switches between native GTK and Qt clients
+for a two-way clipboard transfer, then types into a real Zenity dialog.
+
 Run `make -C tests/native_scene touch` after a Debug build with the
 `touch_mapping.py` prerequisites. Only the private production headless
 parent loads the simulated input device. The standalone nested compositor

@@ -87,10 +87,19 @@ def picture(ipc, identity, root):
         return image.crop((x, y, x + round(area["w"]), y + round(area["h"]))).convert("RGB")
 
 
-def select_all(ipc):
+def control(ipc, code):
     ipc.key(29, True)
-    ipc.key_down_up(30)
+    ipc.key_down_up(code)
     ipc.key(29, False)
+
+
+def window_controls(ui, identity):
+    return [item for item in ui.client_snapshot(identity)["toolbar"]
+            if item["id"].startswith("taskbar/window/")]
+
+
+def window_ids(ui, identity):
+    return {item["id"] for item in window_controls(ui, identity)}
 
 
 def exercise_input(ipc, identity, client, root, launch, parent):
@@ -110,9 +119,9 @@ def exercise_input(ipc, identity, client, root, launch, parent):
     original.write_bytes(b"desktop input fixture")
     wait_for(lambda: picture(ipc, identity, root) != blank, "file did not appear after worker wake", timeout=5)
 
-    select_all(ipc)
+    control(ipc, 30)
     ipc.key_down_up(60)  # F2
-    select_all(ipc)
+    control(ipc, 30)
     ipc.key_down_up(48)  # b
     # Switch to the parent fixture's Latin American keymap. A dead acute
     # followed by A must arrive as one composed character on the desktop.
@@ -151,7 +160,7 @@ def launch_calculator(ipc, identity, root, binary):
     blank = picture(ipc, identity, root)
     entry.rename(destination)
     wait_for(lambda: picture(ipc, identity, root) != blank, "launcher did not appear", timeout=5)
-    select_all(ipc)
+    control(ipc, 30)
     ipc.key_down_up(28)  # Enter opens the selected launcher.
     return destination
 
@@ -160,12 +169,8 @@ def exercise_taskbar(ipc, identity, client):
 
     ui = UIDriver(ipc)
 
-    def window_controls():
-        snapshot = ui.client_snapshot(identity)
-        return [control for control in snapshot["toolbar"] if control["id"].startswith("taskbar/window/")]
-
-    wait_for(lambda: len(window_controls()) == 1, "missing taskbar control for the single client", timeout=5)
-    chip, = window_controls()
+    wait_for(lambda: len(window_controls(ui, identity)) == 1, "missing taskbar control for the single client", timeout=5)
+    chip, = window_controls(ui, identity)
     assert chip["enabled"] and chip["rect"]["w"] > 0 and chip["rect"]["h"] > 0, chip
     ui.client_click(identity, chip["id"])
     client.expect("blur")
@@ -223,14 +228,10 @@ def exercise_start(ipc, identity, client):
     ipc.key_down_up(28)
     client.expect("focus 0")  # Enter closes the menu.
     client.expect("blur")  # The directly launched process took focus.
-    wait_for(lambda: len([control for control in ui.client_snapshot(identity)["toolbar"]
-                          if control["id"].startswith("taskbar/window/")]) == 2,
+    wait_for(lambda: len(window_controls(ui, identity)) == 2,
              "Start did not map a second window", timeout=5)
-    ipc.key(29, True)
-    ipc.key_down_up(16)
-    ipc.key(29, False)
-    wait_for(lambda: len([control for control in ui.client_snapshot(identity)["toolbar"]
-                          if control["id"].startswith("taskbar/window/")]) == 1,
+    control(ipc, 16)
+    wait_for(lambda: len(window_controls(ui, identity)) == 1,
              "the newly launched app did not get keyboard focus", timeout=5)
     # A fast exit can return focus before Ctrl is released. Drain that
     # transition through an explicit input round trip on the old window.
@@ -255,40 +256,31 @@ def exercise_clipboard(ipc, identity, root, launch, child, binary):
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
 
-    def windows():
-        return {item["id"] for item in ui.client_snapshot(identity)["toolbar"]
-                if item["id"].startswith("taskbar/window/")}
-
     def editor(path):
         # Editor forwards another open in the same runtime to its primary.
         runtime = root / ("runtime-" + path.stem)
         runtime.mkdir(mode=0o700)
-        before = windows()
+        before = window_ids(ui, identity)
         process = launch([binary, path], XDG_RUNTIME_DIR=str(runtime), XDG_STATE_HOME=str(runtime / "state"),
                          WAYLAND_DISPLAY=str(root / child))
-        added = wait_for(lambda: windows() - before, f"Editor did not map for {path.name}", timeout=6)
+        added = wait_for(lambda: window_ids(ui, identity) - before, f"Editor did not map for {path.name}", timeout=6)
         control, = added
         return process, control
 
-    def shortcut(code):
-        ipc.key(29, True)
-        ipc.key_down_up(code)
-        ipc.key(29, False)
-
-    wait_for(lambda: not windows(), "unexpected clients before clipboard test")
+    wait_for(lambda: not window_ids(ui, identity), "unexpected clients before clipboard test")
     source = root / "source.txt"
     target = root / "target.txt"
     content = "Native clipboard — café 雪\n" * 4096
     source.write_text(content)
     target.write_text("replace me")
     owner, owner_chip = editor(source)
-    shortcut(30)  # Select all
-    shortcut(46)  # Copy
+    control(ipc, 30)  # Select all
+    control(ipc, 46)  # Copy
     receiver, receiver_chip = editor(target)
     ui.client_click(identity, receiver_chip)
-    shortcut(30)
+    control(ipc, 30)
     before = picture(ipc, identity, root)
-    shortcut(47)  # Paste through the offered UTF-8 pipe
+    control(ipc, 47)  # Paste through the offered UTF-8 pipe
 
     # Another shortcut cancels an outstanding Editor paste. Wait for the
     # large block of text to appear, ignoring caret and selection changes.
@@ -299,12 +291,12 @@ def exercise_clipboard(ipc, identity, root, launch, child, binary):
         return sum(diff.convert("L").histogram()[1:]) > min_text_pixels
 
     wait_for(filled, "Editor did not paint the pasted text", timeout=6)
-    shortcut(31)
+    control(ipc, 31)
     wait_for(lambda: target.read_bytes() == source.read_bytes(), "cross-process Editor clipboard did not match", timeout=6)
     owner.terminate()
     owner.wait(timeout=5)
-    wait_for(lambda: owner_chip not in windows(), "clipboard owner did not unmap")
-    shortcut(17)  # Close the saved receiver after source destruction.
+    wait_for(lambda: owner_chip not in window_ids(ui, identity), "clipboard owner did not unmap")
+    control(ipc, 17)  # Close the saved receiver after source destruction.
     assert receiver.wait(timeout=5) == 0
-    wait_for(lambda: not windows(), "clipboard receiver did not unmap")
+    wait_for(lambda: not window_ids(ui, identity), "clipboard receiver did not unmap")
     print("Native clipboard passed: two Editors, UTF-8 pipe, owner exit and saved bytes")

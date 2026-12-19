@@ -152,6 +152,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         ipc.key(29, False)
         wait_for(lambda: len(set(display())) == 1, "Start-launched Calculator did not close", timeout=5)
         desktop.exercise_clipboard(ipc, identity, root, launch, child, out.parent / "bin/rediwm-editor")
+        if "--toolkits" in sys.argv:
+            import toolkits
+            toolkits.exercise(ipc, identity, root, launch, child)
         print("Desktop launcher passed: real Calculator focused on the child socket")
     else:
         assert calculator.wait(timeout=5) == 0
