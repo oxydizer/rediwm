@@ -323,6 +323,10 @@ static void run_command(const char *command) {
     // for a command. Acknowledge the pending configure before painting it.
     if (follow_size) assert(wl_display_roundtrip(display) >= 0);
     commit_feedback("single");
+  } else if (!strcmp(command, "unchanged")) {
+    request_feedback_for(surface, "unchanged", true);
+    wl_surface_commit(surface);
+    await_feedback();
   } else if (!strcmp(command, "same")) {
     request_feedback_for(surface, "same-a", true);
     request_feedback_for(surface, "same-b", true);

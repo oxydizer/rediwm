@@ -24,6 +24,7 @@ struct scanout {
   uint64_t size;
   uint8_t *pixels;
   pixman_image_t *target;
+  struct cursor_stamp cursor;
 };
 
 struct controller {
@@ -31,6 +32,8 @@ struct controller {
   unsigned index;
   struct kms_path path;
   struct scanout buffers[2];
+  pixman_image_t *previous;
+  struct rediwm_snap repair;
   unsigned front;
   bool enabled, pending, dirty;
   struct wl_list feedback;
@@ -79,7 +82,20 @@ static void discard(struct kms *kms, struct scanout *buffer) {
 
 static bool paint_cursor(struct server *server, unsigned head, struct surface *window, pixman_image_t *target) {
   struct kms *kms = server->backend->data;
-  return direct_input_cursor(kms->input, &server->heads[head], window, target);
+  struct direct_cursor cursor = direct_input_cursor(kms->input, &server->heads[head], window);
+  return direct_cursor_paint(&cursor, target);
+}
+
+static bool same_cursor(struct cursor_stamp previous, struct cursor_stamp next) {
+  struct rediwm_snap old = previous.position, current = next.position;
+  return previous.revision == next.revision && old.x == current.x && old.y == current.y &&
+         old.width == current.width && old.height == current.height;
+}
+
+static void copy_area(pixman_image_t *source, pixman_image_t *target, struct rediwm_snap area) {
+  if (area.width && area.height)
+    pixman_image_composite32(PIXMAN_OP_SRC, source, NULL, target, area.x, area.y, 0, 0,
+                             area.x, area.y, area.width, area.height);
 }
 
 static bool submit_output(struct controller *output) {
@@ -89,19 +105,43 @@ static bool submit_output(struct controller *output) {
   const struct output_head *head = &server->heads[output->index];
   struct rediwm_snap box = head->pixels;
   struct scanout *buffer = &output->buffers[1 - output->front];
-  int stride = pixman_image_get_stride(server->output);
-  const uint8_t *pixels = (const uint8_t *)pixman_image_get_data(server->output) +
-                          (size_t)box.y * stride + box.x * 4;
-  for (int y = 0; y < box.height; y++)
-    memcpy(buffer->pixels + (size_t)y * buffer->pitch, pixels + (size_t)y * stride, box.width * 4);
-  if (!paint_cursor(server, output->index, NULL, buffer->target)) return false;
+  struct direct_cursor cursor = direct_input_cursor(kms->input, head, NULL);
+  struct rediwm_snap damage = {0, 0, box.width, box.height};
+  if (output->enabled) {
+    if (!sample_feedback(server, &output->feedback, output->index)) return false;
+    damage = output_damage(pixman_image_get_data(output->previous), server->output, box);
+    uint64_t epoch = lock_ticket(server);
+    if (!damage.width && same_cursor(output->buffers[output->front].cursor, cursor.stamp) &&
+        wl_list_empty(&output->feedback) && !(server->frame_pending & (1u << output->index)) &&
+        (!epoch || epoch == output->covered_epoch) && !pacing_ticket(server, output->index) &&
+        !capture_requested(server, output->index)) return true;
+  }
+
+  // Keep the cursor-free image in normal memory. Reading back a mapped
+  // dumb buffer can be slow. The other slot missed the last update and
+  // still contains its own old cursor, including any clipped edges.
+  if (damage.width)
+    pixman_image_composite32(PIXMAN_OP_SRC, server->output, NULL, output->previous,
+                             box.x + damage.x, box.y + damage.y, 0, 0,
+                             damage.x, damage.y, damage.width, damage.height);
+  if (damage.width == box.width && damage.height == box.height) {
+    copy_area(output->previous, buffer->target, damage);
+  } else if (output->repair.width == box.width && output->repair.height == box.height) {
+    copy_area(output->previous, buffer->target, output->repair);
+  } else {
+    copy_area(output->previous, buffer->target, output->repair);
+    copy_area(output->previous, buffer->target, buffer->cursor.position);
+    copy_area(output->previous, buffer->target, damage);
+  }
+  if (!direct_cursor_paint(&cursor, buffer->target)) return false;
+  buffer->cursor = cursor.stamp;
+  output->repair = damage;
   if (!output->enabled) {
     if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
     output->front = 1 - output->front;
     output->enabled = true;
     return true;
   }
-  if (!sample_feedback(server, &output->feedback, output->index)) return false;
   if (drmModePageFlip(kms->fd, path->crtc, buffer->fb, DRM_MODE_PAGE_FLIP_EVENT, output)) {
     discard_samples(&output->feedback, false);
     return false;
@@ -212,7 +252,8 @@ static bool enable_output(struct kms *kms) {
   if (!output_layout(server, modes, count)) return false;
   for (unsigned i = 0; i < count; i++) {
     struct controller *output = &kms->outputs[i];
-    if (!allocate(output, &output->buffers[0]) || !allocate(output, &output->buffers[1])) return false;
+    output->previous = pixman_image_create_bits(PIXMAN_a8r8g8b8, modes[i].width, modes[i].height, NULL, 0);
+    if (!output->previous || !allocate(output, &output->buffers[0]) || !allocate(output, &output->buffers[1])) return false;
   }
   kms->events = wl_event_loop_add_fd(wl_display_get_event_loop(server->display), kms->fd,
                                       WL_EVENT_READABLE, dispatch, kms);
@@ -266,6 +307,7 @@ static void disable_output(struct kms *kms) {
   }
   while (kms->count) {
     struct controller *output = &kms->outputs[--kms->count];
+    if (output->previous) pixman_image_unref(output->previous);
     discard(kms, &output->buffers[1]);
     discard(kms, &output->buffers[0]);
   }

@@ -370,8 +370,14 @@ uses physical pixels and individual window capture uses logical geometry.
 Desktop and taskbar rasters still originate at logical resolution.
 
 Each controller has two scanout buffers and at most one outstanding flip.
-A busy controller skips intermediate updates and copies the newest shared
-scene on completion. Other controllers keep submitting. Frame callbacks
+A busy controller skips intermediate updates and checks the latest scene
+on completion. Each head retains a cursor-free copy in CPU memory (four
+bytes per physical pixel). Compare against it to avoid reading mapped
+device memory. Repair the changed rectangle, the update missed by the
+reused slot and its previous cursor footprint before painting the cursor.
+Unchanged heads skip submission unless callbacks, presentation, capture,
+FIFO or lock coverage require a flip. Composition still renders the entire
+shared scene. Frame callbacks
 follow the surface's primary output and travel with its submission. A
 callback-only commit requests a flip on that output. Presentation feedback
 uses the controller's timestamp and sequence. Lock coverage requires the
@@ -733,7 +739,8 @@ of a held modifier across pause. Two simulated outputs at 60 and 75 Hz
 checked cross-output pixels, entry and leave, reverse-order flip completion
 and fullscreen presentation timing on the second output. With a flip
 held on one controller, the other completed four more updates with its
-own timestamps. The first controller caught up with a single flip. The client
+own timestamps. The unchanged primary needed no catch-up flip. Repeating
+a presentation on the secondary preserved both primary buffers. The client
 survived removal of the fullscreen monitor, loss of the last output and
 reconnection of both. The mixed-scale case used 1× and 1.6×. It compared
 every physical pixel in a fullscreen checkerboard with the client input,
@@ -760,7 +767,7 @@ device access, PAM, packaging or a running FreeBSD session.
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
 wlroots. Continue with physical login qualification, multi-GPU X11 and
-per-output damage tracking. Compare desktop workloads in isolated
+incremental scene composition. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.
 

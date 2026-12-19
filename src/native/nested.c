@@ -199,29 +199,6 @@ static bool submit_feedback(struct server *server) {
   return true;
 }
 
-// Damage is relative to the last parent commit, not the selected free
-// slot. Even a busy slot is immutable and readable until its release.
-static struct rediwm_snap output_damage(const struct slot *previous, pixman_image_t *image) {
-  int width = pixman_image_get_width(image), height = pixman_image_get_height(image);
-  if (!previous || previous->width != width || previous->height != height)
-    return (struct rediwm_snap){0, 0, width, height};
-  const uint32_t *old = previous->pixels, *next = pixman_image_get_data(image);
-  int left = width, right = 0, top = height, bottom = 0;
-  for (int y = 0; y < height; y++, old += width, next += width) {
-    if (!memcmp(old, next, width * sizeof *old)) continue;
-    if (top == height) top = y;
-    bottom = y + 1;
-    int x = 0;
-    while (x < left && old[x] == next[x]) x++;
-    left = x;
-    x = width;
-    while (x > right && old[x - 1] == next[x - 1]) x--;
-    right = x;
-  }
-  if (bottom == 0) return (struct rediwm_snap){0};
-  return (struct rediwm_snap){left, top, right - left, bottom - top};
-}
-
 static bool pending_feedback(struct server *server) {
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link)
@@ -241,12 +218,15 @@ static bool present(struct server *server) {
   for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++) {
     struct slot *slot = &nested->slots[i];
     if (slot->busy) continue;
-    struct rediwm_snap damage = output_damage(nested->submitted, server->output);
-    if (nested->layout_changed) damage = (struct rediwm_snap){0, 0, width, height};
+    // Compare with the last parent commit, independent of the free slot.
+    const struct slot *previous = nested->submitted;
+    struct rediwm_snap damage = {0, 0, width, height};
+    if (!nested->layout_changed && previous && previous->width == width && previous->height == height)
+      damage = output_damage(previous->pixels, server->output, damage);
     if (!damage.width) {
       // A feedback request still needs a presentation opportunity even
       // when the client attached a new buffer with identical pixels.
-      if (!lock_ticket(server) && !capture_requested(server) && !pending_feedback(server) && !pacing_ticket(server, 0)) {
+      if (!lock_ticket(server) && !capture_requested(server, 0) && !pending_feedback(server) && !pacing_ticket(server, 0)) {
         nested->dirty = false;
         if (server->frame_pending && !request_frame(server)) return false;
         break;

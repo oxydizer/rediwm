@@ -35,6 +35,7 @@ static void destroyed(struct wl_listener *listener, void *data) {
 
 static void committed(struct surface *surface, int32_t dx, int32_t dy) {
   struct cursor *cursor = &surface->server->seat->cursor;
+  cursor->revision++;
   cursor->x = rediwm_node_coordinate((int64_t)cursor->x - dx);
   cursor->y = rediwm_node_coordinate((int64_t)cursor->y - dy);
   if (cursor->local) repaint(cursor->server);
@@ -54,6 +55,7 @@ void cursor_set(struct wl_client *client, struct wl_resource *pointer, uint32_t 
   if (surface && (surface->role || surface->lock_role || surface->drag_role || surface->constructed || surface->was_child))
     return wl_resource_post_error(pointer, WL_POINTER_ERROR_ROLE, "surface already has a role");
   detach(cursor);
+  cursor->revision++;
   cursor->hidden = !surface;
   cursor->x = x;
   cursor->y = y;
@@ -92,6 +94,7 @@ static void set_shape(struct wl_client *client, struct wl_resource *resource, ui
   if (value < WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT || value > WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_OUT)
     return wl_resource_post_error(resource, WP_CURSOR_SHAPE_DEVICE_V1_ERROR_INVALID_SHAPE, "invalid shape");
   shape(device->cursor, value);
+  if (device->cursor->local) repaint(device->cursor->server);
 }
 
 static void get_pointer(struct wl_client *client, struct wl_resource *manager, uint32_t id,

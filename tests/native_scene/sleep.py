@@ -36,14 +36,7 @@ def check(display, scenario, lines, reports):
     assert lines.next() == {"method": "GetSession", "id": "1"}
     assert lines.next() == {"method": "SetLockedHint", "locked": False}
 
-    def drain():
-        while select.select([display.control], [], [], .2)[0]:
-            display.event("queued")
-            display.event("queued")
-            display.complete(1)
-            display.complete(0)
-
-    drain()
+    display.drain_heads()
     session = dict(path="/org/freedesktop/login1/session/_31", interface="org.freedesktop.login1.Session")
     lines.signal("Lock", None, path="/org/freedesktop/login1/session/_32", interface=session["interface"])
     assert not select.select([reports], [], [], .1)[0], "another login locked the desktop"
@@ -65,7 +58,7 @@ def check(display, scenario, lines, reports):
         assert lines.next() == inhibit
     lines.signal("Unlock", None, **session)
     assert not select.select([reports], [], [], .15)[0], "remote Unlock released the local guard"
-    drain()
+    display.drain_heads()
     display.server.terminate()
     assert display.server.wait(timeout=6) == 0
     assert {display.event("disabled"), display.event("disabled")} == {0, 1}

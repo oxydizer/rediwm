@@ -468,8 +468,11 @@ cursor, including hotplug and a held modifier across a seat change.
 Two simulated controllers with different modes and restricted routing
 check seam pixels, output membership, fullscreen targeting, independent
 presentation timing and callback ordering. Hold one flip while the other
-head services callback-only commits and paints, then check that the busy
-head catches up with one flip. A second head at 1.6× checks
+head services callback-only commits and paints. Verify that the unchanged
+head skips a catch-up flip, a subsequent feedback-only commit still gets
+a timestamp on its own head and both primary scanout buffers stay intact.
+Move the pointer repeatedly across a solid test surface to check for stale
+cursor pixels on reuse. A second head at 1.6× checks
 physical and logical sizes, preferred scale while straddling outputs,
 a full-resolution checkerboard, cursor coordinates and scaled panel
 margins. A three-connector case with only two controllers checks disabled

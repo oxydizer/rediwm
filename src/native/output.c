@@ -1,8 +1,33 @@
 // Logical coordinates are shared by the scene, input and wl_output.
 // Heads form a horizontal row. Only the primary currently hosts shell UI.
 #include <stdio.h>
+#include <string.h>
 #include <wayland-server-protocol.h>
 #include "server.h"
+
+// The previous frame is packed for one head. The current frame can
+// span several monitors. Return damage in head-local physical pixels.
+struct rediwm_snap output_damage(const uint32_t *previous, pixman_image_t *image, struct rediwm_snap box) {
+  int width = box.width, height = box.height;
+  int stride = pixman_image_get_stride(image) / 4;
+  const uint32_t *pixels = pixman_image_get_data(image) + box.y * stride + box.x;
+  int left = width, right = 0, top = height, bottom = 0;
+  for (int y = 0; y < height; y++) {
+    const uint32_t *old = previous + y * width;
+    const uint32_t *next = pixels + y * stride;
+    if (!memcmp(old, next, width * sizeof *old)) continue;
+    if (top == height) top = y;
+    bottom = y + 1;
+    int x = 0;
+    while (x < left && old[x] == next[x]) x++;
+    left = x;
+    x = width;
+    while (x > right && old[x - 1] == next[x - 1]) x--;
+    right = x;
+  }
+  if (bottom == 0) return (struct rediwm_snap){0};
+  return (struct rediwm_snap){left, top, right - left, bottom - top};
+}
 
 void output_name(struct output_mode *mode, unsigned index) {
   if (!mode->name[0]) snprintf(mode->name, sizeof mode->name, "NATIVE-%u", index + 1);

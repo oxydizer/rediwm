@@ -11,6 +11,7 @@ struct cursor {
   struct wl_client *client;
   struct surface *image;
   struct wl_listener destroyed;
+  uint64_t revision;
   uint32_t parent_serial, child_serial;
   int32_t x, y;
   bool inside, local, hidden;

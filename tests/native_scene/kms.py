@@ -31,11 +31,17 @@ class Scanout:
         self.server = server
         self.scenario = scenario
         self.sequence = 0
+        self.submitted = {}
 
     def event(self, expected):
         message = self.control.recv(128).decode()
         assert message.startswith(expected + " "), (self.scenario, expected, message, self.server.poll())
-        return int(message.split()[1])
+        value = int(message.split()[1])
+        if expected in ("enabled", "queued"):
+            # The fixture allocates two consecutive handles per controller.
+            assert 1 <= value <= 4
+            self.submitted[(value - 1) // 2] = value
+        return value
 
     def complete(self, head=0):
         self.sequence += 1
@@ -55,19 +61,18 @@ class Scanout:
             self.complete()
         return index
 
+    def drain_heads(self):
+        while select.select([self.control], [], [], .2)[0]:
+            handle = self.event("queued")
+            self.complete((handle - 1) // 2)
+
     def check_dual(self, launch, env, driver, monitor, source, arrow_color):
         self.event("enabled")
 
         def queued():
             return self.event("queued"), self.event("queued")
 
-        def drain():
-            while select.select([self.control], [], [], .2)[0]:
-                # The fixture allocates two consecutive handles per head.
-                handle = self.event("queued")
-                assert 1 <= handle <= 4
-                self.complete((handle - 1) // 2)
-
+        drain = self.drain_heads
         drain()
         if self.scenario == "lock":
             return self.check_dual_lock(launch, env, driver, queued, drain)
@@ -124,11 +129,22 @@ class Scanout:
         drain()
         if monitor is not None:
             self.check_hotplug(client, launch, env, driver, monitor, source, arrow_color, queued, drain)
+        # Request a real primary presentation. The secondary may not
+        # change the taskbar at all, e.g. after fullscreen relocation.
+        primary_probe = Observer(launch([driver.parent / "client", "2", "--fullscreen-output", primary], env=env))
+        primary_probe.expect("global 2")
+        drain()
+        primary_probe.expect("ready")
+        primary_probe.process.stdin.write("present\n")
+        primary_probe.process.stdin.flush()
+        left = self.event("queued")
+        assert left in (1, 2)
         # Feedback for the faster secondary must not wait for, or take
         # its timestamp from, the primary's still outstanding flip.
         probe = Observer(launch([driver.parent / "client", "2", "--fullscreen-output", secondary], env=env))
         probe.expect("global 2")
-        left, right = queued()
+        right = self.event("queued")
+        assert right in (3, 4)
         outstanding = self.image(left)
         stamp = self.complete(1)
         report = parse_presented(probe.expect("presented initial"))
@@ -151,11 +167,27 @@ class Scanout:
                 assert (report["sec"], report["nsec"]) == stamp, report
             probe.expect("done")
             assert self.image(left) == outstanding
-        self.complete(0)
-        # Both paints coalesce into a single catch-up flip.
-        assert {left, self.event("queued")} == {1, 2}
-        self.complete(0)
-        assert not select.select([self.control], [], [], .2)[0]
+        stamp = self.complete(0)
+        report = parse_presented(primary_probe.expect("presented single"))
+        assert report["output"] == primary and (report["sec"], report["nsec"]) == stamp
+        primary_probe.expect("done")
+        # The secondary's repaints have no pixels to repair on the primary.
+        assert not select.select([self.control], [], [], .2)[0], "redundant catch-up flip"
+        # Repeat while both controllers are free. A mandatory presentation
+        # of identical pixels still needs the secondary's timestamp.
+        primary_buffers = [self.image(index) for index in (1, 2)]
+        secondary_before = self.image(right)
+        probe.process.stdin.write("unchanged\n")
+        probe.process.stdin.flush()
+        refreshed = self.event("queued")
+        assert {right, refreshed} == {3, 4}
+        assert self.image(refreshed) == secondary_before
+        stamp = self.complete(1)
+        report = parse_presented(probe.expect("presented unchanged"))
+        assert report["output"] == secondary and (report["sec"], report["nsec"]) == stamp
+        probe.expect("done")
+        assert not select.select([self.control], [], [], .2)[0], "unchanged primary flipped"
+        assert primary_buffers == [self.image(index) for index in (1, 2)]
         self.server.terminate()
         assert self.server.wait(timeout=6) == 0
         assert {self.event("disabled"), self.event("disabled")} == {0, 1}
@@ -212,14 +244,15 @@ class Scanout:
         drain()
         # Address the panel by the actual named output and check that
         # its margin is measured from that connector's logical origin.
+        left = self.submitted[0]
         panel = launch([driver.parent / "layer-client", "5", "NATIVE-2"], env=env)
-        left, right = queued()
+        right = self.event("queued")
+        assert right in (3, 4), "panel damaged the other output"
         panel_pixel = self.pixel(right, 8, 5)
         assert panel_pixel == 0xff203040 and self.pixel(left, 8, 5) != panel_pixel, hex(panel_pixel)
         assert self.pixel(right, 7, 5) != panel_pixel and self.pixel(right, 8, 4) != panel_pixel
         self.complete(1)
-        self.complete(0)
-        drain()
+        assert not select.select([self.control], [], [], .2)[0], "panel repainted an idle display"
         # A notification without a connector change must not tear down
         # scanout. Then remove the fullscreen head, all heads, and
         # reconnect both without replacing the client or display.
@@ -327,6 +360,20 @@ class Scanout:
         client.expect("enter 1 1")
         front = self.settle(front)
         assert self.pixel(front, 41, 41) & 0xffffff == arrow_color & 0xffffff, hex(self.pixel(front, 41, 41))
+        # Move within the known solid-red SHM rectangle. Cycle through
+        # both scanout slots without repainting the client's content.
+        x = 41
+        for step in (1, 1, -1, -1):
+            inject("m", step, 0)
+            x += step
+            client.expect(f"motion {x - 40} 1")
+            previous = front
+            front = self.event("queued")
+            assert front != previous
+            for sample in range(40, 44):
+                expected = arrow_color if sample == x else 0xffff0000
+                assert self.pixel(front, sample, 41) == expected, (x, sample)
+            self.complete()
         inject("b", 0x110, 1)
         client.expect("button 272 1")
         inject("b", 0x110, 0)

@@ -122,10 +122,13 @@ static bool pending(struct session *session) {
   return session->requested && !session->done && !session->ticket;
 }
 
-bool capture_requested(struct server *server) {
+bool capture_requested(struct server *server, unsigned head) {
   struct session *session;
-  wl_list_for_each(session, &server->captures, link)
-    if (pending(session)) return true;
+  wl_list_for_each(session, &server->captures, link) {
+    struct rediwm_snap box;
+    unsigned index;
+    if (pending(session) && geometry(&session->source, &box, &index) && index == head) return true;
+  }
   return false;
 }
 

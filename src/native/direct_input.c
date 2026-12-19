@@ -306,33 +306,30 @@ failed:
   return NULL;
 }
 
-bool direct_input_cursor(struct direct_input *input, const struct output_head *head,
-                         struct surface *window, pixman_image_t *target) {
-  if (!input || !input->pointers) return true;
+struct direct_cursor direct_input_cursor(struct direct_input *input, const struct output_head *head,
+                                         struct surface *window) {
+  if (!input || !input->pointers) return (struct direct_cursor){0};
   struct seat *seat = input->seat;
   struct cursor *cursor = &seat->cursor;
-  if (!cursor->inside || cursor->hidden) return true;
+  if (!cursor->inside || cursor->hidden) return (struct direct_cursor){0};
   // A window capture cannot reveal another window's pointer or cursor image.
   if (window) {
     struct surface *hover = seat->hover;
     while (hover && hover->parent) hover = hover->parent;
-    if (hover != window) return true;
+    if (hover != window) return (struct direct_cursor){0};
   }
   pixman_image_t *image = input->arrow, *mask = NULL;
   int x = input->settings.hotspot_x, y = input->settings.hotspot_y;
   int width = input->settings.width, height = input->settings.height;
   if (cursor->image) {
     image = cursor->image->visual.buffer->image;
-    if (!image) return true;
-#ifdef REDIWM_NATIVE_GLES
-    if (!gles_materialize(image)) return false;
-#endif
+    if (!image) return (struct direct_cursor){0};
     mask = cursor->image->visual.mask;
     rediwm_buffer_size(cursor->image->visual.buffer, &width, &height);
     x = cursor->x;
     y = cursor->y;
   }
-  if (width <= 0 || height <= 0) return true;
+  if (width <= 0 || height <= 0) return (struct direct_cursor){0};
   struct rediwm_snap position = {
       rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->x) - x),
       rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->y) - y), width, height};
@@ -340,6 +337,18 @@ bool direct_input_cursor(struct direct_input *input, const struct output_head *h
   if (!window) position = output_pixels(head, position);
   position.x = rediwm_node_coordinate((int64_t)position.x - origin.x);
   position.y = rediwm_node_coordinate((int64_t)position.y - origin.y);
-  return output_blit(image, mask, target, cursor->image ? &cursor->image->source_matrix : NULL,
-                     (struct rediwm_snap){0, 0, width, height}, position);
+  if (position.x >= origin.width || position.y >= origin.height ||
+      position.x <= -position.width || position.y <= -position.height) return (struct direct_cursor){0};
+  return (struct direct_cursor){
+      .stamp = {.position = position, .revision = cursor->image ? cursor->revision : 0},
+      .source = {0, 0, width, height}, .image = image, .mask = mask,
+      .matrix = cursor->image ? &cursor->image->source_matrix : NULL};
+}
+
+bool direct_cursor_paint(const struct direct_cursor *cursor, pixman_image_t *target) {
+  if (!cursor->image) return true;
+#ifdef REDIWM_NATIVE_GLES
+  if (cursor->matrix && !gles_materialize(cursor->image)) return false;
+#endif
+  return output_blit(cursor->image, cursor->mask, target, cursor->matrix, cursor->source, cursor->stamp.position);
 }
