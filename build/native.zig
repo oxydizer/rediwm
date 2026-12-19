@@ -21,7 +21,15 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     // Keep the C flags in the archive cache key and emit machine code even
     // if the host package builder enables GCC link-time optimization.
     const flags = b.graph.environ_map.get("CFLAGS") orelse "";
-    archive.addArg(b.fmt("CFLAGS={s} -fno-lto", .{flags}));
+    // Make does not inherit Zig's optimization mode. Put explicit package
+    // flags last so distributors can still override the default.
+    const optimization = switch (module.optimize.?) {
+        .Debug => "",
+        .ReleaseSafe => "-O2",
+        .ReleaseFast => "-O3",
+        .ReleaseSmall => "-Os",
+    };
+    archive.addArg(b.fmt("CFLAGS={s} {s} -fno-lto", .{ optimization, flags }));
     // An external make otherwise compiles the archive for the build host.
     if (target.result.os.tag != host.os.tag or target.result.cpu.arch != host.cpu.arch) {
         const triple = target.query.zigTriple(b.allocator) catch @panic("OOM");
