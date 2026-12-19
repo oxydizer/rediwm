@@ -269,7 +269,12 @@ static int start(int fd, uint32_t mask, void *data) {
   xcb_set_selection_owner(connection, owner, xwm_atom(connection, "_NET_WM_CM_S0"), XCB_CURRENT_TIME);
   wm->source = wl_event_loop_add_fd(wl_display_get_event_loop(wm->server->display),
       xcb_get_file_descriptor(connection), WL_EVENT_READABLE, dispatch, wm);
-  if (wm->source) return dispatch(fd, 0, wm);
+  if (wm->source) {
+    // XCB can buffer X events when the Wayland side flushes a focus or
+    // selection change. Drain that queue before sleeping on the fd again.
+    wl_event_source_check(wm->source);
+    return dispatch(fd, 0, wm);
+  }
 fail:
   if (wm->server->xwayland) wl_client_destroy(wm->server->xwayland);
   return 0;
