@@ -13,6 +13,13 @@ The slider module maps pointer positions to values, captures magnetic stops,
 snaps values to steps, and places flat and shaded thumbs. The host supplies
 the dimensions and keeps painting, animation, and input dispatch.
 
+For a numeric stepper, pass the widget bounds and button width to
+`stepper.Layout.init`. Draw its `minus`, `label`, and `plus` rectangles. After
+the host hit-tests the widget, use `targetAt` with the pointer x coordinate in
+the same space as the bounds. If the buttons overlap, minus takes priority.
+Use `stepper.changeBy` to clamp a signed delta to the value range. The host
+owns key bindings, focus, formatting, and change notifications.
+
 From this directory with the Zig version specified in `build.zig.zon`:
 
 ```sh
