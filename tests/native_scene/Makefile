@@ -141,3 +141,10 @@ color: desktop vulkan-build
 idle: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --idle
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --idle
+
+.PHONY: power
+power:
+	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-auth=true -Dnative-kms=true --prefix zig-out/native-power-pixman
+	cd ../.. && zig build -Dnative-desktop=gles -Dnative-auth=true -Dnative-kms=true --prefix zig-out/native-power-gles
+	python3 kms.py --power ../../zig-out/native-power-pixman/bin/rediwm-native-desktop \
+		../../zig-out/native-power-gles/bin/rediwm-native-desktop

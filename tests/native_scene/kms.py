@@ -464,7 +464,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if scenario in ("seat", "input", "hotplug"):
+        if scenario in ("seat", "input", "hotplug", "sleep", "login"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -485,6 +485,9 @@ def run(binary, directory, scenario, driver, editor):
             driver_env.update(LIBSEAT_BACKEND="fixture", REDIWM_TEST_SEAT_FD=str(broker.fileno()),
                               REDIWM_TEST_DRM_FD=str(device.fileno()))
             backend = ["--seat-card", "/dev/dri/fixture-only"]
+        if scenario in ("sleep", "login"):
+            import sleep
+            lines, reports = sleep.prepare(root, launch, env, driver_env, stack, descriptors, scenario)
         server = launch([binary, *backend, child], env=driver_env, pass_fds=descriptors)
         device.close()
 
@@ -498,6 +501,10 @@ def run(binary, directory, scenario, driver, editor):
 
         Observer(server).expect("ready native-kms")
         front = display.event("enabled")
+        if scenario in ("sleep", "login"):
+            sleep.check(display, scenario, lines, reports)
+            assert not (root / child).exists()
+            return
         if scenario in ("dual", "settings", "hotplug", "lock"):
             display.check_dual(launch, env, driver, monitor, source, arrow_color)
             assert not (root / child).exists()
@@ -540,6 +547,7 @@ def run(binary, directory, scenario, driver, editor):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--editor", type=Path)
+    parser.add_argument("--power", action="store_true")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
@@ -568,6 +576,10 @@ if __name__ == "__main__":
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
+            if args.power:
+                for scenario in ("sleep", "login"):
+                    run(binary, suite, scenario, driver, None)
+                continue
             for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "settings", "hotplug", "lock", "capture"):
                 run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")

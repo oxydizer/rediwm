@@ -8,13 +8,15 @@
 
 uint64_t lock_ticket(struct server *server) {
   struct lock *lock = server->locker;
-  return lock && lock->client && !lock->covered ? lock->epoch : 0;
+  return lock && !lock->covered ? lock->epoch : 0;
 }
 
 void lock_presented(struct server *server, uint64_t epoch) {
   if (!epoch || epoch != lock_ticket(server)) return;
   server->locker->covered = true;
-  ext_session_lock_v1_send_locked(server->locker->client);
+  if (server->locker->client) ext_session_lock_v1_send_locked(server->locker->client);
+  const struct desktop_host *host = server->desktop_input;
+  if (host && host->lock_covered) host->lock_covered(host->context);
 }
 
 static void configure(struct surface *surface) {
@@ -162,7 +164,8 @@ static void engage(struct server *server, enum lock_origin origin) {
   server->desktop_input->announce_lock(server->desktop_input->context, true);
   server->locker = &server->guard;
   desktop_stop_capture(server);
-  server->guard = (struct lock){.origin = origin, .restore_id = server->focused_window};
+  server->guard = (struct lock){.origin = origin, .restore_id = server->focused_window,
+                               .epoch = ++server->lock_epoch};
   server->reset_input(server->seat);
   desktop_windows_changed(server);
 }
@@ -185,6 +188,17 @@ void lock_local(struct server *server) {
   if (server->locker || !server->desktop_input || !server->desktop_input->guard_key) return;
   engage(server, LOCK_BUILTIN);
   repaint(server);
+}
+
+bool desktop_lock_pending(void *data) {
+  struct server *server = data;
+  lock_local(server);
+  if (!server->head_count) lock_presented(server, lock_ticket(server));
+  return lock_ticket(server) != 0;
+}
+
+void desktop_request_cover(void *data) {
+  repaint(data);
 }
 
 static void request_lock(struct wl_client *client, struct wl_resource *manager, uint32_t id) {

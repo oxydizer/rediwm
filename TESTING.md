@@ -403,6 +403,13 @@ GTK 4 Zenity. The private parent switches between native GTK and Qt clients
 for two-way clipboard and primary transfers. It checks that replacing the
 primary selection preserves the clipboard, then types into a real Zenity dialog.
 
+Run `make -C tests/native_scene power` with the KMS prerequisites,
+dbus-daemon and PyGObject. Its private bus and mock login manager verify
+the sleep inhibitor on a two-head managed seat, delivery of LockedHint,
+the matching login's Lock signal and refusal of Unlock. The test holds
+one flip to ensure the other cannot release the inhibitor. It never
+requests an actual suspend.
+
 Run `make -C tests/native_scene idle` with a Debug parent to exercise
 ordinary and input-only notifications, zero timeout, resumption, watch
 destruction and inhibitors across taskbar minimize and restore. Use

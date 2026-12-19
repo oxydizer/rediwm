@@ -77,6 +77,7 @@ const Keys = struct {
 
 const auth_enabled = @import("native_options").auth;
 const Guard = @import("session/native_guard.zig");
+const PowerLink = @import("session/power_link.zig");
 const Bar = @import("taskbar/native.zig");
 
 const Host = struct {
@@ -93,6 +94,8 @@ const Host = struct {
     target: KeyTarget = undefined,
     keys: Keys = undefined,
     guard: ?*Guard = null,
+    managed_seat: bool,
+    power: ?PowerLink = null,
     readiness: session_activation.Readiness = .{},
 
     fn from(context: ?*anyopaque) *Host {
@@ -147,7 +150,26 @@ const Host = struct {
     }
 
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
-        session_activation.reportLocked(from(context).env, locked);
+        const self = from(context);
+        session_activation.reportLocked(self.env, locked);
+        if (self.power) |*power| power.lockChanged(locked);
+    }
+
+    fn wantsInhibitor(context: *anyopaque, which: PowerLink.Inhibitor) bool {
+        if (which != .sleep) return false;
+        return if (from(context).preferences) |*prefs| prefs.compositor.lock_on_suspend else true;
+    }
+
+    fn lockForSleep(context: *anyopaque) bool {
+        return native.desktop_lock_pending(from(context).server);
+    }
+
+    fn scheduleCover(context: *anyopaque) void {
+        native.desktop_request_cover(from(context).server);
+    }
+
+    fn lockCovered(context: ?*anyopaque) callconv(.c) void {
+        if (from(context).power) |*power| power.lockCovered();
     }
 
     fn allowGlobal(context: ?*anyopaque, engine: [*c]const u8, app: [*c]const u8, name: [*c]const u8) callconv(.c) bool {
@@ -240,6 +262,23 @@ const Host = struct {
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         self.target = .{ .model = &self.app.?, .bar = &self.bar };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
+        // Only an authenticated, seat-managed backend participates in
+        // system sleep. Never claim inhibitors from a nested desktop.
+        if (auth_enabled and self.managed_seat) {
+            self.power = .{
+                .allocator = a,
+                .loop = self.loop,
+                .environ = self.env,
+                .session_id = self.env.getPosix("REDIWM_LOGIN_SESSION"),
+                .context = self,
+                .wants = wantsInhibitor,
+                .lock = lockForSleep,
+                .schedule = scheduleCover,
+            };
+            _ = self.power.?.connection() catch |err| {
+                std.log.warn("native login manager unavailable: {t}", .{err});
+            };
+        }
     }
 
     fn start(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) c_int {
@@ -441,6 +480,7 @@ const Host = struct {
         const self = from(context);
         const app = &self.app.?;
         self.readiness.deinit();
+        if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
         self.bar.deinit();
@@ -498,7 +538,7 @@ pub fn main(init: std.process.Init) u8 {
         std.fmt.bufPrintSentinel(&name, "native-session-{d}", .{@import("c").getpid()}, 0) catch return 1
     else
         std.mem.span(args[args.len - 1]);
-    var host = Host{ .io = init.io, .env = env, .socket = socket };
+    var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed };
     defer Host.deinit();
     host.preferences = host.loadPreferences();
     defer if (host.preferences) |*prefs| prefs.deinit();
@@ -514,6 +554,7 @@ pub fn main(init: std.process.Init) u8 {
         .guard_paint = if (auth_enabled) Host.guardPaint else null,
         .guard_key = if (auth_enabled) Host.guardKey else null,
         .guard_clear = if (auth_enabled) Host.guardClear else null,
+        .lock_covered = if (auth_enabled) Host.lockCovered else null,
         .start = Host.start,
         .stop = Host.stop,
         .allow_global = Host.allowGlobal,

@@ -207,6 +207,9 @@ static bool enable_output(struct kms *kms) {
   server->batch_frames = false;
   repaint(server);
   if (server->failed || !kms->outputs[0].enabled) return false;
+  // The first frame used synchronous modesets on all heads. Subsequent
+  // coverage is confirmed by the last pending page flip instead.
+  lock_presented(server, lock_ticket(server));
   server->batch_frames = true;
   if (!kms->started) {
     kms->started = true;

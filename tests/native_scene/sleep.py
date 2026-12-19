@@ -1,0 +1,73 @@
+"""Private login-manager tests. No real login bus, GPU, input device or suspend."""
+import select
+import socket
+
+from ipc_client import stop_process
+from power import FakeLines, start_fake
+
+
+def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
+    # Both ends address the same private daemon. Do not pass an inherited
+    # system or user bus into the fake service or the managed desktop.
+    address = f"unix:path={root}/login-bus"
+    daemon = launch(["dbus-daemon", "--session", "--nofork", "--nopidfile",
+                     f"--address={address}", "--print-address=1"], env=env)
+    assert select.select([daemon.stdout], [], [], 5)[0] and daemon.stdout.readline().startswith(address)
+    driver_env.update(DBUS_SYSTEM_BUS_ADDRESS=address, REDIWM_LOGIN_SESSION="1")
+    mock = start_fake(dict(env, DBUS_SESSION_BUS_ADDRESS=address))
+    stack.callback(stop_process, mock)
+    reports, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    stack.enter_context(reports)
+    stack.enter_context(endpoint)
+    reports.settimeout(5)
+    descriptors.append(endpoint.fileno())
+    driver_env["REDIWM_SESSION_FD"] = str(endpoint.fileno())
+    with open(env["REDIWM_CONFIG"], "a") as config:
+        config.write(f'lock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
+                     '[theme]\nlock_bg = "#183756"\n')
+    return FakeLines(mock), reports
+
+
+def check(display, scenario, lines, reports):
+    display.event("enabled")  # second controller
+    inhibit = {"method": "Inhibit", "what": "sleep", "mode": "delay"}
+    if scenario == "sleep":
+        assert lines.next() == inhibit
+    assert lines.next() == {"method": "GetSession", "id": "1"}
+    assert lines.next() == {"method": "SetLockedHint", "locked": False}
+
+    def drain():
+        while select.select([display.control], [], [], .2)[0]:
+            display.event("queued")
+            display.event("queued")
+            display.complete(1)
+            display.complete(0)
+
+    drain()
+    session = dict(path="/org/freedesktop/login1/session/_31", interface="org.freedesktop.login1.Session")
+    lines.signal("Lock", None, path="/org/freedesktop/login1/session/_32", interface=session["interface"])
+    assert not select.select([reports], [], [], .1)[0], "another login locked the desktop"
+    if scenario == "sleep":
+        lines.signal("PrepareForSleep", True)
+    else:
+        lines.signal("Lock", None, **session)
+    assert reports.recv(32) == b"locked"
+    assert lines.next() == {"method": "SetLockedHint", "locked": True}
+    left, right = display.event("queued"), display.event("queued")
+    assert display.pixel(left, 0, 0) == 0xff183756
+    assert display.pixel(right, 0, 0) == 0xff000000
+    display.complete(1)
+    assert not lines.pending and not select.select([lines.fake.stdout], [], [], .15)[0], "released before both flips"
+    display.complete(0)
+    if scenario == "sleep":
+        assert lines.next(timeout=1) == {"inhibitor_released": True}
+        lines.signal("PrepareForSleep", False)
+        assert lines.next() == inhibit
+    lines.signal("Unlock", None, **session)
+    assert not select.select([reports], [], [], .15)[0], "remote Unlock released the local guard"
+    drain()
+    display.server.terminate()
+    assert display.server.wait(timeout=6) == 0
+    assert {display.event("disabled"), display.event("disabled")} == {0, 1}
+    assert display.event("released") == 0
+    print(f"Native {scenario} passed: session isolation, LockedHint, dual-head coverage and ignored Unlock")

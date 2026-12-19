@@ -77,6 +77,11 @@ ext-session-lock) are in the root `AGENTS.md`.
   no input on the way out. Without rediwm-dm's pipe, logout terminates at
   once.
 
+* `power_link.zig` shares the pinned login-manager connection, inhibitor
+  lifetime and lock reports. The production host owns its lid policy and
+  power commands. Native seats opt in only with local PAM and libseat.
+  A nested native supervisor never publishes login state or takes a sleep
+  inhibitor. Check both hosts against private buses (`TESTING.md`).
 * `Lock.covered()` releases the lock-before-sleep inhibitor; the builtin lock
   also sets `Output.lock_commit_pending`.
 

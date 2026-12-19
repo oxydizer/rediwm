@@ -51,7 +51,7 @@ drmModeResPtr drmModeGetResources(int fd) {
   drmModeResPtr result = calloc(1, sizeof *result);
   bool hotplug = !strcmp(scenario, "hotplug");
   configured = !strcmp(scenario, "settings");
-  bool pair = configured || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
+  bool pair = configured || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));

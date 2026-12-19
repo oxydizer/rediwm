@@ -447,6 +447,15 @@ and account checks must both succeed before the supervisor receives the
 unlock report. Without this option a supervisor-restored guard stays covered
 for the life of the process.
 
+On an authentication-enabled managed seat, the native host uses the
+production login-manager connection and signal-owner generation checks.
+Only the session identified by REDIWM_LOGIN_SESSION is eligible for Lock
+and LockedHint. The compositor ignores Unlock. With lock_on_suspend enabled,
+PrepareForSleep keeps the delay descriptor until all active controllers
+confirm the guard or the shared two-second deadline expires. Resume
+reacquires the delay. Direct descriptor and nested backends do not claim
+system sleep inhibitors.
+
 The private qualification uses a noninstalled fake PAM implementation.
 Never enter login credentials in a nested desktop. The parent can see
 the keyboard stream. A dedicated physical seat is required to validate
@@ -671,7 +680,7 @@ checked scale recovery on unplug. No physical modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with lock-before-sleep, X11 session startup, and independent
+wlroots. Continue with physical login qualification, X11 session startup and independent
 per-output presentation. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.

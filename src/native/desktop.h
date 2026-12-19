@@ -42,6 +42,7 @@ struct desktop_host {
   void (*guard_key)(void *context, uint32_t code);
   bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
   void (*guard_clear)(void *context);
+  void (*lock_covered)(void *context);
   void (*announce_lock)(void *context, bool locked);
   int (*start)(void *context, void *loop, void *server);
   void (*stop)(void *context);
@@ -76,6 +77,8 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 void desktop_session_failed(void *server);
+bool desktop_lock_pending(void *server);
+void desktop_request_cover(void *server);
 void desktop_guard_changed(void *server);
 void desktop_guard_authenticated(void *server);
 bool desktop_capturing(void *server);
