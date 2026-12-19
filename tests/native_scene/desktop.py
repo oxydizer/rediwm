@@ -57,6 +57,21 @@ def check(binary, path, env, launch, send, expect):
     print("Native desktop passed: wallpaper, worker rescan, client stacking, unmap and idle")
 
 
+def picture(ipc, identity, root):
+    ipc.wait_for_frame()
+    path = root / "desktop.png"
+    path.unlink(missing_ok=True)
+    ipc.screenshot(path=str(path), window_id=identity)
+    with Image.open(path) as image:
+        return image.convert("RGB").tobytes()
+
+
+def select_all(ipc):
+    ipc.key(29, True)
+    ipc.key_down_up(30)
+    ipc.key(29, False)
+
+
 def exercise_input(ipc, identity, client, root, launch, parent):
     # The sole SHM child covers a 4x3 rectangle near the top left plus
     # a one-pixel overhang. The desktop is empty. Verify focus on exposed
@@ -69,27 +84,14 @@ def exercise_input(ipc, identity, client, root, launch, parent):
     ipc.click()
     client.expect("blur")
 
-    def picture():
-        ipc.wait_for_frame()
-        path = root / "desktop.png"
-        path.unlink(missing_ok=True)
-        ipc.screenshot(path=str(path), window_id=identity)
-        with Image.open(path) as image:
-            return image.convert("RGB").tobytes()
-
-    blank = picture()
+    blank = picture(ipc, identity, root)
     original = root / "Desktop/alpha"
     original.write_bytes(b"desktop input fixture")
-    wait_for(lambda: picture() != blank, "file did not appear after worker wake", timeout=5)
+    wait_for(lambda: picture(ipc, identity, root) != blank, "file did not appear after worker wake", timeout=5)
 
-    def select_all():
-        ipc.key(29, True)
-        ipc.key_down_up(30)
-        ipc.key(29, False)
-
-    select_all()
+    select_all(ipc)
     ipc.key_down_up(60)  # F2
-    select_all()
+    select_all(ipc)
     ipc.key_down_up(48)  # b
     # Switch to the parent fixture's Latin American keymap. A dead acute
     # followed by A must arrive as one composed character on the desktop.
@@ -112,5 +114,22 @@ def exercise_input(ipc, identity, client, root, launch, parent):
     wait_for(renamed.exists, "desktop did not rename its selected file", timeout=5)
     assert not original.exists() and renamed.read_bytes() == b"desktop input fixture"
     renamed.unlink()
-    wait_for(lambda: picture() == blank, "desktop did not recover after removing the file", timeout=5)
+    wait_for(lambda: picture(ipc, identity, root) == blank, "desktop did not recover after removing the file", timeout=5)
     print("Native desktop input passed: background focus, selection, composed F2 rename and rescan")
+
+
+def launch_calculator(ipc, identity, root, binary):
+    # Populate a private desktop with exactly one controlled application.
+    # Publish the complete, executable entry atomically before selecting it.
+    entry = root / "rediwm-calculator.desktop"
+    entry.write_text('[Desktop Entry]\nType=Application\nName=Calculator\n'
+                     f'Icon=accessories-calculator\nExec="{binary}"\n')
+    entry.chmod(0o700)
+    destination = root / "Desktop" / entry.name
+    assert not any(destination.parent.iterdir())
+    blank = picture(ipc, identity, root)
+    entry.rename(destination)
+    wait_for(lambda: picture(ipc, identity, root) != blank, "launcher did not appear", timeout=5)
+    select_all(ipc)
+    ipc.key_down_up(28)  # Enter opens the selected launcher.
+    return destination

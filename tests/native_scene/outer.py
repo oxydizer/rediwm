@@ -111,7 +111,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                 for pixel in ipc.sample_pixels(box["x"] + 308, box["y"] + y, 40, 24)["pixels"]]
 
     wait_for(lambda: len(set(display())) == 1, "client did not clear", timeout=3)
-    calculator = launch([out.parent / "bin/rediwm-calculator"], WAYLAND_DISPLAY=child)
+    binary = out.parent / "bin/rediwm-calculator"
+    if desktop_binary:
+        entry = desktop.launch_calculator(ipc, identity, root, binary)
+    else:
+        calculator = launch([binary], WAYLAND_DISPLAY=child)
     wait_for(lambda: len(set(display())) > 1, "Calculator did not paint", timeout=4)
     initial = display()
     ipc.key_down_up(8)  # 7
@@ -121,7 +125,12 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.key(29, True)
     ipc.key_down_up(16)  # Ctrl+Q
     ipc.key(29, False)
-    assert calculator.wait(timeout=5) == 0
+    if desktop_binary:
+        wait_for(lambda: len(set(display())) == 1, "desktop-launched Calculator did not close", timeout=5)
+        entry.unlink()
+        print("Desktop launcher passed: real Calculator focused on the child socket")
+    else:
+        assert calculator.wait(timeout=5) == 0
     print("Calculator passed: paint, digit, clear and Ctrl+Q")
     if "--interop" in sys.argv[2:]:
         import interop

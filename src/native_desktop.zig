@@ -10,6 +10,7 @@ const wl = kit.wayland.server.wl;
 const scopes = @import("session/app_scope.zig");
 const desktop = @import("desktop/app.zig");
 const watcher = @import("desktop/watcher.zig");
+const desktop_host = @import("desktop/host.zig");
 const a = std.heap.c_allocator;
 pub const gpa = @import("memory").gpa;
 
@@ -67,12 +68,38 @@ const Host = struct {
     socket: []const u8,
     app: ?desktop.App = null,
     loop: *wl.EventLoop = undefined,
+    server: *anyopaque = undefined,
     app_scopes: ?*scopes.Scopes = null,
     target: KeyTarget = undefined,
     keys: Keys = undefined,
 
     fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
+    }
+
+    const vtable = blk: {
+        var table = desktop_host.Host.none.vtable.*;
+        table.newestWindow = newest;
+        table.windowAppeared = appeared;
+        table.bottomExclusion = bottom;
+        table.notify = notify;
+        break :blk table;
+    };
+
+    fn newest(context: ?*anyopaque) u64 {
+        return native.desktop_newest_window(from(context).server);
+    }
+
+    fn appeared(context: ?*anyopaque, pid: i32, app_id: []const u8, after: u64) bool {
+        return native.desktop_window_appeared(from(context).server, pid, app_id.ptr, app_id.len, after);
+    }
+
+    fn bottom(_: ?*anyopaque) ?i32 {
+        return 0; // No taskbar is mapped in the nested desktop yet.
+    }
+
+    fn notify(_: ?*anyopaque, message: []const u8) void {
+        std.log.info("desktop: {s}", .{message});
     }
 
     fn init(self: *Host) !void {
@@ -89,13 +116,14 @@ const Host = struct {
         });
         _ = child_env.swapRemove("REDIWM_SOCKET");
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
-        self.app = .{ .worker = worker };
+        self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         self.target = .{ .model = &self.app.? };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
     }
 
-    fn start(context: ?*anyopaque, loop: ?*anyopaque) callconv(.c) c_int {
+    fn start(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) c_int {
         const self = from(context);
+        self.server = server.?;
         self.loop = @ptrCast(@alignCast(loop.?));
         self.init() catch |err| {
             std.log.err("starting native desktop: {s}", .{@errorName(err)});
@@ -109,7 +137,7 @@ const Host = struct {
         const app = &self.app.?;
         if (wake) {
             watcher.Worker.drain(app.worker.wake_main);
-            @import("desktop/host.zig").takeChildren(app.worker, self, self.loop);
+            desktop_host.takeChildren(app.worker, self, self.loop);
         }
         Keys.keyboard.repeatDue(&self.keys);
         if (app.geometry.w != width or app.geometry.h != height) app.resize(width, height);
@@ -194,7 +222,7 @@ const Host = struct {
         const worker = app.worker;
         app.deinit();
         worker.stopAndJoin();
-        @import("desktop/host.zig").takeChildren(worker, self, self.loop);
+        desktop_host.takeChildren(worker, self, self.loop);
         worker.deinit();
         if (self.app_scopes) |scope| scope.destroy();
         self.app = null;

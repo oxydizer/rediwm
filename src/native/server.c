@@ -149,6 +149,8 @@ static void reset_role(struct surface *surface) {
   wl_array_release(&surface->serials);
   wl_array_init(&surface->serials);
   surface->phase = INITIAL;
+  free(surface->app_id);
+  surface->app_id = NULL;
 }
 
 static void unmap(struct surface *surface) {
@@ -446,6 +448,13 @@ static void bind_compositor(struct wl_client *client, void *data, uint32_t versi
 
 // The headless policy leaves sizing to the client and ignores window hints.
 static void text_hint(struct wl_client *client, struct wl_resource *resource, const char *text) {}
+static void set_app_id(struct wl_client *client, struct wl_resource *resource, const char *text) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  char *id = strdup(text);
+  if (!id) return wl_client_post_no_memory(client);
+  free(surface->app_id);
+  surface->app_id = id;
+}
 static void size_hint(struct wl_client *client, struct wl_resource *resource, int32_t width, int32_t height) {
   if (width < 0 || height < 0)
     wl_client_post_implementation_error(client, "negative size constraint");
@@ -467,7 +476,7 @@ static void menu(struct wl_client *client, struct wl_resource *resource,
 
 static void get_toplevel(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
   static const struct xdg_toplevel_interface requests = {
-      .destroy = destroy_request, .set_parent = hint, .set_title = text_hint, .set_app_id = text_hint,
+      .destroy = destroy_request, .set_parent = hint, .set_title = text_hint, .set_app_id = set_app_id,
       .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = size_hint,
       .set_min_size = size_hint, .set_maximized = state_hint, .unset_maximized = state_hint,
       .set_fullscreen = fullscreen, .unset_fullscreen = state_hint, .set_minimized = minimize};

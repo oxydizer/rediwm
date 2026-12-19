@@ -1,6 +1,7 @@
 // Wayland event-loop adapter for the production desktop App. The desktop
 // owns one ordinary scene buffer beneath all client surfaces.
 #include <stdlib.h>
+#include <string.h>
 #include "desktop.h"
 #include "server.h"
 
@@ -93,7 +94,7 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     buffer->node.data = &desktop->view;
     rediwm_node_lower_to_bottom(&buffer->node);
     struct wl_event_loop *loop = wl_display_get_event_loop(server->display);
-    int fd = host->start(host->context, loop);
+    int fd = host->start(host->context, loop, server);
     if (fd < 0) return false;
     server->desktop_input = host;
     desktop->timer = wl_event_loop_add_timer(loop, deadline, desktop);
@@ -117,4 +118,23 @@ void desktop_finish(struct server *server) {
   if (desktop->view.buffer) rediwm_node_destroy(&desktop->view.buffer->node);
   free(desktop);
   server->desktop = NULL;
+}
+
+uint64_t desktop_newest_window(void *data) {
+  struct server *server = data;
+  return server->newest_window;
+}
+
+bool desktop_window_appeared(void *data, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after) {
+  struct server *server = data;
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (!surface->base || !surface->top || !surface->root || surface->map_id <= after) continue;
+    pid_t owner;
+    wl_client_get_credentials(wl_resource_get_client(surface->base), &owner, NULL, NULL);
+    if (pid > 0 && owner == pid) return true;
+    if (length && surface->app_id && strlen(surface->app_id) == length &&
+        !memcmp(surface->app_id, app_id, length)) return true;
+  }
+  return false;
 }

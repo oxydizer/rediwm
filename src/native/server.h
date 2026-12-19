@@ -18,6 +18,7 @@ struct server {
   struct desktop *desktop;
   const struct desktop_host *desktop_input;
   bool desktop_selected;
+  uint64_t newest_window;
   struct seat *seat;
   void (*sync_focus)(struct seat *);
   bool (*publish)(struct server *);
@@ -78,6 +79,8 @@ struct surface {
   bool synchronized, pending_above, was_child, children_dirty;
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
+  char *app_id;
+  uint64_t map_id;
   bool attached, constructed, blocked;
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
