@@ -6,6 +6,9 @@ tracking. The host supplies the action IDs and order. The same layout drives
 painting and input. The package does not read RediWM settings, load fonts or
 icons, or link to a renderer or display server.
 
+The segmented control module computes equal-width cells and maps pointer
+positions to them. The caller owns selection, callbacks, labels, and styling.
+
 From this directory with the Zig version specified in `build.zig.zon`:
 
 ```sh

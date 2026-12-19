@@ -5,7 +5,10 @@ pub const Grid = @import("grid.zig").Grid;
 
 pub const dialog_footer = @import("dialog_footer.zig");
 
+pub const segmented = @import("segmented.zig");
+
 test {
+    _ = segmented;
     _ = dialog_footer;
     _ = @import("grid.zig");
 }

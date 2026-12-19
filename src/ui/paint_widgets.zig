@@ -386,14 +386,13 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
         .border_color = if (ui_input.isFocused(widget)) palette.accent else palette.border,
         .relief = palette.segmented_relief,
     });
-    if (data.labels.len == 0) return;
-    const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
+    const segments = @import("widgets/segmented.zig").geometry(widget, data.labels.len);
     for (data.labels, 0..) |label, i| {
-        const cell_x = widget.computed_x + cell_w * @as(f32, @floatFromInt(i));
+        const cell = segments.cell(i);
         const selected = i == data.selected;
         if (selected) {
             const accent_wash: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.segmented_selected_alpha * palette.accent[3] };
-            renderer.fillRect(cell_x + 2, widget.computed_y + 2, cell_w - 4, widget.computed_height - 4, .{
+            renderer.fillRect(cell.x + 2, cell.y + 2, cell.w - 4, cell.h - 4, .{
                 .color = accent_wash,
                 .radius = @max(0, palette.radius - 2),
                 .relief = palette.segmented_selected_relief,
@@ -401,7 +400,7 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
                 .border_color = palette.accent,
             });
         }
-        renderer.drawTextCentered(cell_x, widget.computed_y, cell_w, widget.computed_height, .{
+        renderer.drawTextCentered(cell.x, cell.y, cell.w, cell.h, .{
             .content = label,
             .font_size = palette.font_size,
             .weight = 600,
