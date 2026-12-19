@@ -98,7 +98,6 @@ const keypad = [_]Button{
     .{ .key = .digit_0, .label = "0" },
     .{ .key = .decimal, .label = "." },
 };
-const idle_key_glows = [_]underglow.Fade{.{}} ** keypad.len;
 
 pub const App = struct {
     model: Model = .{},
@@ -108,7 +107,7 @@ pub const App = struct {
     density: f64 = 1,
     dirty: bool = true,
     animating: bool = false,
-    key_glows: [keypad.len]underglow.Fade = idle_key_glows,
+    key_glows: [keypad.len]underglow.Fade = @splat(.{}),
     closed: bool = false,
     suspended: bool = false,
     focused: bool = false,
@@ -136,7 +135,7 @@ pub const App = struct {
         if (suspended) {
             self.cancelDrag();
             self.animating = false;
-            self.key_glows = idle_key_glows;
+            self.key_glows = @splat(.{});
         }
         self.dirty = true;
     }
