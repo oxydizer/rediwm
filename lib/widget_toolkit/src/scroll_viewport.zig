@@ -44,3 +44,16 @@ test "reveal keeps visible targets still and bounds either edge" {
     try std.testing.expectEqual(0, view.reveal(50, -20, 10));
     try std.testing.expectEqual(200, view.reveal(50, 290, 30));
 }
+
+test "reveal clamps a stale offset after resize even when the target still fits" {
+    var view = ScrollViewport{ .content = 300.5, .visible = 100 };
+    const bottom = view.reveal(0, 280, 20.5);
+    try std.testing.expectEqual(200.5, bottom);
+
+    // The last row still fits at the old offset, but leaving it there would
+    // expose empty space below the content.
+    view.visible = 150.25;
+    const resized = view.reveal(bottom, 280, 20.5);
+    try std.testing.expectEqual(150.25, resized);
+    try std.testing.expectEqual(resized, view.reveal(resized, 280, 20.5));
+}
