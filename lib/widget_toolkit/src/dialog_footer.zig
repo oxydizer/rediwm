@@ -2,20 +2,15 @@
 //! A host declares its actions once, by its own id type and a role; `layout`
 //! places them for the user's order and every consumer (painting, hit testing,
 //! hover, focus, damage, projection) reads the resulting slots. Nothing here
-//! reads configuration or runs an action: hosts pass the order (normally
-//! `preferred`) and act on the ids they get back.
+//! reads configuration or runs an action: hosts pass the order and act on
+//! the IDs they get back.
 const std = @import("std");
 
-pub const Rect = @import("../paint.zig").ClipRect;
+pub const Rect = @import("geometry.zig").Rect;
 
 /// Where the primary action sits: `trailing` puts it last (Cancel · OK),
 /// `leading` first (OK · Cancel).
 pub const Order = enum { trailing, leading };
-
-/// This process's preference. Set by the compositor's config load and reload
-/// and by `app_kit.settings.ThemeUpdate.apply` in app clients, like
-/// `value_format.time_format`; read by hosts when they lay a footer out.
-pub var preferred: Order = .trailing;
 
 /// What an action means, independent of how it is painted. A footer without
 /// a `primary` keeps its declared order in both modes.

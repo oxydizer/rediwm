@@ -30,7 +30,19 @@ pub const widgets = struct {
     pub const field = @import("widgets/field.zig");
     pub const avatar = @import("widgets/avatar.zig");
     pub const dialog = @import("widgets/dialog.zig");
-    pub const dialog_footer = @import("widgets/dialog_footer.zig");
+    pub const dialog_footer = struct {
+        const core = @import("widget_toolkit").dialog_footer;
+        pub const Rect = core.Rect;
+        pub const Order = core.Order;
+        pub const Role = core.Role;
+        pub const max_actions = core.max_actions;
+        pub const Arrangement = core.Arrangement;
+        pub const Options = core.Options;
+        pub const Footer = core.Footer;
+
+        /// RediWM's process preference after configuration load or reload.
+        pub var preferred: Order = .trailing;
+    };
     pub const secret_input = @import("widgets/secret_input.zig");
     pub const text_input = @import("widgets/text_input.zig");
     pub const scroll_container = @import("widgets/scroll_container.zig");

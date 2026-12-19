@@ -151,13 +151,13 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&install_images.step);
     files_step.dependOn(&images_entry.step);
 
-    const monitor = utility(ctx, "monitor", "system_monitor", "System Monitor");
-    const calculator = utility(ctx, "calculator", "calculator", "Calculator");
+    const monitor = utility(b, ctx.target, ctx.optimize, ctx.use_llvm, ctx.wayland, ctx.i18n_tool, ctx.layout.prefix, "monitor", "system_monitor", "System Monitor");
+    const calculator = utility(b, ctx.target, ctx.optimize, ctx.use_llvm, ctx.wayland, ctx.i18n_tool, ctx.layout.prefix, "calculator", "calculator", "Calculator");
     // Every shared control in every state, for theme authors and the theme editor.
-    const widget_factory = utility(ctx, "widget-factory", "widget_factory", "Widget Factory");
+    const widget_factory = utility(b, ctx.target, ctx.optimize, ctx.use_llvm, ctx.wayland, ctx.i18n_tool, ctx.layout.prefix, "widget-factory", "widget_factory", "Widget Factory");
     // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
-    const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
-    const clock = utility(ctx, "clock", "clock", "Clock");
+    const theme_editor = utility(b, ctx.target, ctx.optimize, ctx.use_llvm, ctx.wayland, ctx.i18n_tool, ctx.layout.prefix, "theme-editor", "theme_editor", "Theme Editor");
+    const clock = utility(b, ctx.target, ctx.optimize, ctx.use_llvm, ctx.wayland, ctx.i18n_tool, ctx.layout.prefix, "clock", "clock", "Clock");
 
     // RediTerm runs the Files terminal engine and its PTY helper.
     const rediterm = b.addExecutable(.{
@@ -238,19 +238,29 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
 }
 
 /// App-kit utilities have matching desktop IDs, executable and icon names.
-fn utility(ctx: Context, comptime name: []const u8, comptime source: []const u8, comptime title: []const u8) *std.Build.Step.Compile {
-    const b = ctx.b;
+pub fn utility(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.lang.Optimize,
+    use_llvm: bool,
+    wayland: *std.Build.Module,
+    i18n_tool: *std.Build.Step.Compile,
+    prefix: []const u8,
+    comptime name: []const u8,
+    comptime source: []const u8,
+    comptime title: []const u8,
+) *std.Build.Step.Compile {
     const id = "rediwm-" ++ name;
     const app = b.addExecutable(.{
         .name = id,
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/" ++ source ++ "_main.zig"), .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
-        .use_llvm = ctx.use_llvm,
-        .use_lld = ctx.use_llvm,
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/" ++ source ++ "_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
     });
-    app.root_module.addImport("wayland", ctx.wayland);
+    app.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| app.root_module.linkSystemLibrary(lib, .{});
     const binary = b.addInstallArtifact(app, .{});
-    const entry = b.addInstallFileWithDir(localizedData(b, ctx.i18n_tool, ctx.layout.prefix, "data/" ++ id ++ ".desktop"), .prefix, "share/applications/" ++ id ++ ".desktop");
+    const entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, prefix, "data/" ++ id ++ ".desktop"), .prefix, "share/applications/" ++ id ++ ".desktop");
     const icon = b.addInstallFileWithDir(b.path("data/" ++ id ++ ".svg"), .prefix, "share/icons/hicolor/scalable/apps/" ++ id ++ ".svg");
     const build_step = b.step(name, "Build the standalone " ++ title);
     inline for (.{ &binary.step, &entry.step, &icon.step }) |step| {

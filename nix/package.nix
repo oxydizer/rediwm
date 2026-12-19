@@ -6,6 +6,7 @@
   python3,
   pkg-config,
   wayland-scanner,
+  weston,
   makeWrapper,
   wrapGAppsNoGuiHook,
   autoPatchelfHook,
@@ -68,12 +69,14 @@ let
       ../build.zig
       ../build.zig.zon
       ../build
+      ../lib/widget_toolkit
       ../src
       ../protocol
       ../assets
       ../data
       ../po
       ../tests
+      ../examples/wayland-counter
       ../tools
       ../third_party
       ../LICENSE-MIT
@@ -87,6 +90,8 @@ let
   # "hash mismatch" error prints the new value as "got").
   zigDeps = zig_0_17.fetchDeps {
     inherit pname version src;
+    # The full package also builds RediTerm, so prefetch lazy libvterm for Nix.
+    fetchAll = true;
     hash = "sha256-wWUzaz1grmsPxv5Uth3P8KgEY/XaDXNRrniF8c4IeGc=";
   };
 in
@@ -99,6 +104,7 @@ stdenv.mkDerivation {
     python3
     pkg-config
     wayland-scanner
+    weston # Headless Wayland smoke test for standalone Calculator.
     makeWrapper
     wrapGAppsNoGuiHook
     autoPatchelfHook
@@ -173,6 +179,24 @@ stdenv.mkDerivation {
     runHook preBuild
     zig build -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
       -Dinstall-prefix="$out" --prefix "$out"
+    # Verify the Calculator client-only graph and its separate install prefix.
+    calculatorOnly="$TMPDIR/calculator-only"
+    zig build -Dcalculator-only=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
+      -Dinstall-prefix="$calculatorOnly" --prefix "$calculatorOnly"
+    "$calculatorOnly/bin/rediwm-calculator" --help
+    test ! -e "$calculatorOnly/bin/rediwm"
+    python3 tests/wayland_client_smoke.py "$calculatorOnly/bin/rediwm-calculator" rediwm-calculator
+    # Run the external consumer from its own project, not the compositor build root.
+    counter="$TMPDIR/toolkit-counter"
+    cp -r examples/wayland-counter "$counter"
+    chmod -R u+w "$counter"
+    ln -s "$PWD" "$TMPDIR/rediwm-source"
+    substituteInPlace "$counter/build.zig.zon" --replace-fail '"../.."' '"../rediwm-source"'
+    (
+      cd "$counter"
+      zig build -Doptimize=ReleaseSafe -j"$NIX_BUILD_CORES" test install
+    )
+    python3 tests/wayland_client_smoke.py "$counter/zig-out/bin/toolkit-counter" rediwm-toolkit-counter
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
     runHook postBuild

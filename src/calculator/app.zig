@@ -5,6 +5,7 @@ const theme = ui.theme;
 const W = ui.layout.Widget;
 const c = @import("c_gfx");
 const Model = @import("model.zig").Model;
+const Grid = @import("widget_toolkit").Grid;
 
 /// Give the entry twice the usual large-button label size.
 fn entrySize() f32 {
@@ -161,27 +162,18 @@ pub const App = struct {
         const icon_size = ui.widgets.button.metrics(.lg, keypadTheme()).font_size;
         self.root.computed_width = width;
         self.root.computed_height = height;
+        const grid: Grid = .{ .x = 16, .y = top, .cell_width = cell_w, .cell_height = cell_h, .gap = gap };
         for (&self.buttons, keypad, 0..) |*button, spec, position| {
-            const row = position / 4;
-            const col = position % 4;
-            var x = 16 + @as(f32, @floatFromInt(col)) * (cell_w + gap);
-            var y = top + @as(f32, @floatFromInt(row)) * (cell_h + gap);
-            var w = cell_w;
-            var h = cell_h;
             // The final row gives zero a double width; equals spans two rows.
-            if (spec.key == .equals) h = cell_h * 2 + gap;
-            if (spec.key == .digit_0) {
-                x = 16;
-                y = top + 5 * (cell_h + gap);
-                w = cell_w * 2 + gap;
-            }
-            if (spec.key == .decimal) {
-                x = 16 + 2 * (cell_w + gap);
-                y = top + 5 * (cell_h + gap);
-            }
-            ui.arrange.arrange(button, x, y, w, h);
+            const box = switch (spec.key) {
+                .digit_0 => grid.cell(0, 5, 2, 1),
+                .decimal => grid.cell(2, 5, 1, 1),
+                .equals => grid.cell(position % 4, position / 4, 1, 2),
+                else => grid.cell(position % 4, position / 4, 1, 1),
+            };
+            ui.arrange.arrange(button, box.x, box.y, box.w, box.h);
             // Keep the operator icon at the label size when the keypad resizes.
-            if (button.kind.button.icon != null) button.kind.button.icon_scale = icon_size / @min(w, h);
+            if (button.kind.button.icon != null) button.kind.button.icon_scale = icon_size / @min(box.w, box.h);
         }
     }
     pub fn resize(self: *App, width: i32, height: i32) void {

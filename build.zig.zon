@@ -6,6 +6,7 @@
         "build.zig",
         "build.zig.zon",
         "build",
+        "lib/widget_toolkit",
         "src",
         "protocol",
         "assets",
@@ -21,7 +22,9 @@
         "tools",
     },
     .dependencies = .{
+        .widget_toolkit = .{ .path = "lib/widget_toolkit" },
         .vterm = .{
+            .lazy = true,
             .url = "https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz",
             .hash = "N-V-__8AAFwIBQAS1j3S14ozuJ18ebNtLQ-c5Kl6W4J7PoJt",
         },

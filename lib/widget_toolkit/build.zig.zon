@@ -1,0 +1,15 @@
+.{
+    .name = .rediwm_widget_toolkit,
+    .version = "0.0.0",
+    .minimum_zig_version = "0.17.0",
+    .fingerprint = 0xd4a982f9ecf0eaa5,
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "examples",
+        "README.md",
+        "LICENSE-MIT",
+        "LICENSE-APACHE",
+    },
+}
