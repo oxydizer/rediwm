@@ -197,7 +197,7 @@ pub fn build(b: *std.Build) void {
     app_kit_mod.addImport("c_gfx", c_headers.gfx);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
 
-    const native_renderer = b.option(enum { pixman, gles }, "native-desktop", "Build the independent desktop with this renderer");
+    const native_renderer = b.option(@import("build/native.zig").Renderer, "native-desktop", "Build the independent desktop with this renderer");
     const ctx: Context = .{
         .b = b,
         .layout = layout,
@@ -243,7 +243,7 @@ pub fn build(b: *std.Build) void {
         desktop_module.addImport("dbus", dbus_mod);
         desktop_module.addImport("c_png", c_headers.png);
         desktop_module.addImport("xkbcommon", xkbcommon);
-        @import("build/native.zig").add(b, desktop_module, renderer == .gles, use_llvm, layout.sysconfdir);
+        @import("build/native.zig").add(b, desktop_module, renderer, use_llvm, layout.sysconfdir);
         if (b.option(bool, "native-apps", "Include standalone RediWM applications in the native prefix") orelse false) {
             _ = apps.add(ctx, video_build.add(ctx).install_step);
             player_build.add(ctx);

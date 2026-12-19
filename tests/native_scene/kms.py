@@ -339,14 +339,24 @@ def check_editor(display, source, launch, env, editor, root):
         process = launch([editor, path], env=dict(env, WAYLAND_DEBUG="client"), stderr=log)
         wait_until(lambda: any("wl_keyboard" in line and ".enter(" in line
                                for line in trace.read_text().splitlines()), "Editor keyboard focus")
+        def title(modified):
+            marker = "* " if modified else ""
+            titles = [line for line in trace.read_text().splitlines() if ".set_title(" in line]
+            return titles and f'.set_title("{marker}{path.name}' in titles[-1]
+
+        wait_until(lambda: title(False), "Editor loaded the document")
         shift, letter, control, save, close = 42, 48, 29, 31, 17
         for modifier, code in ((shift, letter), (control, save), (control, close)):
             deliver(modifier, True)
             deliver(code, True)
             deliver(code, False)
             deliver(modifier, False)
+            if code == letter:
+                wait_until(lambda: title(True), "Editor marked the document modified")
             if code == save:
-                wait_until(lambda: path.read_bytes() == b"B", "Editor saved shifted text")
+                # The worker writes the file before the UI consumes the
+                # completion. Until then Editor intentionally ignores Ctrl+W.
+                wait_until(lambda: path.read_bytes() == b"B" and title(False), "Editor finished saving shifted text")
         wait_until(lambda: process.poll() is not None, "Editor exit")
         assert process.returncode == 0
         print("Native KMS Editor passed: managed keyboard, Shift+B, Ctrl+S and Ctrl+W")

@@ -14,6 +14,8 @@
 #include "gles.h"
 #include "dmabuf.h"
 #include "sync.h"
+#elif defined(REDIWM_NATIVE_VULKAN)
+#include "vulkan.h"
 #endif
 
 
@@ -99,6 +101,8 @@ static void render(void *data) {
   if (server->failed || !server->publish) return;
 #ifdef REDIWM_NATIVE_GLES
   if (!gles_frame(server))
+#elif defined(REDIWM_NATIVE_VULKAN)
+  if (!vulkan_frame(server))
 #endif
     software_frame(server);
   if (server->failed) return;
@@ -568,6 +572,8 @@ int run_server(const char *socket, const struct native_output *backend) {
   } else {
 #ifdef REDIWM_NATIVE_GLES
     server.graphics = gles_start(&server);
+#elif defined(REDIWM_NATIVE_VULKAN)
+    server.graphics = vulkan_start();
 #endif
     if (backend) {
       if (!backend->start(&server)) {
@@ -584,6 +590,8 @@ int run_server(const char *socket, const struct native_output *backend) {
     desktop_finish(&server);
 #ifdef REDIWM_NATIVE_GLES
     gles_finish(server.graphics);
+#elif defined(REDIWM_NATIVE_VULKAN)
+    vulkan_finish(server.graphics);
 #endif
     if (backend) backend->finish(&server);
     else unlink(server.path);

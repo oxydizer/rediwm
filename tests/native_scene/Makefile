@@ -121,3 +121,12 @@ auth: nested auth-build
 supervised: nested auth-build
 	python3 outer.py $(out) --desktop ../../zig-out/native-auth-pixman/bin/rediwm-native-desktop --supervised
 	python3 outer.py $(out) --desktop ../../zig-out/native-auth-gles/bin/rediwm-native-desktop --supervised
+
+.PHONY: vulkan-build vulkan
+vulkan-build:
+	$(MAKE) renderer=vulkan out=../../zig-out/native-vulkan nested
+	cd ../.. && zig build -Dnative-desktop=vulkan --prefix zig-out/native-desktop-vulkan
+	cd ../.. && zig build -Dnative-desktop=vulkan -Dnative-kms=true --prefix zig-out/native-kms-vulkan
+
+vulkan: nested vulkan-build
+	python3 vulkan.py ../../zig-out/native-vulkan $(if $(driver),--vk-driver $(driver))

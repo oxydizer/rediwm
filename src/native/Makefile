@@ -2,8 +2,8 @@
 .DEFAULT_GOAL := all
 renderer ?= pixman
 out := ../../zig-out/native-scene
-ifeq ($(renderer),gles)
-out := ../../zig-out/native-gles
+ifneq ($(renderer),pixman)
+out := ../../zig-out/native-$(renderer)
 endif
 protocols := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 stable := $(protocols)/stable
@@ -22,7 +22,6 @@ $(out)/xwm.o: $(out)/xwayland-shell-server.h desktop.h
 endif
 ifeq ($(renderer),gles)
 libs += egl glesv2 libdrm
-shader_dir ?= ../shaders
 native_objects += $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/sync.o: $(out)/syncobj-server.h
@@ -30,7 +29,17 @@ $(out)/dmabuf.o: ../scene_dma_image.h $(out)/linux-dmabuf-server.h
 $(out)/server.o $(out)/nested.o $(out)/direct_input.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
 $(out)/server.o $(out)/nested.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
 $(out)/gles.o: ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
-$(out)/gles_sources.h $(out)/draw_uniforms.h &: ../../tools/scene_shaders.py $(wildcard $(shader_dir)/*.glsl $(shader_dir)/*.def $(shader_dir)/spirv/*.spv) | $(out)
+endif
+ifeq ($(renderer),vulkan)
+libs += vulkan
+native_objects += $(out)/vulkan.o
+$(out)/server.o: override CPPFLAGS += -DREDIWM_NATIVE_VULKAN
+$(out)/server.o $(out)/vulkan.o: vulkan.h
+$(out)/vulkan.o: ../vk/pipeline_build.h ../surface_transform.h ../scene_quad.h texture_mapping.h $(out)/shader_modules.h $(out)/draw_uniforms.h
+endif
+ifneq ($(renderer),pixman)
+shader_dir ?= ../shaders
+$(out)/gles_sources.h $(out)/draw_uniforms.h $(out)/shader_modules.h &: ../../tools/scene_shaders.py $(wildcard $(shader_dir)/*.glsl $(shader_dir)/*.def $(shader_dir)/spirv/*.spv) | $(out)
 	python3 ../../tools/scene_shaders.py embed $(out)
 endif
 common := $(native_objects) $(protocol_objects) $(out)/node.o

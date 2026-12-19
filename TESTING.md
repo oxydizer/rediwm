@@ -211,8 +211,8 @@ ldd zig-out/native-scene/rediwm-native-headless
 On Arch Linux with the native development packages, Bubblewrap, enabled
 user namespaces and the Zig dependencies already in `zig-pkg`, run
 `make -C tests/native_scene clean-build`. This test reads local package
-manifests with `pacman -Qlq`. It builds fourteen independent variants and
-exercises the eight base variants in an empty filesystem with fresh build
+manifests with `pacman -Qlq`. It builds eighteen independent variants and
+exercises the base variants in an empty filesystem with fresh build
 caches and no wlroots
 headers, libraries or pkg-config files. The ELF interpreter checks the
 runtime dependency closure of each artifact, including every ELF file in
@@ -220,7 +220,7 @@ the standalone application bundle. It checks the program manifest and every
 desktop entry. Calculator and Editor must paint and disconnect under the
 native desktop. Under the simulated managed seat, the bundled Editor
 must save text entered through libinput. No graphics driver or
-desktop session is exposed. GLES falls back to Pixman here, so run the
+desktop session is exposed. GLES and Vulkan fall back to Pixman here, so run the
 hardware GLES tests separately.
 
 **Opt-in native nested output.** Run `make -C tests/native_scene nested`
@@ -342,6 +342,14 @@ It runs the actual nested supervisor, waits for readiness, locks the
 desktop and delivers SIGABRT through a pidfd for that isolated child.
 It checks the restarted desktop with an application behind the guard,
 then closes the window normally. No credentials are submitted.
+
+Run `make -C tests/native_scene vulkan` with Vulkan headers, loader and a
+working driver. The positive checks reject Pixman fallback. The negative
+check hides the driver and requires the fallback. The tests cover the
+native desktop under a private headless parent, app input, lock, capture,
+layer surfaces, SHM pixels and simulated KMS. Pass `driver=/path/to/icd.json`
+to select a driver for the desktop interoperability and security runs.
+The private app catalog exposes Vulkan manifests separately from launchers.
 
 Run `make -C tests/native_scene auth` with PAM development headers and
 `nm` for local recovery on both renderers. The test checks that the

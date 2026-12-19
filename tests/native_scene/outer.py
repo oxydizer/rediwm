@@ -44,7 +44,18 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         (root / "Desktop").mkdir()
         catalog = root / "data/applications"
         catalog.mkdir(parents=True)
-        env["XDG_DATA_DIRS"] = str(root / "empty")
+        env["XDG_DATA_DIRS"] = str(root / "catalog")
+        # The private app catalog also hides Vulkan driver discovery.
+        # Expose just the ICD manifests, keeping the host launchers out.
+        drivers = Path("/usr/share/vulkan/icd.d")
+        if drivers.is_dir() and "--no-vulkan" not in sys.argv:
+            target = root / "catalog/vulkan"
+            target.mkdir(parents=True)
+            (target / "icd.d").symlink_to(drivers)
+        if "--no-vulkan" in sys.argv:
+            env["VK_DRIVER_FILES"] = str(root / "no-vulkan-driver.json")
+        elif "--vk-driver" in sys.argv:
+            env["VK_DRIVER_FILES"] = str(Path(sys.argv[sys.argv.index("--vk-driver") + 1]).resolve(strict=True))
         binary = binaries / "rediwm-calculator"
         entry = catalog / "rediwm-calculator.desktop"
         if "--bundled" in sys.argv:

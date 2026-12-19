@@ -2,7 +2,9 @@
 const std = @import("std");
 const support = @import("support.zig");
 
-pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool, sysconfdir: []const u8) void {
+pub const Renderer = enum { pixman, gles, vulkan };
+
+pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, use_llvm: bool, sysconfdir: []const u8) void {
     const kms = b.option(bool, "native-kms", "Include the experimental DRM and libseat output") orelse false;
     const xwayland = b.option(bool, "native-xwayland", "Support inherited rootless Xwayland sockets") orelse false;
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
@@ -14,7 +16,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool,
     module.addOptions("native_options", options);
     const archive = b.addSystemCommand(&.{ "make", "-C" });
     archive.addDirectoryArg(b.path("src/native"));
-    archive.addArgs(&.{ "archive", if (gles) "renderer=gles" else "renderer=pixman" });
+    archive.addArgs(&.{ "archive", b.fmt("renderer={s}", .{@tagName(renderer)}) });
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
         "native/layer.c",        "native/layer.h",
@@ -44,14 +46,24 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool,
         "surface_transform.h",   "native/dialog.c",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
     archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
-    if (gles) {
-        for ([_][]const u8{
-            "native/gles.c",        "native/gles.h", "native/dmabuf.c",          "native/dmabuf.h",
-            "native/sync.c",        "native/sync.h", "scene_dma_image.h",        "scene_program_build.h",
-            "scene_pass_uniform.h", "scene_quad.h",  "native/texture_mapping.h",
-        }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+    if (renderer != .pixman) {
+        archive.addFileInput(b.path("src/scene_quad.h"));
+        archive.addFileInput(b.path("src/native/texture_mapping.h"));
         archive.addFileInput(b.path("tools/scene_shaders.py"));
         archive.addDirectoryArg2(b.path("src/shaders"), .{ .prefix = "shader_dir=", .make_absolute = true });
+    }
+    if (renderer == .vulkan) {
+        archive.addFileInput(b.path("src/vk/pipeline_build.h"));
+        archive.addFileInput(b.path("src/native/vulkan.c"));
+        archive.addFileInput(b.path("src/native/vulkan.h"));
+        module.linkSystemLibrary("vulkan", .{});
+    }
+    if (renderer == .gles) {
+        for ([_][]const u8{
+            "native/gles.c",        "native/gles.h", "native/dmabuf.c",   "native/dmabuf.h",
+            "native/sync.c",        "native/sync.h", "scene_dma_image.h", "scene_program_build.h",
+            "scene_pass_uniform.h",
+        }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
         inline for (.{ "egl", "glesv2", "libdrm" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     if (xwayland) {
@@ -67,7 +79,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool,
         archive.addFileInput(b.path("src/native/kms_connectors.h"));
         archive.addFileInput(b.path("src/native/direct_input.c"));
         archive.addFileInput(b.path("src/native/direct_input.h"));
-        if (!gles) module.linkSystemLibrary("drm", .{});
+        if (renderer != .gles) module.linkSystemLibrary("drm", .{});
         inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));

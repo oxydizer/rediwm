@@ -213,6 +213,23 @@ Other windows keep running. On last use the compositor signals the release
 point. Without explicit points the client uses implicit synchronization
 and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 
+## Opt-in Vulkan rendering
+
+`zig build -Dnative-desktop=vulkan` adds Vulkan 1.1 to the native desktop.
+For the standalone executables use `make -C src/native renderer=vulkan all nested`.
+This path requires Vulkan development files and the loader. It uses the
+committed scene shader modules and the same graphics pipeline construction
+as the production pass. It does not create a host Vulkan window or swapchain.
+
+Every visible scene leaf uses the source crop and transformed coordinates
+shared with GLES. The renderer keeps device textures for unchanged snapshots,
+updates geometry and opacity per draw and composites into a BGRA8 image.
+It waits for the transfer back to host-visible memory before publication.
+If setup or a frame fails it falls back to Pixman. The native Vulkan path
+currently handles SHM, with synchronous readback. DMA-BUF import and
+explicit sync remain on the GLES variant. This does not qualify direct
+scanout or HDR modesetting.
+
 ## Experimental Linux KMS output
 
 Build with `zig build -Dnative-desktop=pixman -Dnative-kms=true`, or
@@ -525,7 +542,7 @@ feedback again after boot. Commands and prerequisites are in
 
 | Path | Observed result | Remaining evidence |
 | --- | --- | --- |
-| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 30 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
+| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 34 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
 | Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
