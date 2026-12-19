@@ -13,6 +13,8 @@
 #endif
 #include "desktop.h"
 #include "xdg-client.h"
+#include "fractional-scale-client.h"
+#include "viewporter-client.h"
 #include "presentation-protocol-client.h"
 
 struct slot {
@@ -36,6 +38,12 @@ struct nested {
   struct wl_callback *sync, *frame;
   struct wl_compositor *compositor;
   struct wl_shm *shm;
+  struct wp_viewporter *viewporter;
+  struct wp_viewport *viewport;
+  struct wp_fractional_scale_manager_v1 *scales;
+  struct wp_fractional_scale_v1 *scale;
+  uint32_t preferred;
+  bool layout_changed;
   struct xdg_wm_base *shell;
   struct wl_surface *surface, *cursor_surface;
   struct xdg_surface *role;
@@ -231,6 +239,7 @@ static bool present(struct server *server) {
     struct slot *slot = &nested->slots[i];
     if (slot->busy) continue;
     struct rediwm_snap damage = output_damage(nested->submitted, server->output);
+    if (nested->layout_changed) damage = (struct rediwm_snap){0, 0, width, height};
     if (!damage.width) {
       // A feedback request still needs a presentation opportunity even
       // when the client attached a new buffer with identical pixels.
@@ -257,7 +266,15 @@ static bool present(struct server *server) {
     if (server->frame_pending && !nested->frame && !arm_frame(server)) return false;
     if (!submit_feedback(server)) return false;
     wl_surface_attach(nested->surface, slot->buffer, 0, 0);
-    wl_surface_damage(nested->surface, damage.x, damage.y, damage.width, damage.height);
+    if (nested->viewport && nested->layout_changed)
+      wp_viewport_set_destination(nested->viewport, server->logical_width, server->logical_height);
+    nested->layout_changed = false;
+    if (wl_surface_get_version(nested->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
+      wl_surface_damage_buffer(nested->surface, damage.x, damage.y, damage.width, damage.height);
+    else if (server->heads[0].mode.scale == SCALE_UNIT)
+      wl_surface_damage(nested->surface, damage.x, damage.y, damage.width, damage.height);
+    else
+      wl_surface_damage(nested->surface, 0, 0, server->logical_width, server->logical_height);
     nested->submitted = slot;
     wl_surface_commit(nested->surface);
     break;
@@ -317,23 +334,24 @@ void nested_cursor(struct cursor *cursor) {
   nested_flush(server);
 }
 
-static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
-  struct server *server = data;
+// The parent controls logical size. A viewport presents the denser image
+// at that size without changing the surface coordinate system used by input.
+static void resize(struct server *server, int width, int height) {
   struct nested *nested = server->backend->data;
-  if (nested->closed || server->failed) return;
-  int width = pixman_image_get_width(server->output);
-  int height = pixman_image_get_height(server->output);
-  int desired_width = nested->width > 0 ? nested->width : width;
-  int desired_height = nested->height > 0 ? nested->height : height;
-  if (desired_width > MAX_SIDE || desired_height > MAX_SIDE) {
-    fail(server);
-    return;
-  }
-  bool resized = width != desired_width || height != desired_height;
-  const struct output_mode mode = {.width = desired_width, .height = desired_height};
-  if (resized && !output_layout(server, &mode, 1)) return fail(server);
-  xdg_surface_ack_configure(role, serial);
+  if (width > MAX_SIDE || height > MAX_SIDE) return fail(server);
+  uint32_t scale = nested->preferred;
+  uint32_t limit = MAX_SIDE * SCALE_UNIT / (width > height ? width : height);
+  if (scale > limit) scale = limit;
+  struct output_mode mode = {
+    .width = (int)((width * scale + SCALE_UNIT / 2) / SCALE_UNIT),
+    .height = (int)((height * scale + SCALE_UNIT / 2) / SCALE_UNIT),
+    .scale = scale,
+  };
   bool initial = !nested->configured;
+  bool resized = width != server->logical_width || height != server->logical_height ||
+                 scale != server->heads[0].mode.scale;
+  if (resized && !output_layout(server, &mode, 1)) return fail(server);
+  nested->layout_changed |= initial || resized;
   nested->configured = true;
   if (!desktop_configure(server, nested->host)) {
     fail(server);
@@ -346,6 +364,23 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
     server->batch_frames = true;
     ready(server);
   }
+}
+
+static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
+  struct server *server = data;
+  struct nested *nested = server->backend->data;
+  if (nested->closed || server->failed) return;
+  xdg_surface_ack_configure(role, serial);
+  resize(server, nested->width > 0 ? nested->width : server->logical_width,
+         nested->height > 0 ? nested->height : server->logical_height);
+}
+
+static void preferred_scale(void *data, struct wp_fractional_scale_v1 *resource, uint32_t scale) {
+  struct server *server = data;
+  struct nested *nested = server->backend->data;
+  if (nested->closed || server->failed) return;
+  nested->preferred = scale < SCALE_UNIT ? SCALE_UNIT : scale;
+  if (nested->configured) resize(server, server->logical_width, server->logical_height);
 }
 
 static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,
@@ -387,7 +422,11 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   if (!strcmp(interface, "wp_cursor_shape_manager_v1")) cursor_bind(&nested->seat->cursor, registry, name);
   if (!strcmp(interface, "wl_seat")) seat_bind_parent(nested->seat, registry, name, version);
   if (!nested->compositor && !strcmp(interface, "wl_compositor"))
-    nested->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
+    nested->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, version < 4 ? version : 4);
+  if (!nested->viewporter && !strcmp(interface, "wp_viewporter"))
+    nested->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
+  if (!nested->scales && !strcmp(interface, "wp_fractional_scale_manager_v1"))
+    nested->scales = wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1);
   if (!nested->shm && !strcmp(interface, "wl_shm"))
     nested->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
   if (!nested->shell && !strcmp(interface, "xdg_wm_base")) {
@@ -418,6 +457,14 @@ static void create_window(void *data, struct wl_callback *sync, uint32_t serial)
   if (!nested->surface) {
     fail(server);
     return;
+  }
+  nested->preferred = SCALE_UNIT;
+  if (nested->viewporter && nested->scales) {
+    static const struct wp_fractional_scale_v1_listener listener = {.preferred_scale = preferred_scale};
+    nested->viewport = wp_viewporter_get_viewport(nested->viewporter, nested->surface);
+    nested->scale = wp_fractional_scale_manager_v1_get_fractional_scale(nested->scales, nested->surface);
+    if (!nested->viewport || !nested->scale ||
+        wp_fractional_scale_v1_add_listener(nested->scale, &listener, server)) return fail(server);
   }
   if (nested->host) nested->host->attach(nested->host->context, nested->surface);
   nested->role = xdg_wm_base_get_xdg_surface(nested->shell, nested->surface);
@@ -487,6 +534,10 @@ static void finish(struct server *server) {
   if (nested->host) nested->host->unbind(nested->host->context);
   if (nested->top) xdg_toplevel_destroy(nested->top);
   if (nested->role) xdg_surface_destroy(nested->role);
+  if (nested->scale) wp_fractional_scale_v1_destroy(nested->scale);
+  if (nested->scales) wp_fractional_scale_manager_v1_destroy(nested->scales);
+  if (nested->viewport) wp_viewport_destroy(nested->viewport);
+  if (nested->viewporter) wp_viewporter_destroy(nested->viewporter);
   if (nested->cursor_surface) wl_surface_destroy(nested->cursor_surface);
   if (nested->surface) wl_surface_destroy(nested->surface);
   for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++)

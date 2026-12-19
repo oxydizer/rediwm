@@ -312,7 +312,11 @@ addition and removal, stacking, unmap and idle snapshot stability.
 
 Run `make -C tests/native_scene desktop-input` after a normal Debug build
 with the desktop, interop and timeline prerequisites. This also runs both
-native desktops inside the isolated production parent. It checks focus
+native desktops inside the isolated production parent. A separate run
+lets the test parent change scale from 1× to 1.5×, 1.25× and back to 1×.
+It checks the live client's physical mode and preferred density, logical
+size, a sampled pixel and pointer delivery after each change. The other
+runs use a fixed 1× parent. The suite checks focus
 transfer to exposed desktop space, a dead-key rename, launch of Calculator
 from a temporary trusted entry, and application input and shutdown.
 The parent also inspects the native taskbar and Start menu, restores a

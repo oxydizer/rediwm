@@ -119,8 +119,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         # The first 4x3 buffer starts at (-1,-1). Only the visible 3x2
         # samples changed since the initial full-output commit.
         stream = trace.read_text()
-        assert ".damage(0, 0, 320, 240)" in stream, stream[-1200:]
-        assert ".damage(0, 0, 3, 2)" in stream, stream[-1200:]
+        assert ".damage_buffer(0, 0, 320, 240)" in stream, stream[-1200:]
+        assert ".damage_buffer(0, 0, 3, 2)" in stream, stream[-1200:]
     send(first, "f")
     expect(first, "paced")
     # Six callback-only commits must follow the headless parent's refresh

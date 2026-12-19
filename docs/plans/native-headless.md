@@ -78,7 +78,10 @@ An empty initial commit requests parent configuration. The first acknowledged
 configure and framebuffer submission precede readiness. The window starts
 at 320 × 240 unless the parent chooses dimensions. Zero retains the current
 dimension. A size above 4096 on either axis ends the prototype with an error.
-Each resize recomposites the same child surfaces at scale 1. During a
+With fractional-scale and viewporter support the child follows the parent
+surface's preferred density. A viewport preserves logical size and input
+coordinates. The backing image uses at least 1× and at most 4096 pixels
+per side. A parent without either protocol gets 1×. During a
 nested dispatch every applied commit updates geometry, input and membership,
 then one idle callback renders the final scene. The output compares its
 pixels to the previous parent submission. A resize replaces the whole
@@ -330,7 +333,7 @@ An explicit rate must match an advertised timing. Without a rate choose
 the fastest mode at the requested size. Unavailable requests fall back
 to the preferred mode. Custom timings, arbitrary positions and rotations
 remain open. Scale settings override the production EDID density policy.
-Nested and standalone headless outputs stay at scale 1.
+Standalone headless output stays at scale 1. Nested output follows the parent.
 Each monitor has a wl_output, two XRGB8888 scanout buffers with the
 kernel's row pitch, a flip sequence and a refresh interval. The desktop
 uses one shared scene and the primary monitor hosts the taskbar. Fullscreen
@@ -502,7 +505,7 @@ login can be offered. Keep production login on the default backend.
   destinations. Cropping follows buffer transformation and scaling. A
   viewport change or removal takes effect on the next surface commit.
 * wl_output v4 publishes the physical mode and integer scale. The nested
-  output is NATIVE-1 at scale 1. zxdg_output_manager_v1 v3 supplies logical
+  output is NATIVE-1 at the negotiated scale. zxdg_output_manager_v1 v3 supplies logical
   origins and sizes. wp_fractional_scale_manager_v1 v1 reports the highest
   intersected density in 120ths. Enter and leave follow logical overlap.
 * ext_idle_notifier_v1 v2 and zwp_idle_inhibit_manager_v1 v1 use
@@ -618,7 +621,7 @@ login can be offered. Keep production login on the default backend.
    isolated parent. Calculator covers app kit startup, editing and exit.
    Video covers software decode, seeking and playback timing with a separate video
    subsurface. Test more apps and device changes before claiming parity.
-   Internal incremental rendering and parent scale changes remain future work.
+   Internal incremental rendering remains future work.
 3. **Native rendering and DMA-BUF.** Share the production scene pass.
    Compare SHM and GPU pixels, formats, modifiers, synchronization,
    delayed releases, failed frames and software fallback under load.
@@ -686,7 +689,9 @@ descriptor. Simulated libinput events also verified cursor pixels,
 keyboard modifiers, clicks, high-resolution wheel conversion and loss
 of a held modifier across pause. Two simulated outputs at 60 and 75 Hz
 checked cross-output pixels, entry and leave, reverse-order flip completion
-and fullscreen presentation timing on the second output. The client
+and fullscreen presentation timing on the second output. With a flip
+held on one controller, the other completed four more updates with its
+own timestamps. The first controller caught up with a single flip. The client
 survived removal of the fullscreen monitor, loss of the last output and
 reconnection of both. The mixed-scale case used 1× and 1.6×. It compared
 every physical pixel in a fullscreen checkerboard with the client input,

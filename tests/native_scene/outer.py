@@ -36,7 +36,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         return process
 
     outer = launch([out.parent / "bin/rediwm"], WLR_BACKENDS="headless",
-                   WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="gles2", REDIWM_SCALE="1",
+                   WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="gles2",
+                   **({} if "--density" in sys.argv else {"REDIWM_SCALE": "1"}),
                    REDIWM_CONFIG=str(config), REDIWM_IPC_AUTOMATION="1")
     ipc = stack.enter_context(IPCClient(root))
     parent, = [path.name for path in root.glob("wayland-*") if path.is_socket()]
@@ -118,6 +119,41 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
+
+    if "--density" in sys.argv:
+        client = Observer(launch([out / "client", "scaled"], WAYLAND_DISPLAY=child))
+        client.expect("mapped")
+        assert "density 120" in client.events and "logical NATIVE-1 320 240" in client.events, client.events
+        output, = ipc.get_outputs()
+        for scale in (1.5, 1.25, 1):
+            before = len(client.events)
+            ipc.request(query="set_output_config", params={"output": output["name"], "scale": scale})
+            client.expect(f"density {round(120 * scale)}")
+            changes = client.events[before:]
+            assert f"mode NATIVE-1 0 {round(320 * scale)} {round(240 * scale)} 0" in changes, changes
+            assert "logical NATIVE-1 320 240" in changes, changes
+            ipc.wait_for("window_geometry_settled", window_id=identity)
+            box = ipc.get_window_debug(identity)["client_box"]
+            assert (box["width"], box["height"]) == (320, 240), box
+            # The inset fixture places its red 4x3 input region at (40,40).
+            # Derive parent coordinates again after each output change.
+            x, y = box["x"] + 42, box["y"] + 41
+            ipc.move_cursor(box["x"], box["y"])
+            def painted_at_scale():
+                ipc.wait_for_frame()
+                px = round((x - output["x"]) * scale)
+                py = round((y - output["y"]) * scale)
+                return ipc.sample_pixels(px, py)["pixels"] == [0xffff0000]
+            wait_for(painted_at_scale, f"missing red client pixel at {scale}x", timeout=4)
+            ipc.move_cursor(x, y)
+            client.expect("enter 2 1")
+            ipc.click()
+            client.expect("button 272 1")
+            client.expect("button 272 0")
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        print("Nested density passed: physical modes, logical size and pointer routing across scale changes")
+        sys.exit(0)
 
     if "--idle" in sys.argv:
         import inactivity

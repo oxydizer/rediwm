@@ -25,7 +25,7 @@ struct client {
   struct wl_output *output;
   struct test_output heads[2];
   int head_count;
-  bool dual, pattern;
+  bool layout, dual, pattern;
   struct wl_buffer *dense_buffer;
   uint32_t density;
   struct xdg_wm_base *shell;
@@ -44,20 +44,20 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     client->devices = wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
   if (client->interactive && !strcmp(interface, "wp_cursor_shape_manager_v1"))
     client->window.shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
-  if (client->observe && !strcmp(interface, "wl_output"))
+  if (client->observe && !client->layout && !strcmp(interface, "wl_output"))
     client->output = observe_output(registry, name, version, NULL);
-  if (client->dual && !strcmp(interface, "wp_fractional_scale_manager_v1"))
+  if (client->layout && !strcmp(interface, "wp_fractional_scale_manager_v1"))
     client->fractional = wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1);
-  if (client->dual && !strcmp(interface, "zxdg_output_manager_v1"))
+  if (client->layout && !strcmp(interface, "zxdg_output_manager_v1"))
     client->logical = wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, 3);
-  if (client->dual && !strcmp(interface, "wl_output")) {
+  if (client->layout && !strcmp(interface, "wl_output")) {
     assert(client->head_count < 2);
     struct test_output *head = &client->heads[client->head_count++];
     head->global = name;
     head->output = observe_output(registry, name, version, head);
   }
-  if ((client->observe || client->dual) && !strcmp(interface, "wl_seat")) observe_input(registry, name, version, client->interactive ? &client->window : NULL);
-  if ((client->geometry || client->interactive || client->dual) && !strcmp(interface, "wp_viewporter"))
+  if ((client->observe || client->layout) && !strcmp(interface, "wl_seat")) observe_input(registry, name, version, client->interactive ? &client->window : NULL);
+  if ((client->geometry || client->interactive || client->layout) && !strcmp(interface, "wp_viewporter"))
     client->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
   if ((client->tree || client->observe) && !strcmp(interface, "wl_subcompositor"))
     client->subcompositor = wl_registry_bind(registry, name, &wl_subcompositor_interface, 1);
@@ -69,7 +69,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 
 static void removed(void *data, struct wl_registry *registry, uint32_t name) {
   struct client *client = data;
-  if (!client->dual || !client->head_count) return;
+  if (!client->layout || !client->head_count) return;
   struct test_output *head = &client->heads[client->head_count - 1];
   if (head->global != name) return;
   printf("removed %s\n", head->name);
@@ -277,7 +277,7 @@ static int logical_event(const void *data, void *proxy, uint32_t opcode,
 }
 
 static void observe_layout(struct client *client, struct wl_surface *surface) {
-  assert(client->head_count == 2 && client->viewporter && client->fractional && client->logical);
+  assert(client->head_count == (client->dual ? 2 : 1) && client->viewporter && client->fractional && client->logical);
   static const struct wp_fractional_scale_v1_listener listener = {.preferred_scale = density};
   struct wp_fractional_scale_v1 *scale = wp_fractional_scale_manager_v1_get_fractional_scale(client->fractional, surface);
   wp_fractional_scale_v1_add_listener(scale, &listener, client);
@@ -294,10 +294,12 @@ int main(int argc, char **argv) {
   assert(argc == 2 && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
   bool overlay = !strcmp(argv[1], "overlay");
   bool interactive = !strcmp(argv[1], "interactive");
-  bool inset = interactive || !strcmp(argv[1], "inset");
+  bool scaled = !strcmp(argv[1], "scaled");
+  bool inset = scaled || interactive || !strcmp(argv[1], "inset");
   bool hole = !strcmp(argv[1], "hole");
   struct client client = {.interactive = interactive, .observe = inset || hole, .geometry = !strcmp(argv[1], "geometry")};
   client.dual = !strcmp(argv[1], "dual");
+  client.layout = client.dual || scaled;
   client.tree = !strcmp(argv[1], "tree");
   if (client.observe || client.dual) setbuf(stdout, NULL);
   struct wl_display *display = wl_display_connect(getenv("WAYLAND_DISPLAY"));
@@ -310,7 +312,7 @@ int main(int argc, char **argv) {
 
   struct wl_surface *surface = wl_compositor_create_surface(client.compositor);
   if (client.observe || client.dual) observe_membership(surface, client.output);
-  if (client.dual) observe_layout(&client, surface);
+  if (client.layout) observe_layout(&client, surface);
   struct xdg_surface *role = xdg_wm_base_get_xdg_surface(client.shell, surface);
   struct xdg_toplevel *top = xdg_surface_get_toplevel(role);
   const struct xdg_surface_listener config = {.configure = configure};

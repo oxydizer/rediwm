@@ -137,7 +137,7 @@ $(out)/rediwm-native-nested: ../native_nested.zig ../platform/login_io.zig ../na
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/seat.o $(out)/seat_serial.o $(out)/seat_scroll.o: seat_internal.h
 $(out)/idle.o: $(out)/ext-idle-notify-server.h $(out)/idle-inhibit-server.h
-$(out)/nested.o: $(out)/presentation-protocol-client.h
+$(out)/nested.o: $(out)/presentation-protocol-client.h $(out)/fractional-scale-client.h $(out)/viewporter-client.h
 $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 

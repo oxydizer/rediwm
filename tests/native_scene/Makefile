@@ -15,6 +15,7 @@ nested: smoke
 .PHONY: outer
 outer: nested
 	python3 outer.py $(out)
+	python3 outer.py $(out) --density
 
 .PHONY: isolated
 isolated: nested
@@ -61,6 +62,8 @@ desktop: nested
 
 .PHONY: desktop-input
 desktop-input: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --density
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --density
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --interop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --interop --dmabuf --timelines
 
