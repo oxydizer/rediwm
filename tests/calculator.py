@@ -130,22 +130,33 @@ def run(scale):
                 wait_for(lambda: same(references["11"], readout()), "repeated Enter failed")
 
                 ui = UIDriver(ipc)
-                # Sample the outer strip from the live Equals key geometry.
-                # Stay clear of the key's own hover paint and of the cursor.
-                key = ui.client_locate(win, "equals")["rect"]
-                bottom = key["y"] + key["h"]
-                glow_strip = (key["x"], bottom + 1, key["x"] + key["w"], bottom + 6)
-                rest = capture(glow_strip)
-                ui.client_hover(win, "equals")
+                # Check every key's outer strip, not its existing hover paint.
+                def glow_strip(key):
+                    bottom = key["y"] + key["h"]
+                    return key["x"], bottom + 1, key["x"] + key["w"], bottom + 6
 
-                def has_underglow():
-                    delta = ImageChops.difference(rest, capture(glow_strip))
+                def has_underglow(rest, strip):
+                    delta = ImageChops.difference(rest, capture(strip))
                     area = delta.getbbox()
                     return area and 0 < area[0] < delta.width // 2 < area[2] < delta.width
 
-                wait_for(has_underglow, "Equals hover did not light beneath the center of the key")
-                ipc.move_cursor(0, 0)
-                wait_for(lambda: same(rest, capture(glow_strip)), "Equals underglow stayed on after pointer leave")
+                controls = ui.client_snapshot(win)["toolbar"]
+                assert len(controls) == 22, "Calculator keyboard fixture did not expose all 22 keys"
+                strips = {key["id"]: glow_strip(key["rect"]) for key in controls}
+                rest = {identity: capture(strip) for identity, strip in strips.items()}
+                for identity, strip in strips.items():
+                    ui.client_hover(win, identity)
+                    wait_for(lambda: has_underglow(rest[identity], strip), f"{identity} did not glow on hover")
+                    ipc.move_cursor(0, 0)
+                    wait_for(lambda: same(rest[identity], capture(strip)),
+                             f"{identity} underglow stayed on after pointer leave")
+
+                ipc.key_down_up(15)  # Tab to Clear.
+                wait_for(lambda: has_underglow(rest["clear"], strips["clear"]), "Clear did not glow on focus")
+                ipc.key_down_up(15)  # Tab to Open Parenthesis.
+                wait_for(lambda: has_underglow(rest["open_parenthesis"], strips["open_parenthesis"]),
+                         "Open Parenthesis did not glow on focus")
+                wait_for(lambda: same(rest["clear"], capture(strips["clear"])), "Clear glowed after losing focus")
                 clear()
                 for key in ("digit_1", "digit_0", "digit_0", "add", "digit_5", "percent", "equals"):
                     ui.client_click(win, key)  # 100+5%=

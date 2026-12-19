@@ -1,4 +1,4 @@
-//! Experimental accent glow just below the Equals key. The key's paint and
+//! Experimental accent glow just below a Calculator key. The key's paint and
 //! hit box are not changed, and no animation runs once the opacity settles.
 const c = @import("c_gfx");
 const anim = @import("ui").anim;
