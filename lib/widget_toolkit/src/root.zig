@@ -1,5 +1,6 @@
 //! Small, host-independent parts of the RediWM widget toolkit.
 //! This package is experimental. Keep consumers pinned to a commit.
+pub const CardGrid = @import("grid.zig").CardGrid;
 pub const Rect = @import("geometry.zig").Rect;
 pub const Grid = @import("grid.zig").Grid;
 
