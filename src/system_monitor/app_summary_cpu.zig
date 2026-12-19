@@ -93,11 +93,11 @@ fn cellAt(layout: Grid, i: usize) Rect {
 
 fn drawTower(renderer: *ui.paint.Renderer, box: Rect, percent: ?f64) void {
     const count: usize = @intFromFloat(std.math.clamp(@floor((box.h + 2) / 6), 2, 10));
-    const pitch = (box.h + 2) / @as(f32, @floatFromInt(count));
+    const meter: ui.widgets.SegmentedMeter = .{ .bounds = box, .count = count, .gap = 2 };
     const lit: usize = if (percent) |value| @intFromFloat(@ceil(std.math.clamp(value / 100, 0, 1) * @as(f64, @floatFromInt(count)))) else 0;
-    for (0..count) |i| {
-        const y = box.y + box.h - @as(f32, @floatFromInt(i + 1)) * pitch + 2;
-        renderer.fillRect(box.x, y, box.w, pitch - 2, .{
+    for (0..meter.count) |i| {
+        const segment = meter.segment(.up, i);
+        renderer.fillRect(segment.x, segment.y, segment.w, segment.h, .{
             .color = if (i < lit) ui.theme.shellPalette().accent else ui.theme.global.app_divider,
             .radius = 1,
         });
