@@ -177,8 +177,13 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   leave suspends delivery. Reentry restores the selection if it is still
   mapped. Clients receive child serials, parent XKB keymaps, repeat
   settings, held keys and modifiers. Parent v4 provides basic axis values
-  only. Cursor images, touch, IME and client clipboard transfers remain
-  unsupported.
+  only. Cursor images, touch and IME remain unsupported.
+* Nested wl_data_device_manager v3 supports the regular clipboard. Only
+  the keyboard-focused client can set it using a recent child key or
+  button serial. Offers expire on focus or selection changes. The sender
+  writes directly to the receiver's descriptor. There is no parent
+  clipboard bridge, history or persistence after the source exits.
+  Client drag-and-drop requests are canceled.
 * The local libwayland advertises wl_shm v2 here. Clients can bind v1.
   XRGB8888 and premultiplied ARGB8888 up to 4096 pixels per side are copied
   at commit, then released. Replaced or destroyed pending buffers are

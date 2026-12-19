@@ -69,18 +69,20 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
+nested_objects := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(out)/nested.o $(out)/seat.o $(common) Makefile
-	zig build-exe --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig $(out)/nested.o $(out)/seat.o $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+$(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
+	zig build-exe --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/nested.o: $(out)/presentation-protocol-client.h
-$(out)/nested.o $(out)/seat.o: $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h Makefile
+$(out)/seat.o $(out)/clipboard.o: clipboard.h
+$(nested_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 .PHONY: archive
 archive: $(out)/librediwm-native.a
-$(out)/librediwm-native.a: $(out)/nested.o $(out)/seat.o $(common)
+$(out)/librediwm-native.a: $(nested_objects) $(common)
 	$(AR) rcs $@ $^

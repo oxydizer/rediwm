@@ -5,6 +5,7 @@
 #include <wayland-client.h>
 #include <wayland-server-protocol.h>
 #include "seat.h"
+#include "clipboard.h"
 #include "desktop.h"
 #include "xdg-client.h"
 #include <math.h>
@@ -39,6 +40,7 @@ struct seat {
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;
   struct wl_array keys;
+  struct clipboard clipboard;
 };
 
 static bool owns(struct wl_resource *device, struct surface *target) {
@@ -139,6 +141,7 @@ static void focus(struct seat *seat, struct surface *target) {
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, seat->focus)) wl_keyboard_send_leave(resource, leave, seat->focus->base);
   seat->focus = target;
+  clipboard_focus(&seat->clipboard, target ? wl_resource_get_client(target->base) : NULL);
   seat->server->focused_window = target ? target->map_id : 0;
   desktop_windows_changed(seat->server);
   wl_resource_for_each(resource, &seat->keyboards)
@@ -364,6 +367,7 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t parent_seria
   }
   wl_resource_for_each(resource, &seat->pointers) {
     if (!owns(resource, seat->hover)) continue;
+    clipboard_input(&seat->clipboard, resource, event);
     wl_pointer_send_button(resource, event, time, code, state);
     frame(resource);
   }
@@ -458,8 +462,11 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
   }
   struct wl_resource *resource;
   uint32_t event = serial(seat);
-  wl_resource_for_each(resource, &seat->keyboards)
-    if (owns(resource, seat->focus)) wl_keyboard_send_key(resource, event, time, code, state);
+  wl_resource_for_each(resource, &seat->keyboards) {
+    if (!owns(resource, seat->focus)) continue;
+    clipboard_input(&seat->clipboard, resource, event);
+    wl_keyboard_send_key(resource, event, time, code, state);
+  }
 }
 
 static void modifiers(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial,
@@ -624,7 +631,8 @@ bool seat_init(struct server *server) {
   server->seat = seat;
   server->sync_focus = sync_focus;
   server->begin_grab = begin_grab;
-  return wl_global_create(server->display, &wl_seat_interface, CHILD_VERSION, seat, bind_seat) != NULL;
+  return clipboard_init(&seat->clipboard, server->display) &&
+      wl_global_create(server->display, &wl_seat_interface, CHILD_VERSION, seat, bind_seat) != NULL;
 }
 
 void seat_finish(struct seat *seat) {

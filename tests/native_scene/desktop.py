@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop_zoom import wait_for
@@ -84,7 +84,7 @@ def picture(ipc, identity, root):
     ipc.screenshot(path=str(path), window_id=identity)
     with Image.open(path) as image:
         x, y = round(area["x"]), round(area["y"])
-        return image.crop((x, y, x + round(area["w"]), y + round(area["h"]))).convert("RGB").tobytes()
+        return image.crop((x, y, x + round(area["w"]), y + round(area["h"]))).convert("RGB")
 
 
 def select_all(ipc):
@@ -241,3 +241,63 @@ def launch_from_start(ipc, identity):
     ui.client_click(identity, "taskbar/start")
     ui.client_click(identity, {"menu": CALCULATOR_ROW})
     wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Start did not close after launch")
+
+
+def exercise_clipboard(ipc, identity, root, launch, child, binary):
+    """Use two real Editor processes so the local copy buffer cannot satisfy paste."""
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+
+    def windows():
+        return {item["id"] for item in ui.client_snapshot(identity)["toolbar"]
+                if item["id"].startswith("taskbar/window/")}
+
+    def editor(path):
+        # Editor forwards another open in the same runtime to its primary.
+        runtime = root / ("runtime-" + path.stem)
+        runtime.mkdir(mode=0o700)
+        before = windows()
+        process = launch([binary, path], XDG_RUNTIME_DIR=str(runtime), XDG_STATE_HOME=str(runtime / "state"),
+                         WAYLAND_DISPLAY=str(root / child))
+        added = wait_for(lambda: windows() - before, f"Editor did not map for {path.name}", timeout=6)
+        control, = added
+        return process, control
+
+    def shortcut(code):
+        ipc.key(29, True)
+        ipc.key_down_up(code)
+        ipc.key(29, False)
+
+    wait_for(lambda: not windows(), "unexpected clients before clipboard test")
+    source = root / "source.txt"
+    target = root / "target.txt"
+    content = "Native clipboard — café 雪\n" * 4096
+    source.write_text(content)
+    target.write_text("replace me")
+    owner, owner_chip = editor(source)
+    shortcut(30)  # Select all
+    shortcut(46)  # Copy
+    receiver, receiver_chip = editor(target)
+    ui.client_click(identity, receiver_chip)
+    shortcut(30)
+    before = picture(ipc, identity, root)
+    shortcut(47)  # Paste through the offered UTF-8 pipe
+
+    # Another shortcut cancels an outstanding Editor paste. Wait for the
+    # large block of text to appear, ignoring caret and selection changes.
+    def filled():
+        after = picture(ipc, identity, root)
+        diff = ImageChops.difference(before, after)
+        min_text_pixels = 10000
+        return sum(diff.convert("L").histogram()[1:]) > min_text_pixels
+
+    wait_for(filled, "Editor did not paint the pasted text", timeout=6)
+    shortcut(31)
+    wait_for(lambda: target.read_bytes() == source.read_bytes(), "cross-process Editor clipboard did not match", timeout=6)
+    owner.terminate()
+    owner.wait(timeout=5)
+    wait_for(lambda: owner_chip not in windows(), "clipboard owner did not unmap")
+    shortcut(17)  # Close the saved receiver after source destruction.
+    assert receiver.wait(timeout=5) == 0
+    wait_for(lambda: not windows(), "clipboard receiver did not unmap")
+    print("Native clipboard passed: two Editors, UTF-8 pipe, owner exit and saved bytes")

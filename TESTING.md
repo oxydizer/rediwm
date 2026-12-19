@@ -282,8 +282,11 @@ Run `make -C tests/native_scene desktop-input` after a normal Debug build
 with the desktop, interop and timeline prerequisites. This also runs both
 native desktops inside the isolated production parent. It checks focus
 transfer to exposed desktop space, a dead-key rename, launch of Calculator
-from a temporary trusted entry, and application input and shutdown. The
-raw SHM client checks move, Escape, fixed-edge resize, size constraints
+from a temporary trusted entry, and application input and shutdown.
+The parent also inspects the native taskbar and Start menu, restores a
+minimized window by pointer and keyboard, launches Calculator from a
+private catalog, and verifies a multi-buffer UTF-8 clipboard transfer by
+saving the pasted document in a second Editor process. The raw SHM client checks move, Escape, fixed-edge resize, size constraints
 and maximize/restore. Video also enters fullscreen and restores its
 original size before timed playback.
 
