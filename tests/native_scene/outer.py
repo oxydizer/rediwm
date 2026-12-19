@@ -87,7 +87,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         sys.exit(0)
     if "--owned-xwayland" in sys.argv:
         import rootless
-        rootless.owned(root, launch, command, ipc, app, child, out, "--supervised" in sys.argv)
+        render = sys.argv[sys.argv.index("--glx-render") + 1] if "--glx-render" in sys.argv else None
+        rootless.owned(root, launch, command, ipc, app, child, out, "--supervised" in sys.argv, render)
         sys.exit(0)
     if "--xwayland" in sys.argv:
         import rootless

@@ -94,7 +94,10 @@ int desktop_spawn_xserver(struct xserver_launch *launch, const unsigned char *co
   char wm_fd[16], display_fd[16];
   snprintf(wm_fd, sizeof wm_fd, "%d", XWM_FD);
   snprintf(display_fd, sizeof display_fd, "%d", DISPLAY_FD);
-  char *argv[] = {"Xwayland", "-rootless", "-shm", "-extension", "GLX", "-nolisten", "tcp", "-noreset",
+  // Keep indirect contexts disabled even when enabling direct rendering.
+  char *argv[] = {"Xwayland", "-rootless", launch->glamor ? "-glamor" : "-shm",
+                  launch->glamor ? "gl" : "-extension", launch->glamor ? "-iglx" : "GLX",
+                  "-nolisten", "tcp", "-noreset",
                   "-auth", launch->authority, "-wm", wm_fd, "-displayfd", display_fd, NULL};
   int error = posix_spawnp(&pid, argv[0], &actions, &attributes, argv, envp);
   if (error) {

@@ -111,9 +111,39 @@ def exercise(root, launch, command, ipc, app, child, out):
     assert server.wait(timeout=5) == 0
     print("Native Xwayland passed: rootless mapping, configure, keyboard, clicks, registry, remap, close and disconnect")
 
-def owned(root, launch, command, ipc, app, child, out, supervised):
+def check_glx(ipc, identity, listener, mapped):
+    from desktop_zoom import wait_for
+
+    def painted(line, expected):
+        _, _, _, _, x, y = line.split()
+        ipc.wait_for("window_geometry_settled", window_id=identity)
+        box = ipc.get_window_debug(identity)["client_box"]
+        # Probe inside the solid GL viewport at the client's reported origin.
+        def matches():
+            ipc.wait_for_frame()
+            return ipc.sample_pixels(box["x"] + int(x) + 16, box["y"] + int(y) + 16)["pixels"] == [expected]
+        wait_for(matches, f"missing accelerated X11 pixel {expected:#x}", timeout=5)
+
+    prefix = f"mapped XwaylandFixture {mapped}"
+    initial = listener.events[-1]
+    painted(initial if initial.startswith(prefix + " red ") else listener.expect(prefix + " red"), 0xffff0000)
+    ipc.key_down_up(30)
+    painted(listener.expect(prefix + " green"), 0xff00ff00)
+    print("Accelerated GLX passed: direct Mesa rendering, keyboard and swapped pixels")
+
+
+def owned(root, launch, command, ipc, app, child, out, supervised, render=None):
     from desktop import launch_from_start
-    client = build_client(root)
+    if render is not None:
+        import re
+        import stat
+        if not re.fullmatch(r"/dev/dri/renderD[0-9]+", render) or not stat.S_ISCHR(os.lstat(render).st_mode):
+            raise ValueError("provide a Mesa DRM render node with render=/dev/dri/renderD...")
+        client = root / "glx-client"
+        subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", Path(__file__).with_name("glx.c"),
+                        "-o", client, "-lX11", "-lGL"], check=True)
+    else:
+        client = build_client(root)
     catalog = root / "data/applications"
     (catalog / "rediwm-calculator.desktop").unlink()
     entry = catalog / "x11-fixture.desktop"
@@ -127,11 +157,14 @@ def owned(root, launch, command, ipc, app, child, out, supervised):
                "--symlink", "usr/bin", "/bin", "--dev", "/dev", "--proc", "/proc",
                "--tmpfs", "/tmp", "--dir", "/tmp/.X11-unix", "--bind", root, root,
                "--ro-bind", binary, "/bin-private/rediwm-native-desktop", "--chdir", root]
+    flag = "--xwayland-gl" if render else "--xwayland"
+    if render:
+        wrapper += ["--ro-bind", "/sys", "/sys", "--dev-bind", render, render]
     if supervised:
         wrapper += ["--ro-bind", binary.with_name("rediwm-native-session"), "/bin-private/rediwm-native-session",
-                    "/bin-private/rediwm-native-session", "--xwayland", parent]
+                    "/bin-private/rediwm-native-session", flag, parent]
     else:
-        desktop = ["/bin-private/rediwm-native-desktop", "--xwayland", parent, child]
+        desktop = ["/bin-private/rediwm-native-desktop", flag, parent, child]
         missing = launch([*wrapper, "--setenv", "PATH", "/tmp/missing", *desktop])
         assert missing.wait(timeout=8) == 1
         assert "ready " not in missing.stdout.read()
@@ -161,9 +194,11 @@ def owned(root, launch, command, ipc, app, child, out, supervised):
     listener.expect("watching")
     launch_from_start(ipc, identity, "start/app/" + entry.name)
     mapped = listener.expect("mapped XwaylandFixture").split()[2]
-    if not supervised:
+    if not supervised and not render:
         peer.expect("created")
         peer.expect("mapped")
+    if render:
+        check_glx(ipc, identity, listener, mapped)
     ipc.key(56, True)
     ipc.key_down_up(62)
     ipc.key(56, False)
@@ -173,4 +208,4 @@ def owned(root, launch, command, ipc, app, child, out, supervised):
     ipc.close_window(identity)
     assert server.wait(timeout=8) == 0
     assert not auth.exists() and not (root / child).exists()
-    print("Native Xwayland launch passed: private authority, Start, XCB map, close and teardown")
+    print("Native Xwayland launch passed: private authority, Start, X11 map, close and teardown")

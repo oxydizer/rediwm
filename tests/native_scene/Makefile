@@ -106,6 +106,11 @@ xwayland: nested xwayland-build
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-pixman/bin/rediwm-native-desktop --owned-xwayland
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --supervised
 
+.PHONY: glx
+glx: nested xwayland-build
+	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --glx-render "$(render)"
+	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --glx-render "$(render)" --supervised
+
 .PHONY: apps-build apps
 apps-build:
 	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-apps=true -Dinstall-prefix="$$PWD/zig-out/native-suite" --prefix zig-out/native-suite

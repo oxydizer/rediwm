@@ -529,10 +529,11 @@ pub fn main(init: std.process.Init) u8 {
     session_activation.setSessionFdInheritance(init.minimal.environ, false);
     if (@import("native_options").xwayland) @import("platform").process.ignoreBrokenPipes();
     var args = init.minimal.args.vector;
-    const launch_x11 = @import("native_options").xwayland and args.len >= 4 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland");
-    if (launch_x11) args = args[1..];
+    const X11 = @import("session/native_x11.zig").Mode;
+    var x11: X11 = if (@import("native_options").xwayland and args.len >= 4) X11.fromFlag(std.mem.span(args[1])) else .off;
+    if (x11 != .off) args = args[1..];
     var sockets = [3]c_int{ -1, -1, -1 };
-    if (!launch_x11 and @import("native_options").xwayland and args.len >= 6 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland-fds")) {
+    if (x11 == .off and @import("native_options").xwayland and args.len >= 6 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland-fds")) {
         for (&sockets, args[2..5], 0..) |*fd, arg, i| {
             fd.* = std.fmt.parseInt(c_int, std.mem.span(arg), 10) catch return 2;
             if (fd.* < 3 or std.mem.indexOfScalar(c_int, sockets[0..i], fd.*) != null) return 2;
@@ -545,13 +546,13 @@ pub fn main(init: std.process.Init) u8 {
         env.getPosix("REDIWM_NATIVE_PARENT")
     else
         null;
-    const own_x11 = launch_x11 or (parent != null and std.mem.eql(u8, env.getPosix("REDIWM_NATIVE_XWAYLAND") orelse "", "1"));
+    if (parent != null) x11 = X11.fromSession(env);
     const kms = @import("native_options").kms;
     const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
     const managed = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card");
     if (parent == null and !inherited and !managed and args.len != 3) {
         std.debug.print("usage: rediwm-native-desktop PARENT native-NAME\n", .{});
-        if (@import("native_options").xwayland) std.debug.print("       prepend --xwayland or --xwayland-fds WAYLAND WM READY\n", .{});
+        if (@import("native_options").xwayland) std.debug.print("       prepend --xwayland, --xwayland-gl or --xwayland-fds WAYLAND WM READY\n", .{});
         if (kms) std.debug.print("       rediwm-native-desktop (--drm-fd FD | --seat-card PATH) native-NAME\n", .{});
         return 2;
     }
@@ -564,14 +565,15 @@ pub fn main(init: std.process.Init) u8 {
     else
         std.mem.span(args[args.len - 1]);
     var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed };
+    host.xserver.launch.glamor = x11 == .gl;
     defer Host.deinit();
     host.preferences = host.loadPreferences();
     defer if (host.preferences) |*prefs| prefs.deinit();
     const callbacks = native.struct_desktop_host{
         .context = &host,
         .clipboard_limit = kit.window.clipboard_limit,
-        .start_x11 = if (@import("native_options").xwayland and own_x11) Host.startX11 else null,
-        .x11_display = if (@import("native_options").xwayland and own_x11) Host.x11Display else null,
+        .start_x11 = if (@import("native_options").xwayland and x11 != .off) Host.startX11 else null,
+        .x11_display = if (@import("native_options").xwayland and x11 != .off) Host.x11Display else null,
         .xwayland_fd = sockets[0],
         .wm_fd = sockets[1],
         .ready_fd = sockets[2],

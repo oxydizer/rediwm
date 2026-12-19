@@ -200,13 +200,16 @@ Xwayland remains off at runtime unless explicitly requested. Use
 Keep both inside the disposable environment described above.
 
 The native desktop launches Xwayland on private Wayland and WM sockets,
-disables TCP, requests SHM without GLX and waits for its allocated display
-number. The launcher writes a mode-0600 authority file in the private
+disables TCP and waits for its allocated display number. The `--xwayland`
+option uses SHM with GLX disabled. Use `--xwayland-gl` in either command
+to request Glamor and direct GLX. Indirect GLX remains disabled. Hardware
+acceleration requires usable DMA-BUF feedback and compatible drivers.
+Xwayland can fall back to software, so check the renderer in the client. The launcher writes a mode-0600 authority file in the private
 runtime and scopes it to that local display before passing DISPLAY and
 XAUTHORITY to applications. Normal shutdown removes the file. A failed
 startup must not signal readiness. If Xwayland later disconnects,
 subsequent app launches use Wayland alone. Automatic X server restart
-and accelerated X11 rendering remain open.
+remains open.
 
 An external supervisor can instead prepend `--xwayland-fds WAYLAND WM READY` to the
 normal desktop arguments. Pass three distinct inherited descriptors above
@@ -219,8 +222,7 @@ all three close-on-exec before starting workers.
 Only the dedicated client sees xwayland_shell_v1. Match a committed
 64-bit serial against WL_SURFACE_SERIAL in either arrival order. The shared
 scene, taskbar, input, capture and window list then follow the mapping.
-The isolated qualification uses scale one, a disposable X listener and
-SHM. XFixes tracks text ownership for CLIPBOARD and PRIMARY separately.
+The clipboard checks use scale one, a disposable X listener and SHM. XFixes tracks text ownership for CLIPBOARD and PRIMARY separately.
 An X11 owner must hold Xwayland focus at copy time. The focused Wayland
 recipient can paste later. X11 requests for Wayland text require Xwayland
 focus at read time. These are limits between the two display systems.
@@ -231,7 +233,14 @@ X11 replies, and limits each selection to one pending conversion, five
 seconds and the smaller of the app-kit clipboard limit and X server request
 capacity. It does not persist content. Arbitrary
 MIME types and cross-protocol drags, transient and override-redirect policy,
-high DPI and GPU rendering remain open.
+high DPI and broader driver coverage remain open.
+
+The separate accelerated check used one Intel render node and no physical
+display. Both supervised and direct launches started a GLX application
+from Start. The application confirmed direct hardware rendering. The parent
+sampled red pixels before keyboard input and green after the next swap.
+This leaves mixed-GPU selection, sustained workloads and NVIDIA GLX
+unqualified.
 
 ## Opt-in EGL/GLES rendering
 
@@ -706,7 +715,7 @@ checked scale recovery on unplug. No physical modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with physical login qualification, accelerated X11 and
+wlroots. Continue with physical login qualification, multi-GPU X11 and
 per-output damage tracking. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.

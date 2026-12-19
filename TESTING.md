@@ -402,7 +402,15 @@ in both directions. The test also checks 200 KB transfers and refuses
 unfocused X11 clipboard reads. It also starts Xwayland through the
 desktop and supervisor entry points in a private network and filesystem
 namespace, launches an XCB app from Start and verifies authority cleanup.
-X11 uses SHM with GLX disabled. This does not qualify accelerated X11 rendering.
+This suite uses SHM with GLX disabled.
+
+For direct GLX, run `make -C tests/native_scene glx render=/dev/dri/renderD128`
+with the appropriate Mesa render node, Xlib and GL development headers.
+The namespace exposes only that render node. Both the native desktop and
+supervisor launch Xwayland with `--xwayland-gl`. Start opens a GLX client
+that requires direct rendering and a positive Mesa acceleration query.
+The parent samples its red frame and verifies a keypress turns it green,
+then closes the client with Alt+F4. No physical display is used.
 
 Run `make -C tests/native_scene toolkits` with the desktop-input prerequisites,
 GTK 3 with PyGObject, Qt 6 with PySide6 and the Qt Wayland plugin, and

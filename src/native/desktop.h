@@ -36,6 +36,7 @@ enum { XSERVER_WAYLAND_FD = 3, XSERVER_COOKIE_SIZE = 16 };
 struct xserver_launch {
   char *authority;
   int wayland, wm, ready;
+  bool glamor;
 };
 int desktop_spawn_xserver(struct xserver_launch *, const unsigned char *cookie, char *const envp[]);
 bool desktop_scope_authority(struct xserver_launch *, const char *number);
