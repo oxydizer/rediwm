@@ -328,6 +328,8 @@ pub const Theme = struct {
     field_border_focus: ?[4]f32 = null,
     field_radius: f32 = 8.0,
     shadow: [4]f32 = .{ 0, 0, 0, 0.35 },
+    /// Black smoke on window close, independent of the window text color.
+    smoke_black: [4]f32 = .{ 0, 0, 0, 1 },
     /// Highlight on the focused window's edge where the pointer comes near
     /// (`Toplevel.setGlow`). Its alpha is the strength at full proximity; zero
     /// turns it off.
