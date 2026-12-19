@@ -94,3 +94,33 @@ test "vertical-only stop does not contaminate the next gesture" {
     const result = gesture.stop(true).?;
     try std.testing.expectEqual(Direction.back, result.direction.?);
 }
+
+test "distance is inclusive and horizontal dominance is strict" {
+    var gesture: Gesture = .{};
+    gesture.add(true, -40.25);
+    gesture.add(true, -39.75);
+    try std.testing.expectEqual(Direction.back, gesture.stop(true).?.direction.?);
+    gesture.add(true, 90);
+    gesture.add(false, -60);
+    try std.testing.expect(gesture.stop(false) == null);
+    const scroll = gesture.stop(true).?;
+    try std.testing.expect(scroll.direction == null);
+    try std.testing.expectEqual(@as(f64, 90), scroll.horizontal_delta);
+    gesture.add(true, 90.25);
+    gesture.add(false, -60);
+    try std.testing.expectEqual(Direction.forward, gesture.stop(true).?.direction.?);
+}
+
+test "reversing direction preserves net scroll and a reset discards both axes" {
+    var gesture: Gesture = .{};
+    gesture.add(true, 100);
+    gesture.add(true, -30.5);
+    const scroll = gesture.stop(true).?;
+    try std.testing.expect(scroll.direction == null);
+    try std.testing.expectEqual(@as(f64, 69.5), scroll.horizontal_delta);
+    gesture.add(true, -140);
+    gesture.add(false, 200);
+    gesture.reset();
+    gesture.add(true, 81);
+    try std.testing.expectEqual(Direction.forward, gesture.stop(true).?.direction.?);
+}

@@ -5,6 +5,11 @@ pub const Rect = @import("geometry.zig").Rect;
 pub const SelectRows = @import("select.zig").SelectRows;
 pub const Grid = @import("grid.zig").Grid;
 pub const CardGrid = @import("grid.zig").CardGrid;
+pub const trackpad_navigation = @import("trackpad_navigation.zig");
+
+test "trackpad navigation" {
+    _ = trackpad_navigation;
+}
 pub const bevel = @import("bevel.zig");
 
 test "beveled highlights" {

@@ -9,6 +9,7 @@ import sys
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, ROOT
 from files_browser import wait_for
+from ui_driver import UIDriver
 
 
 def run(scale):
@@ -32,13 +33,13 @@ def run(scale):
         Image.new("RGB", (80, 40), (130, 20, 190)).save(pictures / "f quote'\nline.png")
         (pictures / "z text.txt").write_text("non-image")
         config = tmp / "config.toml"
-        config.write_text('[compositor]\nxwayland = false\n')
+        config.write_text('[compositor]\nxwayland = false\ndialog_button_order = "trailing"\n')
         env = dict(os.environ, HOME=str(tmp), XDG_RUNTIME_DIR=directory,
                    XDG_CONFIG_HOME=str(tmp / "config"), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CACHE_HOME=str(tmp / "cache"), XDG_STATE_HOME=str(tmp / "state"), REDIWM_CONFIG=str(config),
                    WLR_BACKENDS="headless", REDIWM_FILES_DEVICES="0", WLR_HEADLESS_OUTPUTS="1",
                    WLR_RENDERER=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
-                   REDIWM_SCALE=str(scale), DBUS_SESSION_BUS_ADDRESS="")
+                   REDIWM_SCALE=str(scale), DBUS_SESSION_BUS_ADDRESS="", REDIWM_IPC_AUTOMATION="1")
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("REDIWM_SOCKET", None)
         processes = []
@@ -55,6 +56,7 @@ def run(scale):
             sock = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
             display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
             with IPCClient(sock) as ipc:
+                ui = UIDriver(ipc)
                 def windows(app):
                     return [w for w in ipc.get_windows() if w["app_id"] == app]
 
@@ -166,13 +168,20 @@ def run(scale):
                 key(33, ctrl=True)
                 ipc.action('type_text', {"text": ".png"})
                 key(28)
-                file_box = ipc.get_window_debug(file_win["id"])["client_box"]
-                click_client(file_win, file_box["width"] - 152, 80)
-                key(108)
-                key(28)
+                ui.client_click(file_win, "sort")
+                ui.wait_client(file_win, lambda s: (s.get("menu") or {}).get("kind") == "sort",
+                               what="the Files Sort menu")
+                ui.client_click(file_win, {"menu": "name_desc"})
+                sorted_first = "f quote'\nline.png"
+                ui.wait_client(file_win, lambda s: s.get("entries") and
+                               s["entries"][0].get("name") == sorted_first,
+                               what="the descending filtered list")
                 key(102)
+                ui.wait_client(file_win, lambda s: any(
+                    e.get("name") == sorted_first and e.get("selected") for e in s.get("entries", [])),
+                    what="Home to select the first descending result")
                 key(57)
-                sorted_win = expect_title("f quote'\nline.png")
+                sorted_win = expect_title(sorted_first)
                 assert "(1/5)" in sorted_win["title"], sorted_win
                 key(106)
                 expect_title("e palette.png")
@@ -183,6 +192,19 @@ def run(scale):
                                    WAYLAND_DEBUG="client")
                 win = expect_title("a landscape.png")
                 time.sleep(1)
+                # A finger-axis gesture over the picture navigates on lift.
+                # Use live client geometry to avoid the toolbar and filmstrip.
+                box = ipc.get_window_debug(win["id"])["client_box"]
+                point = (box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+                assert ipc.hit_test(*point)["window_id"] == win["id"], "image surface is obscured"
+                ipc.move_cursor(*point)
+                for dx, expected in ((55, "b alpha.png"), (-55, "a landscape.png")):
+                    # Each movement is below threshold on its own.
+                    for _ in range(2):
+                        ipc.action("scroll", {"dx": dx, "dy": 0, "finger": True})
+                    ipc.action("scroll", {"dx": 0, "dy": 0, "finger": True})
+                    expect_title(expected)
+                print("PASS: Images finger-axis navigation forward and back")
                 renderer = env["WLR_RENDERER"]
                 preview = Path(f"/tmp/rediwm-images-preview-{renderer}-{scale}.png")
                 preview.unlink(missing_ok=True)
@@ -222,26 +244,58 @@ def run(scale):
                 key(1)
                 csd.wait(timeout=5)
                 assert csd.returncode == 0
-                # Shared deletion dialog: cancel preserves the file; its checkbox
-                # enables permanent deletion only after explicit confirmation.
-                deletion_dir = tmp / "delete-fixture"
-                deletion_dir.mkdir()
-                target = deletion_dir / "delete-me.png"
-                image.save(target)
-                deleting = start("rediwm-images", str(target), WAYLAND_DISPLAY=display)
-                win = expect_title("delete-me.png")
-                ipc.focus_window(win["id"])
-                key(111)  # Delete
-                key(1)    # Cancel
-                assert target.exists()
-                key(111)
-                key(15)   # Tab: permanent-delete checkbox
-                key(57)   # Space: check
-                key(15)   # Tab: confirm
-                key(28)
-                wait_for(lambda: not target.exists(), "permanent delete did not remove fixture")
-                deleting.wait(timeout=5)
-                assert deleting.returncode == 0
+                def shift_key(code):
+                    ipc.action('key', {"keycode": 42, "pressed": True})  # Left Shift
+                    try:
+                        key(code)
+                    finally:
+                        ipc.action('key', {"keycode": 42, "pressed": False})
+
+                for category, method in (("shortcut", "Shift+Delete"), ("checkbox", "checkbox")):
+                    deletion_dir = tmp / f"delete-{category}"
+                    deletion_dir.mkdir()
+                    target = deletion_dir / "delete-me.png"
+                    image.save(target)
+                    # A move to Trash must not count as permanent deletion.
+                    bin_dir = deletion_dir / "bin"
+                    bin_dir.mkdir()
+                    gio = bin_dir / "gio"
+                    gio.write_text('#!/bin/sh\nprintf "unexpected gio call\\n" > "$REDIWM_TEST_GIO_LOG"\nexit 1\n')
+                    gio.chmod(0o755)
+                    gio_log = deletion_dir / "gio.log"
+                    deleting = start("rediwm-images", str(target), WAYLAND_DISPLAY=display,
+                                     PATH=str(bin_dir) + os.pathsep + env.get("PATH", os.defpath),
+                                     REDIWM_TEST_GIO_LOG=str(gio_log))
+                    win = expect_title("delete-me.png")
+                    ui.client_focus(win)
+
+                    def select_permanent_delete():
+                        if category == "shortcut":
+                            shift_key(111)
+                        else:
+                            key(111)  # Open the regular delete dialog.
+                            key(15)   # Reveal keyboard focus on Cancel.
+                            shift_key(15)  # Back to the checkbox (trailing order).
+                            key(57)   # Select permanent deletion without confirming.
+                        assert target.is_file() and not gio_log.exists(), f"{method} acted before confirmation"
+
+                    select_permanent_delete()
+                    key(1)  # Escape cancels even in permanent mode.
+                    assert target.is_file() and viewer() and not gio_log.exists(), f"Escape did not cancel {method}"
+                    select_permanent_delete()
+                    if category == "checkbox":
+                        key(15)  # Checkbox to Cancel.
+                        key(15)  # Cancel to Confirm.
+                    key(28)  # Enter confirms.
+
+                    def permanently_deleted():
+                        assert not gio_log.exists(), f"{method} called gio instead of permanently deleting"
+                        return not target.exists()
+
+                    wait_for(permanently_deleted, f"{method}: confirmation did not remove fixture")
+                    deleting.wait(timeout=5)
+                    assert deleting.returncode == 0
+                    print(f"PASS: Images permanent-delete {method} confirmation")
                 assert files.poll() is None
                 print(f"Image preview, navigation, alpha, palette PNG, corrupt file, input focus, standalone and idle checks passed at {scale}x. Preview: {preview}")
         except Exception:
