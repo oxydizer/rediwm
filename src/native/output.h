@@ -13,6 +13,7 @@ struct output_mode {
   int x, y;
   bool positioned;
   uint32_t identity, scale;
+  enum wl_output_transform transform;
   char name[48];
 };
 

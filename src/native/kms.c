@@ -32,7 +32,8 @@ struct controller {
   unsigned index;
   struct kms_path path;
   struct scanout buffers[2];
-  pixman_image_t *previous;
+  pixman_image_t *previous, *rotated;
+  pixman_transform_t to_device;
   struct rediwm_snap repair;
   unsigned front;
   bool enabled, pending, dirty;
@@ -92,10 +93,76 @@ static bool same_cursor(struct cursor_stamp previous, struct cursor_stamp next) 
          old.width == current.width && old.height == current.height;
 }
 
-static void copy_area(pixman_image_t *source, pixman_image_t *target, struct rediwm_snap area) {
+// Keep the desktop and its capture upright. The rotated source aliases
+// the same CPU pixels, with the inverse matrix used to map damage.
+static bool prepare_image(struct controller *output, struct rediwm_snap box) {
+  output->previous = pixman_image_create_bits(PIXMAN_a8r8g8b8, box.width, box.height, NULL, 0);
+  if (!output->previous) return false;
+  const struct output_mode *mode = &output->path.mode;
+  if (!mode->transform) return true;
+  pixman_transform_t matrix;
+  struct rediwm_source_box view = {0, 0, mode->width, mode->height};
+  if (!pixel_mapping(mode->transform, box.width, box.height, view, mode->width, mode->height, &matrix, NULL) ||
+      !pixman_transform_invert(&output->to_device, &matrix)) return false;
+  output->rotated = pixman_image_create_bits(PIXMAN_a8r8g8b8, box.width, box.height,
+      pixman_image_get_data(output->previous), pixman_image_get_stride(output->previous));
+  return output->rotated && pixman_image_set_transform(output->rotated, &matrix);
+}
+
+static void update_image(struct controller *output, struct rediwm_snap area) {
+  struct server *server = output->kms->server;
+  struct rediwm_snap box = server->heads[output->index].pixels;
   if (area.width && area.height)
-    pixman_image_composite32(PIXMAN_OP_SRC, source, NULL, target, area.x, area.y, 0, 0,
+    pixman_image_composite32(PIXMAN_OP_SRC, server->output, NULL, output->previous,
+                             box.x + area.x, box.y + area.y, 0, 0,
                              area.x, area.y, area.width, area.height);
+}
+
+static void copy_area(struct controller *output, pixman_image_t *target, struct rediwm_snap area) {
+  if (!area.width || !area.height) return;
+  pixman_image_t *source = output->previous;
+  if (output->rotated) {
+    source = output->rotated;
+    // Cursor rectangles can extend outside this head. Clip before
+    // narrowing to Pixman's signed 16-bit bounds.
+    int right = area.x + area.width, bottom = area.y + area.height;
+    int w = pixman_image_get_width(source), h = pixman_image_get_height(source);
+    pixman_box16_t box = {area.x < 0 ? 0 : area.x, area.y < 0 ? 0 : area.y,
+                          right > w ? w : right, bottom > h ? h : bottom};
+    if (!pixman_transform_bounds(&output->to_device, &box)) {
+      area = (struct rediwm_snap){0, 0, pixman_image_get_width(target), pixman_image_get_height(target)};
+    } else {
+      area = (struct rediwm_snap){box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1};
+    }
+  }
+  pixman_image_composite32(PIXMAN_OP_SRC, source, NULL, target, area.x, area.y, 0, 0,
+                           area.x, area.y, area.width, area.height);
+}
+
+static bool prepare_scanout(struct controller *output, struct scanout *buffer,
+                            const struct direct_cursor *cursor, struct rediwm_snap damage) {
+  struct rediwm_snap box = output->kms->server->heads[output->index].pixels;
+  update_image(output, damage);
+  if (output->rotated && !direct_cursor_paint(cursor, output->previous)) return false;
+  if (damage.width == box.width && damage.height == box.height) {
+    copy_area(output, buffer->target, damage);
+  } else if (output->repair.width == box.width && output->repair.height == box.height) {
+    copy_area(output, buffer->target, output->repair);
+  } else {
+    // The other slot missed the last update and still contains its own
+    // old cursor, including any clipped edges.
+    copy_area(output, buffer->target, output->repair);
+    copy_area(output, buffer->target, buffer->cursor.position);
+    copy_area(output, buffer->target, damage);
+    if (output->rotated) copy_area(output, buffer->target, cursor->stamp.position);
+  }
+  if (output->rotated) {
+    // The next comparison must see the cursor-free desktop.
+    update_image(output, cursor->stamp.position);
+  } else if (!direct_cursor_paint(cursor, buffer->target)) return false;
+  buffer->cursor = cursor->stamp;
+  output->repair = damage;
+  return true;
 }
 
 static bool submit_output(struct controller *output) {
@@ -117,25 +184,7 @@ static bool submit_output(struct controller *output) {
         !capture_requested(server, output->index)) return true;
   }
 
-  // Keep the cursor-free image in normal memory. Reading back a mapped
-  // dumb buffer can be slow. The other slot missed the last update and
-  // still contains its own old cursor, including any clipped edges.
-  if (damage.width)
-    pixman_image_composite32(PIXMAN_OP_SRC, server->output, NULL, output->previous,
-                             box.x + damage.x, box.y + damage.y, 0, 0,
-                             damage.x, damage.y, damage.width, damage.height);
-  if (damage.width == box.width && damage.height == box.height) {
-    copy_area(output->previous, buffer->target, damage);
-  } else if (output->repair.width == box.width && output->repair.height == box.height) {
-    copy_area(output->previous, buffer->target, output->repair);
-  } else {
-    copy_area(output->previous, buffer->target, output->repair);
-    copy_area(output->previous, buffer->target, buffer->cursor.position);
-    copy_area(output->previous, buffer->target, damage);
-  }
-  if (!direct_cursor_paint(&cursor, buffer->target)) return false;
-  buffer->cursor = cursor.stamp;
-  output->repair = damage;
+  if (!prepare_scanout(output, buffer, &cursor, damage)) return false;
   if (!output->enabled) {
     if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
     output->front = 1 - output->front;
@@ -252,8 +301,8 @@ static bool enable_output(struct kms *kms) {
   if (!output_layout(server, modes, count)) return false;
   for (unsigned i = 0; i < count; i++) {
     struct controller *output = &kms->outputs[i];
-    output->previous = pixman_image_create_bits(PIXMAN_a8r8g8b8, modes[i].width, modes[i].height, NULL, 0);
-    if (!output->previous || !allocate(output, &output->buffers[0]) || !allocate(output, &output->buffers[1])) return false;
+    if (!prepare_image(output, server->heads[i].pixels) ||
+        !allocate(output, &output->buffers[0]) || !allocate(output, &output->buffers[1])) return false;
   }
   kms->events = wl_event_loop_add_fd(wl_display_get_event_loop(server->display), kms->fd,
                                       WL_EVENT_READABLE, dispatch, kms);
@@ -307,6 +356,7 @@ static void disable_output(struct kms *kms) {
   }
   while (kms->count) {
     struct controller *output = &kms->outputs[--kms->count];
+    if (output->rotated) pixman_image_unref(output->rotated);
     if (output->previous) pixman_image_unref(output->previous);
     discard(kms, &output->buffers[1]);
     discard(kms, &output->buffers[0]);
@@ -360,7 +410,7 @@ static bool unchanged(struct kms *kms, const struct kms_path *paths, unsigned co
     if (before->connector != paths[i].connector || before->crtc != paths[i].crtc ||
         before->mode.width != paths[i].mode.width || before->mode.height != paths[i].mode.height ||
         before->mode.refresh_mhz != paths[i].mode.refresh_mhz || before->mode.scale != paths[i].mode.scale ||
-        before->mode.positioned != paths[i].mode.positioned ||
+        before->mode.transform != paths[i].mode.transform || before->mode.positioned != paths[i].mode.positioned ||
         before->mode.x != paths[i].mode.x || before->mode.y != paths[i].mode.y ||
         strcmp(before->mode.name, paths[i].mode.name)) return false;
   }

@@ -20,6 +20,7 @@ struct desktop_window {
 struct monitor_settings {
   int width, height, refresh_mhz;
   int x, y;
+  uint32_t transform;
   bool enabled, primary, positioned;
 };
 

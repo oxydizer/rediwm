@@ -351,12 +351,20 @@ a resolution and refresh in millihertz. A missing coordinate on a pinned
 output defaults to zero. Unpinned heads line up to the right of the
 rightmost pinned head, or start at the origin. The desktop can span
 negative coordinates. Physical scanout images stay packed side by side.
-The logical desktop including gaps has the same pixel budget as scanout. Apply disabled flags
-before matching controllers and move the primary to the front afterward.
+The logical desktop including gaps has the same pixel budget as scanout.
+Apply disabled flags before matching controllers and move the primary
+to the front afterward.
 An explicit rate must match an advertised timing. Without a rate choose
 the fastest mode at the requested size. Unavailable requests fall back
-to the preferred mode. Custom timings and rotations
-remain open. Scale settings override the production EDID density policy.
+to the preferred mode. Custom timings remain open. Scale settings override
+the production EDID density policy.
+
+The saved `transform` accepts `normal`, `90`, `180`, `270`, `flipped`,
+`flipped_90`, `flipped_180` and `flipped_270`. The mode advertises the
+connector's pixel dimensions and the logical size accounts for orientation
+and scale. Compose upright and apply the transform during the final copy
+into a free scanout buffer. Its inverse maps the damage and cursor bounds.
+Monitor capture stays upright. This path does not require a rotation plane.
 Standalone headless output stays at scale 1. Nested output follows the parent.
 Each monitor has a wl_output, two XRGB8888 scanout buffers with the
 kernel's row pitch, a flip sequence and a refresh interval. The desktop
@@ -681,93 +689,10 @@ login can be offered. Keep production login on the default backend.
    Require independent native builds without wlroots and a reviewed rollback
    plan before considering a default change.
 
-## Qualification record, 2026-12-20
+## Qualification
 
-The original comparison table covers the opt-in executables through `f7d080bb`.
-Device numbers describe this run only. Resolve them from EGL and DRM
-feedback again after boot. Commands and prerequisites are in
-[TESTING.md](../../TESTING.md).
-
-| Path | Observed result | Remaining evidence |
-| --- | --- | --- |
-| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 36 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. The isolated Arch preview also passed 17 ELF checks and a 272-package required dependency closure on the build machine. |
-| Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
-| Native EGL | Explicit EGL selection reported Intel renderD128 with 20 RGB layouts and NVIDIA renderD129 with 48. On both devices an EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The advertised pairs were not all individually exercised. |
-| Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
-
-### Client pacing
-
-The production protocol fixture passed ordered timestamps, empty barriers,
-synchronized and desynchronized subsurfaces, timer destruction and invalid
-request cases. An Intel Vulkan client running on the nested GLES desktop
-submitted about 60 frames per second when visible, 20 while minimized and
-61 after restoration. This measures Wayland submissions on a virtual
-output. Check actual refresh and latency separately on physical displays.
-
-### Shared desktop and window checks
-
-The independent desktop builds also ran inside a clean filesystem with
-selected development packages, the project sources and the Zig package
-cache. No wlroots headers, libraries or pkg-config metadata were present.
-Both variants displayed the test wallpaper, added and removed a real file
-icon, composed a client above it, restored the wallpaper on unmap and
-stopped republishing at idle. EGL vendor drivers were absent in that
-filesystem, so hardware rendering was tested separately on the host.
-
-With the isolated production parent, Debug and ReleaseSafe builds of both
-desktop renderers passed a background focus change, Ctrl+A and F2 rename with
-a composed character,
-a desktop entry launch of Calculator, keyboard editing and Ctrl+Q. The
-native test client exercised move, cancellation, a constrained top-left
-resize and maximize/restore. Video exercised fullscreen and restore during
-the software playback check. The parent inspected native taskbar bounds,
-minimized and restored a window by its chip, repeated restoration with
-Alt+Tab and checked Start filtering and dismissal. A private catalog
-launched Calculator by keyboard over a focused client and by pointer
-from the desktop. A client that answers close with a transient verified
-centering, group minimization, restoration, dialog close and focus return.
-Files handed a document to the running Editor, and the parent input method
-committed text before and after restoring the Editor. The GTK 3 and Qt 6
-fixtures exchanged clipboard text, and a GTK 4 dialog accepted keyboard
-input. These tests cover a single virtual output.
-
-The simulated KMS test ran the actual desktop entry point with Pixman
-and GLES. It checked inactive-controller selection, a padded scanout
-stride, delayed flips, coalescing, presentation timestamps, callback
-pacing and idle behavior. It also exercised allocation, modeset and flip
-failures. A simulated libseat broker disabled the seat with a flip
-pending, checked resource release and then enabled it with a fresh file
-descriptor. Simulated libinput events also verified cursor pixels,
-keyboard modifiers, clicks, high-resolution wheel conversion and loss
-of a held modifier across pause. Two simulated outputs at 60 and 75 Hz
-checked cross-output pixels, entry and leave, reverse-order flip completion
-and fullscreen presentation timing on the second output. With a flip
-held on one controller, the other completed four more updates with its
-own timestamps. The unchanged primary needed no catch-up flip. Repeating
-a presentation on the secondary preserved both primary buffers. The client
-survived removal of the fullscreen monitor, loss of the last output and
-reconnection of both. The mixed-scale case used 1× and 1.6×. It compared
-every physical pixel in a fullscreen checkerboard with the client input,
-matched the logical pointer position to a physical cursor pixel and
-checked scale recovery on unplug. A second mixed-scale layout placed
-the denser display above the primary at negative coordinates. It checked
-both output protocols, seam pixels, absolute pointer and touch input,
-panel margins and reconnection. No physical modesetting device was used.
-
-### Arch package and FreeBSD compile checks
-
-The ReleaseSafe Arch preview at `3502cb7c` passed the private-prefix
-checks above. Both entry points displayed the packaged Calculator and
-Editor without wlroots. With the isolated production parent, the extracted
-supervisor survived a locked crash and restored coverage on a new socket.
-The extracted desktop also passed accelerated GLX, Vulkan client pacing
-and render-node selection on this machine. The package was never installed.
-Keep its local Zig cache private to makepkg. Mixing the package builder's
-GCC LTO objects with Zig's LLD caused an earlier fresh link to fail.
-
-FreeBSD 15 cross-checks reached the stub link for the native desktop,
-applications and supervisor. They do not verify actual library linkage,
-device access, PAM, packaging or a running FreeBSD session.
+The [qualification record](native-qualification.md) reports the tested
+builds, devices, protocols and remaining evidence.
 
 ### Next integration work
 

@@ -216,6 +216,9 @@ const Host = struct {
             .height = output.height orelse 0,
             .refresh_mhz = output.refresh_mhz orelse 0,
             .primary = output.primary,
+            .transform = switch (output.transform) {
+                inline else => |value| @intCast(@backingInt(@field(wl.Output.Transform, @tagName(value)))),
+            },
             .positioned = output.x != null or output.y != null,
             .x = output.x orelse 0,
             .y = output.y orelse 0,

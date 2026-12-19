@@ -198,6 +198,9 @@ struct surface {
 };
 
 bool init_viewporter(struct server *server);
+bool pixel_mapping(enum wl_output_transform transform, int width, int height,
+                   struct rediwm_source_box view, int dest_width, int dest_height,
+                   pixman_transform_t *matrix, struct rediwm_source_box *crop);
 bool resolve_geometry(struct surface *surface, struct update *update);
 bool init_subcompositor(struct server *server);
 static inline bool is_window(const struct surface *surface) {

@@ -38,7 +38,7 @@ static void send_mode(struct output_head *head, struct wl_resource *resource) {
   wl_output_send_geometry(resource, head->box.x, head->box.y,
                           head->mode.physical_width, head->mode.physical_height,
                           WL_OUTPUT_SUBPIXEL_UNKNOWN, "RediWM",
-                          server->backend ? server->backend->model : "Headless", WL_OUTPUT_TRANSFORM_NORMAL);
+                          server->backend ? server->backend->model : "Headless", head->mode.transform);
   wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
                       head->mode.width, head->mode.height, head->mode.refresh_mhz);
   if (wl_resource_get_version(resource) >= WL_OUTPUT_SCALE_SINCE_VERSION)
@@ -154,13 +154,13 @@ extern void native_output_positions(struct rediwm_snap *boxes, size_t count, uin
 
 // The desktop paints one logical raster including gaps. Bound it separately
 // from the packed physical framebuffer before allocating either one.
-static bool arrange(const struct output_mode *modes, unsigned count, struct rediwm_snap *boxes,
-                    struct rediwm_snap *bounds, int max_pixels) {
+static bool arrange(const struct output_mode *modes, unsigned count, const struct rediwm_snap *pixels,
+                    struct rediwm_snap *boxes, struct rediwm_snap *bounds, int max_pixels) {
   uint32_t pinned = 0;
   for (unsigned i = 0; i < count; i++) {
     if (modes[i].positioned) pinned |= 1u << i;
-    boxes[i] = (struct rediwm_snap){modes[i].x, modes[i].y, logical_extent(modes[i].width, modes[i].scale),
-                                    logical_extent(modes[i].height, modes[i].scale)};
+    boxes[i] = (struct rediwm_snap){modes[i].x, modes[i].y, logical_extent(pixels[i].width, modes[i].scale),
+                                    logical_extent(pixels[i].height, modes[i].scale)};
   }
   native_output_positions(boxes, count, pinned);
   int left = boxes[0].x, top = boxes[0].y;
@@ -187,17 +187,24 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
     while (server->head_count) remove_head(&server->heads[--server->head_count]);
     return true;
   }
+  struct rediwm_snap pixels[MAX_HEADS];
   int width = 0, height = 0;
   for (unsigned i = 0; i < count; i++) {
     if (modes[i].width < 1 || modes[i].height < 1 ||
         modes[i].width > MAX_SIDE || modes[i].height > MAX_SIDE) return false;
-    width += modes[i].width;
-    if (modes[i].height > height) height = modes[i].height;
+    // Compose upright. Only the last copy into a DRM buffer uses the
+    // connector's native orientation. Odd Wayland transforms swap axes.
+    if (modes[i].transform > WL_OUTPUT_TRANSFORM_FLIPPED_270) return false;
+    bool swap = modes[i].transform & 1;
+    pixels[i] = (struct rediwm_snap){width, 0, swap ? modes[i].height : modes[i].width,
+                                     swap ? modes[i].width : modes[i].height};
+    width += pixels[i].width;
+    if (pixels[i].height > height) height = pixels[i].height;
   }
   // Bound the shared CPU and GL backing images independently of connector count.
   const int max_pixels = 2 * MAX_SIDE * MAX_SIDE;
   struct rediwm_snap boxes[MAX_HEADS], bounds;
-  if (width > max_pixels / height || !arrange(modes, count, boxes, &bounds, max_pixels)) return false;
+  if (width > max_pixels / height || !arrange(modes, count, pixels, boxes, &bounds, max_pixels)) return false;
   if (!server->output || width != pixman_image_get_width(server->output) ||
       height != pixman_image_get_height(server->output)) {
     pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, width, height, NULL, 0);
@@ -207,7 +214,6 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
   }
   if (modes[0].identity) relocate(server, modes, boxes, count);
   while (server->head_count > count) remove_head(&server->heads[--server->head_count]);
-  int physical_x = 0;
   server->logical = bounds;
   for (unsigned i = 0; i < count; i++) {
     struct output_head *head = &server->heads[i];
@@ -217,9 +223,8 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
     head->mode = modes[i];
     output_name(&head->mode, i);
     if (!head->mode.scale) head->mode.scale = SCALE_UNIT;
-    head->pixels = (struct rediwm_snap){physical_x, 0, modes[i].width, modes[i].height};
+    head->pixels = pixels[i];
     head->box = boxes[i];
-    physical_x += modes[i].width;
     if (!head->global) {
       wl_list_init(&head->logical_outputs);
       wl_list_init(&head->color_outputs);

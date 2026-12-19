@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+import orientation
 from seat import Observer, exercise_constraints
 from desktop import disable_clock
 
@@ -571,6 +572,10 @@ def run(binary, directory, scenario, driver, editor):
                    TMPDIR=str(root), WAYLAND_DISPLAY=child)
 
         disable_clock(root, env)
+        rotation = scenario.startswith("rotation-")
+        if rotation:
+            with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+                settings.write('[[outputs]]\nname = "NATIVE-1"\ntransform = "' + scenario.removeprefix("rotation-") + '"\n')
         if scenario == "settings":
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nenabled = false\n'
@@ -596,7 +601,7 @@ def run(binary, directory, scenario, driver, editor):
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
-        if scenario in ("input", "hotplug", "stacked", "capture"):
+        if rotation or scenario in ("input", "hotplug", "stacked", "capture"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
             theme = icons / "default/cursors"
@@ -604,7 +609,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if scenario in ("seat", "input", "hotplug", "stacked", "capture", "sleep", "login"):
+        if rotation or scenario in ("seat", "input", "hotplug", "stacked", "capture", "sleep", "login"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -649,7 +654,9 @@ def run(binary, directory, scenario, driver, editor):
             display.check_dual(launch, env, driver, monitor, source, arrow_color)
             assert not (root / child).exists()
             return
-        if scenario == "input":
+        if rotation:
+            orientation.check(display, launch, env, OUT / "native-scene/client", source, front, arrow_color)
+        elif scenario == "input":
             client = Observer(launch([OUT / "native-scene/client", "inset"], env=env))
             display.check_input(client, source, commands, front, arrow_color)
             client.process.terminate()
@@ -720,6 +727,9 @@ if __name__ == "__main__":
                 for scenario in ("sleep", "login"):
                     run(binary, suite, scenario, driver, None)
                 continue
+            for transform in orientation.REFERENCE:
+                run(binary, suite, "rotation-" + transform, driver, None)
+            print(f"{binary}: all output rotations, reflections, cursor pixels and input passed")
             for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
                 run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")

@@ -468,6 +468,10 @@ and verifies resource cleanup on early failure and shutdown. Its mock
 libseat broker checks pause and resume while a flip is outstanding.
 The private libinput fixture checks real Wayland events and the scanout
 cursor, including hotplug and a held modifier across a seat change.
+For each of the eight output transforms, a known client rectangle and
+two points verify the production device-box mapping. Check the original
+mode size, upright logical size, pointer delivery and removal of stale
+cursor pixels after device removal.
 Two simulated controllers with different modes and restricted routing
 check seam pixels, output membership, fullscreen targeting, independent
 presentation timing and callback ordering. Hold one flip while the other
