@@ -12,6 +12,7 @@ const ToggleData = layout.ToggleData;
 const SliderData = layout.SliderData;
 const SegmentedData = layout.SegmentedData;
 const SwatchData = layout.SwatchData;
+const swatch = @import("widget_toolkit").swatch;
 const StepperData = layout.StepperData;
 const RowData = layout.RowData;
 const anim = @import("paint.zig").anim;
@@ -412,21 +413,25 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
 
 pub fn paintSwatch(widget: *const Widget, data: SwatchData, renderer: *Renderer) void {
     const palette = renderer.palette orelse theme.global;
-    const border_width: f32 = if (data.selected) 2 else 1;
+    const bounds: ClipRect = .{
+        .x = widget.computed_x,
+        .y = widget.computed_y,
+        .w = widget.computed_width,
+        .h = widget.computed_height,
+    };
+    const geometry = swatch.geometry(bounds, data.selected);
     const border_color: [4]f32 = if (data.selected) palette.swatch_border_selected else palette.swatch_border;
-    renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
+    renderer.fillRect(bounds.x, bounds.y, bounds.w, bounds.h, .{
         .color = data.color,
         .radius = palette.swatch_radius,
         .relief = palette.swatch_relief,
-        .border_width = border_width,
+        .border_width = geometry.border_width,
         .border_color = border_color,
     });
-    if (data.selected) {
-        // A 2px inset glow in the swatch's own color, approximated as an
-        // inset ring rather than an actual blurred glow (no blur primitive
-        // in this CPU rasterizer).
+    if (geometry.ring) |ring| {
+        // Approximate the glow with an inset ring in the swatch's own color.
         const glow: [4]f32 = .{ data.color[0], data.color[1], data.color[2], palette.swatch_glow_alpha * data.color[3] };
-        renderer.fillRect(widget.computed_x + 3, widget.computed_y + 3, widget.computed_width - 6, widget.computed_height - 6, .{
+        renderer.fillRect(ring.x, ring.y, ring.w, ring.h, .{
             .color = .{ 0, 0, 0, 0 },
             .radius = 4,
             .border_width = 1,
