@@ -59,6 +59,10 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
             settings.write(f'[taskbar_theme]\ndanger = "#{palette[0]}"\nwindow_close_fg = "#{palette[1]}"\n')
         env["REDIWM_CONFIG"] = str(rules)
     command = [desktop_binary or out / app, parent, child]
+    if "--xwayland" in sys.argv:
+        import rootless
+        rootless.exercise(root, launch, command, ipc, app, child, out)
+        sys.exit(0)
     if "--isolated" in sys.argv[2:]:
         from isolated import isolated_command
         command = isolated_command(out / app, runtime, parent, child)

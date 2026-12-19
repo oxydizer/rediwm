@@ -211,8 +211,8 @@ ldd zig-out/native-scene/rediwm-native-headless
 On Arch Linux with the native development packages, Bubblewrap, enabled
 user namespaces and the Zig dependencies already in `zig-pkg`, run
 `make -C tests/native_scene clean-build`. This test reads local package
-manifests with `pacman -Qlq`. It builds and runs eight independent
-variants in an empty filesystem with fresh build caches and no wlroots
+manifests with `pacman -Qlq`. It builds ten independent variants and
+exercises the eight base variants in an empty filesystem with fresh build caches and no wlroots
 headers, libraries or pkg-config files. The ELF interpreter checks the
 runtime dependency closure of each artifact. No graphics driver or
 desktop session is exposed. GLES falls back to Pixman here, so run the
@@ -331,6 +331,15 @@ window pixels. The taskbar control is checked under contrasting themes.
 A held capture flip verifies lock revocation before client publication.
 The KMS fixture holds one controller's flip and checks that
 `locked` waits for it, then checks every pixel after the lock client exits.
+
+Run `make -C tests/native_scene xwayland` with Xwayland, Bubblewrap,
+user namespaces and libxcb including Composite. A private X listener,
+Wayland connection and WM socket connect the nested executable to a
+rootless Xwayland with no host X sockets or graphics devices. Both renderers
+must show the XCB client's pixels, deliver clicks and keys, update the
+window title, remap with a new identity and close via Alt+F4. The ordinary
+Wayland observer must never see the private Xwayland shell. X11 uses SHM
+with GLX disabled. This does not qualify accelerated X11 rendering.
 
 Run `make -C tests/native_scene toolkits` with the desktop-input prerequisites,
 GTK 3 with PyGObject, Qt 6 with PySide6 and the Qt Wayland plugin, and

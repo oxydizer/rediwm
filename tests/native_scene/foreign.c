@@ -49,6 +49,7 @@ static void toplevel(void *data, struct ext_foreign_toplevel_list_v1 *list,
 
 static void global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
   static const struct ext_foreign_toplevel_list_v1_listener events = {.toplevel = toplevel};
+  assert(strcmp(interface, "xwayland_shell_v1"));
   if (strcmp(interface, ext_foreign_toplevel_list_v1_interface.name)) return;
   struct ext_foreign_toplevel_list_v1 *list = wl_registry_bind(registry, name, &ext_foreign_toplevel_list_v1_interface, 1);
   assert(list && !ext_foreign_toplevel_list_v1_add_listener(list, &events, NULL));

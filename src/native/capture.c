@@ -33,7 +33,7 @@ static bool allowed(const struct server *server) {
 static struct surface *window(const struct source *source) {
   struct surface *surface;
   wl_list_for_each(surface, &source->server->surfaces, link)
-    if (surface->map_id == source->window && surface->top && surface->root == surface) return surface;
+    if (surface->map_id == source->window && is_window(surface) && surface->root == surface) return surface;
   return NULL;
 }
 

@@ -77,6 +77,10 @@ static void handle_event(xcb_generic_event_t *event) {
         }
         break;
     }
+    case XCB_KEY_PRESS:
+        printf("key-press %u\n", ((xcb_key_press_event_t *)event)->detail);
+        fflush(stdout);
+        break;
     case XCB_BUTTON_PRESS: {
         xcb_button_press_event_t *bp = (xcb_button_press_event_t *)event;
         printf("button-press %u %d %d\n", bp->detail, bp->event_x, bp->event_y);
@@ -110,10 +114,13 @@ int main(int argc, char *argv[]) {
     const char *inst = "xwayland-fixture";
     const char *cls = "XwaylandFixture";
     const char *title = "X11 Fixture";
-    int map_initially = 1;
+    int map_initially = 1, private_fd = -1;
 
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--no-map")) {
+        if (!strcmp(argv[i], "--fd") && i + 1 < argc) {
+            private_fd = atoi(argv[++i]);
+            if (private_fd < 3) return 2;
+        } else if (!strcmp(argv[i], "--no-map")) {
             map_initially = 0;
         } else if (!strcmp(argv[i], "--class") && i + 2 < argc) {
             inst = argv[++i];
@@ -123,7 +130,7 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    conn = xcb_connect(NULL, NULL);
+    conn = private_fd >= 0 ? xcb_connect_to_fd(private_fd, NULL) : xcb_connect(NULL, NULL);
     if (xcb_connection_has_error(conn)) {
         fprintf(stderr, "xcb_connect failed\n");
         return 1;
@@ -134,7 +141,7 @@ int main(int argc, char *argv[]) {
     uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
     uint32_t values[] = {
         screen->white_pixel,
-        XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_EXPOSURE |
+        (private_fd >= 0 ? XCB_EVENT_MASK_KEY_PRESS : 0) | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_EXPOSURE |
             XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
             XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_POINTER_MOTION,
     };

@@ -64,7 +64,7 @@ static void announce(struct server *server, struct subscription *subscription) {
   struct wl_client *client = wl_resource_get_client(subscription->resource);
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
-    if (!surface->top || !surface->base || surface->map_id <= subscription->seen) continue;
+    if (!is_window(surface) || !surface->base || surface->map_id <= subscription->seen) continue;
     struct handle *handle = calloc(1, sizeof *handle);
     if (!handle) return wl_client_post_no_memory(client);
     handle->id = surface->map_id;
@@ -87,7 +87,7 @@ void foreign_sync(struct server *server) {
     struct surface *surface;
     bool mapped = false;
     wl_list_for_each(surface, &server->surfaces, link) {
-      if (surface->map_id != handle->id || !surface->top || !surface->base) continue;
+      if (surface->map_id != handle->id || !is_window(surface) || !surface->base) continue;
       update(handle, surface);
       mapped = true;
       break;

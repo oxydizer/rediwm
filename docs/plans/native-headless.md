@@ -124,6 +124,24 @@ busy indication. This compact menu currently lacks live catalog refresh,
 history, settings results and the production window cards. The settings
 host, notification area, built-in authentication and login integration are outstanding.
 
+## Rootless Xwayland handoff
+
+`-Dnative-xwayland=true` adds libxcb and XCB Composite to the independent
+desktop. A supervisor can prepend `--xwayland-fds WAYLAND WM READY` to the
+normal desktop arguments. Pass three distinct inherited descriptors above
+standard error. WAYLAND and WM are the compositor ends of private stream
+socketpairs. READY reads Xwayland's display-number pipe. The supervisor
+passes the other ends as Xwayland's WAYLAND_SOCKET, `-wm` and `-displayfd`,
+provides its X listener and manages process lifetime. The compositor marks
+all three close-on-exec before starting workers.
+
+Only the dedicated client sees xwayland_shell_v1. Match a committed
+64-bit serial against WL_SURFACE_SERIAL in either arrival order. The shared
+scene, taskbar, input, capture and window list then follow the mapping.
+The isolated qualification uses scale one, a disposable X listener and
+SHM. Automatic X server startup, X11 selections and drag, transient and
+override-redirect policy, high DPI and GPU rendering remain open.
+
 ## Opt-in EGL/GLES rendering
 
 `make -C src/native gles` builds both executables in
@@ -468,8 +486,8 @@ modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with real shell layers, window and popup policy, output
-damage and input device handling. Compare desktop workloads in isolated
+wlroots. Continue with independent app packaging, shell layers, lock authentication,
+X11 session startup and selections, and per-output scale and presentation. Compare desktop workloads in isolated
 sessions before enabling native session launch. Keep the default and
 fallback in place until physical sign-off.
 

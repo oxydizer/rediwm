@@ -13,6 +13,13 @@ libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
 native_objects := $(addprefix $(out)/,server.o output.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o)
 protocol_objects := $(addprefix $(out)/,xdg.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+ifeq ($(xwayland),1)
+CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND
+libs += xcb xcb-composite
+native_objects += $(out)/xwm.o
+protocol_objects += $(out)/xwayland-shell.o
+$(out)/xwm.o: $(out)/xwayland-shell-server.h desktop.h
+endif
 ifeq ($(renderer),gles)
 libs += egl glesv2 libdrm
 shader_dir ?= ../shaders
@@ -75,6 +82,7 @@ $(eval $(call protocol,xdg-activation,$(protocols)/staging/xdg-activation/xdg-ac
 $(eval $(call protocol,capture-source,$(protocols)/staging/ext-image-capture-source/ext-image-capture-source-v1.xml))
 $(eval $(call protocol,capture-copy,$(protocols)/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml))
 $(eval $(call protocol,session-lock,$(protocols)/staging/ext-session-lock/ext-session-lock-v1.xml))
+$(eval $(call protocol,xwayland-shell,$(protocols)/staging/xwayland-shell/xwayland-shell-v1.xml))
 $(eval $(call protocol,security-context,$(protocols)/staging/security-context/security-context-v1.xml))
 $(eval $(call protocol,ext-foreign-list,$(protocols)/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml))
 $(eval $(call protocol,xdg-dialog,$(protocols)/staging/xdg-dialog/xdg-dialog-v1.xml))

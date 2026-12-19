@@ -12,7 +12,7 @@ struct surface *window_owner(struct surface *surface) {
 
 bool window_visible(struct surface *surface) {
   for (; surface; surface = surface->owner)
-    if (surface->minimized || !surface->base || !surface->top || !surface->visual.buffer->image) return false;
+    if (surface->minimized || !surface->base || !is_window(surface) || !surface->visual.buffer->image) return false;
   return true;
 }
 
@@ -31,7 +31,7 @@ struct surface *window_modal(struct surface *surface) {
 void window_refresh(struct server *server) {
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
-    if (!surface->top || !surface->map_id) continue;
+    if (!is_window(surface) || !surface->map_id) continue;
     bool visible = window_visible(surface);
     if (!visible) popup_close_children(surface);
     rediwm_node_set_enabled(&surface->tree->node, visible);

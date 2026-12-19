@@ -57,6 +57,8 @@ static struct context *lookup(const struct wl_client *client) {
 }
 
 static bool visible(const struct wl_client *client, const struct wl_global *global, void *data) {
+  struct server *server = data;
+  if (global == server->xwayland_shell) return client == server->xwayland;
   struct context *context = lookup(client);
   if (!context) return true;
   const struct desktop_host *host = context->server->desktop_input;

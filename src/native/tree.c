@@ -94,12 +94,12 @@ struct surface *surface_at(struct server *server, wl_fixed_t x, wl_fixed_t y, wl
   return NULL;
 }
 
-static void map_content(struct surface *surface) {
+void map_content(struct surface *surface) {
   // A newly created child remains detached until its parent's commit,
   // even when its own buffer has already been applied in desync mode.
-  bool attached = surface->top || surface->lock_head || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
+  bool attached = is_window(surface) || surface->lock_head || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
   bool enabled = surface->base && surface->visual.buffer->image && attached && !surface->minimized;
-  if (enabled && !surface->map_id && surface->top) {
+  if (enabled && !surface->map_id && is_window(surface)) {
     surface->map_id = ++surface->server->newest_window;
     if (surface->owner) window_place_dialog(surface);
     desktop_windows_changed(surface->server);
@@ -202,6 +202,12 @@ static bool apply(struct surface *surface, struct update *update) {
   rediwm_buffer_set_image(surface->visual.buffer, update->image);
   rediwm_buffer_set_dest_size(surface->visual.buffer, update->width, update->height);
   if (surface->top || surface->popup.parent) window_apply(surface, update);
+#ifdef REDIWM_NATIVE_XWAYLAND
+  if (update->xserial) {
+    surface->xserial = update->xserial;
+    xwm_associate(surface);
+  }
+#endif
   if (surface->lock_head)
     rediwm_node_set_position(&surface->tree->node, surface->lock_head->box.x, surface->lock_head->box.y);
   map_content(surface);
@@ -314,6 +320,8 @@ void tree_commit(struct surface *surface, bool dirty) {
   update->owner = surface;
   update->rules = rules_ref(surface->pending_rules);
   update->window = surface->pending_window;
+  update->xserial = surface->pending_xserial;
+  surface->pending_xserial = 0;
   surface->pending_window.ack = (struct window_configure){0};
   update->attached = surface->attached;
   update->dx = surface->dx;

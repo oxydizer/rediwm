@@ -18,6 +18,9 @@ struct native_output {
 
 struct server {
   struct wl_display *display;
+  struct xwm *xwm;
+  struct wl_client *xwayland;
+  struct wl_global *xwayland_shell;
   struct rediwm_scene *scene;
   struct wl_list surfaces, popups, stack, output_bindings, transactions;
   struct wl_list contexts, subscriptions, handles;
@@ -56,6 +59,7 @@ struct server {
 };
 
 bool compose_window(struct surface *, pixman_image_t *, struct rediwm_snap);
+uint32_t frame_time_ms(void);
 void ready(struct server *server);
 void repaint(struct server *server);
 int run_server(const char *socket, const struct native_output *backend);
@@ -79,6 +83,7 @@ struct update {
   struct surface *owner;
   struct pointer_rules *rules;
   struct window_state window;
+  uint64_t xserial;
   int32_t dx, dy;
   bool attached;
   pixman_image_t *image;
@@ -124,6 +129,10 @@ struct surface {
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id, last_active;
+  struct wl_resource *xrole;
+  uint64_t pending_xserial, xserial;
+  struct xwindow *xwindow;
+  bool xwayland;
   bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
   struct wl_resource *lock_surface;
   struct output_head *lock_head;
@@ -152,6 +161,19 @@ struct surface {
 bool init_viewporter(struct server *server);
 bool resolve_geometry(struct surface *surface, struct update *update);
 bool init_subcompositor(struct server *server);
+static inline bool is_window(const struct surface *surface) {
+  return surface->top || surface->xwindow;
+}
+
+#ifdef REDIWM_NATIVE_XWAYLAND
+bool xwm_init(struct server *server);
+void xwm_finish(struct server *server);
+void xwm_associate(struct surface *surface);
+void xwm_forget(struct surface *surface);
+void xwm_focus(struct server *server, struct surface *target);
+void xwm_close(struct surface *surface);
+#endif
+void map_content(struct surface *surface);
 bool tree_init(struct surface *surface);
 void tree_resume(struct server *server);
 void tree_cancel(struct surface *surface);

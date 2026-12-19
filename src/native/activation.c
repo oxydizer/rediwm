@@ -83,7 +83,7 @@ static void activate(struct wl_client *client, struct wl_resource *manager,
     if (activation->tokens[i].expires <= now || strcmp(name, activation->tokens[i].name)) continue;
     memset(&activation->tokens[i], 0, sizeof activation->tokens[i]);
     struct surface *target = wl_resource_get_user_data(base);
-    if (!seat->server->locker && target->top && target->map_id && target->visual.buffer->image && !seat->buttons &&
+    if (!seat->server->locker && is_window(target) && target->map_id && target->visual.buffer->image && !seat->buttons &&
         !popup_grab(seat->server)) seat_activate_window(seat, target);
     return;
   }

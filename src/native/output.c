@@ -86,7 +86,7 @@ static void remove_head(struct output_head *head) {
 static void relocate(struct server *server, const struct output_mode *modes, unsigned count) {
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
-    if (!surface->map_id || !surface->top) continue;
+    if (!surface->map_id || !is_window(surface)) continue;
     unsigned old = surface->visual.primary;
     if (old >= MAX_HEADS || !server->heads[old].mode.identity) continue;
     struct output_head *previous = &server->heads[old];

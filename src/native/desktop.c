@@ -135,6 +135,9 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     if (fd < 0) return false;
     server->desktop_input = host;
     if (!security_init(server) || !foreign_init(server) || !lock_init(server) || !capture_init(server)) return false;
+#ifdef REDIWM_NATIVE_XWAYLAND
+    if (host->xwayland_fd >= 0 && !xwm_init(server)) return false;
+#endif
     desktop->timer = wl_event_loop_add_timer(loop, deadline, desktop);
     desktop->wake = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, worker_ready, desktop);
     if (!desktop->wake || !desktop->timer) return false;
@@ -150,6 +153,9 @@ void desktop_finish(struct server *server) {
   if (desktop->wake) wl_event_source_remove(desktop->wake);
   if (desktop->timer) wl_event_source_remove(desktop->timer);
   if (server->desktop_input) {
+#ifdef REDIWM_NATIVE_XWAYLAND
+    if (server->xwm) xwm_finish(server);
+#endif
     security_finish(server);
     desktop->host->stop(desktop->host->context);
     server->desktop_input = NULL;
@@ -171,7 +177,7 @@ bool desktop_window_appeared(void *data, int32_t pid, const uint8_t *app_id, siz
   struct surface *surface;
   bool app_match = false;
   wl_list_for_each(surface, &server->surfaces, link) {
-    if (!surface->base || !surface->top || !surface->root || surface->map_id <= after) continue;
+    if (!surface->base || !is_window(surface) || !surface->root || surface->map_id <= after) continue;
     pid_t owner;
     wl_client_get_credentials(wl_resource_get_client(surface->base), &owner, NULL, NULL);
     // Only a direct child can take focus from a running client. App IDs
@@ -203,7 +209,7 @@ size_t desktop_windows(void *data, struct desktop_window *out, size_t capacity) 
     break;
   }
   wl_list_for_each(surface, &server->surfaces, link) {
-    if (!surface->base || !surface->top || surface->owner || !surface->map_id || !surface->visual.buffer->image) continue;
+    if (!surface->base || !is_window(surface) || surface->owner || !surface->map_id || !surface->visual.buffer->image) continue;
     if (count < capacity) {
       out[count] = (struct desktop_window){
         .id = surface->map_id, .active = surface->map_id == active,
@@ -225,7 +231,7 @@ void desktop_order(struct server *server) {
     if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
     struct surface *surface = node->data;
     if (surface && surface->drag_role) continue;
-    if (surface && surface->top) {
+    if (surface && is_window(surface)) {
       struct surface *owner = window_owner(surface);
       if (output_area(owner, true).x != server->heads[0].box.x) continue;
       if (window_fullscreen(owner)) visible = false;

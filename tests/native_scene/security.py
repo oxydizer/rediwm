@@ -8,15 +8,20 @@ from security_context import dump_registry
 from wlr_protocols import compile_fixture
 
 
+def compile_listener(directory, out):
+    listener = directory / "list"
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", f"-I{out}",
+                    Path(__file__).with_name("foreign.c"), out / "ext-foreign-list.c",
+                    "-lwayland-client", "-o", listener], check=True)
+    return listener
+
+
 def exercise(root, launch, child, out):
     directory = root / "registry"
     directory.mkdir()
     compile_fixture(directory)
     fixture = directory / "fixture"
-    listener = directory / "list"
-    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", f"-I{out}",
-                    Path(__file__).with_name("foreign.c"), out / "ext-foreign-list.c",
-                    "-lwayland-client", "-o", listener], check=True)
+    listener = compile_listener(directory, out)
     manager = "wp_security_context_manager_v1"
     windows = "ext_foreign_toplevel_list_v1"
 

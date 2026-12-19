@@ -191,7 +191,7 @@ static void sync_focus(struct seat *seat) {
     struct scene_view *view;
     wl_list_for_each_reverse(view, &seat->server->stack, link) {
       struct surface *surface = view->surface;
-      if (!surface || !surface->top || !mapped(surface)) continue;
+      if (!surface || !is_window(surface) || !mapped(surface)) continue;
       seat->selected = surface;
       break;
     }
@@ -315,6 +315,26 @@ void seat_leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
   desktop_motion(seat->server, 0, 0, false);
 }
 
+static void send_motion(struct seat *seat, uint32_t time) {
+  struct wl_resource *resource;
+  wl_resource_for_each(resource, &seat->pointers) {
+    if (!owns(resource, seat->hover)) continue;
+    wl_pointer_send_motion(resource, time, seat->sx, seat->sy);
+    frame(resource);
+  }
+}
+
+// A stationary pointer can move in surface coordinates after a configure.
+// The same target gets no enter event to carry those new coordinates.
+static void scene_focus(struct seat *seat) {
+  struct surface *previous = seat->hover;
+  wl_fixed_t sx = seat->sx, sy = seat->sy;
+  sync_focus(seat);
+  if (previous && previous == seat->hover && !seat->grab.target && !seat->transfer &&
+      !seat->protocols.active && (sx != seat->sx || sy != seat->sy))
+    send_motion(seat, frame_time_ms());
+}
+
 void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
@@ -337,12 +357,7 @@ void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed
   struct surface *previous = seat->hover;
   sync_focus(seat);
   if (!previous || previous != seat->hover) return;
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &seat->pointers) {
-    if (!owns(resource, previous)) continue;
-    wl_pointer_send_motion(resource, time, seat->sx, seat->sy);
-    frame(resource);
-  }
+  send_motion(seat, time);
 }
 
 void seat_activate_window(struct seat *seat, struct surface *surface) {
@@ -356,7 +371,7 @@ void seat_activate_window(struct seat *seat, struct surface *surface) {
 }
 
 static bool has_window(struct surface *surface) {
-  return surface->map_id && surface->top && surface->base && surface->visual.buffer->image;
+  return surface->map_id && is_window(surface) && surface->base && surface->visual.buffer->image;
 }
 
 static void toggle_window(struct seat *seat, uint64_t id) {
@@ -747,7 +762,7 @@ bool seat_init(struct server *server) {
   wl_list_init(&seat->keyboards);
   server->seat = seat;
   server->reset_input = reset_input;
-  server->sync_focus = sync_focus;
+  server->sync_focus = scene_focus;
   server->begin_grab = begin_grab;
   server->allow_popup = allow_popup;
   return activation_init(seat) && clipboard_init(&seat->clipboard, seat, server->display) &&

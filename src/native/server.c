@@ -15,7 +15,6 @@
 #include "sync.h"
 #endif
 
-extern uint32_t frame_time_ms(void);
 
 // Bottom to top in creation order. Intersect before converting coordinates
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
@@ -307,6 +306,9 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
 void resource_gone(struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (resource == surface->base) {
+#ifdef REDIWM_NATIVE_XWAYLAND
+    if (surface->xwayland) xwm_forget(surface);
+#endif
     lock_forget(surface);
     if (surface->server->drag_icon == surface) surface->server->drag_icon = NULL;
     if (surface->alpha_modifier) wl_resource_set_user_data(surface->alpha_modifier, NULL);
@@ -468,7 +470,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
       .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = get_popup,
       .set_window_geometry = window_geometry, .ack_configure = window_ack};
   struct surface *surface = wl_resource_get_user_data(base);
-  if (surface->role || surface->lock_role || surface->cursor_role || surface->drag_role || surface->was_child || surface->visual.buffer->image || surface->pending)
+  if (surface->xwayland || surface->role || surface->lock_role || surface->cursor_role || surface->drag_role || surface->was_child || surface->visual.buffer->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
   surface->role = create_version(client, id, wl_resource_get_version(resource),
                                  &xdg_surface_interface, &requests, surface, resource_gone);

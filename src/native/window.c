@@ -46,6 +46,9 @@ void window_focus(struct server *server, struct surface *target) {
   uint64_t next = target ? target->root->map_id : 0;
   if (next == previous) return;
   server->focused_window = next;
+#ifdef REDIWM_NATIVE_XWAYLAND
+  if (server->xwm) xwm_focus(server, target ? target->root : NULL);
+#endif
   if (target) window_owner(target->root)->last_active = next;
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
@@ -158,7 +161,11 @@ static void resize(struct wl_client *client, struct wl_resource *resource,
 }
 
 void window_close(struct surface *surface) {
-  if (surface && surface->top && surface->root) xdg_toplevel_send_close(surface->top);
+  if (!surface || !surface->root) return;
+  if (surface->top) xdg_toplevel_send_close(surface->top);
+#ifdef REDIWM_NATIVE_XWAYLAND
+  if (surface->xwindow) xwm_close(surface);
+#endif
 }
 
 static void set_title(struct wl_client *client, struct wl_resource *resource, const char *text) {

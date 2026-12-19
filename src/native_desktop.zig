@@ -392,7 +392,16 @@ const Host = struct {
 
 pub fn main(init: std.process.Init) u8 {
     session_activation.setSessionFdInheritance(init.minimal.environ, false);
-    const args = init.minimal.args.vector;
+    var args = init.minimal.args.vector;
+    var sockets = [3]c_int{ -1, -1, -1 };
+    if (@import("native_options").xwayland and args.len >= 6 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland-fds")) {
+        for (&sockets, args[2..5], 0..) |*fd, arg, i| {
+            fd.* = std.fmt.parseInt(c_int, std.mem.span(arg), 10) catch return 2;
+            if (fd.* < 3 or std.mem.indexOfScalar(c_int, sockets[0..i], fd.*) != null) return 2;
+            if (std.posix.system.fcntl(fd.*, std.posix.F.SETFD, @as(c_int, std.posix.FD_CLOEXEC)) != 0) return 2;
+        }
+        args = args[4..];
+    }
     const kms = @import("native_options").kms;
     const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
     const managed = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card");
@@ -406,6 +415,9 @@ pub fn main(init: std.process.Init) u8 {
     defer Host.deinit();
     const callbacks = native.struct_desktop_host{
         .context = &host,
+        .xwayland_fd = sockets[0],
+        .wm_fd = sockets[1],
+        .ready_fd = sockets[2],
         .startup_locked = session_activation.takeLockRequest(host.env),
         .announce_lock = Host.announceLock,
         .start = Host.start,
