@@ -208,7 +208,7 @@ void start_drag(struct wl_client *client, struct wl_resource *device, struct wl_
     return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "source already used");
   if (source) source->used = true;
   if (seat->server->locker || !seat->buttons || serial != seat->press_serial || !seat->hover || seat->hover->base != origin ||
-      seat->transfer || seat->grab.target || !seat_take_serial(seat, client, serial)) {
+      seat->transfer || seat->grab.target || !seat_take_serial(seat, client, serial, INPUT_ACTION)) {
     if (resource) wl_data_source_send_cancelled(resource);
     return;
   }

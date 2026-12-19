@@ -486,9 +486,13 @@ login can be offered. Keep production login on the default backend.
   provides wp_cursor_shape_manager_v1, child clients can request named
   shapes through v1 and the parent restores the default on focus changes.
   Without that protocol the parent has no explicit default-shape reset.
-* Nested wl_data_device_manager v3 supports the regular clipboard. Only
-  the keyboard-focused client can set it using a recent child key or
-  button serial. Offers expire on focus or selection changes. The sender
+* Native seats provide the regular wl_data_device_manager v3 clipboard and
+  zwp_primary_selection_device_manager_v1. Only the keyboard-focused client
+  can publish using a recent input serial. Qt can set both selections in
+  one dispatch. They consume the serial independently. Replacing the
+  primary source with that same serial requires the same live owner,
+  uninterrupted focus and a serial still in the input history. Offers
+  expire on focus or selection changes. The sender
   writes directly to the receiver's descriptor. There is no parent
   clipboard bridge, history or persistence after the source exits.
   Pointer drags require the press on the origin surface. The seat picks

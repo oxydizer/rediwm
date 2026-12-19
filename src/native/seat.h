@@ -9,6 +9,7 @@
 #include "pointer.h"
 
 enum { INPUT_HISTORY = 32 };
+enum serial_use { INPUT_ACTION, PRIMARY_SELECTION };
 struct grab {
   struct surface *target;
   struct rediwm_snap initial, requested;
@@ -35,14 +36,14 @@ struct seat {
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;
   struct wl_array keys;
-  struct clipboard clipboard;
+  struct clipboard clipboard, primary;
   struct activation activation;
   struct pointer_protocols protocols;
   struct cursor cursor;
   struct touch touch;
   struct text_relay text;
   uint32_t input_serials[INPUT_HISTORY];
-  unsigned input_next, input_count;
+  unsigned input_next, input_count, primary_count;
   bool dismiss_grab, scrolling;
   int32_t wheel_remainder[2];
 };
@@ -54,7 +55,7 @@ void seat_capabilities(struct seat *, uint32_t flags);
 void seat_activate_window(struct seat *, struct surface *);
 void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
 void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
-bool seat_take_serial(struct seat *seat, struct wl_client *client, uint32_t serial);
+bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
 bool seat_init(struct server *server);
 void seat_bind_parent(struct seat *seat, struct wl_registry *registry, uint32_t name, uint32_t version);
 void seat_remove_parent(struct seat *seat, uint32_t name);

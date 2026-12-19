@@ -22,20 +22,26 @@ static bool mapped(struct surface *surface) {
 }
 
 // A button release can precede the client's reply to its press. Keep a
-// short history, scoped to keyboard focus, and consume each serial once.
+// short history scoped to keyboard focus. Qt advertises the clipboard
+// and primary selection with the same serial in one dispatch. Each has
+// its own consumption boundary in this ring.
 void remember_input(struct seat *seat, struct wl_resource *device, uint32_t serial) {
   if (!owns(device, seat->focus)) return;
-  if (seat->input_count && seat->input_serials[(seat->input_next + INPUT_HISTORY - 1) % INPUT_HISTORY] == serial) return;
+  if ((seat->input_count || seat->primary_count) && seat->input_serials[(seat->input_next + INPUT_HISTORY - 1) % INPUT_HISTORY] == serial) return;
+  if (seat->primary.owner_serial == seat->input_serials[seat->input_next]) seat->primary.owner_serial = 0;
   seat->input_serials[seat->input_next] = serial;
   seat->input_next = (seat->input_next + 1) % INPUT_HISTORY;
   if (seat->input_count < INPUT_HISTORY) seat->input_count++;
+  if (seat->primary_count < INPUT_HISTORY) seat->primary_count++;
 }
 
-bool seat_take_serial(struct seat *seat, struct wl_client *client, uint32_t serial) {
+bool seat_take_serial(struct seat *seat, struct wl_client *client, uint32_t serial, enum serial_use use) {
   if (!seat->focus || !seat->focus->base || wl_resource_get_client(seat->focus->base) != client) return false;
-  for (unsigned i = 0; i < seat->input_count; i++) {
-    if (seat->input_serials[i] != serial) continue;
-    seat->input_count = seat->input_next = 0;
+  unsigned *count = use == PRIMARY_SELECTION ? &seat->primary_count : &seat->input_count;
+  for (unsigned i = 0; i < *count; i++) {
+    unsigned slot = (seat->input_next + INPUT_HISTORY - i - 1) % INPUT_HISTORY;
+    if (seat->input_serials[slot] != serial) continue;
+    *count = 0;
     return true;
   }
   return false;
@@ -44,7 +50,7 @@ bool seat_take_serial(struct seat *seat, struct wl_client *client, uint32_t seri
 static bool allow_popup(struct surface *surface, struct wl_resource *binding, uint32_t serial) {
   struct seat *seat = surface->server->seat;
   return wl_resource_get_user_data(binding) == seat && seat->focus == surface->popup.parent &&
-      !seat->grab.target && seat_take_serial(seat, wl_resource_get_client(binding), serial);
+      !seat->grab.target && seat_take_serial(seat, wl_resource_get_client(binding), serial, INPUT_ACTION);
 }
 
 static struct surface *grab_root(struct seat *seat) {
@@ -126,11 +132,11 @@ static void focus(struct seat *seat, struct surface *target) {
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, seat->focus)) wl_keyboard_send_leave(resource, leave, seat->focus->base);
   seat->focus = target;
-  seat->input_count = seat->input_next = 0;
-  clipboard_focus(&seat->clipboard, target && !seat->server->locker ? wl_resource_get_client(target->base) : NULL);
+  seat->input_count = seat->primary_count = seat->input_next = 0;
   window_focus(seat->server, target);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);
+  clipboard_focus(seat, target && !seat->server->locker ? wl_resource_get_client(target->base) : NULL);
   pointer_sync(seat);
   text_sync(seat);
 }
@@ -774,7 +780,7 @@ bool seat_init(struct server *server) {
   server->sync_focus = scene_focus;
   server->begin_grab = begin_grab;
   server->allow_popup = allow_popup;
-  return activation_init(seat) && clipboard_init(&seat->clipboard, seat, server->display) &&
+  return activation_init(seat) && clipboard_init(seat, server->display) &&
       wl_global_create(server->display, &wl_seat_interface, SEAT_VERSION, seat, bind_seat) != NULL;
 }
 

@@ -398,7 +398,8 @@ with GLX disabled. This does not qualify accelerated X11 rendering.
 Run `make -C tests/native_scene toolkits` with the desktop-input prerequisites,
 GTK 3 with PyGObject, Qt 6 with PySide6 and the Qt Wayland plugin, and
 GTK 4 Zenity. The private parent switches between native GTK and Qt clients
-for a two-way clipboard transfer, then types into a real Zenity dialog.
+for two-way clipboard and primary transfers. It checks that replacing the
+primary selection preserves the clipboard, then types into a real Zenity dialog.
 
 Run `make -C tests/native_scene touch` after a Debug build with the
 `touch_mapping.py` prerequisites. Only the private production headless

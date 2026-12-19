@@ -71,7 +71,7 @@ $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 
 pointer_protocols := pointer-constraints relative-pointer pointer-warp
 pointer_objects := $(addprefix $(out)/,$(addsuffix .o,$(pointer_protocols)))
-$(protocol_objects) $(pointer_objects) $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o $(out)/text-input.o: $(out)/%.o: $(out)/%.c
+$(protocol_objects) $(pointer_objects) $(out)/primary-selection.o $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o $(out)/text-input.o: $(out)/%.o: $(out)/%.c
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags wayland-server) -c $< -o $@
 
 $(out):
@@ -88,6 +88,7 @@ $(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
 $(eval $(call protocol,color-management,$(protocols)/staging/color-management/color-management-v1.xml))
 $(eval $(call protocol,layer-shell,../../protocol/wlr-layer-shell-unstable-v1.xml))
+$(eval $(call protocol,primary-selection,$(protocols)/unstable/primary-selection/primary-selection-unstable-v1.xml))
 $(eval $(call protocol,pointer-constraints,$(protocols)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml))
 $(eval $(call protocol,relative-pointer,$(protocols)/unstable/relative-pointer/relative-pointer-unstable-v1.xml))
 $(eval $(call protocol,pointer-warp,$(protocols)/staging/pointer-warp/pointer-warp-v1.xml))
@@ -115,8 +116,9 @@ nested_sources := $(out)/nested.o $(out)/seat.o $(out)/seat_scroll.o $(out)/poin
 $(out)/activation.o: $(out)/xdg-activation-server.h
 $(out)/text_input.o: $(out)/text-input-server.h $(out)/text-input-client.h
 $(out)/pointer.o: seat_internal.h $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h)
-nested_objects := $(nested_sources) $(pointer_objects) $(out)/text-input.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
+nested_objects := $(nested_sources) $(pointer_objects) $(out)/primary-selection.o $(out)/text-input.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
 $(out)/clipboard.o $(out)/drag.o $(out)/seat.o: drag.h
+$(out)/clipboard.o: $(out)/primary-selection-server.h
 $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 .PHONY: nested
 nested: $(out)/rediwm-native-nested

@@ -1,7 +1,8 @@
-// Native wl_data_device clipboard. Clients move the bytes directly over
+// Native clipboard and independent primary selection. Clients move the bytes directly over
 // the recipient's descriptor. No synchronous reads in the display loop.
 #define _POSIX_C_SOURCE 200809L
 #include "clipboard.h"
+#include "primary-selection-server.h"
 #include "seat.h"
 #include "drag.h"
 #include <stdlib.h>
@@ -26,7 +27,10 @@ static void receive(struct wl_client *client, struct wl_resource *offer, const c
 }
 
 void source_send(struct data_source *source, const char *mime, int32_t fd) {
-  if (source && source_advertised(source, mime)) wl_data_source_send_send(source->resource, mime, fd);
+  if (source && source_advertised(source, mime)) {
+    if (source->clipboard->primary) zwp_primary_selection_source_v1_send_send(source->resource, mime, fd);
+    else wl_data_source_send_send(source->resource, mime, fd);
+  }
   close(fd);
 }
 
@@ -43,18 +47,24 @@ static void offer_actions(struct wl_client *client, struct wl_resource *offer, u
 }
 
 struct wl_resource *source_offer(struct data_source *source, struct wl_resource *device,
-                                 const struct wl_data_offer_interface *requests, void *owner,
+                                 const void *requests, void *owner,
                                  wl_resource_destroy_func_t gone) {
   struct wl_client *client = wl_resource_get_client(device);
-  struct wl_resource *offer = wl_resource_create(client, &wl_data_offer_interface, wl_resource_get_version(device), 0);
+  const bool primary = source->clipboard->primary;
+  const struct wl_interface *interface = primary ? &zwp_primary_selection_offer_v1_interface : &wl_data_offer_interface;
+  struct wl_resource *offer = wl_resource_create(client, interface, wl_resource_get_version(device), 0);
   if (!offer) {
     wl_client_post_no_memory(client);
     return NULL;
   }
   wl_resource_set_implementation(offer, requests, owner, gone);
-  wl_data_device_send_data_offer(device, offer);
+  if (primary) zwp_primary_selection_device_v1_send_data_offer(device, offer);
+  else wl_data_device_send_data_offer(device, offer);
   char **type;
-  wl_array_for_each(type, &source->types) wl_data_offer_send_offer(offer, *type);
+  wl_array_for_each(type, &source->types) {
+    if (primary) zwp_primary_selection_offer_v1_send_offer(offer, *type);
+    else wl_data_offer_send_offer(offer, *type);
+  }
   return offer;
 }
 
@@ -63,11 +73,17 @@ static void send_selection(struct clipboard *clipboard, struct wl_resource *devi
     .accept = accept, .receive = receive, .destroy = destroy_request, .finish = finish, .set_actions = offer_actions};
   struct wl_client *client = wl_resource_get_client(device);
   if (client != clipboard->focus) return;
-  if (!clipboard->source) return wl_data_device_send_selection(device, NULL);
-  struct wl_resource *offer = source_offer(clipboard->source, device, &requests, clipboard, unlink_resource);
-  if (!offer) return;
-  wl_list_insert(&clipboard->offers, wl_resource_get_link(offer));
-  wl_data_device_send_selection(device, offer);
+  static const struct zwp_primary_selection_offer_v1_interface primary = {
+    .receive = receive, .destroy = destroy_request};
+  struct wl_resource *offer = NULL;
+  if (clipboard->source) {
+    const void *handler = clipboard->primary ? (const void *)&primary : (const void *)&requests;
+    offer = source_offer(clipboard->source, device, handler, clipboard, unlink_resource);
+    if (!offer) return;
+    wl_list_insert(&clipboard->offers, wl_resource_get_link(offer));
+  }
+  if (clipboard->primary) zwp_primary_selection_device_v1_send_selection(device, offer);
+  else wl_data_device_send_selection(device, offer);
 }
 
 static void publish(struct clipboard *clipboard) {
@@ -83,15 +99,21 @@ static void publish(struct clipboard *clipboard) {
   wl_resource_for_each(device, &clipboard->devices) send_selection(clipboard, device);
 }
 
-void clipboard_focus(struct clipboard *clipboard, struct wl_client *client) {
-  if (client == clipboard->focus) return;
-  clipboard->focus = client;
-  publish(clipboard);
+void clipboard_focus(struct seat *seat, struct wl_client *client) {
+  if (client == seat->clipboard.focus) return;
+  struct wl_resource *device;
+  wl_resource_for_each(device, &seat->primary.devices)
+    if (wl_resource_get_client(device) == seat->primary.focus)
+      zwp_primary_selection_device_v1_send_selection(device, NULL);
+  seat->clipboard.focus = seat->primary.focus = client;
+  seat->primary.owner_serial = 0;
+  publish(&seat->clipboard);
+  publish(&seat->primary);
 }
 
 static void source_gone(struct wl_resource *resource) {
   struct data_source *source = wl_resource_get_user_data(resource);
-  drag_source_gone(source);
+  if (!source->clipboard->primary) drag_source_gone(source);
   if (source->clipboard->source == source) {
     source->clipboard->source = NULL;
     publish(source->clipboard);
@@ -132,15 +154,25 @@ static void create_source(struct wl_client *client, struct wl_resource *manager,
     .offer = add_type, .destroy = destroy_request, .set_actions = source_actions};
   struct data_source *source = calloc(1, sizeof *source);
   if (!source) return wl_client_post_no_memory(client);
-  source->resource = wl_resource_create(client, &wl_data_source_interface, wl_resource_get_version(manager), id);
+  static const struct zwp_primary_selection_source_v1_interface primary = {
+    .offer = add_type, .destroy = destroy_request};
+  source->clipboard = wl_resource_get_user_data(manager);
+  const bool selection = source->clipboard->primary;
+  const struct wl_interface *interface = selection ? &zwp_primary_selection_source_v1_interface : &wl_data_source_interface;
+  source->resource = wl_resource_create(client, interface, wl_resource_get_version(manager), id);
   if (!source->resource) {
     free(source);
     return wl_client_post_no_memory(client);
   }
-  source->clipboard = wl_resource_get_user_data(manager);
   source->actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
   wl_array_init(&source->types);
-  wl_resource_set_implementation(source->resource, &requests, source, source_gone);
+  const void *handler = selection ? (const void *)&primary : (const void *)&requests;
+  wl_resource_set_implementation(source->resource, handler, source, source_gone);
+}
+
+static void cancel(struct data_source *source) {
+  if (source->clipboard->primary) zwp_primary_selection_source_v1_send_cancelled(source->resource);
+  else wl_data_source_send_cancelled(source->resource);
 }
 
 static void set_selection(struct wl_client *client, struct wl_resource *device,
@@ -150,20 +182,28 @@ static void set_selection(struct wl_client *client, struct wl_resource *device,
   // GTK 3 repeats set_selection after announcing SAVE_TARGETS. The
   // current source already owns the selection. Do not cancel or regrant it.
   if (source && source == clipboard->source) return;
+  if (source && clipboard->primary && source->used) return cancel(source);
   if (source && (source->used || source->actions_set))
     return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "selection source already used");
   if (source) source->used = true;
-  if (client != clipboard->focus || !seat_take_serial(clipboard->seat, client, serial)) {
-    if (source) wl_data_source_send_cancelled(resource);
+  enum serial_use use = clipboard->primary ? PRIMARY_SELECTION : INPUT_ACTION;
+  // A toolkit may replace its own primary source twice during one
+  // selection edit. Reuse never survives the source or keyboard focus.
+  bool replace = clipboard->primary && clipboard->source && serial && serial == clipboard->owner_serial &&
+                 wl_resource_get_client(clipboard->source->resource) == client;
+  if (client != clipboard->focus || (!replace && !seat_take_serial(clipboard->seat, client, serial, use))) {
+    if (source) cancel(source);
     return;
   }
-  if (clipboard->source) wl_data_source_send_cancelled(clipboard->source->resource);
+  if (clipboard->source) cancel(clipboard->source);
   clipboard->source = source;
+  clipboard->owner_serial = serial;
   publish(clipboard);
 }
 
 static void device_gone(struct wl_resource *device) {
-  drag_device_gone(wl_resource_get_user_data(device), device);
+  struct clipboard *clipboard = wl_resource_get_user_data(device);
+  if (!clipboard->primary) drag_device_gone(clipboard, device);
   unlink_resource(device);
 }
 
@@ -171,9 +211,13 @@ static void get_device(struct wl_client *client, struct wl_resource *manager, ui
   static const struct wl_data_device_interface requests = {
     .start_drag = start_drag, .set_selection = set_selection, .release = destroy_request};
   struct clipboard *clipboard = wl_resource_get_user_data(manager);
-  struct wl_resource *device = wl_resource_create(client, &wl_data_device_interface, wl_resource_get_version(manager), id);
-  if (!device) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(device, &requests, clipboard, device_gone);
+  static const struct zwp_primary_selection_device_v1_interface primary = {
+    .set_selection = set_selection, .destroy = destroy_request};
+  const struct wl_interface *interface = clipboard->primary ? &zwp_primary_selection_device_v1_interface : &wl_data_device_interface;
+  const void *handler = clipboard->primary ? (const void *)&primary : (const void *)&requests;
+  struct wl_resource *device = create_version(client, id, wl_resource_get_version(manager), interface,
+                                               handler, clipboard, device_gone);
+  if (!device) return;
   wl_list_insert(&clipboard->devices, wl_resource_get_link(device));
   send_selection(clipboard, device);
 }
@@ -181,14 +225,24 @@ static void get_device(struct wl_client *client, struct wl_resource *manager, ui
 static void bind_manager(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
   static const struct wl_data_device_manager_interface requests = {
     .create_data_source = create_source, .get_data_device = get_device};
-  struct wl_resource *manager = wl_resource_create(client, &wl_data_device_manager_interface, version, id);
-  if (!manager) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(manager, &requests, data, NULL);
+  static const struct zwp_primary_selection_device_manager_v1_interface primary = {
+    .create_source = create_source, .get_device = get_device, .destroy = destroy_request};
+  struct clipboard *clipboard = data;
+  if (clipboard->primary)
+    create_version(client, id, version, &zwp_primary_selection_device_manager_v1_interface, &primary, data, NULL);
+  else
+    create_version(client, id, version, &wl_data_device_manager_interface, &requests, data, NULL);
 }
 
-bool clipboard_init(struct clipboard *clipboard, struct seat *seat, struct wl_display *display) {
-  clipboard->seat = seat;
-  wl_list_init(&clipboard->devices);
-  wl_list_init(&clipboard->offers);
-  return wl_global_create(display, &wl_data_device_manager_interface, 3, clipboard, bind_manager) != NULL;
+bool clipboard_init(struct seat *seat, struct wl_display *display) {
+  struct clipboard *channels[] = {&seat->clipboard, &seat->primary};
+  for (unsigned i = 0; i < sizeof channels / sizeof channels[0]; i++) {
+    struct clipboard *clipboard = channels[i];
+    clipboard->seat = seat;
+    clipboard->primary = clipboard == &seat->primary;
+    wl_list_init(&clipboard->devices);
+    wl_list_init(&clipboard->offers);
+  }
+  return wl_global_create(display, &wl_data_device_manager_interface, 3, &seat->clipboard, bind_manager) &&
+         wl_global_create(display, &zwp_primary_selection_device_manager_v1_interface, 1, &seat->primary, bind_manager);
 }

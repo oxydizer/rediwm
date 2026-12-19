@@ -50,7 +50,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
   char name[TOKEN_BYTES * 2 + 1] = {0};
   struct seat *seat = request->seat;
   if (native_activation_token(name, sizeof name) && !seat->server->locker && request->seat_valid && request->source &&
-      request->source == seat->server->focused_window && seat_take_serial(seat, client, request->serial)) {
+      request->source == seat->server->focused_window && seat_take_serial(seat, client, request->serial, INPUT_ACTION)) {
     struct activation *activation = &seat->activation;
     unsigned index = activation->next;
     activation->next = (index + 1) % TOKEN_SLOTS;
