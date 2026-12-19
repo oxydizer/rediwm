@@ -25,6 +25,7 @@ struct constraint {
 static void relative_motion(void *data, struct zwp_relative_pointer_v1 *parent, uint32_t hi, uint32_t lo,
                             wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t raw_x, wl_fixed_t raw_y) {
   struct seat *seat = data;
+  idle_activity(seat);
   if (!seat->inside || !seat->hover || seat->transfer || seat->grab.target) return;
   struct wl_resource *resource;
   wl_resource_for_each(resource, &seat->protocols.receivers)

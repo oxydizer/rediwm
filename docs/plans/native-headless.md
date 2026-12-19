@@ -479,6 +479,12 @@ login can be offered. Keep production login on the default backend.
   output is NATIVE-1 at scale 1. zxdg_output_manager_v1 v3 supplies logical
   origins and sizes. wp_fractional_scale_manager_v1 v1 reports the highest
   intersected density in 120ths. Enter and leave follow logical overlap.
+* ext_idle_notifier_v1 v2 and zwp_idle_inhibit_manager_v1 v1 use
+  seat-local deadlines. Input-only subscriptions ignore inhibitors.
+  Ordinary subscriptions honor mapped window and layer inhibitors on
+  visible outputs. Minimize, unmap or unplug removes their effect. The
+  desktop filters idle notifications through the sandbox idle group.
+  This protocol support does not itself suspend or power off a display.
 * wl_seat v9 in nested and KMS builds. One parent seat or the managed
   libinput context supplies pointer, touch and keyboard capabilities. Without a seat the parent can still display frames. Picking
   follows committed input regions in reverse paint order. A pressed button

@@ -16,6 +16,7 @@ static void pointer_frame(void *data, struct wl_pointer *pointer) {
 
 static void axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
   struct seat *seat = data;
+  idle_activity(seat);
   struct wl_resource *resource;
   wl_resource_for_each(resource, &seat->pointers)
     if (owns(resource, seat->hover)) wl_pointer_send_axis(resource, time, axis, value);
@@ -53,6 +54,7 @@ static void axis_direction(void *data, struct wl_pointer *pointer, uint32_t axis
 
 static void axis_value120(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t value) {
   struct seat *seat = data;
+  idle_activity(seat);
   if (!seat->hover || axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL || !value) return;
   int64_t total = (int64_t)seat->wheel_remainder[axis] + value;
   int32_t steps = total / WHEEL_STEP;

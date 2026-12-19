@@ -136,3 +136,8 @@ color: desktop vulkan-build
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --color
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --color
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-vulkan/bin/rediwm-native-desktop --color
+
+.PHONY: idle
+idle: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --idle
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --idle

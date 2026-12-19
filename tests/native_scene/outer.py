@@ -115,6 +115,13 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
 
+    if "--idle" in sys.argv:
+        import inactivity
+        inactivity.exercise(root, launch, child, ipc, identity)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        sys.exit(0)
+
     if "--color" in sys.argv:
         import color
         color.exercise(root, launch, child, ipc, identity)

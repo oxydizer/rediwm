@@ -37,6 +37,8 @@ struct seat {
   int32_t rate, delay;
   struct wl_array keys;
   struct clipboard clipboard, primary;
+  struct wl_list watches, inhibitors;
+  bool inhibited;
   struct activation activation;
   struct pointer_protocols protocols;
   struct cursor cursor;
@@ -56,6 +58,9 @@ void seat_activate_window(struct seat *, struct surface *);
 void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
 void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
+bool idle_init(struct seat *);
+void idle_activity(struct seat *);
+void idle_sync(struct seat *);
 bool seat_init(struct server *server);
 void seat_bind_parent(struct seat *seat, struct wl_registry *registry, uint32_t name, uint32_t version);
 void seat_remove_parent(struct seat *seat, uint32_t name);

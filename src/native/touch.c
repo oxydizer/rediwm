@@ -107,6 +107,7 @@ static bool accepts_touch(struct touch *touch, struct surface *target) {
 static void down(void *data, struct wl_touch *parent, uint32_t parent_serial, uint32_t time,
                  struct wl_surface *window, int32_t id, wl_fixed_t x, wl_fixed_t y) {
   struct touch *touch = data;
+  idle_activity(touch->server->seat);
   struct server *server = touch->server;
   wl_fixed_t sx, sy;
   struct surface *target = surface_at(server, x, y, &sx, &sy);
@@ -133,6 +134,7 @@ static void down(void *data, struct wl_touch *parent, uint32_t parent_serial, ui
 static void motion(void *data, struct wl_touch *parent, uint32_t time, int32_t id,
                    wl_fixed_t x, wl_fixed_t y) {
   struct touch *touch = data;
+  idle_activity(touch->server->seat);
   if (touch->emulating && touch->pointer_id == id) {
     touch->time = time;
     return seat_motion(touch->server->seat, NULL, time, x, y);
@@ -153,6 +155,7 @@ static void motion(void *data, struct wl_touch *parent, uint32_t time, int32_t i
 
 static void up(void *data, struct wl_touch *parent, uint32_t parent_serial, uint32_t time, int32_t id) {
   struct touch *touch = data;
+  idle_activity(touch->server->seat);
   if (touch->emulating && touch->pointer_id == id) return release_pointer(touch, time);
   uint32_t serial = wl_display_next_serial(touch->server->display);
   struct device *device;

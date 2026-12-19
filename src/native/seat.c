@@ -21,32 +21,6 @@ static bool mapped(struct surface *surface) {
   return surface && surface->root && surface->base;
 }
 
-// A button release can precede the client's reply to its press. Keep a
-// short history scoped to keyboard focus. Qt advertises the clipboard
-// and primary selection with the same serial in one dispatch. Each has
-// its own consumption boundary in this ring.
-void remember_input(struct seat *seat, struct wl_resource *device, uint32_t serial) {
-  if (!owns(device, seat->focus)) return;
-  if ((seat->input_count || seat->primary_count) && seat->input_serials[(seat->input_next + INPUT_HISTORY - 1) % INPUT_HISTORY] == serial) return;
-  if (seat->primary.owner_serial == seat->input_serials[seat->input_next]) seat->primary.owner_serial = 0;
-  seat->input_serials[seat->input_next] = serial;
-  seat->input_next = (seat->input_next + 1) % INPUT_HISTORY;
-  if (seat->input_count < INPUT_HISTORY) seat->input_count++;
-  if (seat->primary_count < INPUT_HISTORY) seat->primary_count++;
-}
-
-bool seat_take_serial(struct seat *seat, struct wl_client *client, uint32_t serial, enum serial_use use) {
-  if (!seat->focus || !seat->focus->base || wl_resource_get_client(seat->focus->base) != client) return false;
-  unsigned *count = use == PRIMARY_SELECTION ? &seat->primary_count : &seat->input_count;
-  for (unsigned i = 0; i < *count; i++) {
-    unsigned slot = (seat->input_next + INPUT_HISTORY - i - 1) % INPUT_HISTORY;
-    if (seat->input_serials[slot] != serial) continue;
-    *count = 0;
-    return true;
-  }
-  return false;
-}
-
 static bool allow_popup(struct surface *surface, struct wl_resource *binding, uint32_t serial) {
   struct seat *seat = surface->server->seat;
   return wl_resource_get_user_data(binding) == seat && seat->focus == surface->popup.parent &&
@@ -336,6 +310,7 @@ static void send_motion(struct seat *seat, uint32_t time) {
 // A stationary pointer can move in surface coordinates after a configure.
 // The same target gets no enter event to carry those new coordinates.
 static void scene_focus(struct seat *seat) {
+  idle_sync(seat);
   struct surface *previous = seat->hover;
   wl_fixed_t sx = seat->sx, sy = seat->sy;
   sync_focus(seat);
@@ -346,6 +321,7 @@ static void scene_focus(struct seat *seat) {
 
 void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
+  idle_activity(seat);
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
   if (!pointer_constrain(seat, &x, &y)) return;
   int dx = wl_fixed_to_int(x) - wl_fixed_to_int(seat->x);
@@ -417,6 +393,7 @@ static void cycle_windows(struct seat *seat, int direction) {
 void seat_button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                    uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
+  idle_activity(seat);
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
   bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
   if (seat->transfer) {
@@ -524,6 +501,7 @@ static void keyboard_out(void *data, struct wl_keyboard *keyboard, uint32_t pare
 static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial,
                 uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
+  idle_activity(seat);
   if (!seat->active) return;
   if (lock_key(seat->server, code, state == WL_KEYBOARD_KEY_STATE_PRESSED)) return;
   enum { EVDEV_ESCAPE = 1 };
@@ -780,7 +758,7 @@ bool seat_init(struct server *server) {
   server->sync_focus = scene_focus;
   server->begin_grab = begin_grab;
   server->allow_popup = allow_popup;
-  return activation_init(seat) && clipboard_init(seat, server->display) &&
+  return idle_init(seat) && activation_init(seat) && clipboard_init(seat, server->display) &&
       wl_global_create(server->display, &wl_seat_interface, SEAT_VERSION, seat, bind_seat) != NULL;
 }
 

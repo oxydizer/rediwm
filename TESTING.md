@@ -403,6 +403,11 @@ GTK 4 Zenity. The private parent switches between native GTK and Qt clients
 for two-way clipboard and primary transfers. It checks that replacing the
 primary selection preserves the clipboard, then types into a real Zenity dialog.
 
+Run `make -C tests/native_scene idle` with a Debug parent to exercise
+ordinary and input-only notifications, zero timeout, resumption, watch
+destruction and inhibitors across taskbar minimize and restore. Use
+`python3 tests/idle.py` for the production display policy.
+
 Run `make -C tests/native_scene touch` after a Debug build with the
 `touch_mapping.py` prerequisites. Only the private production headless
 parent loads the simulated input device. The standalone nested compositor
