@@ -46,7 +46,7 @@ pub const Edges = struct {
 
 pub const Direction = enum { row, column };
 pub const Align = enum { start, center, end, stretch };
-pub const Justify = enum { start, center, end, space_between, space_around };
+pub const Justify = @import("widget_toolkit").FlexLine.Justify;
 
 // Shell glyph identities. Supplied SVGs are embedded and cached as alpha
 // masks by shell_icons.zig; remaining glyphs use paint.zig's SDF primitives.

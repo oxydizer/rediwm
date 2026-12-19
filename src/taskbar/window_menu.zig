@@ -481,7 +481,7 @@ pub const Menu = struct {
             .force_close => if (target) |window| window.forceClose(),
             .remove => if (dock) |owner| if (shortcut) |entry| owner.removeShortcut(entry),
             .unpin => if (dock) |owner| owner.unpinApp(pin),
-            .desktop_mode => |mode| @import("../config_runtime/workspace_controls.zig").chooseMode(server, mode),
+            .desktop_mode => |mode| @import("../effects/desktop_cube.zig").choose(server, mode),
         }
     }
 

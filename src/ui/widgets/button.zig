@@ -16,49 +16,10 @@ const IconId = layout.IconId;
 
 pub const Rect = @import("field.zig").Rect;
 
-pub const ProximitySample = struct {
-    distance: f32,
-    x: f32,
-    y: f32,
-};
-
-/// Intersects two logical-pixel rectangles.
-pub fn intersectRect(first: Rect, second: Rect) Rect {
-    const x0 = @max(first.x, second.x);
-    const y0 = @max(first.y, second.y);
-    const x1 = @min(first.x + first.w, second.x + second.w);
-    const y1 = @min(first.y + first.h, second.y + second.h);
-    return .{
-        .x = x0,
-        .y = y0,
-        .w = @max(0, x1 - x0),
-        .h = @max(0, y1 - y0),
-    };
-}
-
-/// Samples pointer proximity to the visible portion of a button.
-/// Returned x/y coordinates are local to the original button rectangle.
-pub fn sampleProximity(box: Rect, pointer_x: f32, pointer_y: f32, clip: Rect) ProximitySample {
-    const visible = intersectRect(box, clip);
-    if (visible.w <= 0 or visible.h <= 0) {
-        return .{
-            .distance = std.math.inf(f32),
-            .x = pointer_x - box.x,
-            .y = pointer_y - box.y,
-        };
-    }
-
-    const right = visible.x + visible.w;
-    const bottom = visible.y + visible.h;
-    const dx = if (pointer_x < visible.x) visible.x - pointer_x else if (pointer_x > right) pointer_x - right else 0;
-    const dy = if (pointer_y < visible.y) visible.y - pointer_y else if (pointer_y > bottom) pointer_y - bottom else 0;
-
-    return .{
-        .distance = @sqrt(dx * dx + dy * dy),
-        .x = pointer_x - box.x,
-        .y = pointer_y - box.y,
-    };
-}
+const button = @import("widget_toolkit").button;
+pub const ProximitySample = button.ProximitySample;
+pub const intersectRect = button.intersectRect;
+pub const sampleProximity = button.sampleProximity;
 
 test {
     _ = @import("button_glow_tests.zig");
@@ -501,9 +462,6 @@ pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State)
         .color = foreground,
         .mnemonic_offset = parsed.byte_offset,
     };
-    // A left-aligned label starts at the edge, so a long one would otherwise
-    // run under the trailing glyph.
-    const trailing_room: f32 = if (opts.alignment == .left and opts.trailing_icon != null) sizes.icon + sizes.pad_x + iconGap(sizes) else 0;
     if (opts.stacked) {
         const icon = stackedIcon(sizes);
         const line = label_style.font_size * 1.4;
@@ -512,6 +470,11 @@ pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State)
         renderer.drawTextCentered(box.x, top + icon + stack_gap, box.w, line, label_style);
         return;
     }
+    const trailing = if (opts.trailing_icon != null)
+        @import("widget_toolkit").trailing_icon.layout(box, sizes.icon, sizes.pad_x, iconGap(sizes), opts.alignment == .left)
+    else
+        null;
+    const trailing_room = if (trailing) |slot| slot.label_inset else 0;
     if (opts.leading_icon) |id| {
         // Icon and label share a line.
         const label_w = renderer.textWidth(label_style);
@@ -527,8 +490,9 @@ pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State)
     } else {
         renderer.drawTextCentered(box.x, box.y, box.w, box.h, label_style);
     }
-    if (opts.trailing_icon) |id| {
-        renderer.drawIcon(box.x + box.w - sizes.pad_x - sizes.icon, box.y + (box.h - sizes.icon) / 2, sizes.icon, sizes.icon, .{ .id = id, .color = foreground });
+    if (trailing) |slot| {
+        const icon = slot.icon;
+        renderer.drawIcon(icon.x, icon.y, icon.w, icon.h, .{ .id = opts.trailing_icon.?, .color = foreground });
     }
 }
 
