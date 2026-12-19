@@ -1,4 +1,4 @@
-// One virtual output with a shared layout for the native renderers.
+// One output with a shared layout for the native renderers.
 #define _POSIX_C_SOURCE 200809L
 #include <signal.h>
 #include <stdio.h>
@@ -19,7 +19,7 @@ extern uint32_t frame_time_ms(void);
 
 static void send_mode(struct server *server, struct wl_resource *output) {
   wl_output_send_mode(output, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
-      pixman_image_get_width(server->output), pixman_image_get_height(server->output), 0);
+      pixman_image_get_width(server->output), pixman_image_get_height(server->output), server->refresh_mhz);
   if (wl_resource_get_version(output) >= WL_OUTPUT_DONE_SINCE_VERSION)
     wl_output_send_done(output);
 }
@@ -45,10 +45,10 @@ static void bind_output(struct wl_client *client, void *data, uint32_t version, 
   wl_resource_set_implementation(output, &requests, server, output_gone);
   wl_list_insert(&server->output_bindings, wl_resource_get_link(output));
   wl_output_send_geometry(output, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "RediWM",
-                          server->nested ? "Nested" : "Headless", WL_OUTPUT_TRANSFORM_NORMAL);
+                          server->backend ? server->backend->model : "Headless", WL_OUTPUT_TRANSFORM_NORMAL);
   if (version >= WL_OUTPUT_NAME_SINCE_VERSION) {
     wl_output_send_name(output, "NATIVE-1");
-    wl_output_send_description(output, "RediWM virtual output");
+    wl_output_send_description(output, server->backend ? server->backend->description : "RediWM virtual output");
   }
   if (version >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(output, 1);
   send_mode(server, output);
@@ -157,7 +157,7 @@ void repaint(struct server *server) {
   wl_list_for_each(view, &server->stack, link) layout_view(server, view);
   if (server->sync_focus) server->sync_focus(server->seat);
   // Input and output membership follow every applied commit. Only the
-  // final visible state in this dispatch needs a nested output buffer.
+  // final visible state in this dispatch needs an output buffer.
   if (!server->batch_frames) return render(server);
   if (server->render_idle) return;
   struct wl_event_loop *loop = wl_display_get_event_loop(server->display);
@@ -532,8 +532,7 @@ void ready(struct server *server) {
   fflush(stdout);
 }
 
-int run_server(const char *socket, struct nested *nested,
-               bool (*start)(struct server *), void (*finish)(struct nested *)) {
+int run_server(const char *socket, const struct native_output *backend) {
   const char *runtime = getenv("XDG_RUNTIME_DIR");
   struct stat info;
   const char *allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
@@ -548,10 +547,10 @@ int run_server(const char *socket, struct nested *nested,
     fprintf(stderr, "runtime unavailable or socket already exists\n");
     return 1;
   }
-  struct server server = {.socket = socket, .nested = nested, .publish = publish};
+  struct server server = {.socket = socket, .backend = backend, .publish = backend ? NULL : publish};
   snprintf(server.path, sizeof server.path, "%s.argb", socket);
   snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
-  if (!nested && !lstat(server.path, &info)) return 1;
+  if (!backend && !lstat(server.path, &info)) return 1;
   wl_list_init(&server.surfaces);
   wl_list_init(&server.popups);
   wl_list_init(&server.stack);
@@ -562,14 +561,14 @@ int run_server(const char *socket, struct nested *nested,
   struct wl_event_loop *loop = wl_display_get_event_loop(server.display);
   struct wl_event_source *term = wl_event_loop_add_signal(loop, SIGTERM, stop, server.display);
   struct wl_event_source *interrupt = wl_event_loop_add_signal(loop, SIGINT, stop, server.display);
-  if (!nested) {
+  if (!backend) {
     server.request_frame = request_tick;
     server.frame_timer = wl_event_loop_add_timer(loop, headless_tick, &server);
   }
   server.scene = rediwm_scene_create(NULL, NULL);
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
-  if (!server.scene || (!nested && !server.frame_timer) || !term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
-      (!nested && !init_presentation(&server, CLOCK_MONOTONIC)) ||
+  if (!server.scene || (!backend && !server.frame_timer) || !term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
+      (!backend && !init_presentation(&server, CLOCK_MONOTONIC)) ||
       !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
@@ -581,9 +580,9 @@ int run_server(const char *socket, struct nested *nested,
 #ifdef REDIWM_NATIVE_GLES
     server.graphics = gles_start(&server);
 #endif
-    if (nested) {
-      if (!start(&server)) {
-        fprintf(stderr, "cannot start nested output\n");
+    if (backend) {
+      if (!backend->start(&server)) {
+        fprintf(stderr, "cannot start %s output\n", backend->model);
         server.failed = 1;
       }
     } else {
@@ -597,7 +596,7 @@ int run_server(const char *socket, struct nested *nested,
 #ifdef REDIWM_NATIVE_GLES
     gles_finish(server.graphics);
 #endif
-    if (nested) finish(nested);
+    if (backend) backend->finish(&server);
     else unlink(server.path);
   }
   if (server.render_idle) wl_event_source_remove(server.render_idle);
@@ -611,5 +610,5 @@ int run_server(const char *socket, struct nested *nested,
 }
 
 int run_headless(const char *socket) {
-  return run_server(socket, NULL, NULL, NULL);
+  return run_server(socket, NULL);
 }

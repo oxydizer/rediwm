@@ -94,7 +94,7 @@ static bool flush(struct nested *nested) {
 
 static void parent_tick(void *data, struct wl_callback *callback, uint32_t time) {
   struct server *server = data;
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   wl_callback_destroy(callback);
   nested->frame = NULL;
   // A blocked publication must reach the parent before we pace that client.
@@ -102,14 +102,14 @@ static void parent_tick(void *data, struct wl_callback *callback, uint32_t time)
 }
 
 static bool arm_frame(struct server *server) {
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   static const struct wl_callback_listener listener = {.done = parent_tick};
   nested->frame = wl_surface_frame(nested->surface);
   return nested->frame && wl_callback_add_listener(nested->frame, &listener, server) == 0;
 }
 
 static bool request_frame(struct server *server) {
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   if (!nested->configured || nested->dirty || nested->closed || nested->frame) return true;
   if (!arm_frame(server)) return false;
   wl_surface_commit(nested->surface);
@@ -123,7 +123,8 @@ struct submission {
 };
 
 static void finish_submission(struct submission *submission) {
-  discard_samples(&submission->feedback, submission->server->nested->dirty);
+  struct nested *nested = submission->server->backend->data;
+  discard_samples(&submission->feedback, nested->dirty);
   if (submission->parent) wp_presentation_feedback_destroy(submission->parent);
   wl_list_remove(&submission->link);
   free(submission);
@@ -149,7 +150,7 @@ static void parent_discarded(void *data, struct wp_presentation_feedback *feedba
 static bool submit_feedback(struct server *server) {
   static const struct wp_presentation_feedback_listener listener = {
     .sync_output = sync_output, .presented = parent_presented, .discarded = parent_discarded};
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   struct wl_list pending;
   if (!sample_feedback(server, &pending)) return false;
   if (wl_list_empty(&pending)) return true;
@@ -202,7 +203,7 @@ static bool pending_feedback(struct server *server) {
 }
 
 static bool present(struct server *server) {
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   if (nested->closed || !nested->configured) return true;
   nested->dirty = true;
   // Register callbacks on this submission. A second empty commit can
@@ -256,12 +257,12 @@ static void fail(struct server *server) {
 }
 
 void nested_flush(struct server *server) {
-  if (!flush(server->nested)) fail(server);
+  if (!flush(server->backend->data)) fail(server);
 }
 
 void nested_cursor(struct cursor *cursor) {
   struct server *server = cursor->server;
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   if (!cursor->inside || !cursor->pointer || !server->publish) return;
   struct surface *surface = cursor->image;
   if (!surface || !surface->visual.buffer->image) {
@@ -302,7 +303,7 @@ void nested_cursor(struct cursor *cursor) {
 
 static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
   struct server *server = data;
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   if (nested->closed || server->failed) return;
   int width = pixman_image_get_width(server->output);
   int height = pixman_image_get_height(server->output);
@@ -341,14 +342,15 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
 static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,
                  struct wl_array *states) {
   struct server *server = data;
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   nested->width = width;
   nested->height = height;
 }
 
 static void closed(void *data, struct xdg_toplevel *top) {
   struct server *server = data;
-  server->nested->closed = true;
+  struct nested *nested = server->backend->data;
+  nested->closed = true;
   wl_display_terminate(server->display);
 }
 
@@ -391,7 +393,7 @@ static void removed(void *data, struct wl_registry *registry, uint32_t name) {
 
 static void create_window(void *data, struct wl_callback *sync, uint32_t serial) {
   struct server *server = data;
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   static const struct xdg_surface_listener role = {.configure = configure};
   static const struct xdg_toplevel_listener top = {.configure = size, .close = closed};
   wl_callback_destroy(sync);
@@ -425,7 +427,7 @@ static void create_window(void *data, struct wl_callback *sync, uint32_t serial)
 
 static int dispatch(int fd, uint32_t mask, void *data) {
   struct server *server = data;
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   if ((mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) ||
       ((mask & WL_EVENT_READABLE) && wl_display_dispatch(nested->display) < 0)) {
     fail(server);
@@ -436,7 +438,7 @@ static int dispatch(int fd, uint32_t mask, void *data) {
 }
 
 static bool start(struct server *server) {
-  struct nested *nested = server->nested;
+  struct nested *nested = server->backend->data;
   wl_list_init(&nested->batches);
   nested->server = server;
   server->publish = present;
@@ -461,7 +463,8 @@ static bool start(struct server *server) {
       !wl_callback_add_listener(nested->sync, &listener, server) && flush(nested);
 }
 
-static void finish(struct nested *nested) {
+static void finish(struct server *server) {
+  struct nested *nested = server->backend->data;
   if (nested->source) wl_event_source_remove(nested->source);
   seat_finish(nested->seat);
   struct submission *submission, *next;
@@ -492,5 +495,7 @@ int run_nested(const char *parent, const char *socket, const struct desktop_host
     return 2;
   }
   struct nested nested = {.parent = parent, .host = host};
-  return run_server(socket, &nested, start, finish);
+  const struct native_output backend = {.model = "Nested", .description = "RediWM virtual output",
+                                        .data = &nested, .start = start, .finish = finish};
+  return run_server(socket, &backend);
 }

@@ -5,6 +5,14 @@
 #include <wayland-server-core.h>
 
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
+struct server;
+struct native_output {
+  const char *model, *description;
+  void *data;
+  bool (*start)(struct server *);
+  void (*finish)(struct server *);
+};
+
 struct server {
   struct wl_display *display;
   struct rediwm_scene *scene;
@@ -13,7 +21,8 @@ struct server {
   const char *socket;
   char path[128], temporary[128];
   int failed;
-  struct nested *nested;
+  const struct native_output *backend;
+  int refresh_mhz;
   struct graphics *graphics;
   struct desktop *desktop;
   const struct desktop_host *desktop_input;
@@ -36,8 +45,7 @@ struct server {
 void output_resized(struct server *server);
 void ready(struct server *server);
 void repaint(struct server *server);
-int run_server(const char *socket, struct nested *nested,
-               bool (*start)(struct server *), void (*finish)(struct nested *));
+int run_server(const char *socket, const struct native_output *backend);
 
 // A synchronized commit owns all the state it captured, including the
 // child updates that were queued at the time of that commit.
