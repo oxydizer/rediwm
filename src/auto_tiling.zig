@@ -555,9 +555,9 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
     return prepareStripDrop(top, workspace, member, target.column, null);
 }
 
-/// A Border quarter joins the named neighbor, not a viewport-relative
+/// A quarter command joins the named neighbor, not a viewport-relative
 /// fallback column. The destination must keep every existing member.
-pub fn prepareBorderJoin(top: *Top, anchor: scroll.Key, side: scroll.Side) !?PreparedDrop {
+pub fn prepareNeighborJoin(top: *Top, anchor: scroll.Key, side: scroll.Side) !?PreparedDrop {
     const member = layoutMember(top, state(top), true, .none);
     if ((member.max_width > 0 and member.min_width > member.max_width) or
         (member.max_height > 0 and member.min_height > member.max_height)) return null;
