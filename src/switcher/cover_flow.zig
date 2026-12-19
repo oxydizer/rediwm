@@ -43,7 +43,7 @@ pub const Card = extern struct {
     depth: f32,
     radius: f32,
     accent: f32,
-    reserved: f32 = 0,
+    fold: f32 = 0,
 };
 
 /// `struct rediwm_cover_flow` (scene_cover_flow.h).
@@ -89,6 +89,7 @@ pub fn fits(box: wlr.Box) bool {
 }
 
 pub fn open(self: *Switcher, server: *Server, output: *Output) !void {
+    @import("../effects/desktop_cube.zig").cancelAll(server);
     const state = &self.cover;
     const box = output.usableBox();
     state.area = box;

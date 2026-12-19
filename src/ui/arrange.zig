@@ -130,34 +130,20 @@ fn arrangeFlexChildren(widget: *Widget, inner_x: f32, inner_y: f32, inner_w: f32
         flex_total += flexWeight(child, dir);
     }
 
-    const gap_total = widget.gap * @as(f32, @floatFromInt(if (count > 1) count - 1 else 0));
-    const remaining_after_fixed = @max(0, main_size - fixed_main_total - gap_total);
-    const flex_unit = if (flex_total > 0) remaining_after_fixed / flex_total else 0;
+    const line = @import("widget_toolkit").FlexLine{ .size = main_size, .count = count, .gap = widget.gap };
+    const flex_unit = line.flexUnit(fixed_main_total, flex_total);
 
     var content_main: f32 = 0;
     for (widget.children) |*child| content_main += finalMainSize(child, dir, main_size, flex_unit);
-    const remaining = @max(0, main_size - content_main);
-
-    var pen: f32 = 0;
-    var item_gap = widget.gap;
-    switch (widget.justify) {
-        .start => {},
-        .center => pen = @max(0, remaining - gap_total) / 2,
-        .end => pen = @max(0, remaining - gap_total),
-        .space_between => item_gap = if (count > 1) remaining / @as(f32, @floatFromInt(count - 1)) else 0,
-        .space_around => {
-            item_gap = remaining / @as(f32, @floatFromInt(count));
-            pen = item_gap / 2;
-        },
-    }
-
+    const spacing = line.spacing(content_main, widget.justify);
+    var pen = spacing.offset;
     for (widget.children, 0..) |*child, i| {
         const child_main = finalMainSize(child, dir, main_size, flex_unit);
         const child_cross = crossSize(child, dir, widget.@"align", cross_size);
         const cross_off = crossOffset(widget.@"align", cross_size, child_cross);
         place(child, dir, inner_x, inner_y, pen, cross_off, child_main, child_cross);
         pen += child_main;
-        if (i + 1 < count) pen += item_gap;
+        if (i + 1 < count) pen += spacing.gap;
     }
 }
 

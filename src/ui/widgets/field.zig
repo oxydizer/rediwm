@@ -79,24 +79,15 @@ pub const Layout = struct {
 
 pub fn arrange(box: Rect, opts: Options, tokens: theme.Theme) Layout {
     const sizes = metrics(opts.size, tokens);
-    var out: Layout = .{ .text = box, .font_size = sizes.font_size };
-    const pad = opts.horizontal_padding orelse sizes.pad;
-    var left = box.x + pad;
-    var right = box.x + box.w - pad;
-    if (opts.leading_icon != null) {
-        const icon_size = @min(box.h, opts.leading_icon_size orelse sizes.icon);
-        out.icon = .{ .x = left, .y = box.y + (box.h - icon_size) / 2, .w = icon_size, .h = icon_size };
-        left += icon_size + sizes.icon_gap;
-    }
-    if (opts.trailing != .none) {
-        const side = @min(sizes.trailing, box.h);
-        const inset = (box.h - side) / 2;
-        const trailing_x = box.x + box.w - inset - side;
-        out.trailing = .{ .x = trailing_x, .y = box.y + inset, .w = side, .h = side };
-        right = @min(right, trailing_x - 4);
-    }
-    out.text = .{ .x = left, .y = box.y, .w = @max(0, right - left), .h = box.h };
-    return out;
+    const slots = @import("widget_toolkit").field.arrange(box, .{
+        .horizontal_padding = opts.horizontal_padding orelse sizes.pad,
+        .leading = if (opts.leading_icon != null) .{
+            .side = opts.leading_icon_size orelse sizes.icon,
+            .gap = sizes.icon_gap,
+        } else null,
+        .trailing = if (opts.trailing != .none) .{ .side = sizes.trailing, .gap = 4 } else null,
+    });
+    return .{ .text = slots.text, .icon = slots.leading, .trailing = slots.trailing, .font_size = sizes.font_size };
 }
 
 /// Natural size of a field whose text is `text_w` wide, for measure.zig.
