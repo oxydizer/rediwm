@@ -24,39 +24,7 @@ pub fn rangeAt(name: []const u8, character: usize, whole_name: bool) [2]usize {
     return .{ stem + 1, name.len };
 }
 
-/// One instance per active field; reset on lifecycle, edits and drag.
-pub const ClickRun = struct {
-    last: ?Press = null,
-    const Press = struct { time: i64, x: f64, y: f64, count: u8 };
-
-    pub fn reset(self: *ClickRun) void {
-        self.last = null;
-    }
-
-    /// Call during an armed drag, not on ordinary button release.
-    /// Once the pointer leaves the press slop, the next click starts fresh.
-    pub fn dragMotion(self: *ClickRun, x: f64, y: f64, slop: f64) bool {
-        const last = self.last orelse return false;
-        if (@abs(x - last.x) <= slop and @abs(y - last.y) <= slop) return false;
-        self.reset();
-        return true;
-    }
-
-    pub fn press(self: *ClickRun, now: i64, x: f64, y: f64, shift: bool, max_ms: i64, slop: f64) u8 {
-        if (shift) {
-            self.reset();
-            return 1;
-        }
-        var count: u8 = 1;
-        if (self.last) |last| {
-            if (now >= last.time and now -| last.time <= max_ms and
-                @abs(x - last.x) <= slop and @abs(y - last.y) <= slop)
-                count = last.count % 3 + 1;
-        }
-        self.last = .{ .time = now, .x = x, .y = y, .count = count };
-        return count;
-    }
-};
+pub const ClickRun = @import("widget_toolkit").ClickRun;
 
 test "filename component selection" {
     const cases = [_]struct { name: []const u8, at: usize, expected: []const u8 }{

@@ -5,6 +5,12 @@ pub const Grid = @import("grid.zig").Grid;
 
 pub const dialog_footer = @import("dialog_footer.zig");
 
+pub const ClickRun = @import("click_run.zig").ClickRun;
+
+test "multi-click input" {
+    _ = ClickRun;
+}
+
 test {
     _ = dialog_footer;
     _ = @import("grid.zig");
