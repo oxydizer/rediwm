@@ -68,14 +68,19 @@ def exercise(root, launch, child, out):
         broker.stdin.write("exit\n")
         broker.stdin.flush()
         assert broker.wait(timeout=5) == 0
-    target.process.stdin.write("unmap\n")
-    target.process.stdin.flush()
-    for observer in observers:
-        observer.expect("closed " + original)
-    target.process.stdin.write("remap\n")
-    target.process.stdin.flush()
-    target.expect("configure")
-    assert mapping() != original
+    seen = {original}
+    for _ in range(4):
+        target.process.stdin.write("unmap\n")
+        target.process.stdin.flush()
+        for observer in observers:
+            observer.expect("closed " + original)
+        target.process.stdin.write("remap\n")
+        target.process.stdin.flush()
+        target.expect("configure")
+        original = mapping()
+        assert original not in seen, original
+        seen.add(original)
+        target.expect("configure")  # Wait for the new activation before unmapping again.
     for peer in [target, *observers]:
         peer.process.terminate()
         peer.process.wait(timeout=5)
