@@ -15,7 +15,6 @@ const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
 const wl = @import("wayland").server.wl;
-const Server = @import("../Server.zig");
 const activation = @import("activation.zig");
 const Native = @import("redinit_scopes.zig").Worker;
 
@@ -38,7 +37,7 @@ pub fn enabled(environ: std.process.Environ) bool {
 
 /// Moves `pid` into a scope named after `app_id` (a desktop id without
 /// `.desktop`, or a command name).
-pub fn place(server: *Server, pid: i32, app_id: []const u8) void {
+pub fn place(server: anytype, pid: i32, app_id: []const u8) void {
     if (server.app_scopes) |scopes| scopes.place(pid, app_id);
 }
 

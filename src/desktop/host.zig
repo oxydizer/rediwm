@@ -155,3 +155,15 @@ const none_vtable: Host.VTable = .{
         }
     }.f,
 };
+
+/// The worker only spawns. Scope placement and exit handling belong to
+/// the compositor event loop, including during desktop retirement.
+pub fn takeChildren(worker: *@import("watcher.zig").Worker, owner: anytype, loop: *@import("wayland").server.wl.EventLoop) void {
+    var started: [8]@import("watcher.zig").Launched = undefined;
+    for (worker.takeStarted(&started)) |*launch| {
+        @import("../session/app_scope.zig").place(owner, launch.pid, launch.app());
+        _ = @import("../session/child.zig").watch(std.heap.c_allocator, loop, launch.pid, null, null) catch {
+            @import("platform").child.killAndReap(launch.pid);
+        };
+    }
+}

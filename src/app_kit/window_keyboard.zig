@@ -77,6 +77,41 @@ pub fn Keyboard(comptime Client: type) type {
             self.deliverKey(key);
         }
 
+        /// The caller owns the keymap fd and may keep it for other seats.
+        pub fn loadKeymap(self: *Client, fd: c_int, size: u32) void {
+            if (size == 0) return;
+            const memory = c.mmap(null, size, c.PROT_READ, c.MAP_PRIVATE, fd, 0);
+            if (memory == c.MAP_FAILED) return;
+            defer _ = c.munmap(memory, size);
+
+            const bytes: [*]const u8 = @ptrCast(memory);
+            if (bytes[size - 1] != 0) return;
+
+            if (self.xkb_context == null) self.xkb_context = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS);
+            const keymap = c.xkb_keymap_new_from_string(
+                self.xkb_context,
+                @ptrCast(memory),
+                c.XKB_KEYMAP_FORMAT_TEXT_V1,
+                c.XKB_KEYMAP_COMPILE_NO_FLAGS,
+            ) orelse return;
+            defer c.xkb_keymap_unref(keymap);
+
+            if (self.xkb_state) |state| c.xkb_state_unref(state);
+            self.xkb_state = c.xkb_state_new(keymap);
+        }
+
+        pub fn readModifiers(self: *Client, state: *c.xkb_state) void {
+            self.app.ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+            self.app.shift = c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+            self.app.alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0 or
+                c.xkb_state_mod_name_is_active(state, "Alt", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        }
+
+        pub fn armRepeat(self: *Client, state: *c.xkb_state, key: u32) void {
+            const keymap_repeats = c.xkb_keymap_key_repeats(c.xkb_state_get_keymap(state), key + 8) != 0;
+            self.key_repeat.press(key, keymap_repeats, self.appRepeats(key), key_repeat.nowMs());
+        }
+
         pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) void {
             switch (event) {
                 .enter => |ev| {
@@ -103,33 +138,13 @@ pub fn Keyboard(comptime Client: type) type {
                     defer _ = c.close(ev.fd);
                     self.key_repeat.stop();
                     if (ev.format != .xkb_v1 or ev.size == 0) return;
-                    const memory = c.mmap(null, ev.size, c.PROT_READ, c.MAP_PRIVATE, ev.fd, 0);
-                    if (memory == c.MAP_FAILED) return;
-                    defer _ = c.munmap(memory, ev.size);
-
-                    const bytes: [*]const u8 = @ptrCast(memory);
-                    if (bytes[ev.size - 1] != 0) return;
-
-                    if (self.xkb_context == null) self.xkb_context = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS);
-                    const keymap = c.xkb_keymap_new_from_string(
-                        self.xkb_context,
-                        @ptrCast(memory),
-                        c.XKB_KEYMAP_FORMAT_TEXT_V1,
-                        c.XKB_KEYMAP_COMPILE_NO_FLAGS,
-                    ) orelse return;
-                    defer c.xkb_keymap_unref(keymap);
-
-                    if (self.xkb_state) |state| c.xkb_state_unref(state);
-                    self.xkb_state = c.xkb_state_new(keymap);
+                    loadKeymap(self, ev.fd, ev.size);
                 },
                 .modifiers => |ev| {
                     if (self.xkb_state) |state| {
                         _ = c.xkb_state_update_mask(state, ev.mods_depressed, ev.mods_latched, ev.mods_locked, 0, 0, ev.group);
                         if (!self.app.focused) return;
-                        self.app.ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0;
-                        self.app.shift = c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0;
-                        self.app.alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0 or
-                            c.xkb_state_mod_name_is_active(state, "Alt", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+                        readModifiers(self, state);
                         self.updateCursor();
                     }
                 },
@@ -145,8 +160,7 @@ pub fn Keyboard(comptime Client: type) type {
                         self.syncClipboard();
                         // Asked after the key, of the state it left: the repeats
                         // go wherever this press put focus.
-                        const keymap_repeats = c.xkb_keymap_key_repeats(c.xkb_state_get_keymap(state), ev.key + 8) != 0;
-                        self.key_repeat.press(ev.key, keymap_repeats, self.appRepeats(ev.key), key_repeat.nowMs());
+                        armRepeat(self, state, ev.key);
                     } else {
                         notifyKey(self, ev.key, .release);
                         self.key_repeat.release(ev.key);

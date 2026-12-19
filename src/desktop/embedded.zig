@@ -19,7 +19,6 @@
 //! and wakes for worker results, deadlines and animation frames; an idle
 //! desktop arms no timer.
 const std = @import("std");
-const platform = @import("platform");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -38,7 +37,6 @@ const clipboard = @import("../clipboard.zig");
 const DropTarget = @import("../desktop_drop.zig").Target;
 const dnd = @import("dnd.zig");
 const embedded_drag = @import("embedded_drag.zig");
-const app_scope = @import("../session/app_scope.zig");
 const embedded_notes = @import("embedded_notes.zig");
 const notes = @import("notes.zig");
 const note_input = @import("note_input.zig");
@@ -738,13 +736,7 @@ pub const Desktop = struct {
     }
 
     fn takeChildren(self: *Desktop) void {
-        var started: [8]@import("watcher.zig").Launched = undefined;
-        for (self.worker.takeStarted(&started)) |*launch| {
-            app_scope.place(self.server, launch.pid, launch.app());
-            _ = @import("../session/child.zig").watch(a, self.server.wl_server.getEventLoop(), launch.pid, null, null) catch {
-                platform.child.killAndReap(launch.pid);
-            };
-        }
+        host_mod.takeChildren(self.worker, self.server, self.server.wl_server.getEventLoop());
     }
 
     pub const ensurePropertiesExecutor = embedded_properties.ensurePropertiesExecutor;
