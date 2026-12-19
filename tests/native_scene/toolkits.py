@@ -149,13 +149,19 @@ def x11_menu(ipc, identity, root, launch, sockets, listener):
     gtk, owner = start_gtk_x11(ui, identity, root, launch, sockets, "xwayland_gtk_client.py")
     owner_id = listener.expect("mapped GtkXwaylandFixture").split()[2]
     first = len(listener.events)
-    for _ in range(2):
+    for cycle in range(2):
         ipc.key_down_up(68)  # F10 opens the GTK menu from its owner.
         gtk.expect("menu-mapped")
         ipc.wait_for_frame()
         assert window_ids(ui, identity) == {owner}, "GTK popup received its own taskbar entry"
         ipc.key_down_up(1)
         gtk.expect("menu-hidden")
+        # The GTK hide callback can precede the X ungrab and unmap.
+        # Wait for a subsequent property change on the same connection.
+        marker = f"menu-dismissed-{cycle}"
+        gtk.process.stdin.write(f"xwm-barrier {marker}\n")
+        gtk.process.stdin.flush()
+        listener.expect(f"mapped GtkXwaylandFixture {owner_id} {marker}")
     gtk.process.stdin.write("quit\n")
     gtk.process.stdin.flush()
     assert gtk.process.wait(timeout=5) == 0
@@ -193,12 +199,22 @@ def x11_dialogs(ipc, identity, root, launch, sockets, listener):
     dialog_id = open_dialog()
     # Cycling back to the owner of a modal dialog must leave keyboard
     # input with the dialog. GTK reports delivery on the receiving widget.
+    def cycle():
+        ipc.key(56, True)
+        ipc.key_down_up(15)
+        ipc.key(56, False)
+
     before = len(gtk.events)
-    ipc.key(56, True)
-    ipc.key_down_up(15)
-    ipc.key(56, False)
+    cycle()
     key("dialog")
     assert "dialog-blurred" not in gtk.events[before:], gtk.events
+    command("modeless", "dialog-modeless")
+    cycle()
+    gtk.expect("dialog-blurred")
+    key("owner")
+    command("modal", "dialog-modal")
+    gtk.expect("dialog-focused")
+    key("dialog")
     command("detach_dialog", "dialog-detached")
     wait_for(lambda: len(window_ids(ui, identity)) == 2, "detached dialog did not gain a taskbar entry")
     command("attach_dialog", "dialog-attached")

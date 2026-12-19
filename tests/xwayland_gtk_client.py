@@ -89,6 +89,9 @@ def handle_command(line):
         clock = window.get_frame_clock()
         def after_paint(clock):
             clock.disconnect(handler)
+            # Set both WM_NAME and the UTF-8 title so either XWM can
+            # acknowledge completion of this X connection's prior work.
+            window.set_title(title)
             window.get_window().set_utf8_property("_NET_WM_NAME", title)
             Gdk.Display.get_default().flush()
         handler = clock.connect("after-paint", after_paint)

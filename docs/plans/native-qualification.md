@@ -92,9 +92,30 @@ production device-box reference for a known client rectangle and two
 cursor points. Removing the pointer restored the underlying pixels.
 No physical modesetting device was used.
 
+## X11 window behavior
+
+The private X server fixture switched a single XID between managed and
+override-redirect mappings. It checked pointer events in the client,
+keyboard delivery to the owner and exclusion of popups from both the
+taskbar and foreign toplevel list. A GTK menu opened and closed twice
+from the keyboard. A GTK dialog kept focus while modal, released it
+while modeless, and regained focus when made modal again. Both close
+orders passed, including an independently usable surviving dialog.
+The menu test waits for an X property update after dismissal because
+GTK can signal hide before the X ungrab and unmap complete. Nine
+consecutive runs passed across the two ReleaseSafe renderers and the
+extracted package.
+
+The production comparison intermittently missed modal focus on both the
+saved baseline and the current build. In a failing run `xprop` showed
+the expected `WM_TRANSIENT_FOR` owner, but only `_NET_WM_STATE_FOCUSED`
+in the dialog's state. Waiting for the modal flag did not recover that run.
+The cause of the missing flag is unresolved. The production focus assertion
+remains in place.
+
 ## Arch package and FreeBSD compile checks
 
-The ReleaseSafe Arch preview at `a0586de2` passed the private-prefix
+The ReleaseSafe Arch preview at `de4714db` passed the private-prefix
 checks above. Both entry points displayed the packaged Calculator and
 Editor without wlroots. The packaged supervisor also ran all 11 graphical
 desktop entries. The PDF case opened a fixture with its sandbox enabled.

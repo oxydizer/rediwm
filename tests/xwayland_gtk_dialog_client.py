@@ -98,6 +98,10 @@ def handle_command(line):
         open_dialog()
     elif line == "close_dialog":
         close_dialog()
+    elif line in ("modal", "modeless"):
+        dialog.set_modal(line == "modal")
+        Gdk.Display.get_default().sync()
+        emit("dialog-" + line)
     elif line == "detach_dialog":
         dialog.set_transient_for(None)
         emit("dialog-detached")

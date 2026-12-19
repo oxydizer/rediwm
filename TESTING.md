@@ -434,8 +434,8 @@ Wayland connection and WM socket connect the nested executable to a
 rootless Xwayland with no host X sockets or graphics devices. Both renderers
 must show the XCB client's pixels, deliver clicks and keys, update the
 window title, remap with a new identity and close via Alt+F4. A real
-GTK dialog checks modal focus during keyboard cycling, live ownership
-changes, grouped taskbar minimization and restoration, focus after close
+GTK dialog checks modal focus during keyboard cycling, changing modality
+and ownership while mapped, grouped minimization and restoration, focus after close
 and independent use after the owner exits. The same XID is remapped
 with override-redirect both on and off. The XCB client must receive clicks
 on its unmanaged window and popup while the popup stays out of the
