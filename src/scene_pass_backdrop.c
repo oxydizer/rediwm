@@ -421,6 +421,7 @@ void rediwm_scene_pass_end_card(struct wlr_render_pass *base, const struct rediw
     uniform_4f(&r->pane, r->pane.loc.card, 1, card->reflection[0], card->reflection[1], fmaxf(card->reflection[2], 1e-3f));
     uniform_2fv(&r->pane, r->pane.loc.radius, 1, card->radius);
     uniform_1f(&r->pane, r->pane.loc.opacity, card->opacity);
+    uniform_1f(&r->pane, r->pane.loc.fold, card->fold);
     set_accent(p, card->accent);
     scene_pass_draw(p, damage);
 }

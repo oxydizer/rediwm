@@ -89,6 +89,9 @@ struct rediwm_buffer {
   // part of the mapped image this node fills, as fractions of it (x, y, width,
   // height). A zero width is all of it. Elsewhere it is not used.
   float sector_rect[4];
+  // Borrowed from the effect owning this snapshot until node destruction.
+  const float (*smoke)[4];
+  uint32_t smoke_revision;
   pixman_region32_t opaque_region;
   // The size of the buffer as last set, kept for when the renderer releases it.
   int buffer_width, buffer_height;

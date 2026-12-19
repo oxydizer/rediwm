@@ -408,6 +408,31 @@ def test_appearance_settings():
                 assert not any(effects[k]["enabled"] for k in ("window_move", "window_resize", "window_minimize")), effects
                 assert [ui.scroll_into_view(n).get("on") for n in names] == [False, False, False]
 
+                # Motion and close effects remain independent of the flame presets.
+                motion = ("window_cloth", "ghost_trails", "move_smoke", "liquid_collisions", "underwater", "open_smoke", "close_smoke", "crt_power_on", "crt_shutdown")
+                for name in motion:
+                    assert not ui.scroll_into_view(name)["on"]
+                    ui.click(name, panel="control_center")
+                    wait_for(lambda: read_config()["compositor"].get(name), name)
+                assert ui.scroll_into_view("move_smoke_color")["selected_index"] == 4
+                ui.click("move_smoke_color", panel="control_center")
+                ipc.key_press("Home")
+                ipc.key_press("Return")
+                wait_for(lambda: read_config()["compositor"].get("move_smoke_color") == "foreground", "drag smoke tint")
+                ui.scroll_into_view("smoke_color")
+                ui.click("smoke_color", panel="control_center")
+                ipc.key_press("End")
+                ipc.key_press("Return")
+                wait_for(lambda: read_config()["compositor"].get("smoke_color") == "black", "smoke tint")
+                ipc.reload_config()
+                assert ui.scroll_into_view("smoke_color")["selected_index"] == 4
+                assert ui.scroll_into_view("move_smoke_color")["selected_index"] == 0
+                for name in motion:
+                    assert ui.scroll_into_view(name)["on"]
+                    ui.click(name, panel="control_center")
+                    wait_for(lambda: read_config()["compositor"][name] is False, name)
+                assert read_config()["effects"] == effects
+
                 # --- 4. Animation speed segmented control ---
                 # Options: 0.5× (idx 0), 1.0× (idx 1), 1.5× (idx 2), 2.0× (idx 3)
                 ui.open_disclosure("animation")
@@ -482,12 +507,6 @@ def test_appearance_settings():
                 theme_indices = {pack["id"]: i for i, pack in enumerate(shown_packs)}
                 light_index = theme_indices["rediwm-light"]
                 dark_index = theme_indices["rediwm-dark"]
-                def wait_for_active_theme(theme_id):
-                    # The picker updates its selection before the disk worker applies the pack.
-                    wait_for(lambda: ipc.query("theme.list")["active"] == theme_id,
-                             f"Theme {theme_id!r} did not become active")
-                    ipc.wait_for_panel_settled("control_center")
-
                 before_switch = read_config()
                 previous_tokens = ipc.action("get_theme")["tokens"]
                 click_widget(ui.scroll_into_view("theme"))
@@ -495,7 +514,9 @@ def test_appearance_settings():
                 for _ in range(light_index):
                     ipc.key_press("Down")
                 ipc.key_press("Return")
-                wait_for_active_theme("rediwm-light")
+                # The worker can still be loading the theme after the picker settles.
+                wait_for(lambda: ipc.query("theme.list")["active"] == "rediwm-light", "rediwm-light did not load")
+                ipc.wait_for_panel_settled("control_center")
                 assert ui.scroll_into_view("theme")["selected_index"] == light_index
                 expected_config = dict(before_switch, theme=dict(before_switch["theme"], base="rediwm-light"))
                 actual_config = read_config()
@@ -605,7 +626,8 @@ def test_appearance_settings():
                 for _ in range(blue_index):
                     ipc.key_press("Down")
                 ipc.key_press("Return")
-                wait_for_active_theme("redi-blue")
+                wait_for(lambda: ipc.query("theme.list")["active"] == "redi-blue", "redi-blue did not load")
+                ipc.wait_for_panel_settled("control_center")
                 assert ui.scroll_into_view("theme")["selected_index"] == blue_index
                 blue_theme = tomllib.loads((Path(__file__).resolve().parents[1] /
                                            "assets/themes/redi-blue.toml").read_text())["theme"]
@@ -638,7 +660,8 @@ def test_appearance_settings():
                 for _ in range(dark_index):
                     ipc.key_press("Down")
                 ipc.key_press("Return")
-                wait_for_active_theme("rediwm-dark")
+                wait_for(lambda: ipc.query("theme.list")["active"] == "rediwm-dark", "rediwm-dark did not load")
+                ipc.wait_for_panel_settled("control_center")
                 assert ui.scroll_into_view("theme")["selected_index"] == dark_index
                 assert "shell_accent" not in read_config()["theme"]
                 assert "scrollbar_thumb_active" not in read_config()["theme"]
