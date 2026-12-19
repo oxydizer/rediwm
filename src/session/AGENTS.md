@@ -85,7 +85,7 @@ ext-session-lock) are in the root `AGENTS.md`.
   single- and two-output failure cases run in `tests/idle.py`.
 
 * **The lock never polls.** Its one timer redraws the clock at the next minute
-  boundary; the PAM worker (`auth.c`) signals an eventfd that `Lock.authReady`
+  boundary; the PAM worker (`auth.c`) signals an eventfd that `lock_auth.zig`
   watches only while an attempt runs. Don't add a periodic tick (a 100 ms one
   cost ~10 wakeups/s for as long as the session stayed locked).
 * **Lock volume/brightness** (`lock_controls.zig`): sliders at the bottom

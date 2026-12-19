@@ -35,13 +35,10 @@ const lock_input = @import("lock_input.zig");
 pub const c = @import("c");
 const text_field = ui.widgets.field;
 const SecretInput = ui.widgets.secret_input.Input;
-const Auth = opaque {};
+const authentication = @import("lock_auth.zig");
+const Auth = authentication.Auth;
 extern fn rediwm_account([*]u8, usize, [*]u8, usize, [*]u8, usize) c_int;
 extern fn rediwm_secret_clear([*]u8, usize) void;
-pub extern fn rediwm_auth_start([*:0]const u8) ?*Auth;
-pub extern fn rediwm_auth_poll(*Auth) c_int;
-pub extern fn rediwm_auth_fd(*Auth) c_int;
-pub extern fn rediwm_auth_destroy(*Auth) void;
 
 pub fn clearKeyScratch(bytes: []u8) void {
     rediwm_secret_clear(bytes.ptr, bytes.len);
@@ -274,8 +271,7 @@ pub const Lock = struct {
         self.timer.remove();
         @import("greeter_leave.zig").deinit(self);
         if (self.power_child) |child| child.detach();
-        if (self.auth_source) |source| source.remove();
-        if (self.auth) |auth| rediwm_auth_destroy(auth);
+        authentication.cancel(self);
         if (self.greeter) |greeter| {
             self.clearAccountAppearance();
             greeter.destroy();
@@ -331,7 +327,6 @@ pub const Lock = struct {
     pub const powerExited = lock_events.powerExited;
     pub const tick = lock_events.tick;
 
-    pub const authReady = lock_input.authReady;
     pub const submit = lock_input.submit;
     pub const submitGreeter = lock_input.submitGreeter;
     pub const choose = lock_input.choose;
