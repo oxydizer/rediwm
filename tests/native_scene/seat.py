@@ -53,7 +53,18 @@ def exercise(ipc, identity, bottom, top):
     ipc.move_cursor(x + 2, y + 1)
     top.expect("motion 2 1")
     ipc.scroll(0, 7)
+    top.expect("source 2")  # continuous
     top.expect("axis 0 7")
+    top.expect("frame")
+    ipc.action("scroll", {"dx": 3, "dy": -5, "finger": True})
+    top.expect("source 1")  # finger
+    start = len(top.events)
+    top.expect("frame")
+    assert sorted(top.events[start:-1]) == ["axis 0 -5", "axis 1 3"], top.events[start:]
+    ipc.action("scroll", {"dx": 0, "dy": 0, "finger": True})
+    top.expect("source 1")
+    top.expect("stop 0")
+    top.expect("stop 1")
     top.expect("frame")
     assert "focus 0" not in top.events
     ipc.key(30, True)

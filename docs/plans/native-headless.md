@@ -176,15 +176,17 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 * wl_output v4 publishes one virtual output named NATIVE-1 at scale 1.
   Its current mode follows the framebuffer size. Physical size and refresh
   are unknown. Mapped surfaces enter and leave on intersection changes.
-* Nested only, wl_seat v5. One parent seat supplies pointer and keyboard
+* Nested only, wl_seat v9. One parent seat supplies pointer and keyboard
   capabilities. Without a seat the parent can still display frames. Picking
   follows committed input regions in reverse paint order. A pressed button
   holds pointer focus through release. Keyboard focus starts on the topmost
   mapped child, moves on click and falls back on unmap. Parent keyboard
   leave suspends delivery. Reentry restores the selection if it is still
   mapped. Clients receive child serials, parent XKB keymaps, repeat
-  settings, held keys and modifiers. Parent v4 provides basic axis values
-  only. Touch and IME remain unsupported.
+  settings, held keys and modifiers. Wheel and touchpad frames relay
+  source, both axes, stops and direction when the peer supports them.
+  High-resolution wheel deltas accumulate into detents for older clients.
+  Touch and IME remain unsupported.
 * The nested seat forwards wl_pointer cursor images and hidden cursors.
   A focused client uses its child enter serial. The parent receives its
   own enter serial and a separate ARGB buffer with the committed hotspot.

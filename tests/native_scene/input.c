@@ -102,6 +102,15 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint
 static void axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
   printf("axis %u %d\n", axis, wl_fixed_to_int(value));
 }
+static void axis_source(void *data, struct wl_pointer *pointer, uint32_t source) {
+  printf("source %u\n", source);
+}
+static void axis_stop(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis) {
+  printf("stop %u\n", axis);
+}
+static void discrete(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t steps) {
+  printf("discrete %u %d\n", axis, steps);
+}
 static void frame(void *data, struct wl_pointer *pointer) { puts("frame"); }
 
 static void keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int fd, uint32_t size) {
@@ -136,7 +145,8 @@ static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32
 }
 static void capabilities(void *data, struct wl_seat *seat, uint32_t flags) {
   static const struct wl_pointer_listener pointer = {
-    .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis, .frame = frame};
+    .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis, .axis_source = axis_source,
+    .axis_stop = axis_stop, .axis_discrete = discrete, .frame = frame};
   static const struct wl_keyboard_listener keyboard = {
     .keymap = keymap, .enter = focus, .leave = blur, .key = key,
     .modifiers = modifiers, .repeat_info = repeat};
