@@ -178,3 +178,24 @@ test "canceling a pointer press does not increment" {
     app.handleButton(0x110, false);
     try std.testing.expectEqual(0, app.count);
 }
+
+test "keyboard-only activation needs window and button focus and never repeats" {
+    var app: App = .{};
+    app.handleKey(c.XKB_KEY_Tab, "");
+    app.focused = true;
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expectEqual(0, app.count);
+
+    app.handleKey(c.XKB_KEY_ISO_Left_Tab, "");
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expectEqual(1, app.count);
+    try std.testing.expect(!app.keyRepeats(c.XKB_KEY_Return, ""));
+    try std.testing.expect(!app.keyRepeats(c.XKB_KEY_space, " "));
+
+    app.focused = false;
+    app.handleKey(c.XKB_KEY_space, " ");
+    try std.testing.expectEqual(1, app.count);
+    app.focused = true;
+    app.handleKey(c.XKB_KEY_space, " ");
+    try std.testing.expectEqual(2, app.count);
+}
