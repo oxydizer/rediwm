@@ -72,10 +72,12 @@ cleanly. Loss of the parent connection exits with an error.
 
 ## Child protocol boundary
 
-* wl_compositor v1, wl_surface v1 and wl_region v1. Creation order stacks
+* wl_compositor v4, wl_surface v4 and wl_region v1. Creation order stacks
   newer surfaces above older ones at the origin. Attach offsets move the
-  content. Full repaint ignores damage and opaque hints. There is no
-  wl_output global, scale, transform, subsurface or frame pacing.
+  content. Integer buffer scales and all eight buffer transforms apply
+  at commit, including commits without a new buffer. Drawing and picking
+  use logical surface dimensions. Full repaint ignores damage and opaque
+  hints. There is no wl_output global, subsurface or frame pacing.
 * Nested only, wl_seat v5. One parent seat supplies pointer and keyboard
   capabilities. Without a seat the parent can still display frames. Picking
   follows committed input regions in reverse paint order. A pressed button
@@ -102,10 +104,11 @@ cleanly. Loss of the parent connection exits with an error.
    complete SHM output for overlapping independent clients, callback and
    release counts, unmap, disconnect and reuse. Audit dependencies. See
    [testing](../../TESTING.md). The production adapter and native output
-   share surface layout only.
+   share surface layout and texture coordinate mapping.
 2. **Nested output and seat.** Check parent pixels, buffer reuse,
    resize, close and disconnect with independent clients. Exercise input through the
-   isolated parent, then qualify real app behavior and device changes.
+   isolated parent. Calculator covers app kit startup, editing and exit.
+   Test more apps and device changes before claiming parity.
    Incremental damage and parent scale changes remain future work.
 3. **Native rendering and DMA-BUF.** Share the production scene pass.
    Compare SHM and GPU pixels, formats, modifiers, synchronization,

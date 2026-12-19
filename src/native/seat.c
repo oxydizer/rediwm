@@ -46,8 +46,8 @@ static struct surface *pick(struct seat *seat) {
   wl_list_for_each_reverse(surface, &seat->server->surfaces, link) {
     if (!mapped(surface)) continue;
     int64_t sx = (int)x - surface->x, sy = (int)y - surface->y;
-    if (sx < 0 || sy < 0 || sx >= pixman_image_get_width(surface->image) ||
-        sy >= pixman_image_get_height(surface->image)) continue;
+    if (sx < 0 || sy < 0 || sx >= surface->width ||
+        sy >= surface->height) continue;
     if (!surface->limited || pixman_region32_contains_point(&surface->input, sx, sy, NULL))
       return surface;
   }

@@ -64,6 +64,30 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
     assert capture() != (320, 240)
+    client.process.terminate()
+    client.process.wait(timeout=5)
+    box = ipc.get_window_debug(identity)["client_box"]
+
+    # Sample the right-aligned expression in the default 360-wide app
+    # window. Keep each read below the IPC message size limit.
+    def display():
+        ipc.wait_for_frame()
+        return [pixel for y in range(36, 132, 24)
+                for pixel in ipc.sample_pixels(box["x"] + 308, box["y"] + y, 40, 24)["pixels"]]
+
+    wait_for(lambda: len(set(display())) == 1, "client did not clear", timeout=3)
+    calculator = launch([out.parent / "bin/rediwm-calculator"], WAYLAND_DISPLAY=child)
+    wait_for(lambda: len(set(display())) > 1, "Calculator did not paint", timeout=4)
+    initial = display()
+    ipc.key_down_up(8)  # 7
+    wait_for(lambda: display() != initial, "Calculator did not render input", timeout=3)
+    ipc.key_down_up(1)  # Escape clears the expression.
+    wait_for(lambda: display() == initial, "Calculator did not clear input", timeout=3)
+    ipc.key(29, True)
+    ipc.key_down_up(16)  # Ctrl+Q
+    ipc.key(29, False)
+    assert calculator.wait(timeout=5) == 0
+    print("Calculator passed: paint, digit, clear and Ctrl+Q")
     ipc.close_window(identity)
     assert server.wait(timeout=5) == 0
     assert not (root / child).exists()

@@ -12,7 +12,7 @@ struct client {
   struct wl_compositor *compositor;
   struct wl_shm *shm;
   struct xdg_wm_base *shell;
-  bool observe;
+  bool observe, geometry;
   int sizes, configs, releases, frames;
 };
 
@@ -21,7 +21,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   assert(version >= 1);
   struct client *client = data;
   if (!strcmp(interface, "wl_compositor"))
-    client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
+    client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, client->geometry ? 4 : 1);
   if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version);
   if (!strcmp(interface, "wl_shm"))
     client->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
   bool overlay = !strcmp(argv[1], "overlay");
   bool inset = !strcmp(argv[1], "inset");
   bool hole = !strcmp(argv[1], "hole");
-  struct client client = {.observe = inset || hole};
+  struct client client = {.observe = inset || hole, .geometry = !strcmp(argv[1], "geometry")};
   if (client.observe) setbuf(stdout, NULL);
   struct wl_display *display = wl_display_connect(getenv("WAYLAND_DISPLAY"));
   assert(display);
@@ -91,6 +91,10 @@ int main(int argc, char **argv) {
   for (int y = 0; y < 3; y++)
     for (int x = 0; x < 4; x++)
       pixels[y][x] = inset ? 0x00ff0000u : overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
+  if (client.geometry) {
+    for (int y = 0; y < 2; y++)
+      for (int x = 0; x < 4; x++) pixels[y][x] = x < 2 ? 0x00ff0000u : 0x000000ffu;
+  }
   FILE *file = tmpfile();
   assert(file && fwrite(pixels, sizeof pixels, 1, file) == 1 && fflush(file) == 0);
   struct wl_shm_pool *pool = wl_shm_create_pool(client.shm, fileno(file), sizeof pixels);
@@ -105,7 +109,7 @@ int main(int argc, char **argv) {
     xdg_toplevel_set_maximized(top);
     xdg_toplevel_unset_maximized(top);
     assert(wl_display_roundtrip(display) >= 0 && client.configs == maps * 3);
-    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0],
+    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, 4, client.geometry ? 2 : 3, sizeof pixels[0],
         overlay ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
     wl_buffer_add_listener(buffer, &release, &client);
     struct wl_buffer *unused = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0],
@@ -113,6 +117,11 @@ int main(int argc, char **argv) {
     wl_buffer_add_listener(unused, &release, &client);
     wl_surface_attach(surface, unused, 0, 0);
     int offset = (inset || hole) ? 40 : overlay ? 1 : -1;
+    if (client.geometry) {
+      offset = 0;
+      wl_surface_set_buffer_scale(surface, 2);
+      wl_surface_damage_buffer(surface, 0, 0, 4, 2);
+    }
     wl_surface_attach(surface, buffer, offset, offset);
     wl_buffer_destroy(unused);
     wl_surface_damage(surface, 0, 0, 4, 3);
@@ -130,6 +139,14 @@ int main(int argc, char **argv) {
       return 0;
     }
     int command = getchar();
+    while (client.geometry && command >= '0' && command <= '7') {
+      wl_surface_set_buffer_transform(surface, command - '0');
+      wl_surface_commit(surface);
+      assert(wl_display_roundtrip(display) >= 0);
+      puts("transformed");
+      fflush(stdout);
+      command = getchar();
+    }
     if (command == 'd') {
       // Exit with live resources and an uncommitted frame request.
       wl_surface_frame(surface);

@@ -33,7 +33,7 @@ def stop(process):
     process.wait()
 
 
-def check(path, base=False, overlay=False, disconnect=False):
+def check(path, base=False, overlay=False, disconnect=False, transformed=None):
     pixels = array("I", [0xff000000]) * (320 * 240)
     if base:
         for y in range(2):
@@ -45,6 +45,10 @@ def check(path, base=False, overlay=False, disconnect=False):
                 index = y * 320 + x
                 under = pixels[index]
                 pixels[index] = 0xff800000 | ((under & 0xff00) >> 1 & 0xff00) | ((under & 255) >> 1)
+    if transformed is not None:
+        red, blue = transformed
+        pixels[red] = 0xffff0000
+        pixels[blue] = 0xff0000ff
     expected = pixels.tobytes()
     deadline = time.monotonic() + 2
     while (actual := path.read_bytes()) != expected:
@@ -118,6 +122,18 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     check(path, overlay=True)
     send(later, "d")
     assert later.wait(timeout=5) == 0
+    check(path, disconnect=True)
+    # The 4x2 red/blue buffer becomes two logical pixels at scale 2.
+    # Rotate and reflect the retained image without a new attach.
+    geometry = launch("client", "mapped", "geometry")
+    check(path, transformed=(0, 1))
+    for transform, positions in enumerate(((0, 1), (0, 320), (1, 0), (320, 0),
+                                           (1, 0), (0, 320), (0, 1), (320, 0))):
+        send(geometry, str(transform))
+        expect(geometry, "transformed")
+        check(path, transformed=positions)
+    send(geometry, "d")
+    assert geometry.wait(timeout=5) == 0
     check(path, disconnect=True)
     server.terminate()
     assert server.wait(timeout=5) == 0

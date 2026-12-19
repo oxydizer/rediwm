@@ -217,7 +217,10 @@ before and after maximize, then asks the parent to close the nested window.
 Two clients also check picking through a region hole, pointer grabs, axis
 delivery, keymap and repeat events, child serials, Shift and focus recovery
 after a focused client disconnects. Input comes from the isolated parent IPC.
-Only this additional test uses the desktop build.
+The same test starts the built RediWM Calculator on the child socket, checks
+the display pixels after a digit and Escape, and exits with Ctrl+Q. Only
+this additional test uses the desktop build. Both native smoke modes also
+check the full frame at buffer scale 2 across all eight transforms.
 
 Production keeps wlroots transforms, buffer lifetime, damage and pacing.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`

@@ -1,4 +1,4 @@
-// Single Pixman output. All protocol objects we implement are version 1.
+// Single Pixman output.
 #define _POSIX_C_SOURCE 200809L
 #include <signal.h>
 #include <stdio.h>
@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "xdg-server.h"
 #include "surface_layout.h"
+#include "surface_transform.h"
 #include "server.h"
 
 extern uint32_t frame_time_ms(void);
@@ -16,8 +17,7 @@ extern uint32_t frame_time_ms(void);
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
 static void draw(struct surface *surface) {
   if (!surface->top || !surface->image) return;
-  int width = pixman_image_get_width(surface->image);
-  int height = pixman_image_get_height(surface->image);
+  int width = surface->width, height = surface->height;
   int right = pixman_image_get_width(surface->server->output);
   int bottom = pixman_image_get_height(surface->server->output);
   if (surface->x <= -width || surface->x >= right ||
@@ -156,6 +156,59 @@ static void configure(struct surface *surface) {
   if (surface->phase == INITIAL) surface->phase = CONFIGURED;
 }
 
+static void set_scale(struct wl_client *client, struct wl_resource *resource, int32_t scale) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  if (scale <= 0)
+    return wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_SCALE, "nonpositive scale");
+  surface->pending_scale = scale;
+}
+
+static void set_transform(struct wl_client *client, struct wl_resource *resource, int32_t transform) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  if (transform < WL_OUTPUT_TRANSFORM_NORMAL || transform > WL_OUTPUT_TRANSFORM_FLIPPED_270)
+    return wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid transform");
+  surface->pending_transform = transform;
+}
+
+// Keep the owned buffer unchanged so a later state-only commit can reinterpret it.
+static bool apply_geometry(struct surface *surface) {
+  int width = pixman_image_get_width(surface->image);
+  int height = pixman_image_get_height(surface->image);
+  int scale = surface->pending_scale;
+  if (width % scale || height % scale) {
+    wl_resource_post_error(surface->base, WL_SURFACE_ERROR_INVALID_SIZE, "buffer is not divisible by scale");
+    return false;
+  }
+  surface->scale = scale;
+  surface->transform = surface->pending_transform;
+  bool swap = surface->transform & 1;
+  surface->width = (swap ? height : width) / scale;
+  surface->height = (swap ? width : height) / scale;
+
+  // As in scene_output_draw, undo the client's buffer transform before
+  // mapping the destination basis back to source pixels.
+  enum wl_output_transform inverse = surface->transform;
+  if (inverse == WL_OUTPUT_TRANSFORM_90) inverse = WL_OUTPUT_TRANSFORM_270;
+  else if (inverse == WL_OUTPUT_TRANSFORM_270) inverse = WL_OUTPUT_TRANSFORM_90;
+  double u, v, ux, vx, uy, vy;
+  if (!surface_source_uv(inverse, 0, 0, &u, &v) ||
+      !surface_source_uv(inverse, 1, 0, &ux, &vx) ||
+      !surface_source_uv(inverse, 0, 1, &uy, &vy)) {
+    wl_resource_post_error(surface->base, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid transform");
+    return false;
+  }
+  pixman_transform_t matrix = {{{
+      pixman_double_to_fixed((ux - u) * scale), pixman_double_to_fixed((uy - u) * scale),
+      pixman_double_to_fixed(u * width)}, {
+      pixman_double_to_fixed((vx - v) * scale), pixman_double_to_fixed((vy - v) * scale),
+      pixman_double_to_fixed(v * height)}, {0, 0, pixman_fixed_1}}};
+  if (!pixman_image_set_transform(surface->image, &matrix)) {
+    wl_resource_post_no_memory(surface->base);
+    return false;
+  }
+  return true;
+}
+
 static void commit(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->role && !surface->top)
@@ -170,12 +223,17 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
     if (!image) return;
     if (surface->image) pixman_image_unref(surface->image);
     surface->image = image;
+    if (!apply_geometry(surface)) return;
     surface->x += surface->dx;
     surface->y += surface->dy;
     wl_buffer_send_release(surface->pending);
     if (surface->top) repaint(surface->server);
   } else if (surface->attached && surface->image) {
     unmap(surface);
+  } else if (surface->image && (surface->scale != surface->pending_scale ||
+                                surface->transform != surface->pending_transform)) {
+    if (!apply_geometry(surface)) return;
+    if (surface->top) repaint(surface->server);
   } else if (surface->top && surface->image) {
     if (surface->server->sync_focus) surface->server->sync_focus(surface->server->seat);
   } else if (surface->top && surface->phase == INITIAL) {
@@ -207,13 +265,19 @@ static void resource_gone(struct wl_resource *resource) {
   }
 }
 
-static struct wl_resource *create(struct wl_client *client, uint32_t id,
+static struct wl_resource *create_version(struct wl_client *client, uint32_t id, uint32_t version,
                                   const struct wl_interface *interface,
                                   const void *requests, void *data, wl_resource_destroy_func_t gone) {
-  struct wl_resource *resource = wl_resource_create(client, interface, 1, id);
+  struct wl_resource *resource = wl_resource_create(client, interface, version, id);
   if (resource) wl_resource_set_implementation(resource, requests, data, gone);
   else wl_client_post_no_memory(client);
   return resource;
+}
+
+static struct wl_resource *create(struct wl_client *client, uint32_t id,
+                                  const struct wl_interface *interface,
+                                  const void *requests, void *data, wl_resource_destroy_func_t gone) {
+  return create_version(client, id, 1, interface, requests, data, gone);
 }
 
 static void destroy(struct wl_client *client, struct wl_resource *resource) {
@@ -274,10 +338,13 @@ static void create_region(struct wl_client *client, struct wl_resource *resource
 static void create_surface(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
   static const struct wl_surface_interface requests = {
       .destroy = destroy_surface, .attach = attach, .damage = rectangle, .frame = frame,
+      .set_buffer_scale = set_scale, .set_buffer_transform = set_transform, .damage_buffer = rectangle,
       .set_opaque_region = hint, .set_input_region = input_region, .commit = commit};
   struct surface *surface = calloc(1, sizeof *surface);
   if (!surface) return wl_client_post_no_memory(client);
-  surface->base = create(client, id, &wl_surface_interface, &requests, surface, resource_gone);
+  surface->pending_scale = 1;
+  surface->base = create_version(client, id, wl_resource_get_version(resource),
+                                 &wl_surface_interface, &requests, surface, resource_gone);
   if (!surface->base) return free(surface);
   surface->server = wl_resource_get_user_data(resource);
   pixman_region32_init(&surface->input);
@@ -291,7 +358,7 @@ static void create_surface(struct wl_client *client, struct wl_resource *resourc
 static void bind_compositor(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
   static const struct wl_compositor_interface requests = {
       .create_surface = create_surface, .create_region = create_region};
-  create(client, id, &wl_compositor_interface, &requests, data, NULL);
+  create_version(client, id, version, &wl_compositor_interface, &requests, data, NULL);
 }
 
 // The headless policy leaves sizing to the client and ignores window hints.
@@ -417,7 +484,7 @@ int run_server(const char *socket, struct nested *nested,
   struct wl_event_source *interrupt = wl_event_loop_add_signal(loop, SIGINT, stop, server.display);
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
   if (!term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
-      !wl_global_create(server.display, &wl_compositor_interface, 1, &server, bind_compositor) ||
+      !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 1, &server, bind_shell) ||
       wl_display_add_socket(server.display, socket)) {
     fprintf(stderr, "cannot initialize native output\n");

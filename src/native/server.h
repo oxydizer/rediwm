@@ -33,6 +33,8 @@ struct surface {
   int32_t dx, dy;
   int64_t x, y;
   pixman_image_t *image;
+  int width, height; // Logical extents shared by drawing and picking.
+  int32_t scale, pending_scale, transform, pending_transform;
   pixman_region32_t input, pending_input;
   bool limited, pending_limited;
 };

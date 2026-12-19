@@ -9,7 +9,7 @@ all: $(server)
 $(server): ../native_headless.zig ../platform/clock.zig $(out)/server.o $(out)/xdg.o Makefile
 	zig build-exe ../native_headless.zig $(out)/server.o $(out)/xdg.o -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
-$(out)/server.o: server.c server.h ../surface_layout.h $(out)/xdg-server.h Makefile
+$(out)/server.o: server.c server.h ../surface_layout.h ../surface_transform.h $(out)/xdg-server.h Makefile
 	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
 $(out)/xdg.o: $(out)/xdg.c
