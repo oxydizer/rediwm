@@ -18,18 +18,17 @@ const clock_date_size = Taskbar.clock_date_size;
 const clock_pieces_max = Taskbar.clock_pieces_max;
 const ClockLine = Taskbar.ClockLine;
 
-pub fn scheduleClockTick(bar: *Taskbar) void {
+/// Wake just after the next displayed boundary, without accumulating drift.
+pub fn tickDelay(seconds: bool) c_int {
     var now: c_time.struct_timespec = undefined;
-    if (c_time.clock_gettime(c_time.CLOCK_REALTIME, &now) != 0) {
-        bar.timer.timerUpdate(1000) catch |err| {
-            log.err("scheduleClockTick: clock_gettime failed: {}", .{err});
-        };
-        return;
-    }
-    // Wake just after the next displayed boundary, without accumulating drift.
+    if (c_time.clock_gettime(c_time.CLOCK_REALTIME, &now) != 0) return 1000;
+    const interval: c_time.time_t = if (seconds) 1 else 60;
+    return @intCast((interval - @mod(now.tv_sec, interval)) * 1000 - @divTrunc(now.tv_nsec, 1_000_000) + 25);
+}
+
+pub fn scheduleClockTick(bar: *Taskbar) void {
     // A hidden clock only needs the shared minute wake for battery/calendar.
-    const interval: c_time.time_t = if (bar.server.config.region.clock_show_seconds and bar.itemShown(.clock)) 1 else 60;
-    const delay_ms: c_int = @intCast((interval - @mod(now.tv_sec, interval)) * 1000 - @divTrunc(now.tv_nsec, 1_000_000) + 25);
+    const delay_ms = tickDelay(bar.server.config.region.clock_show_seconds and bar.itemShown(.clock));
     bar.timer.timerUpdate(delay_ms) catch |err| {
         log.err("scheduleClockTick: could not reschedule clock timer: {}", .{err});
     };
@@ -72,23 +71,27 @@ pub fn refreshClock(bar: *Taskbar, reset_width: bool) void {
     stats.recordTaskbarClockFrameRequest();
 }
 
-pub fn updateClockStrings(bar: *Taskbar) bool {
+pub fn formatClock(prefs: @import("config").loader.RegionConfig, clock_locale: c_time.locale_t, next_time: *[16]u8, next_date: *[128]u8) bool {
     var raw: c_time.time_t = c_time.time(null);
     var tm_storage: c_time.struct_tm = undefined;
     const local = c_time.localtime_r(&raw, &tm_storage) orelse return false;
 
-    var next_time: [16]u8 = undefined;
-    var next_date: [128]u8 = @splat(0);
-    const prefs = bar.server.config.region;
-    if (c_time.strftime(&next_time, next_time.len, prefs.taskbarTimeFormat(), local) == 0) return false;
+    if (c_time.strftime(next_time, next_time.len, prefs.taskbarTimeFormat(), local) == 0) return false;
     if (prefs.clock_show_day) {
-        const len = if (bar.clock_locale) |locale|
-            c_time.strftime_l(&next_date, next_date.len, "%x", local, locale)
+        const len = if (clock_locale) |locale|
+            c_time.strftime_l(next_date, next_date.len, "%x", local, locale)
         else
-            c_time.strftime(&next_date, next_date.len, "%x", local);
+            c_time.strftime(next_date, next_date.len, "%x", local);
         if (len == 0) return false;
     }
 
+    return true;
+}
+
+pub fn updateClockStrings(bar: *Taskbar) bool {
+    var next_time: [16]u8 = undefined;
+    var next_date: [128]u8 = @splat(0);
+    if (!formatClock(bar.server.config.region, bar.clock_locale, &next_time, &next_date)) return false;
     const prev_time = std.mem.sliceTo(&bar.clock_time, 0);
     const prev_date = std.mem.sliceTo(&bar.clock_date, 0);
     const time = std.mem.sliceTo(&next_time, 0);
@@ -126,14 +129,22 @@ pub fn clockStyleChanged(bar: *Taskbar) void {
 pub fn clockDigitCell(bar: *Taskbar) !i32 {
     const scale = bar.wlr_output.scale;
     if (bar.clock_digit.get(scale)) |cell| return @intFromFloat(cell);
+    const widest = try digitWidth(scale);
+    return @intFromFloat(bar.clock_digit.put(scale, @floatFromInt(widest)));
+}
+
+pub fn digitWidth(scale: f32) !i32 {
     var widest: i32 = 0;
     for ("0123456789") |*digit| widest = @max(widest, try text.measureWidth(digit[0..1], clockFont(), clock_time_size, scale));
-    return @intFromFloat(bar.clock_digit.put(scale, @floatFromInt(widest)));
+    return widest;
 }
 
 pub fn clockLine(bar: *Taskbar, time: []const u8) !ClockLine {
     const scale = bar.wlr_output.scale;
-    const cell = try bar.clockDigitCell();
+    return makeLine(time, scale, try bar.clockDigitCell());
+}
+
+pub fn makeLine(time: []const u8, scale: f32, cell: i32) !ClockLine {
     var line: ClockLine = .{};
     var i: usize = 0;
     while (i < time.len and line.count < clock_pieces_max) {
@@ -156,12 +167,16 @@ pub fn clockLine(bar: *Taskbar, time: []const u8) !ClockLine {
 pub fn measureClockColumn(bar: *Taskbar) !f32 {
     const scale = bar.wlr_output.scale;
     const raw = std.mem.sliceTo(&bar.clock_time, 0);
+    return measureColumn(raw, std.mem.sliceTo(&bar.clock_date, 0), scale, try bar.clockDigitCell());
+}
+
+pub fn measureColumn(raw: []const u8, date: []const u8, scale: f32, cell: i32) !f32 {
     const time = std.mem.trimStart(u8, raw, " ");
-    var time_w = (try bar.clockLine(time)).width;
+    var time_w = (try makeLine(time, scale, cell)).width;
     // "%l" pads the hours 1-9 with a blank: keep the room of the second digit
     // so that 9:59 turning 10:00 does not resize the column.
-    if (time.len < raw.len) time_w += try bar.clockDigitCell();
-    const date_w = try text.measureWidth(std.mem.sliceTo(&bar.clock_date, 0), clockFont(), clock_date_size, scale);
+    if (time.len < raw.len) time_w += cell;
+    const date_w = try text.measureWidth(date, clockFont(), clock_date_size, scale);
     // Fit the displayed lines so unused column space cannot widen the left gap.
     const overhang: i32 = if (ui_theme.taskbar(.clock_italic)) @intFromFloat(@ceil(clock_time_size * 0.22) + 1) else 0;
     return @floatFromInt(@max(time_w, date_w) + 1 + 2 * overhang);

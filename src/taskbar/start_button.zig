@@ -11,7 +11,7 @@
 // parameters supplied by Taskbar (the one place that reads `ui_theme.global`
 // for taskbar layout).
 const anim = @import("ui").anim;
-const chrome = @import("../chrome.zig");
+const sdf = @import("ui").sdf;
 
 const Anim = anim.Anim;
 
@@ -113,7 +113,7 @@ pub fn paintPixel(state: Paint, px: f32, py: f32, bar_height: i32, scale: f32, e
     const lx = mapped.x;
     const ly = mapped.y;
 
-    const cov = edgeCoverage(chrome.sdRoundedBox(lx, ly, box_x, box_y, fsize, fsize, theme.global.start_button_radius), scale);
+    const cov = edgeCoverage(sdf.sdRoundedBox(lx, ly, box_x, box_y, fsize, fsize, theme.global.start_button_radius), scale);
     if (cov <= 0) return null;
 
     const highlight = @max(state.hover, open_amt);

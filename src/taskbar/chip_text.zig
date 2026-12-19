@@ -162,6 +162,45 @@ pub fn drawCenteredText(pixels: []u32, width: i32, height: i32, rect: text.Rect,
     try text.drawOpts(pixels, width, height, label, color, scale, font, size, .{ .rect = rect, .center_ink = true });
 }
 
+const local = struct {
+    fn box(x: i32, y: i32, w: i32, h: i32, origin_x: i32, origin_y: i32) text.Rect {
+        return .{ .x = x - origin_x, .y = y - origin_y, .w = w, .h = h };
+    }
+}.box;
+
+pub fn drawMonogram(pixels: []u32, width: i32, height: i32, x: i32, y: i32, label: []const u8, scale: f32) void {
+    const size = 14 * icon_scale;
+    const w = text.measureWidth(label, .manrope, size, scale) catch return;
+    if (w > 0) drawCenteredText(pixels, width, height, local(x + @divTrunc(tileSize() - w, 2), y, tileSize(), tileSize(), 0, 0), label, textColor(Color.glyph), scale, .manrope, size) catch {};
+}
+
+pub fn drawClock(pixels: []u32, raster_width: i32, raster_height: i32, scale: f32, date: []const u8, line_value: ?Taskbar.ClockLine, left: i32, width: i32, band_h: i32, ox: i32, oy: i32) void {
+    const date_width = text.measureWidth(date, clockFont(), clock_date_size, scale) catch 0;
+    const clock_h: i32 = if (date.len == 0) 20 else 37;
+    const time_y = @divTrunc(band_h - clock_h, 2);
+    const date_y = time_y + 21;
+    if (line_value) |line| {
+        // Every piece shares the baseline the digits would center on.
+        const row = text.inkBaseline("0123456789", clockFont(), clock_time_size, scale, local(0, time_y, 1, 20, ox, oy)) catch null;
+        const start = left + @divTrunc(width - line.width - 1, 2);
+        for (line.pieces[0..line.count]) |piece| {
+            text.drawOpts(pixels, raster_width, raster_height, piece.text, Color.clock_time(), scale, clockFont(), clock_time_size, .{
+                .rect = local(start + piece.x, time_y, piece.w + 1, 20, ox, oy),
+                .clip = local(left, time_y, width, 20, ox, oy),
+                .italic = ui_theme.taskbar(.clock_italic),
+                .center_ink = row == null,
+                .baseline = row,
+            }) catch {};
+        }
+    }
+    if (date.len != 0) text.drawOpts(pixels, raster_width, raster_height, date, Color.clock_date(), scale, clockFont(), clock_date_size, .{
+        .rect = local(left + @divTrunc(width - date_width - 1, 2), date_y, date_width + 1, 16, ox, oy),
+        .clip = local(left, date_y, width, 16, ox, oy),
+        .italic = ui_theme.taskbar(.clock_italic),
+        .center_ink = true,
+    }) catch {};
+}
+
 pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32) void {
     drawPartTextImpl(bar, now_ms, part, buf, ox, oy, band_h, true);
 }
@@ -172,11 +211,6 @@ pub fn drawPartTextBody(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer,
 
 fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32, include_title: bool) void {
     const scale = bar.wlr_output.scale;
-    const local = struct {
-        fn box(x: i32, y: i32, w: i32, h: i32, origin_x: i32, origin_y: i32) text.Rect {
-            return .{ .x = x - origin_x, .y = y - origin_y, .w = w, .h = h };
-        }
-    }.box;
     switch (part) {
         .start => if (bar.start_logo == null) {
             const btn_size = buttonSize();
@@ -192,32 +226,9 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
                 return;
             }
             const date = std.mem.sliceTo(&bar.clock_date, 0);
-            const date_width = text.measureWidth(date, clockFont(), clock_date_size, scale) catch 0;
             const left: i32 = @intFromFloat(@round(bar.clockX()));
             const width: i32 = if (bar.position.vertical()) bar.box.width else @intFromFloat(bar.clockColumnWidth());
-            const clock_h: i32 = if (date.len == 0) 20 else 37;
-            const time_y = @divTrunc(band_h - clock_h, 2);
-            const date_y = time_y + 21;
-            if (bar.clockLine(time)) |line| {
-                // Every piece shares the baseline the digits would center on.
-                const row = text.inkBaseline("0123456789", clockFont(), clock_time_size, scale, local(0, time_y, 1, 20, ox, oy)) catch null;
-                const start = left + @divTrunc(width - line.width - 1, 2);
-                for (line.pieces[0..line.count]) |piece| {
-                    text.drawOpts(buf.pixels, buf.width, buf.height, piece.text, Color.clock_time(), scale, clockFont(), clock_time_size, .{
-                        .rect = local(start + piece.x, time_y, piece.w + 1, 20, ox, oy),
-                        .clip = local(left, time_y, width, 20, ox, oy),
-                        .italic = ui_theme.taskbar(.clock_italic),
-                        .center_ink = row == null,
-                        .baseline = row,
-                    }) catch {};
-                }
-            } else |_| {}
-            if (date.len != 0) text.drawOpts(buf.pixels, buf.width, buf.height, date, Color.clock_date(), scale, clockFont(), clock_date_size, .{
-                .rect = local(left + @divTrunc(width - date_width - 1, 2), date_y, date_width + 1, 16, ox, oy),
-                .clip = local(left, date_y, width, 16, ox, oy),
-                .italic = ui_theme.taskbar(.clock_italic),
-                .center_ink = true,
-            }) catch {};
+            drawClock(buf.pixels, buf.width, buf.height, scale, date, bar.clockLine(time) catch null, left, width, band_h, ox, oy);
         },
         .chip => |chip| {
             const cx = bar.chipLocalBox(chip, now_ms).x;
@@ -225,8 +236,8 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
             if (chip.icon == null and (chip.kind == .terminal or chip.kind == .other)) {
                 var storage: [4]u8 = undefined;
                 const label: []const u8 = if (chip.kind == .terminal) ">_" else monogramOf(chip.toplevel, &storage);
-                const w = text.measureWidth(label, .manrope, 14 * icon_scale, scale) catch 0;
-                if (w > 0) drawCenteredText(buf.pixels, buf.width, buf.height, local(cx + (if (bar.icons_only) @divTrunc(@as(i32, @intFromFloat(@round(chip.width))) - tileSize(), 2) else chipPad()) + @divTrunc(tileSize() - w, 2), cy + chipPad(), tileSize(), tileSize(), ox, oy), label, textColor(Color.glyph), scale, .manrope, 14 * icon_scale) catch {};
+                const left = if (bar.icons_only) @divTrunc(@as(i32, @intFromFloat(@round(chip.width))) - tileSize(), 2) else chipPad();
+                drawMonogram(buf.pixels, buf.width, buf.height, cx + left - ox, cy + chipPad() - oy, label, scale);
             }
             if (include_title and !bar.icons_only) if (chipTitleRect(cx, band_h, chip.width, ox, oy)) |rect| drawChipTitle(buf.pixels, buf.width, buf.height, rect, chipTitle(chip.toplevel), chipTitleColor(bar, chip), scale);
         },

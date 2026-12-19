@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Taskbar = @import("../Taskbar.zig");
-const chrome = @import("../chrome.zig");
+const sdf = @import("ui").sdf;
 const text = @import("ui").text;
 const AppKind = Taskbar.AppKind;
 const Color = Taskbar.Color;
@@ -44,15 +44,15 @@ pub fn sdCircle(px: f32, py: f32, cx: f32, cy: f32, radius: f32) f32 {
 pub fn glyphSd(kind: AppKind, gx: f32, gy: f32) ?f32 {
     return switch (kind) {
         .file_explorer => @min(
-            chrome.sdRoundedBox(gx, gy, -8, -3, 16, 9, 2),
-            chrome.sdRoundedBox(gx, gy, -8, -6, 7, 4, 1),
+            sdf.sdRoundedBox(gx, gy, -8, -3, 16, 9, 2),
+            sdf.sdRoundedBox(gx, gy, -8, -6, 7, 4, 1),
         ),
         .notes => @min(
             @min(
-                chrome.sdRoundedBox(gx, gy, -7, -6, 14, 2, 1),
-                chrome.sdRoundedBox(gx, gy, -7, -1, 14, 2, 1),
+                sdf.sdRoundedBox(gx, gy, -7, -6, 14, 2, 1),
+                sdf.sdRoundedBox(gx, gy, -7, -1, 14, 2, 1),
             ),
-            chrome.sdRoundedBox(gx, gy, -7, 4, 10, 2, 1),
+            sdf.sdRoundedBox(gx, gy, -7, 4, 10, 2, 1),
         ),
         .settings => @min(
             @abs(sdCircle(gx, gy, 0, 0, 7)) - 1.6,
@@ -60,17 +60,17 @@ pub fn glyphSd(kind: AppKind, gx: f32, gy: f32) ?f32 {
         ),
         .text_doc => @min(
             @min(
-                @abs(chrome.sdRoundedBox(gx, gy, -7, -9, 14, 18, 2)) - 1.4,
-                chrome.sdRoundedBox(gx, gy, -4, -3, 8, 1.6, 0.8),
+                @abs(sdf.sdRoundedBox(gx, gy, -7, -9, 14, 18, 2)) - 1.4,
+                sdf.sdRoundedBox(gx, gy, -4, -3, 8, 1.6, 0.8),
             ),
-            chrome.sdRoundedBox(gx, gy, -4, 1, 8, 1.6, 0.8),
+            sdf.sdRoundedBox(gx, gy, -4, 1, 8, 1.6, 0.8),
         ),
         .browser => @min(
             @min(
                 @abs(sdCircle(gx, gy, 0, 0, 9)) - 1.6,
-                chrome.sdRoundedBox(gx, gy, -9, -0.8, 18, 1.6, 0.8),
+                sdf.sdRoundedBox(gx, gy, -9, -0.8, 18, 1.6, 0.8),
             ),
-            chrome.sdRoundedBox(gx, gy, -0.8, -9, 1.6, 18, 0.8),
+            sdf.sdRoundedBox(gx, gy, -0.8, -9, 1.6, 18, 0.8),
         ),
         .terminal, .other => null,
     };
