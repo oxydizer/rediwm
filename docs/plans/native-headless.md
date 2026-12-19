@@ -70,9 +70,13 @@ An empty initial commit requests parent configuration. The first acknowledged
 configure and framebuffer submission precede readiness. The window starts
 at 320 × 240 unless the parent chooses dimensions. Zero retains the current
 dimension. A size above 4096 on either axis ends the prototype with an error.
-Each resize recomposites the same child surfaces at scale 1. Two XRGB SHM
-buffers carry full-frame damage. Busy buffers remain untouched until release,
-with intermediate repaints coalesced in Pixman. Parent events and blocked
+Each resize recomposites the same child surfaces at scale 1. During a
+nested dispatch every applied commit updates geometry, input and membership,
+then one idle callback renders the final scene. The output compares its
+pixels to the previous parent submission. A resize replaces the whole
+image. Partial changes damage their enclosing rectangle, and reuse of a
+different SHM slot still copies all pixels. Neither slot is overwritten
+while busy. Internal composition still renders the whole framebuffer. Parent events and blocked
 writes share the child event loop. Window close, SIGINT and SIGTERM exit
 cleanly. Loss of the parent connection exits with an error.
 
@@ -238,7 +242,7 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
    isolated parent. Calculator covers app kit startup, editing and exit.
    Video covers software decode, seeking and playback timing with a separate video
    subsurface. Test more apps and device changes before claiming parity.
-   Incremental damage and parent scale changes remain future work.
+   Internal incremental rendering and parent scale changes remain future work.
 3. **Native rendering and DMA-BUF.** Share the production scene pass.
    Compare SHM and GPU pixels, formats, modifiers, synchronization,
    delayed releases, failed frames and software fallback under load.

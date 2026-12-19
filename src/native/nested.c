@@ -41,7 +41,7 @@ struct nested {
   struct wl_surface *surface, *cursor_surface;
   struct xdg_surface *role;
   struct xdg_toplevel *top;
-  struct slot slots[2];
+  struct slot slots[2], *submitted;
   int width, height;
   bool configured, dirty, closed;
 };
@@ -68,7 +68,7 @@ static bool allocate(struct slot *slot, struct wl_shm *shm, int width, int heigh
     close(fd);
     return false;
   }
-  void *pixels = mmap(NULL, bytes, PROT_WRITE, MAP_SHARED, fd, 0);
+  void *pixels = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   struct wl_shm_pool *pool = pixels == MAP_FAILED ? NULL : wl_shm_create_pool(shm, fd, bytes);
   close(fd);
   if (!pool) {
@@ -172,6 +172,36 @@ static bool submit_feedback(struct server *server) {
   return true;
 }
 
+// Damage is relative to the last parent commit, not the selected free
+// slot. Even a busy slot is immutable and readable until its release.
+static struct rediwm_snap output_damage(const struct slot *previous, pixman_image_t *image) {
+  int width = pixman_image_get_width(image), height = pixman_image_get_height(image);
+  if (!previous || previous->width != width || previous->height != height)
+    return (struct rediwm_snap){0, 0, width, height};
+  const uint32_t *old = previous->pixels, *next = pixman_image_get_data(image);
+  int left = width, right = 0, top = height, bottom = 0;
+  for (int y = 0; y < height; y++, old += width, next += width) {
+    if (!memcmp(old, next, width * sizeof *old)) continue;
+    if (top == height) top = y;
+    bottom = y + 1;
+    int x = 0;
+    while (x < left && old[x] == next[x]) x++;
+    left = x;
+    x = width;
+    while (x > right && old[x - 1] == next[x - 1]) x--;
+    right = x;
+  }
+  if (bottom == 0) return (struct rediwm_snap){0};
+  return (struct rediwm_snap){left, top, right - left, bottom - top};
+}
+
+static bool pending_feedback(struct server *server) {
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link)
+    if (!wl_list_empty(&surface->feedback)) return true;
+  return false;
+}
+
 static bool present(struct server *server) {
   struct nested *nested = server->nested;
   if (nested->closed || !nested->configured) return true;
@@ -184,15 +214,35 @@ static bool present(struct server *server) {
   for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++) {
     struct slot *slot = &nested->slots[i];
     if (slot->busy) continue;
+    struct rediwm_snap damage = output_damage(nested->submitted, server->output);
+    if (!damage.width) {
+      // A feedback request still needs a presentation opportunity even
+      // when the client attached a new buffer with identical pixels.
+      if (!pending_feedback(server)) {
+        nested->dirty = false;
+        if (server->frame_pending && !request_frame(server)) return false;
+        break;
+      }
+      damage = (struct rediwm_snap){0, 0, width, height};
+    }
     if ((slot->width != width || slot->height != height) &&
         !allocate(slot, nested->shm, width, height, WL_SHM_FORMAT_XRGB8888)) return false;
-    memcpy(slot->pixels, pixman_image_get_data(server->output), slot->bytes);
+    if (slot != nested->submitted) {
+      memcpy(slot->pixels, pixman_image_get_data(server->output), slot->bytes);
+    } else {
+      for (int y = damage.y; y < damage.y + damage.height; y++) {
+        int at = y * width + damage.x;
+        memcpy((uint32_t *)slot->pixels + at, pixman_image_get_data(server->output) + at,
+               damage.width * sizeof(uint32_t));
+      }
+    }
     slot->busy = true;
     nested->dirty = false;
     if (server->frame_pending && !nested->frame && !arm_frame(server)) return false;
     if (!submit_feedback(server)) return false;
     wl_surface_attach(nested->surface, slot->buffer, 0, 0);
-    wl_surface_damage(nested->surface, 0, 0, width, height);
+    wl_surface_damage(nested->surface, damage.x, damage.y, damage.width, damage.height);
+    nested->submitted = slot;
     wl_surface_commit(nested->surface);
     break;
   }
