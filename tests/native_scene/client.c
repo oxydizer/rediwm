@@ -1,6 +1,7 @@
-// One scripted client on the connected socket supplied by the fixture.
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
+#include <stdbool.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -15,7 +16,7 @@ struct client {
 
 static void global(void *data, struct wl_registry *registry, uint32_t name,
                    const char *interface, uint32_t version) {
-  (void)version;
+  assert(version >= 1);
   struct client *client = data;
   if (!strcmp(interface, "wl_compositor"))
     client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
@@ -28,13 +29,13 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,
                  struct wl_array *states) {
   (void)top;
-  assert(width == 4 && height == 3 && !states->size);
+  assert(width == 0 && height == 0 && !states->size);
   ((struct client *)data)->sizes++;
 }
 
 static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
   struct client *client = data;
-  assert(client->sizes == 1);
+  assert(client->sizes == client->configs + 1);
   client->configs++;
   xdg_surface_ack_configure(role, serial);
 }
@@ -45,14 +46,16 @@ static void released(void *data, struct wl_buffer *buffer) {
 }
 
 static void done(void *data, struct wl_callback *callback, uint32_t time) {
-  assert(time == 42);
+  (void)time;
   ((struct client *)data)->frames++;
   wl_callback_destroy(callback);
 }
 
-void run_client(int fd) {
+int main(int argc, char **argv) {
+  assert(argc == 2 && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
+  bool overlay = !strcmp(argv[1], "overlay");
   struct client client = {0};
-  struct wl_display *display = wl_display_connect_to_fd(fd);
+  struct wl_display *display = wl_display_connect(getenv("WAYLAND_DISPLAY"));
   assert(display);
   struct wl_registry *registry = wl_display_get_registry(display);
   const struct wl_registry_listener globals = {.global = global};
@@ -67,36 +70,78 @@ void run_client(int fd) {
   const struct xdg_toplevel_listener dimensions = {.configure = size};
   xdg_toplevel_add_listener(top, &dimensions, &client);
   xdg_surface_add_listener(role, &config, &client);
-  wl_surface_commit(surface);
-  assert(wl_display_roundtrip(display) >= 0 && client.configs == 1);
+  xdg_toplevel_set_title(top, "SHM sample");
+  xdg_toplevel_set_app_id(top, "sample");
+  xdg_toplevel_set_min_size(top, 1, 1);
+  struct wl_region *region = wl_compositor_create_region(client.compositor);
+  wl_region_add(region, 0, 0, 4, 3);
+  wl_region_subtract(region, 0, 0, 1, 1);
+  wl_surface_set_input_region(surface, region);
+  wl_surface_set_opaque_region(surface, overlay ? NULL : region);
+  wl_region_destroy(region);
 
-  // Include a padding word on every row to catch tightly packed reads.
+  // Include row padding and leave XRGB's unused byte clear.
   uint32_t pixels[3][5] = {0};
   for (int y = 0; y < 3; y++)
-    for (int x = 0; x < 4; x++) pixels[y][x] = 0xff000000u | (y << 8) | x;
+    for (int x = 0; x < 4; x++)
+      pixels[y][x] = overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
   FILE *file = tmpfile();
   assert(file && fwrite(pixels, sizeof pixels, 1, file) == 1 && fflush(file) == 0);
   struct wl_shm_pool *pool = wl_shm_create_pool(client.shm, fileno(file), sizeof pixels);
-  struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0], WL_SHM_FORMAT_XRGB8888);
-  wl_shm_pool_destroy(pool);
   fclose(file);
   const struct wl_buffer_listener release = {.release = released};
   const struct wl_callback_listener frame = {.done = done};
-  wl_buffer_add_listener(buffer, &release, &client);
-  wl_surface_attach(surface, buffer, 0, 0);
-  wl_surface_damage(surface, 0, 0, 4, 3);
-  wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
-  wl_surface_commit(surface);
-  assert(wl_display_roundtrip(display) >= 0 && client.frames == 1 && client.releases == 1);
-
-  wl_buffer_destroy(buffer);
-  wl_surface_attach(surface, NULL, 0, 0);
-  wl_surface_commit(surface);
+  int maps = 0;
+  for (;;) {
+    wl_surface_commit(surface);
+    maps++;
+    assert(wl_display_roundtrip(display) >= 0 && client.configs == maps * 3 - 2);
+    xdg_toplevel_set_maximized(top);
+    xdg_toplevel_unset_maximized(top);
+    assert(wl_display_roundtrip(display) >= 0 && client.configs == maps * 3);
+    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0],
+        overlay ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
+    wl_buffer_add_listener(buffer, &release, &client);
+    struct wl_buffer *unused = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0],
+                                                           WL_SHM_FORMAT_XRGB8888);
+    wl_buffer_add_listener(unused, &release, &client);
+    wl_surface_attach(surface, unused, 0, 0);
+    wl_surface_attach(surface, buffer, overlay ? 1 : -1, overlay ? 1 : -1);
+    wl_buffer_destroy(unused);
+    wl_surface_damage(surface, 0, 0, 4, 3);
+    wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
+    wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0 && client.frames == maps * 2 && client.releases == maps);
+    wl_buffer_destroy(buffer);
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0);
+    puts("mapped");
+    fflush(stdout);
+    int command = getchar();
+    if (command == 'd') {
+      // Exit with live resources and an uncommitted frame request.
+      wl_surface_frame(surface);
+      assert(wl_display_roundtrip(display) >= 0);
+      wl_display_disconnect(display);
+      return 0;
+    }
+    assert(command == 'u');
+    wl_surface_attach(surface, NULL, 0, 0);
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0);
+    puts("unmapped");
+    fflush(stdout);
+    command = getchar();
+    if (command == 'q') break;
+    assert(command == 'm');
+  }
+  wl_shm_pool_destroy(pool);
   xdg_toplevel_destroy(top);
   xdg_surface_destroy(role);
   wl_surface_destroy(surface);
   xdg_wm_base_destroy(client.shell);
-  assert(wl_display_roundtrip(display) >= 0 && client.frames == 1 && client.releases == 1);
+  assert(wl_display_roundtrip(display) >= 0 && client.frames == maps * 2 && client.releases == maps);
   wl_shm_destroy(client.shm);
   wl_compositor_destroy(client.compositor);
   wl_registry_destroy(registry);

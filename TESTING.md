@@ -182,33 +182,30 @@ that the recorder and concurrent synchronization probe both name the
 selected Intel node. The color, lifetime, fallback, zero-readback and
 250 µs copy checks use the same limits as AMD.
 
-**Standalone native scene smoke.** From the repository root, run
-`make -C tests/native_scene smoke`. It needs Make, a C11 compiler, pkg-config,
-wayland-scanner, wayland-protocols, the Wayland client and server libraries
-and Pixman. The separate Makefile bypasses compositor build configuration.
-To audit a forced rebuild on Linux, run
+**Standalone native headless compositor.** See the [launch example,
+dependencies, limits and migration gates](docs/plans/native-headless.md).
+From the root, run `make -C src/native` to build just the executable.
+Run `make -C tests/native_scene smoke` with Python 3 and libwayland-client
+to exercise that executable on a temporary private socket. Installed
+`wayland-info` also checks registry discovery when available.
+
+Two independent client processes overlap padded XRGB and translucent ARGB
+surfaces. The test checks full output snapshots, shared layout clipping,
+configure acknowledgments, replacement attachments, releases, multiple
+frame callbacks, unmap/remap, disconnect while mapped, a later client
+and clean shutdown. To audit the server separately on Linux, run
 
 ```sh
 trace=$(mktemp)
-strace -f -e trace=%file -o "$trace" make -B -C tests/native_scene smoke
+strace -f -e trace=%file -o "$trace" make -B -C src/native
 grep -Ei 'wlroots|/wlr/' "$trace"  # expect no matches
-readelf -d zig-out/native-scene/smoke | grep NEEDED
-ldd zig-out/native-scene/smoke
+readelf -d zig-out/native-scene/rediwm-native-headless | grep NEEDED
+ldd zig-out/native-scene/rediwm-native-headless
 ```
 
-The fixture forks one controlled client on a private Unix socket pair. It
-checks the initial XDG configure and acknowledgment, maps a padded XRGB8888
-shm buffer, crops it into a Pixman image, and checks every pixel, one frame
-callback, one buffer release, null attachment and teardown. Both the fixture
-and the production adapter in `src/node_surface.c` use `src/surface_layout.h`
-for source cropping, destination size, visibility and opaque region clipping.
-Production keeps wlroots transforms, buffer lifetime, damage and frame pacing.
-
-This fixture has no public socket or desktop session. It only handles the
-scripted requests and assumes the attachment lives through commit. It has no
-general XDG support, input, DRM, GPU, or Xwayland. For production coverage run
-`zig build`, `zig build test` and `python3 tests/single_pixel.py` (headless
-GLES2 with a render node). The standalone smoke cannot replace these checks.
+Production keeps wlroots transforms, buffer lifetime, damage and pacing.
+Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
+(headless GLES2 with a render node) for production coverage.
 
 For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
 and run `zig build --cache-poison=poisoned test-scene-pass test-hdr test-vulkan`.
