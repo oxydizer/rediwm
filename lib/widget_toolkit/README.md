@@ -6,6 +6,10 @@ tracking. The host supplies the action IDs and order. The same layout drives
 painting and input. The package does not read RediWM settings, load fonts or
 icons, or link to a renderer or display server.
 
+The slider module maps pointer positions to values, captures magnetic stops,
+snaps values to steps, and places flat and shaded thumbs. The host supplies
+the dimensions and keeps painting, animation, and input dispatch.
+
 From this directory with the Zig version specified in `build.zig.zon`:
 
 ```sh
