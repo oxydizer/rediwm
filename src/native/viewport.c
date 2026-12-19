@@ -92,6 +92,16 @@ bool resolve_geometry(struct surface *surface, struct update *update) {
   }
   update->width = view.dest_width ? view.dest_width : (int)view.width;
   update->height = view.dest_height ? view.dest_height : (int)view.height;
+  update->client_width = update->width;
+  update->client_height = update->height;
+#ifdef REDIWM_NATIVE_XWAYLAND
+  if (surface->xwayland) {
+    struct rediwm_snap box = {.width = update->width, .height = update->height};
+    native_x11_geometry(&box, surface->server->x11_scale, false);
+    update->width = box.width;
+    update->height = box.height;
+  }
+#endif
   update->transform = surface->pending_transform;
   struct rediwm_source_box pixels = {view.x * scale, view.y * scale, view.width * scale, view.height * scale};
   if (pixel_mapping(surface_inverse(update->transform), width, height, pixels, update->width,

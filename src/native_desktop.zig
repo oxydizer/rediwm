@@ -137,6 +137,17 @@ const Host = struct {
         return config.loader.load(path, a, self.io, self.env) catch null;
     }
 
+    fn x11Settings(context: ?*anyopaque, highest: u32, result: [*c]native.struct_x11_settings) callconv(.c) void {
+        const prefs = if (from(context).preferences) |*value| value else return;
+        const config_x = &prefs.compositor;
+        if (!config_x.xwayland_native_scaling and config_x.xwayland_scale == 0) return;
+        const scale = @import("xwayland_scale.zig");
+        result.*.scale = scale.renderFactor(config_x.xwayland_scale, config_x.xwayland_native_scaling, @as(f64, @floatFromInt(highest)) / 120);
+        const theme = @import("cursor_theme.zig").managerTheme(prefs.input.cursor_theme);
+        const hints = scale.resourceManager(&result.*.resources, result.*.scale, theme) catch return;
+        result.*.length = hints.len;
+    }
+
     fn startX11(context: ?*anyopaque, sockets: [*c]c_int) callconv(.c) bool {
         const self = from(context);
         self.xserver.start(self.app.?.worker, self.loop, self.io, sockets) catch |err| {
@@ -579,6 +590,7 @@ pub fn main(init: std.process.Init) u8 {
     const callbacks = native.struct_desktop_host{
         .context = &host,
         .clipboard_limit = kit.window.clipboard_limit,
+        .x11_settings = if (@import("native_options").xwayland) Host.x11Settings else null,
         .start_x11 = if (@import("native_options").xwayland and x11 != .off) Host.startX11 else null,
         .x11_display = if (@import("native_options").xwayland and x11 != .off) Host.x11Display else null,
         .xwayland_fd = sockets[0],

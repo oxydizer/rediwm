@@ -347,7 +347,9 @@ void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed
   if (seat->grab.target) return drag(seat);
   struct surface *previous = seat->hover;
   sync_focus(seat);
-  if (!previous || previous != seat->hover) return;
+  // Xwayland can otherwise apply the previous window's relative delta
+  // after the absolute enter when moving across two of its surfaces.
+  if (!seat->hover || (previous != seat->hover && !seat->hover->xwayland)) return;
   send_motion(seat, time);
 }
 

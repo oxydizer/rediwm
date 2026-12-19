@@ -23,6 +23,7 @@ struct native_output {
 struct server {
   struct wl_display *display;
   struct xwm *xwm;
+  double x11_scale;
   bool awaiting_x11;
   struct wl_client *xwayland;
   struct wl_global *xwayland_shell;
@@ -114,6 +115,7 @@ struct update {
   enum wl_output_transform transform;
   pixman_region32_t input;
   int width, height;
+  int client_width, client_height;
   uint32_t opacity;
   bool limited, dirty;
 };
@@ -186,6 +188,7 @@ struct surface {
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;
   bool xwayland, x_unmanaged;
+  int client_width, client_height;
   bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
   struct wl_resource *lock_surface;
   struct output_head *lock_head;
@@ -222,6 +225,8 @@ static inline bool is_window(const struct surface *surface) {
 }
 
 #ifdef REDIWM_NATIVE_XWAYLAND
+extern void native_x11_geometry(struct rediwm_snap *box, double factor, bool to_x);
+void xwm_refresh_scale(struct server *server);
 bool xwm_init(struct server *server);
 void xwm_finish(struct server *server);
 void xwm_associate(struct surface *surface);

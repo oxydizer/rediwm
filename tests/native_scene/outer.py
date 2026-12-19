@@ -24,6 +24,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     config = root / "config.toml"
     config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
                       '[animations]\nenabled = false\n[keybinds]\n')
+    x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
+    if x11_scale:
+        assert "--xwayland" in sys.argv
+        with config.open("a") as settings:
+            settings.write('[[outputs]]\nname = "HEADLESS-1"\nscale = 1.5\n')
     # EGL drivers can contact the system bus even with no session address.
     env = dict(PATH=os.environ["PATH"], HOME=runtime, XDG_CONFIG_HOME=runtime,
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/no-system-bus",
@@ -37,7 +42,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
 
     outer = launch([out.parent / "bin/rediwm"], WLR_BACKENDS="headless",
                    WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="gles2",
-                   **({} if "--density" in sys.argv else {"REDIWM_SCALE": "1"}),
+                   **({} if "--density" in sys.argv or x11_scale else {"REDIWM_SCALE": "1"}),
                    REDIWM_CONFIG=str(config), REDIWM_IPC_AUTOMATION="1")
     ipc = stack.enter_context(IPCClient(root))
     parent, = [path.name for path in root.glob("wayland-*") if path.is_socket()]
@@ -93,7 +98,12 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         sys.exit(0)
     if "--xwayland" in sys.argv:
         import rootless
-        rootless.exercise(root, launch, command, ipc, app, child, out)
+        if x11_scale:
+            native_config = root / "native.toml"
+            selection = "xwayland_native_scaling = true" if x11_scale == "auto" else f"xwayland_scale = {float(x11_scale)}"
+            native_config.write_text(f"[compositor]\n{selection}\n")
+            env["REDIWM_CONFIG"] = str(native_config)
+        rootless.exercise(root, launch, command, ipc, app, child, out, x11_scale)
         sys.exit(0)
     if "--isolated" in sys.argv[2:]:
         from isolated import isolated_command

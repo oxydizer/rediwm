@@ -19,6 +19,8 @@ struct xwm {
   struct xselections *selections;
   xcb_atom_t serial, protocols, delete_window, net_state, modal;
   uint64_t last_serial;
+  bool scale_locked;
+  xcb_window_t root;
   int ready, wm;
 };
 
@@ -171,7 +173,9 @@ static void property(struct xwm *wm, struct xwindow *window, xcb_atom_t atom) {
 static void position(struct xwindow *window) {
   struct surface *surface = window->surface;
   struct rediwm_snap layout = surface->server->logical;
-  rediwm_node_set_position(&surface->tree->node, layout.x + window->x, layout.y + window->y);
+  struct rediwm_snap offset = {.x = window->x, .y = window->y};
+  native_x11_geometry(&offset, surface->server->x11_scale, false);
+  rediwm_node_set_position(&surface->tree->node, layout.x + offset.x, layout.y + offset.y);
 }
 
 static void attach(struct xwindow *window, struct surface *surface) {
@@ -354,6 +358,25 @@ xcb_atom_t xwm_atom(xcb_connection_t *connection, const char *name) {
   return atom;
 }
 
+// Density can settle after the first parent configure. Once a client
+// creates an X surface its coordinates must remain stable until restart.
+void xwm_refresh_scale(struct server *server) {
+  struct xwm *wm = server->xwm;
+  if (!wm || wm->scale_locked) return;
+  uint32_t highest = SCALE_UNIT;
+  for (unsigned i = 0; i < server->head_count; i++)
+    if (server->heads[i].mode.scale > highest) highest = server->heads[i].mode.scale;
+  const struct desktop_host *host = server->desktop_input;
+  struct x11_settings settings = {.scale = 1};
+  host->x11_settings(host->context, highest, &settings);
+  server->x11_scale = settings.scale;
+  if (wm->connection && settings.length) {
+    xcb_change_property(wm->connection, XCB_PROP_MODE_REPLACE, wm->root,
+                        XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 8, settings.length, settings.resources);
+    xcb_flush(wm->connection);
+  }
+}
+
 static int startup_timeout(void *data) {
   struct xwm *wm = data;
   desktop_session_failed(wm->server);
@@ -379,6 +402,8 @@ static int start(int fd, uint32_t mask, void *data) {
   xcb_connection_t *connection = wm->connection;
   if (xcb_connection_has_error(connection)) goto fail;
   xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+  wm->root = root;
+  xwm_refresh_scale(wm->server);
   uint32_t events = XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT;
   xcb_change_window_attributes(connection, root, XCB_CW_EVENT_MASK, &events);
   xcb_composite_redirect_subwindows(connection, root, XCB_COMPOSITE_REDIRECT_MANUAL);
@@ -441,6 +466,7 @@ static void get_surface(struct wl_client *client, struct wl_resource *shell, uin
   if (surface->constructed || surface->role || surface->was_child || surface->lock_role ||
       surface->cursor_role || surface->drag_role)
     return wl_resource_post_error(shell, XWAYLAND_SHELL_V1_ERROR_ROLE, "surface already has role");
+  surface->server->xwm->scale_locked = true;
   surface->constructed = surface->xwayland = true;
   surface->xrole = create_resource(client, id, &xwayland_surface_v1_interface, &requests, surface, role_gone);
 }
@@ -472,6 +498,7 @@ bool xwm_init(struct server *server) {
   if (!wm) return false;
   server->xwm = wm;
   wm->server = server;
+  xwm_refresh_scale(server);
   wl_list_init(&wm->windows);
   wm->wm = wm->ready = -1;
   int sockets[3] = {host->xwayland_fd, host->wm_fd, host->ready_fd};

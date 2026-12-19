@@ -1,5 +1,6 @@
 """Use only inherited X sockets, with no shared X listener or DISPLAY."""
 from contextlib import ExitStack
+import math
 import os
 from pathlib import Path
 import select
@@ -18,21 +19,27 @@ def build_client(root):
     return client
 
 
-def popup_input(ipc, identity, send, observer, listener, owner_id):
+def popup_input(ipc, identity, send, observer, listener, owner_id, factor=1, scale=1):
     from desktop import window_ids
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
     owner, = window_ids(ui, identity)
     send("popup")
     _, x, y, width, height = observer.expect("popup-geometry").split()
-    dx, dy = int(width) // 2, int(height) // 2
+    # IPC uses whole logical pixels. Map the chosen point back through
+    # the displayed extent, including the rounded-up fractional row.
+    logical_w, logical_h = math.ceil(int(width) / factor), math.ceil(int(height) / factor)
+    local_x, local_y = logical_w // 2, logical_h // 2
+    dx, dy = local_x * int(width) // logical_w, local_y * int(height) // logical_h
     ipc.wait_for("window_geometry_settled", window_id=identity)
     box = ipc.get_window_debug(identity)["client_box"]
     # Check X root to nested output translation at the center of the
     # fixture's undecorated black popup, over the white owner.
-    px, py = box["x"] + int(x) + dx, box["y"] + int(y) + dy
+    gx = box["x"] + math.floor(int(x) / factor) + local_x
+    gy = box["y"] + math.floor(int(y) / factor) + local_y
+    px, py = round(gx * scale), round(gy * scale)
     wait_for(lambda: ipc.sample_pixels(px, py)["pixels"] == [0xff000000], "X11 popup did not paint")
-    ipc.move_cursor(px, py)
+    ipc.move_cursor(gx, gy)
     ipc.click()
     observer.expect(f"popup-button-press 1 {dx} {dy}")
     observer.expect(f"popup-button-release 1 {dx} {dy}")
@@ -49,7 +56,47 @@ def popup_input(ipc, identity, send, observer, listener, owner_id):
     print("Native X11 popup passed: pixels, XCB click, owner keyboard focus and taskbar isolation")
 
 
-def exercise(root, launch, command, ipc, app, child, out):
+def check_scale(ipc, identity, send, observer, listener, owner_id, selection, child, launch):
+    output, = ipc.get_outputs()
+    scale = output["scale"]
+    assert scale == 1.5, output
+    factor = math.ceil(scale) if selection == "auto" else float(selection)
+    box = ipc.get_window_debug(identity)["client_box"]
+    send("display-info")
+    _, width, height, dpi, cursor = observer.expect("root").split()
+    assert (int(width), int(height)) == (round(box["width"] * factor), round(box["height"] * factor)), (width, height, box)
+    assert float(dpi) == 96 * factor and int(cursor) == 24, (dpi, cursor)
+    info = launch(["wayland-info"], WAYLAND_DISPLAY=child)
+    registry = info.communicate(timeout=5)[0]
+    assert info.returncode == 0 and "logical_width: 320, logical_height: 240" in registry, registry
+    send("configure 72 54 216 144")
+    _, x, y, w, h = observer.expect("configure 72 54 216 144").split()
+    left, top = box["x"] + int(x) / factor, box["y"] + int(y) / factor
+    dx, dy = int(w) // 2, int(h) // 2
+
+    def frame():
+        ipc.wait_for_frame()
+        # Straddle the right edge of the configured X11 window.
+        edge = round((left + int(w) / factor) * scale)
+        row = ipc.sample_pixels(edge - 3, round((top + dy / factor) * scale), 6, 1)["pixels"]
+        return row[0] == 0xffffffff and row[-1] != 0xffffffff
+    wait_for(frame, "scaled X11 window edge did not match ConfigureNotify", timeout=5)
+    ipc.move_cursor(round(left + dx / factor), round(top + dy / factor))
+    ipc.click()
+    observer.expect(f"button-press 1 {dx} {dy}")
+    observer.expect(f"button-release 1 {dx} {dy}")
+    if scale == factor:
+        send("stripes")
+        def sharp():
+            ipc.wait_for_frame()
+            row = ipc.sample_pixels(round(left * scale) + 10, round(top * scale) + 20, 20, 1)["pixels"]
+            return any(row[start:start+16] == [0xff000000, 0xffffffff] * 8 for start in range(1, 4))
+        wait_for(sharp, "X11 one-pixel stripes were resampled", timeout=5)
+    popup_input(ipc, identity, send, observer, listener, owner_id, factor, scale)
+    print(f"Native X11 scale passed: {selection}, {width}x{height} root, {dpi} dpi and logical Wayland output")
+
+
+def exercise(root, launch, command, ipc, app, child, out, selection=None):
     client = build_client(root)
     with ExitStack() as stack:
         wayland, peer = socket.socketpair()
@@ -119,6 +166,16 @@ def exercise(root, launch, command, ipc, app, child, out):
     mapped = listener.expect("mapped XwaylandFixture")
     assert mapped.endswith(" X11 Fixture"), mapped
     initial = mapped.split()[2]
+    if selection:
+        check_scale(ipc, identity, send, observer, listener, initial, selection, child, launch)
+        send("close")
+        observer.expect("destroyed")
+        listener.expect(f"closed {initial}")
+        bridge.terminate()
+        bridge.wait(timeout=5)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        return
     click_window()
     send("title Updated")
     listener.expect(f"mapped XwaylandFixture {initial} Updated")

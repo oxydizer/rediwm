@@ -12,9 +12,18 @@ struct placement {
   bool above;
 };
 
+// Match the displayed extent even when the X window's size is not
+// divisible by the render factor. A grab can extend past either edge.
+static void client_point(struct surface *surface, double *x, double *y) {
+  if (!surface->xwayland) return;
+  *x *= (double)surface->client_width / surface->visual.box.width;
+  *y *= (double)surface->client_height / surface->visual.box.height;
+}
+
 static bool accepts_input(struct rediwm_buffer *buffer, double *x, double *y) {
   struct scene_view *view = buffer->node.data;
   struct surface *surface = view->surface;
+  client_point(surface, x, y);
   return !surface->limited ||
       pixman_region32_contains_point(&surface->input, (int)*x, (int)*y, NULL);
 }
@@ -77,6 +86,7 @@ bool surface_local(struct surface *surface, wl_fixed_t x, wl_fixed_t y, bool gra
   double local_x, local_y;
   if (!rediwm_item_local(&surface->visual.item, surface->visual.box, surface->visual.buffer,
                          wl_fixed_to_double(x), wl_fixed_to_double(y), grabbed, &local_x, &local_y)) return false;
+  if (grabbed) client_point(surface, &local_x, &local_y);
   *sx = wl_fixed_from_double(local_x);
   *sy = wl_fixed_from_double(local_y);
   return true;
@@ -214,6 +224,8 @@ static bool apply(struct surface *surface, struct update *update) {
     }
     rediwm_node_set_position(node, rediwm_node_coordinate(x), rediwm_node_coordinate(y));
   }
+  surface->client_width = update->client_width;
+  surface->client_height = update->client_height;
   replace_image(&surface->visual, update->image);
   rediwm_buffer_set_dest_size(surface->visual.buffer, update->width, update->height);
   if (surface->top || surface->popup.parent) window_apply(surface, update);

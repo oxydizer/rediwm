@@ -45,9 +45,16 @@ bool desktop_scope_authority(struct xserver_launch *, const char *number);
 void desktop_close_authority(struct xserver_launch *);
 
 // The host retains its App and worker until the Wayland loop returns.
+struct x11_settings {
+  double scale;
+  char resources[256];
+  size_t length;
+};
+
 struct desktop_host {
   void *context;
   int xwayland_fd, wm_fd, ready_fd;
+  void (*x11_settings)(void *context, uint32_t highest, struct x11_settings *settings);
   bool (*start_x11)(void *context, int *sockets);
   bool (*x11_display)(void *context, const char *number);
   size_t clipboard_limit;

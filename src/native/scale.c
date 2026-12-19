@@ -53,8 +53,17 @@ static void logical_gone(struct wl_resource *resource) {
 }
 
 static void send_logical(struct output_head *head, struct wl_resource *resource) {
-  zxdg_output_v1_send_logical_position(resource, head->box.x, head->box.y);
-  zxdg_output_v1_send_logical_size(resource, head->box.width, head->box.height);
+  struct rediwm_snap box = head->box;
+#ifdef REDIWM_NATIVE_XWAYLAND
+  struct server *server = head->server;
+  if (wl_resource_get_client(resource) == server->xwayland) {
+    box.x -= server->logical.x;
+    box.y -= server->logical.y;
+    native_x11_geometry(&box, server->x11_scale, true);
+  }
+#endif
+  zxdg_output_v1_send_logical_position(resource, box.x, box.y);
+  zxdg_output_v1_send_logical_size(resource, box.width, box.height);
   if (wl_resource_get_version(resource) < 3) zxdg_output_v1_send_done(resource);
 }
 

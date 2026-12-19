@@ -129,6 +129,11 @@ xwayland-build:
 xwayland: nested xwayland-build
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-pixman/bin/rediwm-native-desktop --xwayland
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --xwayland
+	@set -eu; for renderer in pixman gles; do \
+		for scale in auto 1.5; do \
+			python3 outer.py $(out) --desktop ../../zig-out/native-x11-$$renderer/bin/rediwm-native-desktop --xwayland --x11-scale $$scale; \
+		done; \
+	done
 
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-pixman/bin/rediwm-native-desktop --owned-xwayland
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --supervised

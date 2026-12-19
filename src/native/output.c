@@ -209,6 +209,9 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
     }
   }
   server->head_count = count;
+#ifdef REDIWM_NATIVE_XWAYLAND
+  xwm_refresh_scale(server);
+#endif
   for (unsigned i = 0; i < count; i++) logical_outputs_update(&server->heads[i]);
   struct wl_resource *resource;
   wl_resource_for_each(resource, &server->output_bindings) {

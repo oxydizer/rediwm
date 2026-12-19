@@ -30,6 +30,18 @@ pub export fn native_output_positions(boxes: [*]layers.Box, count: usize, pinned
     }
 }
 
+pub export fn native_x11_geometry(box: *layers.Box, factor: f64, to_x: bool) void {
+    const scale = @import("xwayland_scale.zig");
+    if (to_x) {
+        box.* = scale.outputBox(box.*, 0, 0, factor);
+    } else {
+        box.x = scale.worldFloor(box.x, factor);
+        box.y = scale.worldFloor(box.y, factor);
+        box.width = scale.worldLength(box.width, factor);
+        box.height = scale.worldLength(box.height, factor);
+    }
+}
+
 extern fn run_headless(socket: [*:0]const u8) c_int;
 
 pub fn main(init: std.process.Init) u8 {

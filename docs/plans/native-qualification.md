@@ -113,6 +113,20 @@ in the dialog's state. Waiting for the modal flag did not recover that run.
 The cause of the missing flag is unresolved. The production focus assertion
 remains in place.
 
+## Nested Xwayland scaling
+
+On a private 1.5× headless output, fresh native Pixman and GLES builds
+passed automatic and explicit 1.5× X11 scaling. The X server reported a
+640 × 480 root at 192 DPI in automatic mode and 480 × 360 at 144 DPI
+with explicit scaling, while the Wayland output stayed 320 × 240 logical.
+Window edges, pointer coordinates, popups and the explicit-scale pixel
+pattern passed. The same builds passed unscaled rootless and private
+Xwayland launch checks; the GLES run used NVIDIA EGL without software
+fallback. A fresh wlroots build passed three existing Xwayland scaling
+checks for root geometry, per-output policy and managed windows. The
+native regression cases run via `make -C tests/native_scene xwayland`.
+These are nested tests, not physical display or suspend qualification.
+
 ## Arch package and FreeBSD compile checks
 
 The ReleaseSafe Arch preview at `de4714db` passed the private-prefix

@@ -145,8 +145,41 @@ static void open_dialog(xcb_screen_t *screen, const char *line) {
     fflush(stdout);
 }
 
+static int display_info(xcb_screen_t *screen) {
+    xcb_get_geometry_reply_t *box = xcb_get_geometry_reply(conn, xcb_get_geometry(conn, screen->root), NULL);
+    xcb_get_property_reply_t *resources = xcb_get_property_reply(conn,
+        xcb_get_property(conn, 0, screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 0, 256), NULL);
+    if (!box || !resources) return 1;
+    char text[1025] = {0};
+    int size = xcb_get_property_value_length(resources);
+    if (size > 0) memcpy(text, xcb_get_property_value(resources), size);
+    const char *dpi = strstr(text, "Xft.dpi:");
+    const char *cursor = strstr(text, "Xcursor.size:");
+    printf("root %u %u %g %d\n", box->width, box->height,
+           dpi ? atof(dpi + strlen("Xft.dpi:")) : 0, cursor ? atoi(cursor + strlen("Xcursor.size:")) : 0);
+    fflush(stdout);
+    free(resources);
+    free(box);
+    return 0;
+}
+
+// One-pixel black stripes on the white fixture window distinguish a
+// high-resolution image from a logical-size intermediate raster.
+static void stripes(xcb_screen_t *screen) {
+    xcb_gcontext_t gc = xcb_generate_id(conn);
+    xcb_create_gc(conn, gc, win, XCB_GC_FOREGROUND, &screen->black_pixel);
+    xcb_rectangle_t bars[8];
+    for (int i = 0; i < 8; i++) bars[i] = (xcb_rectangle_t){12 + 2 * i, 12, 1, 24};
+    xcb_poly_fill_rectangle(conn, win, gc, 8, bars);
+    xcb_free_gc(conn, gc);
+    xcb_flush(conn);
+}
+
 static int handle_command(xcb_screen_t *screen, const char *line) {
-    if (strncmp(line, "keys ", 5) == 0) {
+    if (strcmp(line, "display-info") == 0) return display_info(screen);
+    if (strcmp(line, "stripes") == 0) {
+        stripes(screen);
+    } else if (strncmp(line, "keys ", 5) == 0) {
         xcb_query_keymap_reply_t *reply = xcb_query_keymap_reply(conn, xcb_query_keymap(conn), NULL);
         if (!reply) return 1;
         printf("keys %s", line + 5);
