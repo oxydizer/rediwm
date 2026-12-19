@@ -22,6 +22,7 @@ pub const segmented = @import("segmented.zig");
 pub const slider = @import("slider.zig");
 pub const stepper = @import("stepper.zig");
 pub const tooltip = @import("tooltip.zig");
+pub const trailing_icon = @import("trailing_icon.zig");
 
 pub const ClickRun = @import("click_run.zig").ClickRun;
 
@@ -52,6 +53,7 @@ test {
     _ = dialog_footer;
     _ = menu_row;
     _ = tooltip;
+    _ = trailing_icon;
     _ = field;
     _ = SelectRows;
     _ = scrollbar;
