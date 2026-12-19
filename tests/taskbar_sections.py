@@ -257,12 +257,21 @@ def run():
                 assert (at(dragged, 'right:wifi') > at(dragged, 'right:volume')) != (at(before, 'right:wifi') > at(before, 'right:volume')), dragged
                 handle = ui.scroll_into_view('taskbar_wifi_order')
                 ipc.click_at(*center(handle['global_box']))
+
+                def focused_grips():
+                    return [w['name'] for w in ui.widgets()
+                            if w.get('name') and w['name'].endswith('_order') and w.get('is_focused')]
+
+                # Wait for the grip to receive focus before sending the reorder key.
+                wait_for(lambda: focused_grips() == ['taskbar_wifi_order'],
+                         'Wi-Fi grip did not receive focus', timeout=2)
                 # Down at the end of the last section has nowhere to go: step up there.
                 last = [e.lstrip('-~') for e in dragged if e.lstrip('-~').startswith('right:')][-1] == 'right:wifi'
                 if last: print('wifi is last in Right: keyboard step goes up', flush=True)
                 ipc.key(103 if last else 108, True)
                 ipc.key(103 if last else 108, False)
-                wait_for(lambda: tomllib.loads(cfg.read_text())['compositor']['taskbar_items'] != dragged, f'keyboard reorder {dragged}')
+                wait_for(lambda: tomllib.loads(cfg.read_text())['compositor']['taskbar_items'] != dragged,
+                         f'keyboard reorder {dragged}')
                 ipc.wait_for_panel_settled('control_center')
                 assert '# preserve me' in cfg.read_text()
                 # Hide and restore the window group without changing windows.
