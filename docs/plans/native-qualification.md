@@ -12,6 +12,41 @@ feedback again after boot. Commands and prerequisites are in
 | Native EGL | Explicit EGL selection reported Intel renderD128 with 20 RGB layouts and NVIDIA renderD129 with 48. On both devices an EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
 
+## Nested window dragging
+
+At `93d18f3d`, the ReleaseSafe native GLES desktop and the wlroots GLES
+desktop ran under the same private 60 Hz headless parent on an NVIDIA
+GeForce RTX 3070 Ti Laptop GPU. Each row is one paired run of
+`tests/native_scene/drag_perf.py` with `--seconds 3 --idle 1 --require-direct`.
+The static window measured 640 × 400. CPU is the child process's share
+of one core over three seconds plus 80 ms for the last motion. Parent
+commits include cursor updates. They measure output activity, not unique
+frames seen by a user.
+
+| Output | Motions/s | wlroots CPU | Native CPU | Parent commits with wlroots | Parent commits with native |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1920x1080 | 60 | 12.34% | 7.79% | 183 | 185 |
+| 1920x1080 | 120 | 11.69% | 8.76% | 183 | 186 |
+| 1920x1080 | 240 | 14.28% | 9.74% | 182 | 187 |
+| 1920x1080 | 1000 | 16.88% | 12.66% | 184 | 188 |
+| 3840x2160 | 60 | 9.09% | 7.79% | 183 | 185 |
+| 3840x2160 | 120 | 10.71% | 9.41% | 182 | 186 |
+| 3840x2160 | 240 | 11.36% | 10.39% | 183 | 187 |
+| 3840x2160 | 1000 | 16.56% | 12.66% | 183 | 188 |
+
+The readback probe saw the initial GLES readback and no readbacks during
+any measured drag. Neither child accumulated a measurable CPU tick in
+the one-second idle windows. The short runs do not establish long-term
+power use or performance on other drivers.
+
+A separate 1280 × 720 run at 120 motions/s with `--presentation` measured
+16.23% CPU for wlroots and 8.12% for native GLES during the static drag.
+During the second drag the client committed on frame callbacks. It made
+181 commits with zero discarded on wlroots and 184 with one discarded on
+native GLES. The p95 commit-to-presentation times were 31.05 ms and
+29.77 ms respectively. These are nested feedback times. Physical KMS
+scanout and input-to-display latency still need hardware measurements.
+
 ## Incremental readback
 
 On the 320 × 240 headless smoke workload, two runs per renderer before

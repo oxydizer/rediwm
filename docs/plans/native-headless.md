@@ -260,7 +260,8 @@ its PCI vendor and device. Sustained workloads and NVIDIA GLX remain open.
 
 ## Incremental composition
 
-All three renderers keep a CPU output image. Compare the final ordered
+All three renderers allocate a CPU output image. Direct nested GLES
+frames leave it stale until a full CPU-backed repaint. Compare the final ordered
 draws in each dispatch with the last rendered scene, including image
 revisions, crop, transform, opacity and color. Rebuild the enclosing
 rectangle of the old and new affected bounds, starting with an opaque
