@@ -245,7 +245,13 @@ pub const App = struct {
         self.py = -1;
         if (self.dispatcher.pressed) |button| ui.widgets.button.setState(button, .idle);
         self.dispatcher.pressed = null;
-        if (self.initialized) self.dispatcher.pointerLeave(&self.root);
+        if (self.initialized) {
+            self.dispatcher.pointerLeave(&self.root);
+            // Pointer leave clears proximity, but retains hovered buttons.
+            // Stop lighting the key until the pointer comes back.
+            if (self.dispatcher.hovered) |button| ui.widgets.button.setState(button, .idle);
+            self.dispatcher.hovered = null;
+        }
         self.dirty = true;
     }
     pub fn cursorName(self: *App) [*:0]const u8 {
