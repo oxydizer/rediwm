@@ -33,20 +33,21 @@ def stop(process):
 def smoke(binary, app_id):
     with tempfile.TemporaryDirectory(prefix="rediwm-wayland-") as directory:
         root = Path(directory)
+        socket_name = "client-test"
         env = dict(os.environ)
         env.pop("WAYLAND_SOCKET", None)
         env.update(HOME=str(root), XDG_RUNTIME_DIR=str(root), XDG_CONFIG_HOME=str(root / "config"),
-                   XDG_CACHE_HOME=str(root / "cache"), WAYLAND_DISPLAY="client-test")
+                   XDG_CACHE_HOME=str(root / "cache"), WAYLAND_DISPLAY=socket_name)
         weston_log = root / "weston.log"
         client_log = root / "client.log"
         with weston_log.open("w") as server_output, client_log.open("w") as client_output:
             weston = subprocess.Popen(
                 ["weston", "--no-config", "--backend=headless", "--renderer=pixman",
-                 "--shell=kiosk", "--socket=calculator-test", "--idle-time=0"],
+                 "--shell=kiosk", f"--socket={socket_name}", "--idle-time=0"],
                 env=env, stdout=server_output, stderr=subprocess.STDOUT,
             )
             try:
-                wait_until((root / "client-test").is_socket, (weston,), "Weston's private socket")
+                wait_until((root / socket_name).is_socket, (weston,), "Weston's private socket")
                 client = subprocess.Popen(
                     [binary], env=dict(env, WAYLAND_DEBUG="client"),
                     stdout=client_output, stderr=subprocess.STDOUT,
