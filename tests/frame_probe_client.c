@@ -1,7 +1,8 @@
 // Probe client for frame_latency.py: commits frames and records, for each, when it
 // was committed and when the display showed it (wp_presentation feedback).
 //
-//   frame_probe_client paced|event SECONDS OUTPUT_FILE
+//   frame_probe_client paced|event|drag SECONDS OUTPUT_FILE
+// drag: a static green surface that requests a move on primary press.
 //
 // paced: animates, one commit per frame callback (a game or video player).
 // event: commits on every pointer motion over its window (drawing, dragging, a
@@ -23,6 +24,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+enum { PRIMARY_BUTTON = 0x110 };
 #define W 640
 #define H 400
 #define BUFFERS 8
@@ -49,7 +51,8 @@ static struct frame_buffer buffers[BUFFERS];
 static struct record records[MAX_RECORDS];
 static int record_count, pending_feedback;
 static clockid_t clock_id = CLOCK_MONOTONIC;
-static bool paced, mapped, running = true;
+static bool paced, dragging, mapped, running = true;
+static struct xdg_toplevel *toplevel;
 static uint64_t stop_ns;
 static int frame_number;
 
@@ -103,7 +106,9 @@ static void commit_frame(int x, int y) {
   for (int i = 0; i < BUFFERS && !b; i++)
     if (!buffers[i].busy) b = &buffers[i];
   if (!b) return;
-  draw(b->pixels, x, y);
+  if (dragging) {
+    for (int i = 0; i < W * H; i++) b->pixels[i] = 0xff00ff00;
+  } else draw(b->pixels, x, y);
   wl_surface_attach(surface, b->buffer, 0, 0);
   b->busy = true;
   wl_surface_damage_buffer(surface, 0, 0, W, H);
@@ -132,10 +137,12 @@ static void pointer_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_s
 }
 static void pointer_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
   (void)d; (void)p; (void)t;
-  if (!paced) commit_frame(wl_fixed_to_int(x), wl_fixed_to_int(y));
+  if (!paced && !dragging) commit_frame(wl_fixed_to_int(x), wl_fixed_to_int(y));
 }
 static void pointer_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) {
-  (void)d; (void)p; (void)s; (void)t; (void)b; (void)st;
+  (void)d; (void)p; (void)t;
+  if (dragging && b == PRIMARY_BUTTON && st == WL_POINTER_BUTTON_STATE_PRESSED)
+    xdg_toplevel_move(toplevel, seat, s);
 }
 static void pointer_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) {
   (void)d; (void)p; (void)t; (void)a; (void)v;
@@ -184,10 +191,11 @@ static void global_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d;
 static const struct wl_registry_listener registry_listener = {global, global_remove};
 
 int main(int argc, char **argv) {
-  if (argc != 4 || (strcmp(argv[1], "paced") && strcmp(argv[1], "event"))) {
-    fprintf(stderr, "usage: %s paced|event SECONDS OUTPUT_FILE\n", argv[0]);
+  if (argc != 4 || (strcmp(argv[1], "paced") && strcmp(argv[1], "event") && strcmp(argv[1], "drag"))) {
+    fprintf(stderr, "usage: %s paced|event|drag SECONDS OUTPUT_FILE\n", argv[0]);
     return 2;
   }
+  dragging = !strcmp(argv[1], "drag");
   paced = !strcmp(argv[1], "paced");
   double seconds = atof(argv[2]);
   display = wl_display_connect(NULL);
@@ -216,7 +224,7 @@ int main(int argc, char **argv) {
   surface = wl_compositor_create_surface(compositor);
   struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(wm, surface);
   xdg_surface_add_listener(xdg, &xdg_listener, NULL);
-  struct xdg_toplevel *toplevel = xdg_surface_get_toplevel(xdg);
+  toplevel = xdg_surface_get_toplevel(xdg);
   xdg_toplevel_add_listener(toplevel, &top_listener, NULL);
   xdg_toplevel_set_app_id(toplevel, "frame-probe");
   xdg_toplevel_set_title(toplevel, "frame probe");

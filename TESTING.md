@@ -368,6 +368,27 @@ overhang, nested picking, slide constraints and parent unmap.
 Video also enters fullscreen and restores its
 original size before timed playback.
 
+Compare a ReleaseSafe wlroots compositor and native desktops under the
+same isolated headless parent. Run from the checkout root on Linux with
+Pillow and the frame latency probe dependencies. Pass one or more native
+binaries after `--native` to compare GLES, Vulkan and Pixman.
+
+```sh
+zig build -Doptimize=ReleaseSafe --prefix zig-out/normal
+zig build -Dnative-desktop=gles -Doptimize=ReleaseSafe --prefix zig-out/drag-gles
+python3 tests/native_scene/drag_perf.py --normal zig-out/normal/bin/rediwm \
+    --native zig-out/drag-gles/bin/rediwm-native-desktop --presentation
+```
+
+The default sweep moves a static 640×400 surface at 60, 120, 240 and
+1000 motions per second on 1080p and 4K outputs. Use `--rates 120` and
+`--sizes 1280x720` for a short run. CPU percentages count one core as
+100%. Check elapsed time against the requested duration plus 80 ms of
+drain time and compare parent commits alongside CPU. A separate paced
+client reports discarded commits and p95 commit-to-presentation time
+with `--presentation`. Headless timings measure the nested pipeline only.
+Repeat runs on an otherwise idle system before comparing results.
+
 Run `make -C tests/native_scene security` with the desktop and
 `wlr_protocols.py` fixture prerequisites. It compares registry visibility
 on the main socket and two security-context listeners. It also checks
