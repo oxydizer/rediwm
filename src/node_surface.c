@@ -5,6 +5,7 @@
 #define WLR_USE_UNSTABLE
 #define WLR_PRIVATE private
 #include "node_surface.h"
+#include "surface_layout.h"
 #include "surface_feedback.h"
 #include "background_effect.h"
 #include <assert.h>
@@ -158,8 +159,6 @@ static void unmark_client_buffer(struct rediwm_buffer *scene_buffer) {
   if (buffer->private.n_ignore_locks > 0) buffer->private.n_ignore_locks--;
 }
 
-static int min(int a, int b) { return a < b ? a : b; }
-
 static void surface_reconfigure(struct rediwm_surface *scene_surface) {
   struct rediwm_buffer *scene_buffer = scene_surface->buffer;
   struct wlr_surface *surface = scene_surface->surface;
@@ -172,42 +171,33 @@ static void surface_reconfigure(struct rediwm_surface *scene_surface) {
   pixman_region32_init(&opaque);
   pixman_region32_copy(&opaque, &surface->opaque_region);
 
-  int width = state->width;
-  int height = state->height;
-
-  if (!wlr_box_empty(&scene_surface->clip)) {
-    struct wlr_box *clip = &scene_surface->clip;
-
-    int buffer_width = state->buffer_width;
-    int buffer_height = state->buffer_height;
-    width = min(clip->width, width - clip->x);
-    height = min(clip->height, height - clip->y);
-
+  const struct wlr_box *clip = &scene_surface->clip;
+  int buffer_width = state->buffer_width, buffer_height = state->buffer_height;
+  if (!wlr_box_empty(clip)) {
     wlr_fbox_transform(&src_box, &src_box, state->transform, buffer_width, buffer_height);
     wlr_output_transform_coords(state->transform, &buffer_width, &buffer_height);
-
-    src_box.x += (double)(clip->x * src_box.width) / state->width;
-    src_box.y += (double)(clip->y * src_box.height) / state->height;
-    src_box.width *= (double)width / state->width;
-    src_box.height *= (double)height / state->height;
-
-    wlr_fbox_transform(&src_box, &src_box, wlr_output_transform_invert(state->transform),
-                       buffer_width, buffer_height);
-
-    pixman_region32_translate(&opaque, -clip->x, -clip->y);
-    pixman_region32_intersect_rect(&opaque, &opaque, 0, 0, width, height);
   }
 
-  rediwm_background_effect_update(scene_surface, width, height);
-  if (width <= 0 || height <= 0) {
+  struct surface_layout layout = {
+      src_box.x, src_box.y, src_box.width, src_box.height, state->width, state->height};
+  struct surface_crop crop = {clip->x, clip->y, clip->width, clip->height};
+  bool visible = surface_layout_apply(&layout, crop, &opaque);
+  rediwm_background_effect_update(scene_surface, layout.dest_width, layout.dest_height);
+  if (!visible) {
     rediwm_buffer_set_buffer(scene_buffer, NULL);
     pixman_region32_fini(&opaque);
     return;
   }
 
+  if (!wlr_box_empty(clip)) {
+    src_box = (struct wlr_fbox){layout.x, layout.y, layout.width, layout.height};
+    wlr_fbox_transform(&src_box, &src_box, wlr_output_transform_invert(state->transform),
+                       buffer_width, buffer_height);
+  }
+
   rediwm_buffer_set_opaque_region(scene_buffer, &opaque);
   rediwm_buffer_set_source_box(scene_buffer, &src_box);
-  rediwm_buffer_set_dest_size(scene_buffer, width, height);
+  rediwm_buffer_set_dest_size(scene_buffer, layout.dest_width, layout.dest_height);
   rediwm_buffer_set_transform(scene_buffer, state->transform);
   rediwm_buffer_sync_surface_color(scene_buffer, surface);
 
