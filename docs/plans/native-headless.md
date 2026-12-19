@@ -124,6 +124,42 @@ busy indication. This compact menu currently lacks live catalog refresh,
 history, settings results and the production window cards. The settings
 host, notification area, built-in authentication and login integration are outstanding.
 
+## Build the standalone applications
+
+`-Dnative-apps=true` adds the existing desktop applications, their localized
+launchers, media and terminal helpers, theme packs, wallpapers and related
+licenses. A private build that will run directly from its output directory
+needs matching runtime and staging prefixes.
+
+```sh
+umask 077
+prefix="$PWD/zig-out/native-suite"
+zig build -Dnative-desktop=pixman -Dnative-apps=true \
+  -Dinstall-prefix="$prefix" --prefix "$prefix"
+```
+
+With the private parent running in the same isolated environment,
+`zig build run` also accepts those options. For example, in that environment
+run the staged desktop with the parent and child socket names after `--`.
+
+```sh
+zig build run -Dnative-desktop=pixman -Dnative-apps=true \
+  -Dinstall-prefix="$prefix" --prefix "$prefix" -- native-parent native-inner
+```
+
+The `programs` file lists the executables in the prefix. Keep the prefix
+separate from the normal build to avoid leftover programs from other
+options. Never pass this experimental tree to the session installer.
+
+The native desktop and app builds return before the production compositor
+and its wlroots module are created. This bundle requires the normal app
+dependencies, including FFmpeg, libva, libarchive, Poppler GLib, Pango,
+readline, patch and the Zig dependencies. Transfers is off by default.
+The bundle omits the production session, display manager, portal settings
+and service configuration. A native launch should use private user data
+and a private parent as described above. Keep the normal install prefix
+and session selection unchanged.
+
 ## Rootless Xwayland handoff
 
 `-Dnative-xwayland=true` adds libxcb and XCB Composite to the independent
@@ -486,7 +522,7 @@ modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with independent app packaging, shell layers, lock authentication,
+wlroots. Continue with shell layers, lock authentication,
 X11 session startup and selections, and per-output scale and presentation. Compare desktop workloads in isolated
 sessions before enabling native session launch. Keep the default and
 fallback in place until physical sign-off.

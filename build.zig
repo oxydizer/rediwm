@@ -197,28 +197,64 @@ pub fn build(b: *std.Build) void {
     app_kit_mod.addImport("c_gfx", c_headers.gfx);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
 
-    if (b.option(enum { pixman, gles }, "native-desktop", "Build only the opt-in nested desktop with this renderer")) |renderer| {
+    const native_renderer = b.option(enum { pixman, gles }, "native-desktop", "Build the independent desktop with this renderer");
+    const ctx: Context = .{
+        .b = b,
+        .layout = layout,
+        .target = target,
+        .optimize = optimize,
+        .use_llvm = use_llvm,
+        .wlroots_prefix = wlroots_prefix,
+        // Files hides Transfers (src/files/app_torrents.zig `enabled`), so the helper is
+        // unused for now. Off on FreeBSD, where its libtorrent, glib and peer-credential
+        // code is not ported (docs/plans/freebsd.md).
+        .transfers = b.option(bool, "transfers", "Build and install the torrent transfers helper (off by default on FreeBSD and in native builds)") orelse (native_renderer == null and target.result.os.tag != .freebsd),
+        // rediwm-session and rediwm-dm still run on signalfd, epoll, pidfd and Linux VT ioctls; the FreeBSD
+        // port starts the compositor from the console (docs/plans/freebsd.md, D2 and phase 2).
+        .display_manager = b.option(bool, "display-manager", "Build and install rediwm-dm (default: on, except on FreeBSD)") orelse (native_renderer == null and target.result.os.tag != .freebsd),
+        .login_session = b.option(bool, "login-session", "Build and install rediwm-session (default: on, except on FreeBSD)") orelse (native_renderer == null and target.result.os.tag != .freebsd),
+        .i18n_tool = i18n_tool,
+        .wayland = wayland,
+        .xkbcommon = xkbcommon,
+        .pixman = pixman,
+        .i18n_mod = i18n_mod,
+        .ui_mod = ui_mod,
+        .app_kit_mod = app_kit_mod,
+        .dbus_mod = dbus_mod,
+        .platform_mod = platform_mod,
+        .config_mod = config_mod,
+        .c = c_headers,
+        .memory_mod = memory_mod,
+        .trace_mod = trace_mod,
+        .key_file_mod = key_file_mod,
+    };
+
+    if (native_renderer) |renderer| {
         const desktop_module = b.createModule(.{
             .root_source_file = b.path("src/native_desktop.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
         });
+        ctx.commonImports(desktop_module);
         desktop_module.addImport("key_file", key_file_mod);
-        desktop_module.addImport("ui", ui_mod);
         desktop_module.addImport("app_kit", app_kit_mod);
         desktop_module.addImport("wayland", wayland);
-        desktop_module.addImport("i18n", i18n_mod);
-        desktop_module.addImport("config", config_mod);
         desktop_module.addImport("dbus", dbus_mod);
-        desktop_module.addImport("memory", memory_mod);
-        desktop_module.addImport("platform", platform_mod);
-        desktop_module.addImport("install_paths", layout.options);
-        desktop_module.addImport("c", c_headers.libc);
-        desktop_module.addImport("c_gfx", c_headers.gfx);
         desktop_module.addImport("c_png", c_headers.png);
         desktop_module.addImport("xkbcommon", xkbcommon);
         @import("build/native.zig").add(b, desktop_module, renderer == .gles, use_llvm);
+        if (b.option(bool, "native-apps", "Include standalone RediWM applications in the native prefix") orelse false) {
+            _ = apps.add(ctx, video_build.add(ctx).install_step);
+            player_build.add(ctx);
+            data.wallpapers(b);
+            installThemes(b);
+        }
+        const run_native = runCommand(b);
+        run_native.addFileArg(support.installed(.bin, "rediwm-native-desktop"));
+        run_native.addPassthruArgs();
+        b.step("run", "Run the native desktop (pass PARENT native-NAME after --)").dependOn(&run_native.step);
+        @import("build/install_paths.zig").writeProgramList(b);
         return;
     }
 
@@ -251,15 +287,7 @@ pub fn build(b: *std.Build) void {
 
     const wlroots = wlr_facade;
 
-    inline for (installed_themes) |id| {
-        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/themes/" ++ id ++ ".toml"), .prefix, "share/rediwm/themes/" ++ id ++ "/theme.toml").step);
-    }
-    inline for (.{ "blackout", "gold" }) |id| b.getInstallStep().dependOn(&b.addInstallDirectory(.{
-        .source_dir = b.path("assets/themes/" ++ id),
-        .install_dir = .prefix,
-        .install_subdir = "share/rediwm/themes/" ++ id,
-    }).step);
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/wallpapers/wallpaper-gold.png"), .prefix, "share/rediwm/themes/gold/wallpapers/wallpaper-gold.png").step);
+    installThemes(b);
 
     const theme_helper = b.addExecutable(.{
         .name = "rediwm-theme",
@@ -397,36 +425,11 @@ pub fn build(b: *std.Build) void {
     msg_cli.root_module.addImport("platform", platform_mod);
     b.installArtifact(msg_cli);
 
-    const ctx: Context = .{
+    const backend: @import("build/context.zig").CompositorTests = .{
         .shader_headers = shader_headers,
         .vulkan = vulkan,
-        .b = b,
-        .layout = layout,
-        .target = target,
-        .optimize = optimize,
-        .use_llvm = use_llvm,
-        .wlroots_prefix = wlroots_prefix,
-        // Files hides Transfers (src/files/app_torrents.zig `enabled`), so the helper is
-        // unused for now. Off on FreeBSD, where its libtorrent, glib and peer-credential
-        // code is not ported (docs/plans/freebsd.md).
-        .transfers = b.option(bool, "transfers", "Build and install the torrent transfers helper (default: on, except on FreeBSD)") orelse (target.result.os.tag != .freebsd),
-        // rediwm-session and rediwm-dm still run on signalfd, epoll, pidfd and Linux VT ioctls; the FreeBSD
-        // port starts the compositor from the console (docs/plans/freebsd.md, D2 and phase 2).
-        .display_manager = b.option(bool, "display-manager", "Build and install rediwm-dm (default: on, except on FreeBSD)") orelse (target.result.os.tag != .freebsd),
-        .login_session = b.option(bool, "login-session", "Build and install rediwm-session (default: on, except on FreeBSD)") orelse (target.result.os.tag != .freebsd),
-        .i18n_tool = i18n_tool,
-        .wayland = wayland,
-        .xkbcommon = xkbcommon,
-        .pixman = pixman,
         .wlroots = wlroots,
-        .i18n_mod = i18n_mod,
-        .ui_mod = ui_mod,
-        .app_kit_mod = app_kit_mod,
-        .dbus_mod = dbus_mod,
-        .platform_mod = platform_mod,
-        .config_mod = config_mod,
         .protocol_mod = protocol_mod,
-        .c = c_headers,
     };
     const video = video_build.add(ctx);
     const recorder = b.addExecutable(.{
@@ -474,7 +477,7 @@ pub fn build(b: *std.Build) void {
     session.ws_mod.addImport("key_file", key_file_mod);
     const session_supervisor = session.session_supervisor;
 
-    const zig_tests = tests.addZig(ctx, session);
+    const zig_tests = tests.addZig(ctx, session, backend);
     const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
     b.step("test-key-file", "Test INI, desktop entries and MIME associations").dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_key_file_tests.step);
@@ -497,53 +500,49 @@ pub fn build(b: *std.Build) void {
     const dbus_service = zig_tests.dbus_service;
     const polkit_service = zig_tests.polkit_service;
 
-    inline for (.{ compositor.root_module, ui_tests_module, files.root_module, files_tests.root_module, images.root_module, images_tests.root_module }) |module| {
+    inline for (.{ compositor.root_module, ui_tests_module, files_tests.root_module, images_tests.root_module }) |module| {
         module.addImport("key_file", key_file_mod);
     }
 
-    const app_modules = .{
-        files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module,
-        monitor.root_module, calculator.root_module, widget_factory.root_module, theme_editor.root_module, clock.root_module, rediterm.root_module,
-        files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module, clock_tests.root_module,
-    };
-    inline for (app_modules) |module| {
-        module.addImport("app_kit", app_kit_mod);
-        // Hosts also rasterize app-specific content through their own C imports.
-        inline for (.{ "cairo", "librsvg-2.0", "freetype2", "harfbuzz", "fontconfig" }) |lib| module.linkSystemLibrary(lib, .{});
-    }
-    inline for (.{ clock.root_module, clock_tests.root_module }) |module| {
-        module.addImport("dbus", dbus_mod);
-        inline for (.{ "wayland-server", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
-    }
-    inline for (app_modules ++ .{ compositor.root_module, ui_tests_module, ipc_tests_module, protocol_mod, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, dbus_tests.root_module }) |module| {
-        module.addImport("install_paths", layout.options);
-        module.addImport("trace", trace_mod);
-        module.addImport("ui", ui_mod);
-        module.addImport("i18n", i18n_mod);
-        module.addImport("config", config_mod);
-        module.addImport("memory", memory_mod);
-        module.addImport("platform", platform_mod);
-        module.addImport("c", c_headers.libc);
-        module.addImport("c_gfx", c_headers.gfx);
+    inline for (.{ files_tests, images_tests, editor_tests, pdf_tests, clock_tests }) |suite| ctx.appImports(suite.root_module);
+    ctx.clockImports(clock_tests.root_module);
+    inline for (.{ compositor.root_module, ui_tests_module, ipc_tests_module, protocol_mod, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, dbus_tests.root_module }) |module| {
+        ctx.commonImports(module);
     }
     inline for (.{ compositor.root_module, ui_tests_module, dbus_tests.root_module, dbus_service.root_module, polkit_service.root_module, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, files_tests.root_module }) |module| {
         module.addImport("dbus", dbus_mod);
     }
 
-    tests.addC(ctx, zig_tests.test_step);
+    tests.addC(ctx, zig_tests.test_step, backend);
 
-    // Autostart looks up `rediwm-desktop` / `rediwm-files` on PATH. Run the
-    // cached artifact with the installed bin directory first on PATH.
-    const run_cmd = b.addSystemCommand(&.{ "sh", "-c", "PATH=\"$0:$PATH\" exec \"$@\"" });
-    run_cmd.addDirectoryArg(support.installed(.bin, ""));
+    const run_cmd = runCommand(b);
     run_cmd.addArtifactArg(compositor);
     // The development run target is always nested in the current Wayland session.
     run_cmd.setEnvironmentVariable("WLR_BACKENDS", "wayland");
     run_cmd.setEnvironmentVariable("WLR_WL_OUTPUTS", "1");
-    run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();
     const run_step = b.step("run", "Run the nested compositor (pass a client command after --)");
     run_step.dependOn(&run_cmd.step);
     // Last: it lists every executable registered above.
     @import("build/install_paths.zig").writeProgramList(b);
+}
+
+fn installThemes(b: *std.Build) void {
+    inline for (installed_themes) |id| {
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/themes/" ++ id ++ ".toml"), .prefix, "share/rediwm/themes/" ++ id ++ "/theme.toml").step);
+    }
+    inline for (.{ "blackout", "gold" }) |id| b.getInstallStep().dependOn(&b.addInstallDirectory(.{
+        .source_dir = b.path("assets/themes/" ++ id),
+        .install_dir = .prefix,
+        .install_subdir = "share/rediwm/themes/" ++ id,
+    }).step);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/wallpapers/wallpaper-gold.png"), .prefix, "share/rediwm/themes/gold/wallpapers/wallpaper-gold.png").step);
+}
+
+fn runCommand(b: *std.Build) *std.Build.Step.Run {
+    // Autostart and desktop entries can resolve sibling applications on PATH.
+    const run_cmd = b.addSystemCommand(&.{ "sh", "-c", "PATH=\"$0:$PATH\" exec \"$@\"" });
+    run_cmd.addDirectoryArg(support.installed(.bin, ""));
+    run_cmd.step.dependOn(b.getInstallStep());
+    return run_cmd;
 }

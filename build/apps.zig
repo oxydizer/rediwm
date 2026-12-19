@@ -234,6 +234,10 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     share_picker.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
+    inline for (.{ files, images }) |app| app.root_module.addImport("key_file", ctx.key_file_mod);
+    inline for (.{ files, images, editor, pdf, share_picker, monitor, calculator, widget_factory, theme_editor, clock, rediterm }) |app|
+        ctx.appImports(app.root_module);
+    ctx.clockImports(clock.root_module);
     return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
 

@@ -212,9 +212,14 @@ On Arch Linux with the native development packages, Bubblewrap, enabled
 user namespaces and the Zig dependencies already in `zig-pkg`, run
 `make -C tests/native_scene clean-build`. This test reads local package
 manifests with `pacman -Qlq`. It builds ten independent variants and
-exercises the eight base variants in an empty filesystem with fresh build caches and no wlroots
+exercises the eight base variants in an empty filesystem with fresh build
+caches and no wlroots
 headers, libraries or pkg-config files. The ELF interpreter checks the
-runtime dependency closure of each artifact. No graphics driver or
+runtime dependency closure of each artifact, including every ELF file in
+the standalone application bundle. It checks the program manifest and every
+desktop entry. Calculator and Editor must paint and disconnect under the
+native desktop. Under the simulated managed seat, the bundled Editor
+must save text entered through libinput. No graphics driver or
 desktop session is exposed. GLES falls back to Pixman here, so run the
 hardware GLES tests separately.
 
@@ -331,6 +336,13 @@ window pixels. The taskbar control is checked under contrasting themes.
 A held capture flip verifies lock revocation before client publication.
 The KMS fixture holds one controller's flip and checks that
 `locked` waits for it, then checks every pixel after the lock client exits.
+
+Run `make -C tests/native_scene apps` after a normal Debug build. The
+target builds the standalone application bundle into its own prefix,
+starts it through `zig build run` and uses the generated Calculator entry from both the desktop and
+Start, and exercises its Files, Editor and Video executables. Only the
+outer comparison compositor comes from the production build. Use
+`make -C tests/native_scene apps-build` for the independent build alone.
 
 Run `make -C tests/native_scene xwayland` with Xwayland, Bubblewrap,
 user namespaces and libxcb including Composite. A private X listener,

@@ -15,6 +15,7 @@ from ipc_client import IPCClient, stop_process
 
 out = Path(sys.argv[1]).resolve()
 desktop_binary = Path(sys.argv[sys.argv.index("--desktop") + 1]).resolve() if "--desktop" in sys.argv else None
+binaries = desktop_binary.parent if "--bundled" in sys.argv else out.parent / "bin"
 app = "rediwm-native-desktop" if desktop_binary else "rediwm-native-nested"
 child = "native-inner"
 
@@ -28,9 +29,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/no-system-bus",
                XDG_RUNTIME_DIR=runtime, TMPDIR=runtime)
 
-    def launch(args, *, stderr=None, pass_fds=(), **extra):
+    def launch(args, *, stderr=None, pass_fds=(), cwd=None, **extra):
         process = stack.enter_context(subprocess.Popen(
-            args, env=dict(env, **extra), pass_fds=pass_fds, stderr=stderr, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+            args, env=dict(env, **extra), cwd=cwd, pass_fds=pass_fds, stderr=stderr, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
         stack.callback(stop_process, process)
         return process
 
@@ -44,10 +45,15 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         catalog = root / "data/applications"
         catalog.mkdir(parents=True)
         env["XDG_DATA_DIRS"] = str(root / "empty")
-        binary = out.parent / "bin/rediwm-calculator"
-        (catalog / "rediwm-calculator.desktop").write_text(
-            '[Desktop Entry]\nType=Application\nName=Calculator\n'
-            f'Exec="{binary}"\n')
+        binary = binaries / "rediwm-calculator"
+        entry = catalog / "rediwm-calculator.desktop"
+        if "--bundled" in sys.argv:
+            installed = binaries.parent / "share/applications" / entry.name
+            assert f"Exec={binary}" in installed.read_text().splitlines(), installed
+            entry.write_bytes(installed.read_bytes())
+        else:
+            entry.write_text('[Desktop Entry]\nType=Application\nName=Calculator\n'
+                             f'Exec="{binary}"\n')
         env.update(REDIWM_DESKTOP_BUILTINS="0", XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
     if "--security" in sys.argv:
@@ -74,9 +80,17 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         server = launch(command, WAYLAND_DISPLAY="unused", REDIWM_SESSION_FD=str(endpoint.fileno()),
                         pass_fds=(endpoint.fileno(),))
         endpoint.close()
+    elif "--build-run" in sys.argv:
+        assert "--bundled" in sys.argv and desktop_binary
+        prefix = binaries.parent
+        command = ["zig", "build", "run", "-Dnative-desktop=pixman", "-Dnative-apps=true",
+                   f"-Dinstall-prefix={prefix}", "--prefix", prefix, "--", parent, child]
+        cache = os.environ.get("ZIG_GLOBAL_CACHE_DIR", str(Path.home() / ".cache/zig"))
+        server = launch(command, WAYLAND_DISPLAY="unused", ZIG_GLOBAL_CACHE_DIR=cache,
+                        cwd=Path(__file__).resolve().parents[2])
     else:
         server = launch(command, WAYLAND_DISPLAY="unused")
-    assert select.select([server.stdout], [], [], 5)[0]
+    assert select.select([server.stdout], [], [], 240 if "--build-run" in sys.argv else 5)[0]
     assert server.stdout.readline().strip() == "ready " + child
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
@@ -149,7 +163,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     # Taking focus out of the nested window must suspend delivery, then
     # restore that child even though a newer surface is above it.
     before_sibling = len(client.events)
-    sibling = launch([out.parent / "bin/rediwm-calculator"], WAYLAND_DISPLAY=parent)
+    sibling = launch([binaries / "rediwm-calculator"], WAYLAND_DISPLAY=parent)
     ipc.wait_for("window_mapped", app_id="rediwm-calculator")
     client.expect("blur")
     ipc.key_down_up(9)
@@ -184,9 +198,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                 for pixel in ipc.sample_pixels(box["x"] + 308, box["y"] + y, 40, 24)["pixels"]]
 
     wait_for(lambda: len(set(display())) == 1, "client did not clear", timeout=3)
-    binary = out.parent / "bin/rediwm-calculator"
+    binary = binaries / "rediwm-calculator"
     if desktop_binary:
-        entry = desktop.launch_calculator(ipc, identity, root, binary)
+        entry = desktop.launch_calculator(ipc, identity, root)
     else:
         calculator = launch([binary], WAYLAND_DISPLAY=child)
     wait_for(lambda: len(set(display())) > 1, "Calculator did not paint", timeout=4)
@@ -207,9 +221,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         ipc.key_down_up(16)
         ipc.key(29, False)
         wait_for(lambda: len(set(display())) == 1, "Start-launched Calculator did not close", timeout=5)
-        desktop.exercise_clipboard(ipc, identity, root, launch, child, out.parent / "bin/rediwm-editor")
-        desktop.exercise_activation(ipc, identity, root, launch, child, out.parent / "bin")
-        desktop.exercise_ime(ipc, identity, root, launch, child, parent, out.parent / "bin")
+        desktop.exercise_clipboard(ipc, identity, root, launch, child, binaries / "rediwm-editor")
+        desktop.exercise_activation(ipc, identity, root, launch, child, binaries)
+        desktop.exercise_ime(ipc, identity, root, launch, child, parent, binaries)
         if "--toolkits" in sys.argv:
             import toolkits
             toolkits.exercise(ipc, identity, root, launch, child)
@@ -224,7 +238,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         interop.popups(launch, root, child, ipc, box, identity if desktop_binary else None)
         interop.presentation(launch, root, child, out)
         interop.pixels(launch, root, child, ipc, box)
-        interop.video(launch, root, child, ipc, box, out.parent / "bin/rediwm-video", identity if desktop_binary else None)
+        interop.video(launch, root, child, ipc, box, binaries / "rediwm-video", identity if desktop_binary else None)
     if "--dmabuf" in sys.argv[2:]:
         import interop
         interop.dmabuf(launch, root, child, ipc, box)

@@ -15,12 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 HEADERS = """glibc linux-api-headers wayland pixman libffi libglvnd libdrm seatd libinput systemd-libs
 wayland-protocols cairo fontconfig freetype2 glib2 glib2-devel gdk-pixbuf2
 harfbuzz libjpeg-turbo libpng librsvg libwebp libxkbcommon libx11 xorgproto
-zlib libxcb""".split()
+zlib libxcb ffmpeg libva pango poppler-glib poppler readline libarchive fribidi""".split()
 TOOLS = """cc gcc as ld ar ranlib zig python3 bash sh make pkg-config
-wayland-scanner wayland-info mkdir readelf env""".split()
+wayland-scanner wayland-info mkdir readelf env patch""".split()
 LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm seat input udev rsvg-2
 gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp
-gio-2.0 gobject-2.0 glib-2.0 xcb xcb-composite""".split()
+gio-2.0 gobject-2.0 glib-2.0 xcb xcb-composite archive avformat avcodec avutil swscale swresample
+va va-drm poppler-glib readline pango-1.0 pangocairo-1.0""".split()
 TOOLCHAIN = """lib/zig lib/gcc lib/python3.* share/wayland-protocols share/wayland
 share/fonts share/xkeyboard-config-* share/X11/locale lib/glib-2.0 lib/*.o lib/libc_nonshared.a lib/libc.so lib/libm.so
 lib/libmvec.so* lib/libpthread.a lib/libdl.a lib/libutil.a lib/libresolv.so*
@@ -86,25 +87,50 @@ def verify():
             raise RuntimeError(f"Unexpected wlroots path matching {pattern}")
     if subprocess.run(["pkg-config", "--exists", "wlroots-0.20"]).returncode == 0:
         raise RuntimeError("Found wlroots through pkg-config")
+    subprocess.run(["make", "-C", "tests/native_scene", "apps-build"], check=True)
     subprocess.run(["make", "-C", "tests/native_scene", "desktop"], check=True)
+    subprocess.run(["python3", "tests/native_scene/smoke.py", "zig-out/native-scene", "--nested",
+                    "--desktop", "zig-out/native-suite/bin/rediwm-native-desktop", "--bundled"], check=True)
     subprocess.run(["make", "-C", "tests/native_scene", "renderer=gles",
                     "out=../../zig-out/native-gles", "nested"], check=True)
-    subprocess.run(["make", "-C", "tests/native_scene", "kms"], check=True)
+    subprocess.run(["make", "-C", "tests/native_scene", "kms",
+                    "editor=../../zig-out/native-suite/bin/rediwm-editor"], check=True)
     subprocess.run(["make", "-C", "tests/native_scene", "xwayland-build"], check=True)
+    suite = Path("zig-out/native-suite")
+    programs = (suite / "programs").read_text().splitlines()
+    assert programs == sorted(item.name for item in (suite / "bin").iterdir()), programs
+    assert "rediwm" not in programs and "rediwm-session" not in programs, programs
+    for entry in (suite / "share/applications").glob("*.desktop"):
+        executable, = [line[5:].split()[0] for line in entry.read_text().splitlines() if line.startswith("Exec=")]
+        assert Path(executable).parent == (suite / "bin").resolve() and Path(executable).is_file(), entry
+    loader = interpreter(suite / "bin/rediwm-native-desktop")
+    for artifact in sorted(suite.rglob("*")):
+        if artifact.is_file():
+            with artifact.open("rb") as stream:
+                if stream.read(4) == b"\x7fELF":
+                    verify_dependencies(artifact, loader)
     for renderer, directory in (("pixman", "native-scene"), ("gles", "native-gles")):
         for binary in (f"{directory}/rediwm-native-headless", f"{directory}/rediwm-native-nested",
                        f"native-desktop-{renderer}/bin/rediwm-native-desktop",
                        f"native-x11-{renderer}/bin/rediwm-native-desktop",
                        f"native-kms-{renderer}/bin/rediwm-native-desktop"):
             artifact = Path("zig-out") / binary
-            headers = output("readelf", "-lW", artifact)
-            loader = re.search(r"Requesting program interpreter: (/[^\]]+)\]", headers)
-            if not loader:
-                raise RuntimeError(f"No ELF loader for {artifact}")
-            linked = output(loader[1], "--list", artifact)
-            if "wlroots" in linked.lower() or "not found" in linked:
-                raise RuntimeError(linked)
-            print(f"Verified dynamic dependencies for {artifact}")
+            verify_dependencies(artifact, interpreter(artifact))
+
+
+def interpreter(artifact):
+    headers = output("readelf", "-lW", artifact)
+    loader = re.search(r"Requesting program interpreter: (/[^\]]+)\]", headers)
+    if not loader:
+        raise RuntimeError(f"No ELF loader for {artifact}")
+    return loader[1]
+
+
+def verify_dependencies(artifact, loader):
+    linked = output(loader, "--list", artifact)
+    if "wlroots" in linked.lower() or "not found" in linked:
+        raise RuntimeError(linked)
+    print(f"Verified dynamic dependencies for {artifact}")
 
 
 if __name__ == "__main__":

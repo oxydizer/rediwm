@@ -40,13 +40,7 @@ pub fn add(ctx: Context) void {
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(configured, .prefix, "share/rediwm/" ++ name).step);
     }
 
-    // Wallpapers, found at runtime through share/rediwm/wallpapers next to
-    // the binaries (wallpapers.zig); `[compositor] wallpaper` picks one.
-    b.installDirectory(.{
-        .source_dir = b.path("assets/wallpapers"),
-        .install_dir = .prefix,
-        .install_subdir = "share/rediwm/wallpapers",
-    });
+    wallpapers(b);
 
     // Xcursor themes rendered from the vendored phinger-cursors SVGs. They
     // land in share/icons next to the binaries; the compositor adds that
@@ -105,5 +99,15 @@ pub fn add(ctx: Context) void {
         .source_dir = splash_themes,
         .install_dir = .prefix,
         .install_subdir = "share/plymouth/themes",
+    });
+}
+
+pub fn wallpapers(b: *std.Build) void {
+    // Wallpapers, found at runtime through share/rediwm/wallpapers next to
+    // the binaries (wallpapers.zig); `[compositor] wallpaper` picks one.
+    b.installDirectory(.{
+        .source_dir = b.path("assets/wallpapers"),
+        .install_dir = .prefix,
+        .install_subdir = "share/rediwm/wallpapers",
     });
 }

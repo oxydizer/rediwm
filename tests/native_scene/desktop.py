@@ -68,6 +68,17 @@ def check(binary, path, env, launch, send, expect):
     assert client.wait(timeout=5) == 0
     wait_for(lambda: exposed() == empty.tobytes(), "desktop did not recover on unmap", timeout=3)
     wait_for(lambda: background_rows() == rows, "taskbar moved after client unmap", timeout=3)
+    if "--bundled" in sys.argv:
+        # No outer compositor, host PATH launcher or test input is needed.
+        # Observe the application through the independent parent's output.
+        for name in ("rediwm-calculator", "rediwm-editor"):
+            process = launch(str(binary.with_name(name)), None)
+            wait_for(painted, f"{name} did not paint over the wallpaper", timeout=6)
+            assert process.poll() is None, (name, process.returncode)
+            process.terminate()
+            process.wait(timeout=5)
+            wait_for(lambda: exposed() == empty.tobytes(), f"{name} left stale pixels", timeout=5)
+        print("Bundled Calculator and Editor passed: native display, paint and disconnect")
     # Allow the chip removal and final child frame callback to reach the parent.
     time.sleep(0.15)
     before = path.stat()
@@ -152,12 +163,11 @@ def exercise_input(ipc, identity, client, root, launch, parent):
     print("Native desktop input passed: background focus, selection, composed F2 rename and rescan")
 
 
-def launch_calculator(ipc, identity, root, binary):
+def launch_calculator(ipc, identity, root):
     # Populate a private desktop with exactly one controlled application.
     # Publish the complete, executable entry atomically before selecting it.
     entry = root / "rediwm-calculator.desktop"
-    entry.write_text('[Desktop Entry]\nType=Application\nName=Calculator\n'
-                     f'Icon=accessories-calculator\nExec="{binary}"\n')
+    entry.write_bytes((root / "data/applications" / entry.name).read_bytes())
     entry.chmod(0o700)
     destination = root / "Desktop" / entry.name
     assert not any(destination.parent.iterdir())

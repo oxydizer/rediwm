@@ -1,5 +1,6 @@
 """Drive the opt-in desktop entry point with a socketpair, never a DRM node."""
 from contextlib import ExitStack
+import argparse
 import os
 from pathlib import Path
 import select
@@ -305,7 +306,43 @@ class Scanout:
         self.event("queued")  # Exercise teardown with an outstanding flip.
 
 
-def run(binary, directory, scenario, driver):
+def check_editor(display, source, launch, env, editor, root):
+    # A real app receives the simulated libinput device through the managed
+    # seat. Use protocol focus as the readiness signal and the saved file
+    # as the assertion, independent of any compositor inspection endpoint.
+    path = root / "test.txt"
+    path.write_bytes(b"")
+    trace = root / "editor.log"
+
+    def deliver(code, pressed):
+        source.sendall(struct.pack("=iii", ord("k"), code, int(pressed)))
+
+    def wait_until(condition, description):
+        deadline = time.monotonic() + 6
+        while not condition():
+            assert time.monotonic() < deadline, (description, process.poll(), trace.read_text()[-700:])
+            if select.select([display.control], [], [], .05)[0]:
+                display.event("queued")
+                display.complete()
+
+    with trace.open("w") as log:
+        process = launch([editor, path], env=dict(env, WAYLAND_DEBUG="client"), stderr=log)
+        wait_until(lambda: any("wl_keyboard" in line and ".enter(" in line
+                               for line in trace.read_text().splitlines()), "Editor keyboard focus")
+        shift, letter, control, save, close = 42, 48, 29, 31, 17
+        for modifier, code in ((shift, letter), (control, save), (control, close)):
+            deliver(modifier, True)
+            deliver(code, True)
+            deliver(code, False)
+            deliver(modifier, False)
+            if code == save:
+                wait_until(lambda: path.read_bytes() == b"B", "Editor saved shifted text")
+        wait_until(lambda: process.poll() is not None, "Editor exit")
+        assert process.returncode == 0
+        print("Native KMS Editor passed: managed keyboard, Shift+B, Ctrl+S and Ctrl+W")
+
+
+def run(binary, directory, scenario, driver, editor):
     with ExitStack() as stack:
         root = directory / scenario
         root.mkdir(mode=0o700)
@@ -395,6 +432,8 @@ def run(binary, directory, scenario, driver):
                                  lambda dx, dy: source.sendall(struct.pack("=iii", ord("m"), dx, dy)))
             pointer.process.stdin.close()
             assert pointer.process.wait(timeout=5) == 0
+            if editor:
+                check_editor(display, source, launch, env, editor, root)
             display.settle(front)
             server.terminate()
             assert server.wait(timeout=6) == 0
@@ -416,6 +455,10 @@ def run(binary, directory, scenario, driver):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--editor", type=Path)
+    parser.add_argument("binaries", nargs="+", type=Path)
+    args = parser.parse_args()
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
@@ -436,10 +479,10 @@ if __name__ == "__main__":
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
                         HERE / "kms_fixture.c", HERE / "input_fixture.c", "-o", driver, "-ldl"], check=True)
-        for name in sys.argv[1:]:
+        for name in args.binaries:
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
             for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "hotplug", "lock", "capture"):
-                run(binary, suite, scenario, driver)
+                run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, dual displays, hotplug and unwind passed")

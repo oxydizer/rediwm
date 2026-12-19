@@ -85,7 +85,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
             [out / name, *args], env=dict(env, WAYLAND_DEBUG="client") if debug else env, stderr=log, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, text=True))
         stack.callback(stop, process)
-        expect(process, message)
+        if message is not None:
+            expect(process, message)
         return process
 
     outer = launch("rediwm-native-headless", "ready " + parent, parent)

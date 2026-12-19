@@ -83,7 +83,7 @@ toolkits: desktop
 kms: smoke
 	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-kms=true --prefix zig-out/native-kms-pixman
 	cd ../.. && zig build -Dnative-desktop=gles -Dnative-kms=true --prefix zig-out/native-kms-gles
-	python3 kms.py ../../zig-out/native-kms-pixman/bin/rediwm-native-desktop \
+	python3 kms.py $(if $(editor),--editor $(editor)) ../../zig-out/native-kms-pixman/bin/rediwm-native-desktop \
 		../../zig-out/native-kms-gles/bin/rediwm-native-desktop
 
 .PHONY: security
@@ -99,3 +99,11 @@ xwayland-build:
 xwayland: nested xwayland-build
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-pixman/bin/rediwm-native-desktop --xwayland
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --xwayland
+
+.PHONY: apps-build apps
+apps-build:
+	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-apps=true -Dinstall-prefix="$$PWD/zig-out/native-suite" --prefix zig-out/native-suite
+
+apps: nested apps-build
+	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-suite/bin/rediwm-native-desktop --bundled
+	python3 outer.py $(out) --desktop ../../zig-out/native-suite/bin/rediwm-native-desktop --bundled --build-run --interop
