@@ -148,7 +148,7 @@ struct wl_buffer *nested_dma_draw(struct nested_dma *output, struct server *serv
     } else if (!next) next = target;
   }
   if (!next) return NULL;
-  if (!gpu_render(server, next->image, 0, next->repair, NULL)) goto fallback;
+  if (!gpu_render(server, next->image, 0, next->repair)) goto fallback;
   next->busy = true;
   next->repair = (struct rediwm_snap){0};
   if (!output->announced) {

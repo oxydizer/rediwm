@@ -79,6 +79,7 @@ bool compose_window(struct surface *, pixman_image_t *, struct rediwm_snap);
 uint32_t frame_time_ms(void);
 void ready(struct server *server);
 void repaint(struct server *server);
+void software_frame(struct server *server);
 int run_server(const char *socket, const struct native_output *backend);
 
 // Region and position hints travel with the commit that captures them.

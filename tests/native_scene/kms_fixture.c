@@ -2,6 +2,11 @@
 // by kms.py is a simulated card. Scanout storage is a private file.
 #define _GNU_SOURCE
 #include <assert.h>
+#include <gbm.h>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <poll.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -106,7 +111,12 @@ uint32_t drmModeConnectorGetPossibleCrtcs(int fd, const drmModeConnector *connec
 }
 
 int drmGetCap(int fd, uint64_t capability, uint64_t *value) {
-  if (fd != card || capability != DRM_CAP_TIMESTAMP_MONOTONIC) return -EINVAL;
+  if (fd != card) {
+    int (*query)(int, uint64_t, uint64_t *) = dlsym(RTLD_NEXT, "drmGetCap");
+    return query(fd, capability, value);
+  }
+  if (capability != DRM_CAP_TIMESTAMP_MONOTONIC &&
+      (capability != DRM_CAP_ADDFB2_MODIFIERS || !getenv("REDIWM_TEST_GPU_NODE"))) return -EINVAL;
   *value = 1;
   return 0;
 }
@@ -148,11 +158,73 @@ int drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t format, const uint32_
   return 0;
 }
 
+// Render nodes can allocate real scanout images without KMS privileges.
+// Only this test reads the pixels back into the simulated display.
+enum { FIRST_GPU_FB = 200 };
+static struct gbm_bo *targets[2];
+static unsigned allocated;
+static int render_fd = -1;
+
+struct gbm_device *gbm_create_device(int fd) {
+  struct gbm_device *(*create)(int) = dlsym(RTLD_NEXT, "gbm_create_device");
+  if (fd != card) return create(fd);
+  assert(getenv("REDIWM_TEST_GPU_NODE"));
+  render_fd = open(getenv("REDIWM_TEST_GPU_NODE"), O_RDWR | O_CLOEXEC);
+  assert(render_fd >= 0);
+  return create(render_fd);
+}
+
+struct gbm_bo *gbm_bo_create(struct gbm_device *device, uint32_t width, uint32_t height,
+                             uint32_t format, uint32_t flags) {
+  struct gbm_bo *(*create)(struct gbm_device *, uint32_t, uint32_t, uint32_t, uint32_t) =
+      dlsym(RTLD_NEXT, "gbm_bo_create");
+  if (render_fd < 0 || gbm_device_get_fd(device) != render_fd) return create(device, width, height, format, flags);
+  assert(allocated < 2);
+  uint64_t linear = DRM_FORMAT_MOD_LINEAR;
+  return targets[allocated++] = gbm_bo_create_with_modifiers2(device, width, height, format, &linear, 1,
+                                                             GBM_BO_USE_RENDERING);
+}
+
+int drmModeAddFB2WithModifiers(int fd, uint32_t w, uint32_t h, uint32_t format, const uint32_t ids[4],
+    const uint32_t pitches[4], const uint32_t offsets[4], const uint64_t modifiers[4], uint32_t *id, uint32_t flags) {
+  assert(fd == card && w == WIDTH && h == HEIGHT && flags == DRM_MODE_FB_MODIFIERS);
+  assert(format == DRM_FORMAT_XRGB8888 && !offsets[0] && pitches[0] >= w * 4 && !modifiers[0]);
+  assert(allocated && ids[0] == gbm_bo_get_handle(targets[allocated - 1]).u32);
+  *id = FIRST_GPU_FB + allocated;
+  return 0;
+}
+
+static unsigned inspect(unsigned fb) {
+  if (render_fd < 0 || !fb) return fb;
+  assert(fb > FIRST_GPU_FB && fb <= FIRST_GPU_FB + 2);
+  unsigned slot = fb - FIRST_GPU_FB - 1;
+  uint32_t stride = gbm_bo_get_stride(targets[slot]);
+  int fd = gbm_bo_get_fd(targets[slot]);
+  struct pollfd wait = {.fd = fd, .events = POLLIN};
+  assert(fd >= 0 && poll(&wait, 1, 3000) == 1);
+  struct dma_buf_sync access = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+  assert(ioctl(fd, DMA_BUF_IOCTL_SYNC, &access) == 0);
+  uint8_t *bytes = mmap(NULL, stride * HEIGHT, PROT_READ, MAP_SHARED, fd, 0);
+  assert(bytes != MAP_FAILED);
+  // XRGB leaves the high byte undefined. Model an opaque scanout.
+  for (int y = 0; y < HEIGHT; y++) {
+    uint32_t row[WIDTH];
+    for (int x = 0; x < WIDTH; x++) row[x] = ((uint32_t *)(bytes + y * stride))[x] | 0xff000000;
+    assert(pwrite(storage, row, sizeof row, slot * SEGMENT + y * PITCH) == sizeof row);
+  }
+  munmap(bytes, stride * HEIGHT);
+  access.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+  assert(ioctl(fd, DMA_BUF_IOCTL_SYNC, &access) == 0);
+  close(fd);
+  return FIRST_FB + slot + 1;
+}
+
 int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
                    uint32_t *connectors, int count, drmModeModeInfoPtr mode) {
   unsigned index = head(crtc);
   assert(fd == card && !x && !y && strcmp(scenario, "active"));
   if (fb) {
+    fb = inspect(fb);
     unsigned expected = configured ? (index ? CONNECTOR : CONNECTOR + 2) : CONNECTOR + index;
     assert(count == 1 && *connectors == expected && dimensions(index, mode->hdisplay, mode->vdisplay) && !front[index]);
     if (configured && !index) assert(mode->clock == 9000);
@@ -170,6 +242,7 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
 int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
   unsigned index = head(crtc);
   assert(fd == card && flags == DRM_MODE_PAGE_FLIP_EVENT && !queued[index]);
+  fb = inspect(fb);
   assert(front[index] && fb - FIRST_FB != front[index]);
   if (!strcmp(scenario, "flip")) { errno = EIO; return -1; }
   queued[index] = fb - FIRST_FB;
@@ -192,6 +265,7 @@ int drmHandleEvent(int fd, drmEventContextPtr context) {
 
 int drmModeRmFB(int fd, uint32_t fb) {
   assert(fd == card && !front[0] && !front[1] && !queued[0] && !queued[1]);
+  if (fb > FIRST_GPU_FB) return 0;
   unsigned bit = 1u << (fb - FIRST_FB);
   assert(registered & bit);
   registered &= ~bit;
@@ -202,7 +276,11 @@ int drmModeDestroyDumbBuffer(int fd, uint32_t handle) {
   unsigned bit = 1u << handle;
   assert(fd == card && (live & bit) && !(registered & bit));
   live &= ~bit;
-  if (!live) event("released", registered);
+  if (!live) {
+    if (getenv("REDIWM_TEST_GPU_NODE")) assert(render_fd >= 0 && allocated == 2);
+    if (render_fd >= 0) close(render_fd);
+    event("released", registered);
+  }
   return 0;
 }
 

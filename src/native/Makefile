@@ -28,6 +28,7 @@ native_objects += $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/sync.o: $(out)/syncobj-server.h
 $(out)/dmabuf.o: ../platform/dmabuf_sync.h $(out)/linux-dmabuf-server.h
+$(out)/kms.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
 $(out)/server.o $(out)/damage.o $(out)/nested.o $(out)/direct_input.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
 $(out)/server.o $(out)/damage.o $(out)/nested.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
 $(out)/gles.o: ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
@@ -150,6 +151,10 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 
 ifeq ($(kms),1)
 kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o
+ifneq ($(renderer),pixman)
+kms_objects += $(out)/kms_gpu.o
+$(out)/kms_gpu.o $(out)/kms.o: kms_gpu.h dmabuf.h
+endif
 $(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat libinput libudev xkbcommon wayland-client) -c $< -o $@
 endif

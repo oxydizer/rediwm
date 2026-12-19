@@ -14,7 +14,6 @@ struct dma_layout {
 struct gpu_image;
 struct dma_formats;
 struct gbm_bo;
-struct direct_cursor;
 
 // An attachment outlives the client's proxy. Only SHM images cache a GL
 // name directly. Imported storage belongs to the shared GPU image.
@@ -44,5 +43,4 @@ const char *gpu_enumerate(struct graphics *, struct dma_formats *);
 struct gpu_image *gpu_import(struct graphics *, const struct dma_layout *, bool target);
 void gpu_drop(struct gpu_image *);
 bool gpu_materialize(pixman_image_t *);
-bool gpu_render(struct server *, struct gpu_image *, unsigned head, struct rediwm_snap repair,
-                const struct direct_cursor *);
+bool gpu_render(struct server *, struct gpu_image *, unsigned head, struct rediwm_snap repair);

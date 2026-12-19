@@ -450,7 +450,7 @@ class Scanout:
         first = Observer(launch([OUT / "native-scene/client", "base"], env=env))
         first.expect("mapped")
         queued = self.event("queued")
-        assert front != queued and self.pixel(queued, 2, 1) == 0xff000203
+        assert front != queued and self.pixel(queued, 2, 1) == 0xff000203, (front, queued, hex(self.pixel(queued, 2, 1)))
         pending = self.image(queued)
         first.process.stdin.write("f")
         first.process.stdin.flush()
@@ -640,6 +640,10 @@ def run(binary, directory, scenario, driver, editor):
         if scenario in ("sleep", "login"):
             import sleep
             lines, reports = sleep.prepare(root, launch, env, driver_env, stack, descriptors, scenario)
+        if scenario == "gpu":
+            node = str(args.gpu.resolve(strict=True))
+            assert node.startswith("/dev/dri/renderD")
+            driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
         server = launch([binary, *backend, child], env=driver_env, pass_fds=descriptors)
         device.close()
 
@@ -702,6 +706,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--editor", type=Path)
     parser.add_argument("--power", action="store_true")
+    parser.add_argument("--gpu", type=Path, help="Allocate scanout on a render node in the simulated KMS fixture")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
@@ -725,11 +730,15 @@ if __name__ == "__main__":
         driver = tmp / "kms_fixture.so"
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
-                        HERE / "kms_fixture.c", HERE / "input_fixture.c", "-o", driver, "-ldl"], check=True)
+                        HERE / "kms_fixture.c", HERE / "input_fixture.c", "-o", driver, "-ldl", "-lgbm"], check=True)
         for name in args.binaries:
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
+            if args.gpu:
+                run(binary, suite, "gpu", driver, None)
+                print(f"{binary}: GPU-backed delayed page flips and pixel checks passed")
+                continue
             if args.power:
                 for scenario in ("sleep", "login"):
                     run(binary, suite, scenario, driver, None)

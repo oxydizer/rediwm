@@ -75,7 +75,7 @@ bool compose_window(struct surface *window, pixman_image_t *target, struct rediw
   return true;
 }
 
-static void software_frame(struct server *server) {
+void software_frame(struct server *server) {
   uint32_t *pixels = pixman_image_get_data(server->output);
   int stride = pixman_image_get_stride(server->output) / 4;
   struct rediwm_snap area = server->damage;

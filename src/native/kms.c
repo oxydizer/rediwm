@@ -16,6 +16,9 @@
 #include "desktop.h"
 #include "direct_input.h"
 #include "kms_connectors.h"
+#ifdef REDIWM_NATIVE_GPU
+#include "kms_gpu.h"
+#endif
 #include "seat.h"
 #include "presentation-protocol-server.h"
 
@@ -32,6 +35,8 @@ struct controller {
   unsigned index;
   struct kms_path path;
   struct scanout buffers[2];
+  struct kms_gpu *gpu;
+  bool gpu_front, gpu_pending, bypass, disabled;
   pixman_image_t *previous, *rotated;
   pixman_transform_t to_device;
   struct rediwm_snap repair, pending_damage;
@@ -50,7 +55,7 @@ struct kms {
   struct direct_input *input;
   const char *path;
   int device_id;
-  bool requested, started;
+  bool requested, started, cpu_stale;
   int fd;
   struct controller outputs[MAX_HEADS];
   unsigned count;
@@ -165,6 +170,55 @@ static bool prepare_scanout(struct controller *output, struct scanout *buffer,
   return true;
 }
 
+#ifdef REDIWM_NATIVE_GPU
+static bool use_gpu(struct controller *output) {
+  return output->gpu && !output->disabled && !output->kms->server->locker;
+}
+
+static bool render_direct(struct server *server) {
+  struct kms *kms = server->backend->data;
+  bool direct = kms->count && kms->fd >= 0;
+  for (unsigned i = 0; i < kms->count; i++)
+    if (!use_gpu(&kms->outputs[i]) || capture_requested(server, i)) direct = false;
+  if (kms->cpu_stale && !direct) server->damage = full_frame(server);
+  kms->cpu_stale = direct;
+  return direct;
+}
+
+static bool submit_fb(struct controller *output, uint32_t fb) {
+  if (!fb) return false;
+  struct kms_path *path = &output->path;
+  int fd = output->kms->fd;
+  if (!output->enabled)
+    return !drmModeSetCrtc(fd, path->crtc, fb, 0, 0, &path->connector, 1, &path->timing);
+  return !drmModePageFlip(fd, path->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT, output);
+}
+
+static bool try_gpu(struct controller *output, const struct direct_cursor *cursor) {
+  struct server *server = output->kms->server;
+  unsigned slot = 1 - output->front;
+  bool hardware = kms_cursor_update(output->gpu, cursor);
+  if (!hardware && !kms_cursor_hide(output->gpu)) return false;
+  if (hardware && output->enabled && !capture_requested(server, output->index)) {
+    uint32_t client = kms_client_frame(output->gpu, slot);
+    if (submit_fb(output, client)) {
+      output->bypass = true;
+      return true;
+    }
+    kms_gpu_release(output->gpu, slot);
+  }
+  uint32_t fb = kms_gpu_frame(output->gpu, slot, hardware ? NULL : cursor);
+  if (submit_fb(output, fb)) return true;
+  output->disabled = true;
+  if (output->kms->cpu_stale) {
+    server->damage = full_frame(server);
+    software_frame(server);
+    output->kms->cpu_stale = false;
+  }
+  return false;
+}
+#endif
+
 static bool submit_output(struct controller *output) {
   struct kms *kms = output->kms;
   struct server *server = kms->server;
@@ -176,7 +230,8 @@ static bool submit_output(struct controller *output) {
   struct rediwm_snap damage = {0, 0, box.width, box.height};
   if (output->enabled) {
     if (!sample_feedback(server, &output->feedback, output->index)) return false;
-    damage = output_damage(pixman_image_get_data(output->previous), server->output, box, output->pending_damage);
+    if (output->gpu_front || kms->cpu_stale) damage = output->pending_damage;
+    else damage = output_damage(pixman_image_get_data(output->previous), server->output, box, output->pending_damage);
     output->pending_damage = (struct rediwm_snap){0};
     uint64_t epoch = lock_ticket(server);
     if (!damage.width && same_cursor(output->buffers[output->front].cursor, cursor.stamp) &&
@@ -185,17 +240,31 @@ static bool submit_output(struct controller *output) {
         !capture_requested(server, output->index)) return true;
   }
 
-  if (!prepare_scanout(output, buffer, &cursor, damage)) return false;
+  output->bypass = false;
+#ifdef REDIWM_NATIVE_GPU
+  output->gpu_pending = use_gpu(output) && try_gpu(output, &cursor);
+  if (server->failed) return false;
+  if (!output->gpu_pending && !kms_cursor_hide(output->gpu)) return false;
+#endif
+  if (output->gpu_pending) {
+    buffer->cursor = cursor.stamp;
+  } else {
+    // Neither CPU slot tracks damage while GPU buffers are on screen.
+    if (output->gpu_front) damage = (struct rediwm_snap){0, 0, box.width, box.height};
+    if (!prepare_scanout(output, buffer, &cursor, damage)) return false;
+    if (!output->enabled) {
+      if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
+    } else if (drmModePageFlip(kms->fd, path->crtc, buffer->fb, DRM_MODE_PAGE_FLIP_EVENT, output)) {
+      discard_samples(&output->feedback, false);
+      return false;
+    }
+  }
   if (!output->enabled) {
     output->pending_damage = (struct rediwm_snap){0};
-    if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
+    output->gpu_front = output->gpu_pending;
     output->front = 1 - output->front;
     output->enabled = true;
     return true;
-  }
-  if (drmModePageFlip(kms->fd, path->crtc, buffer->fb, DRM_MODE_PAGE_FLIP_EVENT, output)) {
-    discard_samples(&output->feedback, false);
-    return false;
   }
   submit_frames(server, output->index);
   output->capture_ticket = capture_submit(server, output->index);
@@ -255,11 +324,16 @@ static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, 
   struct server *server = kms->server;
   output->front = 1 - output->front;
   output->pending = false;
+  output->gpu_front = output->gpu_pending;
+#ifdef REDIWM_NATIVE_GPU
+  kms_gpu_release(output->gpu, 1 - output->front);
+#endif
   output->sequence += (uint32_t)(sequence - (uint32_t)output->sequence);
   int rate = output->path.mode.refresh_mhz;
   uint32_t interval = rate ? 1000000000000ULL / rate : 0;
   presented(server, &output->feedback, 0, seconds, usec * 1000, interval, output->sequence >> 32,
-            sequence, WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
+            sequence, WP_PRESENTATION_FEEDBACK_KIND_VSYNC |
+            (output->bypass ? WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY : 0));
   capture_presented(server, output->capture_ticket, 0, seconds, usec * 1000);
   confirm_coverage(output);
   pacing_latched(server, output->index, output->barrier_serial);
@@ -308,6 +382,10 @@ static bool enable_output(struct kms *kms) {
   if (!output_layout(server, modes, count)) return false;
   for (unsigned i = 0; i < count; i++) {
     struct controller *output = &kms->outputs[i];
+#ifdef REDIWM_NATIVE_GPU
+    output->gpu = kms_gpu_create(server, kms->fd, &output->path, i);
+    server->render_direct = render_direct;
+#endif
     if (!prepare_image(output, server->heads[i].pixels) ||
         !allocate(output, &output->buffers[0]) || !allocate(output, &output->buffers[1])) return false;
   }
@@ -363,6 +441,9 @@ static void disable_output(struct kms *kms) {
   }
   while (kms->count) {
     struct controller *output = &kms->outputs[--kms->count];
+#ifdef REDIWM_NATIVE_GPU
+    kms_gpu_destroy(output->gpu);
+#endif
     if (output->rotated) pixman_image_unref(output->rotated);
     if (output->previous) pixman_image_unref(output->previous);
     discard(kms, &output->buffers[1]);

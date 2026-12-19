@@ -363,7 +363,7 @@ struct dma_formats *gpu_formats(struct graphics *graphics) {
   return graphics && !graphics->disabled ? graphics->formats : NULL;
 }
 
-static bool draw_area(struct server *server, struct rediwm_snap area) {
+static bool draw_area(struct server *server, struct rediwm_snap area, const struct output_head *head) {
   struct graphics *graphics = server->graphics;
   glViewport(0, 0, graphics->width, graphics->height);
   glEnable(GL_SCISSOR_TEST);
@@ -372,7 +372,13 @@ static bool draw_area(struct server *server, struct rediwm_snap area) {
   glClear(GL_COLOR_BUFFER_BIT);
   struct scene_draw *draw;
   wl_array_for_each(draw, &server->draws) {
-    if (draw_intersects(draw, area) && !paint(graphics, draw)) goto failed;
+    struct scene_draw local = *draw;
+    if (head) {
+      if (draw->head != head->index) continue;
+      local.target.x -= head->pixels.x;
+      local.target.y -= head->pixels.y;
+    }
+    if (draw_intersects(&local, area) && !paint(graphics, &local)) goto failed;
   }
 
   glDisable(GL_SCISSOR_TEST);
@@ -393,18 +399,17 @@ static bool publish_fence(struct server *server, struct gpu_image *target) {
   return dma_publish(server, target->fd, fd);
 }
 
-bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, struct rediwm_snap repair,
-                const struct direct_cursor *cursor) {
+bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, struct rediwm_snap repair) {
   GLuint texture = target->name;
   struct graphics *graphics = server->graphics;
   if (!gpu_formats(graphics)) return false;
   // The private color buffer is stale after a direct frame. Reset its
   // extent so the next CPU-backed frame recreates the attachment.
-  graphics->width = pixman_image_get_width(server->output);
-  graphics->height = pixman_image_get_height(server->output);
+  graphics->width = server->heads[head].pixels.width;
+  graphics->height = server->heads[head].pixels.height;
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
   bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
-            draw_area(server, repair);
+            draw_area(server, repair, &server->heads[head]);
   if (!ok || !publish_fence(server, target)) glFinish();
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
   graphics->width = graphics->height = 0;
@@ -416,7 +421,7 @@ bool gles_frame(struct server *server) {
   if (!graphics || graphics->disabled) return false;
   int width = pixman_image_get_width(server->output), height = pixman_image_get_height(server->output);
   if (!resize(graphics, width, height)) goto failed;
-  if (draw_area(server, server->damage) && read_pixels(server->output, server->damage, graphics)) return true;
+  if (draw_area(server, server->damage, NULL) && read_pixels(server->output, server->damage, graphics)) return true;
 failed:
   glDisable(GL_SCISSOR_TEST);
   server->damage = full_frame(server);
