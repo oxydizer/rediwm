@@ -252,6 +252,77 @@ def dmabuf(launch, runtime, child, ipc, box):
     print(f"Native DMA-BUF passed: {len(imported)} imported buffers, releases and six EGL swaps")
 
 
+def vulkan_fifo(launch, runtime, child, ipc, identity):
+    from fifo import HIDDEN_PERIOD, submission_rate
+    from desktop import window_ids
+    from ui_driver import UIDriver
+
+    ui = UIDriver(ipc)
+    previous = window_ids(ui, identity)
+    trace = runtime / "vkcube.log"
+    with trace.open("w") as output:
+        process = launch(["vkcube", "--wsi", "wayland", "--width", "200", "--height", "160"],
+                         stderr=output, WAYLAND_DEBUG="client", WAYLAND_DISPLAY=child)
+        try:
+            def mapped():
+                assert process.poll() is None, trace.read_text(errors="replace")[-1000:]
+                return window_ids(ui, identity) - previous
+            chip, = wait_for(mapped, "Vulkan client did not map", timeout=15)
+            wait_for(lambda: ".wait_barrier(" in trace.read_text(errors="replace"),
+                     "Vulkan driver did not use FIFO", timeout=5)
+            time.sleep(.5)
+            shown = submission_rate(trace, 2)
+            ui.client_click(identity, chip)
+            time.sleep(.5)
+            hidden = submission_rate(trace, 2)
+            ui.client_click(identity, chip)
+            time.sleep(.5)
+            restored = submission_rate(trace, 2)
+            rates = (shown, hidden, restored)
+            assert 0.6 / HIDDEN_PERIOD <= hidden <= 1.2 / HIDDEN_PERIOD, rates
+            assert all(48 <= rate <= 66 for rate in (shown, restored)), rates
+            print(f"Native Vulkan FIFO passed: {shown:.1f}/s visible, {hidden:.1f}/s minimized, {restored:.1f}/s restored")
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def pacing(launch, runtime, child):
+    from fifo import ERROR_CASES, assert_paced, build_client as build_fifo, check_timing, parse
+
+    directory = runtime / "pacing"
+    directory.mkdir()
+    build_fifo(directory)
+    binary = directory / "client"
+    fixture = Observer(launch([binary], WAYLAND_DISPLAY=child))
+    fixture.expect("done")
+
+    def command(value):
+        start = len(fixture.events)
+        fixture.process.stdin.write(value + "\n")
+        fixture.process.stdin.flush()
+        fixture.expect("done")
+        lines = fixture.events[start:-1]
+        assert not any(line.startswith(("unknown", "timeout", "pending")) for line in lines), lines
+        return lines
+
+    check_timing(command)
+    period = 1_000_000_000 // 60
+    for value, prefix, count in (("burst 8", "b", 8), ("sub 6 desync", "s", 6)):
+        presented, discarded, _ = parse(command(value))
+        assert not discarded, discarded
+        assert_paced(presented, [f"{prefix}{i}" for i in range(count)], period)
+    assert parse(command("sub 6 sync"))[1], "synchronized subsurface waited on a FIFO"
+    assert "e" in parse(command("empty"))[0]
+    fixture.process.stdin.close()
+    assert fixture.process.wait(timeout=5) == 0
+    for mode, expected in ERROR_CASES:
+        process = launch([binary, mode], WAYLAND_DISPLAY=child)
+        output = process.communicate(timeout=6)[0]
+        assert process.returncode == 0 and expected in output, (mode, output)
+    print("Native pacing passed: FIFO, deadlines, synchronized children and timer lifetime")
+
+
 def timelines(launch, runtime, child, out):
     from fifo import build_client as build_timeline
 

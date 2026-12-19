@@ -63,6 +63,8 @@ struct server {
   uint32_t frame_pending; // Output bits awaiting callback pacing.
   bool batch_frames;
   uint32_t presentation_clock;
+  struct wl_event_source *pacing_timer;
+  uint64_t pacing_deadline, barrier_serial;
 };
 
 bool compose_window(struct surface *, pixman_image_t *, struct rediwm_snap);
@@ -85,7 +87,13 @@ void rules_drop(struct pointer_rules *);
 
 // A synchronized commit owns all the state it captured, including the
 // child updates that were queued at the time of that commit.
+struct pacing {
+  uint64_t target;
+  bool timed, set, wait;
+};
+
 struct update {
+  struct pacing pacing;
   struct wl_list frames, placements, feedback, queue;
   struct surface *owner;
   struct pointer_rules *rules;
@@ -126,6 +134,9 @@ struct scene_draw {
 };
 
 struct surface {
+  struct wl_resource *fifo, *commit_timer;
+  struct pacing pending_pacing;
+  uint64_t barrier, armed_ns;
   struct server *server;
   struct wl_list link, frames, committed_frames, submitted_frames;
   unsigned submitted_head;
@@ -202,6 +213,13 @@ void xwm_close(struct surface *surface);
 void map_content(struct surface *surface);
 bool tree_init(struct surface *surface);
 void tree_resume(struct server *server);
+uint64_t frame_time_ns(void);
+bool pacing_init(struct server *);
+void pacing_arm(struct surface *);
+uint64_t pacing_target(struct update *, uint64_t now);
+void pacing_schedule(struct server *, uint64_t deadline);
+uint64_t pacing_ticket(struct server *, unsigned head);
+void pacing_latched(struct server *, unsigned head, uint64_t serial);
 void tree_cancel(struct surface *surface);
 void tree_destroy(struct surface *surface);
 void tree_commit(struct surface *surface, bool dirty);

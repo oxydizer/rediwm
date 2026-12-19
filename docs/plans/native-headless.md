@@ -603,6 +603,13 @@ login can be offered. Keep production login on the default backend.
   Replacement by a desktop-only repaint preserves outstanding feedback
   while another submission still carries the same client update.
   Both output paths clear the zero-copy flag.
+* wp_fifo_v1 barriers follow the primary output's presentation. A single
+  deadline timer releases waits on hidden content at 20 Hz and on stalled
+  displays after two refresh periods. Headless snapshots use a 60 Hz
+  deadline. Synchronized subsurfaces ignore FIFO waits. With a monotonic
+  presentation clock, wp_commit_timing_v1 deadlines hold a complete
+  transaction, including synchronized children. Destroying the timer
+  does not cancel the pending or committed timestamp.
 * Stable xdg_wm_base v6 with an xdg_toplevel subset. Empty initial commit,
   client-chosen size, configure acknowledgment, null-buffer unmap and fresh
   configure on remap. Move and resize require a current pointer press
@@ -670,6 +677,15 @@ feedback again after boot. Commands and prerequisites are in
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
 | Native EGL | Explicit EGL selection reported Intel renderD128 with 20 RGB layouts and NVIDIA renderD129 with 48. On both devices an EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
+
+### Client pacing
+
+The production protocol fixture passed ordered timestamps, empty barriers,
+synchronized and desynchronized subsurfaces, timer destruction and invalid
+request cases. An Intel Vulkan client running on the nested GLES desktop
+submitted about 60 frames per second when visible, 20 while minimized and
+61 after restoration. This measures Wayland submissions on a virtual
+output. Check actual refresh and latency separately on physical displays.
 
 ### Shared desktop and window checks
 

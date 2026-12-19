@@ -6,7 +6,6 @@
 #include "xdg-activation-server.h"
 
 extern bool native_activation_token(char *name, size_t capacity);
-extern uint64_t frame_time_ns(void);
 static const uint64_t lifetime_ns = 10ULL * 1000000000ULL;
 
 struct request {

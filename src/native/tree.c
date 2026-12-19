@@ -160,6 +160,8 @@ static struct update *merge(struct update *older, struct update *newer) {
   if (!older) return newer;
   if (!newer) return older;
   newer->dirty |= older->dirty;
+  newer->pacing.set |= older->pacing.set;
+  if (older->pacing.target > newer->pacing.target) newer->pacing.target = older->pacing.target;
   wl_list_insert_list(&newer->frames, &older->frames);
   wl_list_init(&older->frames);
   struct placement *prior, *position;
@@ -195,6 +197,10 @@ static bool capture_children(struct surface *surface, struct update *update) {
 
 static bool apply(struct surface *surface, struct update *update) {
   bool dirty = update->dirty;
+  if (update->pacing.set) {
+    pacing_arm(surface);
+    dirty = true;
+  }
   if (update->attached && !surface->subsurface) {
     struct rediwm_node *node = &surface->tree->node;
     int64_t x = update->image ? (int64_t)node->x + update->dx : 0;
@@ -273,13 +279,17 @@ static void present(struct server *server, bool dirty) {
   if (!dirty) schedule_callbacks(server);
 }
 
-static bool ready_to_sample(struct update *update) {
+static bool ready_to_sample(struct update *update, uint64_t now, uint64_t *deadline) {
   struct server *server = update->owner->server;
-  if (!server->sample_ready) return true;
-  if (update->image && !server->sample_ready(update->image)) return false;
+  uint64_t target = pacing_target(update, now);
+  if (target > now) {
+    if (!*deadline || target < *deadline) *deadline = target;
+    return false;
+  }
+  if (server->sample_ready && update->image && !server->sample_ready(update->image)) return false;
   struct placement *position;
   wl_list_for_each(position, &update->placements, link)
-    if (position->dependency && !ready_to_sample(position->dependency)) return false;
+    if (position->dependency && !ready_to_sample(position->dependency, now, deadline)) return false;
   return true;
 }
 
@@ -288,19 +298,21 @@ static bool ready_to_sample(struct update *update) {
 void tree_resume(struct server *server) {
   if (!server->publish || server->failed || wl_list_empty(&server->transactions)) return;
   struct surface *surface;
+  uint64_t now = frame_time_ns(), deadline = 0;
   wl_list_for_each(surface, &server->surfaces, link) surface->blocked = false;
   struct update *update, *next;
   wl_list_for_each_safe(update, next, &server->transactions, queue) {
     struct surface *root = update->owner;
     while (root->parent) root = root->parent;
     if (root->blocked) continue;
-    if (!ready_to_sample(update)) {
+    if (!ready_to_sample(update, now, &deadline)) {
       root->blocked = true;
       continue;
     }
     wl_list_remove(&update->queue);
     present(server, apply(update->owner, update));
   }
+  pacing_schedule(server, deadline);
 }
 
 void tree_cancel(struct surface *surface) {
@@ -310,6 +322,7 @@ void tree_cancel(struct surface *surface) {
     wl_list_remove(&update->queue);
     discard(update);
   }
+  if (wl_list_empty(&surface->server->transactions)) pacing_schedule(surface->server, 0);
 }
 
 static void enqueue(struct update *update) {
@@ -325,6 +338,9 @@ void tree_commit(struct surface *surface, bool dirty) {
   wl_list_init(&update->placements);
   pixman_region32_init(&update->input);
   update->owner = surface;
+  update->pacing = surface->pending_pacing;
+  surface->pending_pacing = (struct pacing){0};
+  if (synchronized(surface)) update->pacing.wait = false;
   update->rules = rules_ref(surface->pending_rules);
   if (surface->layer) update->layer = surface->layer->pending;
   update->color = surface->pending_color;

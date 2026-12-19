@@ -128,7 +128,6 @@ static void bind_list(struct wl_client *client, void *data, uint32_t version, ui
   announce(server, subscription);
 }
 
-extern uint64_t frame_time_ns(void);
 
 bool foreign_init(struct server *server) {
   server->generation = frame_time_ns();

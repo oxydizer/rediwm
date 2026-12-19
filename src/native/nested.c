@@ -128,7 +128,7 @@ struct submission {
   struct server *server;
   struct wl_list link, feedback;
   struct wp_presentation_feedback *parent;
-  uint64_t lock_epoch, capture_ticket;
+  uint64_t lock_epoch, capture_ticket, barrier_serial;
 };
 
 static void finish_submission(struct submission *submission) {
@@ -149,6 +149,7 @@ static void parent_presented(void *data, struct wp_presentation_feedback *feedba
   struct submission *submission = data;
   capture_presented(submission->server, submission->capture_ticket, seconds_hi, seconds_lo, ns);
   lock_presented(submission->server, submission->lock_epoch);
+  pacing_latched(submission->server, 0, submission->barrier_serial);
   presented(submission->server, &submission->feedback, seconds_hi, seconds_lo, ns,
             refresh, seq_hi, seq_lo, flags);
   finish_submission(submission);
@@ -175,7 +176,8 @@ static bool submit_feedback(struct server *server) {
   struct wl_list pending;
   if (!sample_feedback(server, &pending, 0)) return false;
   uint64_t ticket = capture_submit(server, 0);
-  if (wl_list_empty(&pending) && !lock_ticket(server) && !ticket) return true;
+  uint64_t serial = pacing_ticket(server, 0);
+  if (wl_list_empty(&pending) && !lock_ticket(server) && !ticket && !serial) return true;
   struct submission *submission = calloc(1, sizeof *submission);
   if (!submission) {
     discard_samples(&pending, false);
@@ -183,6 +185,7 @@ static bool submit_feedback(struct server *server) {
   }
   submission->server = server;
   submission->capture_ticket = ticket;
+  submission->barrier_serial = serial;
   submission->lock_epoch = lock_ticket(server);
   wl_list_init(&submission->feedback);
   wl_list_insert_list(&submission->feedback, &pending);
@@ -243,7 +246,7 @@ static bool present(struct server *server) {
     if (!damage.width) {
       // A feedback request still needs a presentation opportunity even
       // when the client attached a new buffer with identical pixels.
-      if (!lock_ticket(server) && !capture_requested(server) && !pending_feedback(server)) {
+      if (!lock_ticket(server) && !capture_requested(server) && !pending_feedback(server) && !pacing_ticket(server, 0)) {
         nested->dirty = false;
         if (server->frame_pending && !request_frame(server)) return false;
         break;

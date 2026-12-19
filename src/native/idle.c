@@ -6,7 +6,6 @@
 #include "ext-idle-notify-server.h"
 #include "idle-inhibit-server.h"
 
-extern uint64_t frame_time_ns(void);
 
 struct watch {
   struct wl_list link;

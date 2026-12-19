@@ -4,7 +4,6 @@
 #include "server.h"
 #include "presentation-protocol-server.h"
 
-extern uint64_t frame_time_ns(void);
 
 struct feedback {
   struct wl_resource *resource;
@@ -71,7 +70,7 @@ static void bind_presentation(struct wl_client *client, void *data, uint32_t ver
 bool init_presentation(struct server *server, uint32_t clock) {
   server->presentation_available = true;
   server->presentation_clock = clock;
-  return wl_global_create(server->display, &wp_presentation_interface, 2, server, bind_presentation) != NULL;
+  return pacing_init(server) && wl_global_create(server->display, &wp_presentation_interface, 2, server, bind_presentation) != NULL;
 }
 
 static void discard_if_unused(struct feedback *feedback) {

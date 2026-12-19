@@ -366,6 +366,8 @@ void resource_gone(struct wl_resource *resource) {
 #ifdef REDIWM_NATIVE_XWAYLAND
     if (surface->xwayland) xwm_forget(surface);
 #endif
+    if (surface->fifo) wl_resource_set_user_data(surface->fifo, NULL);
+    if (surface->commit_timer) wl_resource_set_user_data(surface->commit_timer, NULL);
     if (surface->fractional) wl_resource_set_user_data(surface->fractional, NULL);
     color_forget(surface);
     layer_forget(surface);
@@ -650,6 +652,7 @@ int run_server(const char *socket, const struct native_output *backend) {
     else unlink(server.path);
   }
   if (server.render_idle) wl_event_source_remove(server.render_idle);
+  if (server.pacing_timer) wl_event_source_remove(server.pacing_timer);
   if (server.frame_timer) wl_event_source_remove(server.frame_timer);
   if (interrupt) wl_event_source_remove(interrupt);
   if (term) wl_event_source_remove(term);

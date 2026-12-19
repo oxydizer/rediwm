@@ -297,6 +297,14 @@ two-color split. Check both sides through parent IPC after six swaps, require
 presentation feedback, and trace the buffer IDs through creation, attachment,
 release and reuse. A driver falling back to SHM fails this check.
 
+Run `make -C tests/native_scene pacing` with GBM and libdrm development
+headers to exercise the production FIFO and commit timing client on the
+nested output and the two native desktops. Its protocol error cases print
+expected disconnects. With a Mesa Vulkan driver and vkcube, also run
+`make -C tests/native_scene vulkan-fifo render=/dev/dri/renderD128 driver=/usr/share/vulkan/icd.d/intel_icd.json`
+using the matching node and manifest. This checks real FIFO submission
+rates before and after minimizing through the native taskbar.
+
 For each timeline-capable GPU, run
 `make -C tests/native_scene render-node render=/dev/dri/renderD128`
 with its own render node. The desktop must advertise the selected device,

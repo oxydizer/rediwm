@@ -11,8 +11,8 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o output.o scale.o color.o color_pixels.o layer.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o)
-protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+native_objects := $(addprefix $(out)/,server.o output.o scale.o color.o color_pixels.o layer.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o pacing.o)
+protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o fifo.o commit-timing.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
 CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND
 libs += xcb xcb-composite xcb-xfixes xau
@@ -62,6 +62,7 @@ $(out)/capture.o: $(out)/capture-source-server.h $(out)/capture-copy-server.h de
 $(out)/lock.o: $(out)/session-lock-server.h desktop.h
 $(out)/security.o: $(out)/security-context-server.h desktop.h
 $(out)/foreign.o: $(out)/ext-foreign-list-server.h
+$(out)/pacing.o: $(out)/fifo-server.h $(out)/commit-timing-server.h
 $(out)/presentation.o: $(out)/presentation-protocol-server.h
 $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
 $(out)/dialog.o: $(out)/xdg-dialog-server.h
@@ -112,6 +113,8 @@ $(eval $(call protocol,xdg-dialog,$(protocols)/staging/xdg-dialog/xdg-dialog-v1.
 $(eval $(call protocol,cursor-shape,$(protocols)/staging/cursor-shape/cursor-shape-v1.xml))
 $(eval $(call protocol,tablet,$(stable)/tablet/tablet-v2.xml))
 $(eval $(call protocol,presentation-protocol,$(stable)/presentation-time/presentation-time.xml))
+$(eval $(call protocol,fifo,$(protocols)/staging/fifo/fifo-v1.xml))
+$(eval $(call protocol,commit-timing,$(protocols)/staging/commit-timing/commit-timing-v1.xml))
 $(eval $(call protocol,viewporter,$(viewporter)))
 $(eval $(call protocol,single-pixel-buffer,$(protocols)/staging/single-pixel-buffer/single-pixel-buffer-v1.xml))
 $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-modifier-v1.xml))

@@ -172,6 +172,15 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         print("Nested density passed: physical modes, logical size and pointer routing across scale changes")
         sys.exit(0)
 
+    if "--pacing" in sys.argv:
+        import interop
+        interop.pacing(launch, root, child)
+        if "--vkcube" in sys.argv:
+            interop.vulkan_fifo(launch, root, child, ipc, identity)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        sys.exit(0)
+
     if "--idle" in sys.argv:
         import inactivity
         inactivity.exercise(root, launch, child, ipc, identity)

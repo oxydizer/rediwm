@@ -67,6 +67,16 @@ desktop-input: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --interop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --interop --dmabuf --timelines
 
+.PHONY: pacing
+pacing: desktop
+	python3 outer.py $(out) --pacing
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --pacing
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --pacing
+
+.PHONY: vulkan-fifo
+vulkan-fifo: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --pacing --vkcube --render-node "$(render)" --vk-driver "$(driver)"
+
 .PHONY: render-node
 render-node: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --render-node "$(render)" --dmabuf --timelines

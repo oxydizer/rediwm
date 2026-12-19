@@ -33,7 +33,7 @@ struct controller {
   unsigned front;
   bool enabled, pending, dirty;
   struct wl_list feedback;
-  uint64_t sequence, lock_epoch, covered_epoch, capture_ticket;
+  uint64_t sequence, lock_epoch, covered_epoch, capture_ticket, barrier_serial;
 };
 
 struct kms {
@@ -100,6 +100,7 @@ static bool submit_output(struct controller *output) {
   submit_frames(server, output->index);
   output->capture_ticket = capture_submit(server, output->index);
   output->lock_epoch = lock_ticket(server);
+  output->barrier_serial = pacing_ticket(server, output->index);
   output->pending = true;
   return true;
 }
@@ -156,6 +157,7 @@ static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, 
             sequence, WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
   capture_presented(server, output->capture_ticket, 0, seconds, usec * 1000);
   confirm_coverage(output);
+  pacing_latched(server, output->index, output->barrier_serial);
   complete_frames(server, output->index, true);
 }
 
