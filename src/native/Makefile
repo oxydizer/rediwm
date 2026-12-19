@@ -95,7 +95,7 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 ifeq ($(kms),1)
 kms_object := $(out)/kms.o
 $(kms_object): kms.c server.h $(node_headers) ../surface_layout.h seat.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
-	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm) -c $< -o $@
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat) -c $< -o $@
 endif
 
 .PHONY: archive

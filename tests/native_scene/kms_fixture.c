@@ -2,6 +2,7 @@
 // by kms.py is a simulated card. Scanout storage is a private file.
 #define _GNU_SOURCE
 #include <assert.h>
+#include <stdbool.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdio.h>
@@ -162,5 +163,74 @@ int drmModeDestroyDumbBuffer(int fd, uint32_t handle) {
   assert(fd == card && (live & bit) && !(registered & bit));
   live &= ~bit;
   if (!live) event("released", registered);
+  return 0;
+}
+
+// This seat never connects to seatd or logind. Its socket is supplied
+// explicitly by the test, and the fake card must also be a socket.
+#include <libseat.h>
+struct libseat {
+  const struct libseat_seat_listener *listener;
+  void *owner;
+  int fd, device;
+  bool initial, active;
+};
+
+struct libseat *libseat_open_seat(const struct libseat_seat_listener *listener, void *owner) {
+  assert(!strcmp(getenv("LIBSEAT_BACKEND"), "fixture"));
+  struct libseat *seat = calloc(1, sizeof *seat);
+  seat->fd = atoi(getenv("REDIWM_TEST_SEAT_FD"));
+  seat->listener = listener;
+  seat->owner = owner;
+  seat->initial = true;
+  return seat;
+}
+
+int libseat_get_fd(struct libseat *seat) {
+  return seat->fd;
+}
+
+int libseat_dispatch(struct libseat *seat, int timeout) {
+  char command = 'e';
+  assert(!timeout);
+  if (!seat->initial) assert(read(seat->fd, &command, 1) == 1);
+  seat->initial = false;
+  if (command == 'e') {
+    assert(!seat->active);
+    seat->active = true;
+    seat->listener->enable_seat(seat, seat->owner);
+  } else {
+    assert(command == 'd' && seat->active);
+    seat->listener->disable_seat(seat, seat->owner);
+  }
+  return 1;
+}
+
+int libseat_open_device(struct libseat *seat, const char *path, int *fd) {
+  assert(seat->active && !seat->device && !strcmp(path, "/dev/dri/fixture-only"));
+  assert(!handles || (!live && !registered));
+  handles = 0;
+  *fd = dup(atoi(getenv("REDIWM_TEST_DRM_FD")));
+  assert(*fd > 2);
+  return seat->device = *fd;
+}
+
+int libseat_close_device(struct libseat *seat, int id) {
+  assert(seat->active && id == seat->device && !live && !registered && !front);
+  seat->device = 0;
+  card = -1;
+  return 0;
+}
+
+int libseat_disable_seat(struct libseat *seat) {
+  assert(!seat->device && seat->active);
+  seat->active = false;
+  assert(write(seat->fd, "paused", 6) == 6);
+  return 0;
+}
+
+int libseat_close_seat(struct libseat *seat) {
+  assert(!seat->device);
+  free(seat);
   return 0;
 }

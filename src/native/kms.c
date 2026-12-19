@@ -1,7 +1,8 @@
-// Single-output scanout on a dedicated inherited DRM descriptor. The
-// caller owns device discovery and the seat. Never replace an active CRTC.
+// Single-output scanout on an inherited descriptor or a libseat device.
+// Never replace an active CRTC.
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
+#include <libseat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,11 @@ struct scanout {
 struct kms {
   struct server *server;
   const struct desktop_host *host;
-  struct wl_event_source *events;
+  struct wl_event_source *events, *seat_events;
+  struct libseat *session;
+  const char *path;
+  int device_id;
+  bool requested, started;
   int fd;
   uint32_t connector, crtc;
   drmModeModeInfo mode;
@@ -96,7 +101,7 @@ static void discard(struct kms *kms, struct scanout *buffer) {
 }
 
 static bool submit(struct kms *kms) {
-  if (kms->pending) return true;
+  if (kms->pending || kms->fd < 0) return true;
   struct server *server = kms->server;
   struct scanout *buffer = &kms->buffers[1 - kms->front];
   const uint8_t *pixels = (const uint8_t *)pixman_image_get_data(server->output);
@@ -145,6 +150,7 @@ static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, 
 
 static int dispatch(int fd, uint32_t mask, void *data) {
   struct kms *kms = data;
+  if (fd != kms->fd || !kms->events) return 0;
   drmEventContext context = {.version = 2, .page_flip_handler = flipped};
   if ((mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) || drmHandleEvent(fd, &context) ||
       (kms->dirty && !kms->server->render_idle && !submit(kms))) {
@@ -154,17 +160,16 @@ static int dispatch(int fd, uint32_t mask, void *data) {
   return 0;
 }
 
-static bool start(struct server *server) {
-  struct kms *kms = server->backend->data;
-  kms->server = server;
-  wl_list_init(&kms->feedback);
+static bool enable_output(struct kms *kms) {
+  struct server *server = kms->server;
+  if (fcntl(kms->fd, F_SETFD, FD_CLOEXEC) < 0) return false;
   if (!select_output(kms)) {
     fprintf(stderr, "KMS requires one connected output with one compatible inactive CRTC\n");
     return false;
   }
   uint64_t monotonic = 0;
   if (drmGetCap(kms->fd, DRM_CAP_TIMESTAMP_MONOTONIC, &monotonic) || !monotonic ||
-      !init_presentation(server, CLOCK_MONOTONIC)) return false;
+      (!kms->started && !init_presentation(server, CLOCK_MONOTONIC))) return false;
   server->refresh_mhz = refresh_mhz(&kms->mode);
   pixman_image_t *output = pixman_image_create_bits(PIXMAN_a8r8g8b8, kms->mode.hdisplay, kms->mode.vdisplay, NULL, 0);
   if (!output) return false;
@@ -173,34 +178,112 @@ static bool start(struct server *server) {
   if (!allocate(kms, &kms->buffers[0]) || !allocate(kms, &kms->buffers[1])) return false;
   kms->events = wl_event_loop_add_fd(wl_display_get_event_loop(server->display), kms->fd,
                                       WL_EVENT_READABLE, dispatch, kms);
-  if (!kms->events || !seat_init(server)) return false;
+  if (!kms->events || (!kms->started && !seat_init(server))) return false;
   server->publish = publish;
   server->request_frame = request_frame;
   if (!desktop_configure(server, kms->host)) return false;
+  if (kms->started) output_resized(server);
+  if (server->render_idle) {
+    wl_event_source_remove(server->render_idle);
+    server->render_idle = NULL;
+  }
+  server->batch_frames = false;
   repaint(server);
   if (server->failed || !kms->enabled) return false;
   server->batch_frames = true;
-  ready(server);
+  if (!kms->started) {
+    kms->started = true;
+    ready(server);
+  } else if (!kms->pending && !submit(kms)) return false;
   return true;
+}
+
+static void disable_output(struct kms *kms) {
+  if (kms->fd < 0) return;
+  if (kms->events) wl_event_source_remove(kms->events);
+  kms->events = NULL;
+  discard_samples(&kms->feedback, false);
+  if (kms->enabled && drmModeSetCrtc(kms->fd, kms->crtc, 0, 0, 0, NULL, 0, NULL))
+    kms->server->failed = 1;
+  discard(kms, &kms->buffers[1]);
+  discard(kms, &kms->buffers[0]);
+  memset(kms->buffers, 0, sizeof kms->buffers);
+  kms->front = 0;
+  kms->enabled = kms->pending = false;
+  if (kms->session && kms->device_id >= 0) {
+    if (libseat_close_device(kms->session, kms->device_id) < 0) kms->server->failed = 1;
+    kms->device_id = -1;
+  }
+  close(kms->fd);
+  kms->fd = -1;
+}
+
+static void enable_seat(struct libseat *session, void *data) {
+  struct kms *kms = data;
+  (void)session;
+  kms->requested = true;
+}
+
+static void disable_seat(struct libseat *session, void *data) {
+  struct kms *kms = data;
+  kms->requested = false;
+  disable_output(kms);
+  if (libseat_disable_seat(session) < 0) kms->server->failed = 1;
+}
+
+static bool dispatch_session(struct kms *kms) {
+  // Reopen after dispatch returns. The old descriptor can be revoked
+  // during a seat switch and cannot be reused on the next enable.
+  if (libseat_dispatch(kms->session, 0) < 0 || kms->server->failed) return false;
+  if (!kms->requested || kms->fd >= 0) return true;
+  kms->device_id = libseat_open_device(kms->session, kms->path, &kms->fd);
+  if (kms->device_id < 0) {
+    kms->fd = -1;
+    return false;
+  }
+  return enable_output(kms);
+}
+
+static int seat_event(int fd, uint32_t mask, void *data) {
+  struct kms *kms = data;
+  if (fd != libseat_get_fd(kms->session) || (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) ||
+      !dispatch_session(kms)) {
+    kms->server->failed = 1;
+    wl_display_terminate(kms->server->display);
+  }
+  return 0;
+}
+
+static bool start(struct server *server) {
+  static const struct libseat_seat_listener listener = {
+    .enable_seat = enable_seat, .disable_seat = disable_seat};
+  struct kms *kms = server->backend->data;
+  kms->server = server;
+  wl_list_init(&kms->feedback);
+  if (!kms->path) return enable_output(kms);
+  kms->session = libseat_open_seat(&listener, kms);
+  if (!kms->session) return false;
+  int fd = libseat_get_fd(kms->session);
+  if (fd < 0) return false;
+  kms->seat_events = wl_event_loop_add_fd(wl_display_get_event_loop(server->display),
+                                           fd, WL_EVENT_READABLE, seat_event, kms);
+  return kms->seat_events && dispatch_session(kms);
 }
 
 static void finish(struct server *server) {
   struct kms *kms = server->backend->data;
-  if (kms->events) wl_event_source_remove(kms->events);
+  if (kms->seat_events) wl_event_source_remove(kms->seat_events);
+  disable_output(kms);
+  if (kms->session && libseat_close_seat(kms->session) < 0) server->failed = 1;
   seat_finish(server->seat);
-  discard_samples(&kms->feedback, false);
-  if (kms->enabled && drmModeSetCrtc(kms->fd, kms->crtc, 0, 0, 0, NULL, 0, NULL))
-    server->failed = 1;
-  discard(kms, &kms->buffers[1]);
-  discard(kms, &kms->buffers[0]);
 }
 
-int run_kms(int fd, const char *socket, const struct desktop_host *host) {
-  if (fd < 3 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || getenv("WAYLAND_SOCKET")) return 2;
-  struct kms kms = {.fd = fd, .host = host};
+int run_kms(int fd, const char *path, const char *socket, const struct desktop_host *host) {
+  if ((!path && fd < 3) || (path && (fd != -1 || !*path)) || getenv("WAYLAND_SOCKET")) return 2;
+  struct kms kms = {.fd = fd, .path = path, .host = host, .device_id = -1};
   const struct native_output backend = {.model = "KMS", .description = "RediWM KMS output",
                                         .data = &kms, .start = start, .finish = finish};
   int result = run_server(socket, &backend);
-  close(fd);
+  if (kms.fd >= 0) close(kms.fd);
   return result;
 }

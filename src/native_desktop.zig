@@ -332,9 +332,10 @@ pub fn main(init: std.process.Init) u8 {
     const args = init.minimal.args.vector;
     const kms = @import("native_options").kms;
     const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
-    if (!inherited and args.len != 3) {
+    const managed = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card");
+    if (!inherited and !managed and args.len != 3) {
         std.debug.print("usage: rediwm-native-desktop PARENT native-NAME\n", .{});
-        if (kms) std.debug.print("       rediwm-native-desktop --drm-fd FD native-NAME\n", .{});
+        if (kms) std.debug.print("       rediwm-native-desktop (--drm-fd FD | --seat-card PATH) native-NAME\n", .{});
         return 2;
     }
     if (std.c.getuid() == 0 or std.c.geteuid() == 0) return 1;
@@ -365,9 +366,10 @@ pub fn main(init: std.process.Init) u8 {
         .attach = Host.attach,
         .unbind = Host.unbind,
     };
+    if (kms and managed) return @intCast(native.run_kms(-1, args[2], args[3], &callbacks));
     if (kms and inherited) {
         const fd = std.fmt.parseInt(c_int, std.mem.span(args[2]), 10) catch return 2;
-        return @intCast(native.run_kms(fd, args[3], &callbacks));
+        return @intCast(native.run_kms(fd, null, args[3], &callbacks));
     }
     return @intCast(native.run_nested(args[1], args[2], &callbacks));
 }

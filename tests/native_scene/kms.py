@@ -46,10 +46,22 @@ def run(binary, directory, scenario, driver):
             stack.callback(lambda: process.kill() if process.poll() is None else None)
             return process
 
-        server = launch([binary, "--drm-fd", str(device.fileno()), child],
-                        env=dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
-                                 REDIWM_TEST_SCANOUT_FD=str(storage.fileno())),
-                        pass_fds=(device.fileno(), storage.fileno()))
+        descriptors = [device.fileno(), storage.fileno()]
+        backend = ["--drm-fd", str(device.fileno())]
+        driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
+                          REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
+        if scenario == "seat":
+            commands, broker = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            stack.enter_context(commands)
+            stack.enter_context(broker)
+            commands.settimeout(6)
+            descriptors.append(broker.fileno())
+            # An unrecognized backend also prevents fallback to a live
+            # seat if the noninstalled interposer cannot be loaded.
+            driver_env.update(LIBSEAT_BACKEND="fixture", REDIWM_TEST_SEAT_FD=str(broker.fileno()),
+                              REDIWM_TEST_DRM_FD=str(device.fileno()))
+            backend = ["--seat-card", "/dev/dri/fixture-only"]
+        server = launch([binary, *backend, child], env=driver_env, pass_fds=descriptors)
         device.close()
 
         def event(expected):
@@ -105,8 +117,21 @@ def run(binary, directory, scenario, driver):
             # but a frame callback cannot overtake the held presentation.
             assert not select.select([control, first.process.stdout], [], [], .15)[0]
             assert visible == image(front) and pending == image(queued)
-            complete()
-            assert event("queued") == front
+            if scenario == "seat":
+                commands.sendall(b"d")
+                assert event("disabled") == event("released") == 0
+                assert commands.recv(32) == b"paused"
+                assert not select.select([control, first.process.stdout], [], [], .15)[0]
+                commands.sendall(b"e")
+                resumed = event("enabled")
+                assert pixel(resumed, 4, 3) == 0xff800000
+                front = event("queued")
+                assert front != resumed
+                pending = image(resumed)
+                queued = resumed
+            else:
+                complete()
+                assert event("queued") == front
             assert pixel(front, 4, 3) == 0xff800000 and image(queued) == pending
             complete()
             first.expect("paced")
@@ -149,6 +174,6 @@ if __name__ == "__main__":
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat"):
                 run(binary, suite, scenario, driver)
-            print(f"{binary}: simulated modeset, delayed flips, busy buffers, unwind and close passed")
+            print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume and unwind passed")

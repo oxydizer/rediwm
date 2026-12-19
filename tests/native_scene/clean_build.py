@@ -12,13 +12,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADERS = """glibc linux-api-headers wayland pixman libffi libglvnd libdrm
+HEADERS = """glibc linux-api-headers wayland pixman libffi libglvnd libdrm seatd
 wayland-protocols cairo fontconfig freetype2 glib2 glib2-devel gdk-pixbuf2
 harfbuzz libjpeg-turbo libpng librsvg libwebp libxkbcommon libx11 xorgproto
 zlib libxcb""".split()
 TOOLS = """cc gcc as ld ar ranlib zig python3 bash sh make pkg-config
 wayland-scanner wayland-info mkdir readelf env""".split()
-LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm rsvg-2
+LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm seat rsvg-2
 gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp
 gio-2.0 gobject-2.0 glib-2.0""".split()
 TOOLCHAIN = """lib/zig lib/gcc lib/python3.* share/wayland-protocols share/wayland

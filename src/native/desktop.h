@@ -45,7 +45,7 @@ struct desktop_host {
   void (*unbind)(void *context);
 };
 
-int run_kms(int fd, const char *socket, const struct desktop_host *host);
+int run_kms(int fd, const char *path, const char *socket, const struct desktop_host *host);
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 uint64_t desktop_newest_window(void *server);

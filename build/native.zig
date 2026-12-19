@@ -3,7 +3,7 @@ const std = @import("std");
 const support = @import("support.zig");
 
 pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool) void {
-    const kms = b.option(bool, "native-kms", "Include the experimental inherited DRM output") orelse false;
+    const kms = b.option(bool, "native-kms", "Include the experimental DRM and libseat output") orelse false;
     const options = b.addOptions();
     options.addOption(bool, "kms", kms);
     module.addOptions("native_options", options);
@@ -45,6 +45,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
         archive.addArg("kms=1");
         archive.addFileInput(b.path("src/native/kms.c"));
         if (!gles) module.linkSystemLibrary("drm", .{});
+        module.linkSystemLibrary("seat", .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));

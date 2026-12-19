@@ -156,12 +156,18 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 ## Experimental Linux KMS output
 
 Build with `zig build -Dnative-desktop=pixman -Dnative-kms=true`, or
-select `gles` with the same option. This adds libdrm to the Pixman build.
+select `gles` with the same option. This adds libseat and requires libdrm for either renderer.
 The default desktop build still accepts only a nested parent. The
 KMS-enabled executable also accepts `--drm-fd FD native-NAME`, where FD is
 an inherited, dedicated DRM descriptor supplied by a seat or lease owner.
 The caller is responsible for obtaining and revoking access. The compositor
 sets close-on-exec before starting the desktop worker.
+
+The alternative `--seat-card PATH native-NAME` acquires the specified
+card through libseat. It relinquishes its scanout buffers and card before
+acknowledging disable. On enable it reopens the device and presents the
+current desktop and child state before resuming callbacks. A device or
+seat failure exits with an error. Neither entry point is a login session.
 
 Run `make -C tests/native_scene kms` for a simulated device. Reserve real
 modesets for a dedicated test seat with an independent recovery session.
@@ -174,7 +180,7 @@ completion. A callback-only commit requests another flip. The output
 reports the monotonic kernel timestamp and sequence to presentation
 clients and disables the CRTC on shutdown.
 
-This is an output-only milestone. Direct input, seat pause/resume, hotplug,
+This is an output-only milestone. Direct input, physical seat qualification, hotplug,
 multi-monitor layout, atomic plane selection and recovery after revocation
 are outstanding. The simulated driver cannot establish physical parity.
 
@@ -362,7 +368,9 @@ The simulated KMS test ran the actual desktop entry point with Pixman
 and GLES. It checked inactive-controller selection, a padded scanout
 stride, delayed flips, coalescing, presentation timestamps, callback
 pacing and idle behavior. It also exercised allocation, modeset and flip
-failures. No physical modesetting device was used.
+failures. A simulated libseat broker disabled the seat with a flip
+pending, checked resource release and then enabled it with a fresh file
+descriptor. No physical modesetting device was used.
 
 ### Next integration work
 
