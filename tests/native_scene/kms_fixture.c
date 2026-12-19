@@ -49,7 +49,7 @@ drmModeResPtr drmModeGetResources(int fd) {
   storage = atoi(getenv("REDIWM_TEST_SCANOUT_FD"));
   scenario = getenv("REDIWM_TEST_KMS_CASE");
   drmModeResPtr result = calloc(1, sizeof *result);
-  bool hotplug = !strcmp(scenario, "hotplug");
+  bool hotplug = !strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked");
   configured = !strcmp(scenario, "settings");
   bool pair = configured || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;

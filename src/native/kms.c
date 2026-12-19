@@ -360,6 +360,8 @@ static bool unchanged(struct kms *kms, const struct kms_path *paths, unsigned co
     if (before->connector != paths[i].connector || before->crtc != paths[i].crtc ||
         before->mode.width != paths[i].mode.width || before->mode.height != paths[i].mode.height ||
         before->mode.refresh_mhz != paths[i].mode.refresh_mhz || before->mode.scale != paths[i].mode.scale ||
+        before->mode.positioned != paths[i].mode.positioned ||
+        before->mode.x != paths[i].mode.x || before->mode.y != paths[i].mode.y ||
         strcmp(before->mode.name, paths[i].mode.name)) return false;
   }
   return true;

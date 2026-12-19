@@ -113,8 +113,7 @@ pub fn arrange(server: *Server) void {
     const Entry = wlr.OutputLayout.Output;
     var autos: [max_outputs]*Entry = undefined;
     var count: usize = 0;
-    var right: ?i32 = null;
-    var top: i32 = 0;
+    var row: @import("auto_row.zig") = .{};
     var iterator = server.output_layout.outputs.iterator(.forward);
     while (iterator.next()) |entry| {
         if (savedPosition(server, entry.output) == null) {
@@ -124,11 +123,7 @@ pub fn arrange(server: *Server) void {
             }
             continue;
         }
-        const edge = entry.x +| width(entry.output);
-        if (right == null or edge > right.?) {
-            right = edge;
-            top = entry.y;
-        }
+        row.include(entry.x, entry.y, width(entry.output));
     }
     const ByOrder = struct {
         fn lessThan(order: *const Order, first: *Entry, second: *Entry) bool {
@@ -138,9 +133,8 @@ pub fn arrange(server: *Server) void {
     };
     // Stable: names the order can't hold keep their layout order, last.
     std.sort.insertion(*Entry, autos[0..count], &server.auto_order, ByOrder.lessThan);
-    var x = right orelse 0;
     for (autos[0..count]) |entry| {
-        defer x +|= width(entry.output);
+        const x, const top = row.take(width(entry.output));
         if (entry.x == x and entry.y == top) continue;
         // Already in the layout, so this only moves it.
         _ = server.output_layout.add(entry.output, x, top) catch |err| {

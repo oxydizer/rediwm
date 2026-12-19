@@ -42,8 +42,8 @@ static bool paint_view(struct scene_view *view, struct rediwm_snap box,
 static bool update(struct desktop *desktop, bool wake, bool *changed) {
   struct server *server = desktop->server;
   const struct desktop_host *host = desktop->host;
-  int width = server->logical_width;
-  int height = server->logical_height;
+  int width = server->logical.width;
+  int height = server->logical.height;
   if (desktop->foreign_revision != server->windows_revision) {
     foreign_sync(server);
     desktop->foreign_revision = server->windows_revision;
@@ -54,7 +54,7 @@ static bool update(struct desktop *desktop, bool wake, bool *changed) {
   struct rediwm_snap primary = server->heads[0].box;
   bool bar_dirty = host->panel_step(host->context, primary.width, primary.height,
                                     server->windows_revision, &panel, &panel_delay);
-  struct rediwm_snap area = {panel.work_x, panel.work_y, panel.work_width, panel.work_height};
+  struct rediwm_snap area = {primary.x + panel.work_x, primary.y + panel.work_y, panel.work_width, panel.work_height};
   if (memcmp(&server->work_area, &area, sizeof area)) {
     server->work_area = area;
     layer_arrange(server, false);
@@ -63,15 +63,21 @@ static bool update(struct desktop *desktop, bool wake, bool *changed) {
   if (panel_delay > 0 && (!delay || delay > panel_delay)) delay = panel_delay;
   *changed = dirty || bar_dirty;
   if (wl_event_source_timer_update(desktop->timer, delay) < 0) return false;
+  struct rediwm_snap box = {primary.x + panel.x, primary.y + panel.y, panel.width, panel.height};
+  struct rediwm_snap menu = {primary.x + panel.menu_x, primary.y + panel.menu_y, panel.menu_width, panel.menu_height};
   if (bar_dirty) {
-    struct rediwm_snap box = {panel.x, panel.y, panel.width, panel.height};
     if (!paint_view(&desktop->panel, box, host->panel_paint, host->context)) return false;
-    struct rediwm_snap menu = {panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height};
     if (!paint_view(&desktop->menu, menu, host->menu_paint, host->context)) return false;
     desktop->panel_visible = panel.width > 0 && panel.height > 0;
+  } else {
+    rediwm_node_set_position(&desktop->panel.buffer->node, box.x, box.y);
+    rediwm_node_set_position(&desktop->menu.buffer->node, menu.x, menu.y);
   }
-  return !dirty || paint_view(&desktop->view, (struct rediwm_snap){0, 0, width, height},
-                               host->paint, host->context);
+  if (!dirty) {
+    rediwm_node_set_position(&desktop->view.buffer->node, server->logical.x, server->logical.y);
+    return true;
+  }
+  return paint_view(&desktop->view, server->logical, host->paint, host->context);
 }
 
 static int dispatch(struct desktop *desktop, bool wake) {
@@ -99,6 +105,8 @@ static void pointer_idle(void *data) {
 
 void desktop_motion(struct server *server, double x, double y, bool inside) {
   struct desktop *desktop = server->desktop;
+  x -= server->logical.x;
+  y -= server->logical.y;
   if (!desktop || (desktop->inside == inside && (!inside || (desktop->x == x && desktop->y == y)))) return;
   desktop->inside = inside;
   desktop->x = x;
@@ -285,7 +293,8 @@ void desktop_order(struct server *server) {
     if (surface && (surface->drag_role || surface->layer)) continue;
     if (surface && is_window(surface)) {
       struct surface *owner = window_owner(surface);
-      if (output_area(owner, true).x != server->heads[0].box.x) continue;
+      struct rediwm_snap area = output_area(owner, true);
+      if (area.x != server->heads[0].box.x || area.y != server->heads[0].box.y) continue;
       if (window_fullscreen(owner)) visible = false;
     }
     break;
@@ -303,7 +312,8 @@ bool desktop_panel_motion(struct server *server, double x, double y, bool inside
   if (!server->desktop_input || server->locker) return false;
   const struct desktop_host *host = server->desktop_input;
   bool changed = false;
-  bool hit = host->panel_motion(host->context, x, y,
+  struct rediwm_snap primary = server->heads[0].box;
+  bool hit = host->panel_motion(host->context, x - primary.x, y - primary.y,
       inside && server->desktop->panel.buffer->node.enabled, &changed);
   if (changed) desktop_changed(server);
   return hit;

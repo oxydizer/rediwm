@@ -96,6 +96,9 @@ int kms_discover(int fd, bool require_idle, const struct desktop_host *host, str
       drmModeFreeConnector(connector);
       continue;
     }
+    mode.positioned = settings.positioned;
+    mode.x = settings.x;
+    mode.y = settings.y;
     struct kms_path path = {.mode = mode, .connector = connector->connector_id};
     if (count == MAX_HEADS || !choose(&path, connector, &settings)) {
       drmModeFreeConnector(connector);

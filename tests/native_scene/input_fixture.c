@@ -61,6 +61,9 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
     case 'r': return LIBINPUT_EVENT_DEVICE_REMOVED;
     case 'k': return LIBINPUT_EVENT_KEYBOARD_KEY;
     case 'm': return LIBINPUT_EVENT_POINTER_MOTION;
+    case 'p': return LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE;
+    case 'd': return LIBINPUT_EVENT_TOUCH_DOWN;
+    case 'u': return LIBINPUT_EVENT_TOUCH_UP;
     case 'b': return LIBINPUT_EVENT_POINTER_BUTTON;
     case 'w': return LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
     default: abort();
@@ -75,7 +78,7 @@ struct libinput_device *libinput_event_get_device(struct libinput_event *event) 
 
 int libinput_device_has_capability(struct libinput_device *device, enum libinput_device_capability cap) {
   assert(device);
-  return cap == LIBINPUT_DEVICE_CAP_KEYBOARD || cap == LIBINPUT_DEVICE_CAP_POINTER;
+  return cap == LIBINPUT_DEVICE_CAP_KEYBOARD || cap == LIBINPUT_DEVICE_CAP_POINTER || cap == LIBINPUT_DEVICE_CAP_TOUCH;
 }
 
 int libinput_device_config_tap_get_finger_count(struct libinput_device *device) {
@@ -138,3 +141,28 @@ uint64_t libinput_event_pointer_get_time_usec(struct libinput_event_pointer *eve
 }
 double libinput_event_pointer_get_dx_unaccelerated(struct libinput_event_pointer *event) { return EVENT(first); }
 double libinput_event_pointer_get_dy_unaccelerated(struct libinput_event_pointer *event) { return EVENT(second); }
+
+// Absolute coordinates are in the logical extent requested by the caller.
+static double absolute_coordinate(int32_t value, uint32_t extent) {
+  assert(value >= 0 && (uint32_t)value < extent);
+  return value;
+}
+
+double libinput_event_pointer_get_absolute_x_transformed(struct libinput_event_pointer *event, uint32_t width) {
+  return absolute_coordinate(EVENT(first), width);
+}
+double libinput_event_pointer_get_absolute_y_transformed(struct libinput_event_pointer *event, uint32_t height) {
+  return absolute_coordinate(EVENT(second), height);
+}
+
+struct libinput_event_touch *libinput_event_get_touch_event(struct libinput_event *event) {
+  return (struct libinput_event_touch *)event;
+}
+uint32_t libinput_event_touch_get_time(struct libinput_event_touch *event) { assert(event); return 103; }
+int32_t libinput_event_touch_get_seat_slot(struct libinput_event_touch *event) { assert(event); return 0; }
+double libinput_event_touch_get_x_transformed(struct libinput_event_touch *event, uint32_t width) {
+  return absolute_coordinate(EVENT(first), width);
+}
+double libinput_event_touch_get_y_transformed(struct libinput_event_touch *event, uint32_t height) {
+  return absolute_coordinate(EVENT(second), height);
+}

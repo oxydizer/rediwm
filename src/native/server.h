@@ -29,7 +29,7 @@ struct server {
   struct rediwm_scene *scene;
   struct wl_list surfaces, popups, stack, output_bindings, transactions;
   struct wl_array draws;
-  int logical_width, logical_height;
+  struct rediwm_snap logical;
   struct wl_list contexts, subscriptions, handles;
   uint64_t generation, description_id;
   struct wl_list captures;

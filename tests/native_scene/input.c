@@ -172,9 +172,13 @@ void observe_input(struct wl_registry *registry, uint32_t global, uint32_t versi
 static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
                             int32_t width, int32_t height, int32_t subpixel, const char *make,
                             const char *model, int32_t transform) {
-  assert(y == 0 && transform == WL_OUTPUT_TRANSFORM_NORMAL);
-  if (data) ((struct test_output *)data)->x = x;
-  else assert(x == 0);
+  assert(transform == WL_OUTPUT_TRANSFORM_NORMAL);
+  if (data) {
+    struct test_output *head = data;
+    head->x = x;
+    head->y = y;
+    printf("geometry %s %d %d\n", head->name, x, y);
+  } else assert(x == 0 && y == 0);
 }
 
 static void output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width,

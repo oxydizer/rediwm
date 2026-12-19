@@ -82,11 +82,16 @@ class Scanout:
         configured = self.scenario == "settings"
         primary, secondary = ("NATIVE-3", "NATIVE-1") if configured else ("NATIVE-1", "NATIVE-2")
         rate = 90000 if configured else 60000
-        assert modes == [f"mode {primary} 0 320 240 {rate}", f"mode {secondary} 320 256 192 75000"], modes
-        mixed = self.scenario == "hotplug"
+        stacked = self.scenario == "stacked"
+        first = (-48, 36) if stacked else (-160, -32) if configured else (0, 0)
+        second = (first[0], first[1] - 120) if stacked else (first[0] + 320, first[1])
+        assert modes == [f"mode {primary} {first[0]} 320 240 {rate}", f"mode {secondary} {second[0]} 256 192 75000"], modes
+        for name, (x, y) in ((primary, first), (secondary, second)):
+            for event in ("position", "geometry"):
+                assert f"{event} {name} {x} {y}" in client.events, client.events
+        mixed = self.scenario in ("hotplug", "stacked")
         logical = "160 120" if mixed else "256 192"
         assert f"logical {primary} 320 240" in client.events, client.events
-        assert f"position {secondary} 320 0" in client.events, client.events
         assert f"logical {secondary} {logical}" in client.events, client.events
         assert f"scale {secondary} {2 if mixed else 1}" in client.events, client.events
         assert f"density {192 if mixed else 120}" in client.events, client.events
@@ -95,8 +100,14 @@ class Scanout:
         # A 4x3 buffer straddles the seam. Verify distinct source columns
         # in each controller's independent scanout, including row pitch.
         left, right = queued()
-        assert self.pixel(left, 319, 2) == 0xff000101
-        if mixed:
+        primary_sample = (2, 0) if stacked else (319, 2)
+        assert self.pixel(left, *primary_sample) == 0xff000101
+        if stacked:
+            # A single logical row at the lower edge of the upper
+            # monitor is two pixels tall at 1.6x.
+            assert self.pixel(right, 2, 190) == 0xff000000
+            assert self.pixel(right, 7, 191) == 0xff000003
+        elif mixed:
             # The two source columns on the denser monitor occupy three
             # physical pixels. Its logical y=1 starts at physical y=2.
             assert self.pixel(right, 0, 2) == 0xff000002
@@ -114,7 +125,7 @@ class Scanout:
         client.expect(f"configure {logical} fullscreen")
         client.expect(f"output-leave {primary}")
         left, right = queued()
-        assert self.pixel(left, 319, 2) != 0xff000101
+        assert self.pixel(left, *primary_sample) != 0xff000101
         if mixed:
             # Compare every physical sample, skipping only DRM pitch padding.
             frame = self.image(right)
@@ -228,16 +239,35 @@ class Scanout:
         drain()
         boxes = {name: (int(w), int(h)) for name, w, h in
                  (line.split()[1:] for line in client.events if line.startswith("logical "))}
-        first_w, first_h = boxes["NATIVE-1"]
+        positions = {name: (int(x), int(y)) for name, x, y in
+                     (line.split()[1:] for line in client.events if line.startswith("position "))}
+        left = min(x for x, y in positions.values())
+        top = min(y for x, y in positions.values())
+        right = max(x + boxes[name][0] for name, (x, y) in positions.items())
+        bottom = max(y + boxes[name][1] for name, (x, y) in positions.items())
         second_w, second_h = boxes["NATIVE-2"]
-        dx = first_w + second_w // 2 - (first_w + second_w) // 2
-        dy = second_h // 2 - max(first_h, second_h) // 2
+        second_x, second_y = positions["NATIVE-2"]
+        dx = second_x + second_w // 2 - (right + left) // 2
+        dy = second_y + second_h // 2 - (bottom + top) // 2
         source.sendall(struct.pack("=iii", ord("m"), dx, dy))
         client.expect(f"enter {second_w // 2} {second_h // 2}")
         _, right = queued()
         assert self.pixel(right, 256 // 2, 192 // 2) == arrow_color
         self.complete(1)
         self.complete(0)
+        drain()
+        # Check absolute coordinates through the same fullscreen scene.
+        # A touch on the raw pointer-only client temporarily moves the
+        # pointer, then releases it back at the previous absolute point.
+        def absolute(kind, x, y):
+            source.sendall(struct.pack("=iii", ord(kind), second_x - left + x, second_y - top + y))
+            client.expect(f"motion {x} {y}")
+        absolute("p", second_w // 4, second_h // 4)
+        absolute("d", second_w // 3, second_h // 3)
+        client.expect("button 272 1")
+        source.sendall(struct.pack("=iii", ord("u"), 0, 0))
+        client.expect("button 272 0")
+        client.expect(f"motion {second_w // 4} {second_h // 4}")
         drain()
         source.sendall(struct.pack("=iii", ord("r"), 0, 0))
         client.expect("blur")
@@ -276,8 +306,8 @@ class Scanout:
         monitor.sendall(b"2")
         self.event("enabled")
         self.event("enabled")
-        client.expect("mode NATIVE-1 0 320 240 60000")
-        client.expect("mode NATIVE-2 320 256 192 75000")
+        client.expect(f"mode NATIVE-1 {positions['NATIVE-1'][0]} 320 240 60000")
+        client.expect(f"mode NATIVE-2 {second_x} 256 192 75000")
         drain()
 
     def check_capture(self, launch, env, driver, front, source, arrow_color):
@@ -544,9 +574,13 @@ def run(binary, directory, scenario, driver, editor):
         if scenario == "settings":
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nenabled = false\n'
-                               '[[outputs]]\nname = "NATIVE-3"\nprimary = true\n'
+                               '[[outputs]]\nname = "NATIVE-3"\nprimary = true\nx = -160\ny = -32\n'
                                'width = 320\nheight = 240\nrefresh_mhz = 90000\n'
                                '[[outputs]]\nname = "NATIVE-1"\nwidth = 123\nheight = 456\n')
+        if scenario == "stacked":
+            with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+                settings.write('[[outputs]]\nname = "NATIVE-1"\nx = -48\ny = 36\n'
+                               '[[outputs]]\nname = "NATIVE-2"\nx = -48\ny = -84\nscale = 1.6\n')
         if scenario == "hotplug":
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nscale = 1.6\n')
@@ -562,7 +596,7 @@ def run(binary, directory, scenario, driver, editor):
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
-        if scenario in ("input", "hotplug", "capture"):
+        if scenario in ("input", "hotplug", "stacked", "capture"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
             theme = icons / "default/cursors"
@@ -570,7 +604,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if scenario in ("seat", "input", "hotplug", "capture", "sleep", "login"):
+        if scenario in ("seat", "input", "hotplug", "stacked", "capture", "sleep", "login"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -611,7 +645,7 @@ def run(binary, directory, scenario, driver, editor):
             sleep.check(display, scenario, lines, reports)
             assert not (root / child).exists()
             return
-        if scenario in ("dual", "settings", "hotplug", "lock"):
+        if scenario in ("dual", "settings", "hotplug", "stacked", "lock"):
             display.check_dual(launch, env, driver, monitor, source, arrow_color)
             assert not (root / child).exists()
             return
@@ -686,6 +720,6 @@ if __name__ == "__main__":
                 for scenario in ("sleep", "login"):
                     run(binary, suite, scenario, driver, None)
                 continue
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "settings", "hotplug", "lock", "capture"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
                 run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")

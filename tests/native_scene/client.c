@@ -368,8 +368,16 @@ int main(int argc, char **argv) {
       wl_surface_damage_buffer(surface, 0, 0, 4, 2);
     }
     if (client.dual) {
-      assert(client.heads[1].x == client.heads[0].width);
-      wl_surface_attach(surface, buffer, client.heads[1].x - 2, 1);
+      // The new window starts at the primary's origin. Straddle the
+      // common edge using the live positions of the two monitors.
+      struct test_output *primary = &client.heads[0], *secondary = &client.heads[1];
+      if (secondary->y < primary->y) {
+        assert(secondary->x == primary->x);
+        wl_surface_attach(surface, buffer, 1, -1);
+      } else {
+        assert(secondary->x == primary->x + primary->width && secondary->y == primary->y);
+        wl_surface_attach(surface, buffer, secondary->x - primary->x - 2, 1);
+      }
     } else wl_surface_attach(surface, buffer, offset, offset);
     wl_buffer_destroy(unused);
     wl_surface_damage(surface, 0, 0, 4, 3);

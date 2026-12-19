@@ -10,6 +10,8 @@ enum { MAX_HEADS = 16, SCALE_UNIT = 120 };
 struct output_mode {
   int width, height, refresh_mhz;
   int physical_width, physical_height;
+  int x, y;
+  bool positioned;
   uint32_t identity, scale;
   char name[48];
 };

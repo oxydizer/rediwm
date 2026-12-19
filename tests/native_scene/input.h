@@ -19,7 +19,7 @@ struct window_observer {
 void observe_input(struct wl_registry *registry, uint32_t global, uint32_t version, struct window_observer *window);
 struct test_output {
   struct wl_output *output;
-  int x, width;
+  int x, y, width;
   uint32_t global;
   char name[32];
 };

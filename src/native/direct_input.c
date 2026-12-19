@@ -119,9 +119,10 @@ static bool capabilities(struct direct_input *input) {
   }
   if (((flags & ~old) & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard(input)) return false;
   if ((flags & ~old) & WL_SEAT_CAPABILITY_POINTER) {
-    int width = seat->server->logical_width;
-    int height = seat->server->logical_height;
-    seat_pointer_events.enter(seat, NULL, 0, NULL, wl_fixed_from_int(width / 2), wl_fixed_from_int(height / 2));
+    struct rediwm_snap layout = seat->server->logical;
+    double x = layout.x + layout.width / 2, y = layout.y + layout.height / 2;
+    output_clamp(seat->server, &x, &y);
+    seat_pointer_events.enter(seat, NULL, 0, NULL, wl_fixed_from_double(x), wl_fixed_from_double(y));
   }
   seat_capabilities(seat, flags);
   if (seat->server->batch_frames) repaint(seat->server);
@@ -187,12 +188,11 @@ static void pointer(struct seat *seat, struct libinput_event_pointer *event, enu
   }
   if (type != LIBINPUT_EVENT_POINTER_MOTION && type != LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE)
     return scroll(seat, event, type);
-  int width = seat->server->logical_width;
-  int height = seat->server->logical_height;
+  struct rediwm_snap layout = seat->server->logical;
   bool absolute = type == LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE;
-  double x = absolute ? libinput_event_pointer_get_absolute_x_transformed(event, width) :
+  double x = absolute ? layout.x + libinput_event_pointer_get_absolute_x_transformed(event, layout.width) :
       wl_fixed_to_double(seat->x) + libinput_event_pointer_get_dx(event);
-  double y = absolute ? libinput_event_pointer_get_absolute_y_transformed(event, height) :
+  double y = absolute ? layout.y + libinput_event_pointer_get_absolute_y_transformed(event, layout.height) :
       wl_fixed_to_double(seat->y) + libinput_event_pointer_get_dy(event);
   if (!absolute) pointer_relative(seat, libinput_event_pointer_get_time_usec(event),
       libinput_event_pointer_get_dx(event), libinput_event_pointer_get_dy(event),
@@ -208,10 +208,11 @@ static void touch(struct seat *seat, struct libinput_event_touch *event, enum li
   uint32_t time = libinput_event_touch_get_time(event);
   int32_t id = libinput_event_touch_get_seat_slot(event);
   if (type == LIBINPUT_EVENT_TOUCH_UP) return seat_touch_events.up(&seat->touch, NULL, 0, time, id);
-  int width = seat->server->logical_width;
-  int height = seat->server->logical_height;
-  wl_fixed_t x = wl_fixed_from_double(libinput_event_touch_get_x_transformed(event, width));
-  wl_fixed_t y = wl_fixed_from_double(libinput_event_touch_get_y_transformed(event, height));
+  struct rediwm_snap layout = seat->server->logical;
+  double px = layout.x + libinput_event_touch_get_x_transformed(event, layout.width);
+  double py = layout.y + libinput_event_touch_get_y_transformed(event, layout.height);
+  output_clamp(seat->server, &px, &py);
+  wl_fixed_t x = wl_fixed_from_double(px), y = wl_fixed_from_double(py);
   if (type == LIBINPUT_EVENT_TOUCH_DOWN) seat_touch_events.down(&seat->touch, NULL, 0, time, NULL, id, x, y);
   else seat_touch_events.motion(&seat->touch, NULL, time, id, x, y);
 }

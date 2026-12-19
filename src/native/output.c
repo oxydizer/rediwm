@@ -1,5 +1,5 @@
 // Logical coordinates are shared by the scene, input and wl_output.
-// Heads form a horizontal row. Only the primary currently hosts shell UI.
+// Scanout regions stay packed horizontally regardless of logical placement.
 #include <stdio.h>
 #include <string.h>
 #include <wayland-server-protocol.h>
@@ -121,36 +121,64 @@ static int logical_extent(int pixels, uint32_t scale) {
 }
 
 // A floating window follows its connector or falls back to the primary.
-static void relocate(struct server *server, const struct output_mode *modes, unsigned count) {
+static void relocate(struct server *server, const struct output_mode *modes,
+                     const struct rediwm_snap *boxes, unsigned count) {
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
     if (!surface->map_id || !is_window(surface)) continue;
     unsigned old = surface->visual.primary;
     if (old >= MAX_HEADS || !server->heads[old].mode.identity) continue;
     struct output_head *previous = &server->heads[old];
-    int left = 0;
     unsigned next = 0;
-    while (next < count && modes[next].identity != previous->mode.identity) {
-      left += logical_extent(modes[next].width, modes[next].scale);
-      next++;
-    }
-    if (next == count) {
-      left = 0;
-      next = 0;
-    }
+    while (next < count && modes[next].identity != previous->mode.identity) next++;
+    if (next == count) next = 0;
+    struct rediwm_snap destination = boxes[next];
     surface->visual.primary = next;
     struct rediwm_snap box = window_bounds(surface);
     int64_t x = (int64_t)box.x - previous->box.x;
     int64_t y = (int64_t)box.y - previous->box.y;
-    if (x >= logical_extent(modes[next].width, modes[next].scale) || x + box.width <= 0) x = 0;
-    if (y >= logical_extent(modes[next].height, modes[next].scale) || y + box.height <= 0) y = 0;
+    if (x >= destination.width || x + box.width <= 0) x = 0;
+    if (y >= destination.height || y + box.height <= 0) y = 0;
     if (!surface->fullscreen && !surface->maximized)
       rediwm_node_set_position(&surface->tree->node,
-          rediwm_node_coordinate(left + x - surface->window.geometry.x),
-          rediwm_node_coordinate(y - surface->window.geometry.y));
-    if (surface->restore.width && rediwm_snap_contains(previous->box, surface->restore.x, surface->restore.y))
-      surface->restore.x = rediwm_node_coordinate((int64_t)surface->restore.x - previous->box.x + left);
+          rediwm_node_coordinate(destination.x + x - surface->window.geometry.x),
+          rediwm_node_coordinate(destination.y + y - surface->window.geometry.y));
+    if (surface->restore.width && rediwm_snap_contains(previous->box, surface->restore.x, surface->restore.y)) {
+      surface->restore.x = rediwm_node_coordinate((int64_t)surface->restore.x - previous->box.x + destination.x);
+      surface->restore.y = rediwm_node_coordinate((int64_t)surface->restore.y - previous->box.y + destination.y);
+    }
   }
+}
+
+extern void native_output_positions(struct rediwm_snap *boxes, size_t count, uint32_t pinned);
+
+// The desktop paints one logical raster including gaps. Bound it separately
+// from the packed physical framebuffer before allocating either one.
+static bool arrange(const struct output_mode *modes, unsigned count, struct rediwm_snap *boxes,
+                    struct rediwm_snap *bounds, int max_pixels) {
+  uint32_t pinned = 0;
+  for (unsigned i = 0; i < count; i++) {
+    if (modes[i].positioned) pinned |= 1u << i;
+    boxes[i] = (struct rediwm_snap){modes[i].x, modes[i].y, logical_extent(modes[i].width, modes[i].scale),
+                                    logical_extent(modes[i].height, modes[i].scale)};
+  }
+  native_output_positions(boxes, count, pinned);
+  int left = boxes[0].x, top = boxes[0].y;
+  int64_t right = left, bottom = top;
+  for (unsigned i = 0; i < count; i++) {
+    struct rediwm_snap box = boxes[i];
+    if (box.x < left) left = box.x;
+    if (box.y < top) top = box.y;
+    int64_t x = (int64_t)box.x + box.width, y = (int64_t)box.y + box.height;
+    if (x > right) right = x;
+    if (y > bottom) bottom = y;
+  }
+  // Input coordinates must fit Wayland's signed 24.8 fixed-point format.
+  if (left < INT32_MIN / 256 || top < INT32_MIN / 256 ||
+      right > INT32_MAX / 256 || bottom > INT32_MAX / 256 ||
+      right - left > max_pixels / (bottom - top)) return false;
+  *bounds = (struct rediwm_snap){left, top, right - left, bottom - top};
+  return true;
 }
 
 bool output_layout(struct server *server, const struct output_mode *modes, unsigned count) {
@@ -168,7 +196,8 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
   }
   // Bound the shared CPU and GL backing images independently of connector count.
   const int max_pixels = 2 * MAX_SIDE * MAX_SIDE;
-  if (width > max_pixels / height) return false;
+  struct rediwm_snap boxes[MAX_HEADS], bounds;
+  if (width > max_pixels / height || !arrange(modes, count, boxes, &bounds, max_pixels)) return false;
   if (!server->output || width != pixman_image_get_width(server->output) ||
       height != pixman_image_get_height(server->output)) {
     pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, width, height, NULL, 0);
@@ -176,10 +205,10 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
     if (server->output) pixman_image_unref(server->output);
     server->output = image;
   }
-  if (modes[0].identity) relocate(server, modes, count);
+  if (modes[0].identity) relocate(server, modes, boxes, count);
   while (server->head_count > count) remove_head(&server->heads[--server->head_count]);
-  int x = 0, physical_x = 0;
-  server->logical_height = 0;
+  int physical_x = 0;
+  server->logical = bounds;
   for (unsigned i = 0; i < count; i++) {
     struct output_head *head = &server->heads[i];
     if (head->global && head->mode.identity != modes[i].identity) remove_head(head);
@@ -189,11 +218,8 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
     output_name(&head->mode, i);
     if (!head->mode.scale) head->mode.scale = SCALE_UNIT;
     head->pixels = (struct rediwm_snap){physical_x, 0, modes[i].width, modes[i].height};
-    head->box = (struct rediwm_snap){x, 0, logical_extent(modes[i].width, head->mode.scale),
-                                    logical_extent(modes[i].height, head->mode.scale)};
-    x += head->box.width;
+    head->box = boxes[i];
     physical_x += modes[i].width;
-    if (head->box.height > server->logical_height) server->logical_height = head->box.height;
     if (!head->global) {
       wl_list_init(&head->logical_outputs);
       wl_list_init(&head->color_outputs);
@@ -201,7 +227,6 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
       if (!head->global) return false;
     }
   }
-  server->logical_width = x;
   server->head_count = count;
   for (unsigned i = 0; i < count; i++) logical_outputs_update(&server->heads[i]);
   struct wl_resource *resource;
@@ -299,14 +324,23 @@ bool output_contains(const struct server *server, double x, double y) {
 }
 
 void output_clamp(struct server *server, double *x, double *y) {
-  int width = server->logical_width;
-  if (*x < 0) *x = 0;
-  if (*x >= width) *x = width - 1;
+  if (output_contains(server, *x, *y)) return;
+  double closest_x = *x, closest_y = *y, distance = -1;
   for (unsigned i = 0; i < server->head_count; i++) {
     struct rediwm_snap box = server->heads[i].box;
-    if (*x >= box.x + box.width) continue;
-    if (*y < box.y) *y = box.y;
-    if (*y >= box.y + box.height) *y = box.y + box.height - 1;
-    return;
+    double px = *x, py = *y;
+    if (px < box.x) px = box.x;
+    if (py < box.y) py = box.y;
+    if (px >= box.x + box.width) px = box.x + box.width - 1;
+    if (py >= box.y + box.height) py = box.y + box.height - 1;
+    double dx = px - *x, dy = py - *y;
+    double squared = dx * dx + dy * dy;
+    if (distance < 0 || squared < distance) {
+      distance = squared;
+      closest_x = px;
+      closest_y = py;
+    }
   }
+  *x = closest_x;
+  *y = closest_y;
 }

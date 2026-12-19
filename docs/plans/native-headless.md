@@ -345,13 +345,17 @@ modesets for a dedicated test seat with an independent recovery session.
 The backend requires inactive CRTCs. It assigns a distinct compatible
 controller to each connected monitor, preferring the panel's advertised
 mode. A flexible connector can move to a different controller to leave a
-required one free. The initial layout is a horizontal row. Named
-`[[outputs]]` entries can disable a connector, select a primary and
-request a resolution and refresh in millihertz. Apply disabled flags
+required one free. Named `[[outputs]]` entries can disable a connector,
+select a primary, pin its logical `x` and `y` coordinates, and request
+a resolution and refresh in millihertz. A missing coordinate on a pinned
+output defaults to zero. Unpinned heads line up to the right of the
+rightmost pinned head, or start at the origin. The desktop can span
+negative coordinates. Physical scanout images stay packed side by side.
+The logical desktop including gaps has the same pixel budget as scanout. Apply disabled flags
 before matching controllers and move the primary to the front afterward.
 An explicit rate must match an advertised timing. Without a rate choose
 the fastest mode at the requested size. Unavailable requests fall back
-to the preferred mode. Custom timings, arbitrary positions and rotations
+to the preferred mode. Custom timings and rotations
 remain open. Scale settings override the production EDID density policy.
 Standalone headless output stays at scale 1. Nested output follows the parent.
 Each monitor has a wl_output, two XRGB8888 scanout buffers with the
@@ -391,7 +395,7 @@ the entire group. The display socket and client scene survive removal of
 the last monitor. Reconnecting restores scanout. Use a canonical card
 path, since matching uses the udev device node.
 
-Physical seat qualification, saved monitor positions,
+Physical seat qualification, live monitor configuration,
 per-device preferences, atomic planes and forced revocation recovery
 remain outstanding. The simulated driver cannot establish physical parity.
 
@@ -745,7 +749,10 @@ survived removal of the fullscreen monitor, loss of the last output and
 reconnection of both. The mixed-scale case used 1× and 1.6×. It compared
 every physical pixel in a fullscreen checkerboard with the client input,
 matched the logical pointer position to a physical cursor pixel and
-checked scale recovery on unplug. No physical modesetting device was used.
+checked scale recovery on unplug. A second mixed-scale layout placed
+the denser display above the primary at negative coordinates. It checked
+both output protocols, seam pixels, absolute pointer and touch input,
+panel margins and reconnection. No physical modesetting device was used.
 
 ### Arch package and FreeBSD compile checks
 

@@ -19,7 +19,8 @@ struct desktop_window {
 
 struct monitor_settings {
   int width, height, refresh_mhz;
-  bool enabled, primary;
+  int x, y;
+  bool enabled, primary, positioned;
 };
 
 // The input adapter receives a keymap reference and borrows the arrow pixels.

@@ -19,6 +19,17 @@ pub export fn native_layer_layout(full: *const layers.Box, usable: *layers.Box, 
     box.* = layers.place(full.*, usable, request.*, mapped);
 }
 
+pub export fn native_output_positions(boxes: [*]layers.Box, count: usize, pinned: u32) void {
+    var row: @import("output/auto_row.zig") = .{};
+    for (boxes[0..count], 0..) |box, index| {
+        if (pinned & (@as(u32, 1) << @intCast(index)) != 0) row.include(box.x, box.y, box.width);
+    }
+    for (boxes[0..count], 0..) |*box, index| {
+        if (pinned & (@as(u32, 1) << @intCast(index)) == 0)
+            box.x, box.y = row.take(box.width);
+    }
+}
+
 extern fn run_headless(socket: [*:0]const u8) c_int;
 
 pub fn main(init: std.process.Init) u8 {

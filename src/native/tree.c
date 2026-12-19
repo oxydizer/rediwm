@@ -205,6 +205,10 @@ static bool apply(struct surface *surface, struct update *update) {
     struct rediwm_node *node = &surface->tree->node;
     int64_t x = update->image ? (int64_t)node->x + update->dx : 0;
     int64_t y = update->image ? (int64_t)node->y + update->dy : 0;
+    if (surface->top && !surface->map_id && update->image && surface->server->head_count) {
+      x += surface->server->heads[0].box.x;
+      y += surface->server->heads[0].box.y;
+    }
     rediwm_node_set_position(node, rediwm_node_coordinate(x), rediwm_node_coordinate(y));
   }
   rediwm_buffer_set_image(surface->visual.buffer, update->image);

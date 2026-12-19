@@ -250,14 +250,14 @@ static bool present(struct server *server) {
     if (!submit_feedback(server)) return false;
     wl_surface_attach(nested->surface, slot->buffer, 0, 0);
     if (nested->viewport && nested->layout_changed)
-      wp_viewport_set_destination(nested->viewport, server->logical_width, server->logical_height);
+      wp_viewport_set_destination(nested->viewport, server->logical.width, server->logical.height);
     nested->layout_changed = false;
     if (wl_surface_get_version(nested->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
       wl_surface_damage_buffer(nested->surface, damage.x, damage.y, damage.width, damage.height);
     else if (server->heads[0].mode.scale == SCALE_UNIT)
       wl_surface_damage(nested->surface, damage.x, damage.y, damage.width, damage.height);
     else
-      wl_surface_damage(nested->surface, 0, 0, server->logical_width, server->logical_height);
+      wl_surface_damage(nested->surface, 0, 0, server->logical.width, server->logical.height);
     nested->submitted = slot;
     wl_surface_commit(nested->surface);
     break;
@@ -331,7 +331,7 @@ static void resize(struct server *server, int width, int height) {
     .scale = scale,
   };
   bool initial = !nested->configured;
-  bool resized = width != server->logical_width || height != server->logical_height ||
+  bool resized = width != server->logical.width || height != server->logical.height ||
                  scale != server->heads[0].mode.scale;
   if (resized && !output_layout(server, &mode, 1)) return fail(server);
   nested->layout_changed |= initial || resized;
@@ -354,8 +354,8 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
   struct nested *nested = server->backend->data;
   if (nested->closed || server->failed) return;
   xdg_surface_ack_configure(role, serial);
-  resize(server, nested->width > 0 ? nested->width : server->logical_width,
-         nested->height > 0 ? nested->height : server->logical_height);
+  resize(server, nested->width > 0 ? nested->width : server->logical.width,
+         nested->height > 0 ? nested->height : server->logical.height);
 }
 
 static void preferred_scale(void *data, struct wp_fractional_scale_v1 *resource, uint32_t scale) {
@@ -363,7 +363,7 @@ static void preferred_scale(void *data, struct wp_fractional_scale_v1 *resource,
   struct nested *nested = server->backend->data;
   if (nested->closed || server->failed) return;
   nested->preferred = scale < SCALE_UNIT ? SCALE_UNIT : scale;
-  if (nested->configured) resize(server, server->logical_width, server->logical_height);
+  if (nested->configured) resize(server, server->logical.width, server->logical.height);
 }
 
 static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,

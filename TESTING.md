@@ -478,7 +478,11 @@ Move the pointer repeatedly across a solid test surface to check for stale
 cursor pixels on reuse. A second head at 1.6× checks
 physical and logical sizes, preferred scale while straddling outputs,
 a full-resolution checkerboard, cursor coordinates and scaled panel
-margins. A three-connector case with only two controllers checks disabled
+margins. The stacked case puts the denser display above a primary with
+a nonzero origin. Verify negative coordinates on both output protocols,
+pixels on each side of the horizontal seam and absolute pointer and
+touch locations after translating from desktop to output coordinates.
+A three-connector case with only two controllers checks disabled
 output filtering, primary order, selection of 90 Hz over a preferred 60 Hz
 mode and fallback from an unavailable resolution. Simulated DRM events remove the
 fullscreen monitor, disconnect all outputs and reconnect the pair with

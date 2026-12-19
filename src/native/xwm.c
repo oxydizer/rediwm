@@ -97,12 +97,18 @@ static void property(struct xwm *wm, struct xwindow *window, xcb_atom_t atom) {
   metadata(window);
 }
 
+static void position(struct xwindow *window) {
+  struct surface *surface = window->surface;
+  struct rediwm_snap layout = surface->server->logical;
+  rediwm_node_set_position(&surface->tree->node, layout.x + window->x, layout.y + window->y);
+}
+
 static void attach(struct xwindow *window, struct surface *surface) {
   if (window->surface || surface->xwindow) return;
   window->surface = surface;
   surface->xwindow = window;
   metadata(window);
-  rediwm_node_set_position(&surface->tree->node, window->x, window->y);
+  position(window);
   // The first committed image can already be waiting on the Wayland side.
   map_content(surface);
 }
@@ -181,7 +187,7 @@ static void event(struct xwm *wm, xcb_generic_event_t *raw) {
       window->x = configure->x;
       window->y = configure->y;
       if (window->surface) {
-        rediwm_node_set_position(&window->surface->tree->node, window->x, window->y);
+        position(window);
         repaint(wm->server);
       }
       break;
