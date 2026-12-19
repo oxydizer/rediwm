@@ -213,6 +213,9 @@ pub const Buffer = extern struct {
         frame_done: wl.Signal(?*anyopaque),
     },
 
+    binding: ?*const anyopaque,
+    image: ?*anyopaque,
+
     extern fn rediwm_buffer_set_buffer(buffer: *Buffer, wlr_buffer: ?*wlr.Buffer) void;
     pub const setBuffer = rediwm_buffer_set_buffer;
     extern fn rediwm_buffer_get_buffer(buffer: *const Buffer) ?*wlr.Buffer;

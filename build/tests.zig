@@ -631,7 +631,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
     });
     node_tests.root_module.addCSourceFile(.{ .file = b.path("src/node_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    node_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(node_tests.root_module);
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         node_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -643,7 +643,8 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
         .name = "switcher-preview-tests",
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
     });
-    switcher_preview_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/switcher_preview_test.c", "src/switcher_preview.c", "src/node.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(switcher_preview_tests.root_module);
+    switcher_preview_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/switcher_preview_test.c", "src/switcher_preview.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         switcher_preview_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -660,7 +661,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_output_collect.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(projection_tests.root_module);
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         projection_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -699,7 +700,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_damage.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(glass_tests.root_module);
     // Adaptive contrast's association and damage, through collect and the effect decisions.
     glass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const run_glass_tests = b.addRunArtifact(glass_tests);
@@ -733,7 +734,8 @@ fn addScenePassTests(ctx: Context) void {
     // The pass fixture includes the drawing backend directly. Link only the
     // additional production scene layers, not another copy of the pass.
     scene_pass_tests.root_module.addCSourceFiles(.{ .files = &support.projection_sources, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
-    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
+    support.addSceneNodes(scene_pass_tests.root_module);
+    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
     scene_pass_tests.root_module.addIncludePath(ctx.shader_headers);
     scene_pass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_pass_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2", "gbm" }) |lib| {

@@ -97,13 +97,17 @@ pub fn addVulkan(module: *std.Build.Module, enabled: bool) void {
     module.addCSourceFiles(.{ .files = &.{ "src/vk/device.c", "src/vk/cache.c", "src/vk/timing.c", "src/vk/pipeline.c", "src/vk/policy.c", "src/vk/image.c", "src/vk/frame.c", "src/vk/texture.c", "src/vk/draw.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
+pub fn addSceneNodes(module: *std.Build.Module) void {
+    module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/node_wlr.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+}
+
 pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool) void {
     module.linkSystemLibrary("wlroots-0.20", .{});
     module.linkSystemLibrary("egl", .{});
     module.linkSystemLibrary("glesv2", .{});
     module.linkSystemLibrary("libdrm", .{}); // scene_output_async.c reads plane properties
     module.addCSourceFiles(.{ .files = &projection_sources, .flags = if (damage_audit) &.{ "-std=c11", "-Wall", "-Wextra", "-DREDIWM_DAMAGE_AUDIT" } else &.{ "-std=c11", "-Wall", "-Wextra" } });
-    module.addCSourceFile(.{ .file = build.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    addSceneNodes(module);
     module.addCSourceFiles(.{ .files = &.{ "src/node_surface.c", "src/node_subsurface_tree.c", "src/node_xdg_shell.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/output_inherit.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });

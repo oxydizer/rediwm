@@ -298,7 +298,8 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
       }
     }
     struct rediwm_content *content = &item->content;
-    content->src_box = b->src_box;
+    content->src_box = (struct wlr_fbox){
+      b->src_box.x, b->src_box.y, b->src_box.width, b->src_box.height};
     memcpy(content->sector_rect, b->sector_rect, sizeof(content->sector_rect));
     content->transform = b->transform;
     content->opacity = opacity;
