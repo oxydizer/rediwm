@@ -5,6 +5,7 @@
 //! uses the same strip through `ui/tab_strip.zig`.
 //! Tab ids are non-zero: `Strip.hover` and `Drag.id` use 0 for "none".
 const std = @import("std");
+const TabViewport = @import("widget_toolkit").TabViewport;
 const theme = @import("../theme.zig");
 const window_chrome = @import("../window_chrome.zig");
 const button = @import("button.zig");
@@ -211,19 +212,15 @@ pub fn geometry(width: i32, density: f32, strip: Strip) Geometry {
     const plus_y = (height - plus_size) / 2;
     const available = @max(0, right - left - plus_size - 8);
     if (available < 50 * density) return .{ .x = left, .y = y, .height = h, .width = 0, .first = 0, .count = 0, .plus = .{ .x = left, .y = plus_y, .w = @max(0, @min(plus_size, right - left)), .h = plus_size }, .previous = null, .next = null, .leading = leading };
-    const min_width = 85 * density;
-    const max_width = 170 * density;
-    const overflow = @as(f32, @floatFromInt(strip.tabs.len)) * (min_width + 4) > available;
+    const sizing: TabViewport.Sizing = .{ .min_width = 85 * density, .max_width = 170 * density, .gap = 4 };
+    const overflow = @as(f32, @floatFromInt(strip.tabs.len)) * (sizing.min_width + sizing.gap) > available;
     const arrow_size = if (overflow) @min(22 * density, h) else 0;
-    const space = @max(1, available - 2 * arrow_size);
-    const count = @min(strip.tabs.len, @max(1, @as(usize, @intFromFloat(@floor(space / @max(1, min_width + 4))))));
-    const first = @min(strip.first, strip.tabs.len -| count);
-    const tab_width = @max(1, @min(max_width, space / @as(f32, @floatFromInt(@max(1, count))) - 4));
+    const viewport = TabViewport.fit(available - 2 * arrow_size, strip.tabs.len, strip.first, sizing);
     const previous: ?Rect = if (overflow) .{ .x = left, .y = y, .w = arrow_size, .h = h } else null;
     left += arrow_size;
-    const end = left + @as(f32, @floatFromInt(count)) * (tab_width + 4);
+    const end = left + @as(f32, @floatFromInt(viewport.count)) * (viewport.width + sizing.gap);
     const plus_x = end + arrow_size;
-    return .{ .x = left, .y = y, .height = h, .width = tab_width, .first = first, .count = count, .previous = previous, .next = if (overflow) .{ .x = end, .y = y, .w = arrow_size, .h = h } else null, .plus = .{ .x = plus_x, .y = plus_y, .w = plus_size, .h = plus_size }, .leading = leading };
+    return .{ .x = left, .y = y, .height = h, .width = viewport.width, .first = viewport.first, .count = viewport.count, .previous = previous, .next = if (overflow) .{ .x = end, .y = y, .w = arrow_size, .h = h } else null, .plus = .{ .x = plus_x, .y = plus_y, .w = plus_size, .h = plus_size }, .leading = leading };
 }
 fn contains(area: Rect, x: f64, y: f64) bool {
     return x >= area.x and x < area.x + area.w and y >= area.y and y < area.y + area.h;
