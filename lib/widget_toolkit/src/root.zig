@@ -12,6 +12,7 @@ pub const slider = @import("slider.zig");
 pub const stepper = @import("stepper.zig");
 
 test {
+    _ = toggle;
     _ = checkbox;
     _ = segmented;
     _ = slider;
@@ -20,3 +21,5 @@ test {
     _ = scrollbar;
     _ = @import("grid.zig");
 }
+
+pub const toggle = @import("toggle.zig");
