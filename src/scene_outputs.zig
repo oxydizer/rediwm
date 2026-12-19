@@ -2,6 +2,11 @@
 const wlr = @import("wlroots");
 
 pub const WallpaperFog = extern struct {
+    pub const wave_count = 5;
+    ripples: [wave_count][4]f32 = @splat(@splat(0)),
+    wave_frames: [wave_count][4]f32 = @splat(@splat(0)),
+    wave_light: [4]f32 = @splat(0),
+    extent: [2]f32 = .{ 0, 0 },
     phase: f32 = 0,
     center: [2]f32 = .{ 0, 0 },
     displacement: [2]f32 = .{ 0, 0 },
@@ -32,6 +37,9 @@ pub const SceneOutput = opaque {
     pub const asyncSwapchain = rediwm_scene_output_async_swapchain;
     extern fn rediwm_scene_output_set_panorama(output: *SceneOutput, view: ?*const @import("world/panorama.zig").View) void;
     pub const setPanorama = rediwm_scene_output_set_panorama;
+    pub const DesktopLayers = [3]*const @import("node.zig").Node;
+    extern fn rediwm_scene_output_set_cube_layers(output: *SceneOutput, layers: ?*const DesktopLayers) void;
+    pub const setCubeLayers = rediwm_scene_output_set_cube_layers;
     extern fn rediwm_scene_output_set_cover_flow(output: *SceneOutput, flow: ?*const @import("switcher/cover_flow.zig").Flow) void;
     /// The cover-flow switcher's cards on this output; null ends it.
     pub const setCoverFlow = rediwm_scene_output_set_cover_flow;

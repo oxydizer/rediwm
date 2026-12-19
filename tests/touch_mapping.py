@@ -284,7 +284,7 @@ def run_session(fixture, ipc, restart):
     ui = UIDriver(ipc)
     ipc.action("open_control_center")
     ui.wait_settled("control_center")
-    ui.click("Input", panel="control_center")
+    ui.click("control_center/settings_sidebar/nav/input", panel="control_center")
     ui.wait_settled("control_center")
     assert ui.find("touch_device")["selected_index"] is not None
     select_option(ui, ipc, "touch_output", option_index(ui, "touch_output", "HEADLESS-1"))
@@ -297,8 +297,9 @@ def run_session(fixture, ipc, restart):
     fixture.config_file.mkdir()
     try:
         select_option(ui, ipc, "touch_output", option_index(ui, "touch_output", "HEADLESS-2"), expect_change=False)
+        wait(lambda: any(w["label"] == "Could not save. The previous settings were restored."
+                         for w in ui.widgets()), "failed touchscreen save status")
         assert fixture.mapped(0) == "HEADLESS-1", "mapping changed despite a failed save"
-        assert any(w["label"] == "Could not save. The previous settings were restored." for w in ui.widgets())
     finally:
         fixture.config_file.rmdir()
         backup.rename(fixture.config_file)
@@ -310,11 +311,15 @@ def run_session(fixture, ipc, restart):
     # Assign through the UI, then the Reset button restores automatic.
     select_option(ui, ipc, "touch_output", option_index(ui, "touch_output", "HEADLESS-2"))
     fixture.wait_mapped(0, "HEADLESS-2")
-    ui.click(ui.scroll_into_view("touch_reset"), panel="control_center")
-    ui.wait_settled("control_center")
+    wait(lambda: not ui.find("touch_reset", panel="control_center")["is_disabled"],
+         "Reset became enabled after Settings rebuilt with explicit mapping")
+    reset = ui.scroll_into_view("touch_reset", panel="control_center")
+    ui.panel_click("control_center", reset["path"])
     fixture.wait_mapped(0, "HEADLESS-1")
+    wait(lambda: ui.find("touch_reset", panel="control_center")["is_disabled"],
+         "Reset became disabled after Settings rebuilt with automatic mapping")
+    assert ui.find("touch_output", panel="control_center")["selected_index"] == 0
     assert not any(r.get("output") for r in fixture.saved()["input_device"])
-    assert ui.find("touch_reset")["is_disabled"]
     print("PASS: Settings selector, failed-save rollback and reset to automatic")
 
     # A stored assignment whose display is disabled stays visible, disabled.

@@ -47,6 +47,8 @@ const DRM_FORMAT_ARGB8888: u32 = 0x34325241;
 const PassShape = extern struct {
     box: wlr.Box,
     radii: [4]f32,
+    cloth_edge: [4]f32 = @splat(0),
+    liquid: [4][4]f32 = @splat(@splat(0)),
     poly_count: c_int = 0,
     poly: [16][2]f32 = @splat(.{ 0, 0 }),
     sector: @import("../scene_sector.zig").Device = .{},

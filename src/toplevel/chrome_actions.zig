@@ -188,7 +188,8 @@ pub fn minimize(toplevel: *Toplevel) void {
     // the flame on the flag is set after the snapshot. Off, it is set first, as
     // it always was.
     // Going behind another tab of its group is a tab switch, not a minimize.
-    const flame = !@import("../TabGroup.zig").hidden(toplevel) and @import("../effects/window_minimize.zig").wanted(toplevel.server);
+    const crt = @import("../effects/crt.zig").shutdown(toplevel);
+    const flame = !crt and !@import("../TabGroup.zig").hidden(toplevel) and @import("../effects/window_minimize.zig").wanted(toplevel.server);
     if (!flame) toplevel.minimized = true;
     toplevel.detachInput();
     toplevel.finishSwitch();
@@ -298,6 +299,7 @@ pub fn restore(toplevel: *Toplevel) void {
         .placeholder, .shell => {},
     }
     toplevel.server.world.focus(toplevel);
+    @import("../effects/crt.zig").powerOn(toplevel);
     toplevel.syncForeign();
     if (toplevel.server.ipc) |ipc| {
         events.onWindowChanged(ipc, toplevel);

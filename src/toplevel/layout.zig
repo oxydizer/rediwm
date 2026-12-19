@@ -143,6 +143,7 @@ pub fn setFullscreenOn(toplevel: *Toplevel, output: *Output) void {
 pub fn setMaximized(toplevel: *Toplevel, maximizing: bool) void {
     if (!maximizing) {
         const was_maximized = toplevel.maximized;
+        if (was_maximized) @import("../effects/move_smoke.zig").gather(toplevel);
         toplevel.maximized = false;
         const in_strip = was_maximized and queueScrollingCover(toplevel);
         defer toplevel.syncXdgEdges();

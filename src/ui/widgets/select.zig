@@ -102,17 +102,20 @@ pub fn popupBounds(w: *const Widget) Widget.PaintBounds {
     const width = @min(w.computed_width, root.computed_width);
     return .{ .x = std.math.clamp(w.computed_x, root.computed_x, root.computed_x + root.computed_width - width), .y = if (up) w.computed_y - 6 - h else w.computed_y + w.computed_height + 6, .w = width, .h = h };
 }
+fn optionRows(w: *const Widget) @import("widget_toolkit").SelectRows {
+    const bounds = popupBounds(w);
+    return .{
+        .bounds = .{ .x = bounds.x, .y = bounds.y, .w = bounds.w, .h = bounds.h },
+        .padding = padding,
+        .row_height = rowHeight(),
+    };
+}
 pub fn visibleCount(w: *const Widget) usize {
-    return @intFromFloat(@max(0, @floor((popupBounds(w).h - padding * 2) / rowHeight())));
+    return optionRows(w).visibleCount();
 }
 pub fn optionAt(w: *const Widget, x: f32, y: f32) ?usize {
-    const bounds = popupBounds(w);
-    if (x < bounds.x + padding or x >= bounds.x + bounds.w - padding or y < bounds.y + padding) return null;
-    if (y >= bounds.y + bounds.h - padding) return null;
-    const row: usize = @intFromFloat(@floor((y - bounds.y - padding) / rowHeight()));
-    if (row >= visibleCount(w)) return null;
-    const index = w.kind.select.first_visible + row;
-    return if (index < w.kind.select.labels.len) index else null;
+    const data = &w.kind.select;
+    return optionRows(w).optionAt(data.first_visible, data.labels.len, x, y);
 }
 pub fn open(w: *Widget) void {
     const select = &w.kind.select;

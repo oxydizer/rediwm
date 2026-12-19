@@ -1,5 +1,6 @@
 //! Shared context-menu appearance for Files, Editor and the desktop.
 const std = @import("std");
+const menu_row = @import("widget_toolkit").menu_row;
 const c = @import("c_gfx");
 const ui = @import("cairo.zig");
 const theme = @import("theme.zig");
@@ -31,23 +32,15 @@ pub fn labelInset(submenu: bool) i32 {
     return @intFromFloat(2 * padding + labelStart(true) + hintTail(submenu));
 }
 
-pub const TextColumns = struct {
-    label_width: f64,
-    hint_x: ?f64,
-};
+pub const TextColumns = menu_row.TextColumns;
 
-/// Fit the label and trailing equipment into the same row used for paint.
-/// When the viewport cannot fit both, keep the label rather than its hint.
 pub fn textColumns(row_width: f64, label_width: f64, hint_width: ?f64, submenu: bool, context: bool) TextColumns {
-    const start = labelStart(context);
-    const tail = labelTail(submenu);
-    const available = @max(0, row_width - start - tail);
-    if (hint_width) |hint| {
-        const end = row_width - hintTail(submenu) - hint;
-        if (end - label_gap - start >= label_width)
-            return .{ .label_width = end - label_gap - start, .hint_x = end };
-    }
-    return .{ .label_width = available, .hint_x = null };
+    return menu_row.textColumns(row_width, label_width, hint_width, .{
+        .label_start = labelStart(context),
+        .label_tail = labelTail(submenu),
+        .hint_tail = hintTail(submenu),
+        .gap = label_gap,
+    });
 }
 
 const shift_symbol = "⇧";
@@ -103,15 +96,8 @@ fn advance(value: []const u8, size: f32, scale: f32) f64 {
     return text.measureWidthF(value, .manrope, size, scale) catch 0;
 }
 
-pub const Rect = struct {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    pub fn contains(rect: Rect, x: f64, y: f64) bool {
-        return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h;
-    }
-};
+const menu_highlight = @import("widget_toolkit").menu_highlight;
+pub const Rect = menu_highlight.Rect;
 
 /// One page of a menu that may be too tall to show whole: where each of its
 /// rows sits, from the menu's top left corner. It is laid out once, and the
@@ -206,16 +192,7 @@ pub fn highlight(cr_any: *anyopaque, box: Rect, alpha: f32, context: bool) void 
     c.cairo_fill(cr);
 }
 
-/// A fill sitting `fraction` of the way from `low` to `high`.
-pub fn glideBox(low: Rect, high: Rect, fraction: f32) Rect {
-    const t: f64 = fraction;
-    return .{
-        .x = low.x + (high.x - low.x) * t,
-        .y = low.y + (high.y - low.y) * t,
-        .w = low.w + (high.w - low.w) * t,
-        .h = low.h + (high.h - low.h) * t,
-    };
-}
+pub const glideBox = menu_highlight.glideBox;
 
 pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     const cr: *c.cairo_t = @ptrCast(cr_any);
