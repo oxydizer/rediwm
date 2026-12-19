@@ -46,9 +46,9 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool,
     archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     if (gles) {
         for ([_][]const u8{
-            "native/gles.c",        "native/gles.h", "native/dmabuf.c",   "native/dmabuf.h",
-            "native/sync.c",        "native/sync.h", "scene_dma_image.h", "scene_program_build.h",
-            "scene_pass_uniform.h",
+            "native/gles.c",        "native/gles.h", "native/dmabuf.c",          "native/dmabuf.h",
+            "native/sync.c",        "native/sync.h", "scene_dma_image.h",        "scene_program_build.h",
+            "scene_pass_uniform.h", "scene_quad.h",  "native/texture_mapping.h",
         }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
         archive.addFileInput(b.path("tools/scene_shaders.py"));
         archive.addDirectoryArg2(b.path("src/shaders"), .{ .prefix = "shader_dir=", .make_absolute = true });

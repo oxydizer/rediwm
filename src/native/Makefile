@@ -53,7 +53,7 @@ $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-serve
 $(out)/dialog.o: $(out)/xdg-dialog-server.h
 $(out)/server.o $(out)/window.o $(out)/popup.o $(out)/dialog.o: $(out)/xdg-server.h
 $(out)/nested.o $(out)/seat.o $(out)/desktop.o $(out)/server.o: desktop.h
-$(out)/gles.o: ../surface_transform.h
+$(out)/gles.o: ../surface_transform.h ../scene_quad.h texture_mapping.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
 $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@

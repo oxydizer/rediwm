@@ -18,8 +18,7 @@ struct program {
     float dim_brightness, dim_saturation;
 };
 
-// The unit quad every draw is made of.
-static const GLfloat positions[] = {0, 0, 1, 0, 0, 1, 1, 1};
+#include "scene_quad.h"
 
 static inline bool uniform_changed(struct program *g, struct uniform_slot slot,
         const void *value, size_t bytes) {

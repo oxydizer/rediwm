@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "gles.h"
-#include "surface_transform.h"
+#include "texture_mapping.h"
 #include "dmabuf.h"
 #include "scene_program_build.h"
 
@@ -140,25 +140,11 @@ static bool bind_image(pixman_image_t *image, bool *inverted) {
 static bool paint(struct program *program, const struct scene_view *view) {
   bool inverted = false;
   if (!bind_image(view->buffer->image, &inverted)) return false;
-  const struct surface_layout *layout = &view->layout;
+  float uv[8], dst[4];
+  if (!texture_mapping(view, inverted, uv, dst)) return false;
   const struct rediwm_content *content = &view->item.content;
-  const struct rediwm_source_box source = content->src_box;
-  const enum wl_output_transform inverse = surface_inverse(content->transform);
-  const int width = pixman_image_get_width(view->buffer->image);
-  const int height = pixman_image_get_height(view->buffer->image);
-  float uv[8];
-  for (int i = 0; i < 4; i++) {
-    double x = (layout->x + positions[2 * i] * layout->width) / view->item.width;
-    double y = (layout->y + positions[2 * i + 1] * layout->height) / view->item.height;
-    double u, v;
-    if (!surface_source_uv(inverse, x, y, &u, &v)) return false;
-    uv[2 * i] = (source.x + source.width * u) / width;
-    double sample_y = (source.y + source.height * v) / height;
-    uv[2 * i + 1] = inverted ? 1 - sample_y : sample_y;
-  }
   uniform_4fv(program, program->loc.coords, 2, uv);
-  uniform_4f(program, program->loc.dst, view->box.x + layout->x, view->box.y + layout->y,
-             layout->dest_width, layout->dest_height);
+  uniform_4fv(program, program->loc.dst, 1, dst);
   uniform_1f(program, program->loc.alpha, content->opacity);
   uniform_1f(program, program->loc.opaque, pixman_image_get_format(view->buffer->image) == PIXMAN_x8r8g8b8);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
