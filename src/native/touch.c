@@ -202,13 +202,14 @@ static void orientation(void *data, struct wl_touch *parent, int32_t id, wl_fixe
   }
 }
 
-void touch_capability(struct touch *touch, struct wl_seat *parent, bool present) {
-  static const struct wl_touch_listener listener = {
+const struct wl_touch_listener seat_touch_events = {
     .down = down, .up = up, .motion = motion, .frame = frame, .cancel = cancel,
     .shape = shape, .orientation = orientation};
+
+void touch_capability(struct touch *touch, struct wl_seat *parent, bool present) {
   if (present && !touch->parent) {
     touch->parent = wl_seat_get_touch(parent);
-    if (touch->parent) wl_touch_add_listener(touch->parent, &listener, touch);
+    if (touch->parent) wl_touch_add_listener(touch->parent, &seat_touch_events, touch);
   } else if (!present && touch->parent) {
     cancel(touch, touch->parent);
     if (wl_touch_get_version(touch->parent) >= WL_TOUCH_RELEASE_SINCE_VERSION)

@@ -15,6 +15,7 @@ static void detach(struct cursor *cursor) {
 
 static void shape(struct cursor *cursor, uint32_t value) {
   detach(cursor);
+  cursor->hidden = false;
   if (!cursor->inside || !cursor->device || !cursor->server->publish) return;
   wp_cursor_shape_device_v1_set_shape(cursor->device, cursor->parent_serial, value);
   nested_flush(cursor->server);
@@ -29,17 +30,19 @@ void cursor_focus(struct cursor *cursor, struct surface *target, uint32_t serial
 static void destroyed(struct wl_listener *listener, void *data) {
   struct cursor *cursor = wl_container_of(listener, cursor, destroyed);
   shape(cursor, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+  if (cursor->local) repaint(cursor->server);
 }
 
 static void committed(struct surface *surface, int32_t dx, int32_t dy) {
   struct cursor *cursor = &surface->server->seat->cursor;
   cursor->x = rediwm_node_coordinate((int64_t)cursor->x - dx);
   cursor->y = rediwm_node_coordinate((int64_t)cursor->y - dy);
-  nested_cursor(cursor);
+  if (cursor->local) repaint(cursor->server);
+  else nested_cursor(cursor);
 }
 
 static bool authorized(struct cursor *cursor, struct wl_client *client, uint32_t serial) {
-  return cursor->pointer && cursor->inside && client == cursor->client && serial == cursor->child_serial;
+  return (cursor->pointer || cursor->local) && cursor->inside && client == cursor->client && serial == cursor->child_serial;
 }
 
 void cursor_set(struct wl_client *client, struct wl_resource *pointer, uint32_t serial,
@@ -51,6 +54,7 @@ void cursor_set(struct wl_client *client, struct wl_resource *pointer, uint32_t 
   if (surface && (surface->role || surface->drag_role || surface->constructed || surface->was_child))
     return wl_resource_post_error(pointer, WL_POINTER_ERROR_ROLE, "surface already has a role");
   detach(cursor);
+  cursor->hidden = !surface;
   cursor->x = x;
   cursor->y = y;
   if (surface) {
@@ -61,7 +65,8 @@ void cursor_set(struct wl_client *client, struct wl_resource *pointer, uint32_t 
     wl_resource_add_destroy_listener(resource, &cursor->destroyed);
     schedule_callbacks(surface->server);
   }
-  nested_cursor(cursor);
+  if (cursor->local) repaint(cursor->server);
+  else nested_cursor(cursor);
 }
 
 struct shape_device {

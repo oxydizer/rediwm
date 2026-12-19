@@ -216,7 +216,7 @@ const arrow_pixels = blk: {
     }
     break :blk pixels;
 };
-const arrow: xcursor.Cursor = .{
+pub const arrow: xcursor.Cursor = .{
     .nominal = 20,
     .cycle_ms = 0,
     .frames = &.{.{

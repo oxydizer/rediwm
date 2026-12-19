@@ -17,11 +17,22 @@ struct desktop_window {
   bool active, minimized;
 };
 
+// The input adapter receives a keymap reference and borrows the arrow pixels.
+struct input_settings {
+  void *keymap;
+  int rate, delay;
+  bool tap, left_handed, natural_scroll;
+  double speed, touchpad_speed;
+  const uint32_t *arrow;
+  int width, height, hotspot_x, hotspot_y;
+};
+
 // The host retains its App and worker until the Wayland loop returns.
 struct desktop_host {
   void *context;
   int (*start)(void *context, void *loop, void *server);
   void (*stop)(void *context);
+  bool (*input_settings)(void *context, struct input_settings *settings);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);

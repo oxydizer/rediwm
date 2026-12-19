@@ -325,13 +325,15 @@ peer, then exercise cancellation and hotplug recovery. A second peer
 without wl_touch checks primary-button emulation and release on unplug.
 The two desktops also open and close Start by tapping its live button.
 
-Run `make -C tests/native_scene kms` on Linux with libdrm and libseat development
-files and the native desktop prerequisites. Both KMS-enabled desktop
+Run `make -C tests/native_scene kms` on Linux with libdrm, libseat,
+libinput and libudev development files and the native desktop prerequisites. Both KMS-enabled desktop
 executables receive a private socketpair and file-backed scanout storage
 from the noninstalled fixture. It simulates a display controller, holds a
 page flip while two clients commit, checks feedback and idle behavior,
 and verifies resource cleanup on early failure and shutdown. Its mock
-libseat broker checks pause and resume while a flip is outstanding. Expected
+libseat broker checks pause and resume while a flip is outstanding.
+The private libinput fixture checks real Wayland events and the scanout
+cursor, including hotplug and a held modifier across a seat change. Expected
 failure cases print startup and presentation errors. No display connector
 or seat is opened by this test.
 

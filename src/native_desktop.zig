@@ -6,6 +6,7 @@ const native = @import("c_native");
 const ui = @import("ui");
 const kit = @import("app_kit");
 const settings = kit.settings;
+const config = @import("config");
 const wl = kit.wayland.server.wl;
 const scopes = @import("session/app_scope.zig");
 const desktop = @import("desktop/app.zig");
@@ -76,6 +77,8 @@ const Bar = @import("taskbar/native.zig");
 
 const Host = struct {
     bar: Bar = .{},
+    preferences: ?config.loader.Config = null,
+    cursor_theme: ?ui.xcursor.Theme = null,
     io: std.Io,
     env: std.process.Environ,
     socket: []const u8,
@@ -116,10 +119,53 @@ const Host = struct {
         std.log.info("desktop: {s}", .{message});
     }
 
+    fn loadPreferences(self: *Host) ?config.loader.Config {
+        const path = config.path.resolvePath(self.env, a) catch return null;
+        defer a.free(path);
+        std.Io.Dir.cwd().access(self.io, path, .{}) catch return null;
+        return config.loader.load(path, a, self.io, self.env) catch null;
+    }
+
+    fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_settings) callconv(.c) bool {
+        const self = from(context);
+        const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        const map = if (self.preferences) |*prefs| prefs.keyboard_keymap else null;
+        const keyboard_map: *c.xkb_keymap = if (map) |loaded|
+            c.xkb_keymap_ref(@ptrCast(loaded)) orelse return false
+        else
+            @ptrCast(config.keymap.compile(a, input) catch return false);
+        if (self.cursor_theme == null) {
+            var options = ui.xcursor.Theme.Options.environment();
+            options.name = input.cursor_theme;
+            options.size = input.cursor_size;
+            self.cursor_theme = ui.xcursor.Theme.init(a, options) catch null;
+        }
+        const arrow = if (self.cursor_theme) |*theme| theme.get("default") orelse ui.client_cursor.arrow else ui.client_cursor.arrow;
+        const frame = arrow.frames[0];
+        result.* = .{
+            .keymap = @ptrCast(keyboard_map),
+            .rate = @intCast(input.key_repeat_rate),
+            .delay = @intCast(input.key_repeat_delay),
+            .tap = input.tap_to_click,
+            .left_handed = input.left_handed,
+            .natural_scroll = input.natural_scroll,
+            .speed = input.pointer_speed,
+            .touchpad_speed = input.pointer_speed_touchpad,
+            .arrow = frame.pixels.ptr,
+            .width = @intCast(frame.width),
+            .height = @intCast(frame.height),
+            .hotspot_x = @intCast(frame.hotspot_x),
+            .hotspot_y = @intCast(frame.hotspot_y),
+        };
+        return true;
+    }
+
     fn init(self: *Host) !void {
         @import("i18n").init(self.env);
         settings.loadTheme(a, self.io, self.env);
-        self.bar.init(self.io, self.env);
+        self.preferences = self.loadPreferences();
+        errdefer if (self.preferences) |*prefs| prefs.deinit();
+        self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
         errdefer self.bar.deinit();
         if (@import("session/launch_policy.zig").isTruthy(self.env.getPosix("REDIWM_APP_SCOPES")))
             self.app_scopes = try scopes.Scopes.create(a, self.loop, self.env);
@@ -309,6 +355,8 @@ const Host = struct {
         const app = &self.app.?;
         self.keys.deinit();
         self.bar.deinit();
+        if (self.cursor_theme) |*theme| theme.deinit();
+        if (self.preferences) |*prefs| prefs.deinit();
         const worker = app.worker;
         app.deinit();
         worker.stopAndJoin();
@@ -345,6 +393,7 @@ pub fn main(init: std.process.Init) u8 {
         .context = &host,
         .start = Host.start,
         .stop = Host.stop,
+        .input_settings = Host.inputSettings,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,

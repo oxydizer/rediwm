@@ -156,7 +156,7 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 ## Experimental Linux KMS output
 
 Build with `zig build -Dnative-desktop=pixman -Dnative-kms=true`, or
-select `gles` with the same option. This adds libseat and requires libdrm for either renderer.
+select `gles` with the same option. Both renderers require libdrm, libseat, libinput and libudev for KMS.
 The default desktop build still accepts only a nested parent. The
 KMS-enabled executable also accepts `--drm-fd FD native-NAME`, where FD is
 an inherited, dedicated DRM descriptor supplied by a seat or lease owner.
@@ -169,6 +169,14 @@ acknowledging disable. On enable it reopens the device and presents the
 current desktop and child state before resuming callbacks. A device or
 seat failure exits with an error. Neither entry point is a login session.
 
+The managed path discovers devices on the selected seat with libinput.
+Only libseat opens and closes their device files. It applies the initial
+XKB configuration, key repeat, cursor theme, pointer speed, handedness,
+natural scrolling and tap settings. Physical keyboard, motion, button,
+wheel and touch events use the same seat dispatch as nested input.
+The cursor is composited into the free scanout buffer. The inherited
+descriptor mode provides output only.
+
 Run `make -C tests/native_scene kms` for a simulated device. Reserve real
 modesets for a dedicated test seat with an independent recovery session.
 The current backend accepts a single connected connector and a compatible
@@ -180,8 +188,8 @@ completion. A callback-only commit requests another flip. The output
 reports the monotonic kernel timestamp and sequence to presentation
 clients and disables the CRTC on shutdown.
 
-This is an output-only milestone. Direct input, physical seat qualification, hotplug,
-multi-monitor layout, atomic plane selection and recovery after revocation
+Physical seat qualification, display hotplug, multi-monitor layout,
+per-device preferences, atomic planes and forced revocation recovery
 are outstanding. The simulated driver cannot establish physical parity.
 
 ## Child protocol boundary
@@ -209,8 +217,8 @@ are outstanding. The simulated driver cannot establish physical parity.
 * wl_output v4 publishes one virtual output named NATIVE-1 at scale 1.
   Its current mode follows the framebuffer size. Physical size and refresh
   are unknown. Mapped surfaces enter and leave on intersection changes.
-* Nested only, wl_seat v9. One parent seat supplies pointer, touch and keyboard
-  capabilities. Without a seat the parent can still display frames. Picking
+* wl_seat v9 in nested and KMS builds. One parent seat or the managed
+  libinput context supplies pointer, touch and keyboard capabilities. Without a seat the parent can still display frames. Picking
   follows committed input regions in reverse paint order. A pressed button
   holds pointer focus through release. Keyboard focus starts on the topmost
   mapped child, moves on click and falls back on unmap. Parent keyboard
@@ -370,7 +378,9 @@ stride, delayed flips, coalescing, presentation timestamps, callback
 pacing and idle behavior. It also exercised allocation, modeset and flip
 failures. A simulated libseat broker disabled the seat with a flip
 pending, checked resource release and then enabled it with a fresh file
-descriptor. No physical modesetting device was used.
+descriptor. Simulated libinput events also verified cursor pixels,
+keyboard modifiers, clicks, high-resolution wheel conversion and loss
+of a held modifier across pause. No physical modesetting device was used.
 
 ### Next integration work
 

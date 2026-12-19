@@ -13,7 +13,7 @@ struct cursor {
   struct wl_listener destroyed;
   uint32_t parent_serial, child_serial;
   int32_t x, y;
-  bool inside;
+  bool inside, local, hidden;
 };
 
 void cursor_bind(struct cursor *cursor, struct wl_registry *registry, uint32_t name);

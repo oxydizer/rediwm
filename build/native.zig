@@ -44,8 +44,10 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
     if (kms) {
         archive.addArg("kms=1");
         archive.addFileInput(b.path("src/native/kms.c"));
+        archive.addFileInput(b.path("src/native/direct_input.c"));
+        archive.addFileInput(b.path("src/native/direct_input.h"));
         if (!gles) module.linkSystemLibrary("drm", .{});
-        module.linkSystemLibrary("seat", .{});
+        inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));

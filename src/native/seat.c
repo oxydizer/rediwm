@@ -453,7 +453,7 @@ static void axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t
   wl_resource_for_each(resource, &seat->pointers)
     if (owns(resource, seat->hover)) wl_pointer_send_axis(resource, time, axis, value);
   seat->scrolling = true;
-  if (wl_pointer_get_version(pointer) < WL_POINTER_FRAME_SINCE_VERSION) pointer_frame(seat, pointer);
+  if (pointer && wl_pointer_get_version(pointer) < WL_POINTER_FRAME_SINCE_VERSION) pointer_frame(seat, pointer);
 }
 
 static void axis_source(void *data, struct wl_pointer *pointer, uint32_t source) {
@@ -627,20 +627,21 @@ static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32
       wl_keyboard_send_repeat_info(resource, rate, delay);
 }
 
-static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
-  static const struct wl_pointer_listener pointer = {
+const struct wl_pointer_listener seat_pointer_events = {
     .enter = enter, .leave = leave, .motion = seat_motion, .button = seat_button, .axis = axis,
     .frame = pointer_frame, .axis_source = axis_source, .axis_stop = axis_stop, .axis_discrete = axis_discrete,
     .axis_value120 = axis_value120, .axis_relative_direction = axis_direction};
-  static const struct wl_keyboard_listener keyboard = {
+const struct wl_keyboard_listener seat_keyboard_events = {
     .keymap = keymap, .enter = keyboard_in, .leave = keyboard_out,
     .key = key, .modifiers = modifiers, .repeat_info = repeat};
+
+static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
   struct seat *seat = data;
   if (flags & WL_SEAT_CAPABILITY_POINTER) {
     if (!seat->pointer) {
       seat->pointer = wl_seat_get_pointer(parent);
       cursor_pointer(&seat->cursor, seat->pointer);
-      if (seat->pointer) wl_pointer_add_listener(seat->pointer, &pointer, seat);
+      if (seat->pointer) wl_pointer_add_listener(seat->pointer, &seat_pointer_events, seat);
     }
   } else if (seat->pointer) {
     leave(seat, seat->pointer, 0, NULL);
@@ -653,7 +654,7 @@ static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
   if (flags & WL_SEAT_CAPABILITY_KEYBOARD) {
     if (!seat->keyboard) {
       seat->keyboard = wl_seat_get_keyboard(parent);
-      if (seat->keyboard) wl_keyboard_add_listener(seat->keyboard, &keyboard, seat);
+      if (seat->keyboard) wl_keyboard_add_listener(seat->keyboard, &seat_keyboard_events, seat);
     }
   } else if (seat->keyboard) {
     keyboard_out(seat, seat->keyboard, 0, NULL);
@@ -666,9 +667,13 @@ static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
     seat->rate = seat->delay = 0;
   }
   touch_capability(&seat->touch, parent, flags & WL_SEAT_CAPABILITY_TOUCH);
-  seat->capabilities = (seat->touch.parent ? WL_SEAT_CAPABILITY_TOUCH | WL_SEAT_CAPABILITY_POINTER : 0) |
+  seat_capabilities(seat, (seat->touch.parent ? WL_SEAT_CAPABILITY_TOUCH | WL_SEAT_CAPABILITY_POINTER : 0) |
                        (seat->pointer ? WL_SEAT_CAPABILITY_POINTER : 0) |
-                       (seat->keyboard ? WL_SEAT_CAPABILITY_KEYBOARD : 0);
+                       (seat->keyboard ? WL_SEAT_CAPABILITY_KEYBOARD : 0));
+}
+
+void seat_capabilities(struct seat *seat, uint32_t flags) {
+  seat->capabilities = flags;
   seat->observed |= seat->capabilities;
   struct wl_resource *resource;
   wl_resource_for_each(resource, &seat->bindings)
@@ -782,6 +787,7 @@ void seat_finish(struct seat *seat) {
   seat->grab.target = NULL;
   seat->hover = seat->focus = seat->selected = NULL; // Child resources have already been destroyed.
   seat_remove_parent(seat, seat->name);
+  if (seat->keymap >= 0) close(seat->keymap);
   text_finish(seat);
   cursor_finish(&seat->cursor);
   wl_array_release(&seat->keys);

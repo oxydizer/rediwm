@@ -172,7 +172,7 @@ int drmModeDestroyDumbBuffer(int fd, uint32_t handle) {
 struct libseat {
   const struct libseat_seat_listener *listener;
   void *owner;
-  int fd, device;
+  int fd, device, input;
   bool initial, active;
 };
 
@@ -184,6 +184,11 @@ struct libseat *libseat_open_seat(const struct libseat_seat_listener *listener, 
   seat->owner = owner;
   seat->initial = true;
   return seat;
+}
+
+const char *libseat_seat_name(struct libseat *seat) {
+  assert(seat->active);
+  return "fixture-seat";
 }
 
 int libseat_get_fd(struct libseat *seat) {
@@ -207,6 +212,12 @@ int libseat_dispatch(struct libseat *seat, int timeout) {
 }
 
 int libseat_open_device(struct libseat *seat, const char *path, int *fd) {
+  if (!strcmp(path, "/dev/input/fixture-only")) {
+    assert(seat->active && !seat->input);
+    *fd = dup(atoi(getenv("REDIWM_TEST_INPUT_FD")));
+    assert(*fd > 2);
+    return seat->input = *fd;
+  }
   assert(seat->active && !seat->device && !strcmp(path, "/dev/dri/fixture-only"));
   assert(!handles || (!live && !registered));
   handles = 0;
@@ -216,6 +227,11 @@ int libseat_open_device(struct libseat *seat, const char *path, int *fd) {
 }
 
 int libseat_close_device(struct libseat *seat, int id) {
+  if (id == seat->input) {
+    assert(seat->active && seat->input);
+    seat->input = 0;
+    return 0;
+  }
   assert(seat->active && id == seat->device && !live && !registered && !front);
   seat->device = 0;
   card = -1;
@@ -223,14 +239,14 @@ int libseat_close_device(struct libseat *seat, int id) {
 }
 
 int libseat_disable_seat(struct libseat *seat) {
-  assert(!seat->device && seat->active);
+  assert(!seat->device && !seat->input && seat->active);
   seat->active = false;
   assert(write(seat->fd, "paused", 6) == 6);
   return 0;
 }
 
 int libseat_close_seat(struct libseat *seat) {
-  assert(!seat->device);
+  assert(!seat->device && !seat->input);
   free(seat);
   return 0;
 }

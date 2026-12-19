@@ -45,6 +45,10 @@ struct seat {
   int32_t wheel_remainder[2];
 };
 
+extern const struct wl_pointer_listener seat_pointer_events;
+extern const struct wl_keyboard_listener seat_keyboard_events;
+extern const struct wl_touch_listener seat_touch_events;
+void seat_capabilities(struct seat *, uint32_t flags);
 void seat_activate_window(struct seat *, struct surface *);
 void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
 void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);

@@ -13,6 +13,7 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include "desktop.h"
+#include "direct_input.h"
 #include "seat.h"
 #include "presentation-protocol-server.h"
 
@@ -27,6 +28,7 @@ struct kms {
   const struct desktop_host *host;
   struct wl_event_source *events, *seat_events;
   struct libseat *session;
+  struct direct_input *input;
   const char *path;
   int device_id;
   bool requested, started;
@@ -108,6 +110,7 @@ static bool submit(struct kms *kms) {
   int stride = pixman_image_get_stride(server->output);
   for (int y = 0; y < kms->mode.vdisplay; y++)
     memcpy(buffer->pixels + (size_t)y * buffer->pitch, pixels + y * stride, kms->mode.hdisplay * 4);
+  if (!direct_input_cursor(kms->input, buffer->pixels, buffer->pitch)) return false;
   kms->dirty = false;
   if (!kms->enabled) {
     if (drmModeSetCrtc(kms->fd, kms->crtc, buffer->fb, 0, 0, &kms->connector, 1, &kms->mode)) return false;
@@ -183,6 +186,10 @@ static bool enable_output(struct kms *kms) {
   server->request_frame = request_frame;
   if (!desktop_configure(server, kms->host)) return false;
   if (kms->started) output_resized(server);
+  if (kms->session) {
+    kms->input = direct_input_start(server, kms->session);
+    if (!kms->input) return false;
+  }
   if (server->render_idle) {
     wl_event_source_remove(server->render_idle);
     server->render_idle = NULL;
@@ -200,6 +207,8 @@ static bool enable_output(struct kms *kms) {
 
 static void disable_output(struct kms *kms) {
   if (kms->fd < 0) return;
+  direct_input_stop(kms->input);
+  kms->input = NULL;
   if (kms->events) wl_event_source_remove(kms->events);
   kms->events = NULL;
   discard_samples(&kms->feedback, false);

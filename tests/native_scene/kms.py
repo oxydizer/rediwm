@@ -22,6 +22,147 @@ PITCH = 320 * 4 + 64
 SEGMENT = 1 << 20
 
 
+class Scanout:
+    def __init__(self, control, storage, server, scenario):
+        self.control = control
+        self.storage = storage
+        self.server = server
+        self.scenario = scenario
+        self.sequence = 0
+
+    def event(self, expected):
+        message = self.control.recv(128).decode()
+        assert message.startswith(expected + " "), (self.scenario, expected, message, self.server.poll())
+        return int(message.split()[1])
+
+    def complete(self):
+        self.sequence += 1
+        seconds, ns = divmod(time.monotonic_ns(), 1_000_000_000)
+        self.control.sendall(struct.pack("=III", self.sequence, seconds, ns // 1000))
+        return seconds, ns // 1000 * 1000
+
+    def image(self, index):
+        return os.pread(self.storage.fileno(), PITCH * 240, (index - 1) * SEGMENT)
+
+    def pixel(self, index, x, y):
+        return struct.unpack_from("=I", self.image(index), y * PITCH + x * 4)[0]
+
+    def settle(self, index):
+        while select.select([self.control], [], [], .25)[0]:
+            index = self.event("queued")
+            self.complete()
+        return index
+
+    def check_input(self, client, source, commands, front, arrow_color):
+        def inject(kind, first=0, second=0):
+            source.sendall(struct.pack("=iii", ord(kind), first, second))
+
+        client.expect("mapped")
+        inject("a")
+        client.expect("keymap")
+        client.expect("focus 0")
+        # The pointer starts at output center. Pick the raw 4x3 SHM
+        # surface at (40,40), one pixel in from its upper left.
+        _, width, height = next(line.split() for line in client.events if line.startswith("mode "))
+        inject("m", 41 - int(width) // 2, 41 - int(height) // 2)
+        client.expect("enter 1 1")
+        front = self.settle(front)
+        assert self.pixel(front, 41, 41) & 0xffffff == arrow_color & 0xffffff, hex(self.pixel(front, 41, 41))
+        inject("b", 0x110, 1)
+        client.expect("button 272 1")
+        inject("b", 0x110, 0)
+        client.expect("button 272 0")
+        inject("k", 42, 1)
+        client.expect("mods 1")
+        inject("k", 30, 1)
+        client.expect("key 30 1")
+        inject("k", 30, 0)
+        client.expect("key 30 0")
+        inject("k", 42, 0)
+        client.expect("mods 0")
+        # The v5 peer gets one whole detent from two half steps.
+        inject("w", 5, 60)
+        client.expect("axis 0 5")
+        assert "discrete 0 1" not in client.events
+        inject("w", 5, 60)
+        client.expect("discrete 0 1")
+        client.expect("axis 0 5")
+        inject("k", 42, 1)
+        client.expect("mods 1")
+        self.settle(front)
+        commands.sendall(b"d")
+        assert self.event("disabled") == self.event("released") == 0
+        assert commands.recv(32) == b"paused"
+        client.expect("blur")
+        commands.sendall(b"e")
+        front = self.event("enabled")
+        self.settle(front)
+        inject("a")
+        client.expect("focus 0")
+        client.expect("mods 0")
+        inject("r")
+        client.expect("blur")
+        inject("a")
+        client.expect("focus 0")
+        self.settle(front)
+
+    def check_scanout(self, front, launch, env, commands, driver):
+        # Finish the worker's initial wallpaper before holding a flip.
+        front = self.settle(front)
+        visible = self.image(front)
+        first = Observer(launch([OUT / "native-scene/client", "base"], env=env))
+        first.expect("mapped")
+        queued = self.event("queued")
+        assert front != queued and self.pixel(queued, 2, 1) == 0xff000203
+        pending = self.image(queued)
+        first.process.stdin.write("f")
+        first.process.stdin.flush()
+        overlay = Observer(launch([OUT / "native-scene/client", "overlay"], env=env))
+        overlay.expect("mapped")
+        # Both buffers are busy. The clients still roundtrip and release,
+        # but a frame callback cannot overtake the held presentation.
+        assert not select.select([self.control, first.process.stdout], [], [], .15)[0]
+        assert visible == self.image(front) and pending == self.image(queued)
+        if commands is not None:
+            commands.sendall(b"d")
+            assert self.event("disabled") == self.event("released") == 0
+            assert commands.recv(32) == b"paused"
+            assert not select.select([self.control, first.process.stdout], [], [], .15)[0]
+            commands.sendall(b"e")
+            resumed = self.event("enabled")
+            assert self.pixel(resumed, 4, 3) == 0xff800000
+            front = self.event("queued")
+            assert front != resumed
+            pending = self.image(resumed)
+            queued = resumed
+        else:
+            self.complete()
+            assert self.event("queued") == front
+        assert self.pixel(front, 4, 3) == 0xff800000 and self.image(queued) == pending
+        self.complete()
+        first.expect("paced")
+        first.process.stdin.write("t")
+        first.process.stdin.flush()
+        for _ in range(6):
+            front = self.event("queued")
+            assert self.pixel(front, 4, 3) == 0xff800000
+            self.complete()
+        first.expect("paced")
+        assert not select.select([self.control], [], [], .15)[0], "idle output kept flipping"
+        probe = Observer(launch([driver.parent / "client", "2"], env=env))
+        probe.expect("global 2")
+        self.event("queued")
+        assert not select.select([probe.process.stdout], [], [], .1)[0], "early presentation"
+        stamp = self.complete()
+        report = parse_presented(probe.expect("presented initial"))
+        assert (report["sec"], report["nsec"]) == stamp and report["seq"] == self.sequence, report
+        assert report["refresh"] == 1_000_000_000 // 60 and report["flags"] == 1, report
+        probe.expect("ready")
+        probe.process.stdin.close()
+        assert probe.process.wait(timeout=5) == 0
+        self.event("queued")  # Exercise teardown with an outstanding flip.
+
+
 def run(binary, directory, scenario, driver):
     with ExitStack() as stack:
         root = directory / scenario
@@ -46,11 +187,25 @@ def run(binary, directory, scenario, driver):
             stack.callback(lambda: process.kill() if process.poll() is None else None)
             return process
 
+        commands = None
         descriptors = [device.fileno(), storage.fileno()]
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
-        if scenario == "seat":
+        if scenario == "input":
+            from theme_packs import cursor_bytes
+            icons = root / "icons"
+            theme = icons / "default/cursors"
+            theme.mkdir(parents=True)
+            arrow_color = 0xffdd7755
+            (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
+            driver_env["XCURSOR_PATH"] = str(icons)
+        if scenario in ("seat", "input"):
+            source, events = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            stack.enter_context(source)
+            stack.enter_context(events)
+            descriptors.append(events.fileno())
+            driver_env["REDIWM_TEST_INPUT_FD"] = str(events.fileno())
             commands, broker = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(commands)
             stack.enter_context(broker)
@@ -64,100 +219,31 @@ def run(binary, directory, scenario, driver):
         server = launch([binary, *backend, child], env=driver_env, pass_fds=descriptors)
         device.close()
 
-        def event(expected):
-            message = control.recv(128).decode()
-            assert message.startswith(expected + " "), (scenario, expected, message, server.poll())
-            return int(message.split()[1])
-
+        display = Scanout(control, storage, server, scenario)
         if scenario in ("active", "allocation", "modeset"):
             assert server.wait(timeout=6) == 1 and not server.stdout.read()
             if scenario != "active":
-                assert event("released") == 0
+                assert display.event("released") == 0
             assert not (root / child).exists()
             return
 
         Observer(server).expect("ready native-kms")
-        front = event("enabled")
-        sequence = 0
-
-        def complete():
-            nonlocal sequence
-            sequence += 1
-            seconds, ns = divmod(time.monotonic_ns(), 1_000_000_000)
-            control.sendall(struct.pack("=III", sequence, seconds, ns // 1000))
-            return seconds, ns // 1000 * 1000
-
-        def image(index):
-            return os.pread(storage.fileno(), PITCH * 240, (index - 1) * SEGMENT)
-
-        def pixel(index, x, y):
-            return struct.unpack_from("=I", image(index), y * PITCH + x * 4)[0]
-
-        if scenario == "flip":
+        front = display.event("enabled")
+        if scenario == "input":
+            client = Observer(launch([OUT / "native-scene/client", "inset"], env=env))
+            display.check_input(client, source, commands, front, arrow_color)
+            server.terminate()
+            assert server.wait(timeout=6) == 0
+        elif scenario == "flip":
             # The worker wakes the real desktop even if its initial
             # wallpaper already reached scanout before this process ran.
             (root / "Desktop" / "change.txt").write_text("redraw")
             assert server.wait(timeout=6) == 1
         else:
-            # Finish the worker's initial wallpaper before holding a flip.
-            while select.select([control], [], [], .25)[0]:
-                front = event("queued")
-                complete()
-            visible = image(front)
-            first = Observer(launch([OUT / "native-scene/client", "base"], env=env))
-            first.expect("mapped")
-            queued = event("queued")
-            assert front != queued and pixel(queued, 2, 1) == 0xff000203
-            pending = image(queued)
-            first.process.stdin.write("f")
-            first.process.stdin.flush()
-            overlay = Observer(launch([OUT / "native-scene/client", "overlay"], env=env))
-            overlay.expect("mapped")
-            # Both buffers are busy. The clients still roundtrip and release,
-            # but a frame callback cannot overtake the held presentation.
-            assert not select.select([control, first.process.stdout], [], [], .15)[0]
-            assert visible == image(front) and pending == image(queued)
-            if scenario == "seat":
-                commands.sendall(b"d")
-                assert event("disabled") == event("released") == 0
-                assert commands.recv(32) == b"paused"
-                assert not select.select([control, first.process.stdout], [], [], .15)[0]
-                commands.sendall(b"e")
-                resumed = event("enabled")
-                assert pixel(resumed, 4, 3) == 0xff800000
-                front = event("queued")
-                assert front != resumed
-                pending = image(resumed)
-                queued = resumed
-            else:
-                complete()
-                assert event("queued") == front
-            assert pixel(front, 4, 3) == 0xff800000 and image(queued) == pending
-            complete()
-            first.expect("paced")
-            first.process.stdin.write("t")
-            first.process.stdin.flush()
-            for _ in range(6):
-                front = event("queued")
-                assert pixel(front, 4, 3) == 0xff800000
-                complete()
-            first.expect("paced")
-            assert not select.select([control], [], [], .15)[0], "idle output kept flipping"
-            probe = Observer(launch([driver.parent / "client", "2"], env=env))
-            probe.expect("global 2")
-            event("queued")
-            assert not select.select([probe.process.stdout], [], [], .1)[0], "early presentation"
-            stamp = complete()
-            report = parse_presented(probe.expect("presented initial"))
-            assert (report["sec"], report["nsec"]) == stamp and report["seq"] == sequence, report
-            assert report["refresh"] == 1_000_000_000 // 60 and report["flags"] == 1, report
-            probe.expect("ready")
-            probe.process.stdin.close()
-            assert probe.process.wait(timeout=5) == 0
-            event("queued")  # Exercise teardown with an outstanding flip.
+            display.check_scanout(front, launch, env, commands, driver)
             server.terminate()
             assert server.wait(timeout=6) == 0
-        assert event("disabled") == event("released") == 0
+        assert display.event("disabled") == display.event("released") == 0
         assert not (root / child).exists()
 
 
@@ -167,13 +253,13 @@ if __name__ == "__main__":
         tmp = Path(directory)
         build_client(tmp)
         driver = tmp / "kms_fixture.so"
-        flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm"], text=True))
+        flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
-                        HERE / "kms_fixture.c", "-o", driver, "-ldl"], check=True)
+                        HERE / "kms_fixture.c", HERE / "input_fixture.c", "-o", driver, "-ldl"], check=True)
         for name in sys.argv[1:]:
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input"):
                 run(binary, suite, scenario, driver)
-            print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume and unwind passed")
+            print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input and unwind passed")

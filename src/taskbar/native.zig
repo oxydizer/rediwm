@@ -73,7 +73,7 @@ next_tick: i64 = 0,
 visible: bool = false,
 inspection: Inspection = .{},
 
-pub fn init(self: *Bar, io: std.Io, env: std.process.Environ) void {
+pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const config.loader.Config) void {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const theme = @import("../icon_theme.zig").resolveConfig(arena.allocator(), env) catch return;
@@ -82,11 +82,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ) void {
     if (@import("../icon_cache.zig").get(theme, io, logo, metrics.startIconSize())) |icon| {
         self.logo = .{ .id = 0, .pixels = icon.pixels, .size = icon.size };
     }
-    const path = config.path.resolvePath(env, a) catch return;
-    defer a.free(path);
-    std.Io.Dir.cwd().access(io, path, .{}) catch return;
-    var loaded = config.loader.load(path, a, io, env) catch return;
-    defer loaded.deinit();
+    const loaded = prefs orelse return;
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;

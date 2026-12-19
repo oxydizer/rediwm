@@ -1,0 +1,134 @@
+// libinput's public event API backed by a private socket, never host devices.
+#include <assert.h>
+#include <fcntl.h>
+#include <libinput.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+
+struct libinput_event { int32_t type, first, second; };
+struct libinput {
+  const struct libinput_interface *interface;
+  void *owner;
+  int fd;
+  bool ready;
+  struct libinput_event next;
+};
+
+struct libinput *libinput_udev_create_context(const struct libinput_interface *interface, void *owner,
+                                             struct udev *udev) {
+  assert(udev && !strcmp(getenv("LIBSEAT_BACKEND"), "fixture"));
+  struct libinput *input = calloc(1, sizeof *input);
+  input->interface = interface;
+  input->owner = owner;
+  input->fd = -1;
+  return input;
+}
+
+int libinput_udev_assign_seat(struct libinput *input, const char *name) {
+  assert(!strcmp(name, "fixture-seat"));
+  input->fd = input->interface->open_restricted("/dev/input/fixture-only", O_RDWR | O_NONBLOCK, input->owner);
+  assert(input->fd >= 0);
+  return 0;
+}
+
+int libinput_get_fd(struct libinput *input) { return input->fd; }
+
+struct libinput *libinput_unref(struct libinput *input) {
+  if (input->fd >= 0) input->interface->close_restricted(input->fd, input->owner);
+  free(input);
+  return NULL;
+}
+
+int libinput_dispatch(struct libinput *input) {
+  ssize_t size = recv(input->fd, &input->next, sizeof input->next, MSG_DONTWAIT);
+  if (size < 0) return 0;
+  assert(size == sizeof input->next);
+  input->ready = true;
+  return 0;
+}
+
+struct libinput_event *libinput_get_event(struct libinput *input) {
+  if (!input->ready) return NULL;
+  input->ready = false;
+  return &input->next;
+}
+
+enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
+  switch (event->type) {
+    case 'a': return LIBINPUT_EVENT_DEVICE_ADDED;
+    case 'r': return LIBINPUT_EVENT_DEVICE_REMOVED;
+    case 'k': return LIBINPUT_EVENT_KEYBOARD_KEY;
+    case 'm': return LIBINPUT_EVENT_POINTER_MOTION;
+    case 'b': return LIBINPUT_EVENT_POINTER_BUTTON;
+    case 'w': return LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
+    default: abort();
+  }
+}
+
+void libinput_event_destroy(struct libinput_event *event) { assert(event); }
+
+struct libinput_device *libinput_event_get_device(struct libinput_event *event) {
+  return (struct libinput_device *)event;
+}
+
+int libinput_device_has_capability(struct libinput_device *device, enum libinput_device_capability cap) {
+  assert(device);
+  return cap == LIBINPUT_DEVICE_CAP_KEYBOARD || cap == LIBINPUT_DEVICE_CAP_POINTER;
+}
+
+int libinput_device_config_tap_get_finger_count(struct libinput_device *device) {
+  assert(device);
+  return 0;
+}
+
+enum libinput_config_status libinput_device_config_accel_set_speed(struct libinput_device *device, double value) {
+  assert(device && value >= -1 && value <= 1);
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+
+enum libinput_config_status libinput_device_config_left_handed_set(struct libinput_device *device, int value) {
+  assert(device && !value);
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+
+enum libinput_config_status libinput_device_config_scroll_set_natural_scroll_enabled(struct libinput_device *device,
+                                                                                  int value) {
+  assert(device && value);
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+
+struct libinput_event_keyboard *libinput_event_get_keyboard_event(struct libinput_event *event) {
+  return (struct libinput_event_keyboard *)event;
+}
+struct libinput_event_pointer *libinput_event_get_pointer_event(struct libinput_event *event) {
+  return (struct libinput_event_pointer *)event;
+}
+
+#define EVENT(field) (((struct libinput_event *)event)->field)
+uint32_t libinput_event_keyboard_get_time(struct libinput_event_keyboard *event) { assert(event); return 101; }
+uint32_t libinput_event_keyboard_get_key(struct libinput_event_keyboard *event) { return EVENT(first); }
+uint32_t libinput_event_keyboard_get_seat_key_count(struct libinput_event_keyboard *event) { return EVENT(second); }
+enum libinput_key_state libinput_event_keyboard_get_key_state(struct libinput_event_keyboard *event) {
+  return EVENT(second);
+}
+uint32_t libinput_event_pointer_get_time(struct libinput_event_pointer *event) { assert(event); return 102; }
+double libinput_event_pointer_get_dx(struct libinput_event_pointer *event) { return EVENT(first); }
+double libinput_event_pointer_get_dy(struct libinput_event_pointer *event) { return EVENT(second); }
+uint32_t libinput_event_pointer_get_button(struct libinput_event_pointer *event) { return EVENT(first); }
+enum libinput_button_state libinput_event_pointer_get_button_state(struct libinput_event_pointer *event) {
+  return EVENT(second);
+}
+int libinput_event_pointer_has_axis(struct libinput_event_pointer *event, enum libinput_pointer_axis axis) {
+  assert(event);
+  return axis == LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL;
+}
+double libinput_event_pointer_get_scroll_value(struct libinput_event_pointer *event, enum libinput_pointer_axis axis) {
+  assert(axis == LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+  return EVENT(first);
+}
+double libinput_event_pointer_get_scroll_value_v120(struct libinput_event_pointer *event, enum libinput_pointer_axis axis) {
+  assert(axis == LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+  return EVENT(second);
+}
