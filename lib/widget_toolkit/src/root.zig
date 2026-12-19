@@ -29,6 +29,12 @@ test "multi-click input" {
     _ = ClickRun;
 }
 
+pub const DialogPlacement = @import("dialog_placement.zig").DialogPlacement;
+
+test "embedded dialog placement" {
+    _ = DialogPlacement;
+}
+
 test {
     _ = avatar;
     _ = button;

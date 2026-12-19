@@ -11,45 +11,13 @@ const chrome = @import("../window_chrome.zig");
 
 /// Position and pointer grab for a dialog embedded in its host's content.
 /// Hosts send primary-button events and repaint when motion returns true.
-pub const Placement = struct {
-    dx: f32 = 0,
-    dy: f32 = 0,
-    grab: ?struct { x: f64, y: f64 } = null,
+pub const Placement = @import("widget_toolkit").DialogPlacement(8, canGrabTitle);
 
-    pub fn box(self: Placement, centered: Rect, w: i32, h: i32) Rect {
-        var result = centered;
-        result.x = std.math.clamp(centered.x + self.dx, 8, @max(8, @as(f32, @floatFromInt(w)) - centered.w - 8));
-        result.y = std.math.clamp(centered.y + self.dy, 8, @max(8, @as(f32, @floatFromInt(h)) - centered.h - 8));
-        return result;
-    }
-
-    pub fn button(self: *Placement, centered: Rect, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
-        if (!pressed) {
-            const grabbed = self.grab != null;
-            self.grab = null;
-            return grabbed;
-        }
-        const placed = self.box(centered, w, h);
-        const px = x - placed.x;
-        const py = y - placed.y;
-        const close = closeBox(placed.w);
-        if (px < 0 or px >= placed.w or py < 0 or py >= @as(f64, @floatFromInt((chrome.Metrics{}).titlebarHeight()))) return false;
-        if (px >= close.x and px < close.x + close.w and py >= close.y and py < close.y + close.h) return false;
-        self.grab = .{ .x = px, .y = py };
-        return true;
-    }
-
-    pub fn motion(self: *Placement, centered: Rect, w: i32, h: i32, x: f64, y: f64) bool {
-        const grab = self.grab orelse return false;
-        const old = self.box(centered, w, h);
-        self.dx = @as(f32, @floatCast(x - grab.x)) - centered.x;
-        self.dy = @as(f32, @floatCast(y - grab.y)) - centered.y;
-        const placed = self.box(centered, w, h);
-        self.dx = placed.x - centered.x;
-        self.dy = placed.y - centered.y;
-        return placed.x != old.x or placed.y != old.y;
-    }
-};
+fn canGrabTitle(width: f32, x: f64, y: f64) bool {
+    const close = closeBox(width);
+    if (x < 0 or x >= width or y < 0 or y >= @as(f64, @floatFromInt((chrome.Metrics{}).titlebarHeight()))) return false;
+    return !(x >= close.x and x < close.x + close.w and y >= close.y and y < close.y + close.h);
+}
 
 /// Keep the app visible while giving the modal focus.
 pub fn backdropColor() [4]f32 {
