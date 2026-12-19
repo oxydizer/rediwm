@@ -13,7 +13,8 @@ from desktop_zoom import wait_for
 from ipc_client import IPCClient, stop_process
 
 out = Path(sys.argv[1]).resolve()
-app = "rediwm-native-nested"
+desktop_binary = Path(sys.argv[sys.argv.index("--desktop") + 1]).resolve() if "--desktop" in sys.argv else None
+app = "rediwm-native-desktop" if desktop_binary else "rediwm-native-nested"
 child = "native-inner"
 
 with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
@@ -37,7 +38,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                    REDIWM_CONFIG=str(config), REDIWM_IPC_AUTOMATION="1")
     ipc = stack.enter_context(IPCClient(root))
     parent, = [path.name for path in root.glob("wayland-*") if path.is_socket()]
-    command = [out / app, parent, child]
+    if desktop_binary:
+        (root / "Desktop").mkdir()
+        env.update(REDIWM_DESKTOP_BUILTINS="0", XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+    command = [desktop_binary or out / app, parent, child]
     if "--isolated" in sys.argv[2:]:
         from isolated import isolated_command
         command = isolated_command(out / app, runtime, parent, child)
@@ -91,6 +96,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     client.expect(f"mode {width} {height}")
     client.expect("output-done")
     assert client.events.count("output-enter") == 1 and "output-leave" not in client.events
+    if desktop_binary:
+        import desktop
+        desktop.exercise_input(ipc, identity, client, root, launch, parent)
     client.process.terminate()
     client.process.wait(timeout=5)
     box = ipc.get_window_debug(identity)["client_box"]

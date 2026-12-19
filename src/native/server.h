@@ -16,6 +16,8 @@ struct server {
   struct nested *nested;
   struct graphics *graphics;
   struct desktop *desktop;
+  const struct desktop_host *desktop_input;
+  bool desktop_selected;
   struct seat *seat;
   void (*sync_focus)(struct seat *);
   bool (*publish)(struct server *);
@@ -113,7 +115,8 @@ void apply_opacity(struct surface *surface, uint32_t opacity);
 
 bool init_presentation(struct server *server, uint32_t clock);
 void discard_feedback(struct wl_list *list);
-void take_feedback(struct server *server, struct wl_list *list);
+void discard_samples(struct wl_list *list, bool resubmitting);
+bool sample_feedback(struct server *server, struct wl_list *list);
 void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi, uint32_t seconds_lo,
                uint32_t ns, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags);
 void snapshot_presented(struct server *server);
@@ -121,4 +124,5 @@ void snapshot_presented(struct server *server);
 struct desktop_host;
 bool desktop_configure(struct server *server, const struct desktop_host *host);
 void desktop_motion(struct server *server, double x, double y, bool inside);
+void desktop_changed(struct server *server);
 void desktop_finish(struct server *server);

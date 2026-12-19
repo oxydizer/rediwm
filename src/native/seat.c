@@ -5,6 +5,7 @@
 #include <wayland-client.h>
 #include <wayland-server-protocol.h>
 #include "seat.h"
+#include "desktop.h"
 
 enum { CHILD_VERSION = 5, PARENT_VERSION = 4 };
 
@@ -16,7 +17,7 @@ struct seat {
   uint32_t name, capabilities, observed;
   struct wl_list bindings, pointers, keyboards;
   struct surface *hover, *focus, *selected;
-  bool inside, active;
+  bool inside, active, desktop_grab, desktop_focus;
   wl_fixed_t x, y, sx, sy;
   unsigned buttons;
   int keymap;
@@ -91,7 +92,32 @@ static void keyboard_enter(struct seat *seat, struct wl_resource *resource, uint
   send_modifiers(seat, resource, event);
 }
 
+static void desktop_modifiers(struct seat *seat) {
+  const struct desktop_host *host = seat->server->desktop_input;
+  if (host && seat->desktop_focus)
+    host->modifiers(host->context, seat->depressed, seat->latched, seat->locked, seat->group);
+}
+
+void seat_desktop_ready(struct seat *seat) {
+  const struct desktop_host *host = seat->server->desktop_input;
+  if (!host) return;
+  host->keymap(host->context, seat->keymap,
+               seat->format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 ? seat->size : 0);
+  host->repeat(host->context, seat->rate, seat->delay);
+  desktop_modifiers(seat);
+}
+
 static void focus(struct seat *seat, struct surface *target) {
+  const struct desktop_host *host = seat->server->desktop_input;
+  bool desktop = host && seat->active && !target;
+  if (seat->desktop_focus != desktop) {
+    seat->desktop_focus = desktop;
+    if (desktop) desktop_modifiers(seat);
+    else if (host) {
+      host->blur(host->context);
+      desktop_changed(seat->server);
+    }
+  }
   if (seat->focus == target) return;
   struct wl_resource *resource;
   uint32_t leave = serial(seat), enter = serial(seat);
@@ -107,11 +133,11 @@ static void sync_focus(struct seat *seat) {
   if (!seat->buttons) hover(seat, pick(seat));
   else if (!mapped(seat->hover) || !local_point(seat, seat->hover, true)) hover(seat, NULL);
   desktop_motion(seat->server, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
-                 seat->inside && !seat->hover && !seat->buttons);
+                 seat->inside && !seat->hover && (!seat->buttons || seat->desktop_grab));
   // Selection survives parent keyboard leave, but never child unmap.
   if (!mapped(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
-  if (!seat->selected) {
+  if (!seat->selected && !seat->server->desktop_selected) {
     struct scene_view *view;
     wl_list_for_each_reverse(view, &seat->server->stack, link) {
       struct surface *surface = view->surface;
@@ -137,6 +163,7 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial
   struct seat *seat = data;
   seat->inside = false;
   seat->buttons = 0;
+  seat->desktop_grab = false;
   hover(seat, NULL);
   desktop_motion(seat->server, 0, 0, false);
 }
@@ -160,13 +187,23 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t parent_seria
                    uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
   if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    if (!seat->buttons && seat->hover) {
-      seat->selected = seat->hover->root;
-      sync_focus(seat);
+    if (!seat->buttons) {
+      seat->desktop_grab = seat->server->desktop_input && seat->inside && !seat->hover;
+      if (seat->hover || seat->desktop_grab) {
+        seat->server->desktop_selected = seat->desktop_grab;
+        seat->selected = seat->hover ? seat->hover->root : NULL;
+        sync_focus(seat);
+      }
     }
     seat->buttons++;
   } else if (seat->buttons) seat->buttons--;
   else return;
+  if (seat->desktop_grab) {
+    const struct desktop_host *host = seat->server->desktop_input;
+    host->button(host->context, code, state == WL_POINTER_BUTTON_STATE_PRESSED);
+    desktop_changed(seat->server);
+    if (!seat->buttons) seat->desktop_grab = false;
+  }
   struct wl_resource *resource;
   uint32_t event = serial(seat);
   wl_resource_for_each(resource, &seat->pointers) {
@@ -193,6 +230,7 @@ static void keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, in
   seat->keymap = fd;
   seat->format = format;
   seat->size = size;
+  seat_desktop_ready(seat);
   struct wl_resource *resource;
   wl_resource_for_each(resource, &seat->keyboards)
     wl_keyboard_send_keymap(resource, format, fd, size);
@@ -233,6 +271,12 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
       break;
     }
   }
+  const struct desktop_host *host = seat->server->desktop_input;
+  if (host && seat->desktop_focus) {
+    host->key(host->context, code, state == WL_KEYBOARD_KEY_STATE_PRESSED);
+    desktop_changed(seat->server);
+    return;
+  }
   struct wl_resource *resource;
   uint32_t event = serial(seat);
   wl_resource_for_each(resource, &seat->keyboards)
@@ -246,6 +290,7 @@ static void modifiers(void *data, struct wl_keyboard *keyboard, uint32_t parent_
   seat->latched = latched;
   seat->locked = locked;
   seat->group = group;
+  desktop_modifiers(seat);
   struct wl_resource *resource;
   uint32_t event = serial(seat);
   wl_resource_for_each(resource, &seat->keyboards)
@@ -256,6 +301,8 @@ static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32
   struct seat *seat = data;
   seat->rate = rate;
   seat->delay = delay;
+  const struct desktop_host *host = seat->server->desktop_input;
+  if (host) host->repeat(host->context, rate, delay);
   struct wl_resource *resource;
   wl_resource_for_each(resource, &seat->keyboards)
     if (wl_resource_get_version(resource) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)

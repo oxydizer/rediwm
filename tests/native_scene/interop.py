@@ -144,7 +144,7 @@ def presentation(launch, runtime, child, out):
                     result[label] = report
             return result
 
-        assert "initial" in reports(probe.events)
+        assert "initial" in reports(probe.events), (socket, version, probe.events)
         assert "single" in reports(command("present"))
         paired = reports(command("same"))
         assert paired["same-a"] == paired["same-b"], paired

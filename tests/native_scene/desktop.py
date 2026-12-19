@@ -55,3 +55,62 @@ def check(binary, path, env, launch, send, expect):
     server.terminate()
     assert server.wait(timeout=5) == 0
     print("Native desktop passed: wallpaper, worker rescan, client stacking, unmap and idle")
+
+
+def exercise_input(ipc, identity, client, root, launch, parent):
+    # The sole SHM child covers a 4x3 rectangle near the top left plus
+    # a one-pixel overhang. The desktop is empty. Verify focus on exposed
+    # background using the center of the settled client area.
+    ipc.wait_for("window_geometry_settled", window_id=identity)
+    box = ipc.get_window_debug(identity)["client_box"]
+    x, y = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+    assert not any((root / "Desktop").iterdir())
+    ipc.move_cursor(x, y)
+    ipc.click()
+    client.expect("blur")
+
+    def picture():
+        ipc.wait_for_frame()
+        path = root / "desktop.png"
+        path.unlink(missing_ok=True)
+        ipc.screenshot(path=str(path), window_id=identity)
+        with Image.open(path) as image:
+            return image.convert("RGB").tobytes()
+
+    blank = picture()
+    original = root / "Desktop/alpha"
+    original.write_bytes(b"desktop input fixture")
+    wait_for(lambda: picture() != blank, "file did not appear after worker wake", timeout=5)
+
+    def select_all():
+        ipc.key(29, True)
+        ipc.key_down_up(30)
+        ipc.key(29, False)
+
+    select_all()
+    ipc.key_down_up(60)  # F2
+    select_all()
+    ipc.key_down_up(48)  # b
+    # Switch to the parent fixture's Latin American keymap. A dead acute
+    # followed by A must arrive as one composed character on the desktop.
+    from dead_keys import ACUTE, A, ENTER, compile_client
+    from seat import Observer
+
+    compile_client(root)
+    keyboard = Observer(launch([root / "virtual-keyboard-client", "latam", ""], WAYLAND_DISPLAY=parent))
+    keyboard.expect("ready")
+    for key in (ACUTE, A, ENTER):
+        for state in (1, 0):
+            command = f"key {key} {state}"
+            keyboard.process.stdin.write(command + "\n")
+            keyboard.process.stdin.flush()
+            keyboard.expect("ack " + command)
+    keyboard.process.stdin.write("quit\n")
+    keyboard.process.stdin.flush()
+    assert keyboard.process.wait(timeout=5) == 0
+    renamed = original.with_name("bá")
+    wait_for(renamed.exists, "desktop did not rename its selected file", timeout=5)
+    assert not original.exists() and renamed.read_bytes() == b"desktop input fixture"
+    renamed.unlink()
+    wait_for(lambda: picture() == blank, "desktop did not recover after removing the file", timeout=5)
+    print("Native desktop input passed: background focus, selection, composed F2 rename and rescan")

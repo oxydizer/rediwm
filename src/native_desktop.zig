@@ -4,7 +4,10 @@ const std = @import("std");
 const c = @import("c_gfx");
 const native = @import("c_native");
 const ui = @import("ui");
-const settings = @import("app_kit").settings;
+const kit = @import("app_kit");
+const settings = kit.settings;
+const wl = kit.wayland.server.wl;
+const scopes = @import("session/app_scope.zig");
 const desktop = @import("desktop/app.zig");
 const watcher = @import("desktop/watcher.zig");
 const a = std.heap.c_allocator;
@@ -16,11 +19,57 @@ comptime {
     _ = @import("native_headless.zig").native_wake_fd;
 }
 
+// Use the existing app-kit XKB, Compose and repeat handling. The desktop
+// model also reads its modifiers during pointer dispatch.
+const KeyTarget = struct {
+    model: *desktop.App,
+    ctrl: bool = false,
+    shift: bool = false,
+    alt: bool = false,
+
+    pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
+        self.model.key(sym, text);
+    }
+
+    pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
+        return self.model.keyRepeats(sym, text);
+    }
+};
+
+const Keys = struct {
+    app: *KeyTarget,
+    locale: []const u8,
+    xkb_context: ?*c.xkb_context = null,
+    xkb_state: ?*c.xkb_state = null,
+    compose: ui.compose.Compose = .{},
+    key_repeat: ui.key_repeat.KeyRepeat = .{},
+
+    const keyboard = kit.Keyboard(Keys);
+    pub const deliverKey = keyboard.deliverKey;
+    pub const appRepeats = keyboard.appRepeats;
+
+    fn reset(self: *Keys) void {
+        self.key_repeat.stop();
+        self.compose.reset();
+    }
+
+    fn deinit(self: *Keys) void {
+        if (self.xkb_state) |state| c.xkb_state_unref(state);
+        if (self.xkb_context) |context| c.xkb_context_unref(context);
+        self.compose.deinit();
+        ui.compose.flushTable();
+    }
+};
+
 const Host = struct {
     io: std.Io,
     env: std.process.Environ,
     socket: []const u8,
     app: ?desktop.App = null,
+    loop: *wl.EventLoop = undefined,
+    app_scopes: ?*scopes.Scopes = null,
+    target: KeyTarget = undefined,
+    keys: Keys = undefined,
 
     fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
@@ -29,19 +78,25 @@ const Host = struct {
     fn init(self: *Host) !void {
         @import("i18n").init(self.env);
         settings.loadTheme(a, self.io, self.env);
+        if (@import("session/launch_policy.zig").isTruthy(self.env.getPosix("REDIWM_APP_SCOPES")))
+            self.app_scopes = try scopes.Scopes.create(a, self.loop, self.env);
+        errdefer if (self.app_scopes) |scope| scope.destroy();
         var child_env = try self.env.createMap(a);
         errdefer child_env.deinit();
         try @import("child_env.zig").apply(&child_env, .{
             .wayland_display = self.socket,
-            .app_scopes = false,
+            .app_scopes = self.app_scopes != null,
         });
         _ = child_env.swapRemove("REDIWM_SOCKET");
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         self.app = .{ .worker = worker };
+        self.target = .{ .model = &self.app.? };
+        self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
     }
 
-    fn start(context: ?*anyopaque) callconv(.c) c_int {
+    fn start(context: ?*anyopaque, loop: ?*anyopaque) callconv(.c) c_int {
         const self = from(context);
+        self.loop = @ptrCast(@alignCast(loop.?));
         self.init() catch |err| {
             std.log.err("starting native desktop: {s}", .{@errorName(err)});
             return -1;
@@ -50,8 +105,13 @@ const Host = struct {
     }
 
     fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay: [*c]c_int) callconv(.c) bool {
-        const app = &from(context).app.?;
-        if (wake) watcher.Worker.drain(app.worker.wake_main);
+        const self = from(context);
+        const app = &self.app.?;
+        if (wake) {
+            watcher.Worker.drain(app.worker.wake_main);
+            @import("desktop/host.zig").takeChildren(app.worker, self, self.loop);
+        }
+        Keys.keyboard.repeatDue(&self.keys);
         if (app.geometry.w != width or app.geometry.h != height) app.resize(width, height);
         const revision = app.wallpaper_revision;
         app.sync();
@@ -60,6 +120,10 @@ const Host = struct {
         const now = desktop.nowMs();
         const next = app.nextDeadline(now);
         delay.* = if (active) 16 else if (next) |at| @intCast(std.math.clamp(at - now, 1, 60000)) else 0;
+        if (self.keys.key_repeat.timeoutMs(now)) |ms| {
+            const timeout: c_int = @intCast(std.math.clamp(ms, 1, 60000));
+            delay.* = if (delay.* == 0) timeout else @min(delay.*, timeout);
+        }
         return app.dirty;
     }
 
@@ -83,12 +147,60 @@ const Host = struct {
         if (inside) app.motion(x, y) else app.leave();
     }
 
-    fn deinit(self: *Host) void {
-        if (self.app) |*app| {
-            const worker = app.worker;
-            app.deinit();
-            worker.deinit();
-        }
+    fn button(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
+        from(context).app.?.button(code, pressed);
+    }
+
+    fn keymap(context: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
+        const keys = &from(context).keys;
+        keys.reset();
+        if (keys.xkb_state) |state| c.xkb_state_unref(state);
+        keys.xkb_state = null;
+        if (fd >= 0) Keys.keyboard.loadKeymap(keys, fd, size);
+    }
+
+    fn modifiers(context: ?*anyopaque, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
+        const self = from(context);
+        const state = self.keys.xkb_state orelse return;
+        _ = c.xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group);
+        Keys.keyboard.readModifiers(&self.keys, state);
+        self.app.?.ctrl = self.target.ctrl;
+        self.app.?.shift = self.target.shift;
+        if (self.target.ctrl or self.target.alt) self.keys.compose.reset();
+    }
+
+    fn repeatInfo(context: ?*anyopaque, rate: c_int, delay: c_int) callconv(.c) void {
+        from(context).keys.key_repeat.setInfo(rate, delay);
+    }
+
+    fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
+        const keys = &from(context).keys;
+        if (!pressed) return keys.key_repeat.release(code);
+        const state = keys.xkb_state orelse return;
+        keys.deliverKey(code);
+        Keys.keyboard.armRepeat(keys, state, code);
+    }
+
+    fn blur(context: ?*anyopaque) callconv(.c) void {
+        const self = from(context);
+        self.keys.reset();
+        self.app.?.keyboardLeft(false);
+    }
+
+    fn stop(context: ?*anyopaque) callconv(.c) void {
+        const self = from(context);
+        const app = &self.app.?;
+        self.keys.deinit();
+        const worker = app.worker;
+        app.deinit();
+        worker.stopAndJoin();
+        @import("desktop/host.zig").takeChildren(worker, self, self.loop);
+        worker.deinit();
+        if (self.app_scopes) |scope| scope.destroy();
+        self.app = null;
+    }
+
+    fn deinit() void {
         watcher.deinitIcons();
         @import("icon_cache.zig").deinit();
         settings.deinitTheme();
@@ -106,13 +218,20 @@ pub fn main(init: std.process.Init) u8 {
     }
     if (std.c.getuid() == 0 or std.c.geteuid() == 0) return 1;
     var host = Host{ .io = init.io, .env = init.minimal.environ, .socket = std.mem.span(args[2]) };
-    defer host.deinit();
+    defer Host.deinit();
     const callbacks = native.struct_desktop_host{
         .context = &host,
         .start = Host.start,
+        .stop = Host.stop,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
+        .button = Host.button,
+        .keymap = Host.keymap,
+        .modifiers = Host.modifiers,
+        .repeat = Host.repeatInfo,
+        .key = Host.key,
+        .blur = Host.blur,
     };
     return @intCast(native.run_nested(args[1], args[2], &callbacks));
 }

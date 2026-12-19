@@ -120,7 +120,7 @@ struct submission {
 };
 
 static void finish_submission(struct submission *submission) {
-  discard_feedback(&submission->feedback);
+  discard_samples(&submission->feedback, submission->server->nested->dirty);
   if (submission->parent) wp_presentation_feedback_destroy(submission->parent);
   wl_list_remove(&submission->link);
   free(submission);
@@ -148,11 +148,11 @@ static bool submit_feedback(struct server *server) {
     .sync_output = sync_output, .presented = parent_presented, .discarded = parent_discarded};
   struct nested *nested = server->nested;
   struct wl_list pending;
-  take_feedback(server, &pending);
+  if (!sample_feedback(server, &pending)) return false;
   if (wl_list_empty(&pending)) return true;
   struct submission *submission = calloc(1, sizeof *submission);
   if (!submission) {
-    discard_feedback(&pending);
+    discard_samples(&pending, false);
     return false;
   }
   submission->server = server;
@@ -231,6 +231,7 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
     fail(server);
     return;
   }
+  if (initial && nested->host) seat_desktop_ready(nested->seat);
   repaint(server);
   if (initial && !server->failed) ready(server);
 }

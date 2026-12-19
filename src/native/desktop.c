@@ -66,8 +66,17 @@ void desktop_motion(struct server *server, double x, double y, bool inside) {
   desktop->x = x;
   desktop->y = y;
   desktop->host->motion(desktop->host->context, x, y, inside);
-  if (!desktop->idle)
-    desktop->idle = wl_event_loop_add_idle(wl_display_get_event_loop(server->display), pointer_idle, desktop);
+  desktop_changed(server);
+}
+
+void desktop_changed(struct server *server) {
+  struct desktop *desktop = server->desktop;
+  if (!desktop || desktop->idle) return;
+  desktop->idle = wl_event_loop_add_idle(wl_display_get_event_loop(server->display), pointer_idle, desktop);
+  if (!desktop->idle) {
+    server->failed = 1;
+    wl_display_terminate(server->display);
+  }
 }
 
 bool desktop_configure(struct server *server, const struct desktop_host *host) {
@@ -83,9 +92,10 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     desktop->view.buffer = buffer;
     buffer->node.data = &desktop->view;
     rediwm_node_lower_to_bottom(&buffer->node);
-    int fd = host->start(host->context);
-    if (fd < 0) return false;
     struct wl_event_loop *loop = wl_display_get_event_loop(server->display);
+    int fd = host->start(host->context, loop);
+    if (fd < 0) return false;
+    server->desktop_input = host;
     desktop->timer = wl_event_loop_add_timer(loop, deadline, desktop);
     desktop->wake = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, worker_ready, desktop);
     if (!desktop->wake || !desktop->timer) return false;
@@ -100,6 +110,10 @@ void desktop_finish(struct server *server) {
   if (desktop->idle) wl_event_source_remove(desktop->idle);
   if (desktop->wake) wl_event_source_remove(desktop->wake);
   if (desktop->timer) wl_event_source_remove(desktop->timer);
+  if (server->desktop_input) {
+    desktop->host->stop(desktop->host->context);
+    server->desktop_input = NULL;
+  }
   if (desktop->view.buffer) rediwm_node_destroy(&desktop->view.buffer->node);
   free(desktop);
   server->desktop = NULL;

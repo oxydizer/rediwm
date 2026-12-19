@@ -58,3 +58,8 @@ desktop: nested
 	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop
 	cd ../.. && zig build -Dnative-desktop=gles --prefix zig-out/native-desktop-gles
 	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop
+
+.PHONY: desktop-input
+desktop-input: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --interop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --interop --dmabuf --timelines
