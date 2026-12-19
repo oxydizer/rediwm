@@ -99,7 +99,7 @@ static void parent_tick(void *data, struct wl_callback *callback, uint32_t time)
   wl_callback_destroy(callback);
   nested->frame = NULL;
   // A blocked publication must reach the parent before we pace that client.
-  if (!nested->dirty && !nested->closed) frame_ready(server);
+  if (!nested->dirty && !nested->closed && !server->render_idle) frame_ready(server);
 }
 
 static bool arm_frame(struct server *server) {
@@ -283,7 +283,10 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
   if (resized) output_resized(server);
   if (initial && nested->host) seat_desktop_ready(nested->seat);
   repaint(server);
-  if (initial && !server->failed) ready(server);
+  if (initial && !server->failed) {
+    server->batch_frames = true;
+    ready(server);
+  }
 }
 
 static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,
@@ -377,7 +380,7 @@ static int dispatch(int fd, uint32_t mask, void *data) {
       ((mask & WL_EVENT_READABLE) && wl_display_dispatch(nested->display) < 0)) {
     fail(server);
   } else if (!server->failed && !nested->closed) {
-    if (!(nested->dirty ? present(server) : flush(nested))) fail(server);
+    if (!(nested->dirty && !server->render_idle ? present(server) : flush(nested))) fail(server);
   }
   return 0;
 }

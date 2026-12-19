@@ -26,9 +26,9 @@ struct server {
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
   bool (*publish)(struct server *);
   bool (*request_frame)(struct server *);
-  struct wl_event_source *frame_timer;
+  struct wl_event_source *frame_timer, *render_idle;
   bool (*sample_ready)(pixman_image_t *image);
-  bool frame_pending;
+  bool frame_pending, batch_frames;
   uint32_t presentation_clock;
 };
 

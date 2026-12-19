@@ -171,18 +171,9 @@ def presentation(launch, runtime, child, out):
         superseded = command("supersede")
         updates = reports(superseded)
         assert "fresh" in updates, superseded
-        if socket == child:
-            # These are separate parent submissions. Under load a refresh may
-            # land between them. Validate that ordering, then still require
-            # a same-frame replacement to exercise the discard path.
-            for _ in range(4):
-                if "discarded stale" in superseded:
-                    break
-                stale, fresh = updates["stale"], updates["fresh"]
-                assert (stale["sec"], stale["nsec"]) < (fresh["sec"], fresh["nsec"]), updates
-                superseded = command("supersede")
-                updates = reports(superseded)
-                assert "fresh" in updates, superseded
+        if socket != "native-timing":
+            # Both commits share one request batch. Even a headless parent
+            # should see just the final submission from the nested relay.
             assert "discarded stale" in superseded and "stale" not in updates, superseded
         else:
             # Headless publishes every rename, even two within the same tick.

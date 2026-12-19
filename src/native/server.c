@@ -128,6 +128,22 @@ static bool publish(struct server *server) {
   return false;
 }
 
+static void render(void *data) {
+  struct server *server = data;
+  server->render_idle = NULL;
+  if (server->failed || !server->publish) return;
+#ifdef REDIWM_NATIVE_GLES
+  if (!gles_frame(server))
+#endif
+    software_frame(server);
+  if (server->failed) return;
+  if (!server->publish(server)) {
+    perror("publish native output");
+    server->failed = 1;
+    wl_display_terminate(server->display);
+  } else schedule_callbacks(server);
+}
+
 void repaint(struct server *server) {
   if (server->failed || !server->publish) return;
   struct surface *surface;
@@ -137,17 +153,17 @@ void repaint(struct server *server) {
     if (!surface->root) membership(&surface->visual, false);
   struct scene_view *view;
   wl_list_for_each(view, &server->stack, link) layout_view(server, view);
-#ifdef REDIWM_NATIVE_GLES
-  if (!gles_frame(server))
-#endif
-    software_frame(server);
-  if (server->failed) return;
   if (server->sync_focus) server->sync_focus(server->seat);
-  if (!server->publish(server)) {
-    perror("publish native output");
+  // Input and output membership follow every applied commit. Only the
+  // final visible state in this dispatch needs a nested output buffer.
+  if (!server->batch_frames) return render(server);
+  if (server->render_idle) return;
+  struct wl_event_loop *loop = wl_display_get_event_loop(server->display);
+  server->render_idle = wl_event_loop_add_idle(loop, render, server);
+  if (!server->render_idle) {
     server->failed = 1;
     wl_display_terminate(server->display);
-  } else schedule_callbacks(server);
+  }
 }
 
 static void reset_role(struct surface *surface) {
@@ -247,7 +263,7 @@ static bool request_tick(struct server *server) {
 }
 
 void schedule_callbacks(struct server *server) {
-  if (!server->publish || server->failed || server->frame_pending) return;
+  if (!server->publish || server->failed || server->frame_pending || server->render_idle) return;
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
     if ((!surface->root && !surface->cursor_commit) || wl_list_empty(&surface->committed_frames)) continue;
@@ -577,6 +593,7 @@ int run_server(const char *socket, struct nested *nested,
     if (nested) finish(nested);
     else unlink(server.path);
   }
+  if (server.render_idle) wl_event_source_remove(server.render_idle);
   if (server.frame_timer) wl_event_source_remove(server.frame_timer);
   if (interrupt) wl_event_source_remove(interrupt);
   if (term) wl_event_source_remove(term);
