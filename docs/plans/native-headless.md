@@ -86,7 +86,8 @@ cleanly. Loss of the parent connection exits with an error.
   follows committed input regions in reverse paint order. A pressed button
   holds pointer focus through release. Keyboard focus starts on the topmost
   mapped child, moves on click and falls back on unmap. Parent keyboard
-  leave clears it. Clients receive child serials, parent XKB keymaps, repeat
+  leave suspends delivery. Reentry restores the selection if it is still
+  mapped. Clients receive child serials, parent XKB keymaps, repeat
   settings, held keys and modifiers. Parent v4 provides basic axis values
   only. Cursor images, touch, IME, selection and interactive moves remain
   unsupported.

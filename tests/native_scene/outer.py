@@ -64,7 +64,20 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         return box["width"], box["height"]
 
     assert capture() == (320, 240)
-    exercise(ipc, identity, client, observe("hole"))
+    overlay = observe("hole")
+
+    # The first client still owns keyboard focus underneath the overlay.
+    # Taking focus out of the nested window must suspend delivery, then
+    # restore that child even though a newer surface is above it.
+    sibling = launch([out.parent / "bin/rediwm-calculator"], WAYLAND_DISPLAY=parent)
+    ipc.wait_for("window_mapped", app_id="rediwm-calculator")
+    client.expect("blur")
+    ipc.key_down_up(9)
+    ipc.focus_window(identity)
+    client.expect("focus 0")
+    sibling.terminate()
+    sibling.wait(timeout=5)
+    exercise(ipc, identity, client, overlay)
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
     width, height = capture()

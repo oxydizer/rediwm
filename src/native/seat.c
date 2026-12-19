@@ -15,7 +15,7 @@ struct seat {
   struct wl_keyboard *keyboard;
   uint32_t name, capabilities, observed;
   struct wl_list bindings, pointers, keyboards;
-  struct surface *hover, *focus;
+  struct surface *hover, *focus, *selected;
   bool inside, active;
   wl_fixed_t x, y;
   unsigned buttons;
@@ -103,12 +103,18 @@ static void sync_focus(struct seat *seat) {
   // A disappearing grab owner must not redirect its releases to a sibling.
   if (!seat->buttons) hover(seat, pick(seat));
   else if (!mapped(seat->hover)) hover(seat, NULL);
-  if (!seat->active || seat->keymap < 0 || mapped(seat->focus)) return;
-  struct surface *surface;
-  wl_list_for_each_reverse(surface, &seat->server->surfaces, link) {
-    if (mapped(surface)) return focus(seat, surface);
+  // Selection survives parent keyboard leave, but never child unmap.
+  if (!mapped(seat->selected)) seat->selected = NULL;
+  if (!seat->active || seat->keymap < 0) return;
+  if (!seat->selected) {
+    struct surface *surface;
+    wl_list_for_each_reverse(surface, &seat->server->surfaces, link) {
+      if (!mapped(surface)) continue;
+      seat->selected = surface;
+      break;
+    }
   }
-  focus(seat, NULL);
+  focus(seat, seat->selected);
 }
 
 static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
@@ -147,7 +153,10 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t parent_seria
                    uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
   if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    if (!seat->buttons && seat->active && seat->keymap >= 0 && seat->hover) focus(seat, seat->hover);
+    if (!seat->buttons && seat->hover) {
+      seat->selected = seat->hover;
+      sync_focus(seat);
+    }
     seat->buttons++;
   } else if (seat->buttons) seat->buttons--;
   else return;
@@ -386,7 +395,7 @@ bool seat_init(struct server *server) {
 
 void seat_finish(struct seat *seat) {
   if (!seat) return;
-  seat->hover = seat->focus = NULL; // Child resources have already been destroyed.
+  seat->hover = seat->focus = seat->selected = NULL; // Child resources have already been destroyed.
   seat_remove_parent(seat, seat->name);
   wl_array_release(&seat->keys);
   free(seat);

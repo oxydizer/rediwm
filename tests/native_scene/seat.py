@@ -48,15 +48,20 @@ def exercise(ipc, identity, bottom, top):
     ipc.scroll(0, 7)
     top.expect("axis 0 7")
     top.expect("frame")
+    assert "focus 0" not in top.events
+    ipc.key(30, True)
+    bottom.expect("key 30 1")
     ipc.pointer_button(0x110, True)
     bottom.expect("blur")
-    top.expect("focus 0")
+    top.expect("focus 1")
     press = top.serial("button 272 1")
     ipc.move_cursor(x + 8, y + 1)
     top.expect("motion 8 1")
     ipc.pointer_button(0x110, False)
     assert top.serial("button 272 0") > press
     top.expect("leave")
+    ipc.key(30, False)
+    top.expect("key 30 0")
     ipc.key(42, True)
     top.expect("mods 1")
     ipc.key_down_up(30)
@@ -67,7 +72,8 @@ def exercise(ipc, identity, bottom, top):
     top.process.terminate()
     top.process.wait(timeout=5)
     bottom.expect("focus 0")
-    assert not any(line.startswith(("button ", "key ", "axis ")) for line in bottom.events)
+    delivered = [line.split()[:3] for line in bottom.events if line.startswith(("button ", "key ", "axis "))]
+    assert delivered == [["key", "30", "1"]], delivered
     ipc.key_down_up(48)
     bottom.expect("key 48 1")
     bottom.expect("key 48 0")

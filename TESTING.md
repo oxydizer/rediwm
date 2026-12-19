@@ -215,8 +215,8 @@ RediWM headless GLES2 parent (requires a render node). It uses a disposable
 HOME and runtime, samples an independent client's pixels through parent IPC
 before and after maximize, then asks the parent to close the nested window.
 Two clients also check picking through a region hole, pointer grabs, axis
-delivery, keymap and repeat events, child serials, Shift and focus recovery
-after a focused client disconnects. They verify the initial output mode,
+delivery, keymap and repeat events, child serials, Shift, held keys and focus
+recovery after parent focus loss or a focused client disconnect. They verify the initial output mode,
 surface entry and the resized mode against the parent client box.
 Input comes from the isolated parent IPC.
 The same test starts the built RediWM Calculator on the child socket, checks
