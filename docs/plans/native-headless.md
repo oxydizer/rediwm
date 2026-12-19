@@ -190,3 +190,44 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
    output, FreeBSD builds and behavior, install, upgrade and packaging.
    Require independent native builds without wlroots and a reviewed rollback
    plan before considering a default change.
+
+## Qualification record, 2026-12-20
+
+The following checks cover the opt-in executables through `becbdd5a`.
+Device numbers describe this run only. Resolve them from EGL and DRM
+feedback again after boot. Commands and prerequisites are in
+[TESTING.md](../../TESTING.md).
+
+| Path | Observed result | Remaining evidence |
+| --- | --- | --- |
+| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The four binaries had no direct or transitive wlroots dependency. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
+| Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
+| Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
+| Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
+
+### Next integration work
+
+Move the production node tree and projection's buffer ownership behind a
+backend boundary. Today the native surface stack reuses RediWM's layout,
+texture mapping, shader programs and EGL import logic, while the desktop's
+node attachments and output pass still use wlroots. Compare the projected
+desktop workload in isolated sessions before enabling native session launch.
+Keep the existing desktop default and fallback during this work.
+
+### Physical checks still required
+
+Use a dedicated seat with a recovery session available. No physical display
+was taken over for the nested checks above.
+
+1. Record the GPU, driver, connectors, modes and active session. Verify the
+   native backend can acquire the seat, test a modeset, submit a page flip
+   and return the seat on startup failure. Compare the restored state with
+   the recorded one.
+2. With two outputs of different scales and refresh rates, compare pointer
+   coordinates, window placement, scanout and compositor presentation
+   timestamps. Unplug each output during playback, reconnect it, switch
+   sessions and suspend/resume. Check pending buffers and fences drain.
+3. Verify lock coverage and crash recovery before permitting real login.
+   Check capture policy, Xwayland, HDR and SDR transitions, GPU fallback
+   and cold restart. Qualify FreeBSD separately. Preserve the production
+   session until the hardware and packaging gates have explicit sign-off.
