@@ -1,6 +1,6 @@
 """Exercise the nested executable under an isolated RediWM headless session."""
 from contextlib import ExitStack
-from seat import Observer, exercise
+from seat import Observer, exercise, exercise_grabs
 import os
 from pathlib import Path
 import select
@@ -89,6 +89,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     sibling.terminate()
     sibling.wait(timeout=5)
     exercise(ipc, identity, client, overlay)
+    exercise_grabs(ipc, identity, observe("interactive"))
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
     width, height = capture()

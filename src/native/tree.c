@@ -159,6 +159,7 @@ static bool apply(struct surface *surface, struct update *update) {
   }
   rediwm_buffer_set_image(surface->visual.buffer, update->image);
   rediwm_buffer_set_dest_size(surface->visual.buffer, update->width, update->height);
+  if (surface->top) window_apply(surface, update);
   map_content(surface);
   rediwm_buffer_set_source(surface->visual.buffer, update->source);
   rediwm_buffer_set_transform(surface->visual.buffer, update->transform);
@@ -261,12 +262,14 @@ void tree_commit(struct surface *surface, bool dirty) {
   wl_list_init(&update->placements);
   pixman_region32_init(&update->input);
   update->owner = surface;
+  update->window = surface->pending_window;
+  surface->pending_window.ack = (struct window_configure){0};
   update->attached = surface->attached;
   update->dx = surface->dx;
   update->dy = surface->dy;
   update->opacity = surface->pending_opacity;
   update->limited = surface->pending_limited;
-  update->dirty = dirty || surface->children_dirty;
+  update->dirty = dirty || surface->children_dirty || update->window.ack.box.width;
   surface->children_dirty = false;
   if (surface->latest) update->image = pixman_image_ref(surface->latest);
   if (!resolve_geometry(surface, update)) return discard(update);

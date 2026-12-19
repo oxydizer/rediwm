@@ -6,8 +6,19 @@
 #include <wayland-server-protocol.h>
 #include "seat.h"
 #include "desktop.h"
+#include "xdg-client.h"
+#include <math.h>
 
 enum { CHILD_VERSION = 5, PARENT_VERSION = 4 };
+
+extern void native_resize(int width, int height, double dx, double dy, bool top, bool bottom,
+                          bool left, bool right, const struct size_limits *limits, struct rediwm_snap *result);
+
+struct grab {
+  struct surface *target;
+  struct rediwm_snap initial, requested;
+  uint32_t edges;
+};
 
 struct seat {
   struct server *server;
@@ -20,6 +31,10 @@ struct seat {
   bool inside, active, desktop_grab, desktop_focus;
   wl_fixed_t x, y, sx, sy;
   unsigned buttons;
+  uint32_t press_serial;
+  wl_fixed_t press_x, press_y;
+  struct grab grab;
+  bool consumed_escape;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;
@@ -129,6 +144,7 @@ static void focus(struct seat *seat, struct surface *target) {
 }
 
 static void sync_focus(struct seat *seat) {
+  if (seat->grab.target && !mapped(seat->grab.target)) seat->grab.target = NULL;
   // A disappearing grab owner must not redirect its releases to a sibling.
   if (!seat->buttons) hover(seat, pick(seat));
   else if (!mapped(seat->hover) || !local_point(seat, seat->hover, true)) hover(seat, NULL);
@@ -149,6 +165,63 @@ static void sync_focus(struct seat *seat) {
   focus(seat, seat->selected);
 }
 
+static void move_to(struct surface *surface, struct rediwm_snap box) {
+  int64_t x = (int64_t)box.x - surface->window.geometry.x;
+  int64_t y = (int64_t)box.y - surface->window.geometry.y;
+  rediwm_node_set_position(&surface->tree->node, rediwm_node_coordinate(x), rediwm_node_coordinate(y));
+  repaint(surface->server);
+}
+
+static void drag(struct seat *seat) {
+  struct grab *grab = &seat->grab;
+  struct surface *surface = grab->target;
+  double dx = wl_fixed_to_double(seat->x) - wl_fixed_to_double(seat->press_x);
+  double dy = wl_fixed_to_double(seat->y) - wl_fixed_to_double(seat->press_y);
+  struct rediwm_snap box = grab->initial;
+  if (!grab->edges) {
+    box.x = rediwm_node_coordinate((int64_t)box.x + lround(dx));
+    box.y = rediwm_node_coordinate((int64_t)box.y + lround(dy));
+    move_to(surface, box);
+    return;
+  }
+  struct size_limits limits = surface->window.limits;
+  if (!limits.max_width || limits.max_width > MAX_SIDE) limits.max_width = MAX_SIDE;
+  if (!limits.max_height || limits.max_height > MAX_SIDE) limits.max_height = MAX_SIDE;
+  uint32_t edges = grab->edges;
+  native_resize(box.width, box.height, dx, dy,
+                edges & XDG_TOPLEVEL_RESIZE_EDGE_TOP, edges & XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM,
+                edges & XDG_TOPLEVEL_RESIZE_EDGE_LEFT, edges & XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
+                &limits, &box);
+  box.x = rediwm_node_coordinate((int64_t)grab->initial.x + box.x);
+  box.y = rediwm_node_coordinate((int64_t)grab->initial.y + box.y);
+  if (box.width == grab->requested.width && box.height == grab->requested.height) return;
+  grab->requested = box;
+  window_resize(surface, box, edges, true);
+}
+
+static void end_grab(struct seat *seat, bool cancel) {
+  struct grab grab = seat->grab;
+  seat->grab = (struct grab){0};
+  if (!grab.target) return;
+  if (grab.edges)
+    window_resize(grab.target, cancel ? grab.initial : grab.requested, grab.edges, false);
+  else if (cancel) move_to(grab.target, grab.initial);
+}
+
+static void begin_grab(struct surface *surface, struct wl_resource *binding, uint32_t event, uint32_t edges) {
+  struct seat *seat = surface->server->seat;
+  if (wl_resource_get_user_data(binding) != seat || !seat->buttons || event != seat->press_serial ||
+      !seat->hover || seat->hover->root != surface || !mapped(surface)) return;
+  struct rediwm_snap box = window_bounds(surface);
+  if (box.width < 1 || box.height < 1 || box.width > MAX_SIDE || box.height > MAX_SIDE) return;
+  seat->press_serial = 0;
+  seat->grab = (struct grab){.target = surface, .initial = box, .edges = edges};
+  hover(seat, NULL);
+  rediwm_node_raise_to_top(&surface->tree->node);
+  if (edges) repaint(surface->server);
+  drag(seat);
+}
+
 static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                   struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
@@ -162,6 +235,8 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial
                   struct wl_surface *surface) {
   struct seat *seat = data;
   seat->inside = false;
+  end_grab(seat, true);
+  seat->press_serial = 0;
   seat->buttons = 0;
   seat->desktop_grab = false;
   hover(seat, NULL);
@@ -172,6 +247,7 @@ static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fix
   struct seat *seat = data;
   seat->x = x;
   seat->y = y;
+  if (seat->grab.target) return drag(seat);
   struct surface *previous = seat->hover;
   sync_focus(seat);
   if (!previous || previous != seat->hover) return;
@@ -198,6 +274,10 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t parent_seria
     seat->buttons++;
   } else if (seat->buttons) seat->buttons--;
   else return;
+  if (!seat->buttons) {
+    seat->press_serial = 0;
+    end_grab(seat, false);
+  }
   if (seat->desktop_grab) {
     const struct desktop_host *host = seat->server->desktop_input;
     host->button(host->context, code, state == WL_POINTER_BUTTON_STATE_PRESSED);
@@ -206,6 +286,11 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t parent_seria
   }
   struct wl_resource *resource;
   uint32_t event = serial(seat);
+  if (state == WL_POINTER_BUTTON_STATE_PRESSED && seat->buttons == 1 && seat->hover) {
+    seat->press_serial = event;
+    seat->press_x = seat->x;
+    seat->press_y = seat->y;
+  }
   wl_resource_for_each(resource, &seat->pointers) {
     if (!owns(resource, seat->hover)) continue;
     wl_pointer_send_button(resource, event, time, code, state);
@@ -249,6 +334,8 @@ static void keyboard_out(void *data, struct wl_keyboard *keyboard, uint32_t pare
                          struct wl_surface *surface) {
   struct seat *seat = data;
   seat->active = false;
+  seat->consumed_escape = false;
+  end_grab(seat, true);
   seat->keys.size = 0;
   seat->depressed = seat->latched = seat->locked = seat->group = 0;
   focus(seat, NULL);
@@ -258,6 +345,12 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
                 uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
   if (!seat->active) return;
+  enum { EVDEV_ESCAPE = 1 };
+  if (code == EVDEV_ESCAPE && (seat->grab.target || seat->consumed_escape)) {
+    seat->consumed_escape = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (seat->consumed_escape) end_grab(seat, true);
+    return;
+  }
   uint32_t *held;
   if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
     held = wl_array_add(&seat->keys, sizeof *held);
@@ -444,11 +537,13 @@ bool seat_init(struct server *server) {
   wl_list_init(&seat->keyboards);
   server->seat = seat;
   server->sync_focus = sync_focus;
+  server->begin_grab = begin_grab;
   return wl_global_create(server->display, &wl_seat_interface, CHILD_VERSION, seat, bind_seat) != NULL;
 }
 
 void seat_finish(struct seat *seat) {
   if (!seat) return;
+  seat->grab.target = NULL;
   seat->hover = seat->focus = seat->selected = NULL; // Child resources have already been destroyed.
   seat_remove_parent(seat, seat->name);
   wl_array_release(&seat->keys);

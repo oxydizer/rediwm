@@ -17,7 +17,8 @@ struct client {
   struct wp_viewporter *viewporter;
   struct wl_output *output;
   struct xdg_wm_base *shell;
-  bool observe, geometry, tree;
+  bool observe, geometry, tree, interactive;
+  struct window_observer window;
   int sizes, configs, releases, frames, expected_frames;
 };
 
@@ -29,8 +30,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, client->geometry ? 4 : 1);
   if (client->observe && !strcmp(interface, "wl_output"))
     client->output = observe_output(registry, name, version);
-  if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version);
-  if (client->geometry && !strcmp(interface, "wp_viewporter"))
+  if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version, client->interactive ? &client->window : NULL);
+  if ((client->geometry || client->interactive) && !strcmp(interface, "wp_viewporter"))
     client->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
   if ((client->tree || client->observe) && !strcmp(interface, "wl_subcompositor"))
     client->subcompositor = wl_registry_bind(registry, name, &wl_subcompositor_interface, 1);
@@ -43,8 +44,16 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,
                  struct wl_array *states) {
   (void)top;
-  assert(width == 0 && height == 0 && !states->size);
-  ((struct client *)data)->sizes++;
+  struct client *client = data;
+  if (client->interactive && width > 0 && height > 0) {
+    uint32_t *state;
+    bool resizing = false;
+    wl_array_for_each(state, states) resizing |= *state == XDG_TOPLEVEL_STATE_RESIZING;
+    printf("configure %d %d %s\n", width, height, resizing ? "resizing" : "settled");
+    wp_viewport_set_destination(client->window.viewport, width, height);
+    client->window.commit = true;
+  } else assert(width == 0 && height == 0 && !states->size);
+  client->sizes++;
 }
 
 static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
@@ -52,6 +61,10 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
   assert(client->sizes == client->configs + 1);
   client->configs++;
   xdg_surface_ack_configure(role, serial);
+  if (client->window.commit) {
+    client->window.commit = false;
+    wl_surface_commit(client->window.surface);
+  }
 }
 
 static void released(void *data, struct wl_buffer *buffer) {
@@ -109,9 +122,10 @@ static int geometry_commands(struct client *client, struct wl_display *display,
 int main(int argc, char **argv) {
   assert(argc == 2 && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
   bool overlay = !strcmp(argv[1], "overlay");
-  bool inset = !strcmp(argv[1], "inset");
+  bool interactive = !strcmp(argv[1], "interactive");
+  bool inset = interactive || !strcmp(argv[1], "inset");
   bool hole = !strcmp(argv[1], "hole");
-  struct client client = {.observe = inset || hole, .geometry = !strcmp(argv[1], "geometry")};
+  struct client client = {.interactive = interactive, .observe = inset || hole, .geometry = !strcmp(argv[1], "geometry")};
   client.tree = !strcmp(argv[1], "tree");
   if (client.observe) setbuf(stdout, NULL);
   struct wl_display *display = wl_display_connect(getenv("WAYLAND_DISPLAY"));
@@ -133,6 +147,13 @@ int main(int argc, char **argv) {
   xdg_toplevel_set_title(top, "SHM sample");
   xdg_toplevel_set_app_id(top, "sample");
   xdg_toplevel_set_min_size(top, 1, 1);
+  if (interactive) {
+    assert(client.viewporter && client.window.seat);
+    client.window.surface = surface;
+    client.window.top = top;
+    client.window.viewport = wp_viewporter_get_viewport(client.viewporter, surface);
+    xdg_toplevel_set_max_size(top, 18, 14);
+  }
   struct wl_region *region = wl_compositor_create_region(client.compositor);
   wl_region_add(region, 0, 0, 4, 3);
   wl_region_subtract(region, 0, 0, 1, 1);
@@ -144,7 +165,7 @@ int main(int argc, char **argv) {
   uint32_t pixels[3][5] = {0};
   for (int y = 0; y < 3; y++)
     for (int x = 0; x < 4; x++)
-      pixels[y][x] = inset ? 0x00ff0000u : overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
+      pixels[y][x] = interactive ? 0x0000ff00u : inset ? 0x00ff0000u : overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
   if (client.geometry || client.tree) {
     pixels[2][0] = 0x0000ff00u;
     for (int y = 0; y < 2; y++)
@@ -154,7 +175,7 @@ int main(int argc, char **argv) {
   assert(file && fwrite(pixels, sizeof pixels, 1, file) == 1 && fflush(file) == 0);
   struct wl_shm_pool *pool = wl_shm_create_pool(client.shm, fileno(file), sizeof pixels);
   fclose(file);
-  if (inset) {
+  if (inset && !interactive) {
     assert(client.subcompositor);
     struct wl_surface *overhang = wl_compositor_create_surface(client.compositor);
     struct wl_subsurface *sub = wl_subcompositor_get_subsurface(client.subcompositor, overhang, surface);

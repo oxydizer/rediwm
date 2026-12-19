@@ -86,3 +86,57 @@ def exercise(ipc, identity, bottom, top):
     bottom.expect("key 48 1")
     bottom.expect("key 48 0")
     print("Nested seat passed: regions, drag, scroll, serials, keymap, modifiers and focus recovery")
+
+
+def exercise_grabs(ipc, identity, window):
+    from desktop_zoom import wait_for
+
+    ipc.wait_for("window_geometry_settled", window_id=identity)
+    parent = ipc.get_window_debug(identity)["client_box"]
+    # This raw test surface attaches at (40,40). Its first pixel is the
+    # geometry origin. Check the pixels against the live parent client box.
+    left, top = parent["x"] + 40, parent["y"] + 40
+    primary, secondary = 0x110, 0x111
+
+    def green(x, y):
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(x, y)["pixels"][0] == 0xff00ff00
+
+    def press(button):
+        ipc.move_cursor(left + 1, top + 1)
+        ipc.pointer_button(button, True)
+        window.expect(f"button {button} 1")
+        window.expect("leave")
+
+    wait_for(lambda: green(left, top), "interactive surface missing")
+    press(primary)
+    old = left, top
+    left += parent["width"] // 5
+    top += parent["height"] // 5
+    ipc.move_cursor(left + 1, top + 1)
+    wait_for(lambda: green(left, top) and not green(*old), "client move did not follow pointer")
+    ipc.pointer_button(primary, False)
+    window.expect("enter 1 1")
+
+    press(primary)
+    ipc.move_cursor(left + 16, top + 16)
+    wait_for(lambda: green(left + 15, top + 15), "second move missing")
+    ipc.key_down_up(1)  # Escape restores the starting position.
+    ipc.pointer_button(primary, False)
+    wait_for(lambda: green(left, top), "Escape did not restore the moved window")
+
+    # Grow from the top left past the client's maximum. The opposite
+    # corner stays fixed while the viewport follows the acknowledged size.
+    press(secondary)
+    window.expect("configure 4 3 resizing")
+    ipc.move_cursor(left - 20, top - 20)
+    window.expect("configure 18 14 resizing")
+    ipc.pointer_button(secondary, False)
+    window.expect("configure 18 14 settled")
+    right, bottom = left + 4, top + 3
+    wait_for(lambda: green(right - 18, bottom - 14) and green(right - 1, bottom - 1)
+             and not green(right, bottom - 1) and not green(right - 1, bottom),
+             "resize did not preserve the fixed edges")
+    window.process.terminate()
+    window.process.wait(timeout=5)
+    print("Native grabs passed: move, Escape, constrained top-left resize and final configure")

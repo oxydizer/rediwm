@@ -1,6 +1,6 @@
 #pragma once
 #include "../surface_layout.h"
-#include "../scene_graph.h"
+#include "window.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
@@ -21,6 +21,7 @@ struct server {
   uint64_t newest_window;
   struct seat *seat;
   void (*sync_focus)(struct seat *);
+  void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
   bool (*publish)(struct server *);
   bool (*request_frame)(struct server *);
   struct wl_event_source *frame_timer;
@@ -40,6 +41,7 @@ int run_server(const char *socket, struct nested *nested,
 struct update {
   struct wl_list frames, placements, feedback, queue;
   struct surface *owner;
+  struct window_state window;
   int32_t dx, dy;
   bool attached;
   pixman_image_t *image;
@@ -84,6 +86,7 @@ struct surface {
   bool attached, constructed, blocked;
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
+  struct window_state pending_window, window;
   int32_t dx, dy;
   pixman_image_t *latest;
   int32_t pending_scale, pending_transform;

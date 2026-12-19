@@ -149,6 +149,7 @@ static void reset_role(struct surface *surface) {
   wl_array_release(&surface->serials);
   wl_array_init(&surface->serials);
   surface->phase = INITIAL;
+  surface->pending_window = surface->window = (struct window_state){0};
   free(surface->app_id);
   surface->app_id = NULL;
 }
@@ -247,17 +248,6 @@ void schedule_callbacks(struct server *server) {
   }
 }
 
-// State requests may overlap. An ack consumes its serial and all earlier ones.
-static void configure(struct surface *surface) {
-  uint32_t *serial = wl_array_add(&surface->serials, sizeof *serial);
-  if (!serial) return wl_resource_post_no_memory(surface->role);
-  *serial = wl_display_next_serial(surface->server->display);
-  struct wl_array states = {0};
-  xdg_toplevel_send_configure(surface->top, 0, 0, &states);
-  xdg_surface_send_configure(surface->role, *serial);
-  if (surface->phase == INITIAL) surface->phase = CONFIGURED;
-}
-
 static void set_scale(struct wl_client *client, struct wl_resource *resource, int32_t scale) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (scale <= 0)
@@ -303,7 +293,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
     if (surface->latest) pixman_image_unref(surface->latest);
     surface->latest = image;
   } else if (surface->top && surface->phase == INITIAL) {
-    configure(surface);
+    window_configure(surface, (struct rediwm_snap){0}, 0, 0);
   }
   tree_commit(surface, dirty);
   clear_pending(surface);
@@ -446,60 +436,13 @@ static void bind_compositor(struct wl_client *client, void *data, uint32_t versi
   create_version(client, id, version, &wl_compositor_interface, &requests, data, NULL);
 }
 
-// The headless policy leaves sizing to the client and ignores window hints.
-static void text_hint(struct wl_client *client, struct wl_resource *resource, const char *text) {}
-static void set_app_id(struct wl_client *client, struct wl_resource *resource, const char *text) {
-  struct surface *surface = wl_resource_get_user_data(resource);
-  char *id = strdup(text);
-  if (!id) return wl_client_post_no_memory(client);
-  free(surface->app_id);
-  surface->app_id = id;
-}
-static void size_hint(struct wl_client *client, struct wl_resource *resource, int32_t width, int32_t height) {
-  if (width < 0 || height < 0)
-    wl_client_post_implementation_error(client, "negative size constraint");
-}
-static void minimize(struct wl_client *client, struct wl_resource *resource) {}
-static void state_hint(struct wl_client *client, struct wl_resource *resource) {
-  struct surface *surface = wl_resource_get_user_data(resource);
-  if (surface->phase != INITIAL) configure(surface);
-}
-static void fullscreen(struct wl_client *client, struct wl_resource *resource, struct wl_resource *output) {
-  state_hint(client, resource);
-}
-static void move(struct wl_client *client, struct wl_resource *resource,
-                 struct wl_resource *seat, uint32_t serial) {}
-static void resize(struct wl_client *client, struct wl_resource *resource,
-                   struct wl_resource *seat, uint32_t serial, uint32_t edges) {}
-static void menu(struct wl_client *client, struct wl_resource *resource,
-                 struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y) {}
-
 static void get_toplevel(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
-  static const struct xdg_toplevel_interface requests = {
-      .destroy = destroy_request, .set_parent = hint, .set_title = text_hint, .set_app_id = set_app_id,
-      .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = size_hint,
-      .set_min_size = size_hint, .set_maximized = state_hint, .unset_maximized = state_hint,
-      .set_fullscreen = fullscreen, .unset_fullscreen = state_hint, .set_minimized = minimize};
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->constructed)
     return wl_resource_post_error(resource, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "already constructed");
   surface->top = create_version(client, id, wl_resource_get_version(resource),
-                                 &xdg_toplevel_interface, &requests, surface, resource_gone);
+                                 &xdg_toplevel_interface, &window_requests, surface, resource_gone);
   surface->constructed = true;
-}
-
-static void ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {
-  struct surface *surface = wl_resource_get_user_data(resource);
-  struct wl_array *serials = &surface->serials;
-  uint32_t *entry;
-  wl_array_for_each(entry, serials) {
-    if (*entry != serial) continue;
-    serials->size -= (entry + 1 - (uint32_t *)serials->data) * sizeof *entry;
-    memmove(serials->data, entry + 1, serials->size);
-    surface->phase = ACKED;
-    return;
-  }
-  wl_client_post_implementation_error(client, "unexpected configure serial");
 }
 
 static void positioner(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
@@ -515,7 +458,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
                      uint32_t id, struct wl_resource *base) {
   static const struct xdg_surface_interface requests = {
       .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = popup,
-      .set_window_geometry = rectangle, .ack_configure = ack};
+      .set_window_geometry = window_geometry, .ack_configure = window_ack};
   struct surface *surface = wl_resource_get_user_data(base);
   if (surface->role || surface->was_child || surface->visual.buffer->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");

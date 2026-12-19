@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "input.h"
+#include "xdg-client.h"
 
 static void enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface,
                   wl_fixed_t x, wl_fixed_t y) {
@@ -24,6 +25,12 @@ static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fix
 static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
                    uint32_t code, uint32_t state) {
   printf("button %u %u %u\n", code, state, serial);
+  struct window_observer *window = data;
+  if (!window || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
+  enum { primary = 0x110, secondary = 0x111 };
+  if (code == primary) xdg_toplevel_move(window->top, window->seat, serial);
+  if (code == secondary)
+    xdg_toplevel_resize(window->top, window->seat, serial, XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
 }
 static void axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
   printf("axis %u %d\n", axis, wl_fixed_to_int(value));
@@ -67,17 +74,18 @@ static void capabilities(void *data, struct wl_seat *seat, uint32_t flags) {
     .keymap = keymap, .enter = focus, .leave = blur, .key = key,
     .modifiers = modifiers, .repeat_info = repeat};
   if (flags & WL_SEAT_CAPABILITY_POINTER)
-    wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer, NULL);
+    wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer, data);
   if (flags & WL_SEAT_CAPABILITY_KEYBOARD)
     wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &keyboard, NULL);
 }
 static void name(void *data, struct wl_seat *seat, const char *name) {}
 
-void observe_input(struct wl_registry *registry, uint32_t global, uint32_t version) {
+void observe_input(struct wl_registry *registry, uint32_t global, uint32_t version, struct window_observer *window) {
   static const struct wl_seat_listener listener = {.capabilities = capabilities, .name = name};
   assert(version >= 5);
   struct wl_seat *seat = wl_registry_bind(registry, global, &wl_seat_interface, 5);
-  wl_seat_add_listener(seat, &listener, NULL);
+  if (window) window->seat = seat;
+  wl_seat_add_listener(seat, &listener, window);
 }
 
 static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,

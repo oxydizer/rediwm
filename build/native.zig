@@ -8,11 +8,17 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
     archive.addArgs(&.{ "archive", if (gles) "renderer=gles" else "renderer=pixman" });
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
-        "native/Makefile",  "native/server.c",   "native/server.h",       "native/tree.c",
-        "native/pixels.c",  "native/viewport.c", "native/presentation.c", "native/desktop.c",
-        "native/desktop.h", "native/nested.c",   "native/seat.c",         "native/seat.h",
-        "node.c",           "node_core.h",       "node_attachment.h",     "scene_graph.h",
-        "scene_sector.h",   "surface_layout.h",  "surface_transform.h",
+        "native/window.c",       "native/window.h",
+        "native/Makefile",       "native/server.c",
+        "native/server.h",       "native/tree.c",
+        "native/pixels.c",       "native/viewport.c",
+        "native/presentation.c", "native/desktop.c",
+        "native/desktop.h",      "native/nested.c",
+        "native/seat.c",         "native/seat.h",
+        "node.c",                "node_core.h",
+        "node_attachment.h",     "scene_graph.h",
+        "scene_sector.h",        "surface_layout.h",
+        "surface_transform.h",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
     if (gles) {
         for ([_][]const u8{
