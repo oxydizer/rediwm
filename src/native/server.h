@@ -2,6 +2,7 @@
 #include "../surface_layout.h"
 #include "popup.h"
 #include "output.h"
+#include "layer.h"
 #include "lock.h"
 #include "capture.h"
 #include <stdbool.h>
@@ -34,7 +35,7 @@ struct server {
   int failed;
   const struct native_output *backend;
   struct output_head heads[MAX_HEADS];
-  unsigned head_count;
+  unsigned head_count, layer_count;
   struct graphics *graphics;
   struct desktop *desktop;
   const struct desktop_host *desktop_input;
@@ -83,6 +84,7 @@ struct update {
   struct surface *owner;
   struct pointer_rules *rules;
   struct window_state window;
+  struct layer_state layer;
   uint64_t xserial;
   int32_t dx, dy;
   bool attached;
@@ -129,6 +131,8 @@ struct surface {
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id, last_active;
+  struct layer *layer;
+  bool layer_role;
   struct wl_resource *xrole;
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;

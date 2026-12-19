@@ -14,8 +14,18 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct wl_surface *surface;
-static struct wl_output *first_output;
+static struct wl_output *selected_output;
 static int panel_version;
+static const char *output_name;
+
+static int observe_output(const void *implementation, void *target, uint32_t opcode,
+                          const struct wl_message *message, union wl_argument *args) {
+    (void)implementation;
+    (void)opcode;
+    if (!strcmp(message->name, "name") && !strcmp(args[0].s, output_name))
+        selected_output = target;
+    return 0;
+}
 
 static void global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
     (void)data;
@@ -23,8 +33,11 @@ static void global(void *data, struct wl_registry *registry, uint32_t name, cons
         compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
     else if (!strcmp(interface, wl_shm_interface.name))
         shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
-    else if (!strcmp(interface, wl_output_interface.name) && !first_output)
-        first_output = wl_registry_bind(registry, name, &wl_output_interface, 1);
+    else if (output_name && !strcmp(interface, wl_output_interface.name) && version >= 4) {
+        struct wl_output *output = wl_registry_bind(registry, name, &wl_output_interface, 4);
+        wl_proxy_add_dispatcher((struct wl_proxy *)output, observe_output, NULL, NULL);
+    } else if (!output_name && !strcmp(interface, wl_output_interface.name) && !selected_output)
+        selected_output = wl_registry_bind(registry, name, &wl_output_interface, 1);
     else if (!strcmp(interface, zwlr_layer_shell_v1_interface.name)) {
         uint32_t wanted = panel_version ? (uint32_t)panel_version : 4;
         if (version >= wanted)
@@ -84,22 +97,29 @@ static void run_panel(struct wl_display *display, struct zwlr_layer_surface_v1 *
                 wl_surface_commit(surface);
             } else if (!strcmp(line, "top\n")) set_panel(layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
             else if (!strcmp(line, "left\n")) set_panel(layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
-            else exit(1);
+            else if (!strcmp(line, "exclusive\n") || !strcmp(line, "none\n")) {
+                zwlr_layer_surface_v1_set_keyboard_interactivity(layer,
+                    !strcmp(line, "exclusive\n") ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE :
+                                                   ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+                wl_surface_commit(surface);
+            } else exit(1);
         }
     }
 }
 
 int main(int argc, char **argv) {
     if (argc > 1) panel_version = atoi(argv[1]);
+    if (argc > 2) output_name = argv[2];
     struct wl_display *display = wl_display_connect(NULL);
     if (!display) return 1;
     struct wl_registry *registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(display);
+    if (output_name && (wl_display_roundtrip(display) < 0 || !selected_output)) return 1;
     if (!compositor || !shm || !layer_shell) return 1;
     surface = wl_compositor_create_surface(compositor);
     struct zwlr_layer_surface_v1 *layer = zwlr_layer_shell_v1_get_layer_surface(
-        layer_shell, surface, panel_version ? first_output : NULL,
+        layer_shell, surface, panel_version ? selected_output : NULL,
         panel_version ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,
         "rediwm-test-layer");
     zwlr_layer_surface_v1_add_listener(layer, &layer_listener, NULL);

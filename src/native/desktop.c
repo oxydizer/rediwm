@@ -52,7 +52,11 @@ static bool update(struct desktop *desktop, bool wake, bool *changed) {
   struct rediwm_snap primary = server->heads[0].box;
   bool bar_dirty = host->panel_step(host->context, primary.width, primary.height,
                                     server->windows_revision, &panel, &panel_delay);
-  server->work_area = (struct rediwm_snap){panel.work_x, panel.work_y, panel.work_width, panel.work_height};
+  struct rediwm_snap area = {panel.work_x, panel.work_y, panel.work_width, panel.work_height};
+  if (memcmp(&server->work_area, &area, sizeof area)) {
+    server->work_area = area;
+    layer_arrange(server, false);
+  }
   bool dirty = host->step(host->context, width, height, wake, &delay);
   if (panel_delay > 0 && (!delay || delay > panel_delay)) delay = panel_delay;
   *changed = dirty || bar_dirty;
@@ -224,13 +228,14 @@ size_t desktop_windows(void *data, struct desktop_window *out, size_t capacity) 
 void desktop_order(struct server *server) {
   struct desktop *desktop = server->desktop;
   if (!desktop || !desktop->panel.buffer) return;
+  if (server->layer_count) rediwm_node_lower_to_bottom(&desktop->view.buffer->node);
   struct rediwm_node *panel = &desktop->panel.buffer->node;
   bool visible = desktop->panel_visible && !server->locker;
   struct rediwm_node *node;
   wl_list_for_each_reverse(node, &server->scene->tree.children, link) {
     if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
     struct surface *surface = node->data;
-    if (surface && surface->drag_role) continue;
+    if (surface && (surface->drag_role || surface->layer)) continue;
     if (surface && is_window(surface)) {
       struct surface *owner = window_owner(surface);
       if (output_area(owner, true).x != server->heads[0].box.x) continue;

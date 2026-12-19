@@ -337,6 +337,14 @@ A held capture flip verifies lock revocation before client publication.
 The KMS fixture holds one controller's flip and checks that
 `locked` waits for it, then checks every pixel after the lock client exits.
 
+The outer input tests reuse `tests/layer_client.c` to check version 4
+and 5 panel reservations against a maximized native window, swap the
+reserved edge, unmap, remap, take exclusive keyboard focus and restore it.
+The simulated two-output KMS test binds a panel by output name, verifies
+the configured margin in that head's scanout and requires a close on
+unplug. For the production adapter run `python3 tests/layer_lifecycle.py`
+at scales 1 and 1.5 using `REDIWM_TEST_SCALE`.
+
 Run `make -C tests/native_scene apps` after a normal Debug build. The
 target builds the standalone application bundle into its own prefix,
 starts it through `zig build run` and uses the generated Calculator entry from both the desktop and

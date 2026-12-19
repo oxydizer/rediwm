@@ -222,7 +222,7 @@ static void grab(struct wl_client *client, struct wl_resource *resource, struct 
     return wl_resource_post_error(resource, XDG_POPUP_ERROR_INVALID_GRAB, "popup already committed or grabbed");
   struct server *server = surface->server;
   struct surface *current = popup_grab(server);
-  if ((current && current != surface->popup.parent) || (!current && !surface->popup.parent->top))
+  if ((current && current != surface->popup.parent) || (!current && !surface->popup.parent->top && !surface->popup.parent->layer))
     return wl_resource_post_error(surface->shell, XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP, "invalid popup stack");
   if (!server->allow_popup || !server->allow_popup(surface, binding, serial)) return popup_dismiss(surface);
   surface->popup.grabbed = true;
@@ -252,7 +252,7 @@ void get_popup(struct wl_client *client, struct wl_resource *role, uint32_t id,
   struct positioner *rules = wl_resource_get_user_data(positioner);
   if (surface->constructed)
     return wl_resource_post_error(role, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "already constructed");
-  if (!parent || (!parent->top && !parent->popup.parent))
+  if (parent && !parent->top && !parent->popup.parent)
     return wl_resource_post_error(surface->shell, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT, "missing popup parent");
   if (!valid(surface, rules)) return;
   surface->popup.resource = create_version(client, id, wl_resource_get_version(role), &xdg_popup_interface,
@@ -260,6 +260,10 @@ void get_popup(struct wl_client *client, struct wl_resource *role, uint32_t id,
   if (!surface->popup.resource) return;
   surface->constructed = true;
   surface->popup.rules = *rules;
+  if (parent) popup_attach(surface, parent);
+}
+
+void popup_attach(struct surface *surface, struct surface *parent) {
   surface->popup.parent = parent;
   wl_list_insert(&surface->server->popups, &surface->popup.link);
   rediwm_node_reparent(&surface->tree->node, parent->tree);

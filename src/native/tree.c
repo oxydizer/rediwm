@@ -97,7 +97,8 @@ struct surface *surface_at(struct server *server, wl_fixed_t x, wl_fixed_t y, wl
 void map_content(struct surface *surface) {
   // A newly created child remains detached until its parent's commit,
   // even when its own buffer has already been applied in desync mode.
-  bool attached = is_window(surface) || surface->lock_head || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
+  bool attached = (surface->layer && surface->layer->head && surface->layer->current.initialized) ||
+      is_window(surface) || surface->lock_head || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
   bool enabled = surface->base && surface->visual.buffer->image && attached && !surface->minimized;
   if (enabled && !surface->map_id && is_window(surface)) {
     surface->map_id = ++surface->server->newest_window;
@@ -208,6 +209,10 @@ static bool apply(struct surface *surface, struct update *update) {
     xwm_associate(surface);
   }
 #endif
+  if (surface->layer) {
+    layer_apply(surface, update);
+    dirty |= update->image != NULL;
+  }
   if (surface->lock_head)
     rediwm_node_set_position(&surface->tree->node, surface->lock_head->box.x, surface->lock_head->box.y);
   map_content(surface);
@@ -319,6 +324,7 @@ void tree_commit(struct surface *surface, bool dirty) {
   pixman_region32_init(&update->input);
   update->owner = surface;
   update->rules = rules_ref(surface->pending_rules);
+  if (surface->layer) update->layer = surface->layer->pending;
   update->window = surface->pending_window;
   update->xserial = surface->pending_xserial;
   surface->pending_xserial = 0;

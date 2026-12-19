@@ -121,6 +121,15 @@ class Scanout:
         self.complete(1)
         drain()
         if monitor is not None:
+            # Address the panel by the actual named output and check that
+            # its margin is measured from that connector's logical origin.
+            panel = launch([driver.parent / "layer-client", "5", "NATIVE-2"], env=env)
+            left, right = queued()
+            panel_pixel = self.pixel(right, 5, 3)
+            assert panel_pixel == 0xff203040 and self.pixel(left, 5, 3) != panel_pixel, hex(panel_pixel)
+            self.complete(1)
+            self.complete(0)
+            drain()
             # A notification without a connector change must not tear down
             # scanout. Then remove the fullscreen head, all heads, and
             # reconnect both without replacing the client or display.
@@ -131,6 +140,7 @@ class Scanout:
             assert self.event("released") == 0
             self.event("enabled")
             client.expect("removed NATIVE-2")
+            assert panel.wait(timeout=5) == 0, "panel did not receive closed on unplug"
             client.expect("configure 320 240 fullscreen")
             client.expect("output-enter NATIVE-1")
             front = self.settle(1)
@@ -463,6 +473,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         build_client(tmp)
+        from layer_lifecycle import build_layer_client
+        build_layer_client(tmp)
         from pointer_constraints import compile_client
         pointer_dir = tmp / "pointer"
         pointer_dir.mkdir()

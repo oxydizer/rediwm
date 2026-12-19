@@ -174,7 +174,7 @@ static void sync_focus(struct seat *seat) {
   desktop_motion(seat->server, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
                  seat->inside && !popup && !seat->hover && !seat->panel_hover && (!seat->buttons || seat->desktop_grab));
   // Selection survives parent keyboard leave, but never child unmap.
-  if (!mapped(seat->selected)) seat->selected = NULL;
+  if (!mapped(seat->selected) || !layer_accepts_focus(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
   if (seat->server->pending_focus) {
     struct surface *surface;
@@ -198,7 +198,9 @@ static void sync_focus(struct seat *seat) {
   }
   const struct desktop_host *host = seat->server->desktop_input;
   if (seat->selected) seat->selected = window_modal(seat->selected);
-  struct surface *target = mapped(popup) ? popup : seat->selected;
+  struct surface *exclusive = seat->server->layer_count ? layer_keyboard(seat->server) : NULL;
+  struct surface *target = exclusive ? exclusive : seat->selected;
+  if (mapped(popup) && (!exclusive || popup->root == exclusive)) target = popup;
   focus(seat, host && host->menu_open(host->context) ? NULL : target);
 }
 
@@ -217,6 +219,7 @@ bool seat_touch_focus(struct seat *seat, struct surface *target) {
     return false;
   }
   if (!target) return false;
+  if (!layer_accepts_focus(target->root)) return true;
   seat->server->desktop_selected = false;
   seat->selected = target->root;
   sync_focus(seat);
@@ -440,7 +443,7 @@ void seat_button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
   if (pressed) {
     if (!seat->buttons) {
       seat->desktop_grab = !seat->server->locker && seat->server->desktop_input && seat->inside && !seat->hover;
-      if (seat->hover || seat->desktop_grab) {
+      if ((seat->hover && layer_accepts_focus(seat->hover->root)) || seat->desktop_grab) {
         seat->server->desktop_selected = seat->desktop_grab;
         seat->selected = seat->hover ? seat->hover->root : NULL;
         sync_focus(seat);
@@ -532,7 +535,8 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
     desktop_changed(seat->server);
     return;
   }
-  if (pressed && host && !seat->buttons && !popup_grab(seat->server)) {
+  if (pressed && host && !seat->buttons && !popup_grab(seat->server) &&
+      !(seat->focus && seat->focus->root->layer)) {
     switch (host->shortcut(host->context, code)) {
       case SHORTCUT_NEXT: return cycle_windows(seat, 1);
       case SHORTCUT_PREVIOUS: return cycle_windows(seat, -1);

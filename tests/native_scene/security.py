@@ -39,12 +39,13 @@ def exercise(root, launch, child, out):
     lock = "ext_session_lock_manager_v1"
     capture = {"ext_image_copy_capture_manager_v1", "ext_output_image_capture_source_manager_v1",
                "ext_foreign_toplevel_image_capture_source_manager_v1"}
-    assert {manager, windows, lock} | capture <= registry(child)
+    layers = "zwlr_layer_shell_v1"
+    assert {manager, windows, lock, layers} | capture <= registry(child)
     private, untrusted = context("private.sock", "org.example.Client")
     allowed, trusted = context("allowed.sock", "org.example.List")
     restricted = registry(private)
     assert {"wl_compositor", "wl_shm", "xdg_wm_base", "wl_seat"} <= restricted
-    assert not ({manager, windows, lock} | capture) & restricted, restricted
+    assert not ({manager, windows, lock, layers} | capture) & restricted, restricted
     assert registry(allowed) - restricted == {windows}
     observers = [Observer(launch([listener], WAYLAND_DISPLAY=name)) for name in (child, allowed)]
     for observer in observers:

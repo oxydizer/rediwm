@@ -13,6 +13,12 @@ pub export fn native_wake_fd() c_int {
     return @import("platform").wake.create() orelse -1;
 }
 
+const layers = @import("layer_layout.zig");
+
+pub export fn native_layer_layout(full: *const layers.Box, usable: *layers.Box, request: *const layers.Request, mapped: bool, box: *layers.Box) void {
+    box.* = layers.place(full.*, usable, request.*, mapped);
+}
+
 extern fn run_headless(socket: [*:0]const u8) c_int;
 
 pub fn main(init: std.process.Init) u8 {

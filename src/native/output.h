@@ -18,7 +18,7 @@ struct output_head {
   struct server *server;
   struct wl_global *global;
   unsigned index;
-  struct rediwm_snap box;
+  struct rediwm_snap box, usable;
   struct output_mode mode;
 };
 

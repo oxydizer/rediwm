@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     sibling.terminate()
     sibling.wait(timeout=5)
     exercise(ipc, identity, client, overlay)
-    exercise_grabs(ipc, identity, observe("interactive"), root, launch, parent, work)
+    exercise_grabs(ipc, identity, observe("interactive"), root, launch, parent, child, work)
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
     width, height = capture()

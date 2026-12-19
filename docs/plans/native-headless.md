@@ -267,6 +267,27 @@ Physical seat qualification, saved monitor positions,
 per-device preferences, atomic planes and forced revocation recovery
 remain outstanding. The simulated driver cannot establish physical parity.
 
+## Layer-shell panels
+
+The independent server generates zwlr_layer_shell_v1 version 5 from the
+repository's protocol XML. This wire interface needs no wlroots headers
+or library. The production adapter and native server share
+`src/layer_layout.zig` for anchor, margin, stretch and reservation geometry.
+State is applied with the surface commit. An initial empty commit requests
+configuration. Only a mapped panel can reserve space. A null attachment
+resets its state and the next map needs a fresh configure and acknowledgment.
+
+Each output starts with its own usable box. The primary also accounts for
+the native taskbar. Reserve positive zones from overlay through background,
+then place ordinary panels. Zone -1 uses the full output. Changes refit
+maximized windows on that output while fullscreen retains the full box.
+Unplugging a named output closes its panel. A lock excludes all panel
+trees. Sandboxed clients require the existing `layer_shell` global grant.
+
+The shell's own menu and taskbar retain priority over third-party layers.
+Check more panel popup and on-demand focus interactions before desktop
+sign-off. The current tests cover exclusive keyboard handoff and restore.
+
 ## Native desktop client visibility
 
 The desktop advertises wp_security_context_manager_v1 and
@@ -471,7 +492,7 @@ feedback again after boot. Commands and prerequisites are in
 
 | Path | Observed result | Remaining evidence |
 | --- | --- | --- |
-| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The four standalone binaries and both desktop variants had no direct or transitive wlroots dependency. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
+| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 26 ELF files, including the KMS and Xwayland variants and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
 | Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
@@ -522,8 +543,8 @@ modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with shell layers, lock authentication,
-X11 session startup and selections, and per-output scale and presentation. Compare desktop workloads in isolated
+wlroots. Continue with lock authentication, X11 session startup and
+selections, and per-output scale and presentation. Compare desktop workloads in isolated
 sessions before enabling native session launch. Keep the default and
 fallback in place until physical sign-off.
 

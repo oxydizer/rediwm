@@ -27,5 +27,6 @@ struct rediwm_snap popup_placement(struct surface *);
 void popup_refresh(struct server *);
 void popup_close_children(struct surface *);
 void popup_detach(struct surface *);
+void popup_attach(struct surface *, struct surface *);
 struct surface *popup_grab(struct server *);
 void popup_dismiss(struct surface *);

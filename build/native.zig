@@ -14,6 +14,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
     archive.addArgs(&.{ "archive", if (gles) "renderer=gles" else "renderer=pixman" });
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
+        "native/layer.c",        "native/layer.h",
         "native/popup.c",        "native/popup.h",
         "native/output.c",       "native/output.h",
         "native/window.c",       "native/window.h",
@@ -39,6 +40,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
         "scene_sector.h",        "surface_layout.h",
         "surface_transform.h",   "native/dialog.c",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+    archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     if (gles) {
         for ([_][]const u8{
             "native/gles.c",        "native/gles.h", "native/dmabuf.c",   "native/dmabuf.h",

@@ -112,6 +112,7 @@ void repaint(struct server *server) {
   if (server->failed || !server->publish) return;
   struct surface *surface;
   popup_refresh(server);
+  if (server->layer_count) layer_order(server);
   desktop_order(server);
   if (server->drag_icon) rediwm_node_raise_to_top(&server->drag_icon->tree->node);
   tree_stack(server);
@@ -263,6 +264,9 @@ static void set_transform(struct wl_client *client, struct wl_resource *resource
 
 static void commit(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
+  if (surface->popup.resource && !surface->popup.parent && !surface->committed)
+    return wl_resource_post_error(surface->shell, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT, "missing popup parent");
+  if (!layer_commit(surface)) return;
   surface->committed = true;
   if (surface->role && !surface->top && !surface->popup.resource)
     return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "missing role");
@@ -309,6 +313,7 @@ void resource_gone(struct wl_resource *resource) {
 #ifdef REDIWM_NATIVE_XWAYLAND
     if (surface->xwayland) xwm_forget(surface);
 #endif
+    layer_forget(surface);
     lock_forget(surface);
     if (surface->server->drag_icon == surface) surface->server->drag_icon = NULL;
     if (surface->alpha_modifier) wl_resource_set_user_data(surface->alpha_modifier, NULL);
@@ -470,7 +475,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
       .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = get_popup,
       .set_window_geometry = window_geometry, .ack_configure = window_ack};
   struct surface *surface = wl_resource_get_user_data(base);
-  if (surface->xwayland || surface->role || surface->lock_role || surface->cursor_role || surface->drag_role || surface->was_child || surface->visual.buffer->image || surface->pending)
+  if (surface->layer_role || surface->xwayland || surface->role || surface->lock_role || surface->cursor_role || surface->drag_role || surface->was_child || surface->visual.buffer->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
   surface->role = create_version(client, id, wl_resource_get_version(resource),
                                  &xdg_surface_interface, &requests, surface, resource_gone);
@@ -541,7 +546,7 @@ int run_server(const char *socket, const struct native_output *backend) {
   const struct output_mode initial = {.width = WIDTH, .height = HEIGHT};
   if (!server.scene || (!backend && !server.frame_timer) || !term || !interrupt || wl_display_init_shm(server.display) ||
       (!backend && !init_presentation(&server, CLOCK_MONOTONIC)) ||
-      !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
+      !layer_init(&server) || !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !output_layout(&server, &initial, 1) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 6, &server, bind_shell) ||

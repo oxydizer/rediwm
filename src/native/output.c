@@ -17,6 +17,7 @@ static void send_mode(struct output_head *head, struct wl_resource *resource) {
 }
 
 void output_resized(struct server *server) {
+  layer_arrange(server, true);
   lock_resize(server);
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link)
@@ -66,6 +67,7 @@ void output_membership(struct scene_view *view, uint32_t mask) {
 
 static void remove_head(struct output_head *head) {
   struct server *server = head->server;
+  layer_output_gone(head);
   lock_output_gone(head);
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
@@ -196,6 +198,7 @@ struct rediwm_snap output_area(struct surface *surface, bool whole) {
     unsigned index = root->visual.primary;
     head = &server->heads[index < server->head_count ? index : 0];
   }
+  if (!whole && head->usable.width) return head->usable;
   if (!whole && !head->index && server->work_area.width) return server->work_area;
   return head->box;
 }

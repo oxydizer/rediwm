@@ -98,7 +98,7 @@ def exercise(ipc, identity, bottom, top):
     print("Nested seat passed: regions, drag, scroll, serials, keymap, modifiers and focus recovery")
 
 
-def exercise_grabs(ipc, identity, window, root, launch, display, work=None):
+def exercise_grabs(ipc, identity, window, root, launch, display, child, work=None):
     from desktop_zoom import wait_for
 
     ipc.wait_for("window_geometry_settled", window_id=identity)
@@ -189,6 +189,7 @@ def exercise_grabs(ipc, identity, window, root, launch, display, work=None):
     far_x = parent["x"] + round(area["x"] + area["w"]) - 2
     far_y = parent["y"] + round(area["y"] + area["h"]) - 2
     wait_for(lambda: green(far_x, far_y), "maximize did not cover the output")
+    exercise_layers(ipc, window, root, launch, child, parent, area)
     ipc.click(middle)
     window.expect("configure 18 14 settled")
     wait_for(lambda: not green(far_x, far_y) and green(right - 18, bottom - 14),
@@ -243,3 +244,54 @@ def exercise_constraints(peer, x, y, move, position=None):
         command("sync")
         last = next(line for line in reversed(peer.events) if line.startswith("motion "))
         assert float(last.split()[1]) > x + 12, last
+
+def exercise_layers(ipc, window, root, launch, child, parent, area):
+    from desktop_zoom import wait_for
+    from layer_lifecycle import build_layer_client
+    directory = root / "layers"
+    directory.mkdir()
+    binary = build_layer_client(directory)
+
+    def panel(version):
+        return launch([binary, str(version)], WAYLAND_DISPLAY=child)
+
+    def expect(left=0, top=0):
+        window.expect(f"configure {round(area['w']) - left} {round(area['h']) - top} maximized")
+
+    def command(value):
+        corner.stdin.write(value + "\n")
+        corner.stdin.flush()
+
+    # The solid panel requests 60x40 with top/left margins 3/5 and a
+    # 40-unit exclusive zone. Verify both its pixels and the window reflow.
+    x = parent["x"] + round(area["x"])
+    y = parent["y"] + round(area["y"])
+
+    def painted():
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(x + 5, y + 3)["pixels"] == [0xff203040]
+
+    corner = panel(5)
+    expect(top=43)
+    wait_for(painted, "corner panel did not map at its requested margins")
+    legacy = panel(4)
+    expect(top=86)
+    command("left")
+    expect(left=45, top=43)
+    command("unmap")
+    expect(top=43)
+    wait_for(lambda: not painted(), "unmapped corner panel remained visible")
+    command("left")
+    expect(left=45, top=43)
+    legacy.terminate()
+    legacy.wait(timeout=5)
+    expect(left=45)
+    command("exclusive")
+    window.expect("blur")
+    command("none")
+    window.expect("focus 0")
+    corner.terminate()
+    corner.wait(timeout=5)
+    expect()
+    wait_for(lambda: not painted(), "destroyed panel remained visible")
+    print("Native layers passed: explicit and inferred edges, focus, unmap, remap and restoration")

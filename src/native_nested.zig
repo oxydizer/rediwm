@@ -4,6 +4,7 @@ comptime {
     _ = @import("native_headless.zig").frame_time_ms;
     _ = @import("native_headless.zig").frame_time_ns;
     _ = @import("native_headless.zig").native_wake_fd;
+    _ = @import("native_headless.zig").native_layer_layout;
 }
 
 extern fn run_nested(parent: [*:0]const u8, socket: [*:0]const u8, host: ?*const anyopaque) c_int;
