@@ -8,6 +8,7 @@
 //! shows `formatHex` of the color and feeds typed text through `parseHex`
 //! and `set`. Colors are straight RGBA.
 const std = @import("std");
+const axisFraction = @import("widget_toolkit").axisFraction;
 const c = @import("c_gfx");
 const cairo = @import("../cairo.zig");
 const theme = @import("../theme.zig");
@@ -108,11 +109,11 @@ pub const Picker = struct {
         const old = self.hsva;
         switch (part) {
             .square => {
-                self.hsva.s = fraction(x, layout.square.x, layout.square.w);
-                self.hsva.v = 1 - fraction(y, layout.square.y, layout.square.h);
+                self.hsva.s = axisFraction(x, layout.square.x, layout.square.w);
+                self.hsva.v = 1 - axisFraction(y, layout.square.y, layout.square.h);
             },
-            .hue => self.hsva.h = @min(fraction(x, layout.hue.x, layout.hue.w), 0.9999),
-            .alpha => self.hsva.a = fraction(x, layout.alpha.x, layout.alpha.w),
+            .hue => self.hsva.h = @min(axisFraction(x, layout.hue.x, layout.hue.w), 0.9999),
+            .alpha => self.hsva.a = axisFraction(x, layout.alpha.x, layout.alpha.w),
             else => {},
         }
         return !std.meta.eql(old, self.hsva);
@@ -159,11 +160,6 @@ pub const Picker = struct {
         return !std.meta.eql(old, self.hsva);
     }
 };
-
-fn fraction(at: f32, start: f32, length: f32) f32 {
-    if (length <= 0) return 0;
-    return std.math.clamp((at - start) / length, 0, 1);
-}
 
 pub const Rect = struct {
     x: f32,
