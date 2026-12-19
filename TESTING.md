@@ -203,6 +203,16 @@ readelf -d zig-out/native-scene/rediwm-native-headless | grep NEEDED
 ldd zig-out/native-scene/rediwm-native-headless
 ```
 
+On Arch Linux with the native development packages, Bubblewrap, enabled
+user namespaces and the Zig dependencies already in `zig-pkg`, run
+`make -C tests/native_scene clean-build`. This test reads local package
+manifests with `pacman -Qlq`. It builds and runs all six independent
+variants in an empty filesystem with fresh build caches and no wlroots
+headers, libraries or pkg-config files. The ELF interpreter checks the
+runtime dependency closure of each artifact. No graphics driver or
+desktop session is exposed. GLES falls back to Pixman here, so run the
+hardware GLES tests separately.
+
 **Opt-in native nested output.** Run `make -C tests/native_scene nested`
 to repeat the pixel checks through a separate native headless parent.
 The suite also pauses the parent to hold buffers, checks explicit socket

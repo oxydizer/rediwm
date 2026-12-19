@@ -69,3 +69,7 @@ touch: desktop
 	env -i PATH="$$PATH" python3 touch.py $(out)/rediwm-native-nested \
 		../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop \
 		../../zig-out/native-desktop-gles/bin/rediwm-native-desktop
+
+.PHONY: clean-build
+clean-build:
+	python3 clean_build.py

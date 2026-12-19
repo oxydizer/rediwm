@@ -1,0 +1,112 @@
+"""Build and exercise native targets in an empty Arch Linux user namespace.
+
+Read installed package manifests to assemble an allowlist. This never
+installs packages or exposes the current desktop or its runtime directory.
+"""
+from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+HEADERS = """glibc linux-api-headers wayland pixman libffi libglvnd libdrm
+wayland-protocols cairo fontconfig freetype2 glib2 glib2-devel gdk-pixbuf2
+harfbuzz libjpeg-turbo libpng librsvg libwebp libxkbcommon libx11 xorgproto
+zlib libxcb""".split()
+TOOLS = """cc gcc as ld ar ranlib zig python3 bash sh make pkg-config
+wayland-scanner wayland-info mkdir readelf env""".split()
+LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm rsvg-2
+gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp
+gio-2.0 gobject-2.0 glib-2.0""".split()
+TOOLCHAIN = """lib/zig lib/gcc lib/python3.* share/wayland-protocols share/wayland
+share/fonts share/xkeyboard-config-* share/X11/locale lib/glib-2.0 lib/*.o lib/libc_nonshared.a lib/libc.so lib/libm.so
+lib/libmvec.so* lib/libpthread.a lib/libdl.a lib/libutil.a lib/libresolv.so*
+lib/libanl.a lib/librt.a lib/libgcc_s.so lib/libgcc_s.so.1 lib/libpthread.so.0
+lib/libunwind.so*""".split()
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True, env={"PATH": "/usr/bin", "LC_ALL": "C"})
+
+
+def sandbox(temp):
+    command = ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv",
+               "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
+               "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/build",
+               "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
+               "--symlink", "lib", "/usr/lib64", "--symlink", "usr/bin", "/bin"]
+
+    def bind(path, destination=None):
+        command.extend(["--ro-bind", str(path), str(destination or path)])
+
+    headers = [path for path in output("pacman", "-Qlq", *HEADERS).splitlines()
+               if path.startswith("/usr/include/") and not path.endswith("/")]
+    subprocess.run(["cp", "-a", "--parents", *headers, temp], check=True)
+    bind(temp / "usr/include", "/usr/include")
+    for part in ("usr/lib/pkgconfig", "usr/share/pkgconfig"):
+        shutil.copytree("/" + part, temp / part, symlinks=True, ignore=shutil.ignore_patterns("*wlroots*"))
+        bind(temp / part, "/" + part)
+    for pattern in TOOLCHAIN:
+        for path in Path("/usr").glob(pattern):
+            bind(path)
+    bind("/etc/fonts")
+
+    tools = [f"/usr/bin/{name}" for name in TOOLS]
+    libraries = [f"/usr/lib/lib{name}.so" for name in LIBRARIES]
+    for path in tools + libraries:
+        bind(path)
+    helpers = [path for pattern in ("gcc/*/*/cc1", "gcc/*/*/collect2", "gcc/*/*/liblto_plugin.so",
+                                     "python3.*/lib-dynload/*.so", "python3.*/site-packages/PIL/*.so")
+               for path in Path("/usr/lib").glob(pattern)]
+    dependencies = output("ldd", *tools, *libraries, *helpers)
+    for path in sorted(set(re.findall(r"(/[^\s]+) \(0x", dependencies))):
+        if "wlroots" in path.lower():
+            raise RuntimeError(f"Toolchain unexpectedly depends on {path}")
+        if path.startswith("/lib"):
+            path = "/usr" + path
+        bind(path.replace("/usr/lib64/", "/usr/lib/"))
+    for path in libraries:
+        soname = re.search(r"SONAME.*\[(.*)\]", output("readelf", "-d", path))
+        if soname:
+            bind(path, "/usr/lib/" + soname[1])
+
+    # No previous Zig cache, generated headers or built executables.
+    for name in ("src", "build", "build.zig", "build.zig.zon", "zig-pkg", "data", "tools",
+                 "protocol", "assets", "po", "third_party", "tests"):
+        bind(ROOT / name, "/build/" + name)
+    return command + ["--chdir", "/build", "python3", "tests/native_scene/clean_build.py", "--inside"]
+
+
+def verify():
+    for pattern in ("lib/libwlroots*", "include/wlroots*", "include/wlr", "*/pkgconfig/*wlroots*"):
+        if any(Path("/usr").glob(pattern)):
+            raise RuntimeError(f"Unexpected wlroots path matching {pattern}")
+    if subprocess.run(["pkg-config", "--exists", "wlroots-0.20"]).returncode == 0:
+        raise RuntimeError("Found wlroots through pkg-config")
+    subprocess.run(["make", "-C", "tests/native_scene", "desktop"], check=True)
+    subprocess.run(["make", "-C", "tests/native_scene", "renderer=gles",
+                    "out=../../zig-out/native-gles", "nested"], check=True)
+    for renderer, directory in (("pixman", "native-scene"), ("gles", "native-gles")):
+        for binary in (f"{directory}/rediwm-native-headless", f"{directory}/rediwm-native-nested",
+                       f"native-desktop-{renderer}/bin/rediwm-native-desktop"):
+            artifact = Path("zig-out") / binary
+            headers = output("readelf", "-lW", artifact)
+            loader = re.search(r"Requesting program interpreter: (/[^\]]+)\]", headers)
+            if not loader:
+                raise RuntimeError(f"No ELF loader for {artifact}")
+            linked = output(loader[1], "--list", artifact)
+            if "wlroots" in linked.lower() or "not found" in linked:
+                raise RuntimeError(linked)
+            print(f"Verified dynamic dependencies for {artifact}")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    if sys.argv[1:] == ["--inside"]:
+        verify()
+    else:
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(sandbox(Path(directory)), check=True)
