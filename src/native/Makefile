@@ -27,10 +27,10 @@ libs += egl glesv2 libdrm gbm
 native_objects += $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/sync.o: $(out)/syncobj-server.h
-$(out)/dmabuf.o: ../scene_dma_image.h $(out)/linux-dmabuf-server.h
+$(out)/dmabuf.o: ../platform/dmabuf_sync.h $(out)/linux-dmabuf-server.h
 $(out)/server.o $(out)/damage.o $(out)/nested.o $(out)/direct_input.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
 $(out)/server.o $(out)/damage.o $(out)/nested.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
-$(out)/gles.o: ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
+$(out)/gles.o: ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
 endif
 ifeq ($(renderer),vulkan)
 libs += vulkan

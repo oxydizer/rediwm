@@ -1,4 +1,4 @@
-// A parent wl_buffer and a GLES texture share each GBM allocation.
+// A parent wl_buffer and a GPU target share each GBM allocation.
 // Parent import is asynchronous. Until a slot is usable the SHM path
 // remains available, including for parents that reject every modifier.
 #define _POSIX_C_SOURCE 200809L
@@ -11,13 +11,13 @@
 #include "linux-dmabuf-client.h"
 #include "nested_dma.h"
 #include "dmabuf.h"
-#include "gles.h"
+
 
 struct target {
   struct zwp_linux_buffer_params_v1 *pending;
   struct wl_buffer *buffer;
   struct gbm_bo *bo;
-  GLuint texture;
+  struct gpu_image *image;
   struct rediwm_snap repair;
   bool busy, rejected;
 };
@@ -82,13 +82,13 @@ static void failed(void *data, struct zwp_linux_buffer_params_v1 *params) {
 static void discard(struct target *target) {
   if (target->pending) zwp_linux_buffer_params_v1_destroy(target->pending);
   if (target->buffer) wl_buffer_destroy(target->buffer);
+  gpu_drop(target->image);
   if (target->bo) gbm_bo_destroy(target->bo);
   *target = (struct target){0};
 }
 
 void nested_dma_finish(struct nested_dma *output) {
   if (!output) return;
-  // The private GL context has already released its texture references.
   for (size_t i = 0; i < sizeof output->targets / sizeof *output->targets; i++)
     discard(&output->targets[i]);
   if (output->device) gbm_device_destroy(output->device);
@@ -98,7 +98,7 @@ void nested_dma_finish(struct nested_dma *output) {
   free(output);
 }
 
-static bool allocate(struct nested_dma *output, struct target *target, struct dma_formats *formats,
+static bool allocate(struct nested_dma *output, struct target *target, struct graphics *gpu,
                      struct rediwm_snap extent) {
   static const struct zwp_linux_buffer_params_v1_listener listener = {.created = created, .failed = failed};
   struct gbm_bo *bo = gbm_bo_create_with_modifiers2(output->device, extent.width, extent.height,
@@ -106,33 +106,23 @@ static bool allocate(struct nested_dma *output, struct target *target, struct dm
   if (!bo) return false;
   target->bo = bo;
   target->repair = extent;
-  int planes = gbm_bo_get_plane_count(bo);
-  enum { max_planes = 4 };
-  int fd[max_planes];
-  uint32_t offset[max_planes], stride[max_planes];
-  uint64_t layout = gbm_bo_get_modifier(bo);
-  if (planes < 1 || planes > max_planes || layout == DRM_FORMAT_MOD_INVALID) return false;
   target->pending = zwp_linux_dmabuf_v1_create_params(output->manager);
   if (!target->pending || zwp_linux_buffer_params_v1_add_listener(target->pending, &listener, target))
     return false;
-  int i = 0;
-  for (; i < planes; i++) {
-    fd[i] = gbm_bo_get_fd_for_plane(bo, i);
-    if (fd[i] < 0) break;
-    offset[i] = gbm_bo_get_offset(bo, i);
-    stride[i] = gbm_bo_get_stride_for_plane(bo, i);
-    zwp_linux_buffer_params_v1_add(target->pending, fd[i], i, offset[i], stride[i], layout >> 32, layout);
-  }
-  if (i == planes)
-    target->texture = dma_target(formats, extent.width, extent.height, layout, planes, fd, offset, stride);
-  while (i) close(fd[--i]);
-  if (!target->texture) return false;
+  struct dma_layout layout;
+  if (!dma_export(bo, &layout)) return false;
+  target->image = gpu_import(gpu, &layout, true);
+  for (unsigned i = 0; i < layout.planes; i++)
+    zwp_linux_buffer_params_v1_add(target->pending, layout.fd[i], i, layout.offset[i], layout.stride[i],
+                                   layout.modifier >> 32, layout.modifier);
+  dma_close(&layout);
+  if (!target->image) return false;
   zwp_linux_buffer_params_v1_create(target->pending, extent.width, extent.height, DRM_FORMAT_XRGB8888, 0);
   return true;
 }
 
 struct wl_buffer *nested_dma_draw(struct nested_dma *output, struct server *server) {
-  struct dma_formats *formats = gles_formats(server->graphics);
+  struct dma_formats *formats = gpu_formats(server->graphics);
   if (!output || output->disabled || !formats || !output->modifiers.size) return NULL;
   if (!output->device) {
     output->fd = open(dma_node(formats), O_RDWR | O_CLOEXEC);
@@ -151,15 +141,14 @@ struct wl_buffer *nested_dma_draw(struct nested_dma *output, struct server *serv
     if (target->busy || target->pending) continue;
     if (target->bo && (gbm_bo_get_width(target->bo) != (unsigned)extent.width ||
                        gbm_bo_get_height(target->bo) != (unsigned)extent.height)) {
-      glDeleteTextures(1, &target->texture);
       discard(target);
     }
     if (!target->bo) {
-      if (!allocate(output, target, formats, extent)) goto fallback;
+      if (!allocate(output, target, server->graphics, extent)) goto fallback;
     } else if (!next) next = target;
   }
   if (!next) return NULL;
-  if (!gles_target_frame(server, next->texture, next->repair)) goto fallback;
+  if (!gpu_render(server, next->image, 0, next->repair, NULL)) goto fallback;
   next->busy = true;
   next->repair = (struct rediwm_snap){0};
   if (!output->announced) {
@@ -172,7 +161,6 @@ fallback:
   output->disabled = true;
   for (size_t i = 0; i < sizeof output->targets / sizeof *output->targets; i++) {
     struct target *target = &output->targets[i];
-    glDeleteTextures(1, &target->texture);
     discard(target);
   }
   return NULL;

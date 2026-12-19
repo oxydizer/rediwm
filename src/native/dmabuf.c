@@ -1,4 +1,4 @@
-// Linux DMA-BUF v4. Advertise the rendering EGL device and only 2D-sampleable
+// Linux DMA-BUF v4. Advertise the rendering device and only 2D-sampleable
 // RGB layouts. The native path does not claim direct scanout.
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
@@ -9,8 +9,9 @@
 #include <unistd.h>
 #include "dmabuf.h"
 #include "sync.h"
-#include "scene_dma_image.h"
-#include <GLES2/gl2ext.h>
+#include <drm_fourcc.h>
+#include <gbm.h>
+#include "../platform/dmabuf_sync.h"
 #include "linux-dmabuf-server.h"
 
 struct pair {
@@ -20,10 +21,8 @@ struct pair {
 _Static_assert(sizeof(struct pair) == 16, "linux-dmabuf format table layout");
 
 struct dma_formats {
-  EGLDisplay display;
-  PFNEGLCREATEIMAGEKHRPROC create;
-  PFNEGLDESTROYIMAGEKHRPROC destroy;
-  PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bind;
+  struct graphics *gpu;
+  struct wl_list reads;
   struct timeline_manager *timelines;
   dev_t device;
   const char *node;
@@ -33,16 +32,14 @@ struct dma_formats {
 
 struct params {
   struct dma_formats *formats;
-  int fd[SCENE_DMA_PLANES];
-  uint32_t offset[SCENE_DMA_PLANES], stride[SCENE_DMA_PLANES];
-  uint64_t modifier;
-  unsigned planes;
+  struct dma_layout layout;
   bool used;
 };
 
 struct dma_buffer {
   struct wl_resource *resource;
-  GLuint texture;
+  struct gpu_image *image;
+  struct dma_layout layout;
   int width, height;
   pixman_format_code_t format;
   bool inverted;
@@ -54,7 +51,8 @@ static const struct wl_buffer_interface buffer_requests = {.destroy = destroy_re
 
 static void dispose(struct dma_buffer *buffer) {
   if (buffer->resource || buffer->attachments) return;
-  glDeleteTextures(1, &buffer->texture);
+  gpu_drop(buffer->image);
+  dma_close(&buffer->layout);
   free(buffer);
 }
 
@@ -100,23 +98,46 @@ pixman_image_t *dma_acquire(struct wl_client *client, struct surface *surface) {
   }
   if (!texture->wait) buffer->implicit_release = true;
   texture->buffer = buffer;
-  texture->name = buffer->texture;
+  texture->image = buffer->image;
   texture->inverted = buffer->inverted;
   buffer->attachments++;
   pixman_image_set_destroy_function(image, release_image, texture);
   return image;
 }
 
-static void close_planes(struct params *params) {
-  for (int i = 0; i < SCENE_DMA_PLANES; i++) {
-    if (params->fd[i] >= 0) close(params->fd[i]);
-    params->fd[i] = -1;
+void dma_close(struct dma_layout *layout) {
+  for (unsigned i = 0; i < DMA_PLANES; i++) {
+    if (layout->fd[i] >= 0) close(layout->fd[i]);
+    layout->fd[i] = -1;
   }
+}
+
+bool dma_export(struct gbm_bo *bo, struct dma_layout *layout) {
+  *layout = (struct dma_layout){.width = gbm_bo_get_width(bo), .height = gbm_bo_get_height(bo),
+      .format = gbm_bo_get_format(bo), .modifier = gbm_bo_get_modifier(bo), .planes = gbm_bo_get_plane_count(bo)};
+  for (unsigned i = 0; i < DMA_PLANES; i++) layout->fd[i] = -1;
+  if (!layout->planes || layout->planes > DMA_PLANES || layout->modifier == DRM_FORMAT_MOD_INVALID) return false;
+  for (unsigned i = 0; i < layout->planes; i++) {
+    layout->fd[i] = gbm_bo_get_fd_for_plane(bo, i);
+    if (layout->fd[i] < 0) {
+      dma_close(layout);
+      return false;
+    }
+    layout->offset[i] = gbm_bo_get_offset(bo, i);
+    layout->stride[i] = gbm_bo_get_stride_for_plane(bo, i);
+  }
+  return true;
+}
+
+const struct dma_layout *dma_scanout(pixman_image_t *pixels) {
+  struct texture *texture = pixman_image_get_destroy_data(pixels);
+  if (!texture || !texture->buffer || texture->inverted) return NULL;
+  return &texture->buffer->layout;
 }
 
 static void params_gone(struct wl_resource *resource) {
   struct params *params = wl_resource_get_user_data(resource);
-  close_planes(params);
+  dma_close(&params->layout);
   free(params);
 }
 
@@ -127,20 +148,20 @@ static void add(struct wl_client *client, struct wl_resource *resource, int fd, 
   if (wl_resource_get_version(resource) < 3) modifier = DRM_FORMAT_MOD_INVALID;
   if (params->used)
     wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "params used");
-  else if (index >= SCENE_DMA_PLANES)
+  else if (index >= DMA_PLANES)
     wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_IDX, "invalid plane");
-  else if (params->fd[index] >= 0)
+  else if (params->layout.fd[index] >= 0)
     wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_SET, "duplicate plane");
-  else if (params->planes && modifier != params->modifier)
+  else if (params->layout.planes && modifier != params->layout.modifier)
     wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT, "mixed modifiers");
   else if (offset > INT_MAX || !stride || stride > INT_MAX)
     wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS, "invalid plane layout");
   else {
-    params->fd[index] = fd;
-    params->offset[index] = offset;
-    params->stride[index] = stride;
-    params->modifier = modifier;
-    params->planes++;
+    params->layout.fd[index] = fd;
+    params->layout.offset[index] = offset;
+    params->layout.stride[index] = stride;
+    params->layout.modifier = modifier;
+    params->layout.planes++;
     return;
   }
   close(fd);
@@ -153,38 +174,8 @@ static bool supported(struct dma_formats *formats, uint32_t format, uint64_t mod
   return false;
 }
 
-static GLuint import_texture(struct params *params, int width, int height, uint32_t format) {
-  struct dma_formats *formats = params->formats;
-  EGLImageKHR image = scene_dma_image(formats->create, formats->display, width, height, format,
-      params->modifier, params->planes, params->fd, params->offset, params->stride, EGL_NONE, EGL_NONE);
-  if (image == EGL_NO_IMAGE_KHR) return 0;
-  GLuint texture;
-  glGenTextures(1, &texture);
-  glBindTexture(GL_TEXTURE_2D, texture);
-  gles_sampling();
-  formats->bind(GL_TEXTURE_2D, image);
-  formats->destroy(formats->display, image);
-  if (glGetError() != GL_NO_ERROR) {
-    glDeleteTextures(1, &texture);
-    return 0;
-  }
-  return texture;
-}
-
 const char *dma_node(struct dma_formats *formats) {
   return formats ? formats->node : NULL;
-}
-
-GLuint dma_target(struct dma_formats *formats, int width, int height, uint64_t modifier,
-                  unsigned planes, const int *fd, const uint32_t *offset, const uint32_t *stride) {
-  if (!formats || !planes || planes > SCENE_DMA_PLANES) return 0;
-  struct params params = {.formats = formats, .modifier = modifier, .planes = planes};
-  for (unsigned i = 0; i < planes; i++) {
-    params.fd[i] = fd[i];
-    params.offset[i] = offset[i];
-    params.stride[i] = stride[i];
-  }
-  return import_texture(&params, width, height, DRM_FORMAT_XRGB8888);
 }
 
 static void create_buffer(struct wl_client *client, struct wl_resource *resource, uint32_t id,
@@ -195,36 +186,43 @@ static void create_buffer(struct wl_client *client, struct wl_resource *resource
   params->used = true;
   if (width <= 0 || height <= 0)
     return wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_DIMENSIONS, "empty buffer");
-  if (!params->planes || params->fd[0] < 0)
+  if (!params->layout.planes || params->layout.fd[0] < 0)
     return wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE, "missing first plane");
-  for (unsigned i = 0; i < params->planes; i++)
-    if (params->fd[i] < 0)
+  for (unsigned i = 0; i < params->layout.planes; i++)
+    if (params->layout.fd[i] < 0)
       return wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE, "missing plane");
-  if (!supported(params->formats, format, params->modifier, wl_resource_get_version(resource) < 3))
+  if (!supported(params->formats, format, params->layout.modifier, wl_resource_get_version(resource) < 3))
     return wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT, "unsupported layout");
 
-  if (params->modifier == DRM_FORMAT_MOD_LINEAR && width <= MAX_SIDE && height <= MAX_SIDE) {
+  if (params->layout.modifier == DRM_FORMAT_MOD_LINEAR && width <= MAX_SIDE && height <= MAX_SIDE) {
     uint64_t row_bytes = (uint64_t)width * 4;
-    uint64_t end = params->offset[0] + (uint64_t)(height - 1) * params->stride[0] + row_bytes;
+    uint64_t end = params->layout.offset[0] + (uint64_t)(height - 1) * params->layout.stride[0] + row_bytes;
     struct stat info;
-    if (params->stride[0] < row_bytes || (fstat(params->fd[0], &info) == 0 &&
+    if (params->layout.stride[0] < row_bytes || (fstat(params->layout.fd[0], &info) == 0 &&
         info.st_size > 0 && end > (uint64_t)info.st_size))
       return wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS, "short linear plane");
   }
-  GLuint texture = 0;
+  struct dma_layout *layout = &params->layout;
+  layout->width = width;
+  layout->height = height;
+  layout->format = format;
+  struct gpu_image *image = NULL;
   if (width <= MAX_SIDE && height <= MAX_SIDE && !(flags & ~ZWP_LINUX_BUFFER_PARAMS_V1_FLAGS_Y_INVERT))
-    texture = import_texture(params, width, height, format);
-  close_planes(params);
-  if (!texture) {
+    image = gpu_import(params->formats->gpu, layout, false);
+  if (!image) {
+    dma_close(layout);
     if (!id) return zwp_linux_buffer_params_v1_send_failed(resource);
-    return wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "EGL import failed");
+    return wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "GPU import failed");
   }
   struct dma_buffer *buffer = calloc(1, sizeof *buffer);
   if (!buffer) {
-    glDeleteTextures(1, &texture);
+    gpu_drop(image);
+    dma_close(layout);
     return wl_client_post_no_memory(client);
   }
-  buffer->texture = texture;
+  buffer->image = image;
+  buffer->layout = *layout;
+  for (unsigned i = 0; i < layout->planes; i++) layout->fd[i] = -1;
   buffer->width = width;
   buffer->height = height;
   buffer->inverted = flags & ZWP_LINUX_BUFFER_PARAMS_V1_FLAGS_Y_INVERT;
@@ -246,7 +244,7 @@ static void create_params(struct wl_client *client, struct wl_resource *manager,
   struct params *params = calloc(1, sizeof *params);
   if (!params) return wl_client_post_no_memory(client);
   params->formats = wl_resource_get_user_data(manager);
-  for (int i = 0; i < SCENE_DMA_PLANES; i++) params->fd[i] = -1;
+  for (int i = 0; i < DMA_PLANES; i++) params->layout.fd[i] = -1;
   struct wl_resource *resource = wl_resource_create(client, &zwp_linux_buffer_params_v1_interface,
                                                      wl_resource_get_version(manager), id);
   if (!resource) {
@@ -298,82 +296,23 @@ static void bind_manager(struct wl_client *client, void *data, uint32_t version,
   }
 }
 
-static bool collect(struct dma_formats *formats, PFNEGLQUERYDMABUFMODIFIERSEXTPROC query, uint32_t format) {
-  EGLint count = 0;
-  if (!query(formats->display, format, 0, NULL, NULL, &count) || count <= 0) return true;
-  EGLuint64KHR *modifiers = calloc(count, sizeof *modifiers);
-  EGLBoolean *external = calloc(count, sizeof *external);
-  bool ok = modifiers && external && query(formats->display, format, count, modifiers, external, &count);
-  for (int i = 0; ok && i < count; i++) {
-    if (external[i] || supported(formats, format, modifiers[i], false)) continue;
-    size_t index = formats->pairs.size / sizeof(struct pair);
-    struct pair *pair = wl_array_add(&formats->pairs, sizeof *pair);
-    uint16_t *entry = wl_array_add(&formats->indices, sizeof *entry);
-    if (!pair || !entry || index > UINT16_MAX) {
-      ok = false;
-      break;
-    }
-    *pair = (struct pair){.format = format, .modifier = modifiers[i]};
-    *entry = index;
-  }
-  free(modifiers);
-  free(external);
-  return ok;
-}
-
-static const char *render_node(EGLDeviceEXT device, struct stat *info) {
-  PFNEGLQUERYDEVICESTRINGEXTPROC query = (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
-  if (!query) return NULL;
-  const char *path = query(device, EGL_DRM_RENDER_NODE_FILE_EXT);
-  return path && !stat(path, info) && S_ISCHR(info->st_mode) ? path : NULL;
-}
-
-// Choose the device before creating a context. Offloading a surfaceless
-// display can otherwise leave EGL reporting a different device for feedback.
-EGLDisplay dma_display(const char *node) {
-  if (!node || !*node)
-    return eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
-  PFNEGLQUERYDEVICESEXTPROC enumerate = (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
-  struct stat wanted;
-  EGLint count = 0;
-  if (!enumerate || stat(node, &wanted) || !S_ISCHR(wanted.st_mode) ||
-      !enumerate(0, NULL, &count) || count <= 0) return EGL_NO_DISPLAY;
-  EGLDeviceEXT *devices = calloc(count, sizeof *devices);
-  if (!devices) return EGL_NO_DISPLAY;
-  EGLDisplay display = EGL_NO_DISPLAY;
-  if (enumerate(count, devices, &count)) {
-    for (int i = 0; i < count; i++) {
-      struct stat candidate;
-      if (!render_node(devices[i], &candidate) || candidate.st_rdev != wanted.st_rdev) continue;
-      display = eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, devices[i], NULL);
-      break;
-    }
-  }
-  free(devices);
-  return display;
+bool dma_offer(struct dma_formats *formats, uint32_t format, uint64_t modifier) {
+  if (supported(formats, format, modifier, false)) return true;
+  size_t index = formats->pairs.size / sizeof(struct pair);
+  struct pair *pair = wl_array_add(&formats->pairs, sizeof *pair);
+  uint16_t *entry = wl_array_add(&formats->indices, sizeof *entry);
+  if (!pair || !entry || index > UINT16_MAX) return false;
+  *pair = (struct pair){.format = format, .modifier = modifier};
+  *entry = index;
+  return true;
 }
 
 static bool init_formats(struct dma_formats *formats, struct server *server) {
-  EGLDisplay display = formats->display;
-  const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
-  if (!extensions || !strstr(extensions, "EGL_EXT_image_dma_buf_import_modifiers")) return false;
-  PFNEGLQUERYDISPLAYATTRIBEXTPROC query = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)eglGetProcAddress("eglQueryDisplayAttribEXT");
-  PFNEGLQUERYDMABUFMODIFIERSEXTPROC modifiers =
-      (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
-  formats->create = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
-  formats->destroy = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-  formats->bind = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
-  EGLAttrib device = 0;
-  if (!query || !modifiers || !formats->create || !formats->destroy || !formats->bind ||
-      !query(display, EGL_DEVICE_EXT, &device) || !device) return false;
+  const char *path = gpu_enumerate(formats->gpu, formats);
   struct stat info;
-  const char *path = render_node((EGLDeviceEXT)device, &info);
-  if (!path) return false;
+  if (!path || stat(path, &info) || !S_ISCHR(info.st_mode)) return false;
   formats->device = info.st_rdev;
   formats->node = path;
-  const uint32_t rgb[] = {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888};
-  for (size_t i = 0; i < sizeof rgb / sizeof *rgb; i++)
-    if (!collect(formats, modifiers, rgb[i])) return false;
   if (!formats->pairs.size) return false;
 
   // Only the read-only description crosses the Wayland connection.
@@ -390,8 +329,59 @@ static bool init_formats(struct dma_formats *formats, struct server *server) {
   return true;
 }
 
+// Keep imported images and their client release points alive until
+// sampling finishes. The parent or display waits on the target's write
+// fence. A driver without sync-file support uses a synchronous finish.
+struct pending_reads {
+  struct wl_list link;
+  struct wl_event_source *source;
+  int fd;
+  size_t count;
+  pixman_image_t *images[];
+};
+
+static int retire_reads(int fd, uint32_t mask, void *data) {
+  struct pending_reads *reads = data;
+  wl_event_source_remove(reads->source);
+  wl_list_remove(&reads->link);
+  close(reads->fd);
+  for (size_t i = 0; i < reads->count; i++) pixman_image_unref(reads->images[i]);
+  free(reads);
+  return 0;
+}
+
+bool dma_publish(struct server *server, int target, int fence) {
+  struct dma_formats *formats = gpu_formats(server->graphics);
+  if (fence < 0) return false;
+  if (!formats || !dmabuf_import_fence(target, fence, true)) goto failed;
+  size_t count = server->draws.size / sizeof(struct scene_draw);
+  struct pending_reads *reads = calloc(1, sizeof *reads + count * sizeof *reads->images);
+  if (!reads) goto failed;
+  reads->source = wl_event_loop_add_fd(wl_display_get_event_loop(server->display), fence,
+                                       WL_EVENT_READABLE, retire_reads, reads);
+  if (!reads->source) {
+    free(reads);
+    goto failed;
+  }
+  reads->fd = fence;
+  wl_list_insert(&formats->reads, &reads->link);
+  struct scene_draw *draw;
+  wl_array_for_each(draw, &server->draws) {
+    pixman_image_t *image = draw->view->buffer->image;
+    struct texture *texture = pixman_image_get_destroy_data(image);
+    if (texture && texture->buffer) reads->images[reads->count++] = pixman_image_ref(image);
+  }
+  return true;
+failed:
+  close(fence);
+  return false;
+}
+
 void dma_finish(struct dma_formats *formats) {
   if (!formats) return;
+  // The caller has drained the device before destroying its context.
+  struct pending_reads *reads, *next;
+  wl_list_for_each_safe(reads, next, &formats->reads, link) retire_reads(reads->fd, 0, reads);
   timeline_finish(formats->timelines);
   if (formats->table >= 0) close(formats->table);
   wl_array_release(&formats->pairs);
@@ -399,10 +389,11 @@ void dma_finish(struct dma_formats *formats) {
   free(formats);
 }
 
-struct dma_formats *dma_start(struct server *server, EGLDisplay display) {
+struct dma_formats *dma_start(struct server *server, struct graphics *gpu) {
   struct dma_formats *formats = calloc(1, sizeof *formats);
   if (!formats) return NULL;
-  formats->display = display;
+  formats->gpu = gpu;
+  wl_list_init(&formats->reads);
   formats->table = -1;
   wl_array_init(&formats->pairs);
   wl_array_init(&formats->indices);

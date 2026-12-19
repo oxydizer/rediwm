@@ -1,24 +1,48 @@
 #pragma once
-#include <EGL/egl.h>
-#include <GLES2/gl2.h>
 #include "server.h"
 
-// Each applied image owns its attachment until all cached commits and the
-// current scene release it. SHM textures have no client storage behind them.
+enum { DMA_PLANES = 4 };
+struct dma_layout {
+  int width, height;
+  uint32_t format;
+  uint64_t modifier;
+  unsigned planes;
+  int fd[DMA_PLANES];
+  uint32_t offset[DMA_PLANES], stride[DMA_PLANES];
+};
+
+struct gpu_image;
+struct dma_formats;
+struct gbm_bo;
+struct direct_cursor;
+
+// An attachment outlives the client's proxy. Only SHM images cache a GL
+// name directly. Imported storage belongs to the shared GPU image.
 struct texture {
-  GLuint name;
+  unsigned name;
   struct dma_buffer *buffer;
+  struct gpu_image *image;
   struct timeline_wait *wait;
   bool inverted, copied;
 };
 
-EGLDisplay dma_display(const char *node);
-struct dma_formats *dma_start(struct server *server, EGLDisplay display);
-const char *dma_node(struct dma_formats *formats);
-GLuint dma_target(struct dma_formats *formats, int width, int height, uint64_t modifier,
-                  unsigned planes, const int *fd, const uint32_t *offset, const uint32_t *stride);
-void dma_finish(struct dma_formats *formats);
-bool dma_resource(struct wl_resource *resource);
-pixman_image_t *dma_acquire(struct wl_client *client, struct surface *surface);
-void gles_sampling(void);
-bool gles_materialize(pixman_image_t *image);
+struct dma_formats *dma_start(struct server *, struct graphics *);
+bool dma_publish(struct server *, int target, int fence);
+void dma_finish(struct dma_formats *);
+bool dma_offer(struct dma_formats *, uint32_t format, uint64_t modifier);
+const char *dma_node(struct dma_formats *);
+bool dma_resource(struct wl_resource *);
+pixman_image_t *dma_acquire(struct wl_client *, struct surface *);
+const struct dma_layout *dma_scanout(pixman_image_t *);
+bool dma_export(struct gbm_bo *, struct dma_layout *);
+void dma_close(struct dma_layout *);
+
+// Implemented by the selected renderer. A target is writable, a client
+// image is sample-only and must never be used as an output attachment.
+struct dma_formats *gpu_formats(struct graphics *);
+const char *gpu_enumerate(struct graphics *, struct dma_formats *);
+struct gpu_image *gpu_import(struct graphics *, const struct dma_layout *, bool target);
+void gpu_drop(struct gpu_image *);
+bool gpu_materialize(pixman_image_t *);
+bool gpu_render(struct server *, struct gpu_image *, unsigned head, struct rediwm_snap repair,
+                const struct direct_cursor *);

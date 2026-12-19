@@ -1,10 +1,15 @@
 // EGL owns a private offscreen context in the opt-in native executable.
 // Nested output can render into a parent-imported texture instead of reading pixels back.
+#define _POSIX_C_SOURCE 200809L
+#include <fcntl.h>
+#include <unistd.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+#include <sys/stat.h>
 #include <stdio.h>
+#include "scene_dma_image.h"
 #include <stdlib.h>
 #include <string.h>
 #include "gles.h"
@@ -12,8 +17,14 @@
 #include "dmabuf.h"
 #include "scene_program_build.h"
 
+struct gpu_image { GLuint name; int fd; };
+
 struct graphics {
   EGLDisplay display;
+  PFNEGLCREATEIMAGEKHRPROC create;
+  PFNEGLDESTROYIMAGEKHRPROC destroy;
+  PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bind;
+  PFNEGLDUPNATIVEFENCEFDANDROIDPROC export_fence;
   EGLContext context;
   EGLSurface pbuffer;
   struct program shaped, converted;
@@ -31,6 +42,7 @@ static void report(const char *message) {
 
 void gles_finish(struct graphics *graphics) {
   if (!graphics) return;
+  if (graphics->formats) glFinish();
   dma_finish(graphics->formats);
   if (graphics->display != EGL_NO_DISPLAY) {
     if (graphics->context != EGL_NO_CONTEXT) {
@@ -48,6 +60,76 @@ void gles_finish(struct graphics *graphics) {
   }
   free(graphics->readback);
   free(graphics);
+}
+
+static bool collect(struct graphics *gpu, struct dma_formats *formats, PFNEGLQUERYDMABUFMODIFIERSEXTPROC query, uint32_t format) {
+  EGLint count = 0;
+  if (!query(gpu->display, format, 0, NULL, NULL, &count) || count <= 0) return true;
+  EGLuint64KHR *modifiers = calloc(count, sizeof *modifiers);
+  EGLBoolean *external = calloc(count, sizeof *external);
+  bool ok = modifiers && external && query(gpu->display, format, count, modifiers, external, &count);
+  for (int i = 0; ok && i < count; i++) {
+    if (!external[i]) ok = dma_offer(formats, format, modifiers[i]);
+  }
+  free(modifiers);
+  free(external);
+  return ok;
+}
+
+static const char *render_node(EGLDeviceEXT device, struct stat *info) {
+  PFNEGLQUERYDEVICESTRINGEXTPROC query = (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+  if (!query) return NULL;
+  const char *path = query(device, EGL_DRM_RENDER_NODE_FILE_EXT);
+  return path && !stat(path, info) && S_ISCHR(info->st_mode) ? path : NULL;
+}
+
+// Choose the device before creating a context. Offloading a surfaceless
+// display can otherwise leave EGL reporting a different device for feedback.
+static EGLDisplay dma_display(const char *node) {
+  if (!node || !*node)
+    return eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+  PFNEGLQUERYDEVICESEXTPROC enumerate = (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
+  struct stat wanted;
+  EGLint count = 0;
+  if (!enumerate || stat(node, &wanted) || !S_ISCHR(wanted.st_mode) ||
+      !enumerate(0, NULL, &count) || count <= 0) return EGL_NO_DISPLAY;
+  EGLDeviceEXT *devices = calloc(count, sizeof *devices);
+  if (!devices) return EGL_NO_DISPLAY;
+  EGLDisplay display = EGL_NO_DISPLAY;
+  if (enumerate(count, devices, &count)) {
+    for (int i = 0; i < count; i++) {
+      struct stat candidate;
+      if (!render_node(devices[i], &candidate) || candidate.st_rdev != wanted.st_rdev) continue;
+      display = eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, devices[i], NULL);
+      break;
+    }
+  }
+  free(devices);
+  return display;
+}
+
+const char *gpu_enumerate(struct graphics *gpu, struct dma_formats *formats) {
+  EGLDisplay display = gpu->display;
+  const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
+  if (!extensions || !strstr(extensions, "EGL_EXT_image_dma_buf_import_modifiers")) return NULL;
+  PFNEGLQUERYDISPLAYATTRIBEXTPROC query = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)eglGetProcAddress("eglQueryDisplayAttribEXT");
+  PFNEGLQUERYDMABUFMODIFIERSEXTPROC modifiers =
+      (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
+  gpu->create = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+  gpu->destroy = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+  gpu->bind = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+  if (strstr(extensions, "EGL_ANDROID_native_fence_sync"))
+    gpu->export_fence = (PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
+  EGLAttrib device = 0;
+  if (!query || !modifiers || !gpu->create || !gpu->destroy || !gpu->bind ||
+      !query(display, EGL_DEVICE_EXT, &device) || !device) return NULL;
+  struct stat info;
+  const char *path = render_node((EGLDeviceEXT)device, &info);
+  if (!path) return NULL;
+  const uint32_t rgb[] = {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888};
+  for (size_t i = 0; i < sizeof rgb / sizeof *rgb; i++)
+    if (!collect(gpu, formats, modifiers, rgb[i])) return NULL;
+  return path;
 }
 
 static bool create_context(struct graphics *graphics) {
@@ -72,11 +154,41 @@ static bool create_context(struct graphics *graphics) {
          eglMakeCurrent(display, graphics->pbuffer, graphics->pbuffer, graphics->context);
 }
 
-void gles_sampling(void) {
+static void gles_sampling(void) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+}
+
+struct gpu_image *gpu_import(struct graphics *gpu, const struct dma_layout *params, bool target) {
+  EGLImageKHR image = scene_dma_image(gpu->create, gpu->display, params->width, params->height, params->format,
+      params->modifier, params->planes, params->fd, params->offset, params->stride, EGL_NONE, EGL_NONE);
+  if (image == EGL_NO_IMAGE_KHR) return 0;
+  GLuint texture;
+  glGenTextures(1, &texture);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  gles_sampling();
+  gpu->bind(GL_TEXTURE_2D, image);
+  gpu->destroy(gpu->display, image);
+  if (glGetError() != GL_NO_ERROR) {
+    glDeleteTextures(1, &texture);
+    return 0;
+  }
+  struct gpu_image *result = malloc(sizeof *result);
+  if (result) {
+    result->name = texture;
+    result->fd = target ? fcntl(params->fd[0], F_DUPFD_CLOEXEC, 0) : -1;
+  }
+  else glDeleteTextures(1, &texture);
+  return result;
+}
+
+void gpu_drop(struct gpu_image *image) {
+  if (!image) return;
+  if (image->fd >= 0) close(image->fd);
+  glDeleteTextures(1, &image->name);
+  free(image);
 }
 
 struct graphics *gles_start(struct server *server) {
@@ -101,7 +213,7 @@ struct graphics *gles_start(struct server *server) {
   graphics->read_bgra = extensions && strstr(extensions, "GL_EXT_read_format_bgra");
   const char *version = (const char *)glGetString(GL_VERSION);
   graphics->pack_rows = version && !strncmp(version, "OpenGL ES 3.", 12);
-  graphics->formats = dma_start(server, graphics->display);
+  graphics->formats = dma_start(server, graphics);
   return graphics;
 failed:
   fprintf(stderr, "native GLES unavailable (EGL %#x), using Pixman\n", eglGetError());
@@ -130,7 +242,7 @@ static bool bind_image(pixman_image_t *image, bool *inverted) {
   struct texture *texture = pixman_image_get_destroy_data(image);
   if (texture) {
     *inverted = texture->inverted;
-    glBindTexture(GL_TEXTURE_2D, texture->name);
+    glBindTexture(GL_TEXTURE_2D, texture->image ? texture->image->name : texture->name);
     return true;
   }
   texture = calloc(1, sizeof *texture);
@@ -217,7 +329,7 @@ static bool read_pixels(pixman_image_t *image, struct rediwm_snap area, struct g
 
 // A frame failure can switch to Pixman while earlier imported buffers are
 // still in the tree. Only then populate their software backing.
-bool gles_materialize(pixman_image_t *image) {
+bool gpu_materialize(pixman_image_t *image) {
   struct texture *texture = pixman_image_get_destroy_data(image);
   if (!texture || !texture->buffer || texture->copied) return true;
   GLint previous;
@@ -225,7 +337,7 @@ bool gles_materialize(pixman_image_t *image) {
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
   glGenFramebuffers(1, &framebuffer);
   glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->name, 0);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->image->name, 0);
   struct rediwm_snap extent = {0, 0, pixman_image_get_width(image), pixman_image_get_height(image)};
   bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && read_pixels(image, extent, NULL);
   glBindFramebuffer(GL_FRAMEBUFFER, previous);
@@ -247,7 +359,7 @@ bool gles_materialize(pixman_image_t *image) {
   return true;
 }
 
-struct dma_formats *gles_formats(struct graphics *graphics) {
+struct dma_formats *gpu_formats(struct graphics *graphics) {
   return graphics && !graphics->disabled ? graphics->formats : NULL;
 }
 
@@ -270,9 +382,22 @@ failed:
   return false;
 }
 
-bool gles_target_frame(struct server *server, GLuint texture, struct rediwm_snap repair) {
+static bool publish_fence(struct server *server, struct gpu_image *target) {
+  struct graphics *gpu = server->graphics;
+  if (!gpu->export_fence || target->fd < 0) return false;
+  EGLSync sync = eglCreateSync(gpu->display, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
+  if (sync == EGL_NO_SYNC) return false;
+  glFlush();
+  int fd = gpu->export_fence(gpu->display, sync);
+  eglDestroySync(gpu->display, sync);
+  return dma_publish(server, target->fd, fd);
+}
+
+bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, struct rediwm_snap repair,
+                const struct direct_cursor *cursor) {
+  GLuint texture = target->name;
   struct graphics *graphics = server->graphics;
-  if (!gles_formats(graphics)) return false;
+  if (!gpu_formats(graphics)) return false;
   // The private color buffer is stale after a direct frame. Reset its
   // extent so the next CPU-backed frame recreates the attachment.
   graphics->width = pixman_image_get_width(server->output);
@@ -280,8 +405,7 @@ bool gles_target_frame(struct server *server, GLuint texture, struct rediwm_snap
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
   bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
             draw_area(server, repair);
-  // Client DMA-BUF release points can be signaled as soon as we return.
-  glFinish();
+  if (!ok || !publish_fence(server, target)) glFinish();
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
   graphics->width = graphics->height = 0;
   return glGetError() == GL_NO_ERROR && ok;

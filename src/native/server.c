@@ -50,7 +50,7 @@ static bool layout_view(struct server *server, struct scene_view *view) {
 static bool composite(struct scene_view *view, pixman_image_t *target,
                       struct rediwm_snap source, struct rediwm_snap destination) {
 #ifdef REDIWM_NATIVE_GLES
-  if (!gles_materialize(view->buffer->image)) return false;
+  if (!gpu_materialize(view->buffer->image)) return false;
 #endif
   pixman_image_t *image = color_software(view);
   if (!image) return false;
@@ -674,13 +674,13 @@ int run_server(const char *socket, const struct native_output *backend) {
     server.publish = NULL; // Suppress repaints while destroying clients.
     wl_display_destroy_clients(server.display);
     desktop_finish(&server);
+    if (backend) backend->finish(&server);
+    else unlink(server.path);
 #ifdef REDIWM_NATIVE_GLES
     gles_finish(server.graphics);
 #elif defined(REDIWM_NATIVE_VULKAN)
     vulkan_finish(server.graphics);
 #endif
-    if (backend) backend->finish(&server);
-    else unlink(server.path);
   }
   if (server.render_idle) wl_event_source_remove(server.render_idle);
   if (server.pacing_timer) wl_event_source_remove(server.pacing_timer);

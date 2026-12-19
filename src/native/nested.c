@@ -402,7 +402,7 @@ void nested_cursor(struct cursor *cursor) {
   if (!nested->cursor_surface) return fail(server);
   pixman_image_t *image = surface->visual.buffer->image;
 #ifdef REDIWM_NATIVE_GLES
-  if (!gles_materialize(image)) return fail(server);
+  if (!gpu_materialize(image)) return fail(server);
 #endif
   // Each cursor commit has independent storage. Destroying the proxy
   // after commit never recycles its backing file while the parent reads.
