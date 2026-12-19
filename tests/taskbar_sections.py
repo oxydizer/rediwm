@@ -256,13 +256,35 @@ def run():
                 def at(entries, name): return [entry.lstrip('-~') for entry in entries].index(name)
                 assert (at(dragged, 'right:wifi') > at(dragged, 'right:volume')) != (at(before, 'right:wifi') > at(before, 'right:volume')), dragged
                 handle = ui.scroll_into_view('taskbar_wifi_order')
-                ipc.click_at(*center(handle['global_box']))
+                point = center(handle['global_box'])
+                ipc.click_at(*point)
+
+                def focused_grips():
+                    return [w['name'] for w in ui.widgets()
+                            if w.get('name') and w['name'].endswith('_order') and w.get('is_focused')]
+
+                before_key = focused_grips()
+                print(f'Wi-Fi reorder grip focus immediately after click: {before_key}', flush=True)
+                try:
+                    wait_for(lambda: focused_grips() == ['taskbar_wifi_order'], 'Wi-Fi grip did not receive focus', timeout=2)
+                except AssertionError as exc:
+                    raise AssertionError(
+                        f'Wi-Fi grip focus after click: {focused_grips()}; '
+                        f'hit={ipc.hit_test(*point)}; input={ipc.get_input_state()}'
+                    ) from exc
                 # Down at the end of the last section has nowhere to go: step up there.
                 last = [e.lstrip('-~') for e in dragged if e.lstrip('-~').startswith('right:')][-1] == 'right:wifi'
                 if last: print('wifi is last in Right: keyboard step goes up', flush=True)
                 ipc.key(103 if last else 108, True)
                 ipc.key(103 if last else 108, False)
-                wait_for(lambda: tomllib.loads(cfg.read_text())['compositor']['taskbar_items'] != dragged, f'keyboard reorder {dragged}')
+                try:
+                    wait_for(lambda: tomllib.loads(cfg.read_text())['compositor']['taskbar_items'] != dragged,
+                             f'keyboard reorder {dragged}')
+                except AssertionError as exc:
+                    raise AssertionError(
+                        f'Wi-Fi grip was focused before key; focus now={focused_grips()}; '
+                        f'input={ipc.get_input_state()}'
+                    ) from exc
                 ipc.wait_for_panel_settled('control_center')
                 assert '# preserve me' in cfg.read_text()
                 # Hide and restore the window group without changing windows.
