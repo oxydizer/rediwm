@@ -304,23 +304,54 @@ static bool collect(struct dma_formats *formats, PFNEGLQUERYDMABUFMODIFIERSEXTPR
   return ok;
 }
 
+static const char *render_node(EGLDeviceEXT device, struct stat *info) {
+  PFNEGLQUERYDEVICESTRINGEXTPROC query = (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+  if (!query) return NULL;
+  const char *path = query(device, EGL_DRM_RENDER_NODE_FILE_EXT);
+  return path && !stat(path, info) && S_ISCHR(info->st_mode) ? path : NULL;
+}
+
+// Choose the device before creating a context. Offloading a surfaceless
+// display can otherwise leave EGL reporting a different device for feedback.
+EGLDisplay dma_display(const char *node) {
+  if (!node || !*node)
+    return eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+  PFNEGLQUERYDEVICESEXTPROC enumerate = (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
+  struct stat wanted;
+  EGLint count = 0;
+  if (!enumerate || stat(node, &wanted) || !S_ISCHR(wanted.st_mode) ||
+      !enumerate(0, NULL, &count) || count <= 0) return EGL_NO_DISPLAY;
+  EGLDeviceEXT *devices = calloc(count, sizeof *devices);
+  if (!devices) return EGL_NO_DISPLAY;
+  EGLDisplay display = EGL_NO_DISPLAY;
+  if (enumerate(count, devices, &count)) {
+    for (int i = 0; i < count; i++) {
+      struct stat candidate;
+      if (!render_node(devices[i], &candidate) || candidate.st_rdev != wanted.st_rdev) continue;
+      display = eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, devices[i], NULL);
+      break;
+    }
+  }
+  free(devices);
+  return display;
+}
+
 static bool init_formats(struct dma_formats *formats, struct server *server) {
   EGLDisplay display = formats->display;
   const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
   if (!extensions || !strstr(extensions, "EGL_EXT_image_dma_buf_import_modifiers")) return false;
   PFNEGLQUERYDISPLAYATTRIBEXTPROC query = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)eglGetProcAddress("eglQueryDisplayAttribEXT");
-  PFNEGLQUERYDEVICESTRINGEXTPROC string = (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
   PFNEGLQUERYDMABUFMODIFIERSEXTPROC modifiers =
       (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
   formats->create = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
   formats->destroy = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
   formats->bind = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
   EGLAttrib device = 0;
-  if (!query || !string || !modifiers || !formats->create || !formats->destroy || !formats->bind ||
+  if (!query || !modifiers || !formats->create || !formats->destroy || !formats->bind ||
       !query(display, EGL_DEVICE_EXT, &device) || !device) return false;
-  const char *path = string((EGLDeviceEXT)device, EGL_DRM_RENDER_NODE_FILE_EXT);
   struct stat info;
-  if (!path || stat(path, &info) != 0 || !S_ISCHR(info.st_mode)) return false;
+  const char *path = render_node((EGLDeviceEXT)device, &info);
+  if (!path) return false;
   formats->device = info.st_rdev;
   const uint32_t rgb[] = {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888};
   for (size_t i = 0; i < sizeof rgb / sizeof *rgb; i++)

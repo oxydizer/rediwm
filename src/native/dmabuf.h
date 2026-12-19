@@ -12,6 +12,7 @@ struct texture {
   bool inverted, copied;
 };
 
+EGLDisplay dma_display(const char *node);
 struct dma_formats *dma_start(struct server *server, EGLDisplay display);
 void dma_finish(struct dma_formats *formats);
 bool dma_resource(struct wl_resource *resource);

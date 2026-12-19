@@ -379,16 +379,21 @@ static struct wl_buffer *dmabuf_buffer(int width, int height) {
                                     rgb_modifiers.size / sizeof(uint64_t), GBM_BO_USE_RENDERING) :
       gbm_bo_create(gbm, width, height, GBM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR | GBM_BO_USE_RENDERING);
   assert(bo);
-  int fd = gbm_bo_get_fd(bo);
-  assert(fd >= 0);
+  // Even RGB layouts can carry auxiliary compression planes.
+  int planes = gbm_bo_get_plane_count(bo);
+  assert(planes > 0);
   uint64_t modifier = gbm_bo_get_modifier(bo);
   struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(dmabuf);
-  zwp_linux_buffer_params_v1_add(params, fd, 0, gbm_bo_get_offset(bo, 0), gbm_bo_get_stride(bo),
-                                 (uint32_t)(modifier >> 32), (uint32_t)modifier);
+  for (int i = 0; i < planes; ++i) {
+    int fd = gbm_bo_get_fd_for_plane(bo, i);
+    assert(fd >= 0);
+    zwp_linux_buffer_params_v1_add(params, fd, i, gbm_bo_get_offset(bo, i), gbm_bo_get_stride_for_plane(bo, i),
+                                   (uint32_t)(modifier >> 32), (uint32_t)modifier);
+    close(fd);
+  }
   struct wl_buffer *buffer = zwp_linux_buffer_params_v1_create_immed(
       params, width, height, GBM_FORMAT_XRGB8888, 0);
   zwp_linux_buffer_params_v1_destroy(params);
-  close(fd);
   if (sync_only) gbm_bo_destroy(bo);
   return buffer;
 }

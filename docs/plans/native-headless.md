@@ -248,7 +248,13 @@ unqualified.
 `zig-out/native-gles/`. Use the same private socket arguments as above.
 This variant adds EGL, GLESv2, libdrm, the stable linux-dmabuf XML,
 staging linux-drm-syncobj XML and Python 3 for the shared shader generator.
-It opens a private surfaceless EGL display and logs the selected GL renderer.
+It defaults to a private surfaceless EGL display and logs the GL renderer.
+On a multi-GPU system set `REDIWM_RENDER_DRM_DEVICE` to the desired
+render node, for example `/dev/dri/renderD128`. The native compositor
+selects the matching EGL device directly. This keeps the rendering context,
+DMA-BUF feedback and timeline device together. A missing or unsupported
+requested device falls back to Pixman. A driver override like DRI_PRIME
+alone can leave EGL reporting a different device from the renderer.
 A software GL driver is possible. An unsupported display or upload format,
 shader failure or failed frame switches the process to Pixman. The ordinary
 `native-scene` targets have no GL dependency.
@@ -662,7 +668,7 @@ feedback again after boot. Commands and prerequisites are in
 | --- | --- | --- |
 | Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 36 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. The isolated Arch preview also passed 17 ELF checks and a 272-package required dependency closure on the build machine. |
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
-| Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
+| Native EGL | Explicit EGL selection reported Intel renderD128 with 20 RGB layouts and NVIDIA renderD129 with 48. On both devices an EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
 
 ### Shared desktop and window checks

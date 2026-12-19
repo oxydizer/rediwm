@@ -113,6 +113,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         cache = os.environ.get("ZIG_GLOBAL_CACHE_DIR", str(Path.home() / ".cache/zig"))
         server = launch(command, WAYLAND_DISPLAY="unused", ZIG_GLOBAL_CACHE_DIR=cache,
                         cwd=Path(__file__).resolve().parents[2])
+    elif "--render-node" in sys.argv:
+        requested = sys.argv[sys.argv.index("--render-node") + 1]
+        if not requested:
+            raise ValueError("specify a render node with render=/dev/dri/renderD...")
+        server = launch(command, WAYLAND_DISPLAY="unused", REDIWM_RENDER_DRM_DEVICE=requested)
     else:
         server = launch(command, WAYLAND_DISPLAY="unused")
     assert select.select([server.stdout], [], [], 240 if "--build-run" in sys.argv else 5)[0]
@@ -120,6 +125,17 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
+
+    if "--render-node" in sys.argv:
+        info = launch(["wayland-info"], WAYLAND_DISPLAY=child)
+        registry = info.communicate(timeout=5)[0]
+        assert info.returncode == 0
+        if requested == "missing":
+            assert "zwp_linux_dmabuf_v1" not in registry and "wp_linux_drm_syncobj_manager_v1" not in registry
+        else:
+            nodes = [line for line in registry.splitlines() if "main device:" in line]
+            assert nodes and all(requested in line for line in nodes), nodes
+        print(f"Native render node passed: {requested}")
 
     if "--density" in sys.argv:
         client = Observer(launch([out / "client", "scaled"], WAYLAND_DISPLAY=child))

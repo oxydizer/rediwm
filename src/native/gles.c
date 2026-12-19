@@ -53,7 +53,9 @@ static bool create_context(struct graphics *graphics) {
   static const EGLint context_attributes[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
   static const EGLint size[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
   // Never connect to an ambient X11 or Wayland display.
-  EGLDisplay display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+  const char *node = getenv("REDIWM_RENDER_DRM_DEVICE");
+  EGLDisplay display = dma_display(node);
+  if (display == EGL_NO_DISPLAY && node && *node) report("requested DRM render node unavailable");
   if (display == EGL_NO_DISPLAY || !eglInitialize(display, NULL, NULL)) return false;
   graphics->display = display;
   EGLConfig config;

@@ -67,6 +67,11 @@ desktop-input: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --interop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --interop --dmabuf --timelines
 
+.PHONY: render-node
+render-node: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --render-node "$(render)" --dmabuf --timelines
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --render-node missing --density
+
 .PHONY: touch
 touch: desktop
 	env -i PATH="$$PATH" python3 touch.py $(out)/rediwm-native-nested \

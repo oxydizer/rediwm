@@ -297,6 +297,13 @@ two-color split. Check both sides through parent IPC after six swaps, require
 presentation feedback, and trace the buffer IDs through creation, attachment,
 release and reuse. A driver falling back to SHM fails this check.
 
+For each timeline-capable GPU, run
+`make -C tests/native_scene render-node render=/dev/dri/renderD128`
+with its own render node. The desktop must advertise the selected device,
+pass the DMA-BUF and timeline probes and handle a missing device with
+software rendering. The GBM probe exports every plane of a compressed
+RGB buffer, including auxiliary metadata.
+
 Run `make -C tests/native_scene timelines` with the DMA-BUF prerequisites,
 wayland-info, GBM, libdrm and a timeline-capable render node. The FIFO
 fixture's `--sync-only` mode queues two buffers behind an unsignaled point,
