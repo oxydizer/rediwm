@@ -18,7 +18,7 @@ struct client {
   struct wl_output *output;
   struct xdg_wm_base *shell;
   bool observe, geometry, tree;
-  int sizes, configs, releases, frames;
+  int sizes, configs, releases, frames, expected_frames;
 };
 
 static void global(void *data, struct wl_registry *registry, uint32_t name,
@@ -63,6 +63,11 @@ static void done(void *data, struct wl_callback *callback, uint32_t time) {
   (void)time;
   ((struct client *)data)->frames++;
   wl_callback_destroy(callback);
+}
+
+static void wait_frames(struct client *client, struct wl_display *display) {
+  while (client->frames < client->expected_frames) assert(wl_display_dispatch(display) >= 0);
+  assert(client->frames == client->expected_frames);
 }
 
 static int geometry_commands(struct client *client, struct wl_display *display,
@@ -193,7 +198,8 @@ int main(int argc, char **argv) {
     wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
     wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
     wl_surface_commit(surface);
-    assert(wl_display_roundtrip(display) >= 0 && client.frames == maps * 2 && client.releases == maps);
+    client.expected_frames += 2;
+    assert(wl_display_roundtrip(display) >= 0 && client.releases == maps);
     wl_buffer_destroy(buffer);
     wl_surface_commit(surface);
     assert(wl_display_roundtrip(display) >= 0);
@@ -204,6 +210,20 @@ int main(int argc, char **argv) {
       return 0;
     }
     int command = getchar();
+    while (command == 'f' || command == 't') {
+      wait_frames(&client, display);
+      if (command == 't') {
+        for (int i = 0; i < 6; i++) {
+          wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
+          wl_surface_commit(surface);
+          client.expected_frames++;
+          wait_frames(&client, display);
+        }
+      }
+      puts("paced");
+      fflush(stdout);
+      command = getchar();
+    }
     if (client.geometry) command = geometry_commands(&client, display, surface, command);
     if (command == 'd') {
       // Exit with live resources and an uncommitted frame request.
@@ -213,6 +233,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     assert(command == 'u');
+    wait_frames(&client, display);
     wl_surface_attach(surface, NULL, 0, 0);
     wl_surface_commit(surface);
     assert(wl_display_roundtrip(display) >= 0);
@@ -227,7 +248,7 @@ int main(int argc, char **argv) {
   xdg_surface_destroy(role);
   wl_surface_destroy(surface);
   xdg_wm_base_destroy(client.shell);
-  assert(wl_display_roundtrip(display) >= 0 && client.frames == maps * 2 && client.releases == maps);
+  assert(wl_display_roundtrip(display) >= 0 && client.frames == client.expected_frames && client.releases == maps);
   wl_shm_destroy(client.shm);
   wl_compositor_destroy(client.compositor);
   wl_registry_destroy(registry);

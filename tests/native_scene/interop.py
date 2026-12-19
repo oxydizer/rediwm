@@ -1,4 +1,6 @@
 """Exercise production protocol fixtures and real SHM video through parent IPC."""
+import time
+
 from desktop_zoom import wait_for
 from seat import Observer
 from single_pixel import build_client
@@ -63,23 +65,38 @@ def video(launch, runtime, child, ipc, box, binary):
     control_clip(clip, audio=False)
     player = launch([binary, "--hwdec=no", "--paused", "--start", "1.3", clip], WAYLAND_DISPLAY=child)
 
-    def at(seconds):
-        image = reference(clip, seconds, runtime / "reference.png")
-        x, y = image.width // 2, image.height // 2
-        expected = image.getpixel((x, y))[0]
+    def sample():
+        assert player.poll() is None, f"Video exited with {player.returncode}"
+        ipc.wait_for_frame()
+        # The control clip is 320x180 with one flat luma level per frame.
+        pixel = ipc.sample_pixels(box["x"] + 160, box["y"] + 90)["pixels"][0]
+        return tuple((pixel >> shift) & 255 for shift in (0, 8, 16))
 
-        def matches():
-            assert player.poll() is None, f"Video exited with {player.returncode}"
-            ipc.wait_for_frame()
-            pixel = ipc.sample_pixels(box["x"] + x, box["y"] + y)["pixels"][0]
-            return all(abs(((pixel >> shift) & 255) - expected) <= 1 for shift in (0, 8, 16))
-        wait_for(matches, f"missing Video frame at {seconds}s, expected {expected}", timeout=5)
+    def level(seconds):
+        image = reference(clip, seconds, runtime / "reference.png")
+        return image.getpixel((image.width // 2, image.height // 2))[0]
+
+    def at(seconds):
+        expected = level(seconds)
+        wait_for(lambda: all(abs(channel - expected) <= 1 for channel in sample()),
+                 f"missing Video frame at {seconds}s, expected {expected}", timeout=5)
 
     at(1.3)
     ipc.key_down_up(106)  # Right seeks forward five seconds.
     at(6.3)
     ipc.key_down_up(105)
     at(1.3)
+    target = level(3.3)
+    start = time.monotonic()
+    ipc.key_down_up(57)  # Space resumes playback.
+    wait_for(lambda: sample()[0] >= target - 1, "Video failed to advance two seconds", timeout=5)
+    elapsed = time.monotonic() - start
+    assert 1.6 < elapsed < 2.5, f"two seconds of video took {elapsed:.2f}s"
+    ipc.key_down_up(57)
+    time.sleep(0.2)
+    paused = sample()
+    time.sleep(0.4)
+    assert sample() == paused and abs(paused[0] - target) <= 6, paused
     player.terminate()
     player.wait(timeout=5)
-    print("Native Video passed: paused software decode and both seek directions")
+    print(f"Native Video passed: software decode, seeks, pause and 2s playback in {elapsed:.2f}s")

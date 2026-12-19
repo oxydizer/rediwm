@@ -24,7 +24,7 @@ struct nested {
   struct wl_display *display;
   struct wl_event_source *source;
   struct wl_registry *registry;
-  struct wl_callback *sync;
+  struct wl_callback *sync, *frame;
   struct wl_compositor *compositor;
   struct wl_shm *shm;
   struct xdg_wm_base *shell;
@@ -83,6 +83,25 @@ static bool flush(struct nested *nested) {
   return wl_event_source_fd_update(nested->source, mask) == 0;
 }
 
+static void parent_tick(void *data, struct wl_callback *callback, uint32_t time) {
+  struct server *server = data;
+  struct nested *nested = server->nested;
+  wl_callback_destroy(callback);
+  nested->frame = NULL;
+  // A blocked publication must reach the parent before we pace that client.
+  if (!nested->dirty && !nested->closed) frame_ready(server);
+}
+
+static bool request_frame(struct server *server) {
+  struct nested *nested = server->nested;
+  if (!nested->configured || nested->dirty || nested->closed || nested->frame) return true;
+  static const struct wl_callback_listener listener = {.done = parent_tick};
+  nested->frame = wl_surface_frame(nested->surface);
+  if (!nested->frame || wl_callback_add_listener(nested->frame, &listener, server) < 0) return false;
+  wl_surface_commit(nested->surface);
+  return flush(nested);
+}
+
 static bool present(struct server *server) {
   struct nested *nested = server->nested;
   if (nested->closed || !nested->configured) return true;
@@ -102,6 +121,7 @@ static bool present(struct server *server) {
     wl_surface_commit(nested->surface);
     break;
   }
+  if (server->frame_pending && !nested->frame && !nested->dirty) return request_frame(server);
   // Both busy: the Pixman image keeps the latest frame until release.
   return flush(nested);
 }
@@ -227,6 +247,7 @@ static int dispatch(int fd, uint32_t mask, void *data) {
 static bool start(struct server *server) {
   struct nested *nested = server->nested;
   server->publish = present;
+  server->request_frame = request_frame;
   bool initialized = seat_init(server);
   nested->seat = server->seat;
   if (!initialized) return false;
@@ -250,6 +271,7 @@ static bool start(struct server *server) {
 static void finish(struct nested *nested) {
   if (nested->source) wl_event_source_remove(nested->source);
   seat_finish(nested->seat);
+  if (nested->frame) wl_callback_destroy(nested->frame);
   if (nested->sync) wl_callback_destroy(nested->sync);
   if (nested->top) xdg_toplevel_destroy(nested->top);
   if (nested->role) xdg_surface_destroy(nested->role);

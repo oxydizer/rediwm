@@ -9,7 +9,9 @@ static void done(void *data, struct wl_callback *callback, uint32_t time) {
 
 static void checkpoint(struct wl_display *display, const char *name, int command,
                        const int *frames, int expected) {
-  assert(wl_display_roundtrip(display) >= 0 && *frames == expected);
+  assert(wl_display_roundtrip(display) >= 0);
+  while (*frames < expected) assert(wl_display_dispatch(display) >= 0);
+  assert(*frames == expected);
   puts(name);
   fflush(stdout);
   assert(getchar() == command);

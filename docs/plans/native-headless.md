@@ -78,7 +78,11 @@ cleanly. Loss of the parent connection exits with an error.
   content. Integer buffer scales and all eight buffer transforms apply
   at commit, including commits without a new buffer. Drawing and picking
   use logical surface dimensions. Full repaint ignores damage and opaque
-  hints. Frame pacing remains unsupported.
+  hints. Mapped clients share one frame request. Headless uses an
+  on-demand 60 Hz timer. Nested waits for a parent frame callback and
+  holds callbacks while both output buffers are busy with a newer frame
+  waiting. Callback-only commits leave the output image alone. Frame
+  callbacks do not prove presentation.
 * wl_subcompositor v1 supports nested surface trees. Position and stacking
   take effect on parent commit. A synchronized child commit is captured by
   its parent's next commit, including its frame callbacks and any earlier
@@ -105,7 +109,7 @@ cleanly. Loss of the parent connection exits with an error.
 * The local libwayland advertises wl_shm v2 here. Clients can bind v1.
   XRGB8888 and premultiplied ARGB8888 up to 4096 pixels per side are copied
   at commit, then released. Replaced or destroyed pending buffers are
-  discarded. Mapped updates complete queued callbacks when applied.
+  discarded. Buffer release follows copying and is independent of frame pacing.
 * wp_single_pixel_buffer_manager_v1 supplies premultiplied RGBA buffers.
   Pixman uses eight bits per channel. wp_alpha_modifier_v1 applies an
   additional opacity multiplier to both single-pixel and SHM surfaces on
@@ -127,7 +131,7 @@ cleanly. Loss of the parent connection exits with an error.
 2. **Nested output and seat.** Check parent pixels, buffer reuse,
    resize, close and disconnect with independent clients. Exercise input through the
    isolated parent. Calculator covers app kit startup, editing and exit.
-   Video covers software decode and seeking with a separate video
+   Video covers software decode, seeking and playback timing with a separate video
    subsurface. Test more apps and device changes before claiming parity.
    Incremental damage and parent scale changes remain future work.
 3. **Native rendering and DMA-BUF.** Share the production scene pass.

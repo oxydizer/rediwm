@@ -206,7 +206,9 @@ ldd zig-out/native-scene/rediwm-native-headless
 **Opt-in native nested output.** Run `make -C tests/native_scene nested`
 to repeat the pixel checks through a separate native headless parent.
 The suite also pauses the parent to hold buffers, checks explicit socket
-selection and verifies teardown on parent loss. Audit the nested build
+selection and verifies teardown on parent loss. Six chained frame callbacks
+must be paced without replacing the snapshot. With the parent stopped,
+roundtrips and releases continue while frame callbacks wait. Audit the nested build
 with the same commands above using `make -B -C src/native nested` and
 `zig-out/native-scene/rediwm-native-nested`.
 
@@ -235,7 +237,8 @@ Pillow, FFmpeg with libx264 and the production single-pixel fixture's
 protocol XML. This runs the same fixture against the native socket and
 checks colors after switching buffer types, changing opacity and resizing.
 It also drives RediWM Video with a silent generated clip and compares paused
-frames before and after seeking with FFmpeg's reference pixels.
+frames before and after seeking with FFmpeg's reference pixels. It times
+two seconds of playback and checks that the frame stays put after pause.
 
 On Linux with Bubblewrap, readelf, ldd and user namespaces available, run
 `make -C tests/native_scene isolated` to repeat the outer test with the

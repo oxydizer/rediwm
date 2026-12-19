@@ -61,7 +61,7 @@ static void discard(struct update *update) {
   if (!update) return;
   struct placement *position, *next;
   wl_list_for_each_safe(position, next, &update->placements, link) drop_placement(position);
-  finish_frames(&update->frames, false);
+  discard_frames(&update->frames);
   if (update->image) pixman_image_unref(update->image);
   pixman_region32_fini(&update->input);
   free(update);
@@ -148,10 +148,7 @@ static bool apply(struct surface *surface, struct update *update) {
 static void present(struct server *server, bool dirty) {
   if (dirty) repaint(server);
   else if (server->sync_focus) server->sync_focus(server->seat);
-  if (server->failed || !server->publish) return;
-  struct surface *surface;
-  wl_list_for_each(surface, &server->stack, stack_link)
-    if (!wl_list_empty(&surface->committed_frames)) finish_frames(&surface->committed_frames, true);
+  if (!dirty) schedule_callbacks(server);
 }
 
 void tree_commit(struct surface *surface, bool dirty) {

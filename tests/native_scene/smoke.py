@@ -100,6 +100,17 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         subprocess.run(["wayland-info"], env=env, check=True, timeout=5)
     first = launch("client", "mapped", "base")
     check(path, base=True)
+    send(first, "f")
+    expect(first, "paced")
+    # Six callback-only commits must follow the headless parent's refresh
+    # cadence and must not replace the snapshot, even through a nested child.
+    before = path.stat()
+    start = time.monotonic()
+    send(first, "t")
+    expect(first, "paced")
+    assert time.monotonic() - start >= 0.06, "callbacks completed without pacing"
+    after = path.stat()
+    assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
     if nested:
         # Hold both parent buffers. Child roundtrips must still complete and
         # the overlay must reach the parent on release without a new commit.
@@ -109,8 +120,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
             send(first, command)
             expect(first, message)
     second = launch("client", "mapped", "overlay")
+    send(second, "f")
     if nested:
+        assert not select.select([second.stdout], [], [], 0.1)[0], "child ignored stopped parent"
         outer.send_signal(signal.SIGCONT)
+    expect(second, "paced")
     check(path, base=True, overlay=True)
     send(second, "u")
     expect(second, "unmapped")

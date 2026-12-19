@@ -109,7 +109,7 @@ void repaint(struct server *server) {
     perror("publish native output");
     server->failed = 1;
     wl_display_terminate(server->display);
-  }
+  } else schedule_callbacks(server);
 }
 
 static void reset_role(struct surface *surface) {
@@ -163,12 +163,51 @@ static void frame(struct wl_client *client, struct wl_resource *resource, uint32
   wl_list_insert(surface->frames.prev, wl_resource_get_link(callback));
 }
 
-void finish_frames(struct wl_list *frames, bool presented) {
-  uint32_t time = frame_time_ms();
+static void finish_frames(struct wl_list *frames, bool presented, uint32_t time) {
   while (!wl_list_empty(frames)) {
     struct wl_resource *callback = wl_resource_from_link(frames->next);
     if (presented) wl_callback_send_done(callback, time);
     wl_resource_destroy(callback);
+  }
+}
+
+void discard_frames(struct wl_list *frames) {
+  finish_frames(frames, false, 0);
+}
+
+void frame_ready(struct server *server) {
+  server->frame_pending = false;
+  uint32_t time = frame_time_ms();
+  struct surface *surface;
+  wl_list_for_each(surface, &server->stack, stack_link)
+    finish_frames(&surface->committed_frames, true, time);
+}
+
+static int headless_tick(void *data) {
+  frame_ready(data);
+  return 0;
+}
+
+// Round up to the next 60 Hz boundary. A callback-only commit neither
+// republishes the image nor starts a recurring timer.
+static bool request_tick(struct server *server) {
+  enum { ticks_per_second = 60, ms_per_second = 1000 };
+  uint32_t phase = (frame_time_ms() % ms_per_second) * ticks_per_second % ms_per_second;
+  int delay = (ms_per_second - phase + ticks_per_second - 1) / ticks_per_second;
+  return wl_event_source_timer_update(server->frame_timer, delay) == 0;
+}
+
+void schedule_callbacks(struct server *server) {
+  if (!server->publish || server->failed || server->frame_pending) return;
+  struct surface *surface;
+  wl_list_for_each(surface, &server->stack, stack_link) {
+    if (wl_list_empty(&surface->committed_frames)) continue;
+    server->frame_pending = true;
+    if (!server->request_frame(server)) {
+      server->failed = 1;
+      wl_display_terminate(server->display);
+    }
+    return;
   }
 }
 
@@ -239,8 +278,8 @@ static void resource_gone(struct wl_resource *resource) {
     surface->viewport = NULL;
     surface->base = NULL;
     clear_pending(surface);
-    finish_frames(&surface->frames, false);
-    finish_frames(&surface->committed_frames, false);
+    discard_frames(&surface->frames);
+    discard_frames(&surface->committed_frames);
     tree_destroy(surface);
   }
   if (resource == surface->top) surface->top = NULL;
@@ -478,8 +517,12 @@ int run_server(const char *socket, struct nested *nested,
   struct wl_event_loop *loop = wl_display_get_event_loop(server.display);
   struct wl_event_source *term = wl_event_loop_add_signal(loop, SIGTERM, stop, server.display);
   struct wl_event_source *interrupt = wl_event_loop_add_signal(loop, SIGINT, stop, server.display);
+  if (!nested) {
+    server.request_frame = request_tick;
+    server.frame_timer = wl_event_loop_add_timer(loop, headless_tick, &server);
+  }
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
-  if (!term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
+  if ((!nested && !server.frame_timer) || !term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
       !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
@@ -503,6 +546,7 @@ int run_server(const char *socket, struct nested *nested,
     if (nested) finish(nested);
     else unlink(server.path);
   }
+  if (server.frame_timer) wl_event_source_remove(server.frame_timer);
   if (interrupt) wl_event_source_remove(interrupt);
   if (term) wl_event_source_remove(term);
   wl_display_destroy(server.display);

@@ -15,6 +15,9 @@ struct server {
   struct seat *seat;
   void (*sync_focus)(struct seat *);
   bool (*publish)(struct server *);
+  bool (*request_frame)(struct server *);
+  struct wl_event_source *frame_timer;
+  bool frame_pending;
 };
 
 void output_resized(struct server *server);
@@ -70,7 +73,9 @@ void tree_init(struct surface *surface);
 void tree_destroy(struct surface *surface);
 void tree_commit(struct surface *surface, bool dirty);
 void tree_stack(struct server *server);
-void finish_frames(struct wl_list *frames, bool presented);
+void discard_frames(struct wl_list *frames);
+void schedule_callbacks(struct server *server);
+void frame_ready(struct server *server);
 
 struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
                                     const struct wl_interface *interface,
