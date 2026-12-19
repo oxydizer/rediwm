@@ -213,3 +213,76 @@ void observe_membership(struct wl_surface *surface, struct wl_output *output) {
   assert(output);
   wl_surface_add_listener(surface, &listener, output);
 }
+
+// Raw surface drop target. The sender is the shared desktop transfer fixture.
+static void drop_type(void *data, struct wl_data_offer *offer, const char *name) {
+  struct drop_target *target = data;
+  if (!strcmp(name, "text/uri-list")) target->uris = true;
+}
+
+static void drop_actions(void *data, struct wl_data_offer *offer, uint32_t actions) {
+  assert(actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+}
+
+static void drop_action(void *data, struct wl_data_offer *offer, uint32_t action) {
+  printf("drop-action %u\n", action);
+}
+
+static void offered(void *data, struct wl_data_device *device, struct wl_data_offer *offer) {
+  static const struct wl_data_offer_listener listener = {
+      .offer = drop_type, .source_actions = drop_actions, .action = drop_action};
+  struct drop_target *target = data;
+  target->uris = false;
+  wl_data_offer_add_listener(offer, &listener, data);
+}
+
+static void drop_enter(void *data, struct wl_data_device *device, uint32_t serial,
+                       struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *offer) {
+  struct drop_target *target = data;
+  assert(offer && target->uris);
+  target->offer = offer;
+  wl_data_offer_accept(offer, serial, "text/uri-list");
+  wl_data_offer_set_actions(offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+  printf("drop-enter %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
+
+static void drop_leave(void *data, struct wl_data_device *device) {
+  struct drop_target *target = data;
+  if (target->offer) wl_data_offer_destroy(target->offer);
+  target->offer = NULL;
+  puts("drop-leave");
+}
+
+static void drop_motion(void *data, struct wl_data_device *device, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+  printf("drop-motion %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
+
+static void drop(void *data, struct wl_data_device *device) {
+  struct drop_target *target = data;
+  int fds[2];
+  assert(pipe(fds) == 0);
+  wl_data_offer_receive(target->offer, "text/uri-list", fds[1]);
+  close(fds[1]);
+  assert(wl_display_flush(target->display) >= 0);
+  char payload[512];
+  ssize_t count = read(fds[0], payload, sizeof payload - 1);
+  assert(count > 0);
+  close(fds[0]);
+  assert(count >= 2 && payload[count - 2] == '\r' && payload[count - 1] == '\n');
+  payload[count - 2] = 0;
+  printf("drop-data %s\n", payload);
+  wl_data_offer_finish(target->offer);
+}
+
+static void selection(void *data, struct wl_data_device *device, struct wl_data_offer *offer) {
+  if (offer) wl_data_offer_destroy(offer);
+}
+
+void observe_drop(struct drop_target *target, struct wl_display *display, struct wl_seat *seat,
+                  struct wl_data_device_manager *manager) {
+  static const struct wl_data_device_listener listener = {
+    .data_offer = offered, .enter = drop_enter, .motion = drop_motion, .leave = drop_leave,
+    .drop = drop, .selection = selection};
+  target->display = display;
+  wl_data_device_add_listener(wl_data_device_manager_get_data_device(manager, seat), &listener, target);
+}

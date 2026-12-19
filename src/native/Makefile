@@ -71,8 +71,9 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_sources := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o $(out)/cursor.o $(out)/touch.o
+nested_sources := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o
 nested_objects := $(nested_sources) $(out)/cursor-shape.o $(out)/tablet.o
+$(out)/clipboard.o $(out)/drag.o $(out)/seat.o: drag.h
 $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 .PHONY: nested
 nested: $(out)/rediwm-native-nested

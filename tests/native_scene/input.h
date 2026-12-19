@@ -19,3 +19,11 @@ struct window_observer {
 void observe_input(struct wl_registry *registry, uint32_t global, uint32_t version, struct window_observer *window);
 struct wl_output *observe_output(struct wl_registry *registry, uint32_t global, uint32_t version);
 void observe_membership(struct wl_surface *surface, struct wl_output *output);
+
+struct drop_target {
+  struct wl_display *display;
+  struct wl_data_offer *offer;
+  bool uris;
+};
+
+void observe_drop(struct drop_target *, struct wl_display *, struct wl_seat *, struct wl_data_device_manager *);

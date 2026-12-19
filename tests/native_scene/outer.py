@@ -161,6 +161,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     print("Calculator passed: paint, digit, clear and Ctrl+Q")
     if "--interop" in sys.argv[2:]:
         import interop
+        interop.drop(launch, root, child, ipc, box, out)
         interop.popups(launch, root, child, ipc, box, identity if desktop_binary else None)
         interop.presentation(launch, root, child, out)
         interop.pixels(launch, root, child, ipc, box)

@@ -12,9 +12,15 @@ static void source_send(void *d, struct wl_data_source *s, const char *mime, int
     assert(write(fd,payload,strlen(payload))==(ssize_t)strlen(payload));
     close(fd);puts("transfer-sent");
 }
-static void source_cancel(void *d, struct wl_data_source *s) {(void)d;wl_data_source_destroy(s);}
+static void source_cancel(void *d, struct wl_data_source *s) {
+    if (d) wl_surface_destroy(d);
+    wl_data_source_destroy(s);
+}
 static void source_drop(void *d, struct wl_data_source *s) {(void)d;(void)s;}
-static void source_finish(void *d, struct wl_data_source *s) {(void)d;puts("transfer-finished");wl_data_source_destroy(s);}
+static void source_finish(void *d, struct wl_data_source *s) {
+    puts("transfer-finished");
+    source_cancel(d, s);
+}
 static void source_action(void *d, struct wl_data_source *s, uint32_t action) {(void)d;(void)s;(void)action;}
 static const struct wl_data_source_listener source_listener={source_target,source_send,source_cancel,source_drop,source_finish,source_action};
 static void transfer_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t b, uint32_t state) {
@@ -28,7 +34,16 @@ static void transfer_button(void *d, struct wl_pointer *p, uint32_t serial, uint
         if(native && !strcmp(native,"1"))
             wl_data_source_offer(source,"application/x-rediwm-file-transfer");
         wl_data_source_set_actions(source,WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY|WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
-        wl_data_device_start_drag(data_device,source,surface,NULL,serial);
+        struct wl_surface *icon = NULL;
+        if (getenv("REDIWM_TEST_DRAG_ICON")) {
+            icon = wl_compositor_create_surface(compositor);
+            wl_data_source_set_user_data(source, icon);
+        }
+        wl_data_device_start_drag(data_device,source,surface,icon,serial);
+        if (icon) {
+            paint(icon, 12, 8, 0xffcc3388);
+            wl_surface_commit(icon);
+        }
     }else wl_data_device_set_selection(data_device,source,serial);
 }
 static const struct wl_pointer_listener transfer_pointer={.enter=pointer_enter,.leave=pointer_leave,.motion=pointer_motion,.button=transfer_button,.axis=pointer_axis,.frame=pointer_frame,.axis_source=pointer_source,.axis_stop=pointer_stop,.axis_discrete=pointer_discrete};

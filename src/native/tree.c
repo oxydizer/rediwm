@@ -84,6 +84,7 @@ struct surface *surface_at(struct server *server, wl_fixed_t x, wl_fixed_t y, wl
   wl_list_for_each_reverse(view, &server->stack, link) {
     if (!view->on_output) continue;
     if (view->surface) {
+      if (view->surface->root == server->drag_icon && server->drag_icon) continue;
       if (surface_local(view->surface, x, y, false, sx, sy)) return view->surface;
     } else if (rediwm_snap_contains(view->box, wl_fixed_to_double(x), wl_fixed_to_double(y))) return NULL;
   }
@@ -93,7 +94,7 @@ struct surface *surface_at(struct server *server, wl_fixed_t x, wl_fixed_t y, wl
 static void map_content(struct surface *surface) {
   // A newly created child remains detached until its parent's commit,
   // even when its own buffer has already been applied in desync mode.
-  bool attached = surface->top || surface->tree->node.parent != &surface->server->scene->tree;
+  bool attached = surface->top || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
   bool enabled = surface->base && surface->visual.buffer->image && attached && !surface->minimized;
   if (enabled && !surface->tree->node.enabled && surface->top) {
     surface->map_id = ++surface->server->newest_window;
@@ -425,7 +426,7 @@ static void get_subsurface(struct wl_client *client, struct wl_resource *manager
     .place_below = place_below, .set_sync = set_sync, .set_desync = set_desync};
   struct surface *surface = wl_resource_get_user_data(base);
   struct surface *parent = wl_resource_get_user_data(parent_base);
-  if (surface->role || surface->cursor_role || surface->constructed || surface->subsurface)
+  if (surface->role || surface->cursor_role || surface->drag_role || surface->constructed || surface->subsurface)
     return wl_resource_post_error(manager, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface already has role");
   for (struct surface *ancestor = parent; ancestor; ancestor = ancestor->parent)
     if (ancestor == surface)

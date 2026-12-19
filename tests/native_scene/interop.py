@@ -335,3 +335,52 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
     observer.process.terminate()
     observer.process.wait(timeout=5)
     print("Native popups passed: overhang, nested picking, slide, unmap and dismissal")
+
+
+def drop(launch, runtime, child, ipc, box, out):
+    from video_controls import make_drop_sender
+    directory = runtime / "drag"
+    directory.mkdir()
+    uri = (directory / "two words.txt").as_uri()
+    sender = Observer(launch([make_drop_sender(directory)], WAYLAND_DISPLAY=child,
+                             REDIWM_TEST_DRAG_ICON="1", REDIWM_TEST_TRANSFER=uri + "\r\n"))
+    _, width, height = sender.expect("configure").split()
+    receiver = Observer(launch([out / "client", "interactive"], WAYLAND_DISPLAY=child))
+    receiver.expect("mapped")
+    # Pick the exposed lower right of the raw sender, away from its
+    # subsurface. The receiving SHM fixture attaches a 4x3 image at (40,40).
+    sx = box["x"] + int(width) * 3 // 4
+    sy = box["y"] + int(height) * 3 // 4
+    x, y = box["x"] + 40, box["y"] + 40
+    primary = 0x110
+
+    def icon_visible():
+        # The source supplies a 12x8 icon with zero offset. Sample beyond
+        # the raw receiver but within the icon attached to the last motion.
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(x + 8, y + 5)["pixels"] == [0xffcc3388]
+
+    for cancel in (True, False):
+        ipc.move_cursor(sx, sy)
+        sender.expect("enter main")
+        ipc.pointer_button(primary, True)
+        ipc.move_cursor(x + 1, y + 1)
+        receiver.expect("drop-enter 1 1")
+        receiver.expect("drop-action 1")
+        ipc.move_cursor(x + 2, y + 1)
+        receiver.expect("drop-motion 2 1")
+        wait_for(icon_visible, "drag icon did not follow motion")
+        if cancel:
+            ipc.key_down_up(1)
+            receiver.expect("drop-leave")
+            assert not any(event.startswith("drop-data") for event in receiver.events)
+        ipc.pointer_button(primary, False)
+        wait_for(lambda: not icon_visible(), "drag icon survived cancellation or release")
+    receiver.expect("drop-data " + uri)
+    receiver.expect("drop-leave")
+    sender.expect("transfer-sent")
+    sender.expect("transfer-finished")
+    for peer in (receiver, sender):
+        peer.process.terminate()
+        peer.process.wait(timeout=5)
+    print("Native drag passed: cancellation, copy negotiation, URI transfer and finish")

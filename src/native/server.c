@@ -149,6 +149,7 @@ void repaint(struct server *server) {
   struct surface *surface;
   popup_refresh(server);
   desktop_order(server);
+  if (server->drag_icon) rediwm_node_raise_to_top(&server->drag_icon->tree->node);
   tree_stack(server);
   wl_list_for_each(surface, &server->surfaces, link)
     if (!surface->root) membership(&surface->visual, false);
@@ -337,6 +338,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
 void resource_gone(struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (resource == surface->base) {
+    if (surface->server->drag_icon == surface) surface->server->drag_icon = NULL;
     if (surface->alpha_modifier) wl_resource_set_user_data(surface->alpha_modifier, NULL);
     if (surface->visual.mask) pixman_image_unref(surface->visual.mask);
     surface->visual.mask = NULL;
@@ -493,7 +495,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
       .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = get_popup,
       .set_window_geometry = window_geometry, .ack_configure = window_ack};
   struct surface *surface = wl_resource_get_user_data(base);
-  if (surface->role || surface->cursor_role || surface->was_child || surface->visual.buffer->image || surface->pending)
+  if (surface->role || surface->cursor_role || surface->drag_role || surface->was_child || surface->visual.buffer->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
   surface->role = create_version(client, id, wl_resource_get_version(resource),
                                  &xdg_surface_interface, &requests, surface, resource_gone);

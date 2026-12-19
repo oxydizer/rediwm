@@ -14,6 +14,8 @@
 struct client {
   struct wl_compositor *compositor;
   struct wl_shm *shm;
+  struct wl_data_device_manager *devices;
+  struct drop_target target;
   struct wl_subcompositor *subcompositor;
   struct wp_viewporter *viewporter;
   struct wl_output *output;
@@ -29,6 +31,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   struct client *client = data;
   if (!strcmp(interface, "wl_compositor"))
     client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, client->geometry ? 4 : 1);
+  if (client->interactive && !strcmp(interface, "wl_data_device_manager"))
+    client->devices = wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
   if (client->interactive && !strcmp(interface, "wp_cursor_shape_manager_v1"))
     client->window.shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
   if (client->observe && !strcmp(interface, "wl_output"))
@@ -176,7 +180,8 @@ int main(int argc, char **argv) {
   xdg_toplevel_set_app_id(top, "sample");
   xdg_toplevel_set_min_size(top, 1, 1);
   if (interactive) {
-    assert(client.viewporter && client.window.seat);
+    assert(client.viewporter && client.window.seat && client.devices);
+    observe_drop(&client.target, display, client.window.seat, client.devices);
     client.window.surface = surface;
     client.window.top = top;
     client.window.viewport = wp_viewporter_get_viewport(client.viewporter, surface);

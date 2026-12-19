@@ -5,6 +5,7 @@
 #include <wayland-client.h>
 #include <wayland-server-protocol.h>
 #include "seat.h"
+#include "drag.h"
 #include "desktop.h"
 #include "xdg-client.h"
 #include <math.h>
@@ -86,6 +87,11 @@ static void hover(struct seat *seat, struct surface *target) {
     if (owns(resource, target)) pointer_enter(seat, resource, enter);
 }
 
+void seat_begin_drag(struct seat *seat) {
+  seat->press_serial = 0;
+  hover(seat, NULL);
+}
+
 static void send_modifiers(struct seat *seat, struct wl_resource *resource, uint32_t event) {
   wl_keyboard_send_modifiers(resource, event, seat->depressed, seat->latched, seat->locked, seat->group);
 }
@@ -137,6 +143,7 @@ static void focus(struct seat *seat, struct surface *target) {
 
 static void sync_focus(struct seat *seat) {
   touch_sync(&seat->touch);
+  drag_sync(seat);
   if (seat->grab.target && !mapped(seat->grab.target)) seat->grab.target = NULL;
   // A disappearing grab owner must not redirect its releases to a sibling.
   seat->panel_hover = desktop_panel_motion(seat->server, wl_fixed_to_double(seat->x),
@@ -271,6 +278,7 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial
   struct seat *seat = data;
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
   seat->cursor.inside = false;
+  drag_cancel(seat);
   seat->inside = false;
   end_grab(seat, true);
   seat->press_serial = 0;
@@ -286,8 +294,20 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial
 void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
+  int dx = wl_fixed_to_int(x) - wl_fixed_to_int(seat->x);
+  int dy = wl_fixed_to_int(y) - wl_fixed_to_int(seat->y);
   seat->x = x;
   seat->y = y;
+  if (seat->transfer) {
+    drag_motion(seat, time);
+    if (seat->server->drag_icon) {
+      struct rediwm_node *node = &seat->server->drag_icon->tree->node;
+      rediwm_node_set_position(node, rediwm_node_coordinate((int64_t)node->x + dx),
+                               rediwm_node_coordinate((int64_t)node->y + dy));
+      repaint(seat->server);
+    }
+    return;
+  }
   if (seat->grab.target) return drag(seat);
   struct surface *previous = seat->hover;
   sync_focus(seat);
@@ -343,6 +363,13 @@ void seat_button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
   struct seat *seat = data;
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
   bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+  if (seat->transfer) {
+    if (pressed) seat->buttons++;
+    else if (seat->buttons) seat->buttons--;
+    if (!seat->buttons) drag_release(seat);
+    sync_focus(seat);
+    return;
+  }
   struct surface *popup = grab_root(seat);
   if (seat->dismiss_grab || (popup && pressed && !seat->buttons && !seat->hover)) {
     if (pressed) seat->buttons++;
@@ -496,6 +523,7 @@ static void keyboard_out(void *data, struct wl_keyboard *keyboard, uint32_t pare
                          struct wl_surface *surface) {
   struct seat *seat = data;
   seat->active = false;
+  drag_cancel(seat);
   struct surface *popup = grab_root(seat);
   if (popup) popup_dismiss(popup);
   seat->consumed_escape = false;
@@ -510,9 +538,12 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
   struct seat *seat = data;
   if (!seat->active) return;
   enum { EVDEV_ESCAPE = 1 };
-  if (code == EVDEV_ESCAPE && (seat->grab.target || seat->consumed_escape)) {
+  if (code == EVDEV_ESCAPE && (seat->grab.target || seat->transfer || seat->consumed_escape)) {
     seat->consumed_escape = state == WL_KEYBOARD_KEY_STATE_PRESSED;
-    if (seat->consumed_escape) end_grab(seat, true);
+    if (seat->consumed_escape) {
+      drag_cancel(seat);
+      end_grab(seat, true);
+    }
     return;
   }
   const struct desktop_host *host = seat->server->desktop_input;

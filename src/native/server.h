@@ -21,6 +21,7 @@ struct server {
   uint64_t newest_window, windows_revision, focused_window, launched_window;
   struct rediwm_snap work_area;
   struct seat *seat;
+  struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
   bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
@@ -86,7 +87,7 @@ struct surface {
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id;
-  bool attached, constructed, blocked, cursor_role;
+  bool attached, constructed, blocked, cursor_role, drag_role;
   void (*cursor_commit)(struct surface *, int32_t dx, int32_t dy);
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;

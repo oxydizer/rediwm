@@ -209,6 +209,7 @@ void desktop_order(struct server *server) {
   wl_list_for_each_reverse(node, &server->scene->tree.children, link) {
     if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
     struct surface *surface = node->data;
+    if (surface && surface->drag_role) continue;
     if (surface && surface->top && window_fullscreen(surface)) visible = false;
     break;
   }

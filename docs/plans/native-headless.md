@@ -203,7 +203,11 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   button serial. Offers expire on focus or selection changes. The sender
   writes directly to the receiver's descriptor. There is no parent
   clipboard bridge, history or persistence after the source exits.
-  Client drag-and-drop requests are canceled.
+  Pointer drags require the press on the origin surface. The seat picks
+  targets through the scene, skipping the icon, and negotiates actions
+  and MIME types on a per-target offer. Release hands the offer to the
+  destination until finish. Escape and parent focus loss cancel the grab.
+  Direct touch drags and drops on shell controls remain outstanding.
 * The local libwayland advertises wl_shm v2 here. Clients can bind v1.
   XRGB8888 and premultiplied ARGB8888 up to 4096 pixels per side are copied
   at commit, then released. Replaced or destroyed pending buffers are

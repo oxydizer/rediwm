@@ -3,23 +3,17 @@
 #define _POSIX_C_SOURCE 200809L
 #include "clipboard.h"
 #include "seat.h"
+#include "drag.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <wayland-server-protocol.h>
 
-struct selection_source {
-  struct clipboard *clipboard;
-  struct wl_resource *resource;
-  struct wl_array types;
-  bool used, drag;
-};
-
 static void unlink_resource(struct wl_resource *resource) {
   wl_list_remove(wl_resource_get_link(resource));
 }
 
-static bool advertised(struct selection_source *source, const char *mime) {
+bool source_advertised(struct data_source *source, const char *mime) {
   char **type;
   wl_array_for_each(type, &source->types)
     if (!strcmp(*type, mime)) return true;
@@ -28,8 +22,11 @@ static bool advertised(struct selection_source *source, const char *mime) {
 
 static void receive(struct wl_client *client, struct wl_resource *offer, const char *mime, int32_t fd) {
   struct clipboard *clipboard = wl_resource_get_user_data(offer);
-  if (clipboard && clipboard->focus == client && clipboard->source && advertised(clipboard->source, mime))
-    wl_data_source_send_send(clipboard->source->resource, mime, fd);
+  source_send(clipboard && clipboard->focus == client ? clipboard->source : NULL, mime, fd);
+}
+
+void source_send(struct data_source *source, const char *mime, int32_t fd) {
+  if (source && source_advertised(source, mime)) wl_data_source_send_send(source->resource, mime, fd);
   close(fd);
 }
 
@@ -45,19 +42,31 @@ static void offer_actions(struct wl_client *client, struct wl_resource *offer, u
   wl_resource_post_error(offer, WL_DATA_OFFER_ERROR_INVALID_OFFER, "selection has no drag actions");
 }
 
+struct wl_resource *source_offer(struct data_source *source, struct wl_resource *device,
+                                 const struct wl_data_offer_interface *requests, void *owner,
+                                 wl_resource_destroy_func_t gone) {
+  struct wl_client *client = wl_resource_get_client(device);
+  struct wl_resource *offer = wl_resource_create(client, &wl_data_offer_interface, wl_resource_get_version(device), 0);
+  if (!offer) {
+    wl_client_post_no_memory(client);
+    return NULL;
+  }
+  wl_resource_set_implementation(offer, requests, owner, gone);
+  wl_data_device_send_data_offer(device, offer);
+  char **type;
+  wl_array_for_each(type, &source->types) wl_data_offer_send_offer(offer, *type);
+  return offer;
+}
+
 static void send_selection(struct clipboard *clipboard, struct wl_resource *device) {
   static const struct wl_data_offer_interface requests = {
     .accept = accept, .receive = receive, .destroy = destroy_request, .finish = finish, .set_actions = offer_actions};
   struct wl_client *client = wl_resource_get_client(device);
   if (client != clipboard->focus) return;
   if (!clipboard->source) return wl_data_device_send_selection(device, NULL);
-  struct wl_resource *offer = wl_resource_create(client, &wl_data_offer_interface, wl_resource_get_version(device), 0);
-  if (!offer) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(offer, &requests, clipboard, unlink_resource);
+  struct wl_resource *offer = source_offer(clipboard->source, device, &requests, clipboard, unlink_resource);
+  if (!offer) return;
   wl_list_insert(&clipboard->offers, wl_resource_get_link(offer));
-  wl_data_device_send_data_offer(device, offer);
-  char **type;
-  wl_array_for_each(type, &clipboard->source->types) wl_data_offer_send_offer(offer, *type);
   wl_data_device_send_selection(device, offer);
 }
 
@@ -81,7 +90,8 @@ void clipboard_focus(struct clipboard *clipboard, struct wl_client *client) {
 }
 
 static void source_gone(struct wl_resource *resource) {
-  struct selection_source *source = wl_resource_get_user_data(resource);
+  struct data_source *source = wl_resource_get_user_data(resource);
+  drag_source_gone(source);
   if (source->clipboard->source == source) {
     source->clipboard->source = NULL;
     publish(source->clipboard);
@@ -93,8 +103,8 @@ static void source_gone(struct wl_resource *resource) {
 }
 
 static void add_type(struct wl_client *client, struct wl_resource *resource, const char *mime) {
-  struct selection_source *source = wl_resource_get_user_data(resource);
-  if (source->used || advertised(source, mime)) return;
+  struct data_source *source = wl_resource_get_user_data(resource);
+  if (source->used || source_advertised(source, mime)) return;
   char *copy = strdup(mime);
   if (!copy) return wl_client_post_no_memory(client);
   char **type = wl_array_add(&source->types, sizeof *type);
@@ -106,20 +116,21 @@ static void add_type(struct wl_client *client, struct wl_resource *resource, con
 }
 
 static void source_actions(struct wl_client *client, struct wl_resource *resource, uint32_t actions) {
-  struct selection_source *source = wl_resource_get_user_data(resource);
+  struct data_source *source = wl_resource_get_user_data(resource);
   const uint32_t supported = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY |
       WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE | WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
   if (actions & ~supported)
     return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_ACTION_MASK, "unknown drag action");
-  if (source->used || source->drag)
+  if (source->used || source->actions_set)
     return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "source already configured");
-  source->drag = true;
+  source->actions_set = true;
+  source->actions = actions;
 }
 
 static void create_source(struct wl_client *client, struct wl_resource *manager, uint32_t id) {
   static const struct wl_data_source_interface requests = {
     .offer = add_type, .destroy = destroy_request, .set_actions = source_actions};
-  struct selection_source *source = calloc(1, sizeof *source);
+  struct data_source *source = calloc(1, sizeof *source);
   if (!source) return wl_client_post_no_memory(client);
   source->resource = wl_resource_create(client, &wl_data_source_interface, wl_resource_get_version(manager), id);
   if (!source->resource) {
@@ -127,6 +138,7 @@ static void create_source(struct wl_client *client, struct wl_resource *manager,
     return wl_client_post_no_memory(client);
   }
   source->clipboard = wl_resource_get_user_data(manager);
+  source->actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
   wl_array_init(&source->types);
   wl_resource_set_implementation(source->resource, &requests, source, source_gone);
 }
@@ -134,11 +146,11 @@ static void create_source(struct wl_client *client, struct wl_resource *manager,
 static void set_selection(struct wl_client *client, struct wl_resource *device,
                           struct wl_resource *resource, uint32_t serial) {
   struct clipboard *clipboard = wl_resource_get_user_data(device);
-  struct selection_source *source = resource ? wl_resource_get_user_data(resource) : NULL;
+  struct data_source *source = resource ? wl_resource_get_user_data(resource) : NULL;
   // GTK 3 repeats set_selection after announcing SAVE_TARGETS. The
   // current source already owns the selection. Do not cancel or regrant it.
   if (source && source == clipboard->source) return;
-  if (source && (source->used || source->drag))
+  if (source && (source->used || source->actions_set))
     return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "selection source already used");
   if (source) source->used = true;
   if (client != clipboard->focus || !seat_take_serial(clipboard->seat, client, serial)) {
@@ -150,14 +162,9 @@ static void set_selection(struct wl_client *client, struct wl_resource *device,
   publish(clipboard);
 }
 
-static void start_drag(struct wl_client *client, struct wl_resource *device, struct wl_resource *resource,
-                       struct wl_resource *origin, struct wl_resource *icon, uint32_t serial) {
-  if (!resource) return;
-  struct selection_source *source = wl_resource_get_user_data(resource);
-  if (source->used)
-    return wl_resource_post_error(resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE, "source already used");
-  source->used = true;
-  wl_data_source_send_cancelled(resource);
+static void device_gone(struct wl_resource *device) {
+  drag_device_gone(wl_resource_get_user_data(device), device);
+  unlink_resource(device);
 }
 
 static void get_device(struct wl_client *client, struct wl_resource *manager, uint32_t id, struct wl_resource *seat) {
@@ -166,7 +173,7 @@ static void get_device(struct wl_client *client, struct wl_resource *manager, ui
   struct clipboard *clipboard = wl_resource_get_user_data(manager);
   struct wl_resource *device = wl_resource_create(client, &wl_data_device_interface, wl_resource_get_version(manager), id);
   if (!device) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(device, &requests, clipboard, unlink_resource);
+  wl_resource_set_implementation(device, &requests, clipboard, device_gone);
   wl_list_insert(&clipboard->devices, wl_resource_get_link(device));
   send_selection(clipboard, device);
 }

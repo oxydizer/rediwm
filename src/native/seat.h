@@ -26,6 +26,7 @@ struct seat {
   uint32_t press_serial;
   wl_fixed_t press_x, press_y;
   struct grab grab;
+  struct data_drag *transfer;
   bool consumed_escape;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
