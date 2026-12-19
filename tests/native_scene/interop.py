@@ -95,6 +95,19 @@ def video(launch, runtime, child, ipc, box, binary):
     at(6.3)
     ipc.key_down_up(105)
     at(1.3)
+    # A point outside the original 320x180 video is covered only while
+    # fullscreen. Sample the output center to avoid the letterbox bars.
+    def center():
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)["pixels"][0]
+
+    outside = center()
+    expected = level(1.3)
+    ipc.key_down_up(33)  # F
+    wait_for(lambda: abs((center() & 255) - expected) <= 1, "fullscreen did not fill output", timeout=5)
+    ipc.key_down_up(1)  # Escape
+    wait_for(lambda: center() == outside, "Video did not restore its original bounds", timeout=5)
+    at(1.3)
     target = level(3.3)
     start = time.monotonic()
     ipc.key_down_up(57)  # Space resumes playback.

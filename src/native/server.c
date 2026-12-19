@@ -27,6 +27,10 @@ static void send_mode(struct server *server, struct wl_resource *output) {
 void output_resized(struct server *server) {
   struct wl_resource *output;
   wl_resource_for_each(output, &server->output_bindings) send_mode(server, output);
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link)
+    if (surface->top && surface->phase != INITIAL && (surface->maximized || surface->fullscreen))
+      window_configure(surface);
 }
 
 static void output_gone(struct wl_resource *resource) {
@@ -150,6 +154,8 @@ static void reset_role(struct surface *surface) {
   wl_array_init(&surface->serials);
   surface->phase = INITIAL;
   surface->pending_window = surface->window = (struct window_state){0};
+  surface->restore = (struct rediwm_snap){0};
+  surface->maximized = surface->fullscreen = false;
   free(surface->app_id);
   surface->app_id = NULL;
 }
@@ -271,6 +277,10 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
 #ifdef REDIWM_NATIVE_GLES
   if (!timeline_validate(surface)) return;
 #endif
+  const struct size_limits *limits = &surface->pending_window.limits;
+  if (surface->top && ((limits->max_width && limits->max_width < limits->min_width) ||
+                       (limits->max_height && limits->max_height < limits->min_height)))
+    return wl_resource_post_error(surface->top, XDG_TOPLEVEL_ERROR_INVALID_SIZE, "inconsistent size constraints");
   bool dirty = surface->attached || surface->geometry_dirty;
   if (surface->attached) {
     if (surface->pending && surface->role && surface->phase != ACKED)
@@ -293,7 +303,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
     if (surface->latest) pixman_image_unref(surface->latest);
     surface->latest = image;
   } else if (surface->top && surface->phase == INITIAL) {
-    window_configure(surface, (struct rediwm_snap){0}, 0, 0);
+    window_configure(surface);
   }
   tree_commit(surface, dirty);
   clear_pending(surface);

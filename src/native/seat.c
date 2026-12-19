@@ -210,6 +210,9 @@ static void end_grab(struct seat *seat, bool cancel) {
 
 static void begin_grab(struct surface *surface, struct wl_resource *binding, uint32_t event, uint32_t edges) {
   struct seat *seat = surface->server->seat;
+  if (surface->maximized || surface->fullscreen ||
+      surface->window.ack.state == XDG_TOPLEVEL_STATE_MAXIMIZED ||
+      surface->window.ack.state == XDG_TOPLEVEL_STATE_FULLSCREEN) return;
   if (wl_resource_get_user_data(binding) != seat || !seat->buttons || event != seat->press_serial ||
       !seat->hover || seat->hover->root != surface || !mapped(surface)) return;
   struct rediwm_snap box = window_bounds(surface);

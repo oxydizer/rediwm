@@ -137,6 +137,19 @@ def exercise_grabs(ipc, identity, window):
     wait_for(lambda: green(right - 18, bottom - 14) and green(right - 1, bottom - 1)
              and not green(right, bottom - 1) and not green(right - 1, bottom),
              "resize did not preserve the fixed edges")
+    # The client's middle-button handler toggles maximize. Its floating
+    # position and committed size must both survive the round trip.
+    middle = 0x112
+    ipc.move_cursor(right - 2, bottom - 2)
+    ipc.click(middle)
+    window.expect(f"configure {parent['width']} {parent['height']} maximized")
+    far_x = parent["x"] + parent["width"] - 2
+    far_y = parent["y"] + parent["height"] - 2
+    wait_for(lambda: green(far_x, far_y), "maximize did not cover the output")
+    ipc.click(middle)
+    window.expect("configure 18 14 settled")
+    wait_for(lambda: not green(far_x, far_y) and green(right - 18, bottom - 14),
+             "unmaximize did not restore floating geometry")
     window.process.terminate()
     window.process.wait(timeout=5)
     print("Native grabs passed: move, Escape, constrained top-left resize and final configure")

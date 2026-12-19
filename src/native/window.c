@@ -6,11 +6,12 @@
 #include "xdg-server.h"
 #include "server.h"
 
-void window_configure(struct surface *surface, struct rediwm_snap box, uint32_t edges, uint32_t state) {
+static void configure(struct surface *surface, struct rediwm_snap box, uint32_t edges, uint32_t state) {
   struct window_configure *entry = wl_array_add(&surface->serials, sizeof *entry);
   if (!entry) return wl_resource_post_no_memory(surface->role);
   entry->serial = wl_display_next_serial(surface->server->display);
   entry->edges = edges;
+  entry->state = state;
   entry->box = box;
   struct wl_array states = {.size = state ? sizeof state : 0, .data = &state};
   xdg_toplevel_send_configure(surface->top, box.width, box.height, &states);
@@ -50,9 +51,13 @@ struct rediwm_snap window_bounds(struct surface *surface) {
 }
 
 void window_apply(struct surface *surface, struct update *update) {
+  // Retain the last applied mode across ordinary commits without an ack.
+  if (!update->window.ack.serial) update->window.ack.state = surface->window.ack.state;
   surface->window = update->window;
   const struct window_configure *ack = &update->window.ack;
   if (!update->image || !ack->box.width) return;
+  if (!ack->state && !ack->edges && !surface->maximized && !surface->fullscreen)
+    surface->restore = (struct rediwm_snap){0};
   struct rediwm_snap actual = window_bounds(surface);
   int64_t x = (int64_t)ack->box.x - surface->window.geometry.x;
   int64_t y = (int64_t)ack->box.y - surface->window.geometry.y;
@@ -62,7 +67,7 @@ void window_apply(struct surface *surface, struct update *update) {
 }
 
 void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active) {
-  window_configure(surface, box, edges, active ? XDG_TOPLEVEL_STATE_RESIZING : 0);
+  configure(surface, box, edges, active ? XDG_TOPLEVEL_STATE_RESIZING : 0);
 }
 
 static void minimum(struct wl_client *client, struct wl_resource *resource, int32_t width, int32_t height) {
@@ -118,12 +123,39 @@ static void set_app_id(struct wl_client *client, struct wl_resource *resource, c
   surface->app_id = id;
 }
 static void minimize(struct wl_client *client, struct wl_resource *resource) {}
-static void state_hint(struct wl_client *client, struct wl_resource *resource) {
+void window_configure(struct surface *surface) {
+  uint32_t state = surface->fullscreen ? XDG_TOPLEVEL_STATE_FULLSCREEN :
+                   surface->maximized ? XDG_TOPLEVEL_STATE_MAXIMIZED : 0;
+  struct rediwm_snap box = surface->restore;
+  if (state) {
+    pixman_image_t *output = surface->server->output;
+    box = (struct rediwm_snap){0, 0, pixman_image_get_width(output), pixman_image_get_height(output)};
+  }
+  configure(surface, box, 0, state);
+}
+
+static void set_mode(struct wl_resource *resource, bool fullscreen, bool enabled) {
   struct surface *surface = wl_resource_get_user_data(resource);
-  if (surface->phase != INITIAL) window_configure(surface, (struct rediwm_snap){0}, 0, 0);
+  // Save the floating box once, including across maximize -> fullscreen
+  // and bursts of mode requests before the first configure is applied.
+  if (enabled && !surface->maximized && !surface->fullscreen && !surface->restore.width && surface->root)
+    surface->restore = window_bounds(surface);
+  if (fullscreen) surface->fullscreen = enabled;
+  else surface->maximized = enabled;
+  if (surface->phase != INITIAL) window_configure(surface);
+}
+
+static void maximize(struct wl_client *client, struct wl_resource *resource) {
+  set_mode(resource, false, true);
+}
+static void unmaximize(struct wl_client *client, struct wl_resource *resource) {
+  set_mode(resource, false, false);
 }
 static void fullscreen(struct wl_client *client, struct wl_resource *resource, struct wl_resource *output) {
-  state_hint(client, resource);
+  set_mode(resource, true, true);
+}
+static void unfullscreen(struct wl_client *client, struct wl_resource *resource) {
+  set_mode(resource, true, false);
 }
 static void menu(struct wl_client *client, struct wl_resource *resource,
                  struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y) {}
@@ -131,5 +163,5 @@ static void menu(struct wl_client *client, struct wl_resource *resource,
 const struct xdg_toplevel_interface window_requests = {
       .destroy = destroy_request, .set_parent = parent_hint, .set_title = text_hint, .set_app_id = set_app_id,
       .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum,
-      .set_min_size = minimum, .set_maximized = state_hint, .unset_maximized = state_hint,
-      .set_fullscreen = fullscreen, .unset_fullscreen = state_hint, .set_minimized = minimize};
+      .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize,
+      .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize};

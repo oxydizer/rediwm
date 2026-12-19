@@ -27,7 +27,12 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint
   printf("button %u %u %u\n", code, state, serial);
   struct window_observer *window = data;
   if (!window || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
-  enum { primary = 0x110, secondary = 0x111 };
+  enum { primary = 0x110, secondary = 0x111, middle = 0x112 };
+  if (code == middle) {
+    if (window->maximized) xdg_toplevel_unset_maximized(window->top);
+    else xdg_toplevel_set_maximized(window->top);
+    window->maximized = !window->maximized;
+  }
   if (code == primary) xdg_toplevel_move(window->top, window->seat, serial);
   if (code == secondary)
     xdg_toplevel_resize(window->top, window->seat, serial, XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);

@@ -45,13 +45,21 @@ static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t he
                  struct wl_array *states) {
   (void)top;
   struct client *client = data;
-  if (client->interactive && width > 0 && height > 0) {
+  if (client->interactive && client->configs >= 3 && width > 0 && height > 0) {
     uint32_t *state;
-    bool resizing = false;
-    wl_array_for_each(state, states) resizing |= *state == XDG_TOPLEVEL_STATE_RESIZING;
-    printf("configure %d %d %s\n", width, height, resizing ? "resizing" : "settled");
+    const char *mode = "settled";
+    wl_array_for_each(state, states) {
+      if (*state == XDG_TOPLEVEL_STATE_RESIZING) mode = "resizing";
+      if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED) mode = "maximized";
+      if (*state == XDG_TOPLEVEL_STATE_FULLSCREEN) mode = "fullscreen";
+    }
+    printf("configure %d %d %s\n", width, height, mode);
     wp_viewport_set_destination(client->window.viewport, width, height);
     client->window.commit = true;
+  } else if (client->configs % 3 == 1) {
+    // The fixture requests maximize and restore before each initial attach.
+    assert(width > 0 && height > 0 && states->size == sizeof(uint32_t));
+    assert(*(uint32_t *)states->data == XDG_TOPLEVEL_STATE_MAXIMIZED);
   } else assert(width == 0 && height == 0 && !states->size);
   client->sizes++;
 }

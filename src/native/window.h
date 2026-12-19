@@ -11,7 +11,7 @@ struct size_limits {
 };
 
 struct window_configure {
-  uint32_t serial, edges;
+  uint32_t serial, edges, state;
   struct rediwm_snap box;
 };
 
@@ -21,7 +21,7 @@ struct window_state {
   struct window_configure ack;
 };
 
-void window_configure(struct surface *surface, struct rediwm_snap box, uint32_t edges, uint32_t state);
+void window_configure(struct surface *surface);
 void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial);
 void window_geometry(struct wl_client *client, struct wl_resource *resource,
                      int32_t x, int32_t y, int32_t width, int32_t height);

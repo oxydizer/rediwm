@@ -87,6 +87,8 @@ struct surface {
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   struct window_state pending_window, window;
+  struct rediwm_snap restore;
+  bool maximized, fullscreen;
   int32_t dx, dy;
   pixman_image_t *latest;
   int32_t pending_scale, pending_transform;
