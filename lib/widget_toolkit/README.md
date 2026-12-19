@@ -6,6 +6,10 @@ tracking. The host supplies the action IDs and order. The same layout drives
 painting and input. The package does not read RediWM settings, load fonts or
 icons, or link to a renderer or display server.
 
+`tooltip.Metrics` sizes a card from measured text width and line count. The
+host supplies padding, line height, and rounding slack, wraps text using
+`textWidth`, and paints each line in its `lineRect`.
+
 From this directory with the Zig version specified in `build.zig.zon`:
 
 ```sh
@@ -24,6 +28,6 @@ const toolkit = b.dependency("widget_toolkit", .{ .target = target, .optimize = 
 exe.root_module.addImport("widget_toolkit", toolkit.module("widget_toolkit"));
 ```
 
-Use `@import("widget_toolkit")` for `Rect` and `dialog_footer`. Pin a revision:
+Use `@import("widget_toolkit")` for `Rect`, `dialog_footer`, and `tooltip`. Pin a revision:
 the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.

@@ -7,9 +7,12 @@ const Renderer = @import("../paint.zig").Renderer;
 const Rect = @import("field.zig").Rect;
 
 pub const radius: f32 = 8;
-const padding_x: f32 = 10;
-const padding_y: f32 = 6;
-const line_height: f32 = 18;
+const metrics: @import("widget_toolkit").tooltip.Metrics = .{
+    .padding_x = 10,
+    .padding_y = 6,
+    .line_height = 18,
+    .width_slack = 4,
+};
 
 pub const Look = struct { fill: [4]f32, border: [4]f32, ink: [4]f32 };
 
@@ -26,25 +29,23 @@ pub fn look(surface: [4]f32, ink: [4]f32, accent: [4]f32, backed: bool) Look {
 /// The card's width around text `text_width` wide, with a little slack so
 /// rounding never cuts the last glyph.
 pub fn width(text_width: f32) f32 {
-    return text_width + 2 * padding_x + 4;
+    return metrics.width(text_width);
 }
 
 /// The widest text a card `card_width` wide holds.
 pub fn textWidth(card_width: f32) f32 {
-    return card_width - 2 * padding_x;
+    return metrics.textWidth(card_width);
 }
 
 pub fn height(lines: usize) f32 {
-    return 2 * padding_y + line_height * @as(f32, @floatFromInt(lines));
+    return metrics.height(lines);
 }
 
 pub fn paint(renderer: *Renderer, box: Rect, lines: []const []const u8, style: Look, font_size: f32) void {
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = style.fill, .radius = radius, .border_width = 1, .border_color = style.border });
     for (lines, 0..) |line, i| {
-        // A lone line centers in the whole card; several stack.
-        const y = if (lines.len == 1) box.y else box.y + padding_y + line_height * @as(f32, @floatFromInt(i));
-        const h = if (lines.len == 1) box.h else line_height;
-        renderer.drawText(box.x + padding_x, y, textWidth(box.w), h, .{ .content = line, .font_size = font_size, .color = style.ink });
+        const rect = metrics.lineRect(box, lines.len, i);
+        renderer.drawText(rect.x, rect.y, rect.w, rect.h, .{ .content = line, .font_size = font_size, .color = style.ink });
     }
 }
 
