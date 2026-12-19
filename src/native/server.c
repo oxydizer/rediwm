@@ -229,7 +229,7 @@ void frame_ready(struct server *server) {
   uint32_t time = frame_time_ms();
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link)
-    if (surface->root) finish_frames(&surface->committed_frames, true, time);
+    if (surface->root || surface->cursor_commit) finish_frames(&surface->committed_frames, true, time);
 }
 
 static int headless_tick(void *data) {
@@ -250,7 +250,7 @@ void schedule_callbacks(struct server *server) {
   if (!server->publish || server->failed || server->frame_pending) return;
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
-    if (!surface->root || wl_list_empty(&surface->committed_frames)) continue;
+    if ((!surface->root && !surface->cursor_commit) || wl_list_empty(&surface->committed_frames)) continue;
     server->frame_pending = true;
     if (!server->request_frame(server)) {
       server->failed = 1;
@@ -476,7 +476,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
       .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = get_popup,
       .set_window_geometry = window_geometry, .ack_configure = window_ack};
   struct surface *surface = wl_resource_get_user_data(base);
-  if (surface->role || surface->was_child || surface->visual.buffer->image || surface->pending)
+  if (surface->role || surface->cursor_role || surface->was_child || surface->visual.buffer->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
   surface->role = create_version(client, id, wl_resource_get_version(resource),
                                  &xdg_surface_interface, &requests, surface, resource_gone);

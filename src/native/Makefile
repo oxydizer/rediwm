@@ -20,8 +20,8 @@ native_objects += $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/sync.o: $(out)/syncobj-server.h
 $(out)/dmabuf.o: ../scene_dma_image.h $(out)/linux-dmabuf-server.h
-$(out)/server.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
-$(out)/server.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
+$(out)/server.o $(out)/nested.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
+$(out)/server.o $(out)/nested.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
 $(out)/gles.o: ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
 $(out)/gles_sources.h $(out)/draw_uniforms.h &: ../../tools/scene_shaders.py $(wildcard $(shader_dir)/*.glsl $(shader_dir)/*.def $(shader_dir)/spirv/*.spv) | $(out)
 	python3 ../../tools/scene_shaders.py embed $(out)
@@ -45,7 +45,7 @@ $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
 $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
-$(protocol_objects): $(out)/%.o: $(out)/%.c
+$(protocol_objects) $(out)/cursor-shape.o $(out)/tablet.o: $(out)/%.o: $(out)/%.c
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags wayland-server) -c $< -o $@
 
 $(out):
@@ -60,6 +60,8 @@ endef
 $(eval $(call protocol,syncobj,$(protocols)/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml))
 $(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
+$(eval $(call protocol,cursor-shape,$(protocols)/staging/cursor-shape/cursor-shape-v1.xml))
+$(eval $(call protocol,tablet,$(stable)/tablet/tablet-v2.xml))
 $(eval $(call protocol,presentation-protocol,$(stable)/presentation-time/presentation-time.xml))
 $(eval $(call protocol,viewporter,$(viewporter)))
 $(eval $(call protocol,single-pixel-buffer,$(protocols)/staging/single-pixel-buffer/single-pixel-buffer-v1.xml))
@@ -69,7 +71,10 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_objects := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o
+nested_sources := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o $(out)/cursor.o
+nested_objects := $(nested_sources) $(out)/cursor-shape.o $(out)/tablet.o
+$(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
+$(out)/nested.o $(out)/cursor.o $(out)/seat.o: cursor.h
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
@@ -79,7 +84,7 @@ $(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../plat
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/nested.o: $(out)/presentation-protocol-client.h
 $(out)/seat.o $(out)/clipboard.o: clipboard.h
-$(nested_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h Makefile
+$(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 .PHONY: archive

@@ -221,7 +221,10 @@ delivery, keymap and repeat events, child serials, Shift, held keys and focus
 recovery after parent focus loss or a focused client disconnect. They verify
 the initial output mode, surface entry and the resized mode against the
 parent client box.
-Input comes from the isolated parent IPC.
+Input comes from the isolated parent IPC. The outer test needs grim and
+Pillow to verify the cursor hotspot using screencopy on that same private
+display. The IPC screenshot path substitutes a generic cursor. The test
+also requests a text shape and checks parent cursor state.
 The same test starts the built RediWM Calculator on the child socket, checks
 the display pixels after a digit and Escape, and exits with Ctrl+Q. Only
 this additional test uses the desktop build. Both native smoke modes also

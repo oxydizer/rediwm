@@ -86,7 +86,8 @@ struct surface {
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id;
-  bool attached, constructed, blocked;
+  bool attached, constructed, blocked, cursor_role;
+  void (*cursor_commit)(struct surface *, int32_t dx, int32_t dy);
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   struct window_state pending_window, window;

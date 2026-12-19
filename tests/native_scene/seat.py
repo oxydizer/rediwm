@@ -87,7 +87,7 @@ def exercise(ipc, identity, bottom, top):
     print("Nested seat passed: regions, drag, scroll, serials, keymap, modifiers and focus recovery")
 
 
-def exercise_grabs(ipc, identity, window, work=None):
+def exercise_grabs(ipc, identity, window, root, launch, display, work=None):
     from desktop_zoom import wait_for
 
     ipc.wait_for("window_geometry_settled", window_id=identity)
@@ -108,9 +108,24 @@ def exercise_grabs(ipc, identity, window, work=None):
         window.expect("leave")
 
     wait_for(lambda: green(left, top), "interactive surface missing")
-    # The side button opens a grabbed 4x3 popup just beyond the raw
-    # surface's bottom right. Click exposed output outside the whole tree.
+    assert not green(left - 2, top - 1)
     ipc.move_cursor(left + 1, top + 1)
+    window.expect("cursor frame")
+    wait_for(lambda: ipc.get_input_state()["cursor_source"] == "surface", "parent missing cursor image")
+    # The 4x3 cursor's hotspot is its bottom right pixel. Its top left
+    # lies outside the green client and must only appear in cursor capture.
+    from PIL import Image
+    screenshot = root / "cursor.png"
+    # IPC screenshots draw a stock arrow. Request the actual cursor from
+    # the private parent's screencopy protocol, never the host display.
+    capture = launch(["grim", "-c", screenshot], WAYLAND_DISPLAY=display)
+    assert capture.wait(timeout=5) == 0
+    with Image.open(screenshot) as image:
+        actual = image.convert("RGB").getpixel((left - 2, top - 1))
+        assert actual == (0, 255, 0), actual
+    ipc.click(0x114)
+    wait_for(lambda: ipc.get_input_state()["cursor_name"] == "text", "shape did not reach the parent")
+    # Open beyond the raw surface's bottom right and dismiss on exposed output.
     ipc.click(0x113)
     window.expect("popup configured")
     wait_for(lambda: green(left + 4, top + 3), "grabbed popup missing")

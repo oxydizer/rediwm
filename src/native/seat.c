@@ -6,6 +6,7 @@
 #include <wayland-server-protocol.h>
 #include "seat.h"
 #include "clipboard.h"
+#include "cursor.h"
 #include "desktop.h"
 #include "xdg-client.h"
 #include <math.h>
@@ -41,10 +42,15 @@ struct seat {
   int32_t rate, delay;
   struct wl_array keys;
   struct clipboard clipboard;
+  struct cursor cursor;
   uint32_t input_serials[INPUT_HISTORY];
   unsigned input_next, input_count;
   bool dismiss_grab;
 };
+
+struct cursor *seat_cursor(struct seat *seat) {
+  return &seat->cursor;
+}
 
 static bool owns(struct wl_resource *device, struct surface *target) {
   return target && target->base && wl_resource_get_client(device) == wl_resource_get_client(target->base);
@@ -132,6 +138,7 @@ static void hover(struct seat *seat, struct surface *target) {
     frame(resource);
   }
   seat->hover = target;
+  cursor_focus(&seat->cursor, target, enter);
   wl_resource_for_each(resource, &seat->pointers)
     if (owns(resource, target)) pointer_enter(seat, resource, enter);
 }
@@ -290,6 +297,8 @@ static void begin_grab(struct surface *surface, struct wl_resource *binding, uin
 static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                   struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
+  seat->cursor.parent_serial = parent_serial;
+  seat->cursor.inside = true;
   seat->inside = true;
   seat->x = x;
   seat->y = y;
@@ -299,6 +308,7 @@ static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial
 static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                   struct wl_surface *surface) {
   struct seat *seat = data;
+  seat->cursor.inside = false;
   seat->inside = false;
   end_grab(seat, true);
   seat->press_serial = 0;
@@ -560,10 +570,12 @@ static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
   if (flags & WL_SEAT_CAPABILITY_POINTER) {
     if (!seat->pointer) {
       seat->pointer = wl_seat_get_pointer(parent);
+      cursor_pointer(&seat->cursor, seat->pointer);
       if (seat->pointer) wl_pointer_add_listener(seat->pointer, &pointer, seat);
     }
   } else if (seat->pointer) {
     leave(seat, seat->pointer, 0, NULL);
+    cursor_pointer(&seat->cursor, NULL);
     if (wl_pointer_get_version(seat->pointer) >= WL_POINTER_RELEASE_SINCE_VERSION)
       wl_pointer_release(seat->pointer);
     else wl_pointer_destroy(seat->pointer);
@@ -630,18 +642,14 @@ static struct wl_resource *bind_resource(struct wl_client *client, uint32_t id, 
   return resource;
 }
 
-// Cursor surfaces are not yet presented to the parent.
-static void cursor(struct wl_client *client, struct wl_resource *resource, uint32_t event,
-                   struct wl_resource *surface, int32_t x, int32_t y) {}
-
 static void get_pointer(struct wl_client *client, struct wl_resource *binding, uint32_t id) {
-  static const struct wl_pointer_interface requests = {.set_cursor = cursor, .release = release};
+  static const struct wl_pointer_interface requests = {.set_cursor = cursor_set, .release = release};
   struct seat *seat = wl_resource_get_user_data(binding);
   if (!(seat->observed & WL_SEAT_CAPABILITY_POINTER))
     return wl_resource_post_error(binding, WL_SEAT_ERROR_MISSING_CAPABILITY, "no pointer device");
   struct wl_resource *resource = bind_resource(client, id, wl_resource_get_version(binding),
       &wl_pointer_interface, &requests, seat, &seat->pointers);
-  if (resource && owns(resource, seat->hover)) pointer_enter(seat, resource, serial(seat));
+  if (resource && owns(resource, seat->hover)) pointer_enter(seat, resource, seat->cursor.child_serial);
 }
 
 static void get_keyboard(struct wl_client *client, struct wl_resource *binding, uint32_t id) {
@@ -678,6 +686,7 @@ bool seat_init(struct server *server) {
   struct seat *seat = calloc(1, sizeof *seat);
   if (!seat) return false;
   seat->server = server;
+  seat->cursor.server = server;
   seat->keymap = -1;
   wl_array_init(&seat->keys);
   wl_list_init(&seat->bindings);
@@ -696,6 +705,7 @@ void seat_finish(struct seat *seat) {
   seat->grab.target = NULL;
   seat->hover = seat->focus = seat->selected = NULL; // Child resources have already been destroyed.
   seat_remove_parent(seat, seat->name);
+  cursor_finish(&seat->cursor);
   wl_array_release(&seat->keys);
   free(seat);
 }

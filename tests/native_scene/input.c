@@ -7,10 +7,26 @@
 #include <wayland-client.h>
 #include "input.h"
 #include "xdg-client.h"
+#include "cursor-shape-client.h"
+
+static void cursor_frame(void *data, struct wl_callback *callback, uint32_t time) {
+  wl_callback_destroy(callback);
+  puts("cursor frame");
+}
 
 static void enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface,
                   wl_fixed_t x, wl_fixed_t y) {
   assert(surface && serial);
+  struct window_observer *window = data;
+  if (window && surface == window->surface) {
+    static const struct wl_callback_listener listener = {.done = cursor_frame};
+    window->enter_serial = serial;
+    wl_pointer_set_cursor(pointer, serial, window->cursor, 3, 2);
+    wl_surface_attach(window->cursor, window->cursor_buffer, 0, 0);
+    wl_surface_damage(window->cursor, 0, 0, 4, 3);
+    wl_callback_add_listener(wl_surface_frame(window->cursor), &listener, NULL);
+    wl_surface_commit(window->cursor);
+  }
   // Only the root registered the output membership listener.
   printf("%s %d %d\n", wl_surface_get_user_data(surface) ? "enter" : "child-enter",
          wl_fixed_to_int(x), wl_fixed_to_int(y));
@@ -67,7 +83,12 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint
   printf("button %u %u %u\n", code, state, serial);
   struct window_observer *window = data;
   if (!window || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
-  enum { primary = 0x110, secondary = 0x111, middle = 0x112, side = 0x113 };
+  enum { primary = 0x110, secondary = 0x111, middle = 0x112, side = 0x113, extra = 0x114 };
+  if (code == extra) {
+    assert(window->shapes);
+    if (!window->device) window->device = wp_cursor_shape_manager_v1_get_pointer(window->shapes, pointer);
+    wp_cursor_shape_device_v1_set_shape(window->device, window->enter_serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT);
+  }
   if (code == side) open_popup(window, serial);
   if (code == middle) {
     if (window->maximized) xdg_toplevel_unset_maximized(window->top);

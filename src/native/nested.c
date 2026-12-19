@@ -8,6 +8,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "seat.h"
+#include "cursor.h"
+#ifdef REDIWM_NATIVE_GLES
+#include "dmabuf.h"
+#endif
 #include "desktop.h"
 #include "xdg-client.h"
 #include "presentation-protocol-client.h"
@@ -34,7 +38,7 @@ struct nested {
   struct wl_compositor *compositor;
   struct wl_shm *shm;
   struct xdg_wm_base *shell;
-  struct wl_surface *surface;
+  struct wl_surface *surface, *cursor_surface;
   struct xdg_surface *role;
   struct xdg_toplevel *top;
   struct slot slots[2];
@@ -53,7 +57,7 @@ static void released(void *data, struct wl_buffer *buffer) {
   slot->busy = false;
 }
 
-static bool allocate(struct slot *slot, struct wl_shm *shm, int width, int height) {
+static bool allocate(struct slot *slot, struct wl_shm *shm, int width, int height, uint32_t format) {
   static const struct wl_buffer_listener listener = {.release = released};
   discard(slot);
   int stride = width * 4, bytes = stride * height;
@@ -75,7 +79,7 @@ static bool allocate(struct slot *slot, struct wl_shm *shm, int width, int heigh
   slot->bytes = bytes;
   slot->width = width;
   slot->height = height;
-  slot->buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride, WL_SHM_FORMAT_XRGB8888);
+  slot->buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride, format);
   wl_shm_pool_destroy(pool);
   return slot->buffer && wl_buffer_add_listener(slot->buffer, &listener, slot) == 0;
 }
@@ -181,7 +185,7 @@ static bool present(struct server *server) {
     struct slot *slot = &nested->slots[i];
     if (slot->busy) continue;
     if ((slot->width != width || slot->height != height) &&
-        !allocate(slot, nested->shm, width, height)) return false;
+        !allocate(slot, nested->shm, width, height, WL_SHM_FORMAT_XRGB8888)) return false;
     memcpy(slot->pixels, pixman_image_get_data(server->output), slot->bytes);
     slot->busy = true;
     nested->dirty = false;
@@ -200,6 +204,51 @@ static void fail(struct server *server) {
   fprintf(stderr, "nested Wayland output failed\n");
   server->failed = 1;
   wl_display_terminate(server->display);
+}
+
+void nested_flush(struct server *server) {
+  if (!flush(server->nested)) fail(server);
+}
+
+void nested_cursor(struct cursor *cursor) {
+  struct server *server = cursor->server;
+  struct nested *nested = server->nested;
+  if (!cursor->inside || !cursor->pointer || !server->publish) return;
+  struct surface *surface = cursor->image;
+  if (!surface || !surface->visual.buffer->image) {
+    wl_pointer_set_cursor(cursor->pointer, cursor->parent_serial, NULL, 0, 0);
+    return nested_flush(server);
+  }
+  int width, height;
+  rediwm_buffer_size(surface->visual.buffer, &width, &height);
+  if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) return;
+  if (!nested->cursor_surface) nested->cursor_surface = wl_compositor_create_surface(nested->compositor);
+  if (!nested->cursor_surface) return fail(server);
+  pixman_image_t *image = surface->visual.buffer->image;
+#ifdef REDIWM_NATIVE_GLES
+  if (!gles_materialize(image)) return fail(server);
+#endif
+  // Each cursor commit has independent storage. Destroying the proxy
+  // after commit never recycles its backing file while the parent reads.
+  struct slot slot = {0};
+  if (!allocate(&slot, nested->shm, width, height, WL_SHM_FORMAT_ARGB8888)) {
+    discard(&slot);
+    return fail(server);
+  }
+  pixman_image_t *target = pixman_image_create_bits(PIXMAN_a8r8g8b8, width, height, slot.pixels, width * 4);
+  if (!target) {
+    discard(&slot);
+    return fail(server);
+  }
+  pixman_image_composite32(PIXMAN_OP_SRC, image, surface->visual.mask, target,
+                           0, 0, 0, 0, 0, 0, width, height);
+  pixman_image_unref(target);
+  wl_pointer_set_cursor(cursor->pointer, cursor->parent_serial, nested->cursor_surface, cursor->x, cursor->y);
+  wl_surface_attach(nested->cursor_surface, slot.buffer, 0, 0);
+  wl_surface_damage(nested->cursor_surface, 0, 0, width, height);
+  wl_surface_commit(nested->cursor_surface);
+  discard(&slot);
+  nested_flush(server);
 }
 
 static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
@@ -270,6 +319,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     nested->presentation = wl_registry_bind(registry, name, &wp_presentation_interface, version < 2 ? version : 2);
     if (nested->presentation) wp_presentation_add_listener(nested->presentation, &timing, nested);
   }
+  if (!strcmp(interface, "wp_cursor_shape_manager_v1")) cursor_bind(seat_cursor(nested->seat), registry, name);
   if (!strcmp(interface, "wl_seat")) seat_bind_parent(nested->seat, registry, name, version);
   if (!nested->compositor && !strcmp(interface, "wl_compositor"))
     nested->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
@@ -369,6 +419,7 @@ static void finish(struct nested *nested) {
   if (nested->host) nested->host->unbind(nested->host->context);
   if (nested->top) xdg_toplevel_destroy(nested->top);
   if (nested->role) xdg_surface_destroy(nested->role);
+  if (nested->cursor_surface) wl_surface_destroy(nested->cursor_surface);
   if (nested->surface) wl_surface_destroy(nested->surface);
   for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++)
     discard(&nested->slots[i]);

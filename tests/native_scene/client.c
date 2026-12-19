@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include "xdg-client.h"
 #include "input.h"
+#include "cursor-shape-client.h"
 #include "tree.h"
 #include "viewporter-client.h"
 
@@ -28,6 +29,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   struct client *client = data;
   if (!strcmp(interface, "wl_compositor"))
     client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, client->geometry ? 4 : 1);
+  if (client->interactive && !strcmp(interface, "wp_cursor_shape_manager_v1"))
+    client->window.shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
   if (client->observe && !strcmp(interface, "wl_output"))
     client->output = observe_output(registry, name, version);
   if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version, client->interactive ? &client->window : NULL);
@@ -187,6 +190,8 @@ int main(int argc, char **argv) {
     client.window.compositor = client.compositor;
     client.window.shell = client.shell;
     client.window.role = role;
+    client.window.cursor = wl_compositor_create_surface(client.compositor);
+    client.window.cursor_buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0], WL_SHM_FORMAT_XRGB8888);
     client.window.popup_buffer = wl_shm_pool_create_buffer(pool, 0, 4, 3, sizeof pixels[0], WL_SHM_FORMAT_XRGB8888);
   }
   if (inset && !interactive) {

@@ -4,7 +4,11 @@
 struct window_observer {
   struct wl_surface *surface, *popup_surface;
   struct wl_compositor *compositor;
-  struct wl_buffer *popup_buffer;
+  struct wl_buffer *popup_buffer, *cursor_buffer;
+  struct wl_surface *cursor;
+  struct wp_cursor_shape_manager_v1 *shapes;
+  struct wp_cursor_shape_device_v1 *device;
+  uint32_t enter_serial;
   struct xdg_wm_base *shell;
   struct xdg_surface *role, *popup_role;
   struct wl_seat *seat;

@@ -13,7 +13,10 @@ and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell,
 viewporter and presentation-time XML plus staging single-pixel-buffer and alpha-modifier XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
-or source checkout are needed. Only clients and the opt-in nested executable need libwayland-client.
+or source checkout are needed. Only clients and the opt-in nested executable
+need libwayland-client. The nested build also uses the staging cursor-shape
+and stable tablet-v2 XML. The latter supplies cursor-shape protocol types.
+No tablet devices are advertised.
 
 Use a fresh private directory and an explicit socket basename starting with
 `native-` (ASCII letters, digits, hyphens and underscores, up to 80 characters).
@@ -177,7 +180,14 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   leave suspends delivery. Reentry restores the selection if it is still
   mapped. Clients receive child serials, parent XKB keymaps, repeat
   settings, held keys and modifiers. Parent v4 provides basic axis values
-  only. Cursor images, touch and IME remain unsupported.
+  only. Touch and IME remain unsupported.
+* The nested seat forwards wl_pointer cursor images and hidden cursors.
+  A focused client uses its child enter serial. The parent receives its
+  own enter serial and a separate ARGB buffer with the committed hotspot.
+  Cursor-only changes stay outside the output scene. When the parent
+  provides wp_cursor_shape_manager_v1, child clients can request named
+  shapes through v1 and the parent restores the default on focus changes.
+  Without that protocol the parent has no explicit default-shape reset.
 * Nested wl_data_device_manager v3 supports the regular clipboard. Only
   the keyboard-focused client can set it using a recent child key or
   button serial. Offers expire on focus or selection changes. The sender

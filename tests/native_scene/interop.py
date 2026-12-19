@@ -299,7 +299,7 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
     directory.mkdir()
     build_zoom(directory)
     observer = Observer(launch([directory / "client"], WAYLAND_DISPLAY=child,
-                               REDIWM_TEST_COMMANDS="1", REDIWM_TEST_NO_CHILD="1",
+                               REDIWM_TEST_COMMANDS="1", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_HIDE_CURSOR="1",
                                REDIWM_TEST_FILL="ff304050", REDIWM_TEST_POPUP_SLIDE="1"))
     _, width, height = observer.expect("configure").split()
     width, height = int(width), int(height)
@@ -321,6 +321,7 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
     wait_for(lambda: pixel(width + 1, height + 1) == 0xffffff00, "popup clipped to its parent")
     ipc.move_cursor(box["x"] + width + 1, box["y"] + height + 1)
     observer.expect("enter popup 51.000 31.000")
+    wait_for(lambda: ipc.get_input_state()["cursor_source"] == "hidden", "popup did not hide the cursor")
     command("nested 50 30")
     observer.expect("nested 50 30 100 60")
     wait_for(lambda: pixel(width + 1, height + 1) == 0xff00ffff, "submenu missing")
@@ -339,6 +340,7 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
         assert len([item for item in controls if item["id"].startswith("taskbar/window/")]) == 1, controls
     command("unmap")
     wait_for(lambda: pixel(0, 0) not in (0xff304050, 0xffffff00), "parent unmap left a popup behind")
+    wait_for(lambda: ipc.get_input_state()["cursor_source"] != "hidden", "cursor stayed hidden after unmap")
     observer.process.terminate()
     observer.process.wait(timeout=5)
     print("Native popups passed: overhang, nested picking, slide, unmap and dismissal")

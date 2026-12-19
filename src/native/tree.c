@@ -168,6 +168,8 @@ static bool apply(struct surface *surface, struct update *update) {
     wl_resource_post_no_memory(surface->base);
   dirty |= surface->opacity != update->opacity;
   apply_opacity(surface, update->opacity);
+  if (dirty && surface->cursor_commit)
+    surface->cursor_commit(surface, update->attached ? update->dx : 0, update->attached ? update->dy : 0);
   surface->limited = update->limited;
   pixman_region32_fini(&surface->input);
   surface->input = update->input;
@@ -202,7 +204,7 @@ static bool apply(struct surface *surface, struct update *update) {
   }
   if (content && previous) rediwm_node_place_above(content, previous);
   discard(update);
-  return dirty;
+  return dirty && !surface->cursor_role;
 }
 
 static void present(struct server *server, bool dirty) {
@@ -400,7 +402,7 @@ static void get_subsurface(struct wl_client *client, struct wl_resource *manager
     .place_below = place_below, .set_sync = set_sync, .set_desync = set_desync};
   struct surface *surface = wl_resource_get_user_data(base);
   struct surface *parent = wl_resource_get_user_data(parent_base);
-  if (surface->role || surface->constructed || surface->subsurface)
+  if (surface->role || surface->cursor_role || surface->constructed || surface->subsurface)
     return wl_resource_post_error(manager, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface already has role");
   for (struct surface *ancestor = parent; ancestor; ancestor = ancestor->parent)
     if (ancestor == surface)
