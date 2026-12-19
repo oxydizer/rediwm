@@ -279,6 +279,8 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     if (want_focus and toplevel.server.config.compositor.focus_zoom == .camera) {
         if (target_out) |output| toplevel.server.world.navigateTo(toplevel, output);
     }
+    @import("../effects/crt.zig").powerOn(toplevel);
+    @import("../effects/move_smoke.zig").open(toplevel);
     if (join) |wanted| joinTornTab(toplevel, wanted);
 }
 
@@ -332,6 +334,7 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
     defer toplevel.server.undo.applying = undo_applying;
     const was_focused = toplevel.server.world.toplevels.first() == toplevel;
     const was_activated = toplevel.activated;
+    const crt = @import("../effects/crt.zig").shutdown(toplevel);
     @import("../auto_tiling.zig").unmapped(toplevel);
     _ = @import("paired_resize.zig").clearAutomatic(toplevel);
     toplevel.auto_target = null;
@@ -339,7 +342,9 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
     toplevel.needs_attention = false;
     toplevel.detachInput();
     toplevel.finishSwitch();
-    const keep_scene = if (!@import("../workspaces.zig").visible(toplevel)) false else toplevel.beginCloseAnimation();
+    const captured = crt or @import("../effects/close_smoke.zig").begin(toplevel, nowMs());
+    @import("../effects/window_motion.zig").reset(toplevel);
+    const keep_scene = !captured and @import("../workspaces.zig").visible(toplevel) and toplevel.beginCloseAnimation();
     if (!keep_scene) {
         toplevel.clearChromeCache();
         toplevel.frame_tree.node.setEnabled(false);

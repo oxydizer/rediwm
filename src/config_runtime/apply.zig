@@ -417,6 +417,22 @@ pub fn setTouchOutput(server: *Server, id: []const u8, output: ?[]const u8) !voi
 }
 
 pub fn requestTouchOutput(server: *Server, id: []const u8, output: ?[]const u8, reply: ?@import("save_jobs.zig").Reply) !void {
+    try validateTouchOutput(server, id, output);
+    try @import("save_jobs.zig").queue(server, saveTouchOutput, .{ id, output }, .{ .reload = true, .reply = reply });
+}
+
+pub fn setTouchOutputForSettings(
+    server: *Server,
+    id: []const u8,
+    output: ?[]const u8,
+    token: u64,
+    comptime done: fn (*Server, u64, anyerror!void) void,
+) !void {
+    try validateTouchOutput(server, id, output);
+    try @import("save_jobs.zig").queueWith(server, saveTouchOutput, .{ id, output }, .{ .reload = true }, token, done);
+}
+
+fn validateTouchOutput(server: *Server, id: []const u8, output: ?[]const u8) !void {
     const input_device = &@import("config").input_device;
     if (!input_device.validId(id)) return error.InvalidValue;
     if (output) |name| {
@@ -424,7 +440,6 @@ pub fn requestTouchOutput(server: *Server, id: []const u8, output: ?[]const u8, 
         const target = Server.findOutputByName(server, name) orelse return error.UnknownOutput;
         if (!target.isLogicallyEnabled()) return error.UnknownOutput;
     }
-    try @import("save_jobs.zig").queue(server, saveTouchOutput, .{ id, output }, .{ .reload = true, .reply = reply });
 }
 
 fn saveTouchOutput(a: std.mem.Allocator, io: std.Io, path: []const u8, id: []const u8, output: ?[]const u8) !void {

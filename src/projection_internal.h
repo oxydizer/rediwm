@@ -201,6 +201,13 @@ struct tree_props {
   struct wlr_box reveal;
   struct rediwm_xform view;
   unsigned pane;
+  struct rediwm_liquid liquid;
+  struct rediwm_bend resolved_bend;
+  double cross_origin, motion_scale;
+  double stretch_x, stretch_y, pin, span;
+  float offsets[REDIWM_CLOTH_SEGMENTS];
+  bool bend;
+  bool vertical;
   double zoom, scale;
   struct dim dim;
   struct rediwm_clip_spec clip;

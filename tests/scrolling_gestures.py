@@ -30,7 +30,63 @@ def gestures():
             raise
         finally:
             s.stop()
-    print("PASS: strip swipes, fling, rubber band, two fingers, wheel steps, drag resize, insertion and edge scrolling")
+    with tempfile.TemporaryDirectory(prefix="rediwm-strip-liquid-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling").replace("window_gap = 8", "window_gap = 0")
+        s = Session(tmp, config + 'liquid_collisions = true\n[animations]\nreduced_motion = "off"\n', scale=1)
+        try:
+            check_liquid_stop(s)
+        finally:
+            s.stop()
+    print("PASS: strip swipes, fling, rubber band, liquid stop, two fingers, wheel steps, drag resize, insertion and edge scrolling")
+
+
+def check_liquid_stop(s):
+    """A fast snap compresses the leading pane even with no gutter to fill."""
+    ipc = s.ipc
+    first = s.launch("liquid-first")
+    leading = s.launch("liquid-leading", REDIWM_TEST_FILL="ffff0000")
+    trailing = s.launch("liquid-trailing", REDIWM_TEST_FILL="ff0000ff")
+    s.settle_all()
+    ipc.focus_window(first)
+    s.settle_all()
+    clock = int(time.monotonic() * 1000) + 1000
+
+    def step(ms):
+        ipc.action("set_anim_time", {"ms": clock + ms})
+        ipc.wait_for_frame()
+
+    step(0)
+    pitch = s.frame(leading)[0] - s.frame(first)[0]
+    ipc.action("swipe", {"phase": "begin", "fingers": 3})
+    for ms in range(20, 121, 20):
+        step(ms)
+        ipc.action("swipe", {"phase": "update", "dx": -pitch / (12 * PAN_SPEED), "dy": 0})
+        ipc.wait_for_frame()
+    ipc.action("swipe", {"phase": "end"})
+    for ms in range(140, 281, 20):
+        step(ms)
+    s.settle_all()
+    # Sample the same distance inside the unwarped seam at two heights.
+    # Only the midpoint should have crossed into the trailing pane.
+    x, y, width, height = s.frame(trailing)
+    assert strip(s)["view"] == pitch
+    middle = (x - round(width * 0.04), y + height // 2)
+    upper = (middle[0], y + height // 10)
+
+    def check(point, expected):
+        assert ipc.hit_test(*point)["window_id"] == expected, (point, expected)
+        pixel = ipc.sample_pixels(*point)["pixels"][0]
+        red, blue = (pixel >> 16) & 255, pixel & 255
+        assert (blue > red if expected == trailing else red > blue), (point, hex(pixel))
+
+    check(middle, trailing)
+    check(upper, leading)
+    step(1200)
+    check(middle, leading)
+    assert s.frame(trailing) == (x, y, width, height)
+    ipc.action("set_anim_time", {"ms": None})
 
 
 def strip(s):

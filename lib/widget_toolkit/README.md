@@ -28,6 +28,9 @@ const toolkit = b.dependency("widget_toolkit", .{ .target = target, .optimize = 
 exe.root_module.addImport("widget_toolkit", toolkit.module("widget_toolkit"));
 ```
 
-Use `@import("widget_toolkit")` for `Rect` and `dialog_footer`. Pin a revision:
+Use `@import("widget_toolkit")` for `Rect`, `Grid`, `dialog_footer`, and
+`checkbox`. The checkbox API lays out the indicator, optional icon, and
+label; it selects the mark and returns the next value for enabled controls.
+The host handles input dispatch, focus, painting, and callbacks. Pin a revision:
 the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.
