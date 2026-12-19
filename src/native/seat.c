@@ -17,7 +17,7 @@ struct seat {
   struct wl_list bindings, pointers, keyboards;
   struct surface *hover, *focus, *selected;
   bool inside, active;
-  wl_fixed_t x, y;
+  wl_fixed_t x, y, sx, sy;
   unsigned buttons;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
@@ -37,13 +37,25 @@ static bool mapped(struct surface *surface) {
   return surface && surface->root && surface->base;
 }
 
+static bool local_point(struct seat *seat, struct surface *surface, bool grabbed) {
+  double sx, sy;
+  if (!rediwm_item_local(&surface->item, surface->box, surface->buffer,
+                         wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
+                         grabbed, &sx, &sy)) return false;
+  seat->sx = wl_fixed_from_double(sx);
+  seat->sy = wl_fixed_from_double(sy);
+  return true;
+}
+
 static struct surface *pick(struct seat *seat) {
   if (!seat->inside) return NULL;
-  double x = wl_fixed_to_double(seat->x), y = wl_fixed_to_double(seat->y);
-  if (x < 0 || y < 0 || x >= pixman_image_get_width(seat->server->output) ||
-      y >= pixman_image_get_height(seat->server->output)) return NULL;
-  struct rediwm_node *hit = rediwm_node_at(&seat->server->scene->tree.node, x, y, NULL, NULL);
-  return hit && hit->type == REDIWM_NODE_BUFFER ? hit->data : NULL;
+  struct rediwm_snap output = {0, 0, pixman_image_get_width(seat->server->output),
+                               pixman_image_get_height(seat->server->output)};
+  if (!rediwm_snap_contains(output, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y))) return NULL;
+  struct surface *surface;
+  wl_list_for_each_reverse(surface, &seat->server->stack, stack_link)
+    if (surface->on_output && local_point(seat, surface, false)) return surface;
+  return NULL;
 }
 
 static void frame(struct wl_resource *resource) {
@@ -52,8 +64,7 @@ static void frame(struct wl_resource *resource) {
 }
 
 static void pointer_enter(struct seat *seat, struct wl_resource *resource, uint32_t event) {
-  wl_pointer_send_enter(resource, event, seat->hover->base,
-      seat->x - seat->hover->x * 256, seat->y - seat->hover->y * 256);
+  wl_pointer_send_enter(resource, event, seat->hover->base, seat->sx, seat->sy);
   frame(resource);
 }
 
@@ -94,7 +105,7 @@ static void focus(struct seat *seat, struct surface *target) {
 static void sync_focus(struct seat *seat) {
   // A disappearing grab owner must not redirect its releases to a sibling.
   if (!seat->buttons) hover(seat, pick(seat));
-  else if (!mapped(seat->hover)) hover(seat, NULL);
+  else if (!mapped(seat->hover) || !local_point(seat, seat->hover, true)) hover(seat, NULL);
   // Selection survives parent keyboard leave, but never child unmap.
   if (!mapped(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
@@ -136,7 +147,7 @@ static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fix
   struct wl_resource *resource;
   wl_resource_for_each(resource, &seat->pointers) {
     if (!owns(resource, previous)) continue;
-    wl_pointer_send_motion(resource, time, x - previous->x * 256, y - previous->y * 256);
+    wl_pointer_send_motion(resource, time, seat->sx, seat->sy);
     frame(resource);
   }
 }

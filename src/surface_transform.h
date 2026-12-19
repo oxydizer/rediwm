@@ -2,6 +2,12 @@
 #include <stdbool.h>
 #include <wayland-server-protocol.h>
 
+static inline enum wl_output_transform surface_inverse(enum wl_output_transform transform) {
+    if (transform == WL_OUTPUT_TRANSFORM_90) return WL_OUTPUT_TRANSFORM_270;
+    if (transform == WL_OUTPUT_TRANSFORM_270) return WL_OUTPUT_TRANSFORM_90;
+    return transform;
+}
+
 static inline bool surface_source_uv(enum wl_output_transform source_transform,
                                      double x, double y, double *u, double *v) {
     // Map destination corners back to the untransformed source rectangle.

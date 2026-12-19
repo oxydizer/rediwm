@@ -30,6 +30,7 @@ bool tree_init(struct surface *surface) {
   surface->tree->node.data = surface;
   surface->buffer->node.data = surface;
   surface->buffer->point_accepts_input = accepts_input;
+  rediwm_buffer_set_filter(surface->buffer, REDIWM_FILTER_NEAREST);
   wl_list_init(&surface->committed_frames);
   wl_list_init(&surface->pending_feedback);
   wl_list_init(&surface->feedback);
@@ -44,8 +45,14 @@ static void collect(struct rediwm_buffer *buffer, int x, int y, void *data) {
   struct rediwm_tree *root = buffer->node.parent;
   while (root->node.parent != &server->scene->tree) root = root->node.parent;
   surface->root = root->node.data;
-  surface->x = x;
-  surface->y = y;
+  struct rediwm_item *item = &surface->item;
+  item->kind = REDIWM_ITEM_SURFACE;
+  item->enabled = true;
+  item->scale = 1;
+  rediwm_item_set_buffer(item, buffer, buffer->opacity * buffer->alpha_multiplier);
+  item->edges = rediwm_xform_rect((struct rediwm_xform){.scale = item->scale},
+                                  x, y, item->width, item->height);
+  surface->box = rediwm_edges_snap(item->edges);
   wl_list_insert(server->stack.prev, &surface->stack_link);
 }
 
@@ -144,7 +151,8 @@ static bool apply(struct surface *surface, struct update *update) {
   rediwm_buffer_set_image(surface->buffer, update->image);
   rediwm_buffer_set_dest_size(surface->buffer, update->width, update->height);
   map_content(surface);
-  surface->matrix = update->matrix;
+  rediwm_buffer_set_source(surface->buffer, update->source);
+  rediwm_buffer_set_transform(surface->buffer, update->transform);
   if (update->image && !pixman_image_set_transform(update->image, &update->matrix))
     wl_resource_post_no_memory(surface->base);
   dirty |= surface->opacity != update->opacity;

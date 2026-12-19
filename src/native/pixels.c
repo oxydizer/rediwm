@@ -65,7 +65,7 @@ bool init_pixels(struct server *server) {
          wl_global_create(server->display, &wp_alpha_modifier_v1_interface, 1, server, bind_alpha);
 }
 
-uint16_t opacity_mask(uint32_t opacity) {
+static uint16_t opacity_mask(uint32_t opacity) {
   return ((uint64_t)opacity * UINT16_MAX + UINT32_MAX / 2) / UINT32_MAX;
 }
 
@@ -80,6 +80,9 @@ void apply_opacity(struct surface *surface, uint32_t opacity) {
   if (surface->mask) pixman_image_unref(surface->mask);
   surface->mask = mask;
   surface->opacity = opacity;
+  // Keep the resolved item consistent with Pixman's eight-bit blend mask.
+  uint8_t alpha = opacity_mask(opacity) >> 8;
+  rediwm_buffer_set_alpha_multiplier(surface->buffer, alpha / (float)UINT8_MAX);
 }
 
 // Retain owned pixels, never client storage. Copy byte rows so offsets and

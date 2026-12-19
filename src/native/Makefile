@@ -26,7 +26,7 @@ $(out)/gles_sources.h $(out)/draw_uniforms.h &: ../../tools/scene_shaders.py $(w
 	python3 ../../tools/scene_shaders.py embed $(out)
 endif
 common := $(native_objects) $(protocol_objects) $(out)/node.o
-node_headers := ../node_core.h ../node_attachment.h
+node_headers := ../node_core.h ../node_attachment.h ../scene_graph.h ../scene_sector.h
 $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) $(shell pkg-config --cflags wayland-server pixman-1) -c $< -o $@
 .PHONY: all
@@ -38,6 +38,7 @@ $(server): ../native_headless.zig ../platform/clock.zig ../platform/wake.zig $(c
 $(out)/presentation.o: $(out)/presentation-protocol-server.h
 $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
 $(out)/server.o: $(out)/xdg-server.h
+$(out)/gles.o: ../surface_transform.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
 $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@

@@ -1,6 +1,6 @@
 #pragma once
 #include "../surface_layout.h"
-#include "../node_core.h"
+#include "../scene_graph.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
@@ -40,6 +40,8 @@ struct update {
   bool attached;
   pixman_image_t *image;
   pixman_transform_t matrix;
+  struct rediwm_source_box source;
+  enum wl_output_transform transform;
   pixman_region32_t input;
   int width, height;
   uint32_t opacity;
@@ -65,10 +67,10 @@ struct surface {
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   int32_t dx, dy;
-  int64_t x, y;
+  struct rediwm_item item;
+  struct rediwm_snap box;
   pixman_image_t *latest;
   struct surface_layout layout;
-  pixman_transform_t matrix;
   int32_t pending_scale, pending_transform;
   struct wl_resource *viewport, *alpha_modifier;
   uint32_t opacity, pending_opacity;
@@ -98,7 +100,6 @@ struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
 void destroy_request(struct wl_client *client, struct wl_resource *resource);
 bool init_pixels(struct server *server);
 pixman_image_t *snapshot(struct wl_client *client, struct wl_resource *resource);
-uint16_t opacity_mask(uint32_t opacity);
 void apply_opacity(struct surface *surface, uint32_t opacity);
 
 bool init_presentation(struct server *server, uint32_t clock);

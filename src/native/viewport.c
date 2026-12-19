@@ -97,9 +97,8 @@ bool resolve_geometry(struct surface *surface, struct update *update) {
   double x = view.x * scale, y = view.y * scale;
   // As in scene_output_draw, undo the client's buffer transform before
   // mapping the destination basis back to source pixels.
-  enum wl_output_transform inverse = surface->pending_transform;
-  if (inverse == WL_OUTPUT_TRANSFORM_90) inverse = WL_OUTPUT_TRANSFORM_270;
-  else if (inverse == WL_OUTPUT_TRANSFORM_270) inverse = WL_OUTPUT_TRANSFORM_90;
+  update->transform = surface->pending_transform;
+  enum wl_output_transform inverse = surface_inverse(update->transform);
   double u, v, ux, vx, uy, vy;
   if (!surface_source_uv(inverse, 0, 0, &u, &v) ||
       !surface_source_uv(inverse, 1, 0, &ux, &vx) ||
@@ -107,10 +106,18 @@ bool resolve_geometry(struct surface *surface, struct update *update) {
     wl_resource_post_error(surface->base, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid transform");
     return false;
   }
+  double origin_x = u * width + (ux - u) * x + (uy - u) * y;
+  double origin_y = v * height + (vx - v) * x + (vy - v) * y;
+  // Scene source boxes are untransformed buffer pixels, even when the
+  // viewport's top-left maps to the far edge of the source.
+  double span_x = ((ux - u) * view.width + (uy - u) * view.height) * scale;
+  double span_y = ((vx - v) * view.width + (vy - v) * view.height) * scale;
+  update->source = (struct rediwm_source_box){
+      origin_x + fmin(0, span_x), origin_y + fmin(0, span_y), fabs(span_x), fabs(span_y)};
   update->matrix = (pixman_transform_t){{{
       pixman_double_to_fixed((ux - u) * dx), pixman_double_to_fixed((uy - u) * dy),
-      pixman_double_to_fixed(u * width + (ux - u) * x + (uy - u) * y)}, {
+      pixman_double_to_fixed(origin_x)}, {
       pixman_double_to_fixed((vx - v) * dx), pixman_double_to_fixed((vy - v) * dy),
-      pixman_double_to_fixed(v * height + (vx - v) * x + (vy - v) * y)}, {0, 0, pixman_fixed_1}}};
+      pixman_double_to_fixed(origin_y)}, {0, 0, pixman_fixed_1}}};
   return true;
 }

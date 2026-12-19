@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "gles.h"
+#include "surface_transform.h"
 #include "dmabuf.h"
 #include "scene_program_build.h"
 
@@ -140,27 +141,25 @@ static bool paint(struct program *program, const struct surface *surface) {
   bool inverted = false;
   if (!bind_image(surface->buffer->image, &inverted)) return false;
   const struct surface_layout *layout = &surface->layout;
-  const pixman_transform_t *matrix = &surface->matrix;
+  const struct rediwm_content *content = &surface->item.content;
+  const struct rediwm_source_box source = content->src_box;
+  const enum wl_output_transform inverse = surface_inverse(content->transform);
   const int width = pixman_image_get_width(surface->buffer->image);
   const int height = pixman_image_get_height(surface->buffer->image);
   float uv[8];
   for (int i = 0; i < 4; i++) {
-    double x = layout->x + positions[2 * i] * layout->width;
-    double y = layout->y + positions[2 * i + 1] * layout->height;
-    for (int axis = 0; axis < 2; axis++) {
-      const pixman_fixed_t *row = matrix->matrix[axis];
-      double source = pixman_fixed_to_double(row[0]) * x + pixman_fixed_to_double(row[1]) * y +
-                      pixman_fixed_to_double(row[2]);
-      if (axis && inverted) source = height - source;
-      uv[2 * i + axis] = source / (axis ? height : width);
-    }
+    double x = (layout->x + positions[2 * i] * layout->width) / surface->item.width;
+    double y = (layout->y + positions[2 * i + 1] * layout->height) / surface->item.height;
+    double u, v;
+    if (!surface_source_uv(inverse, x, y, &u, &v)) return false;
+    uv[2 * i] = (source.x + source.width * u) / width;
+    double sample_y = (source.y + source.height * v) / height;
+    uv[2 * i + 1] = inverted ? 1 - sample_y : sample_y;
   }
   uniform_4fv(program, program->loc.coords, 2, uv);
-  uniform_4f(program, program->loc.dst, surface->x + layout->x, surface->y + layout->y,
+  uniform_4f(program, program->loc.dst, surface->box.x + layout->x, surface->box.y + layout->y,
              layout->dest_width, layout->dest_height);
-  // Pixman blends ARGB32 using the high byte of the solid mask.
-  uint8_t alpha = opacity_mask(surface->opacity) >> 8;
-  uniform_1f(program, program->loc.alpha, alpha / (float)UINT8_MAX);
+  uniform_1f(program, program->loc.alpha, content->opacity);
   uniform_1f(program, program->loc.opaque, pixman_image_get_format(surface->buffer->image) == PIXMAN_x8r8g8b8);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   return true;
@@ -219,7 +218,7 @@ bool gles_frame(struct server *server) {
   glClear(GL_COLOR_BUFFER_BIT);
   struct surface *surface;
   wl_list_for_each(surface, &server->stack, stack_link) {
-    if (!surface->on_output || !surface->opacity) continue;
+    if (!surface->on_output || !surface->item.content.opacity) continue;
     if (!paint(&graphics->shaped, surface)) goto failed;
   }
 

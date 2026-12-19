@@ -70,15 +70,14 @@ static void membership(struct surface *surface, bool visible) {
 // Bottom to top in creation order. Intersect before converting coordinates
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
 static void layout_surface(struct surface *surface) {
-  int width, height;
-  rediwm_buffer_size(surface->buffer, &width, &height);
+  int width = surface->box.width, height = surface->box.height;
   int right = pixman_image_get_width(surface->server->output);
   int bottom = pixman_image_get_height(surface->server->output);
-  bool visible = surface->x > -width && surface->x < right &&
-                 surface->y > -height && surface->y < bottom;
+  bool visible = surface->box.x > -width && surface->box.x < right &&
+                 surface->box.y > -height && surface->box.y < bottom;
   membership(surface, visible);
   if (!visible) return;
-  int x = surface->x, y = surface->y;
+  int x = surface->box.x, y = surface->box.y;
   struct surface_crop crop = {x < 0 ? -x : 0, y < 0 ? -y : 0,
                              x > 0 ? right - x : right, y > 0 ? bottom - y : bottom};
   struct surface_layout layout = {0, 0, width, height, width, height};
@@ -95,7 +94,7 @@ static void software_frame(struct server *server) {
   for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
   struct surface *surface;
   wl_list_for_each(surface, &server->stack, stack_link) {
-    if (!surface->on_output || !surface->opacity) continue;
+    if (!surface->on_output || !surface->item.content.opacity) continue;
 #ifdef REDIWM_NATIVE_GLES
     if (!gles_materialize(surface->buffer->image)) {
       fprintf(stderr, "native DMA-BUF readback failed\n");
@@ -106,8 +105,8 @@ static void software_frame(struct server *server) {
 #endif
     const struct surface_layout *layout = &surface->layout;
     pixman_image_composite32(PIXMAN_OP_OVER, surface->buffer->image, surface->mask, server->output,
-                             layout->x, layout->y, 0, 0, surface->x + (int)layout->x,
-                             surface->y + (int)layout->y, layout->dest_width, layout->dest_height);
+                             layout->x, layout->y, 0, 0, surface->box.x + (int)layout->x,
+                             surface->box.y + (int)layout->y, layout->dest_width, layout->dest_height);
   }
 }
 
@@ -152,7 +151,7 @@ static void reset_role(struct surface *surface) {
 
 static void unmap(struct surface *surface) {
   reset_role(surface);
-  surface->x = surface->y = 0;
+  surface->box = (struct rediwm_snap){0};
   if (surface->latest) pixman_image_unref(surface->latest);
   surface->latest = NULL;
   if (!surface->buffer->image) return;
