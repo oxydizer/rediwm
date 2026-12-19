@@ -85,20 +85,9 @@ pub const Glide = struct {
     }
 };
 
-/// The two rows a fractional position sits between, and how far toward the next.
-pub const Ends = struct { index: usize = 0, next: usize = 0, fraction: f32 = 0 };
-
-pub fn ends(count: usize, pos: f32) Ends {
-    if (count == 0) return .{};
-    const last: f32 = @floatFromInt(count - 1);
-    const clamped = std.math.clamp(pos, 0, last);
-    const index: usize = @intFromFloat(@floor(clamped));
-    return .{
-        .index = index,
-        .next = @min(index + 1, count - 1),
-        .fraction = clamped - @as(f32, @floatFromInt(index)),
-    };
-}
+const menu_highlight = @import("widget_toolkit").menu_highlight;
+pub const Ends = menu_highlight.Ends;
+pub const ends = menu_highlight.ends;
 
 /// In flight, snapped to `quantum`; at rest, the exact endpoint.
 fn quantized(animation: anim.Anim, now_ms: i64, quantum: f32) f32 {

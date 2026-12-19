@@ -103,15 +103,8 @@ fn advance(value: []const u8, size: f32, scale: f32) f64 {
     return text.measureWidthF(value, .manrope, size, scale) catch 0;
 }
 
-pub const Rect = struct {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    pub fn contains(rect: Rect, x: f64, y: f64) bool {
-        return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h;
-    }
-};
+const menu_highlight = @import("widget_toolkit").menu_highlight;
+pub const Rect = menu_highlight.Rect;
 
 /// One page of a menu that may be too tall to show whole: where each of its
 /// rows sits, from the menu's top left corner. It is laid out once, and the
@@ -206,16 +199,7 @@ pub fn highlight(cr_any: *anyopaque, box: Rect, alpha: f32, context: bool) void 
     c.cairo_fill(cr);
 }
 
-/// A fill sitting `fraction` of the way from `low` to `high`.
-pub fn glideBox(low: Rect, high: Rect, fraction: f32) Rect {
-    const t: f64 = fraction;
-    return .{
-        .x = low.x + (high.x - low.x) * t,
-        .y = low.y + (high.y - low.y) * t,
-        .w = low.w + (high.w - low.w) * t,
-        .h = low.h + (high.h - low.h) * t,
-    };
-}
+pub const glideBox = menu_highlight.glideBox;
 
 pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     const cr: *c.cairo_t = @ptrCast(cr_any);
