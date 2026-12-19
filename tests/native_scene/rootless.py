@@ -11,10 +11,15 @@ from seat import Observer
 from security import compile_listener
 
 
-def exercise(root, launch, command, ipc, app, child, out):
+def build_client(root):
     client = root / "x11-client"
     source = Path(__file__).resolve().parents[1] / "xwayland_client.c"
     subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", str(source), "-lxcb", "-o", client], check=True)
+    return client
+
+
+def exercise(root, launch, command, ipc, app, child, out):
+    client = build_client(root)
     with ExitStack() as stack:
         wayland, peer = socket.socketpair()
         manager, wm = socket.socketpair()
@@ -105,3 +110,67 @@ def exercise(root, launch, command, ipc, app, child, out):
     ipc.close_window(identity)
     assert server.wait(timeout=5) == 0
     print("Native Xwayland passed: rootless mapping, configure, keyboard, clicks, registry, remap, close and disconnect")
+
+def owned(root, launch, command, ipc, app, child, out, supervised):
+    from desktop import launch_from_start
+    client = build_client(root)
+    catalog = root / "data/applications"
+    (catalog / "rediwm-calculator.desktop").unlink()
+    entry = catalog / "x11-fixture.desktop"
+    entry.write_text(f'[Desktop Entry]\nType=Application\nName=X11 Fixture\nExec="{client}"\n')
+    # The compositor can allocate its own display here. Both the abstract
+    # socket namespace and /tmp are isolated from the host's X servers.
+    binary, parent, _ = command
+    wrapper = ["bwrap", "--unshare-net", "--unshare-pid", "--die-with-parent",
+               "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc",
+               "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
+               "--symlink", "usr/bin", "/bin", "--dev", "/dev", "--proc", "/proc",
+               "--tmpfs", "/tmp", "--dir", "/tmp/.X11-unix", "--bind", root, root,
+               "--ro-bind", binary, "/bin-private/rediwm-native-desktop", "--chdir", root]
+    if supervised:
+        wrapper += ["--ro-bind", binary.with_name("rediwm-native-session"), "/bin-private/rediwm-native-session",
+                    "/bin-private/rediwm-native-session", "--xwayland", parent]
+    else:
+        desktop = ["/bin-private/rediwm-native-desktop", "--xwayland", parent, child]
+        missing = launch([*wrapper, "--setenv", "PATH", "/tmp/missing", *desktop])
+        assert missing.wait(timeout=8) == 1
+        assert "ready " not in missing.stdout.read()
+        assert not list(root.glob("native-xauth-*")) and not (root / child).exists()
+        wrapper += desktop
+    server = launch(wrapper, WAYLAND_DISPLAY="unused", DISPLAY=":unavailable", XAUTHORITY=str(root / "unused"))
+    peer = Observer(server)
+    if supervised:
+        log = root / "state/rediwm-native/session.log"
+
+        def acknowledged():
+            assert server.poll() is None, log.read_text() if log.exists() else server.returncode
+            if log.exists():
+                return next((line.split()[-1] for line in log.read_text().splitlines()
+                             if "native session ready on" in line), None)
+
+        child = wait_for(acknowledged, "no supervised Xwayland readiness", timeout=12)
+    else:
+        peer.expect("ready " + child)
+    auth, = list(root.glob("native-xauth-*"))
+    assert auth.stat().st_mode & 0o777 == 0o600
+    ipc.wait_for("window_mapped", app_id=app)
+    window, = [item for item in ipc.get_windows() if item["app_id"] == app]
+    identity = window["id"]
+    ipc.wait_for("window_geometry_settled", window_id=identity)
+    listener = Observer(launch([compile_listener(root, out)], WAYLAND_DISPLAY=child))
+    listener.expect("watching")
+    launch_from_start(ipc, identity, "start/app/" + entry.name)
+    mapped = listener.expect("mapped XwaylandFixture").split()[2]
+    if not supervised:
+        peer.expect("created")
+        peer.expect("mapped")
+    ipc.key(56, True)
+    ipc.key_down_up(62)
+    ipc.key(56, False)
+    if not supervised:
+        peer.expect("close")
+    listener.expect(f"closed {mapped}")
+    ipc.close_window(identity)
+    assert server.wait(timeout=8) == 0
+    assert not auth.exists() and not (root / child).exists()
+    print("Native Xwayland launch passed: private authority, Start, XCB map, close and teardown")

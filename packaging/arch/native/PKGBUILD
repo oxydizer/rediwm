@@ -12,7 +12,7 @@ license=('MIT' 'Apache-2.0')
 depends=(
   'cairo' 'ffmpeg' 'fontconfig' 'freetype2' 'gdk-pixbuf2' 'glib2' 'glibc'
   'harfbuzz' 'libarchive' 'libdrm' 'libglvnd' 'libinput' 'libjpeg-turbo'
-  'libpng' 'librsvg' 'libva' 'libwebp' 'libxcb' 'libxkbcommon' 'pam'
+  'libpng' 'librsvg' 'libva' 'libwebp' 'libxau' 'libxcb' 'libxkbcommon' 'pam'
   'pango' 'pixman' 'poppler-glib' 'readline' 'seatd' 'systemd-libs'
   'wayland' 'xkeyboard-config'
 )

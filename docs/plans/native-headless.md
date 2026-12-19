@@ -165,7 +165,7 @@ and session selection unchanged.
 From an Arch checkout with the Zig dependencies already present, run
 `(cd packaging/arch/native && makepkg --clean)`. This local recipe builds
 the current tree. It stages ReleaseSafe GLES, the applications, nested
-supervisor, PAM support, KMS and inherited Xwayland support under
+supervisor, PAM support, KMS and optional Xwayland support under
 `/usr/lib/rediwm-native`. It owns no production binary, system login file,
 portal configuration or display manager. It does not provide a replacement
 for the production package. Use a fresh output directory for each revision.
@@ -184,10 +184,24 @@ ELF dependency closure. It runs the packaged Calculator and Editor under
 the packaged desktop with a native headless parent. The host filesystem
 receives no installation.
 
-## Rootless Xwayland handoff
+## Rootless Xwayland
 
-`-Dnative-xwayland=true` adds libxcb, XCB Composite and XFixes to the independent
-desktop. A supervisor can prepend `--xwayland-fds WAYLAND WM READY` to the
+`-Dnative-xwayland=true` adds libxcb, XCB Composite, XFixes and libXau.
+Xwayland remains off at runtime unless explicitly requested. Use
+`rediwm-native-desktop --xwayland PARENT native-NAME` or, with
+`-Dnative-session=true`, `rediwm-native-session --xwayland PARENT`.
+Keep both inside the disposable environment described above.
+
+The native desktop launches Xwayland on private Wayland and WM sockets,
+disables TCP, requests SHM without GLX and waits for its allocated display
+number. The launcher writes a mode-0600 authority file in the private
+runtime and scopes it to that local display before passing DISPLAY and
+XAUTHORITY to applications. Normal shutdown removes the file. A failed
+startup must not signal readiness. If Xwayland later disconnects,
+subsequent app launches use Wayland alone. Automatic X server restart
+and accelerated X11 rendering remain open.
+
+An external supervisor can instead prepend `--xwayland-fds WAYLAND WM READY` to the
 normal desktop arguments. Pass three distinct inherited descriptors above
 standard error. WAYLAND and WM are the compositor ends of private stream
 socketpairs. READY reads Xwayland's display-number pipe. The supervisor
@@ -208,7 +222,7 @@ Applications on one X server share its trust boundary.
 The bridge transfers UTF-8 with nonblocking descriptors, accepts incremental
 X11 replies, and limits each selection to one pending conversion, five
 seconds and the smaller of the app-kit clipboard limit and X server request
-capacity. It does not persist content. Automatic X server startup, arbitrary
+capacity. It does not persist content. Arbitrary
 MIME types and cross-protocol drags, transient and override-redirect policy,
 high DPI and GPU rendering remain open.
 
@@ -627,7 +641,7 @@ feedback again after boot. Commands and prerequisites are in
 
 | Path | Observed result | Remaining evidence |
 | --- | --- | --- |
-| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 34 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. The isolated Arch preview also passed 17 ELF checks and a 272-package required dependency closure on the build machine. |
+| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 36 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. The isolated Arch preview also passed 17 ELF checks and a 272-package required dependency closure on the build machine. |
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
 | Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
@@ -680,7 +694,7 @@ checked scale recovery on unplug. No physical modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with physical login qualification, X11 session startup and independent
+wlroots. Continue with physical login qualification, accelerated X11 and independent
 per-output presentation. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.

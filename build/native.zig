@@ -4,9 +4,8 @@ const support = @import("support.zig");
 
 pub const Renderer = enum { pixman, gles, vulkan };
 
-pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, use_llvm: bool, sysconfdir: []const u8) void {
+pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwayland: bool, use_llvm: bool, sysconfdir: []const u8) void {
     const kms = b.option(bool, "native-kms", "Include the experimental DRM and libseat output") orelse false;
-    const xwayland = b.option(bool, "native-xwayland", "Support inherited rootless Xwayland sockets") orelse false;
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
     const options = b.addOptions();
     options.addOption(bool, "auth", auth);
@@ -73,6 +72,8 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, use_llv
     if (xwayland) {
         archive.addArg("xwayland=1");
         archive.addFileInput(b.path("src/native/xwm.c"));
+        archive.addFileInput(b.path("src/native/xlaunch.c"));
+        module.linkSystemLibrary("Xau", .{});
         archive.addFileInput(b.path("src/native/xselection.c"));
         archive.addFileInput(b.path("src/native/xselection.h"));
         module.linkSystemLibrary("xcb-xfixes", .{});

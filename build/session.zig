@@ -17,7 +17,7 @@ pub fn add(ctx: Context) Session {
     const target = ctx.target;
     const optimize = ctx.optimize;
     const use_llvm = ctx.use_llvm;
-    const session_supervisor = supervisor(ctx, false);
+    const session_supervisor = supervisor(ctx, false, false);
     b.step("login-session", "Build the login supervisor").dependOn(&session_supervisor.step);
     if (ctx.login_session) b.installArtifact(session_supervisor);
 
@@ -103,7 +103,7 @@ pub fn add(ctx: Context) Session {
     return .{ .session_supervisor = session_supervisor, .dm_ipc_mod = dm_ipc_mod, .ws_mod = ws_mod };
 }
 
-pub fn supervisor(ctx: Context, comptime native: bool) *std.Build.Step.Compile {
+pub fn supervisor(ctx: Context, comptime native: bool, xwayland: bool) *std.Build.Step.Compile {
     const b = ctx.b;
     const session_supervisor = b.addExecutable(.{
         .name = if (native) "rediwm-native-session" else "rediwm-session",
@@ -118,6 +118,7 @@ pub fn supervisor(ctx: Context, comptime native: bool) *std.Build.Step.Compile {
     });
     const options = b.addOptions();
     options.addOption(bool, "native", native);
+    options.addOption(bool, "xwayland", xwayland);
     session_supervisor.root_module.addOptions("session_options", options);
     ctx.commonImports(session_supervisor.root_module);
     session_supervisor.root_module.addImport("dbus", ctx.dbus_mod);

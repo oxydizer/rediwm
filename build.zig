@@ -243,7 +243,8 @@ pub fn build(b: *std.Build) void {
         desktop_module.addImport("dbus", dbus_mod);
         desktop_module.addImport("c_png", c_headers.png);
         desktop_module.addImport("xkbcommon", xkbcommon);
-        @import("build/native.zig").add(b, desktop_module, renderer, use_llvm, layout.sysconfdir);
+        const xwayland = b.option(bool, "native-xwayland", "Support owned or inherited rootless Xwayland") orelse false;
+        @import("build/native.zig").add(b, desktop_module, renderer, xwayland, use_llvm, layout.sysconfdir);
         if (b.option(bool, "native-apps", "Include standalone RediWM applications in the native prefix") orelse false) {
             _ = apps.add(ctx, video_build.add(ctx).install_step);
             player_build.add(ctx);
@@ -251,7 +252,7 @@ pub fn build(b: *std.Build) void {
             installThemes(b);
         }
         if (b.option(bool, "native-session", "Include the opt-in nested session supervisor") orelse false)
-            b.installArtifact(session_build.supervisor(ctx, true));
+            b.installArtifact(session_build.supervisor(ctx, true, xwayland));
         const run_native = runCommand(b);
         run_native.addFileArg(support.installed(.bin, "rediwm-native-desktop"));
         run_native.addPassthruArgs();

@@ -93,12 +93,15 @@ security: desktop
 
 .PHONY: xwayland-build xwayland
 xwayland-build:
-	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-xwayland=true --prefix zig-out/native-x11-pixman
-	cd ../.. && zig build -Dnative-desktop=gles -Dnative-xwayland=true --prefix zig-out/native-x11-gles
+	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-xwayland=true -Dnative-session=true --prefix zig-out/native-x11-pixman
+	cd ../.. && zig build -Dnative-desktop=gles -Dnative-xwayland=true -Dnative-session=true --prefix zig-out/native-x11-gles
 
 xwayland: nested xwayland-build
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-pixman/bin/rediwm-native-desktop --xwayland
 	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --xwayland
+
+	python3 outer.py $(out) --desktop ../../zig-out/native-x11-pixman/bin/rediwm-native-desktop --owned-xwayland
+	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --supervised
 
 .PHONY: apps-build apps
 apps-build:

@@ -423,7 +423,7 @@ pub const Worker = struct {
     pub fn cloneChildEnv(self: *Worker) !std.process.Environ.Map {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        return self.child_env.clone(a);
+        return (if (self.pending_child_env) |*next| next else &self.child_env).clone(a);
     }
 
     pub fn takeVolumeCapacityResult(self: *Worker) ?VolumeCapacityResult {

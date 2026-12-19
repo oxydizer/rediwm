@@ -41,11 +41,15 @@ pub fn main(init: std.process.Init) !u8 {
         // A nested comparison session never claims a login or publishes
         // activation state, even when launched from a verified login.
         const args = init.minimal.args.vector;
-        if (args.len != 2 or environ.getPosix("WAYLAND_SOCKET") != null) {
+        const available = @import("session_options").xwayland;
+        const own_x11 = available and args.len == 3 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland");
+        if ((!own_x11 and args.len != 2) or environ.getPosix("WAYLAND_SOCKET") != null) {
             sys.diagnostic("usage: rediwm-native-session PARENT (unset WAYLAND_SOCKET)", .{});
             return 2;
         }
-        const parent = std.mem.span(args[1]);
+        const parent = std.mem.span(args[args.len - 1]);
+        if (std.mem.eql(u8, parent, "--xwayland")) return 2;
+        if (own_x11) try env.put("REDIWM_NATIVE_XWAYLAND", "1") else _ = env.swapRemove("REDIWM_NATIVE_XWAYLAND");
         if (parent.len == 0 or std.mem.indexOfScalar(u8, parent, '/') != null) return 2;
         try env.put("REDIWM_NATIVE_PARENT", parent);
         return launch(init.io, arena, &env, null);

@@ -532,6 +532,7 @@ void desktop_session_failed(void *data) {
 }
 
 void ready(struct server *server) {
+  if (server->awaiting_x11) return;
   const struct desktop_host *host = server->desktop_input;
   if (host && host->session_ready) {
     if (!host->session_ready(host->context)) desktop_session_failed(server);

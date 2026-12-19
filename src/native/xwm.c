@@ -13,7 +13,7 @@
 struct xwm {
   struct server *server;
   struct wl_listener gone;
-  struct wl_event_source *source;
+  struct wl_event_source *source, *deadline;
   struct wl_list windows;
   xcb_connection_t *connection;
   struct xselections *selections;
@@ -239,15 +239,26 @@ xcb_atom_t xwm_atom(xcb_connection_t *connection, const char *name) {
   return atom;
 }
 
+static int startup_timeout(void *data) {
+  struct xwm *wm = data;
+  desktop_session_failed(wm->server);
+  return 0;
+}
+
 static int start(int fd, uint32_t mask, void *data) {
   struct xwm *wm = data;
   char number[32];
-  ssize_t count = read(fd, number, sizeof number);
+  ssize_t count = read(fd, number, sizeof number - 1);
   wl_event_source_remove(wm->source);
   wm->source = NULL;
   close(wm->ready);
   wm->ready = -1;
   if (count <= 0 || !wm->server->xwayland) goto fail;
+  if (wm->server->awaiting_x11) {
+    if (count < 2 || number[count - 1] != '\n') goto fail;
+    number[count - 1] = 0;
+    if (strspn(number, "0123456789") != (size_t)count - 1) goto fail;
+  }
   wm->connection = xcb_connect_to_fd(wm->wm, NULL);
   wm->wm = -1;
   xcb_connection_t *connection = wm->connection;
@@ -272,6 +283,14 @@ static int start(int fd, uint32_t mask, void *data) {
   if (wm->source) {
     // XCB can buffer X events when the Wayland side flushes a focus or
     // selection change. Drain that queue before sleeping on the fd again.
+    if (wm->server->awaiting_x11) {
+      const struct desktop_host *host = wm->server->desktop_input;
+      if (!host->x11_display(host->context, number)) goto fail;
+      wl_event_source_remove(wm->deadline);
+      wm->deadline = NULL;
+      wm->server->awaiting_x11 = false;
+      ready(wm->server);
+    }
     wl_event_source_check(wm->source);
     return dispatch(fd, 0, wm);
   }
@@ -320,6 +339,11 @@ static void bind_shell(struct wl_client *client, void *data, uint32_t version, u
 static void disconnected(struct wl_listener *listener, void *data) {
   struct xwm *wm = wl_container_of(listener, wm, gone);
   wm->server->xwayland = NULL;
+  const struct desktop_host *host = wm->server->desktop_input;
+  if (wm->server->publish && host && host->x11_display) {
+    if (wm->server->awaiting_x11 || !host->x11_display(host->context, NULL))
+      desktop_session_failed(wm->server);
+  }
   xselections_finish(wm->selections);
   wm->selections = NULL;
   wl_list_remove(&listener->link);
@@ -331,10 +355,19 @@ bool xwm_init(struct server *server) {
   if (!wm) return false;
   server->xwm = wm;
   wm->server = server;
-  wm->wm = host->wm_fd;
-  wm->ready = host->ready_fd;
   wl_list_init(&wm->windows);
-  server->xwayland = wl_client_create(server->display, host->xwayland_fd);
+  wm->wm = wm->ready = -1;
+  int sockets[3] = {host->xwayland_fd, host->wm_fd, host->ready_fd};
+  if (host->start_x11) {
+    enum { STARTUP_TIMEOUT_MS = 10000 };
+    wm->deadline = wl_event_loop_add_timer(wl_display_get_event_loop(server->display), startup_timeout, wm);
+    if (!wm->deadline || wl_event_source_timer_update(wm->deadline, STARTUP_TIMEOUT_MS) < 0 ||
+        !host->start_x11(host->context, sockets)) return false;
+    server->awaiting_x11 = true;
+  }
+  wm->wm = sockets[1];
+  wm->ready = sockets[2];
+  server->xwayland = wl_client_create(server->display, sockets[0]);
   if (!server->xwayland) return false;
   wm->gone.notify = disconnected;
   wl_client_add_destroy_listener(server->xwayland, &wm->gone);
@@ -347,6 +380,7 @@ bool xwm_init(struct server *server) {
 void xwm_finish(struct server *server) {
   struct xwm *wm = server->xwm;
   if (wm->source) wl_event_source_remove(wm->source);
+  if (wm->deadline) wl_event_source_remove(wm->deadline);
   if (wm->ready >= 0) close(wm->ready);
   if (wm->wm >= 0) close(wm->wm);
   if (wm->connection) xcb_disconnect(wm->connection);

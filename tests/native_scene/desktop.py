@@ -259,11 +259,11 @@ def exercise_start(ipc, identity, client):
     print("Native Start passed: app catalog, keyboard search, dismissal and launch focus")
 
 
-def launch_from_start(ipc, identity):
+def launch_from_start(ipc, identity, row=CALCULATOR_ROW):
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
     ui.client_click(identity, "taskbar/start")
-    ui.client_click(identity, {"menu": CALCULATOR_ROW})
+    ui.client_click(identity, {"menu": row})
     wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Start did not close after launch")
 
 

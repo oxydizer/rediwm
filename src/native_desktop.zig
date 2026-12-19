@@ -95,6 +95,7 @@ const Host = struct {
     keys: Keys = undefined,
     guard: ?*Guard = null,
     managed_seat: bool,
+    xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     readiness: session_activation.Readiness = .{},
 
@@ -133,6 +134,24 @@ const Host = struct {
         defer a.free(path);
         std.Io.Dir.cwd().access(self.io, path, .{}) catch return null;
         return config.loader.load(path, a, self.io, self.env) catch null;
+    }
+
+    fn startX11(context: ?*anyopaque, sockets: [*c]c_int) callconv(.c) bool {
+        const self = from(context);
+        self.xserver.start(self.app.?.worker, self.loop, self.io, sockets) catch |err| {
+            std.log.err("starting Xwayland: {t}", .{err});
+            return false;
+        };
+        return true;
+    }
+
+    fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool {
+        const self = from(context);
+        self.xserver.publish(self.app.?.worker, number) catch |err| {
+            std.log.err("updating Xwayland display: {t}", .{err});
+            return false;
+        };
+        return true;
     }
 
     fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
@@ -258,6 +277,7 @@ const Host = struct {
         });
         _ = child_env.swapRemove("REDIWM_SOCKET");
         _ = child_env.swapRemove("REDIWM_NATIVE_PARENT");
+        _ = child_env.swapRemove("REDIWM_NATIVE_XWAYLAND");
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         self.target = .{ .model = &self.app.?, .bar = &self.bar };
@@ -480,6 +500,7 @@ const Host = struct {
         const self = from(context);
         const app = &self.app.?;
         self.readiness.deinit();
+        if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
@@ -508,8 +529,10 @@ pub fn main(init: std.process.Init) u8 {
     session_activation.setSessionFdInheritance(init.minimal.environ, false);
     if (@import("native_options").xwayland) @import("platform").process.ignoreBrokenPipes();
     var args = init.minimal.args.vector;
+    const launch_x11 = @import("native_options").xwayland and args.len >= 4 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland");
+    if (launch_x11) args = args[1..];
     var sockets = [3]c_int{ -1, -1, -1 };
-    if (@import("native_options").xwayland and args.len >= 6 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland-fds")) {
+    if (!launch_x11 and @import("native_options").xwayland and args.len >= 6 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland-fds")) {
         for (&sockets, args[2..5], 0..) |*fd, arg, i| {
             fd.* = std.fmt.parseInt(c_int, std.mem.span(arg), 10) catch return 2;
             if (fd.* < 3 or std.mem.indexOfScalar(c_int, sockets[0..i], fd.*) != null) return 2;
@@ -522,11 +545,13 @@ pub fn main(init: std.process.Init) u8 {
         env.getPosix("REDIWM_NATIVE_PARENT")
     else
         null;
+    const own_x11 = launch_x11 or (parent != null and std.mem.eql(u8, env.getPosix("REDIWM_NATIVE_XWAYLAND") orelse "", "1"));
     const kms = @import("native_options").kms;
     const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
     const managed = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card");
     if (parent == null and !inherited and !managed and args.len != 3) {
         std.debug.print("usage: rediwm-native-desktop PARENT native-NAME\n", .{});
+        if (@import("native_options").xwayland) std.debug.print("       prepend --xwayland or --xwayland-fds WAYLAND WM READY\n", .{});
         if (kms) std.debug.print("       rediwm-native-desktop (--drm-fd FD | --seat-card PATH) native-NAME\n", .{});
         return 2;
     }
@@ -545,6 +570,8 @@ pub fn main(init: std.process.Init) u8 {
     const callbacks = native.struct_desktop_host{
         .context = &host,
         .clipboard_limit = kit.window.clipboard_limit,
+        .start_x11 = if (@import("native_options").xwayland and own_x11) Host.startX11 else null,
+        .x11_display = if (@import("native_options").xwayland and own_x11) Host.x11Display else null,
         .xwayland_fd = sockets[0],
         .wm_fd = sockets[1],
         .ready_fd = sockets[2],

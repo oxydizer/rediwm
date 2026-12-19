@@ -76,13 +76,17 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
             settings.write(f'[taskbar_theme]\ndanger = "#{palette[0]}"\nwindow_close_fg = "#{palette[1]}"\n')
         env["REDIWM_CONFIG"] = str(rules)
     command = [desktop_binary or out / app, parent, child]
-    if "--supervised" in sys.argv:
+    if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
         import supervised
         supervised.exercise(root, launch, desktop_binary, parent, ipc, app, out)
         sys.exit(0)
     if "--auth" in sys.argv:
         import local_lock
         local_lock.exercise(root, launch, command, ipc, app, child, out)
+        sys.exit(0)
+    if "--owned-xwayland" in sys.argv:
+        import rootless
+        rootless.owned(root, launch, command, ipc, app, child, out, "--supervised" in sys.argv)
         sys.exit(0)
     if "--xwayland" in sys.argv:
         import rootless

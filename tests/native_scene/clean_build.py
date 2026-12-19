@@ -14,12 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 HEADERS = """glibc linux-api-headers wayland pixman libffi libglvnd libdrm seatd libinput systemd-libs
 wayland-protocols cairo fontconfig freetype2 glib2 glib2-devel gdk-pixbuf2
 harfbuzz libjpeg-turbo libpng librsvg libwebp libxkbcommon libx11 xorgproto
-zlib libxcb pam vulkan-headers ffmpeg libva pango poppler-glib poppler readline libarchive fribidi""".split()
+zlib libxcb libxau pam vulkan-headers ffmpeg libva pango poppler-glib poppler readline libarchive fribidi""".split()
 TOOLS = """cc gcc as ld ar ranlib zig python3 bash sh make pkg-config
 wayland-scanner wayland-info mkdir readelf env patch""".split()
 LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm seat input udev rsvg-2
 gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp
-gio-2.0 gobject-2.0 glib-2.0 xcb xcb-composite xcb-xfixes archive avformat avcodec avutil swscale swresample
+gio-2.0 gobject-2.0 glib-2.0 xcb xcb-composite xcb-xfixes Xau archive avformat avcodec avutil swscale swresample
 va va-drm pam vulkan poppler-glib readline pango-1.0 pangocairo-1.0""".split()
 TOOLCHAIN = """lib/zig lib/gcc lib/python3.* share/wayland-protocols share/wayland
 share/fonts share/xkeyboard-config-* share/X11/locale lib/glib-2.0 lib/*.o lib/libc_nonshared.a lib/libc.so lib/libm.so
@@ -117,7 +117,8 @@ def verify(package=False):
         if renderer != "vulkan":
             programs.extend([f"native-auth-{renderer}/bin/rediwm-native-desktop",
                              f"native-auth-{renderer}/bin/rediwm-native-session",
-                             f"native-x11-{renderer}/bin/rediwm-native-desktop"])
+                             f"native-x11-{renderer}/bin/rediwm-native-desktop",
+                             f"native-x11-{renderer}/bin/rediwm-native-session"])
         for binary in programs:
             artifact = Path("zig-out") / binary
             verify_dependencies(artifact, interpreter(artifact))

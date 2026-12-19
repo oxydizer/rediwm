@@ -21,6 +21,7 @@ struct native_output {
 struct server {
   struct wl_display *display;
   struct xwm *xwm;
+  bool awaiting_x11;
   struct wl_client *xwayland;
   struct wl_global *xwayland_shell;
   struct rediwm_scene *scene;

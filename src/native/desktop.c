@@ -142,7 +142,7 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     server->desktop_input = host;
     if (!security_init(server) || !foreign_init(server) || !lock_init(server) || !capture_init(server)) return false;
 #ifdef REDIWM_NATIVE_XWAYLAND
-    if (host->xwayland_fd >= 0 && !xwm_init(server)) return false;
+    if ((host->xwayland_fd >= 0 || host->start_x11) && !xwm_init(server)) return false;
 #endif
     desktop->timer = wl_event_loop_add_timer(loop, deadline, desktop);
     desktop->wake = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, worker_ready, desktop);

@@ -32,10 +32,21 @@ struct input_settings {
   int width, height, hotspot_x, hotspot_y;
 };
 
+enum { XSERVER_WAYLAND_FD = 3, XSERVER_COOKIE_SIZE = 16 };
+struct xserver_launch {
+  char *authority;
+  int wayland, wm, ready;
+};
+int desktop_spawn_xserver(struct xserver_launch *, const unsigned char *cookie, char *const envp[]);
+bool desktop_scope_authority(struct xserver_launch *, const char *number);
+void desktop_close_authority(struct xserver_launch *);
+
 // The host retains its App and worker until the Wayland loop returns.
 struct desktop_host {
   void *context;
   int xwayland_fd, wm_fd, ready_fd;
+  bool (*start_x11)(void *context, int *sockets);
+  bool (*x11_display)(void *context, const char *number);
   size_t clipboard_limit;
   bool startup_locked;
   bool (*session_ready)(void *context);
