@@ -3,7 +3,7 @@
 // buffer, plane layout, modifier and acquire/release synchronization stay intact.
 #include "scene_pass_internal.h"
 #include "node.h"
-#include <drm_fourcc.h>
+#include "scene_dma_image.h"
 
 struct yuv_image {
     struct wlr_addon addon;
@@ -29,34 +29,12 @@ void scene_pass_yuv_finish(struct rediwm_scene_renderer *r) {
 
 static EGLImageKHR import_yuv(PFNEGLCREATEIMAGEKHRPROC create_image, EGLDisplay display, const struct wlr_dmabuf_attributes *d,
         enum wlr_color_encoding encoding, enum wlr_color_range range) {
-    static const EGLint plane_fd[] = {EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE1_FD_EXT,
-        EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE3_FD_EXT};
-    static const EGLint mod_lo[] = {EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT,
-        EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT};
-    // EGL specifies offset and pitch immediately after each plane's fd token.
-    EGLint attrs[11 + WLR_DMABUF_MAX_PLANES * 10] = {
-        EGL_WIDTH, d->width, EGL_HEIGHT, d->height, EGL_LINUX_DRM_FOURCC_EXT, d->format,
-        EGL_YUV_COLOR_SPACE_HINT_EXT, encoding == WLR_COLOR_ENCODING_BT2020 ? EGL_ITU_REC2020_EXT :
+    _Static_assert(WLR_DMABUF_MAX_PLANES == SCENE_DMA_PLANES, "unexpected DMA-BUF plane limit");
+    return scene_dma_image(create_image, display, d->width, d->height, d->format, d->modifier,
+        d->n_planes, d->fd, d->offset, d->stride,
+        encoding == WLR_COLOR_ENCODING_BT2020 ? EGL_ITU_REC2020_EXT :
             encoding == WLR_COLOR_ENCODING_BT709 ? EGL_ITU_REC709_EXT : EGL_ITU_REC601_EXT,
-        EGL_SAMPLE_RANGE_HINT_EXT, range == WLR_COLOR_RANGE_FULL ? EGL_YUV_FULL_RANGE_EXT : EGL_YUV_NARROW_RANGE_EXT,
-    };
-    if (d->n_planes < 1 || d->n_planes > WLR_DMABUF_MAX_PLANES) return EGL_NO_IMAGE_KHR;
-    const bool modifiers = d->modifier != DRM_FORMAT_MOD_INVALID &&
-        strstr(eglQueryString(display, EGL_EXTENSIONS), "EGL_EXT_image_dma_buf_import_modifiers") != NULL;
-    if (!modifiers && (d->n_planes == 4 ||
-            (d->modifier != DRM_FORMAT_MOD_INVALID && d->modifier != DRM_FORMAT_MOD_LINEAR))) return EGL_NO_IMAGE_KHR;
-    size_t n = 10;
-    for (int i = 0; i < d->n_planes; i++) {
-        attrs[n++] = plane_fd[i]; attrs[n++] = d->fd[i];
-        attrs[n++] = plane_fd[i] + 1; attrs[n++] = d->offset[i];
-        attrs[n++] = plane_fd[i] + 2; attrs[n++] = d->stride[i];
-        if (modifiers) {
-            attrs[n++] = mod_lo[i]; attrs[n++] = (uint32_t)d->modifier;
-            attrs[n++] = mod_lo[i] + 1; attrs[n++] = (uint32_t)(d->modifier >> 32);
-        }
-    }
-    attrs[n] = EGL_NONE;
-    return create_image(display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+        range == WLR_COLOR_RANGE_FULL ? EGL_YUV_FULL_RANGE_EXT : EGL_YUV_NARROW_RANGE_EXT);
 }
 
 bool scene_pass_yuv_texture(struct pass *p, struct wlr_gles2_texture_attribs *texture) {
