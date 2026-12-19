@@ -85,12 +85,24 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
 
     trace = Path(runtime) / "parent.log"
 
+    probe = sys.argv[sys.argv.index("--readback") + 1] if "--readback" in sys.argv else None
+    if probe:
+        import readback
+        assert not nested and probe in ("gles", "vulkan")
+        library = readback.build(runtime)
+
     def launch(name, message, *args):
         # Inspect the nested client's own protocol stream only.
         debug = name == "rediwm-native-nested"
-        log = stack.enter_context(trace.open("w")) if debug else None
+        measuring = probe and name == "rediwm-native-headless"
+        log = stack.enter_context(trace.open("w")) if debug or measuring else None
+        environment = dict(env, WAYLAND_DEBUG="client") if debug else env
+        if measuring:
+            environment = dict(env, LD_PRELOAD=str(library))
+            if "--fail-readback" in sys.argv:
+                environment["REDIWM_TEST_READBACK_FAIL"] = "1"
         process = stack.enter_context(subprocess.Popen(
-            [out / name, *args], env=dict(env, WAYLAND_DEBUG="client") if debug else env, stderr=log, stdin=subprocess.PIPE,
+            [out / name, *args], env=environment, stderr=log, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, text=True))
         stack.callback(stop, process)
         if message is not None:
@@ -123,7 +135,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         subprocess.run(["wayland-info"], env=env, check=True, timeout=5)
     first = launch("client", "mapped", "base")
     check(path, base=True)
-    if trace.exists():
+    if nested and trace.exists():
         # The first 4x3 buffer starts at (-1,-1). Only the visible 3x2
         # samples changed since the initial full-output commit.
         stream = trace.read_text()
@@ -144,7 +156,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         send(first, "p")
         expect(first, message)
         check(path, base=True, patched=message == "patched")
-    if trace.exists():
+    if nested and trace.exists():
         assert trace.read_text().count(".damage_buffer(1, 1, 1, 1)") >= 2
     if nested:
         # Hold both parent buffers. Child roundtrips must still complete and
@@ -237,4 +249,6 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         assert outer.wait(timeout=5) == 0
         assert server.wait(timeout=5) == 1
     assert not path.exists() and not (Path(runtime) / socket).exists()
+    if probe:
+        readback.verify(trace, probe, "--fail-readback" in sys.argv)
     print("native", "nested" if nested else "headless", "passed: pixels, overlap, remap, callbacks, releases, reconnect")

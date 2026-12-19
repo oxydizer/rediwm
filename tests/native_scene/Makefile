@@ -39,6 +39,15 @@ gles:
 	grep -E 'native GLES|passed:' "$$log"; \
 	grep -q '^native GLES renderer:' "$$log" && ! grep -q 'using Pixman' "$$log"
 
+.PHONY: readback
+readback:
+	@set -e; for api in gles vulkan; do \
+		dir=../../zig-out/native-$$api; \
+		$(MAKE) renderer=$$api out=$$dir smoke; \
+		python3 smoke.py $$dir --readback $$api; \
+		python3 smoke.py $$dir --readback $$api --fail-readback; \
+	done
+
 .PHONY: gles-fallback
 gles-fallback: gles
 	@set -eu; log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \

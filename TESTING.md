@@ -237,6 +237,12 @@ fixture, Python Cairo, a private Fontconfig cache and glibc conversion
 modules. The PDF sandbox stays enabled. The background audio player has
 no window and is outside the graphical launch check.
 
+Run `make -C tests/native_scene readback` on Linux with both GPU APIs
+and their development headers. A noninstalled library measures readback
+rectangles in the private headless process only. Require one full readback
+and two one-pixel updates. A second run fails the first one-pixel transfer
+and checks software recovery against every pixel of each subsequent frame.
+
 **Opt-in native nested output.** Run `make -C tests/native_scene nested`
 to repeat the pixel checks through a separate native headless parent.
 The suite pauses the parent to hold both buffers, queues disjoint changes

@@ -16,12 +16,16 @@ feedback again after boot. Commands and prerequisites are in
 
 On the 320 × 240 headless smoke workload, two runs per renderer before
 the change each transferred 2,688,000 pixels over 35 readbacks. With
-incremental composition the same workload transferred 76,974 pixels
-over 34 readbacks on both GLES (NVIDIA) and Vulkan (Intel). The first
-frame accounts for 76,800 pixels. Changing and restoring one visible pixel accounted for two
-one-pixel transfers. The fixture checked every output pixel.
-These are requested readback sizes for small test surfaces, not a
-measurement of frame latency, GPU memory traffic or desktop power.
+incremental composition and opaque coverage, the same workload transferred
+76,969 pixels over 33 readbacks on both GLES (NVIDIA) and Vulkan (Intel).
+The first frame accounts for 76,800 pixels. Changing and restoring one
+visible pixel accounted for two one-pixel transfers. These figures describe
+requested readback sizes for small test surfaces. Frame latency, GPU
+memory traffic and desktop power require separate measurements.
+
+The `readback` test also forced a GLES read error and a Vulkan submission
+failure on the first one-pixel update. Both paths switched to Pixman and
+passed the remaining full-image comparisons.
 
 ## Client pacing
 
@@ -30,7 +34,10 @@ synchronized and desynchronized subsurfaces, timer destruction and invalid
 request cases. An Intel Vulkan client running on the nested GLES desktop
 submitted about 60 frames per second when visible, 20 while minimized and
 61 after restoration. This measures Wayland submissions on a virtual
-output. Check actual refresh and latency separately on physical displays.
+output. With an opaque cover, six queued updates received discarded
+feedback and followed the hidden pacing deadline. Presentation resumed
+after uncovering the window. Check actual refresh and latency separately
+on physical displays.
 
 ## Shared desktop and window checks
 
@@ -87,7 +94,7 @@ No physical modesetting device was used.
 
 ## Arch package and FreeBSD compile checks
 
-The ReleaseSafe Arch preview at `ad9859ee` passed the private-prefix
+The ReleaseSafe Arch preview at `a0586de2` passed the private-prefix
 checks above. Both entry points displayed the packaged Calculator and
 Editor without wlroots. The packaged supervisor also ran all 11 graphical
 desktop entries. The PDF case opened a fixture with its sandbox enabled.
