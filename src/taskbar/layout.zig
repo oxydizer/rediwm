@@ -262,8 +262,12 @@ pub fn capturing(bar: *Taskbar) bool {
 }
 
 pub fn captureWidth(bar: *Taskbar) i32 {
-    if (bar.position.vertical()) return @max(1, @min(bar.box.width - 8, @max(trayHit(), bar.captureLabelWidth() + 24)));
-    return @max(trayHit(), bar.captureLabelWidth() + 24);
+    return captureWidthFor(bar.captureLabelWidth(), if (bar.position.vertical()) bar.box.width else null);
+}
+
+pub fn captureWidthFor(label_width: i32, side_width: ?i32) i32 {
+    const padded = @max(trayHit(), label_width + 24);
+    return if (side_width) |width| @max(1, @min(width - 8, padded)) else padded;
 }
 
 pub fn captureLabelWidth(bar: *Taskbar) i32 {
@@ -274,8 +278,9 @@ pub fn captureLabelWidth(bar: *Taskbar) i32 {
     var storage: [128]u8 = undefined;
     const three_digit_minutes = 999 * std.time.s_per_min + 59;
     const label = if (recording) @import("../capture/recording.zig").label(three_digit_minutes, &storage) else capture_label;
-    const width = text.measureWidth(label, .manrope, 12, scale) catch return 80;
-    const saving_width = if (recording) text.measureWidth(i18n.tr("Saving recording"), .manrope, 12, scale) catch 0 else 0;
+    const label_size = @import("chip_text.zig").capture_text_size;
+    const width = text.measureWidth(label, .manrope, label_size, scale) catch return 80;
+    const saving_width = if (recording) text.measureWidth(i18n.tr("Saving recording"), .manrope, label_size, scale) catch 0 else 0;
     return @intFromFloat(cache.put(scale, @floatFromInt(@max(width, saving_width))));
 }
 

@@ -201,6 +201,23 @@ pub fn drawClock(pixels: []u32, raster_width: i32, raster_height: i32, scale: f3
     }) catch {};
 }
 
+pub const capture_text_size = 12;
+
+pub fn drawCaptureLabel(pixels: []u32, width: i32, height: i32, label: []const u8, left: i32, extent: i32, band_h: i32, ox: i32, oy: i32, scale: f32) void {
+    const label_w = text.measureWidth(label, .manrope, capture_text_size, scale) catch 0;
+    const foreground = ui_theme.taskbar(.window_close_fg);
+    if (label_w > extent - 4) {
+        const size: f32 = @floatFromInt(@min(10, extent));
+        var renderer = @import("ui").paint.Renderer.init(pixels, width, height, scale);
+        const x = @as(f32, @floatFromInt(left - ox)) + (@as(f32, @floatFromInt(extent)) - size) / 2;
+        const y = @as(f32, @floatFromInt(-oy)) + (@as(f32, @floatFromInt(band_h)) - size) / 2;
+        renderer.fillRect(x, y, size, size, .{ .color = foreground, .radius = 1 });
+        return;
+    }
+    const rect = local(left + @divTrunc(extent - label_w, 2), @divTrunc(band_h - trayHit(), 2), extent, trayHit(), ox, oy);
+    drawCenteredText(pixels, width, height, rect, label, textColor(Color.fromRgba(foreground)), scale, .manrope, capture_text_size) catch {};
+}
+
 pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32) void {
     drawPartTextImpl(bar, now_ms, part, buf, ox, oy, band_h, true);
 }
@@ -252,24 +269,7 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
                 @import("../capture/recording.zig").label(seconds, &storage)
             else
                 capture_label;
-            const label_w = text.measureWidth(label, .manrope, 12, scale) catch 0;
-            if (bar.position.vertical() and label_w > capture_width - 4) {
-                const size: f32 = @floatFromInt(@min(10, capture_width));
-                var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
-                renderer.fillRect(@as(f32, @floatFromInt(capture_x - ox)) + (@as(f32, @floatFromInt(capture_width)) - size) / 2, (@as(f32, @floatFromInt(band_h)) - size) / 2, size, size, .{ .color = .{ 1, 1, 1, 1 }, .radius = 1 });
-                return;
-            }
-            drawCenteredText(
-                buf.pixels,
-                buf.width,
-                buf.height,
-                local(capture_x + @divTrunc(capture_width - label_w, 2), @divTrunc(band_h - trayHit(), 2), capture_width, trayHit(), ox, oy),
-                label,
-                .{ .r = 1, .g = 1, .b = 1, .a = 1 },
-                scale,
-                .manrope,
-                12,
-            ) catch {};
+            drawCaptureLabel(buf.pixels, buf.width, buf.height, label, capture_x, capture_width, band_h, ox, oy, scale);
         },
         .battery => {
             var label_buf: [8]u8 = undefined;

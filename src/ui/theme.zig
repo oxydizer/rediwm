@@ -706,6 +706,7 @@ pub const TaskbarToken = enum {
     window_fg,
     window_dim,
     danger,
+    window_close_fg,
     window_close_hover,
     start_button_hover,
     start_button_indicator,

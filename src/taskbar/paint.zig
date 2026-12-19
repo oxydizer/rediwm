@@ -628,7 +628,7 @@ pub fn paintCapturePixel(band_h: i32, hover: f32, press: f32, tray_x: f32, tray_
     const lx = (px - bcx) / press + bcx;
     const ly = (py - bcy) / press + bcy;
     var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
-    const cov = edgeCoverage(chrome.sdRoundedBox(lx, ly, tray_x, tray_y, tray_width, @floatFromInt(trayHit()), tray_radius), scale);
+    const cov = edgeCoverage(@import("ui").sdf.sdRoundedBox(lx, ly, tray_x, tray_y, tray_width, @floatFromInt(trayHit()), tray_radius), scale);
     if (cov > 0) {
         const fill = Color.lerp(Color.fromRgba(ui_theme.taskbar(.danger)), Color.fromRgba(ui_theme.taskbar(.window_close_hover)), hover);
         color = fill.scaled(cov).over(color);
