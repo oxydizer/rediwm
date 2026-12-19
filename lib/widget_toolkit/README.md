@@ -24,6 +24,9 @@ const toolkit = b.dependency("widget_toolkit", .{ .target = target, .optimize = 
 exe.root_module.addImport("widget_toolkit", toolkit.module("widget_toolkit"));
 ```
 
-Use `@import("widget_toolkit")` for `Rect` and `dialog_footer`. Pin a revision:
+Use `@import("widget_toolkit")` for `Rect`, `Grid`, `dialog_footer`, and
+`splitter`. The splitter provides painted bounds, pointer hit testing, and
+clamped drag math for vertical and horizontal pane dividers. The host paints
+the line and supplies its colors. Pin a revision:
 the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.
