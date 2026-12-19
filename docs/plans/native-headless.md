@@ -346,11 +346,14 @@ coordinates. The cursor maps to each scanout independently. Monitor capture
 uses physical pixels and individual window capture uses logical geometry.
 Desktop and taskbar rasters still originate at logical resolution.
 
-The compositor waits for all pending flips before copying another shared
-scene. This bounds memory but ties group pacing to the slowest head.
-Presentation feedback still follows the individual controller's timestamp
-and sequence. A callback-only commit requests another flip. Shutdown
-disables each active CRTC before releasing its scanout buffers.
+Each controller has two scanout buffers and at most one outstanding flip.
+A busy controller skips intermediate updates and copies the newest shared
+scene on completion. Other controllers keep submitting. Frame callbacks
+follow the surface's primary output and travel with its submission. A
+callback-only commit requests a flip on that output. Presentation feedback
+uses the controller's timestamp and sequence. Lock coverage requires the
+same lock epoch on every head. Shutdown disables each active CRTC before
+releasing its scanout buffers.
 
 The managed path listens for DRM hotplug events on the specified card
 node. It debounces notifications, skips unchanged layouts and reopens
@@ -694,8 +697,8 @@ checked scale recovery on unplug. No physical modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with physical login qualification, accelerated X11 and independent
-per-output presentation. Compare desktop workloads in isolated
+wlroots. Continue with physical login qualification, accelerated X11 and
+per-output damage tracking. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.
 

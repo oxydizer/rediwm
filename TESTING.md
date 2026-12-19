@@ -437,7 +437,9 @@ The private libinput fixture checks real Wayland events and the scanout
 cursor, including hotplug and a held modifier across a seat change.
 Two simulated controllers with different modes and restricted routing
 check seam pixels, output membership, fullscreen targeting, independent
-presentation timing and callback ordering. A second head at 1.6× checks
+presentation timing and callback ordering. Hold one flip while the other
+head services callback-only commits and paints, then check that the busy
+head catches up with one flip. A second head at 1.6× checks
 physical and logical sizes, preferred scale while straddling outputs,
 a full-resolution checkerboard, cursor coordinates and scaled panel
 margins. A three-connector case with only two controllers checks disabled

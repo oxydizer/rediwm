@@ -60,7 +60,8 @@ struct server {
   bool (*request_frame)(struct server *);
   struct wl_event_source *frame_timer, *render_idle;
   bool (*sample_ready)(pixman_image_t *image);
-  bool frame_pending, batch_frames;
+  uint32_t frame_pending; // Output bits awaiting callback pacing.
+  bool batch_frames;
   uint32_t presentation_clock;
 };
 
@@ -126,7 +127,8 @@ struct scene_draw {
 
 struct surface {
   struct server *server;
-  struct wl_list link, frames, committed_frames;
+  struct wl_list link, frames, committed_frames, submitted_frames;
+  unsigned submitted_head;
   struct scene_view visual;
   struct wl_list pending_feedback, feedback;
   struct wl_list children, pending_link, placements;
@@ -208,6 +210,9 @@ bool surface_local(struct surface *, wl_fixed_t, wl_fixed_t, bool, wl_fixed_t *,
 struct surface *surface_at(struct server *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
 void discard_frames(struct wl_list *frames);
 void schedule_callbacks(struct server *server);
+void submit_frames(struct server *server, unsigned head);
+void complete_frames(struct server *server, unsigned head, bool presented);
+void append_list(struct wl_list *destination, struct wl_list *source);
 void frame_ready(struct server *server);
 
 void resource_gone(struct wl_resource *resource);

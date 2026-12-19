@@ -230,12 +230,46 @@ void discard_frames(struct wl_list *frames) {
   finish_frames(frames, false, 0);
 }
 
+static uint32_t callback_head(struct surface *surface) {
+  if ((!surface->root && !surface->cursor_commit) || wl_list_empty(&surface->committed_frames)) return 0;
+  // Preserve callback order if a window moves between controllers.
+  if (!wl_list_empty(&surface->submitted_frames)) return 0;
+  return 1u << surface->visual.primary;
+}
+
+// Snapshot callbacks with the buffer. Updates arriving while a flip is
+// outstanding must neither complete early nor starve the previous frame.
+void submit_frames(struct server *server, unsigned head) {
+  uint32_t bit = 1u << head;
+  server->frame_pending &= ~bit;
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (!(callback_head(surface) & bit)) continue;
+    surface->submitted_head = head;
+    append_list(&surface->submitted_frames, &surface->committed_frames);
+  }
+}
+
+void complete_frames(struct server *server, unsigned head, bool presented) {
+  uint32_t time = frame_time_ms();
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (surface->submitted_head != head || wl_list_empty(&surface->submitted_frames)) continue;
+    if (presented) finish_frames(&surface->submitted_frames, true, time);
+    else {
+      // Retry the interrupted flip before any newer callback on resume.
+      wl_list_insert_list(&surface->committed_frames, &surface->submitted_frames);
+      wl_list_init(&surface->submitted_frames);
+    }
+  }
+}
+
 void frame_ready(struct server *server) {
-  server->frame_pending = false;
+  server->frame_pending = 0;
   uint32_t time = frame_time_ms();
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link)
-    if (surface->root || surface->cursor_commit) finish_frames(&surface->committed_frames, true, time);
+    if (callback_head(surface)) finish_frames(&surface->committed_frames, true, time);
 }
 
 static int headless_tick(void *data) {
@@ -253,16 +287,15 @@ static bool request_tick(struct server *server) {
 }
 
 void schedule_callbacks(struct server *server) {
-  if (!server->publish || server->failed || server->frame_pending || server->render_idle) return;
+  if (!server->publish || server->failed || server->render_idle) return;
   struct surface *surface;
-  wl_list_for_each(surface, &server->surfaces, link) {
-    if ((!surface->root && !surface->cursor_commit) || wl_list_empty(&surface->committed_frames)) continue;
-    server->frame_pending = true;
-    if (!server->request_frame(server)) {
-      server->failed = 1;
-      wl_display_terminate(server->display);
-    }
-    return;
+  uint32_t heads = 0;
+  wl_list_for_each(surface, &server->surfaces, link) heads |= callback_head(surface);
+  if (!(heads & ~server->frame_pending)) return;
+  server->frame_pending |= heads;
+  if (!server->request_frame(server)) {
+    server->failed = 1;
+    wl_display_terminate(server->display);
   }
 }
 
@@ -347,6 +380,7 @@ void resource_gone(struct wl_resource *resource) {
     clear_pending(surface);
     discard_frames(&surface->frames);
     discard_frames(&surface->committed_frames);
+    discard_frames(&surface->submitted_frames);
     tree_destroy(surface);
   }
   if (resource == surface->popup.resource) {

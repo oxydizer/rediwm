@@ -35,6 +35,7 @@ bool tree_init(struct surface *surface) {
   rediwm_buffer_set_filter(surface->visual.buffer, REDIWM_FILTER_NEAREST);
   wl_list_init(&surface->color_feedback);
   wl_list_init(&surface->committed_frames);
+  wl_list_init(&surface->submitted_frames);
   wl_list_init(&surface->pending_feedback);
   wl_list_init(&surface->feedback);
   wl_list_init(&surface->children);
@@ -148,7 +149,7 @@ static void discard(struct update *update) {
   free(update);
 }
 
-static void append(struct wl_list *destination, struct wl_list *source) {
+void append_list(struct wl_list *destination, struct wl_list *source) {
   wl_list_insert_list(destination->prev, source);
   wl_list_init(source);
 }
@@ -233,9 +234,9 @@ static bool apply(struct surface *surface, struct update *update) {
   pixman_region32_fini(&surface->input);
   surface->input = update->input;
   pixman_region32_init(&update->input);
-  append(&surface->committed_frames, &update->frames);
+  append_list(&surface->committed_frames, &update->frames);
   discard_feedback(&surface->feedback);
-  append(&surface->feedback, &update->feedback);
+  append_list(&surface->feedback, &update->feedback);
   dirty |= !wl_list_empty(&surface->feedback);
 
   struct rediwm_node *previous = NULL;
@@ -345,8 +346,8 @@ void tree_commit(struct surface *surface, bool dirty) {
     discard(update);
     return wl_resource_post_no_memory(surface->base);
   }
-  append(&update->frames, &surface->frames);
-  append(&update->feedback, &surface->pending_feedback);
+  append_list(&update->frames, &surface->frames);
+  append_list(&update->feedback, &surface->pending_feedback);
   update = merge(surface->cached, update);
   if (synchronized(surface)) {
     surface->cached = update;

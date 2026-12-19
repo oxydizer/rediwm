@@ -63,9 +63,10 @@ class Scanout:
 
         def drain():
             while select.select([self.control], [], [], .2)[0]:
-                queued()
-                self.complete(1)
-                self.complete(0)
+                # The fixture allocates two consecutive handles per head.
+                handle = self.event("queued")
+                assert 1 <= handle <= 4
+                self.complete((handle - 1) // 2)
 
         drain()
         if self.scenario == "lock":
@@ -127,13 +128,34 @@ class Scanout:
         # its timestamp from, the primary's still outstanding flip.
         probe = Observer(launch([driver.parent / "client", "2", "--fullscreen-output", secondary], env=env))
         probe.expect("global 2")
-        queued()
+        left, right = queued()
+        outstanding = self.image(left)
         stamp = self.complete(1)
         report = parse_presented(probe.expect("presented initial"))
         assert report["output"] == secondary and report["refresh"] == 1_000_000_000 // 75, report
         assert (report["sec"], report["nsec"]) == stamp and report["seq"] == self.sequence, report
+        probe.expect("ready")
+        # Hold the primary in flight across callback-only commits and
+        # painted updates on the other monitor. Neither of its buffers
+        # is available until its own completion event arrives.
+        for command in ("frame", "present", "frame", "present"):
+            probe.process.stdin.write(command + "\n")
+            probe.process.stdin.flush()
+            next_buffer = self.event("queued")
+            assert {right, next_buffer} == {3, 4}, (right, next_buffer)
+            right = next_buffer
+            stamp = self.complete(1)
+            if command == "present":
+                report = parse_presented(probe.expect("presented single"))
+                assert report["output"] == secondary and report["seq"] == self.sequence, report
+                assert (report["sec"], report["nsec"]) == stamp, report
+            probe.expect("done")
+            assert self.image(left) == outstanding
         self.complete(0)
-        drain()
+        # Both paints coalesce into a single catch-up flip.
+        assert {left, self.event("queued")} == {1, 2}
+        self.complete(0)
+        assert not select.select([self.control], [], [], .2)[0]
         self.server.terminate()
         assert self.server.wait(timeout=6) == 0
         assert {self.event("disabled"), self.event("disabled")} == {0, 1}
@@ -326,6 +348,8 @@ class Scanout:
         first.process.stdin.flush()
         overlay = Observer(launch([OUT / "native-scene/client", "overlay"], env=env))
         overlay.expect("mapped")
+        overlay.process.stdin.write("f")
+        overlay.process.stdin.flush()
         # Both buffers are busy. The clients still roundtrip and release,
         # but a frame callback cannot overtake the held presentation.
         assert not select.select([self.control, first.process.stdout], [], [], .15)[0]
@@ -345,9 +369,14 @@ class Scanout:
         else:
             self.complete()
             assert self.event("queued") == front
+            # The queued overlay must not delay the earlier callback.
+            first.expect("paced")
+        assert not select.select([overlay.process.stdout], [], [], .1)[0]
         assert self.pixel(front, 4, 3) == 0xff800000 and self.image(queued) == pending
         self.complete()
-        first.expect("paced")
+        if commands is not None:
+            first.expect("paced")
+        overlay.expect("paced")
         first.process.stdin.write("t")
         first.process.stdin.flush()
         for _ in range(6):

@@ -31,9 +31,9 @@ struct controller {
   struct kms_path path;
   struct scanout buffers[2];
   unsigned front;
-  bool enabled, pending;
+  bool enabled, pending, dirty;
   struct wl_list feedback;
-  uint64_t sequence, lock_epoch, capture_ticket;
+  uint64_t sequence, lock_epoch, covered_epoch, capture_ticket;
 };
 
 struct kms {
@@ -48,8 +48,7 @@ struct kms {
   bool requested, started;
   int fd;
   struct controller outputs[MAX_HEADS];
-  unsigned count, pending;
-  bool dirty;
+  unsigned count;
 };
 
 static bool allocate(struct controller *output, struct scanout *buffer) {
@@ -98,32 +97,49 @@ static bool submit_output(struct controller *output) {
     discard_samples(&output->feedback, false);
     return false;
   }
+  submit_frames(server, output->index);
   output->capture_ticket = capture_submit(server, output->index);
   output->lock_epoch = lock_ticket(server);
   output->pending = true;
-  kms->pending++;
   return true;
 }
 
-// Each output owns two scanout buffers. A group samples one scene and
-// waits for every flip before submitting another version of that scene.
+// A busy controller keeps its two buffers untouched. Coalesce its missed
+// updates into the latest scene while the other controllers keep running.
 static bool submit(struct kms *kms) {
-  if (kms->pending || kms->fd < 0) return true;
-  kms->dirty = false;
-  for (unsigned i = 0; i < kms->count; i++)
-    if (!submit_output(&kms->outputs[i])) return false;
+  if (kms->fd < 0) return true;
+  for (unsigned i = 0; i < kms->count; i++) {
+    struct controller *output = &kms->outputs[i];
+    if (output->pending || !output->dirty) continue;
+    output->dirty = false;
+    if (!submit_output(output)) return false;
+  }
   return true;
 }
 
 static bool publish(struct server *server) {
   struct kms *kms = server->backend->data;
-  kms->dirty = true;
+  for (unsigned i = 0; i < kms->count; i++) kms->outputs[i].dirty = true;
   return submit(kms);
 }
 
 static bool request_frame(struct server *server) {
   struct kms *kms = server->backend->data;
-  return kms->pending || submit(kms);
+  for (unsigned i = 0; i < kms->count; i++) {
+    struct controller *output = &kms->outputs[i];
+    if (server->frame_pending & (1u << i)) output->dirty = true;
+  }
+  return submit(kms);
+}
+
+static void confirm_coverage(struct controller *output) {
+  struct kms *kms = output->kms;
+  uint64_t epoch = output->lock_epoch;
+  if (!epoch || epoch != lock_ticket(kms->server)) return;
+  output->covered_epoch = epoch;
+  for (unsigned i = 0; i < kms->count; i++)
+    if (kms->outputs[i].covered_epoch != epoch) return;
+  lock_presented(kms->server, epoch);
 }
 
 static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, void *data) {
@@ -133,15 +149,14 @@ static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, 
   struct server *server = kms->server;
   output->front = 1 - output->front;
   output->pending = false;
-  kms->pending--;
   output->sequence += (uint32_t)(sequence - (uint32_t)output->sequence);
   int rate = output->path.mode.refresh_mhz;
   uint32_t interval = rate ? 1000000000000ULL / rate : 0;
   presented(server, &output->feedback, 0, seconds, usec * 1000, interval, output->sequence >> 32,
             sequence, WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
   capture_presented(server, output->capture_ticket, 0, seconds, usec * 1000);
-  if (!kms->pending) lock_presented(server, output->lock_epoch);
-  if (!kms->pending && !server->render_idle && !kms->dirty) frame_ready(server);
+  confirm_coverage(output);
+  complete_frames(server, output->index, true);
 }
 
 static int dispatch(int fd, uint32_t mask, void *data) {
@@ -149,10 +164,10 @@ static int dispatch(int fd, uint32_t mask, void *data) {
   if (fd != kms->fd || !kms->events) return 0;
   drmEventContext context = {.version = 2, .page_flip_handler = flipped};
   if ((mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) || drmHandleEvent(fd, &context) ||
-      (kms->dirty && !kms->server->render_idle && !submit(kms))) {
+      (!kms->server->render_idle && !submit(kms))) {
     kms->server->failed = 1;
     wl_display_terminate(kms->server->display);
-  }
+  } else schedule_callbacks(kms->server);
   return 0;
 }
 
@@ -214,7 +229,12 @@ static bool enable_output(struct kms *kms) {
   if (!kms->started) {
     kms->started = true;
     ready(server);
-  } else if (!kms->pending && !submit(kms)) return false;
+  } else {
+    // The synchronous modeset may already have armed callback flips.
+    for (unsigned i = 0; i < count; i++)
+      if (!kms->outputs[i].pending) kms->outputs[i].dirty = true;
+    if (!submit(kms)) return false;
+  }
   return true;
 }
 
@@ -228,6 +248,7 @@ static void disable_output(struct kms *kms) {
   kms->events = NULL;
   for (unsigned i = 0; i < kms->count; i++) {
     struct controller *output = &kms->outputs[i];
+    complete_frames(kms->server, i, false);
     discard_samples(&output->feedback, false);
     if (output->enabled && drmModeSetCrtc(kms->fd, output->path.crtc, 0, 0, 0, NULL, 0, NULL))
       kms->server->failed = 1;
@@ -237,7 +258,7 @@ static void disable_output(struct kms *kms) {
     discard(kms, &output->buffers[1]);
     discard(kms, &output->buffers[0]);
   }
-  kms->pending = 0;
+  kms->server->frame_pending = 0;
   if (kms->session && kms->device_id >= 0) {
     if (libseat_close_device(kms->session, kms->device_id) < 0) kms->server->failed = 1;
     kms->device_id = -1;

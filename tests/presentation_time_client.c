@@ -305,8 +305,20 @@ static const struct xdg_toplevel_listener toplevel_listener = {
     .configure = toplevel_configure, .close = toplevel_close,
 };
 
+static void frame_done(void *data, struct wl_callback *callback, uint32_t time) {
+  (void)time;
+  wl_callback_destroy(callback);
+  *(bool *)data = true;
+}
+
 static void run_command(const char *command) {
-  if (!strcmp(command, "present")) {
+  if (!strcmp(command, "frame")) {
+    static const struct wl_callback_listener listener = {.done = frame_done};
+    bool done = false;
+    wl_callback_add_listener(wl_surface_frame(surface), &listener, &done);
+    wl_surface_commit(surface);
+    while (!done) assert(wl_display_dispatch(display) >= 0);
+  } else if (!strcmp(command, "present")) {
     // The physical probe changes fullscreen state while this client waits
     // for a command. Acknowledge the pending configure before painting it.
     if (follow_size) assert(wl_display_roundtrip(display) >= 0);
