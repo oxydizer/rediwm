@@ -23,6 +23,12 @@ pub const slider = @import("slider.zig");
 pub const stepper = @import("stepper.zig");
 pub const tooltip = @import("tooltip.zig");
 
+pub const ClickRun = @import("click_run.zig").ClickRun;
+
+test "multi-click input" {
+    _ = ClickRun;
+}
+
 test {
     _ = avatar;
     _ = button;
