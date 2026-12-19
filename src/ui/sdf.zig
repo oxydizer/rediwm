@@ -1,6 +1,6 @@
 // Signed-distance helpers for antialiased fills, shared by the compositor's
-// window chrome (chrome.zig) and the UI renderer (ui/paint.zig). No
-// dependencies, so the Cairo clients can use ui/ too.
+// window chrome (chrome.zig) and the UI renderer (ui/paint.zig). The
+// geometry is independent of the compositor.
 const std = @import("std");
 
 /// Signed distance to a filled convex quad (negative inside). Vertices in
@@ -52,10 +52,8 @@ pub inline fn sdRoundedBox(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, rad
 
 /// Edge distance for a box with straight 45-degree cuts, as used by widget highlights.
 pub inline fn sdBeveledBox(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, bevel: f32) f32 {
-    const dx = @abs(px - x - w / 2);
-    const dy = @abs(py - y - h / 2);
-    const cut = @min(@max(0, bevel), @min(w, h) / 2);
-    return @max(@max(dx - w / 2, dy - h / 2), (dx + dy - w / 2 - h / 2 + cut) / std.math.sqrt2);
+    const box = @import("widget_toolkit").bevel.Box.init(w, h, @max(0, bevel));
+    return box.distance(@abs(px - x - box.half_w), @abs(py - y - box.half_h));
 }
 
 /// Pixel coverage of a point at signed `distance` from an edge: a one-pixel

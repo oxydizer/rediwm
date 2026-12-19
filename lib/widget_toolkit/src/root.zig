@@ -3,6 +3,11 @@
 pub const Rect = @import("geometry.zig").Rect;
 pub const SelectRows = @import("select.zig").SelectRows;
 pub const Grid = @import("grid.zig").Grid;
+pub const bevel = @import("bevel.zig");
+
+test "beveled highlights" {
+    _ = bevel;
+}
 
 pub const button = @import("button.zig");
 pub const checkbox = @import("checkbox.zig");
