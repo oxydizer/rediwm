@@ -87,8 +87,13 @@ Use a disposable HOME, XDG_RUNTIME_DIR, XDG_CONFIG_HOME, XDG_DATA_HOME,
 XDG_STATE_HOME and XDG_CACHE_HOME. Keep the parent inside this private
 runtime and remove any inherited host display or bus variables. The real
 desktop worker watches and writes user state, including icon positions.
-The scene draws a desktop buffer below client trees. This target has no
-taskbar, login integration, lock policy or session services.
+The scene draws the production desktop below client trees. Background
+clicks move focus to the desktop. App-kit XKB handling provides modifiers,
+Compose and key repeat. The worker launches clients on the child socket,
+and the event loop handles scope placement and child exit. A window with
+a newer map ID and matching PID or app ID ends launch feedback. This
+target still lacks the taskbar, settings host, lock policy and login
+integration. It repaints the desktop as one buffer when dirty.
 
 ## Opt-in EGL/GLES rendering
 
@@ -158,7 +163,7 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   leave suspends delivery. Reentry restores the selection if it is still
   mapped. Clients receive child serials, parent XKB keymaps, repeat
   settings, held keys and modifiers. Parent v4 provides basic axis values
-  only. Cursor images, touch, IME, selection and interactive moves remain
+  only. Cursor images, touch, IME and client clipboard transfers remain
   unsupported.
 * The local libwayland advertises wl_shm v2 here. Clients can bind v1.
   XRGB8888 and premultiplied ARGB8888 up to 4096 pixels per side are copied
@@ -171,15 +176,20 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 * wp_presentation v2 reports the shared monotonic clock at atomic
   headless publication, with no scanout counter or refresh prediction.
   Nested advertises the protocol only if the parent supplies a presentation
-  clock. Each submitted buffer has its own feedback group. Parent timing
-  and discard events go to that group with the child output identity.
+  clock. One child update can appear in several parent submissions.
+  The first displayed sample supplies timing and the child output identity.
+  Replacement by a desktop-only repaint preserves outstanding feedback
+  while another submission still carries the same client update.
   Both output paths clear the zero-copy flag.
 * Stable xdg_wm_base v2 with an xdg_toplevel subset. Empty initial commit,
   client-chosen size, configure acknowledgment, null-buffer unmap and fresh
-  configure on remap. Maximize and fullscreen requests receive unchanged
-  state. Other window hints have no policy effect. Positioners and popups
-  are unsupported and terminate the requesting connection. No general
-  toolkit compatibility claim.
+  configure on remap. Move and resize require a current pointer press
+  on the requesting window tree. Escape cancels a grab. The shared
+  `resize.zig` model constrains dimensions. Placement follows the
+  acknowledged commit, including when a fence delays it. Maximize and
+  fullscreen follow the virtual output and preserve the floating box.
+  Minimization and parent hints have no policy yet. Positioners and
+  popups are unsupported and terminate the requesting connection.
 
 ## Exit gates
 
@@ -212,26 +222,44 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 
 ## Qualification record, 2026-12-20
 
-The following checks cover the opt-in executables through `becbdd5a`.
+The following checks cover the opt-in executables through `f7d080bb`.
 Device numbers describe this run only. Resolve them from EGL and DRM
 feedback again after boot. Commands and prerequisites are in
 [TESTING.md](../../TESTING.md).
 
 | Path | Observed result | Remaining evidence |
 | --- | --- | --- |
-| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The four binaries had no direct or transitive wlroots dependency. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
+| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The four standalone binaries and both desktop variants had no direct or transitive wlroots dependency. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
 | Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
 
+### Shared desktop and window checks
+
+The independent desktop builds also ran inside a clean filesystem with
+selected development packages, the project sources and the Zig package
+cache. No wlroots headers, libraries or pkg-config metadata were present.
+Both variants displayed the test wallpaper, added and removed a real file
+icon, composed a client above it, restored the wallpaper on unmap and
+stopped republishing at idle. EGL vendor drivers were absent in that
+filesystem, so hardware rendering was tested separately on the host.
+
+With the isolated production parent, Debug and ReleaseSafe builds of both
+desktop renderers passed a background focus change, Ctrl+A and F2 rename with
+a composed character,
+a desktop entry launch of Calculator, keyboard editing and Ctrl+Q. The
+native test client exercised move, cancellation, a constrained top-left
+resize and maximize/restore. Video exercised fullscreen and restore during
+the software playback check. These tests cover a single virtual output.
+
 ### Next integration work
 
-Move the production node tree and projection's buffer ownership behind a
-backend boundary. Today the native surface stack reuses RediWM's layout,
-texture mapping, shader programs and EGL import logic, while the desktop's
-node attachments and output pass still use wlroots. Compare the projected
-desktop workload in isolated sessions before enabling native session launch.
-Keep the existing desktop default and fallback during this work.
+The shared scene core now handles native image ownership, tree order and
+projection geometry. The production output and client adapters still use
+wlroots. Continue with real shell layers, window and popup policy, output
+damage and input device handling. Compare desktop workloads in isolated
+sessions before enabling native session launch. Keep the default and
+fallback in place until physical sign-off.
 
 ### Physical checks still required
 

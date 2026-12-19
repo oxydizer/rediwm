@@ -278,7 +278,16 @@ modes. Its parent is the independent headless executable. Disposable
 desktop files exercise the production worker, wallpaper decoding, icon
 addition and removal, stacking, unmap and idle snapshot stability.
 
-Production keeps wlroots transforms, buffer lifetime, damage and pacing.
+Run `make -C tests/native_scene desktop-input` after a normal Debug build
+with the desktop, interop and timeline prerequisites. This also runs both
+native desktops inside the isolated production parent. It checks focus
+transfer to exposed desktop space, a dead-key rename, launch of Calculator
+from a temporary trusted entry, and application input and shutdown. The
+raw SHM client checks move, Escape, fixed-edge resize, size constraints
+and maximize/restore. Video also enters fullscreen and restores its
+original size before timed playback.
+
+Production keeps its wlroots output and buffer adapter.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
 (headless GLES2 with a render node) for production coverage.
 

@@ -536,23 +536,32 @@ chrome, capture, or retained panel painting. General rules remain in
   material to the hub with its node (`Material.take`). Without the ribbon
   program every popup keeps its theme background. A new preset is one
   `popup_material.registry` entry and its `types.PopupMaterial` name.
-* **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
-  buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
-  output pass reads; every setter keeps the two in step, and every change asks
-  for a frame through the scene's hook. Client surfaces are own nodes too
-  (`node_surface.c`, `node_subsurface_tree.c`, `node_xdg_shell.c`, ported from
-  wlr_scene_surface/subsurface_tree/xdg_shell/drag_icon): a surface is a buffer node whose `surface` binding follows its
-  wl_surface, an xdg surface a tree. The carrier's signals (`outputs_update`,
-  `output_sample`, `frame_done`) are where the binding listens, so the projection
-  raises them on the carrier. Hits come from `Projection.nodeAt` (a leaf node; a
-  client surface has `buffer.surface`). A sync resolves only the top-level subtrees
-  (groups) whose nodes changed, and nothing when no group and not the camera did:
-  a change the node setters cannot see must call `Node.touch`, and a node whose
-  geometry depends on another group's (a glass effect) is walked every sync. The
-  `-Ddamage-audit` build logs any item the gate left stale. Every reported change
-  bumps `Scene.serial`; hit tests skip `World.syncPresentation` while it and the
-  camera are unchanged (`syncPresentationForInput`), and each group keeps pick
-  bounds from its last present.
+* **Scene nodes** live in `node_core.h`, `node.c` and the Zig mirror
+  `node.zig`. RediWM owns tree order, geometry, input predicates and
+  attachments. Keep the C and Zig layouts in sync. Use `node_attachment.h`
+  for an extension on a RediWM node. Its destroy callback must detach
+  before freeing the containing object. A wlroots surface or buffer keeps
+  its backend addon set.
+* **Content lifetime** follows the owner. `node_wlr.c` holds production
+  buffer locks, uploaded textures and timelines. Native image leaves retain
+  Pixman references, including DMA-BUF attachment lifetimes. A native
+  commit can remain queued behind an acquire point or wait for a parent
+  commit. Keep the applied image intact until the replacement takes effect.
+* **Projection** uses `scene_graph.h` for scene items, buffer properties,
+  snapped edges and mapping layout points back to buffer-local coordinates.
+  The production world resolves groups and picks with `Projection.nodeAt`.
+  Client surfaces have `buffer.surface` and use the bindings in
+  `node_surface.c`, `node_subsurface_tree.c` and `node_xdg_shell.c`.
+  The native adapter builds its visible stack with the shared node traversal
+  and resolves a scene item for each buffer. Compositor-owned leaves do not
+  have a client resource. Both renderers consume the same resolved bounds.
+  Keep protocol surface feedback and output membership on client leaves.
+* **Invalidation** follows the scene change hook. A sync resolves only the
+  top-level subtrees whose nodes changed, and nothing when no group and no
+  camera changed. A change no setter can see must call `Node.touch`. Groups
+  depending on other groups' geometry, such as glass, are walked on each
+  sync. The `-Ddamage-audit` build logs stale items. The scene serial lets
+  input skip presentation sync until something changes.
 * **Late rendering is opt-in** (`[compositor] late_render`; glue in
   `output/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
   changes. On, a frame event that finds work and a trusted presentation
