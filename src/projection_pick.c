@@ -124,7 +124,7 @@ bool rediwm_projection_node_at(struct rediwm_projection *p, double lx, double ly
 // point, whatever lies above it.
 bool rediwm_projection_node_at_in(struct rediwm_projection *p, struct rediwm_node *subtree,
                                   double lx, double ly, struct rediwm_hit *hit) {
-  struct wlr_addon *addon = wlr_addon_find(&subtree->addons, p, &projection_group_source_impl);
+  struct rediwm_attachment *addon = rediwm_attachment_find(&subtree->attachments, p, &projection_group_source_impl);
   struct group *g;
   if (!addon) return false;
   g = wl_container_of(addon, g, source_lookup);

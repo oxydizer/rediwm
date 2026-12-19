@@ -378,7 +378,7 @@ static void resolve_own(struct rediwm_projection *p, struct group *g, struct red
     w.surface_opacity *= ((struct rediwm_tree *)node)->surface_opacity;
     struct rediwm_clip here;
     struct rediwm_shadow cast;
-    apply_tree(p, tree_props_find(&node->addons, &node->props), &w, &here, &cast);
+    apply_tree(p, tree_props_find(&node->attachments, &node->props), &w, &here, &cast);
     struct rediwm_node *child;
     wl_list_for_each(child, &((struct rediwm_tree *)node)->children, link)
         resolve_own(p, g, child, &w);

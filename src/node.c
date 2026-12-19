@@ -45,7 +45,7 @@ static void node_init(struct rediwm_node *node, enum rediwm_node_type type, stru
   node->data = NULL;
   node->props = node->group = node->leaf = NULL;
   wl_signal_init(&node->events.destroy);
-  wlr_addon_set_init(&node->addons);
+  wl_list_init(&node->attachments);
   wl_list_init(&node->link);
   if (parent) {
     node->scene = parent->node.scene;
@@ -132,7 +132,7 @@ void rediwm_node_destroy(struct rediwm_node *node) {
   // Report before the node and its scene are gone; a root has no parent to tell.
   const bool shown = node->parent != NULL;
   struct rediwm_scene *scene = node->scene;
-  wlr_addon_set_finish(&node->addons);
+  rediwm_attachments_destroy(&node->attachments);
   wl_list_remove(&node->link);
   free(node);
   if (shown && scene && scene->changed) scene->changed(scene->changed_data, NULL, true);

@@ -22,7 +22,7 @@
 #include <wayland-server-protocol.h>
 #include <wlr/render/color.h>
 #include <wlr/render/pass.h>
-#include <wlr/util/addon.h>
+#include "node_attachment.h"
 #include <wlr/util/box.h>
 
 struct wlr_buffer;
@@ -49,8 +49,8 @@ struct rediwm_node {
   struct {
     struct wl_signal destroy;
   } events;
-  struct wlr_addon_set addons;
-  // The projection's per-node state, found without a walk of `addons` on every sync:
+  struct wl_list attachments;
+  // The projection's per-node state, found without a walk of `attachments` on every sync:
   // a tree's presentation properties, the group a top-level node is, and the leaf a
   // buffer or rect is.
   void *props, *group, *leaf;

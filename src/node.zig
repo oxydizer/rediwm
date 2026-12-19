@@ -22,7 +22,7 @@ pub const Node = extern struct {
     events: extern struct {
         destroy: wl.Signal(void),
     },
-    addons: wlr.AddonSet,
+    attachments: wl.list.Link,
     props: ?*anyopaque,
     group: ?*anyopaque,
     leaf: ?*anyopaque,
