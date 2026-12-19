@@ -105,12 +105,12 @@ fn update(self: *Self, act: bool) void {
             if (server.power_policy.lockOnSuspend(server)) @import("../session/lock.zig").Lock.start(server);
             // Undocked, logind handles the lid itself; asking too could
             // suspend a second time right after resume.
-            const owns_lid = if (server.power) |power| power.lid_fd != null else false;
+            const owns_lid = if (server.power) |power| power.link.lid_fd != null else false;
             if (docked or owns_lid) if (server.power) |power| power.requestSuspendAuto();
         },
         .power_off => {
             // Without the lid inhibitor logind would suspend as well.
-            const owns_lid = if (server.power) |power| power.lid_fd != null else false;
+            const owns_lid = if (server.power) |power| power.link.lid_fd != null else false;
             if (owns_lid and !self.closed_on_arrival) if (server.power) |power| power.requestPowerOffAuto();
         },
     }

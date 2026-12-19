@@ -222,7 +222,7 @@ pub const Lock = struct {
     /// so a crash restarts locked, and logind's LockedHint.
     pub fn announce(server: *Server, locked: bool) void {
         @import("activation.zig").reportLocked(server.environ, locked);
-        if (server.power) |power| power.lockChanged(locked);
+        if (server.power) |power| power.link.lockChanged(locked);
     }
 
     /// Whether every available output has committed a frame with the lock
@@ -238,7 +238,7 @@ pub const Lock = struct {
     /// An output committed a covered frame, went dark or went away.
     pub fn outputCovered(self: *Lock) void {
         if (self.client) |client| client.checkLocked();
-        if (self.covered()) if (self.server.power) |power| power.lockCovered();
+        if (self.covered()) if (self.server.power) |power| power.link.lockCovered();
     }
 
     pub const showAccount = lock_account.showAccount;

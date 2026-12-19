@@ -26,7 +26,7 @@ pub fn terminate(server: *Server) void {
 }
 
 pub fn deactivateSession(server: *Server) void {
-    if (server.power) |power| power.syncInhibitors();
+    if (server.power) |power| power.link.syncInhibitors();
     if (server.polkit) |agent| {
         if (server.locker != null) agent.pauseForLock() else agent.cancelAll();
     }
