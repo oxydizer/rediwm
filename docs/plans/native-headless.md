@@ -91,9 +91,17 @@ The scene draws the production desktop below client trees. Background
 clicks move focus to the desktop. App-kit XKB handling provides modifiers,
 Compose and key repeat. The worker launches clients on the child socket,
 and the event loop handles scope placement and child exit. A window with
-a newer map ID and matching PID or app ID ends launch feedback. This
-target still lacks the taskbar, settings host, lock policy and login
-integration. It repaints the desktop as one buffer when dirty.
+a newer map ID and matching PID or app ID ends launch feedback.
+
+The independent taskbar has a separate retained scene buffer. It shares
+strip layout, window chip painting, clock formatting and theme tokens with
+the default compositor. Click an active window chip to minimize it and
+click again to restore it. Alt+Tab and Alt+Shift+Tab cycle through windows
+in taskbar order, including minimized windows, when the parent passes
+those keys through. Maximization reserves the strip and fullscreen hides
+it. The desktop and bar each repaint their own buffer when dirty.
+The settings host, notification area, lock policy and login integration
+are still outstanding.
 
 ## Opt-in EGL/GLES rendering
 

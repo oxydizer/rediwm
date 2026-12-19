@@ -114,20 +114,45 @@ static void resize(struct wl_client *client, struct wl_resource *resource,
 }
 
 static void parent_hint(struct wl_client *client, struct wl_resource *resource, struct wl_resource *parent) {}
-static void text_hint(struct wl_client *client, struct wl_resource *resource, const char *text) {}
+static void set_title(struct wl_client *client, struct wl_resource *resource, const char *text) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  if (surface->title && !strcmp(surface->title, text)) return;
+  char *title = strdup(text);
+  if (!title) return wl_client_post_no_memory(client);
+  free(surface->title);
+  surface->title = title;
+  if (surface->map_id) desktop_windows_changed(surface->server);
+}
 static void set_app_id(struct wl_client *client, struct wl_resource *resource, const char *text) {
   struct surface *surface = wl_resource_get_user_data(resource);
   char *id = strdup(text);
   if (!id) return wl_client_post_no_memory(client);
   free(surface->app_id);
   surface->app_id = id;
+  if (surface->map_id) desktop_windows_changed(surface->server);
 }
-static void minimize(struct wl_client *client, struct wl_resource *resource) {}
+bool window_fullscreen(const struct surface *surface) {
+  return surface->window.ack.state == XDG_TOPLEVEL_STATE_FULLSCREEN;
+}
+
+void window_minimize(struct surface *surface) {
+  if (!surface->server->desktop_input || !surface->root || surface->minimized) return;
+  surface->minimized = true;
+  rediwm_node_set_enabled(&surface->tree->node, false);
+  desktop_windows_changed(surface->server);
+  repaint(surface->server);
+}
+
+static void minimize(struct wl_client *client, struct wl_resource *resource) {
+  window_minimize(wl_resource_get_user_data(resource));
+}
 void window_configure(struct surface *surface) {
   uint32_t state = surface->fullscreen ? XDG_TOPLEVEL_STATE_FULLSCREEN :
                    surface->maximized ? XDG_TOPLEVEL_STATE_MAXIMIZED : 0;
   struct rediwm_snap box = surface->restore;
-  if (state) {
+  if (surface->maximized && !surface->fullscreen && surface->server->work_area.width) {
+    box = surface->server->work_area;
+  } else if (state) {
     pixman_image_t *output = surface->server->output;
     box = (struct rediwm_snap){0, 0, pixman_image_get_width(output), pixman_image_get_height(output)};
   }
@@ -161,7 +186,7 @@ static void menu(struct wl_client *client, struct wl_resource *resource,
                  struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y) {}
 
 const struct xdg_toplevel_interface window_requests = {
-      .destroy = destroy_request, .set_parent = parent_hint, .set_title = text_hint, .set_app_id = set_app_id,
+      .destroy = destroy_request, .set_parent = parent_hint, .set_title = set_title, .set_app_id = set_app_id,
       .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum,
       .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize,
       .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize};

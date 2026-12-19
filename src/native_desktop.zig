@@ -63,7 +63,10 @@ const Keys = struct {
     }
 };
 
+const Bar = @import("taskbar/native.zig");
+
 const Host = struct {
+    bar: Bar = .{},
     io: std.Io,
     env: std.process.Environ,
     socket: []const u8,
@@ -95,8 +98,9 @@ const Host = struct {
         return native.desktop_window_appeared(from(context).server, pid, app_id.ptr, app_id.len, after);
     }
 
-    fn bottom(_: ?*anyopaque) ?i32 {
-        return 0; // No taskbar is mapped in the nested desktop yet.
+    fn bottom(context: ?*anyopaque) ?i32 {
+        const bar = &from(context).bar;
+        return bar.output.height - bar.work.y - bar.work.height;
     }
 
     fn notify(_: ?*anyopaque, message: []const u8) void {
@@ -106,6 +110,8 @@ const Host = struct {
     fn init(self: *Host) !void {
         @import("i18n").init(self.env);
         settings.loadTheme(a, self.io, self.env);
+        self.bar.init(self.io, self.env);
+        errdefer self.bar.deinit();
         if (@import("session/launch_policy.zig").isTruthy(self.env.getPosix("REDIWM_APP_SCOPES")))
             self.app_scopes = try scopes.Scopes.create(a, self.loop, self.env);
         errdefer if (self.app_scopes) |scope| scope.destroy();
@@ -141,7 +147,10 @@ const Host = struct {
             desktop_host.takeChildren(app.worker, self, self.loop);
         }
         Keys.keyboard.repeatDue(&self.keys);
-        if (app.geometry.w != width or app.geometry.h != height) app.resize(width, height);
+        if (app.geometry.w != width or app.geometry.h != height) {
+            app.refreshBottom();
+            app.resize(width, height);
+        }
         const revision = app.wallpaper_revision;
         app.sync();
         if (revision != app.wallpaper_revision) app.invalidate();
@@ -202,6 +211,15 @@ const Host = struct {
         from(context).keys.key_repeat.setInfo(rate, delay);
     }
 
+    fn cycleDirection(context: ?*anyopaque, code: u32) callconv(.c) c_int {
+        const self = from(context);
+        const state = self.keys.xkb_state orelse return 0;
+        if (!self.target.alt or self.target.ctrl) return 0;
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        if (sym != c.XKB_KEY_Tab and sym != c.XKB_KEY_ISO_Left_Tab) return 0;
+        return if (self.target.shift) -1 else 1;
+    }
+
     fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
         const keys = &from(context).keys;
         if (!pressed) return keys.key_repeat.release(code);
@@ -216,10 +234,46 @@ const Host = struct {
         self.app.?.keyboardLeft(false);
     }
 
+    fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
+        const self = from(context);
+        return self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
+    }
+
+    fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
+        from(context).bar.visible = visible;
+    }
+
+    fn panelPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        from(context).bar.paint(pixels) catch return false;
+        return true;
+    }
+
+    fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
+        return from(context).bar.motion(x, y, inside, @ptrCast(changed));
+    }
+
+    fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
+        return from(context).bar.button(code, pressed);
+    }
+
+    fn bind(context: ?*anyopaque, registry: ?*anyopaque, name: u32, interface: [*c]const u8, version: u32) callconv(.c) void {
+        from(context).bar.inspection.bind(@ptrCast(@alignCast(registry.?)), name, std.mem.span(interface), version);
+    }
+
+    fn attach(context: ?*anyopaque, surface: ?*anyopaque) callconv(.c) void {
+        const bar = &from(context).bar;
+        bar.inspection.attach(@ptrCast(@alignCast(surface.?)), bar, Bar.snapshot);
+    }
+
+    fn unbind(context: ?*anyopaque) callconv(.c) void {
+        from(context).bar.inspection.deinit();
+    }
+
     fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
         self.keys.deinit();
+        self.bar.deinit();
         const worker = app.worker;
         app.deinit();
         worker.stopAndJoin();
@@ -259,8 +313,17 @@ pub fn main(init: std.process.Init) u8 {
         .keymap = Host.keymap,
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
+        .cycle_direction = Host.cycleDirection,
         .key = Host.key,
         .blur = Host.blur,
+        .panel_step = Host.panelStep,
+        .panel_visibility = Host.panelVisibility,
+        .panel_paint = Host.panelPaint,
+        .panel_motion = Host.panelMotion,
+        .panel_button = Host.panelButton,
+        .bind = Host.bind,
+        .attach = Host.attach,
+        .unbind = Host.unbind,
     };
     return @intCast(native.run_nested(args[1], args[2], &callbacks));
 }

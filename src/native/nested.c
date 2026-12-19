@@ -214,7 +214,8 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
     fail(server);
     return;
   }
-  if (width != desired_width || height != desired_height) {
+  bool resized = width != desired_width || height != desired_height;
+  if (resized) {
     pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, desired_width, desired_height, NULL, 0);
     if (!image) {
       fail(server);
@@ -222,7 +223,6 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
     }
     pixman_image_unref(server->output);
     server->output = image;
-    output_resized(server);
   }
   xdg_surface_ack_configure(role, serial);
   bool initial = !nested->configured;
@@ -231,6 +231,7 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
     fail(server);
     return;
   }
+  if (resized) output_resized(server);
   if (initial && nested->host) seat_desktop_ready(nested->seat);
   repaint(server);
   if (initial && !server->failed) ready(server);
@@ -263,6 +264,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
                    const char *interface, uint32_t version) {
   struct nested *nested = data;
   static const struct xdg_wm_base_listener listener = {.ping = ping};
+  if (nested->host) nested->host->bind(nested->host->context, registry, name, interface, version);
   if (!nested->presentation && !strcmp(interface, "wp_presentation")) {
     static const struct wp_presentation_listener timing = {.clock_id = clock_id};
     nested->presentation = wl_registry_bind(registry, name, &wp_presentation_interface, version < 2 ? version : 2);
@@ -300,6 +302,7 @@ static void create_window(void *data, struct wl_callback *sync, uint32_t serial)
     fail(server);
     return;
   }
+  if (nested->host) nested->host->attach(nested->host->context, nested->surface);
   nested->role = xdg_wm_base_get_xdg_surface(nested->shell, nested->surface);
   if (!nested->role) {
     fail(server);
@@ -363,6 +366,7 @@ static void finish(struct nested *nested) {
   if (nested->presentation) wp_presentation_destroy(nested->presentation);
   if (nested->frame) wl_callback_destroy(nested->frame);
   if (nested->sync) wl_callback_destroy(nested->sync);
+  if (nested->host) nested->host->unbind(nested->host->context);
   if (nested->top) xdg_toplevel_destroy(nested->top);
   if (nested->role) xdg_surface_destroy(nested->role);
   if (nested->surface) wl_surface_destroy(nested->surface);

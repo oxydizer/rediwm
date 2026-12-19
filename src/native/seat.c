@@ -28,13 +28,14 @@ struct seat {
   uint32_t name, capabilities, observed;
   struct wl_list bindings, pointers, keyboards;
   struct surface *hover, *focus, *selected;
-  bool inside, active, desktop_grab, desktop_focus;
+  bool inside, active, desktop_grab, desktop_focus, panel_hover, panel_grab;
   wl_fixed_t x, y, sx, sy;
   unsigned buttons;
   uint32_t press_serial;
   wl_fixed_t press_x, press_y;
   struct grab grab;
   bool consumed_escape;
+  uint32_t cycle_key;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;
@@ -109,7 +110,7 @@ static void keyboard_enter(struct seat *seat, struct wl_resource *resource, uint
 
 static void desktop_modifiers(struct seat *seat) {
   const struct desktop_host *host = seat->server->desktop_input;
-  if (host && seat->desktop_focus)
+  if (host)
     host->modifiers(host->context, seat->depressed, seat->latched, seat->locked, seat->group);
 }
 
@@ -139,6 +140,8 @@ static void focus(struct seat *seat, struct surface *target) {
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, seat->focus)) wl_keyboard_send_leave(resource, leave, seat->focus->base);
   seat->focus = target;
+  seat->server->focused_window = target ? target->map_id : 0;
+  desktop_windows_changed(seat->server);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);
 }
@@ -146,10 +149,12 @@ static void focus(struct seat *seat, struct surface *target) {
 static void sync_focus(struct seat *seat) {
   if (seat->grab.target && !mapped(seat->grab.target)) seat->grab.target = NULL;
   // A disappearing grab owner must not redirect its releases to a sibling.
-  if (!seat->buttons) hover(seat, pick(seat));
+  seat->panel_hover = desktop_panel_motion(seat->server, wl_fixed_to_double(seat->x),
+      wl_fixed_to_double(seat->y), seat->inside && (!seat->buttons || seat->panel_grab));
+  if (!seat->buttons) hover(seat, seat->panel_hover ? NULL : pick(seat));
   else if (!mapped(seat->hover) || !local_point(seat, seat->hover, true)) hover(seat, NULL);
   desktop_motion(seat->server, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
-                 seat->inside && !seat->hover && (!seat->buttons || seat->desktop_grab));
+                 seat->inside && !seat->hover && !seat->panel_hover && (!seat->buttons || seat->desktop_grab));
   // Selection survives parent keyboard leave, but never child unmap.
   if (!mapped(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
@@ -242,6 +247,8 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial
   seat->press_serial = 0;
   seat->buttons = 0;
   seat->desktop_grab = false;
+  seat->panel_grab = seat->panel_hover = false;
+  desktop_panel_motion(seat->server, 0, 0, false);
   hover(seat, NULL);
   desktop_motion(seat->server, 0, 0, false);
 }
@@ -262,10 +269,60 @@ static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fix
   }
 }
 
+static void activate_window(struct seat *seat, struct surface *surface) {
+  surface->minimized = false;
+  rediwm_node_set_enabled(&surface->tree->node, true);
+  rediwm_node_raise_to_top(&surface->tree->node);
+  seat->server->desktop_selected = false;
+  seat->selected = surface;
+  desktop_windows_changed(seat->server);
+  repaint(seat->server);
+}
+
+static bool has_window(struct surface *surface) {
+  return surface->map_id && surface->top && surface->base && surface->visual.buffer->image;
+}
+
+static void toggle_window(struct seat *seat, uint64_t id) {
+  struct surface *surface;
+  wl_list_for_each(surface, &seat->server->surfaces, link) {
+    if (surface->map_id != id || !has_window(surface)) continue;
+    if (seat->focus == surface && !surface->minimized) return window_minimize(surface);
+    return activate_window(seat, surface);
+  }
+}
+
+// Walk the stable taskbar order, including minimized and overflow windows.
+// Raising a scene tree never changes the order of the surface list.
+static void cycle_windows(struct seat *seat, int direction) {
+  struct surface *surface, *first = NULL, *previous = NULL, *target = NULL;
+  wl_list_for_each(surface, &seat->server->surfaces, link) {
+    if (!has_window(surface)) continue;
+    if (!first) first = surface;
+    if (direction > 0 && previous == seat->selected) target = surface;
+    if (direction < 0 && surface == seat->selected) target = previous;
+    previous = surface;
+  }
+  if (!target) target = direction > 0 ? first : previous;
+  if (target && target != seat->selected) activate_window(seat, target);
+}
+
 static void button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                    uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
-  if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+  bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+  if (seat->panel_grab || (pressed && !seat->buttons && seat->panel_hover)) {
+    if (pressed) seat->buttons++;
+    else if (seat->buttons) seat->buttons--;
+    seat->panel_grab = seat->buttons != 0;
+    const struct desktop_host *host = seat->server->desktop_input;
+    uint64_t id = host->panel_button(host->context, code, pressed);
+    if (id) toggle_window(seat, id);
+    desktop_changed(seat->server);
+    sync_focus(seat);
+    return;
+  }
+  if (pressed) {
     if (!seat->buttons) {
       seat->desktop_grab = seat->server->desktop_input && seat->inside && !seat->hover;
       if (seat->hover || seat->desktop_grab) {
@@ -338,6 +395,7 @@ static void keyboard_out(void *data, struct wl_keyboard *keyboard, uint32_t pare
   struct seat *seat = data;
   seat->active = false;
   seat->consumed_escape = false;
+  seat->cycle_key = 0;
   end_grab(seat, true);
   seat->keys.size = 0;
   seat->depressed = seat->latched = seat->locked = seat->group = 0;
@@ -354,6 +412,19 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
     if (seat->consumed_escape) end_grab(seat, true);
     return;
   }
+  const struct desktop_host *host = seat->server->desktop_input;
+  if (seat->cycle_key && seat->cycle_key == code) {
+    if (state == WL_KEYBOARD_KEY_STATE_RELEASED) seat->cycle_key = 0;
+    return;
+  }
+  if (host && !seat->buttons && state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+    int direction = host->cycle_direction(host->context, code);
+    if (direction) {
+      seat->cycle_key = code;
+      cycle_windows(seat, direction);
+      return;
+    }
+  }
   uint32_t *held;
   if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
     held = wl_array_add(&seat->keys, sizeof *held);
@@ -367,7 +438,6 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
       break;
     }
   }
-  const struct desktop_host *host = seat->server->desktop_input;
   if (host && seat->desktop_focus) {
     host->key(host->context, code, state == WL_KEYBOARD_KEY_STATE_PRESSED);
     desktop_changed(seat->server);

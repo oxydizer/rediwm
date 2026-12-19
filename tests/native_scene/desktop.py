@@ -23,31 +23,49 @@ def check(binary, path, env, launch, send, expect):
     (config / "config.toml").write_text(f'wallpaper = "{wallpaper}"\nbottom_exclusion = 0\n')
     env.update(XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
                XDG_CACHE_HOME=str(root / "cache"), REDIWM_DESKTOP_BUILTINS="0")
+    # Disable the clock so the idle check can cross a minute boundary.
+    settings = root / "bar.toml"
+    settings.write_text('[compositor]\ntaskbar_items = ["left:start","left:windows","right:tray","right:battery","right:wifi","right:volume","-right:clock"]\n')
+    env["REDIWM_CONFIG"] = str(settings)
     child = env["WAYLAND_DISPLAY"]
     server = launch(str(binary), "ready " + child, path.stem, child)
-    empty = array("I", [background]) * (width * height)
-    wait_for(lambda: path.read_bytes() == empty.tobytes(), "desktop wallpaper did not appear", timeout=5)
+    # The default bar occupies a bottom strip. Compare the entire exposed
+    # desktop and account for the real clock and window chip below it.
+    def background_rows():
+        frame = array("I", path.read_bytes())
+        return next((i // width for i, pixel in enumerate(frame) if pixel != background), height)
+
+    wait_for(lambda: 0 < background_rows() < height, "wallpaper or taskbar did not appear", timeout=5)
+    rows = background_rows()
+    assert rows > height // 2, rows
+    empty = array("I", [background]) * (width * rows)
+
+    def exposed():
+        return path.read_bytes()[:len(empty) * empty.itemsize]
     entry = desktop / "Native desktop.txt"
     entry.write_text("Native scene integration\n")
 
     def painted():
-        pixels = array("I", path.read_bytes())
+        pixels = array("I", exposed())
         return sum(color != background for color in pixels) > 150
 
     wait_for(painted, "worker did not paint the new desktop entry", timeout=5)
     entry.unlink()
-    wait_for(lambda: path.read_bytes() == empty.tobytes(), "removed desktop entry stayed visible", timeout=5)
+    wait_for(lambda: exposed() == empty.tobytes(), "removed desktop entry stayed visible", timeout=5)
     client = launch("client", "mapped", "base")
     expected = empty[:]
     for y in range(2):
         for x in range(3):
             expected[y * width + x] = 0xff000000 | ((y + 1) << 8) | (x + 1)
-    wait_for(lambda: path.read_bytes() == expected.tobytes(), "client did not cover desktop", timeout=3)
+    wait_for(lambda: exposed() == expected.tobytes(), "client did not cover desktop", timeout=3)
     send(client, "u")
     expect(client, "unmapped")
     send(client, "q")
     assert client.wait(timeout=5) == 0
-    wait_for(lambda: path.read_bytes() == empty.tobytes(), "desktop did not recover on unmap", timeout=3)
+    wait_for(lambda: exposed() == empty.tobytes(), "desktop did not recover on unmap", timeout=3)
+    wait_for(lambda: background_rows() == rows, "taskbar moved after client unmap", timeout=3)
+    # Allow the chip removal and final child frame callback to reach the parent.
+    time.sleep(0.15)
     before = path.stat()
     time.sleep(0.4)
     after = path.stat()
@@ -58,12 +76,15 @@ def check(binary, path, env, launch, send, expect):
 
 
 def picture(ipc, identity, root):
+    from ui_driver import UIDriver
+    area = UIDriver(ipc).client_snapshot(identity)["viewport"]
     ipc.wait_for_frame()
     path = root / "desktop.png"
     path.unlink(missing_ok=True)
     ipc.screenshot(path=str(path), window_id=identity)
     with Image.open(path) as image:
-        return image.convert("RGB").tobytes()
+        x, y = round(area["x"]), round(area["y"])
+        return image.crop((x, y, x + round(area["w"]), y + round(area["h"]))).convert("RGB").tobytes()
 
 
 def select_all(ipc):
@@ -133,3 +154,42 @@ def launch_calculator(ipc, identity, root, binary):
     select_all(ipc)
     ipc.key_down_up(28)  # Enter opens the selected launcher.
     return destination
+
+def exercise_taskbar(ipc, identity, client):
+    from ui_driver import UIDriver
+
+    ui = UIDriver(ipc)
+
+    def window_controls():
+        snapshot = ui.client_snapshot(identity)
+        return [control for control in snapshot["toolbar"] if control["id"].startswith("taskbar/window/")]
+
+    wait_for(lambda: len(window_controls()) == 1, "missing taskbar control for the single client", timeout=5)
+    chip, = window_controls()
+    assert chip["enabled"] and chip["rect"]["w"] > 0 and chip["rect"]["h"] > 0, chip
+    ui.client_click(identity, chip["id"])
+    client.expect("blur")
+    box = ipc.get_window_debug(identity)["client_box"]
+
+    def visible():
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(box["x"] + 40, box["y"] + 40)["pixels"] == [0xffff0000]
+
+    wait_for(lambda: not visible(), "minimized window still covered the desktop")
+    ui.client_click(identity, chip["id"])
+    client.expect("focus 0")
+    wait_for(visible, "taskbar did not restore the window")
+    ui.client_click(identity, chip["id"])
+    client.expect("blur")
+    wait_for(lambda: not visible(), "second minimization did not hide the window")
+    ipc.key(56, True)  # Alt+Tab restores a minimized window even without a visible chip.
+    ipc.key_down_up(15)
+    ipc.key(56, False)
+    client.expect("focus 1")
+    client.expect("key 56 0")
+    assert not any(event.startswith("key 15 ") for event in client.events)
+    wait_for(visible, "keyboard cycling did not restore the window")
+    work = ui.client_snapshot(identity)["viewport"]
+    assert 0 < work["h"] < box["height"], work
+    print("Native taskbar passed: live control identity, minimize, restore and keyboard focus")
+    return work

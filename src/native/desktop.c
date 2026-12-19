@@ -8,11 +8,33 @@
 struct desktop {
   struct server *server;
   const struct desktop_host *host;
-  struct scene_view view;
+  struct scene_view view, panel;
+  bool panel_visible;
   struct wl_event_source *wake, *timer, *idle;
   bool inside;
   double x, y;
 };
+
+static bool paint_view(struct scene_view *view, struct rediwm_snap box,
+                       bool (*paint)(void *, uint32_t *), void *context) {
+  if (box.width < 1 || box.height < 1) {
+    rediwm_node_set_enabled(&view->buffer->node, false);
+    return true;
+  }
+  int width = box.width, height = box.height;
+  pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, width, height, NULL, 0);
+  if (!image) return false;
+  bool ok = paint(context, pixman_image_get_data(image));
+  if (ok) {
+    struct rediwm_buffer *buffer = view->buffer;
+    rediwm_node_set_position(&buffer->node, box.x, box.y);
+    rediwm_buffer_set_image(buffer, image);
+    rediwm_buffer_set_source(buffer, (struct rediwm_source_box){0, 0, width, height});
+    rediwm_buffer_set_dest_size(buffer, width, height);
+  }
+  pixman_image_unref(image);
+  return ok;
+}
 
 static bool update(struct desktop *desktop, bool wake, bool *changed) {
   struct server *server = desktop->server;
@@ -20,21 +42,21 @@ static bool update(struct desktop *desktop, bool wake, bool *changed) {
   int width = pixman_image_get_width(server->output);
   int height = pixman_image_get_height(server->output);
   int delay = 0;
-  *changed = host->step(host->context, width, height, wake, &delay);
+  struct panel_box panel = {0};
+  int panel_delay = 0;
+  bool bar_dirty = host->panel_step(host->context, width, height, server->windows_revision, &panel, &panel_delay);
+  server->work_area = (struct rediwm_snap){panel.work_x, panel.work_y, panel.work_width, panel.work_height};
+  bool dirty = host->step(host->context, width, height, wake, &delay);
+  if (panel_delay > 0 && (!delay || delay > panel_delay)) delay = panel_delay;
+  *changed = dirty || bar_dirty;
   if (wl_event_source_timer_update(desktop->timer, delay) < 0) return false;
-  if (!*changed) return true;
-
-  pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, width, height, NULL, 0);
-  if (!image) return false;
-  bool ok = host->paint(host->context, pixman_image_get_data(image));
-  if (ok) {
-    struct rediwm_buffer *buffer = desktop->view.buffer;
-    rediwm_buffer_set_image(buffer, image);
-    rediwm_buffer_set_source(buffer, (struct rediwm_source_box){0, 0, width, height});
-    rediwm_buffer_set_dest_size(buffer, width, height);
+  if (bar_dirty) {
+    struct rediwm_snap box = {panel.x, panel.y, panel.width, panel.height};
+    if (!paint_view(&desktop->panel, box, host->panel_paint, host->context)) return false;
+    desktop->panel_visible = panel.width > 0 && panel.height > 0;
   }
-  pixman_image_unref(image);
-  return ok;
+  return !dirty || paint_view(&desktop->view, (struct rediwm_snap){0, 0, width, height},
+                               host->paint, host->context);
 }
 
 static int dispatch(struct desktop *desktop, bool wake) {
@@ -93,6 +115,9 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     desktop->view.buffer = buffer;
     buffer->node.data = &desktop->view;
     rediwm_node_lower_to_bottom(&buffer->node);
+    desktop->panel.buffer = rediwm_buffer_create_bound(&server->scene->tree, NULL, NULL);
+    if (!desktop->panel.buffer) return false;
+    desktop->panel.buffer->node.data = &desktop->panel;
     struct wl_event_loop *loop = wl_display_get_event_loop(server->display);
     int fd = host->start(host->context, loop, server);
     if (fd < 0) return false;
@@ -115,6 +140,7 @@ void desktop_finish(struct server *server) {
     desktop->host->stop(desktop->host->context);
     server->desktop_input = NULL;
   }
+  if (desktop->panel.buffer) rediwm_node_destroy(&desktop->panel.buffer->node);
   if (desktop->view.buffer) rediwm_node_destroy(&desktop->view.buffer->node);
   free(desktop);
   server->desktop = NULL;
@@ -137,4 +163,54 @@ bool desktop_window_appeared(void *data, int32_t pid, const uint8_t *app_id, siz
         !memcmp(surface->app_id, app_id, length)) return true;
   }
   return false;
+}
+
+void desktop_windows_changed(struct server *server) {
+  if (!server->desktop_input || !server->publish) return;
+  server->windows_revision++;
+  desktop_changed(server);
+}
+
+size_t desktop_windows(void *data, struct desktop_window *out, size_t capacity) {
+  struct server *server = data;
+  size_t count = 0;
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (!surface->base || !surface->top || !surface->map_id || !surface->visual.buffer->image) continue;
+    if (count < capacity) {
+      out[count] = (struct desktop_window){
+        .id = surface->map_id, .active = surface->map_id == server->focused_window,
+        .minimized = surface->minimized, .title = surface->title ? surface->title : "",
+        .app_id = surface->app_id ? surface->app_id : ""};
+    }
+    count++;
+  }
+  return count;
+}
+
+void desktop_order(struct server *server) {
+  struct desktop *desktop = server->desktop;
+  if (!desktop || !desktop->panel.buffer) return;
+  struct rediwm_node *panel = &desktop->panel.buffer->node;
+  bool visible = desktop->panel_visible;
+  struct rediwm_node *node;
+  wl_list_for_each_reverse(node, &server->scene->tree.children, link) {
+    if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
+    struct surface *surface = node->data;
+    if (surface && surface->top && window_fullscreen(surface)) visible = false;
+    break;
+  }
+  desktop->host->panel_visibility(desktop->host->context, visible);
+  rediwm_node_set_enabled(panel, visible);
+  if (visible) rediwm_node_raise_to_top(panel);
+}
+
+bool desktop_panel_motion(struct server *server, double x, double y, bool inside) {
+  if (!server->desktop_input) return false;
+  const struct desktop_host *host = server->desktop_input;
+  bool changed = false;
+  bool hit = host->panel_motion(host->context, x, y,
+      inside && server->desktop->panel.buffer->node.enabled, &changed);
+  if (changed) desktop_changed(server);
+  return hit;
 }

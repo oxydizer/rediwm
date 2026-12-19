@@ -18,7 +18,8 @@ struct server {
   struct desktop *desktop;
   const struct desktop_host *desktop_input;
   bool desktop_selected;
-  uint64_t newest_window;
+  uint64_t newest_window, windows_revision, focused_window;
+  struct rediwm_snap work_area;
   struct seat *seat;
   void (*sync_focus)(struct seat *);
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
@@ -81,14 +82,14 @@ struct surface {
   bool synchronized, pending_above, was_child, children_dirty;
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
-  char *app_id;
+  char *app_id, *title;
   uint64_t map_id;
   bool attached, constructed, blocked;
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   struct window_state pending_window, window;
   struct rediwm_snap restore;
-  bool maximized, fullscreen;
+  bool maximized, fullscreen, minimized;
   int32_t dx, dy;
   pixman_image_t *latest;
   int32_t pending_scale, pending_transform;
@@ -134,3 +135,8 @@ bool desktop_configure(struct server *server, const struct desktop_host *host);
 void desktop_motion(struct server *server, double x, double y, bool inside);
 void desktop_changed(struct server *server);
 void desktop_finish(struct server *server);
+
+void desktop_windows_changed(struct server *server);
+void desktop_order(struct server *server);
+bool desktop_panel_motion(struct server *server, double x, double y, bool inside);
+void window_minimize(struct surface *surface);

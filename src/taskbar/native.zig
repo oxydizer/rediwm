@@ -1,0 +1,332 @@
+//! Retained taskbar for the independent compositor. C owns the scene node
+//! and window lifetimes. The bar keeps IDs and the layout it actually drew.
+const std = @import("std");
+const ui = @import("ui");
+const native = @import("c_native");
+const config = @import("config");
+const c = @import("c");
+const metrics = @import("metrics.zig");
+const shape = @import("shape.zig");
+const clock = @import("clock.zig");
+const raster = @import("raster.zig");
+const types = @import("types.zig");
+const chip_text = @import("chip_text.zig");
+const chip_button = @import("chip_button.zig");
+const classify = @import("classify.zig");
+const layout = @import("layout.zig");
+const items = config.taskbar_items;
+const Color = types.Color;
+const Taskbar = @import("../Taskbar.zig");
+const Inspection = ui.client_inspection;
+const a = std.heap.c_allocator;
+const Bar = @This();
+const Box = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+    width: i32 = 0,
+    height: i32 = 0,
+
+    fn rect(self: Box) Inspection.Rect {
+        return .{ .x = @floatFromInt(self.x), .y = @floatFromInt(self.y), .w = @floatFromInt(self.width), .h = @floatFromInt(self.height) };
+    }
+    fn contains(self: Box, x: f64, y: f64) bool {
+        return x >= @as(f64, @floatFromInt(self.x)) and y >= @as(f64, @floatFromInt(self.y)) and
+            x < @as(f64, @floatFromInt(self.x + self.width)) and y < @as(f64, @floatFromInt(self.y + self.height));
+    }
+};
+const Chip = struct {
+    id: u64,
+    box: Box,
+    active: bool,
+    minimized: bool,
+    title: []const u8,
+    app_id: []const u8,
+};
+
+windows: std.ArrayList(native.struct_desktop_window) = .empty,
+chips: std.ArrayList(Chip) = .empty,
+scratch: std.ArrayList(u32) = .empty,
+strings: std.heap.ArenaAllocator = .init(a),
+revision: ?u64 = null,
+dirty: bool = true,
+hover: u64 = 0,
+pressed: u64 = 0,
+output: Box = .{},
+box: Box = .{},
+work: Box = .{},
+sections: items.Config = .{},
+position: config.types.TaskbarPosition = .bottom,
+alignment: config.types.TaskbarAlignment = .center,
+icons_only: bool = false,
+region: config.loader.RegionConfig = .{},
+clock_time: [16]u8 = @splat(0),
+clock_date: [128]u8 = @splat(0),
+clock_locale: c.locale_t = null,
+clock_cell: i32 = 0,
+clock_box: Box = .{},
+next_tick: i64 = 0,
+visible: bool = false,
+inspection: Inspection = .{},
+
+pub fn init(self: *Bar, io: std.Io, env: std.process.Environ) void {
+    const path = config.path.resolvePath(env, a) catch return;
+    defer a.free(path);
+    std.Io.Dir.cwd().access(io, path, .{}) catch return;
+    var loaded = config.loader.load(path, a, io, env) catch return;
+    defer loaded.deinit();
+    self.sections = loaded.compositor.taskbar_items;
+    self.position = loaded.compositor.taskbar_position;
+    self.alignment = loaded.compositor.taskbar_alignment;
+    self.icons_only = loaded.compositor.taskbar_icons_only;
+    self.region.clock_24h = loaded.region.clock_24h;
+    self.region.clock_show_seconds = loaded.region.clock_show_seconds;
+    self.region.clock_show_day = loaded.region.clock_show_day;
+    if (a.dupeSentinel(u8, loaded.region.formats, 0)) |locale| {
+        defer a.free(locale);
+        self.clock_locale = c.newlocale(c.LC_TIME_MASK, locale, null);
+    } else |_| {}
+    if (loaded.taskbar_theme) |palette| ui.theme.taskbar_override = ui.theme.taskbarTokens(palette);
+}
+
+pub fn deinit(self: *Bar) void {
+    if (self.clock_locale) |locale| c.freelocale(locale);
+    self.windows.deinit(a);
+    self.chips.deinit(a);
+    self.scratch.deinit(a);
+    self.strings.deinit();
+    ui.theme.taskbar_override = null;
+}
+
+fn refreshWindows(self: *Bar, server: *anyopaque) !void {
+    const count = native.desktop_windows(server, null, 0);
+    try self.windows.resize(a, count);
+    try self.chips.ensureTotalCapacity(a, count);
+    _ = native.desktop_windows(server, self.windows.items.ptr, count);
+    self.chips.clearRetainingCapacity();
+    _ = self.strings.reset(.retain_capacity);
+    const mem = self.strings.allocator();
+    for (self.windows.items) |window| {
+        const id = std.mem.span(window.app_id);
+        const title = std.mem.span(window.title);
+        self.chips.appendAssumeCapacity(.{
+            .id = window.id,
+            .box = .{},
+            .active = window.active,
+            .minimized = window.minimized,
+            .app_id = try mem.dupe(u8, id),
+            .title = try mem.dupe(u8, if (title.len > 0) title else id),
+        });
+    }
+    self.windows.clearRetainingCapacity();
+}
+
+fn tick(self: *Bar, delay: *c_int) void {
+    if (!self.sections.shown(.clock)) return;
+    const now = ui.anim.nowMs();
+    if (now >= self.next_tick) {
+        self.next_tick = now + clock.tickDelay(self.region.clock_show_seconds);
+        var time: [16]u8 = @splat(0);
+        var date: [128]u8 = @splat(0);
+        if (clock.formatClock(self.region, self.clock_locale, &time, &date)) {
+            self.dirty = self.dirty or !std.mem.eql(u8, &time, &self.clock_time) or !std.mem.eql(u8, &date, &self.clock_date);
+            self.clock_time = time;
+            self.clock_date = date;
+        }
+    }
+    delay.* = @intCast(@max(1, self.next_tick - now));
+}
+
+fn arrange(self: *Bar) void {
+    const side = self.position.vertical();
+    const axis = if (side) Box{ .width = self.output.height, .height = self.output.width } else self.output;
+    const thickness: i32 = if (side) @intFromFloat(@round(if (self.icons_only) ui.theme.global.taskbar_icon_width else ui.theme.global.taskbar_width)) else metrics.barHeight();
+    const before = self.position == .left or self.position == .top;
+    const placed = shape.placeIn(Box, axis, .{
+        .height = @min(thickness, @max(1, axis.height - 1)),
+        .edge_gap = @min(metrics.edgeGap(), @max(0, axis.height - thickness - 1)),
+        .length = ui.theme.global.taskbar_length,
+        .alignment = self.alignment,
+        .top = before,
+    });
+    const box = placed.box;
+    self.box = if (side) .{ .x = box.y, .y = box.x, .width = box.height, .height = box.width } else box;
+    self.work = self.output;
+    if (side) {
+        self.work.width = @max(1, self.output.width - placed.reserved);
+        if (before) self.work.x = placed.reserved;
+    } else {
+        self.work.height = @max(1, self.output.height - placed.reserved);
+        if (before) self.work.y = placed.reserved;
+    }
+    const band = metrics.barHeight();
+    const min_width: f32 = @floatFromInt(metrics.chipSize());
+    const preferred = if (self.icons_only) min_width else @max(min_width, ui.theme.global.chip_width);
+    const count = self.chips.items.len;
+    const gap: f32 = @floatFromInt(metrics.chipGap());
+    self.clock_cell = clock.digitWidth(1) catch 0;
+    const time = std.mem.sliceTo(&self.clock_time, 0);
+    const date = std.mem.sliceTo(&self.clock_date, 0);
+    const clock_width = clock.measureColumn(time, date, 1, self.clock_cell) catch 0;
+    const length: f32 = @floatFromInt(box.width);
+    var widths: [items.count]f32 = @splat(0);
+    const wid = @backingInt(items.Item.windows);
+    const cid = @backingInt(items.Item.clock);
+    widths[wid] = @as(f32, @floatFromInt(count)) * (if (side) @as(f32, @floatFromInt(layout.rowPitch())) else preferred) +
+        (if (side) 0 else @as(f32, @floatFromInt(count -| 1)) * gap);
+    widths[cid] = if (side) @floatFromInt(band) else clock_width;
+    const inset: f32 = @floatFromInt(metrics.startButtonGap());
+    const end: f32 = @floatFromInt(Taskbar.edge_pad);
+    const arranged = items.arrange(self.sections, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
+    self.clock_box = .{};
+    if (arranged.x[cid]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        self.clock_box = if (side) .{ .y = pos, .width = box.height, .height = band } else .{ .x = pos, .width = @intFromFloat(clock_width), .height = box.height };
+    }
+    const each = layout.fitChipWidth(preferred, count, arranged.widths[wid]);
+    for (self.chips.items, 0..) |*chip, index| {
+        chip.box = .{};
+        const first = arranged.x[wid] orelse continue;
+        const pitch = if (side) @as(f32, @floatFromInt(layout.rowPitch())) else each + gap;
+        const start = first + @as(f32, @floatFromInt(index)) * pitch;
+        const extent = if (side) @as(f32, @floatFromInt(band)) else each;
+        if (start + extent > first + arranged.widths[wid] + 0.5) continue;
+        const pos: i32 = @intFromFloat(@round(start));
+        chip.box = if (side)
+            .{ .x = 0, .y = pos, .width = box.height, .height = band }
+        else
+            .{ .x = pos, .y = 0, .width = @intFromFloat(@round(each)), .height = box.height };
+    }
+}
+
+pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
+    if (self.revision != revision) {
+        self.refreshWindows(server) catch return false;
+        self.revision = revision;
+        self.dirty = true;
+    }
+    self.tick(delay);
+    if (self.output.width != width or self.output.height != height) {
+        self.output = .{ .width = width, .height = height };
+        self.dirty = true;
+    }
+    if (self.dirty) self.arrange();
+    result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
+    return self.dirty;
+}
+
+fn drawChip(self: *Bar, chip: Chip, pixels: []u32) !void {
+    const box = chip.box;
+    if (box.width < 1 or box.height < 1) return;
+    const count: usize = @intCast(box.width * box.height);
+    try self.scratch.resize(a, count);
+    const active = chip.active and !chip.minimized;
+    const kind = classify.classifyText(chip.app_id, chip.title);
+    const chip_paint = types.ChipPaint{
+        .width = @floatFromInt(box.width),
+        .kind = kind,
+        .icon = null,
+        .x = 0,
+        .bar_height = box.height,
+        .palette = chip_button.palette(),
+        .sample = .{ .active = active, .attention = false, .hover = if (self.hover == chip.id) 1 else 0, .press = if (self.pressed == chip.id) 1 else 0 },
+        .icons_only = self.icons_only or box.width < metrics.chipSize(),
+    };
+    const layer = self.scratch.items;
+    raster.paintChip(&chip_paint, layer, box.width, box.height, 0, 0, 1);
+    if (kind == .other or kind == .terminal) {
+        var storage: [4]u8 = undefined;
+        const label = if (kind == .terminal) ">_" else classify.monogram(chip.app_id, chip.title, &storage);
+        chip_text.drawMonogram(layer, box.width, box.height, @intFromFloat(@round(chip_paint.tileX())), @divTrunc(box.height - metrics.tileSize(), 2), label, 1);
+    }
+    if (!chip_paint.icons_only) if (chip_text.chipTitleRect(0, box.height, chip_paint.width, 0, 0)) |rect| {
+        const color = if (chip.minimized) Color.clock_date() else Color.chip_title_idle();
+        chip_text.drawChipTitle(layer, box.width, box.height, rect, chip.title, color, 1);
+    };
+    for (layer, 0..) |pixel, index| {
+        const x = box.x + @mod(@as(i32, @intCast(index)), box.width);
+        const y = box.y + @divTrunc(@as(i32, @intCast(index)), box.width);
+        if (x < 0 or y < 0 or x >= self.box.width or y >= self.box.height or pixel == 0) continue;
+        const at: usize = @intCast(y * self.box.width + x);
+        pixels[at] = Color.fromPremultiplied(pixel).over(Color.fromPremultiplied(pixels[at])).argb();
+    }
+}
+
+pub fn paint(self: *Bar, ptr: [*c]u32) !void {
+    const width = self.box.width;
+    const height = self.box.height;
+    const pixels = ptr[0..@intCast(width * height)];
+    const radius = shape.effectiveRadius(ui.theme.global.taskbar_radius, @min(width, height));
+    const look = shape.Look{ .width = @floatFromInt(width), .height = @floatFromInt(height), .radius = radius, .outline = ui.theme.global.taskbar_outline_width, .flush = shape.flush(self.output, self.box, radius, false), .top = self.position == .top, .side = if (self.position.vertical()) self.position else null };
+    for (pixels, 0..) |*pixel, i| {
+        const x: f32 = @floatFromInt(@mod(@as(i32, @intCast(i)), width));
+        const y: f32 = @floatFromInt(@divTrunc(@as(i32, @intCast(i)), width));
+        pixel.* = shape.background(Color, look, x + 0.5, y + 0.5, 1, Color.bar_fill(), Color.outline()).argb();
+    }
+    for (self.chips.items) |chip| try self.drawChip(chip, pixels);
+    const area = self.clock_box;
+    if (area.width > 0) {
+        const time = std.mem.trimStart(u8, std.mem.sliceTo(&self.clock_time, 0), " ");
+        const date = std.mem.sliceTo(&self.clock_date, 0);
+        chip_text.drawClock(pixels, width, height, 1, date, clock.makeLine(time, 1, self.clock_cell) catch null, area.x, area.width, area.height, 0, -area.y);
+    }
+    self.dirty = false;
+}
+
+pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
+    const hit = inside and self.box.contains(x, y);
+    const local_x = x - @as(f64, @floatFromInt(self.box.x));
+    const local_y = y - @as(f64, @floatFromInt(self.box.y));
+    var id: u64 = 0;
+    if (hit) for (self.chips.items) |chip| {
+        if (chip.box.contains(local_x, local_y)) {
+            id = chip.id;
+            break;
+        }
+    };
+    changed.* = id != self.hover or (!inside and self.pressed != 0);
+    if (!inside) self.pressed = 0;
+    self.hover = id;
+    self.dirty = self.dirty or changed.*;
+    return hit;
+}
+
+pub fn button(self: *Bar, code: u32, pressed: bool) u64 {
+    if (code != 0x110) return 0;
+    const last = self.pressed;
+    self.pressed = if (pressed) self.hover else 0;
+    self.dirty = true;
+    return if (!pressed and last == self.hover) last else 0;
+}
+
+pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
+    const self: *Bar = @ptrCast(@alignCast(ptr));
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var controls: std.ArrayList(Inspection.Control) = .empty;
+    const empty = Inspection.Rect{ .x = 0, .y = 0, .w = 0, .h = 0 };
+    for (self.chips.items) |chip| {
+        if (!self.visible) break;
+        if (chip.box.width <= 0) continue;
+        var box = chip.box;
+        box.x += self.box.x;
+        box.y += self.box.y;
+        const id = std.fmt.allocPrint(mem, "taskbar/window/{d}", .{chip.id}) catch return;
+        controls.append(mem, .{ .id = id, .rect = box.rect() }) catch return;
+    }
+    _ = self.inspection.answer(serial, &.{
+        .width = self.output.width,
+        .height = self.output.height,
+        .scale = 1,
+        .folder = "",
+        .list_view = false,
+        .location_field = empty,
+        .toolbar = controls.items,
+        .breadcrumbs = &.{},
+        .sidebar_rows = &.{},
+        .viewport = if (self.visible) self.work.rect() else self.output.rect(),
+        .entries = &.{},
+        .entries_offset = 0,
+        .entries_total = 0,
+    }, a);
+}

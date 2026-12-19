@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     root = Path(runtime)
     config = root / "config.toml"
     config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
-                      '[animations]\nenabled = false\n')
+                      '[animations]\nenabled = false\n[keybinds]\n')
     # EGL drivers can contact the system bus even with no session address.
     env = dict(PATH=os.environ["PATH"], HOME=runtime, XDG_CONFIG_HOME=runtime,
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/no-system-bus",
@@ -75,28 +75,36 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         return box["width"], box["height"]
 
     assert capture() == (320, 240)
+    work = None
+    if desktop_binary:
+        import desktop
+        work = desktop.exercise_taskbar(ipc, identity, client)
     overlay = observe("hole")
 
     # The first client still owns keyboard focus underneath the overlay.
     # Taking focus out of the nested window must suspend delivery, then
     # restore that child even though a newer surface is above it.
+    before_sibling = len(client.events)
     sibling = launch([out.parent / "bin/rediwm-calculator"], WAYLAND_DISPLAY=parent)
     ipc.wait_for("window_mapped", app_id="rediwm-calculator")
     client.expect("blur")
     ipc.key_down_up(9)
     ipc.focus_window(identity)
     client.expect("focus 0")
+    assert not any(line.startswith("key ") for line in client.events[before_sibling:])
     sibling.terminate()
     sibling.wait(timeout=5)
     exercise(ipc, identity, client, overlay)
-    exercise_grabs(ipc, identity, observe("interactive"))
+    exercise_grabs(ipc, identity, observe("interactive"), work)
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
     width, height = capture()
     assert (width, height) != (320, 240)
     client.expect(f"mode {width} {height}")
     client.expect("output-done")
-    assert client.events.count("output-enter") == 1 and "output-leave" not in client.events
+    membership = [event for event in client.events if event in ("output-enter", "output-leave")]
+    expected = ["output-enter"] + ["output-leave", "output-enter"] * 2 if desktop_binary else ["output-enter"]
+    assert membership == expected, membership
     if desktop_binary:
         import desktop
         desktop.exercise_input(ipc, identity, client, root, launch, parent)
@@ -137,7 +145,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         import interop
         interop.presentation(launch, root, child, out)
         interop.pixels(launch, root, child, ipc, box)
-        interop.video(launch, root, child, ipc, box, out.parent / "bin/rediwm-video")
+        interop.video(launch, root, child, ipc, box, out.parent / "bin/rediwm-video", identity if desktop_binary else None)
     if "--dmabuf" in sys.argv[2:]:
         import interop
         interop.dmabuf(launch, root, child, ipc, box)

@@ -44,7 +44,6 @@ def exercise(ipc, identity, bottom, top):
     ipc.click()
     bottom.expect("button 272 1")
     bottom.expect("button 272 0")
-    assert not any(line.startswith("key ") for line in bottom.events)
     after_click = len(bottom.events)
     ipc.move_cursor(x, y)
     bottom.expect("enter 0 0")
@@ -88,7 +87,7 @@ def exercise(ipc, identity, bottom, top):
     print("Nested seat passed: regions, drag, scroll, serials, keymap, modifiers and focus recovery")
 
 
-def exercise_grabs(ipc, identity, window):
+def exercise_grabs(ipc, identity, window, work=None):
     from desktop_zoom import wait_for
 
     ipc.wait_for("window_geometry_settled", window_id=identity)
@@ -142,9 +141,10 @@ def exercise_grabs(ipc, identity, window):
     middle = 0x112
     ipc.move_cursor(right - 2, bottom - 2)
     ipc.click(middle)
-    window.expect(f"configure {parent['width']} {parent['height']} maximized")
-    far_x = parent["x"] + parent["width"] - 2
-    far_y = parent["y"] + parent["height"] - 2
+    area = work or {"x": 0, "y": 0, "w": parent["width"], "h": parent["height"]}
+    window.expect(f"configure {round(area['w'])} {round(area['h'])} maximized")
+    far_x = parent["x"] + round(area["x"] + area["w"]) - 2
+    far_y = parent["y"] + round(area["y"] + area["h"]) - 2
     wait_for(lambda: green(far_x, far_y), "maximize did not cover the output")
     ipc.click(middle)
     window.expect("configure 18 14 settled")

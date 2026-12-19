@@ -21,6 +21,7 @@ struct window_state {
   struct window_configure ack;
 };
 
+bool window_fullscreen(const struct surface *surface);
 void window_configure(struct surface *surface);
 void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial);
 void window_geometry(struct wl_client *client, struct wl_resource *resource,

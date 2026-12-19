@@ -69,7 +69,7 @@ def pixels(launch, runtime, child, ipc, box):
     print("Native production fixture passed: pixel buffers, alpha, SHM, resize and teardown")
 
 
-def video(launch, runtime, child, ipc, box, binary):
+def video(launch, runtime, child, ipc, box, binary, desktop_id=None):
     clip = runtime / "clock.mp4"
     control_clip(clip, audio=False)
     player = launch([binary, "--hwdec=no", "--paused", "--start", "1.3", clip], WAYLAND_DISPLAY=child)
@@ -105,8 +105,15 @@ def video(launch, runtime, child, ipc, box, binary):
     expected = level(1.3)
     ipc.key_down_up(33)  # F
     wait_for(lambda: abs((center() & 255) - expected) <= 1, "fullscreen did not fill output", timeout=5)
+    if desktop_id is not None:
+        from ui_driver import UIDriver
+        ui = UIDriver(ipc)
+        snapshot = ui.client_snapshot(desktop_id)
+        assert not snapshot["toolbar"] and snapshot["viewport"]["h"] == box["height"], snapshot
     ipc.key_down_up(1)  # Escape
     wait_for(lambda: center() == outside, "Video did not restore its original bounds", timeout=5)
+    if desktop_id is not None:
+        wait_for(lambda: ui.client_snapshot(desktop_id)["toolbar"], "taskbar did not return after fullscreen")
     at(1.3)
     target = level(3.3)
     start = time.monotonic()
@@ -165,7 +172,18 @@ def presentation(launch, runtime, child, out):
         updates = reports(superseded)
         assert "fresh" in updates, superseded
         if socket == child:
-            assert "discarded stale" in superseded, superseded
+            # These are separate parent submissions. Under load a refresh may
+            # land between them. Validate that ordering, then still require
+            # a same-frame replacement to exercise the discard path.
+            for _ in range(4):
+                if "discarded stale" in superseded:
+                    break
+                stale, fresh = updates["stale"], updates["fresh"]
+                assert (stale["sec"], stale["nsec"]) < (fresh["sec"], fresh["nsec"]), updates
+                superseded = command("supersede")
+                updates = reports(superseded)
+                assert "fresh" in updates, superseded
+            assert "discarded stale" in superseded and "stale" not in updates, superseded
         else:
             # Headless publishes every rename, even two within the same tick.
             assert "stale" in updates, updates

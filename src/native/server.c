@@ -131,6 +131,7 @@ static bool publish(struct server *server) {
 void repaint(struct server *server) {
   if (server->failed || !server->publish) return;
   struct surface *surface;
+  desktop_order(server);
   tree_stack(server);
   wl_list_for_each(surface, &server->surfaces, link)
     if (!surface->root) membership(&surface->visual, false);
@@ -155,7 +156,11 @@ static void reset_role(struct surface *surface) {
   surface->phase = INITIAL;
   surface->pending_window = surface->window = (struct window_state){0};
   surface->restore = (struct rediwm_snap){0};
-  surface->maximized = surface->fullscreen = false;
+  surface->maximized = surface->fullscreen = surface->minimized = false;
+  if (surface->map_id) desktop_windows_changed(surface->server);
+  surface->map_id = 0;
+  free(surface->title);
+  surface->title = NULL;
   free(surface->app_id);
   surface->app_id = NULL;
 }
