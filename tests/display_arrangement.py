@@ -7,7 +7,7 @@ along; clicking selects the display the page edits; one output hides the card.
 """
 import os
 from pathlib import Path
-import re
+import tomllib
 import tempfile
 import time
 
@@ -73,6 +73,44 @@ def run_two_outputs():
                 def settings_box():
                     return ipc.get_shell_state()["control_center"]["box"]
 
+                def saved_outputs():
+                    settings = tomllib.loads((tmp / "rediwm-config.toml").read_text())
+                    return {output["name"]: output for output in settings.get("outputs", [])}
+
+                def wait_arrangement(predicate, what):
+                    def ready():
+                        current = outputs()
+                        return current if predicate(current) else None
+
+                    try:
+                        return wait(ready, what)
+                    except AssertionError:
+                        raise AssertionError((what, outputs(), saved_outputs(), settings_box())) from None
+
+                def wait_settings_carried(before, dx, dy=0):
+                    expected = (before["x"] + dx, before["y"] + dy)
+
+                    def at_destination():
+                        after = settings_box()
+                        return (after["x"], after["y"]) == expected
+
+                    try:
+                        wait(at_destination, "settings window carried")
+                    except AssertionError:
+                        raise AssertionError(("settings window carried", expected, before,
+                                              settings_box(), outputs(), saved_outputs())) from None
+
+                def wait_saved_positions(expected):
+                    def matches():
+                        saved = saved_outputs()
+                        return all((saved.get(name, {}).get("x"), saved.get(name, {}).get("y")) == point
+                                   for name, point in expected.items())
+
+                    try:
+                        wait(matches, "output positions saved")
+                    except AssertionError:
+                        raise AssertionError(("output positions saved", expected, saved_outputs())) from None
+
                 def capture(name):
                     if dest := os.environ.get("REDIWM_SETTINGS_PREVIEW"):
                         Path(dest).mkdir(parents=True, exist_ok=True)
@@ -93,7 +131,7 @@ def run_two_outputs():
                 ipc.move_cursor(200, 200)
                 ipc.open_control_center()
                 ui.wait_settled("control_center")
-                ui.click(ui.find("Displays"))
+                ui.click("control_center/settings_sidebar/nav/displays", panel="control_center")
                 wait(lambda: ipc.get_shell_state()["control_center"]["category"] == "displays", "displays page")
                 ui.wait_settled("control_center")
                 arrangement = wait(lambda: next((w for w in ui.widgets() if w["role"] == "arrangement"), None), "arrangement")
@@ -118,27 +156,25 @@ def run_two_outputs():
                 # Drag the right screen to the left of the other: the layout is
                 # normalized to 0,0, so the left output moves right and the
                 # settings window on it comes along.
+                found = tiles()
+                a, b = found[L]["global_box"], found[R]["global_box"]
                 before = settings_box()
                 drag(ipc, center(found[R]), (a["x"] - b["width"] // 2 - 10, b["y"] + b["height"] // 2))
-                moved = wait(lambda: outputs() if outputs()[R]["x"] == 0 else None, "rearranged outputs")
-                assert (moved[R]["x"], moved[R]["y"]) == (0, 0), moved
-                assert (moved[L]["x"], moved[L]["y"]) == (rw, 0), moved
-                after = wait(lambda: settings_box() if settings_box()["x"] != before["x"] else None, "settings window carried")
-                assert (after["x"] - before["x"], after["y"] - before["y"]) == (rw, 0), (before, after)
-                saved = (tmp / "rediwm-config.toml").read_text()
-                for name, x in ((L, rw), (R, 0)):
-                    section = saved.split(f'name = "{name}"', 1)[1].split("[[", 1)[0]
-                    assert re.search(rf"^x = {x}$", section, re.M) and re.search(r"^y = 0$", section, re.M), saved
-                ui.wait_settled("control_center")
-                found = tiles()
+                # The display transaction publishes outputs in stages. Check
+                # both positions and the carried window at their destinations.
+                wait_arrangement(lambda out: (out[R]["x"], out[R]["y"]) == (0, 0) and
+                                             (out[L]["x"], out[L]["y"]) == (rw, 0), "rearranged outputs")
+                wait_saved_positions({L: (rw, 0), R: (0, 0)})
+                wait_settings_carried(before, rw)
                 # The dropped screen is selected, so the page now edits it.
-                assert found[R]["selected"], found
+                found = wait(lambda: (items if (items := tiles()).get(R, {}).get("selected") else None),
+                             R + " selected after drop")
                 assert found[R]["global_box"]["x"] < found[L]["global_box"]["x"]
                 capture("left")
 
                 # Make it the main display; the offer goes away.
                 ui.click(ui.find("make_main"))
-                wait(lambda: re.search(rf'name = "{R}"[^\[]*primary = true', (tmp / "rediwm-config.toml").read_text()), "primary saved")
+                wait(lambda: saved_outputs().get(R, {}).get("primary") is True, "primary saved")
                 wait(lambda: not any(w["name"] == "make_main" for w in ui.widgets()), "make_main hidden")
 
                 # Select the other screen by clicking it.
@@ -153,7 +189,10 @@ def run_two_outputs():
                 a, b = found[L]["global_box"], found[R]["global_box"]
                 before = settings_box()
                 drag(ipc, center(found[R]), (a["x"] + a["width"] // 2, a["y"] + a["height"] + b["height"] // 2))
-                below = wait(lambda: outputs() if outputs()[R]["y"] != 0 else None, "stacked outputs")
+                below = wait_arrangement(lambda out: out[L]["y"] == 0 and out[R]["y"] == lh and
+                                                       min(out[L]["x"], out[R]["x"]) == 0 and
+                                                       out[R]["x"] + rw // 2 == out[L]["x"] + lw // 2,
+                                         "stacked outputs")
                 top, under = below[L], below[R]
                 assert top["y"] == 0 and under["y"] == lh, below
                 assert min(top["x"], under["x"]) == 0, below
@@ -161,8 +200,8 @@ def run_two_outputs():
                 assert overlap >= min(lw, rw) // 4, below
                 # The landscape screen centers under the portrait one.
                 assert under["x"] + rw // 2 == top["x"] + lw // 2, below
-                after = wait(lambda: settings_box() if settings_box()["x"] != before["x"] else None, "settings window carried back")
-                assert (after["x"] - before["x"], after["y"] - before["y"]) == (top["x"] - moved[L]["x"], 0), (before, after)
+                wait_saved_positions({name: (below[name]["x"], below[name]["y"]) for name in (L, R)})
+                wait_settings_carried(before, top["x"] - rw)
                 capture("below")
                 assert ipc.get_perf()["output_failed_commits"] == 0
             print("PASS: display arrangement drags, saves, carries windows, selects and sets the main display")
@@ -185,7 +224,7 @@ def run_one_output():
                 ui = UIDriver(ipc)
                 ipc.open_control_center()
                 ui.wait_settled("control_center")
-                ui.click(ui.find("Displays"))
+                ui.click("control_center/settings_sidebar/nav/displays", panel="control_center")
                 wait(lambda: ipc.get_shell_state()["control_center"]["category"] == "displays", "displays page")
                 ui.wait_settled("control_center")
                 assert any(w["label"] == "Resolution" for w in ui.widgets())

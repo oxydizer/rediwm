@@ -234,6 +234,8 @@ map_opacity: anim.Anim = .{ .from = 1, .to = 1, .property = .opacity },
 /// layout-space box): `map_motion` then carries the frame from that box to
 /// its place. Presentation only, like `dodge_x`; input follows what is drawn.
 launch_origin: ?LaunchOrigin = null,
+/// Keep monitor-relative placement through interim display arrangement bounds.
+output_arrangement_pending: bool = false,
 move_x: anim.Anim = .{},
 move_y: anim.Anim = .{},
 /// Temporary displacement of the frame in world units (`input/drag_dodge.zig`).
