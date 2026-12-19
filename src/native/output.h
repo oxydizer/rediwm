@@ -17,6 +17,7 @@ struct output_mode {
 struct output_head {
   struct server *server;
   struct wl_global *global;
+  struct wl_list color_outputs;
   unsigned index;
   struct rediwm_snap box, usable;
   struct output_mode mode;

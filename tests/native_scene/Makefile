@@ -130,3 +130,9 @@ vulkan-build:
 
 vulkan: nested vulkan-build
 	python3 vulkan.py ../../zig-out/native-vulkan $(if $(driver),--vk-driver $(driver))
+
+.PHONY: color
+color: desktop vulkan-build
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --color
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --color
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-vulkan/bin/rediwm-native-desktop --color

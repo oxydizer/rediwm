@@ -15,7 +15,7 @@ struct graphics {
   EGLDisplay display;
   EGLContext context;
   EGLSurface pbuffer;
-  struct program shaped;
+  struct program shaped, converted;
   struct dma_formats *formats;
   GLuint framebuffer, color;
   int width, height;
@@ -33,6 +33,7 @@ void gles_finish(struct graphics *graphics) {
     if (graphics->context != EGL_NO_CONTEXT) {
       if (eglGetCurrentContext() == graphics->context) {
         glDeleteProgram(graphics->shaped.id);
+        glDeleteProgram(graphics->converted.id);
         glDeleteFramebuffers(1, &graphics->framebuffer);
         glDeleteTextures(1, &graphics->color);
         eglMakeCurrent(graphics->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -107,7 +108,6 @@ static bool resize(struct graphics *graphics, int width, int height) {
   graphics->width = width;
   graphics->height = height;
   glViewport(0, 0, width, height);
-  uniform_2f(&graphics->shaped, graphics->shaped.loc.target, width, height);
   return true;
 }
 
@@ -137,7 +137,15 @@ static bool bind_image(pixman_image_t *image, bool *inverted) {
   return glGetError() == GL_NO_ERROR;
 }
 
-static bool paint(struct program *program, const struct scene_view *view) {
+static bool paint(struct graphics *graphics, const struct scene_view *view) {
+  float color[4];
+  bool convert = color_uniforms(view, color);
+  struct program *program = convert ? &graphics->converted : &graphics->shaped;
+  if (!program->id && !scene_program_build(program, 0, SHADER_SHAPED, SHADER_CLIENT_COLOR, false, report))
+    return false;
+  glUseProgram(program->id);
+  uniform_2f(program, program->loc.target, graphics->width, graphics->height);
+  if (convert) uniform_4fv(program, program->loc.source_color, 1, color);
   bool inverted = false;
   if (!bind_image(view->buffer->image, &inverted)) return false;
   float uv[8], dst[4];
@@ -205,7 +213,7 @@ bool gles_frame(struct server *server) {
   struct scene_view *view;
   wl_list_for_each(view, &server->stack, link) {
     if (!view->outputs || !view->item.content.opacity) continue;
-    if (!paint(&graphics->shaped, view)) goto failed;
+    if (!paint(graphics, view)) goto failed;
   }
 
   if (read_pixels(server->output)) return true;

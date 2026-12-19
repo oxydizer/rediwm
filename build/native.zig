@@ -19,6 +19,8 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, use_llv
     archive.addArgs(&.{ "archive", b.fmt("renderer={s}", .{@tagName(renderer)}) });
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
+        "native/color.c",        "native/color.h",
+        "native/color_pixels.c", "shaders/matrices.glsl",
         "native/layer.c",        "native/layer.h",
         "native/popup.c",        "native/popup.h",
         "native/output.c",       "native/output.h",

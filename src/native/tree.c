@@ -33,6 +33,7 @@ bool tree_init(struct surface *surface) {
   surface->visual.buffer->node.data = &surface->visual;
   surface->visual.buffer->point_accepts_input = accepts_input;
   rediwm_buffer_set_filter(surface->visual.buffer, REDIWM_FILTER_NEAREST);
+  wl_list_init(&surface->color_feedback);
   wl_list_init(&surface->committed_frames);
   wl_list_init(&surface->pending_feedback);
   wl_list_init(&surface->feedback);
@@ -220,6 +221,7 @@ static bool apply(struct surface *surface, struct update *update) {
   rediwm_buffer_set_transform(surface->visual.buffer, update->transform);
   if (update->image && !pixman_image_set_transform(update->image, &update->matrix))
     wl_resource_post_no_memory(surface->base);
+  dirty |= color_apply(surface, update);
   dirty |= surface->opacity != update->opacity;
   apply_opacity(surface, update->opacity);
   if (dirty && surface->cursor_commit)
@@ -325,6 +327,7 @@ void tree_commit(struct surface *surface, bool dirty) {
   update->owner = surface;
   update->rules = rules_ref(surface->pending_rules);
   if (surface->layer) update->layer = surface->layer->pending;
+  update->color = surface->pending_color;
   update->window = surface->pending_window;
   update->xserial = surface->pending_xserial;
   surface->pending_xserial = 0;

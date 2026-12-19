@@ -343,6 +343,13 @@ desktop and delivers SIGABRT through a pidfd for that isolated child.
 It checks the restarted desktop with an application behind the guard,
 then closes the window normally. No credentials are submitted.
 
+Run `make -C tests/native_scene color` with the Vulkan and GLES
+prerequisites. The standard HDR client switches the same SHM image among
+gamma, sRGB, extended linear, PQ with BT.2020 primaries and an unset
+description. Every renderer must match the ten SDR reference bars within
+three channel levels, including a tagged synchronized subsurface.
+This exercises SDR output conversion only.
+
 Run `make -C tests/native_scene vulkan` with Vulkan headers, loader and a
 working driver. The positive checks reject Pixman fallback. The negative
 check hides the driver and requires the fallback. The tests cover the

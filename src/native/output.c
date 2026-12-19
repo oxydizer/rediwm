@@ -67,6 +67,7 @@ void output_membership(struct scene_view *view, uint32_t mask) {
 
 static void remove_head(struct output_head *head) {
   struct server *server = head->server;
+  color_output_gone(head);
   layer_output_gone(head);
   lock_output_gone(head);
   struct surface *surface;
@@ -150,6 +151,7 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
     head->box = (struct rediwm_snap){x, 0, modes[i].width, modes[i].height};
     x += modes[i].width;
     if (!head->global) {
+      wl_list_init(&head->color_outputs);
       head->global = wl_global_create(server->display, &wl_output_interface, 4, head, bind_output);
       if (!head->global) return false;
     }

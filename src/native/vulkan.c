@@ -16,6 +16,7 @@ struct image {
 
 struct draw {
   struct image texture;
+  VkPipeline pipeline;
   pixman_image_t *source;
   VkDescriptorSet sets[2];
 };
@@ -33,7 +34,7 @@ struct graphics {
   VkPipelineLayout layout;
   VkSampler sampler;
   VkRenderPass pass;
-  VkPipeline pipeline;
+  VkPipeline pipeline, converted;
   struct image target;
   VkFramebuffer framebuffer;
   VkBuffer staging;
@@ -183,6 +184,7 @@ void vulkan_finish(struct graphics *gpu) {
     drop_image(device, &gpu->target);
     drop_staging(gpu);
     vkDestroyPipeline(device, gpu->pipeline, NULL);
+    vkDestroyPipeline(device, gpu->converted, NULL);
     vkDestroyRenderPass(device, gpu->pass, NULL);
     vkDestroyPipelineLayout(device, gpu->layout, NULL);
     vkDestroyDescriptorSetLayout(device, gpu->sets[0], NULL);
@@ -337,6 +339,14 @@ static bool bind_draw(struct graphics *gpu, struct draw *draw, const struct scen
   if (!upload(gpu, draw, pixels, offset)) return false;
   struct shaped_uniforms params = {.target = {gpu->target.width, gpu->target.height},
       .alpha = view->item.content.opacity, .opaque = pixman_image_get_format(pixels) == PIXMAN_x8r8g8b8};
+  bool convert = color_uniforms(view, params.source_color);
+  if (convert && !gpu->converted) {
+    const char *operation;
+    VkResult result = scene_build_pipeline(gpu->device, VK_NULL_HANDLE, gpu->pass, gpu->layout,
+                                           SHADER_SHAPED, SHADER_CLIENT_COLOR, true, &gpu->converted, &operation);
+    if (!success(result, operation)) return false;
+  }
+  draw->pipeline = convert ? gpu->converted : gpu->pipeline;
   float uv[8];
   if (!texture_mapping(view, false, uv, params.dst)) return false;
   memcpy(params.coords, uv, sizeof uv);
@@ -402,11 +412,15 @@ static bool compose(struct graphics *gpu, struct server *server) {
       .renderPass = gpu->pass, .framebuffer = gpu->framebuffer, .renderArea = area,
       .clearValueCount = 1, .pClearValues = &clear};
   vkCmdBeginRenderPass(commands, &render, VK_SUBPASS_CONTENTS_INLINE);
-  vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, gpu->pipeline);
+  VkPipeline bound = VK_NULL_HANDLE;
   vkCmdSetViewport(commands, 0, 1, &(VkViewport){0, 0, width, height, 0, 1});
   vkCmdSetScissor(commands, 0, 1, &area);
   vkCmdBindVertexBuffers(commands, 0, 1, &gpu->staging, &(VkDeviceSize){0});
   for (unsigned i = 0; i < count; i++) {
+    if (bound != gpu->draws[i].pipeline) {
+      bound = gpu->draws[i].pipeline;
+      vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
+    }
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, gpu->layout, 0, 2, gpu->draws[i].sets, 0, NULL);
     vkCmdDraw(commands, 4, 1, 0, 0);
   }

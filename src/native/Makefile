@@ -11,8 +11,8 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o output.o layer.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o)
-protocol_objects := $(addprefix $(out)/,xdg.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+native_objects := $(addprefix $(out)/,server.o output.o color.o color_pixels.o layer.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o)
+protocol_objects := $(addprefix $(out)/,xdg.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
 CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND
 libs += xcb xcb-composite
@@ -43,7 +43,7 @@ $(out)/gles_sources.h $(out)/draw_uniforms.h $(out)/shader_modules.h &: ../../to
 	python3 ../../tools/scene_shaders.py embed $(out)
 endif
 common := $(native_objects) $(protocol_objects) $(out)/node.o
-node_headers := layer.h capture.h lock.h output.h window.h popup.h ../node_core.h ../node_attachment.h ../scene_graph.h ../scene_sector.h
+node_headers := color.h layer.h capture.h lock.h output.h window.h popup.h ../node_core.h ../node_attachment.h ../scene_graph.h ../scene_sector.h
 $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) $(shell pkg-config --cflags wayland-server pixman-1) -c $< -o $@
 .PHONY: all
@@ -52,6 +52,8 @@ all: $(server)
 $(server): ../native_headless.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
 	zig build-exe --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
+$(out)/color_pixels.o: ../shaders/matrices.glsl
+$(out)/color.o: $(out)/color-management-server.h
 $(out)/layer.o: $(out)/layer-shell-server.h
 $(out)/capture.o: $(out)/capture-source-server.h $(out)/capture-copy-server.h desktop.h
 $(out)/lock.o: $(out)/session-lock-server.h desktop.h
@@ -84,6 +86,7 @@ endef
 $(eval $(call protocol,syncobj,$(protocols)/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml))
 $(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
+$(eval $(call protocol,color-management,$(protocols)/staging/color-management/color-management-v1.xml))
 $(eval $(call protocol,layer-shell,../../protocol/wlr-layer-shell-unstable-v1.xml))
 $(eval $(call protocol,pointer-constraints,$(protocols)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml))
 $(eval $(call protocol,relative-pointer,$(protocols)/unstable/relative-pointer/relative-pointer-unstable-v1.xml))

@@ -3,6 +3,7 @@
 #include "popup.h"
 #include "output.h"
 #include "layer.h"
+#include "color.h"
 #include "lock.h"
 #include "capture.h"
 #include <stdbool.h>
@@ -25,7 +26,7 @@ struct server {
   struct rediwm_scene *scene;
   struct wl_list surfaces, popups, stack, output_bindings, transactions;
   struct wl_list contexts, subscriptions, handles;
-  uint64_t generation;
+  uint64_t generation, description_id;
   struct wl_list captures;
   uint64_t capture_epoch, capture_ticket;
   bool capture_suspended;
@@ -86,6 +87,7 @@ struct update {
   struct pointer_rules *rules;
   struct window_state window;
   struct layer_state layer;
+  struct color_signal color;
   uint64_t xserial;
   int32_t dx, dy;
   bool attached;
@@ -134,6 +136,11 @@ struct surface {
   uint64_t map_id, last_active;
   struct layer *layer;
   bool layer_role;
+  struct color_signal color, pending_color;
+  struct wl_resource *color_control;
+  struct wl_list color_feedback;
+  pixman_image_t *converted;
+  pixman_transform_t color_matrix;
   struct wl_resource *xrole;
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;

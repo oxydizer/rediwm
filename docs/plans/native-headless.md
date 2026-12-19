@@ -230,6 +230,21 @@ currently handles SHM, with synchronous readback. DMA-BUF import and
 explicit sync remain on the GLES variant. This does not qualify direct
 scanout or HDR modesetting.
 
+## Client color on SDR outputs
+
+The native servers expose wp_color_manager_v1 version 2. The default and
+preferred descriptions are SDR with sRGB primaries and gamma 2.2. Clients
+can create named parametric descriptions for sRGB or BT.2020 primaries
+with gamma 2.2, compound power 2.4, extended linear or ST 2084 PQ transfer.
+Changes take effect at commit, including synchronized subsurface state.
+Destroying an image description does not invalidate the pending copy.
+
+GLES and Vulkan use the production client color shader. Pixman and
+window capture use a CPU conversion with the same BT.2020 matrix and
+SDR highlight mapping. PQ uses the 203 nit reference white. All outputs
+remain eight-bit SDR. The native backend does not yet drive HDR output
+metadata, load ICC profiles or accept custom primaries and luminances.
+
 ## Experimental Linux KMS output
 
 Build with `zig build -Dnative-desktop=pixman -Dnative-kms=true`, or

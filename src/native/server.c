@@ -43,7 +43,9 @@ static bool composite(struct scene_view *view, pixman_image_t *target, int sx, i
 #ifdef REDIWM_NATIVE_GLES
   if (!gles_materialize(view->buffer->image)) return false;
 #endif
-  pixman_image_composite32(PIXMAN_OP_OVER, view->buffer->image, view->mask, target,
+  pixman_image_t *image = color_software(view);
+  if (!image) return false;
+  pixman_image_composite32(PIXMAN_OP_OVER, image, view->mask, target,
                            sx, sy, 0, 0, x, y, width, height);
   return true;
 }
@@ -74,7 +76,7 @@ static void software_frame(struct server *server) {
     const struct surface_layout *layout = &view->layout;
     if (!composite(view, server->output, layout->x, layout->y, view->box.x + (int)layout->x,
                    view->box.y + (int)layout->y, layout->dest_width, layout->dest_height)) {
-      fprintf(stderr, "native DMA-BUF readback failed\n");
+      fprintf(stderr, "native software composition failed\n");
       server->failed = 1;
       wl_display_terminate(server->display);
       return;
@@ -318,6 +320,7 @@ void resource_gone(struct wl_resource *resource) {
 #ifdef REDIWM_NATIVE_XWAYLAND
     if (surface->xwayland) xwm_forget(surface);
 #endif
+    color_forget(surface);
     layer_forget(surface);
     lock_forget(surface);
     if (surface->server->drag_icon == surface) surface->server->drag_icon = NULL;
@@ -562,7 +565,7 @@ int run_server(const char *socket, const struct native_output *backend) {
   const struct output_mode initial = {.width = WIDTH, .height = HEIGHT};
   if (!server.scene || (!backend && !server.frame_timer) || !term || !interrupt || wl_display_init_shm(server.display) ||
       (!backend && !init_presentation(&server, CLOCK_MONOTONIC)) ||
-      !layer_init(&server) || !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
+      !color_init(&server) || !layer_init(&server) || !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !output_layout(&server, &initial, 1) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 6, &server, bind_shell) ||
