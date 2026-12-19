@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "dmabuf.h"
+#include "sync.h"
 #include "scene_dma_image.h"
 #include <GLES2/gl2ext.h>
 #include "linux-dmabuf-server.h"
@@ -23,6 +24,7 @@ struct dma_formats {
   PFNEGLCREATEIMAGEKHRPROC create;
   PFNEGLDESTROYIMAGEKHRPROC destroy;
   PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bind;
+  struct timeline_manager *timelines;
   dev_t device;
   struct wl_array pairs, indices;
   int table;
@@ -44,6 +46,7 @@ struct dma_buffer {
   pixman_format_code_t format;
   bool inverted;
   unsigned attachments;
+  bool implicit_release;
 };
 
 static const struct wl_buffer_interface buffer_requests = {.destroy = destroy_request};
@@ -63,10 +66,14 @@ static void buffer_gone(struct wl_resource *resource) {
 static void release_image(pixman_image_t *image, void *data) {
   struct texture *texture = data;
   struct dma_buffer *buffer = texture->buffer;
+  timeline_release(texture->wait);
   free(texture);
   // Output readback has completed all texture reads before a replacement
   // can drop the last reference. A destroyed wl_buffer gets no event.
-  if (--buffer->attachments == 0 && buffer->resource) wl_buffer_send_release(buffer->resource);
+  if (--buffer->attachments == 0 && buffer->resource && buffer->implicit_release) {
+    wl_buffer_send_release(buffer->resource);
+    buffer->implicit_release = false;
+  }
   dispose(buffer);
 }
 
@@ -74,8 +81,8 @@ bool dma_resource(struct wl_resource *resource) {
   return wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_requests);
 }
 
-pixman_image_t *dma_acquire(struct wl_client *client, struct wl_resource *resource) {
-  struct dma_buffer *buffer = wl_resource_get_user_data(resource);
+pixman_image_t *dma_acquire(struct wl_client *client, struct surface *surface) {
+  struct dma_buffer *buffer = wl_resource_get_user_data(surface->pending);
   struct texture *texture = calloc(1, sizeof *texture);
   pixman_image_t *image = texture ? pixman_image_create_bits_no_clear(
       buffer->format, buffer->width, buffer->height, NULL, 0) : NULL;
@@ -84,6 +91,13 @@ pixman_image_t *dma_acquire(struct wl_client *client, struct wl_resource *resour
     wl_client_post_no_memory(client);
     return NULL;
   }
+  if (!timeline_attach(surface, &texture->wait)) {
+    pixman_image_unref(image);
+    free(texture);
+    wl_client_post_implementation_error(client, "cannot wait for DMA-BUF acquire point");
+    return NULL;
+  }
+  if (!texture->wait) buffer->implicit_release = true;
   texture->buffer = buffer;
   texture->name = buffer->texture;
   texture->inverted = buffer->inverted;
@@ -290,7 +304,7 @@ static bool collect(struct dma_formats *formats, PFNEGLQUERYDMABUFMODIFIERSEXTPR
   return ok;
 }
 
-static bool init_formats(struct dma_formats *formats) {
+static bool init_formats(struct dma_formats *formats, struct server *server) {
   EGLDisplay display = formats->display;
   const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
   if (!extensions || !strstr(extensions, "EGL_EXT_image_dma_buf_import_modifiers")) return false;
@@ -321,12 +335,15 @@ static bool init_formats(struct dma_formats *formats) {
     formats->table = open(table, O_RDONLY | O_CLOEXEC);
   close(fd);
   if (unlink(table) || formats->table < 0) return false;
+  if (!wl_global_create(server->display, &zwp_linux_dmabuf_v1_interface, 4, formats, bind_manager)) return false;
+  formats->timelines = timeline_start(server, path);
   fprintf(stderr, "native DMA-BUF: %s, %zu RGB layouts\n", path, formats->pairs.size / sizeof(struct pair));
   return true;
 }
 
 void dma_finish(struct dma_formats *formats) {
   if (!formats) return;
+  timeline_finish(formats->timelines);
   if (formats->table >= 0) close(formats->table);
   wl_array_release(&formats->pairs);
   wl_array_release(&formats->indices);
@@ -340,8 +357,7 @@ struct dma_formats *dma_start(struct server *server, EGLDisplay display) {
   formats->table = -1;
   wl_array_init(&formats->pairs);
   wl_array_init(&formats->indices);
-  if (!init_formats(formats) ||
-      !wl_global_create(server->display, &zwp_linux_dmabuf_v1_interface, 4, formats, bind_manager)) {
+  if (!init_formats(formats, server)) {
     dma_finish(formats);
     return NULL;
   }

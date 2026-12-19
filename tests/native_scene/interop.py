@@ -1,4 +1,5 @@
 """Exercise production protocol fixtures and real SHM video through parent IPC."""
+import re
 import time
 
 from desktop_zoom import wait_for
@@ -168,7 +169,6 @@ def presentation(launch, runtime, child, out):
 
 def dmabuf(launch, runtime, child, ipc, box):
     """Use the production EGL probe. An EGL driver may silently choose SHM."""
-    import re
     from presentation_time import build_client as build_probe, parse_presented
 
     directory = runtime / "dma"
@@ -194,14 +194,33 @@ def dmabuf(launch, runtime, child, ipc, box):
         assert probe.process.wait(timeout=5) == 0
 
     imported, busy, released, reused = set(), set(), set(), set()
+    explicit = {}
+    acquire = release = None
     for line in trace.read_text().splitlines():
-        if match := re.search(r"zwp_linux_buffer_params_v1[@#]\d+\.(?:created|create_immed)\(new id wl_buffer[@#](\d+)", line):
+        if point := re.search(r"set_(acquire|release)_point\(wp_linux_drm_syncobj_timeline_v1[@#](\d+), (\d+), (\d+)", line):
+            value = (point[2], int(point[3]) << 32 | int(point[4]))
+            if point[1] == "acquire":
+                acquire = value
+            else:
+                release = value
+        elif match := re.search(r"zwp_linux_buffer_params_v1[@#]\d+\.(?:created|create_immed)\(new id wl_buffer[@#](\d+)", line):
             imported.add(match[1])
         elif match := re.search(r"wl_surface[@#]\d+\.attach\(wl_buffer[@#](\d+)", line):
             identity = match[1]
-            assert identity in imported and identity not in busy, line
-            if identity in released:
-                reused.add(identity)
+            assert identity in imported, line
+            if acquire or release:
+                assert acquire and release
+                if identity in explicit:
+                    previous = explicit[identity]
+                    if previous[0] == acquire[0]:
+                        assert previous[1] < acquire[1], line
+                    reused.add(identity)
+                explicit[identity] = release
+                acquire = release = None
+            else:
+                assert identity not in busy, line
+                if identity in released:
+                    reused.add(identity)
             busy.add(identity)
         elif match := re.search(r"wl_buffer[@#](\d+)\.release\(", line):
             assert match[1] in busy, line
@@ -209,3 +228,35 @@ def dmabuf(launch, runtime, child, ipc, box):
             released.add(match[1])
     assert len(imported) >= 2 and reused, (imported, reused)
     print(f"Native DMA-BUF passed: {len(imported)} imported buffers, releases and six EGL swaps")
+
+
+def timelines(launch, runtime, child, out):
+    from fifo import build_client as build_timeline
+
+    info = launch(["wayland-info"], WAYLAND_DISPLAY=child)
+    registry = info.communicate(timeout=5)[0]
+    assert info.returncode == 0 and "wp_linux_drm_syncobj_manager_v1" in registry
+    node = re.search(r"main device:.*?(/dev/dri/renderD\d+)", registry)
+    assert node, registry
+    directory = runtime / "timeline"
+    directory.mkdir()
+    build_timeline(directory)
+    fixture = Observer(launch([directory / "client", "--sync-only"],
+                              WAYLAND_DISPLAY=child, FIFO_RENDER_NODE=node[1]))
+    fixture.expect("waiting")
+    assert "unresolved-before-signal 1" in fixture.events, fixture.events
+    # A separate client still maps and receives a frame during the wait.
+    sibling = Observer(launch([out / "client", "base"], WAYLAND_DISPLAY=child))
+    sibling.expect("mapped")
+    sibling.process.stdin.write("f")
+    sibling.process.stdin.flush()
+    sibling.expect("paced")
+    sibling.process.stdin.write("d")
+    sibling.process.stdin.flush()
+    assert sibling.process.wait(timeout=5) == 0
+    fixture.process.stdin.write("g")
+    fixture.process.stdin.flush()
+    fixture.expect("released")
+    assert any(line.startswith("presented es2 ") for line in fixture.events), fixture.events
+    assert fixture.process.wait(timeout=5) == 0
+    print("Native timelines passed: delayed acquire, independent progress and release after last use")

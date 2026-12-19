@@ -21,7 +21,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     config = root / "config.toml"
     config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
                       '[animations]\nenabled = false\n')
+    # EGL drivers can contact the system bus even with no session address.
     env = dict(PATH=os.environ["PATH"], HOME=runtime, XDG_CONFIG_HOME=runtime,
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/no-system-bus",
                XDG_RUNTIME_DIR=runtime, TMPDIR=runtime)
 
     def launch(args, *, stderr=None, **extra):
@@ -121,6 +123,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if "--dmabuf" in sys.argv[2:]:
         import interop
         interop.dmabuf(launch, root, child, ipc, box)
+    if "--timelines" in sys.argv[2:]:
+        import interop
+        interop.timelines(launch, root, child, out)
     ipc.close_window(identity)
     assert server.wait(timeout=5) == 0
     assert not (root / child).exists()

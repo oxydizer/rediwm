@@ -47,3 +47,7 @@ gles-fallback: gles
 .PHONY: dmabuf
 dmabuf: gles
 	python3 outer.py ../../zig-out/native-gles --dmabuf
+
+.PHONY: timelines
+timelines: gles
+	python3 outer.py ../../zig-out/native-gles --interop --dmabuf --timelines

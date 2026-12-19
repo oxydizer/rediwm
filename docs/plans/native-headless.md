@@ -75,8 +75,8 @@ cleanly. Loss of the parent connection exits with an error.
 
 `make -C src/native gles` builds both executables in
 `zig-out/native-gles/`. Use the same private socket arguments as above.
-This variant adds EGL, GLESv2, libdrm, the stable linux-dmabuf XML and
-Python 3 for the shared shader generator.
+This variant adds EGL, GLESv2, libdrm, the stable linux-dmabuf XML,
+staging linux-drm-syncobj XML and Python 3 for the shared shader generator.
 It opens a private surfaceless EGL display and logs the selected GL renderer.
 A software GL driver is possible. An unsupported display or upload format,
 shader failure or failed frame switches the process to Pixman. The ordinary
@@ -86,8 +86,8 @@ The native GL path uses RediWM's shaped shader, compiler and uniform cache.
 It uploads each owned SHM image once, draws the committed stack with the
 same crop and sampling transform as Pixman, and reads back an ARGB frame
 for the snapshot or parent SHM buffer. It requires little-endian BGRA
-texture uploads. Output still goes through readback and a copy. Hardware
-presentation and explicit synchronization remain unimplemented.
+texture uploads. Output still goes through readback and a copy. Physical
+presentation remains unimplemented.
 
 When EGL reports a DRM render node and sampling modifiers, the GLES
 executables expose linux-dmabuf v4. Default and surface feedback identify
@@ -95,8 +95,16 @@ that device. Supported layouts are the driver's 2D texture modifiers for
 ARGB8888, XRGB8888, ABGR8888 and XBGR8888. A DMA-BUF is imported as an
 EGLImage and retained as a texture. Unlike copied SHM buffers, it is
 released only after the applied and cached surface states stop using it.
-The last output readback completes sampling before reuse. Import uses
-implicit synchronization. The renderer makes no direct scanout claim.
+The last output readback completes sampling before reuse. The renderer
+makes no direct scanout claim.
+
+With DRM timeline and eventfd support on the same render node, the server
+also advertises wp_linux_drm_syncobj_manager_v1. Each explicit attachment
+holds references to its acquire and release points. The Wayland loop waits
+for acquire via an eventfd and applies queued updates in window tree order.
+Other windows keep running. On last use the compositor signals the release
+point. Without explicit points the client uses implicit synchronization
+and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 
 ## Child protocol boundary
 

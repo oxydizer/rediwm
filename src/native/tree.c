@@ -116,6 +116,14 @@ static bool capture_children(struct surface *surface, struct update *update) {
 
 static bool apply(struct surface *surface, struct update *update) {
   bool dirty = update->dirty;
+  if (update->attached && !surface->subsurface) {
+    if (update->image) {
+      surface->x += update->dx;
+      surface->y += update->dy;
+    } else {
+      surface->x = surface->y = 0;
+    }
+  }
   if (surface->image) pixman_image_unref(surface->image);
   surface->image = update->image;
   update->image = NULL;
@@ -158,6 +166,50 @@ static void present(struct server *server, bool dirty) {
   if (!dirty) schedule_callbacks(server);
 }
 
+static bool ready_to_sample(struct update *update) {
+  struct server *server = update->owner->server;
+  if (!server->sample_ready) return true;
+  if (update->image && !server->sample_ready(update->image)) return false;
+  struct placement *position;
+  wl_list_for_each(position, &update->placements, link)
+    if (position->dependency && !ready_to_sample(position->dependency)) return false;
+  return true;
+}
+
+// Preserve commit order within each window tree without letting a delayed
+// acquire point stall clients in other trees.
+void tree_resume(struct server *server) {
+  if (!server->publish || server->failed || wl_list_empty(&server->transactions)) return;
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link) surface->blocked = false;
+  struct update *update, *next;
+  wl_list_for_each_safe(update, next, &server->transactions, queue) {
+    struct surface *root = update->owner;
+    while (root->parent) root = root->parent;
+    if (root->blocked) continue;
+    if (!ready_to_sample(update)) {
+      root->blocked = true;
+      continue;
+    }
+    wl_list_remove(&update->queue);
+    present(server, apply(update->owner, update));
+  }
+}
+
+void tree_cancel(struct surface *surface) {
+  struct update *update, *next;
+  wl_list_for_each_safe(update, next, &surface->server->transactions, queue) {
+    if (update->owner != surface) continue;
+    wl_list_remove(&update->queue);
+    discard(update);
+  }
+}
+
+static void enqueue(struct update *update) {
+  struct server *server = update->owner->server;
+  wl_list_insert(server->transactions.prev, &update->queue);
+}
+
 void tree_commit(struct surface *surface, bool dirty) {
   struct update *update = calloc(1, sizeof *update);
   if (!update) return wl_resource_post_no_memory(surface->base);
@@ -165,6 +217,10 @@ void tree_commit(struct surface *surface, bool dirty) {
   wl_list_init(&update->feedback);
   wl_list_init(&update->placements);
   pixman_region32_init(&update->input);
+  update->owner = surface;
+  update->attached = surface->attached;
+  update->dx = surface->dx;
+  update->dy = surface->dy;
   update->opacity = surface->pending_opacity;
   update->limited = surface->pending_limited;
   update->dirty = dirty || surface->children_dirty;
@@ -184,24 +240,24 @@ void tree_commit(struct surface *surface, bool dirty) {
     return;
   }
   surface->cached = NULL;
-  present(surface->server, apply(surface, update));
+  enqueue(update);
+  tree_resume(surface->server);
 }
 
 // Removing synchronization can release a whole branch, including descendants
 // that only inherited synchronization from this surface.
-static bool flush_branch(struct surface *surface) {
-  bool dirty = false;
+static void flush_branch(struct surface *surface) {
   if (surface->cached) {
-    dirty = apply(surface, surface->cached);
+    enqueue(surface->cached);
     surface->cached = NULL;
   }
   struct surface *child;
   wl_list_for_each(child, &surface->children, pending_link)
-    if (!child->synchronized) dirty |= flush_branch(child);
-  return dirty;
+    if (!child->synchronized) flush_branch(child);
 }
 
 static void detach(struct surface *surface) {
+  tree_cancel(surface);
   if (!surface->parent) return;
   struct placement *position, *next;
   wl_list_for_each_safe(position, next, &surface->placements, child_link) drop_placement(position);
@@ -223,6 +279,7 @@ void tree_destroy(struct surface *surface) {
   struct surface *child, *next;
   wl_list_for_each_safe(child, next, &surface->children, pending_link) detach(child);
   if (surface->root && !surface->image) repaint(surface->server);
+  tree_resume(surface->server);
 }
 
 static void role_gone(struct wl_resource *resource) {
@@ -231,6 +288,7 @@ static void role_gone(struct wl_resource *resource) {
   surface->subsurface = NULL;
   detach(surface);
   repaint(surface->server);
+  tree_resume(surface->server);
 }
 
 static void set_position(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y) {
@@ -283,7 +341,10 @@ static void set_desync(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (!surface || !surface->synchronized) return;
   surface->synchronized = false;
-  if (!synchronized(surface)) present(surface->server, flush_branch(surface));
+  if (!synchronized(surface)) {
+    flush_branch(surface);
+    tree_resume(surface->server);
+  }
 }
 
 static void get_subsurface(struct wl_client *client, struct wl_resource *manager, uint32_t id,

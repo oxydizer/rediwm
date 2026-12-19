@@ -12,6 +12,7 @@
 #ifdef REDIWM_NATIVE_GLES
 #include "gles.h"
 #include "dmabuf.h"
+#include "sync.h"
 #endif
 
 extern uint32_t frame_time_ms(void);
@@ -146,11 +147,11 @@ static void reset_role(struct surface *surface) {
   wl_array_release(&surface->serials);
   wl_array_init(&surface->serials);
   surface->phase = INITIAL;
-  surface->x = surface->y = 0;
 }
 
 static void unmap(struct surface *surface) {
   reset_role(surface);
+  surface->x = surface->y = 0;
   if (surface->latest) pixman_image_unref(surface->latest);
   surface->latest = NULL;
   if (!surface->image) return;
@@ -272,6 +273,9 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->role && !surface->top)
     return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "missing role");
+#ifdef REDIWM_NATIVE_GLES
+  if (!timeline_validate(surface)) return;
+#endif
   bool dirty = surface->attached || surface->geometry_dirty;
   if (surface->attached) {
     if (surface->pending && surface->role && surface->phase != ACKED)
@@ -280,7 +284,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
     if (surface->pending) {
 #ifdef REDIWM_NATIVE_GLES
       if (dma_resource(surface->pending)) {
-        image = dma_acquire(client, surface->pending);
+        image = dma_acquire(client, surface);
       } else
 #endif
       {
@@ -288,11 +292,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
         if (image) wl_buffer_send_release(surface->pending);
       }
       if (!image) return;
-      if (!surface->subsurface) {
-        surface->x += surface->dx;
-        surface->y += surface->dy;
-      }
-    } else if (surface->top && surface->image) {
+    } else if (surface->top && surface->latest) {
       reset_role(surface);
     }
     if (surface->latest) pixman_image_unref(surface->latest);
@@ -300,8 +300,8 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
   } else if (surface->top && surface->phase == INITIAL) {
     configure(surface);
   }
-  clear_pending(surface);
   tree_commit(surface, dirty);
+  clear_pending(surface);
 }
 
 // On disconnect libwayland may destroy the three resources in any order.
@@ -319,7 +319,10 @@ static void resource_gone(struct wl_resource *resource) {
     discard_frames(&surface->committed_frames);
     tree_destroy(surface);
   }
-  if (resource == surface->top) surface->top = NULL;
+  if (resource == surface->top) {
+    tree_cancel(surface);
+    surface->top = NULL;
+  }
   if (resource == surface->role) {
     surface->role = NULL;
     surface->shell = NULL;
@@ -550,6 +553,7 @@ int run_server(const char *socket, struct nested *nested,
   if (!nested && !lstat(server.path, &info)) return 1;
   wl_list_init(&server.surfaces);
   wl_list_init(&server.stack);
+  wl_list_init(&server.transactions);
   wl_list_init(&server.output_bindings);
   server.display = wl_display_create();
   if (!server.display) return 1;

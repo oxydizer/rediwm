@@ -6,7 +6,7 @@
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server {
   struct wl_display *display;
-  struct wl_list surfaces, stack, output_bindings;
+  struct wl_list surfaces, stack, output_bindings, transactions;
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];
@@ -18,6 +18,7 @@ struct server {
   bool (*publish)(struct server *);
   bool (*request_frame)(struct server *);
   struct wl_event_source *frame_timer;
+  bool (*sample_ready)(pixman_image_t *image);
   bool frame_pending;
   uint32_t presentation_clock;
 };
@@ -31,7 +32,10 @@ int run_server(const char *socket, struct nested *nested,
 // A synchronized commit owns all the state it captured, including the
 // child updates that were queued at the time of that commit.
 struct update {
-  struct wl_list frames, placements, feedback;
+  struct wl_list frames, placements, feedback, queue;
+  struct surface *owner;
+  int32_t dx, dy;
+  bool attached;
   pixman_image_t *image;
   pixman_transform_t matrix;
   pixman_region32_t input;
@@ -47,12 +51,13 @@ struct surface {
   struct wl_list children, pending_link, placements, below, above, applied_link;
   struct surface *parent, *root;
   struct wl_resource *subsurface;
+  struct sync_surface *sync;
   struct update *cached;
   int32_t pending_x, pending_y, relative_x, relative_y;
   bool synchronized, pending_above, was_child, children_dirty;
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
-  bool attached, constructed, on_output;
+  bool attached, constructed, on_output, blocked;
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   int32_t dx, dy;
@@ -75,6 +80,8 @@ bool init_viewporter(struct server *server);
 bool resolve_geometry(struct surface *surface, struct update *update);
 bool init_subcompositor(struct server *server);
 void tree_init(struct surface *surface);
+void tree_resume(struct server *server);
+void tree_cancel(struct surface *surface);
 void tree_destroy(struct surface *surface);
 void tree_commit(struct surface *surface, bool dirty);
 void tree_stack(struct server *server);

@@ -265,6 +265,13 @@ two-color split. Check both sides through parent IPC after six swaps, require
 presentation feedback, and trace the buffer IDs through creation, attachment,
 release and reuse. A driver falling back to SHM fails this check.
 
+Run `make -C tests/native_scene timelines` with the DMA-BUF prerequisites,
+wayland-info, GBM, libdrm and a timeline-capable render node. The FIFO
+fixture's `--sync-only` mode queues two buffers behind an unsignaled point,
+destroys the protocol proxies and verifies the release timeline before and
+after teardown. A separate client gets a frame while the first is waiting.
+This mode uses the device reported by compositor feedback.
+
 Production keeps wlroots transforms, buffer lifetime, damage and pacing.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
 (headless GLES2 with a render node) for production coverage.

@@ -9,6 +9,10 @@ pub export fn frame_time_ns() u64 {
     return @intCast(clock.monotonicNs());
 }
 
+pub export fn native_wake_fd() c_int {
+    return @import("platform/wake.zig").create() orelse -1;
+}
+
 extern fn run_headless(socket: [*:0]const u8) c_int;
 
 pub fn main(init: std.process.Init) u8 {

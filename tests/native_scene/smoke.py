@@ -68,7 +68,9 @@ def check(path, base=False, overlay=False, disconnect=False, transformed=None, c
 
 
 with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
+    # EGL drivers can contact the system bus even with no session address.
     env = dict(PATH=os.environ["PATH"], HOME=runtime, XDG_CONFIG_HOME=runtime,
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/no-system-bus",
                XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY=socket, TMPDIR=runtime)
     parent = "native-parent" if nested else socket
     path = Path(runtime) / (parent + ".argb")

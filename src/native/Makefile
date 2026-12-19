@@ -15,11 +15,12 @@ native_objects := $(addprefix $(out)/,server.o tree.o pixels.o viewport.o presen
 protocol_objects := $(addprefix $(out)/,xdg.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(renderer),gles)
 libs += egl glesv2 libdrm
-native_objects += $(out)/gles.o $(out)/dmabuf.o
-protocol_objects += $(out)/linux-dmabuf.o
+native_objects += $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o
+protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
+$(out)/sync.o: $(out)/syncobj-server.h
 $(out)/dmabuf.o: ../scene_dma_image.h $(out)/linux-dmabuf-server.h
 $(out)/server.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
-$(out)/server.o $(out)/gles.o $(out)/dmabuf.o: gles.h dmabuf.h
+$(out)/server.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
 $(out)/gles.o: ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
 $(out)/gles_sources.h $(out)/draw_uniforms.h &: ../../tools/scene_shaders.py $(wildcard ../shaders/*.glsl ../shaders/*.def ../shaders/spirv/*.spv) | $(out)
 	python3 ../../tools/scene_shaders.py embed $(out)
@@ -28,7 +29,7 @@ common := $(native_objects) $(protocol_objects)
 .PHONY: all
 all: $(server)
 
-$(server): ../native_headless.zig ../platform/clock.zig $(common) Makefile
+$(server): ../native_headless.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
 	zig build-exe ../native_headless.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
 $(out)/presentation.o: $(out)/presentation-protocol-server.h
@@ -50,6 +51,7 @@ $(out)/$(1)-%.h: $(2) | $(out)
 $(out)/$(1).c: $(2) | $(out)
 	wayland-scanner private-code $$< $$@
 endef
+$(eval $(call protocol,syncobj,$(protocols)/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml))
 $(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
 $(eval $(call protocol,presentation-protocol,$(stable)/presentation-time/presentation-time.xml))
@@ -64,7 +66,7 @@ gles:
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../platform/clock.zig $(out)/nested.o $(out)/seat.o $(common) Makefile
+$(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../platform/clock.zig ../platform/wake.zig $(out)/nested.o $(out)/seat.o $(common) Makefile
 	zig build-exe ../native_nested.zig $(out)/nested.o $(out)/seat.o $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o: $(out)/xdg-client.h $(out)/presentation-protocol-client.h
