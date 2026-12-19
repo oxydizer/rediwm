@@ -75,19 +75,31 @@ bool compose_window(struct surface *window, pixman_image_t *target, struct rediw
 
 static void software_frame(struct server *server) {
   uint32_t *pixels = pixman_image_get_data(server->output);
-  int count = pixman_image_get_width(server->output) * pixman_image_get_height(server->output);
-  for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
+  int stride = pixman_image_get_stride(server->output) / 4;
+  struct rediwm_snap area = server->damage;
+  pixman_region32_t clip;
+  pixman_region32_init_rect(&clip, area.x, area.y, area.width, area.height);
+  bool clipped = pixman_image_set_clip_region32(server->output, &clip);
+  pixman_region32_fini(&clip);
+  if (!clipped) {
+    pixman_image_set_clip_region32(server->output, NULL);
+    area = full_frame(server);
+  }
+  for (int y = area.y; y < area.y + area.height; y++)
+    for (int x = area.x; x < area.x + area.width; x++) pixels[y * stride + x] = 0xff000000;
   struct scene_draw *draw;
   wl_array_for_each(draw, &server->draws) {
+    if (!draw_intersects(draw, area)) continue;
     const struct surface_layout *layout = &draw->source;
     struct rediwm_snap source = {layout->x, layout->y, layout->dest_width, layout->dest_height};
     if (!composite(draw->view, server->output, source, draw->target)) {
       fprintf(stderr, "native software composition failed\n");
       server->failed = 1;
       wl_display_terminate(server->display);
-      return;
+      break;
     }
   }
+  pixman_image_set_clip_region32(server->output, NULL);
 }
 
 static bool publish(struct server *server) {
@@ -107,12 +119,16 @@ static void render(void *data) {
   struct server *server = data;
   server->render_idle = NULL;
   if (server->failed || !server->publish) return;
+  server->damage = frame_damage(server);
+  if (server->damage.width) {
 #ifdef REDIWM_NATIVE_GLES
-  if (!gles_frame(server))
+    if (!gles_frame(server))
 #elif defined(REDIWM_NATIVE_VULKAN)
-  if (!vulkan_frame(server))
+    if (!vulkan_frame(server))
 #endif
-    software_frame(server);
+      software_frame(server);
+  }
+  // A callback, cursor, capture or lock can still need publication.
   if (server->failed) return;
   if (!server->publish(server)) {
     perror("publish native output");
@@ -438,7 +454,7 @@ static void destroy_surface(struct wl_client *client, struct wl_resource *resour
   wl_resource_destroy(resource);
 }
 
-// No incremental damage or occlusion optimization yet.
+// Immutable snapshots invalidate their entire draw even if a client underreports damage.
 static void rectangle(struct wl_client *client, struct wl_resource *resource,
                       int32_t x, int32_t y, int32_t width, int32_t height) {}
 static void hint(struct wl_client *client, struct wl_resource *resource, struct wl_resource *value) {}
@@ -598,6 +614,7 @@ int run_server(const char *socket, const struct native_output *backend) {
   snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
   if (!backend && !lstat(server.path, &info)) return 1;
   wl_array_init(&server.draws);
+  wl_array_init(&server.draw_history);
   wl_list_init(&server.captures);
   wl_list_init(&server.surfaces);
   wl_list_init(&server.popups);
@@ -613,7 +630,8 @@ int run_server(const char *socket, const struct native_output *backend) {
     server.request_frame = request_tick;
     server.frame_timer = wl_event_loop_add_timer(loop, headless_tick, &server);
   }
-  server.scene = rediwm_scene_create(NULL, NULL);
+  server.scene = rediwm_scene_create(NULL, &server);
+  if (server.scene) server.scene->buffer_damaged = image_changed;
   const struct output_mode initial = {.width = WIDTH, .height = HEIGHT};
   if (!server.scene || (!backend && !server.frame_timer) || !term || !interrupt || wl_display_init_shm(server.display) ||
       (!backend && !init_presentation(&server, CLOCK_MONOTONIC)) ||
@@ -658,6 +676,7 @@ int run_server(const char *socket, const struct native_output *backend) {
   if (term) wl_event_source_remove(term);
   rediwm_scene_destroy(server.scene);
   wl_array_release(&server.draws);
+  wl_array_release(&server.draw_history);
   wl_display_destroy(server.display);
   if (server.output) pixman_image_unref(server.output);
   return server.failed;

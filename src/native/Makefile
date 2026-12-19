@@ -11,7 +11,7 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o output.o scale.o color.o color_pixels.o layer.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o pacing.o)
+native_objects := $(addprefix $(out)/,server.o output.o damage.o scale.o color.o color_pixels.o layer.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o pacing.o)
 protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o fifo.o commit-timing.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
 CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND

@@ -215,6 +215,7 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
   if (modes[0].identity) relocate(server, modes, boxes, count);
   while (server->head_count > count) remove_head(&server->heads[--server->head_count]);
   server->logical = bounds;
+  server->full_repaint = true;
   for (unsigned i = 0; i < count; i++) {
     struct output_head *head = &server->heads[i];
     if (head->global && head->mode.identity != modes[i].identity) remove_head(head);

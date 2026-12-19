@@ -194,6 +194,8 @@ Run `make -C tests/native_scene smoke` with Python 3 and libwayland-client
 to exercise that executable on a temporary private socket. Installed
 `wayland-info` also checks registry discovery when available.
 
+The damage fixture checks the actual repaint bounds for movement,
+restacking, removal, appearance changes, output reset and idle dispatch.
 Two independent client processes overlap padded XRGB and translucent ARGB
 surfaces. The test checks full output snapshots, shared layout clipping,
 configure acknowledgments, replacement attachments, releases, multiple

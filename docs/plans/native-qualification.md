@@ -12,6 +12,16 @@ feedback again after boot. Commands and prerequisites are in
 | Native EGL | Explicit EGL selection reported Intel renderD128 with 20 RGB layouts and NVIDIA renderD129 with 48. On both devices an EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
 
+## Incremental readback
+
+On the 320 × 240 headless smoke workload, two runs per renderer before
+the change each transferred 2,534,400 pixels over 33 readbacks. With
+incremental composition the same workload transferred 76,972 pixels
+over 32 readbacks on both GLES (NVIDIA) and Vulkan (Intel). The first
+frame accounts for 76,800 pixels. The fixture checked every output pixel.
+These are requested readback sizes for small test surfaces, not a
+measurement of frame latency, GPU memory traffic or desktop power.
+
 ## Client pacing
 
 The production protocol fixture passed ordered timestamps, empty barriers,

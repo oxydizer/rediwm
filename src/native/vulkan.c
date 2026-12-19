@@ -379,6 +379,7 @@ static bool compose(struct graphics *gpu, struct server *server) {
   const VkDeviceSize alignment = gpu->limits.minUniformBufferOffsetAlignment;
   const VkDeviceSize stride = aligned(sizeof(struct shaped_uniforms), alignment);
   const VkDeviceSize start = aligned(sizeof positions, alignment);
+  const struct rediwm_snap damage = server->damage;
   VkDeviceSize bytes = start;
   unsigned count = 0;
   struct scene_draw *item;
@@ -387,11 +388,11 @@ static bool compose(struct graphics *gpu, struct server *server) {
     // One device allocation per texture plus the target and staging buffer.
     if (count + 2 >= gpu->limits.maxMemoryAllocationCount) return false;
     bytes += stride;
-    if (count >= gpu->used || gpu->draws[count].source != image)
+    if (draw_intersects(item, damage) && (count >= gpu->used || gpu->draws[count].source != image))
       bytes += (VkDeviceSize)pixman_image_get_width(image) * pixman_image_get_height(image) * 4;
     count++;
   }
-  const VkDeviceSize readback = (VkDeviceSize)width * height * 4;
+  const VkDeviceSize readback = (VkDeviceSize)damage.width * damage.height * 4;
   if (!reserve(gpu, count, bytes + readback)) return false;
   memcpy(gpu->mapped, positions, sizeof positions);
   VkCommandBuffer commands = gpu->commands;
@@ -401,11 +402,20 @@ static bool compose(struct graphics *gpu, struct server *server) {
   unsigned index = 0;
   VkDeviceSize offset = start + count * stride;
   wl_array_for_each(item, &server->draws) {
-    if (!bind_draw(gpu, &gpu->draws[index], item, start + index * stride, &offset)) return false;
+    struct draw *draw = &gpu->draws[index];
+    if (draw_intersects(item, damage)) {
+      if (!bind_draw(gpu, draw, item, start + index * stride, &offset)) return false;
+    } else {
+      // An insertion can move an unrelated snapshot into this slot.
+      if (draw->source && draw->source != item->view->buffer->image) drop_draw(gpu->device, draw);
+      draw->pipeline = VK_NULL_HANDLE;
+    }
     index++;
   }
   if (offset != bytes) return false;
-  const VkRect2D area = {.extent = {width, height}};
+  // The CPU output retains pixels outside the render area. The Vulkan
+  // target can still start each frame with undefined contents.
+  const VkRect2D area = {.offset = {damage.x, damage.y}, .extent = {damage.width, damage.height}};
   const VkClearValue clear = {.color.float32 = {0, 0, 0, 1}};
   const VkRenderPassBeginInfo render = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
       .renderPass = gpu->pass, .framebuffer = gpu->framebuffer, .renderArea = area,
@@ -416,6 +426,7 @@ static bool compose(struct graphics *gpu, struct server *server) {
   vkCmdSetScissor(commands, 0, 1, &area);
   vkCmdBindVertexBuffers(commands, 0, 1, &gpu->staging, &(VkDeviceSize){0});
   for (unsigned i = 0; i < count; i++) {
+    if (!gpu->draws[i].pipeline) continue;
     if (bound != gpu->draws[i].pipeline) {
       bound = gpu->draws[i].pipeline;
       vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
@@ -425,7 +436,8 @@ static bool compose(struct graphics *gpu, struct server *server) {
   }
   vkCmdEndRenderPass(commands);
   const VkBufferImageCopy copy = {.bufferOffset = bytes, .imageSubresource = color_layers,
-                                  .imageExtent = {width, height, 1}};
+                                  .imageOffset = {damage.x, damage.y, 0},
+                                  .imageExtent = {damage.width, damage.height, 1}};
   vkCmdCopyImageToBuffer(commands, gpu->target.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gpu->staging, 1, &copy);
   const VkMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
       .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
@@ -435,7 +447,10 @@ static bool compose(struct graphics *gpu, struct server *server) {
   const VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &commands};
   CHECK(vkQueueSubmit(gpu->queue, 1, &submit, VK_NULL_HANDLE));
   CHECK(vkQueueWaitIdle(gpu->queue));
-  memcpy(pixman_image_get_data(server->output), gpu->mapped + bytes, readback);
+  int pitch = pixman_image_get_stride(server->output) / 4;
+  uint32_t *dest = pixman_image_get_data(server->output) + damage.y * pitch + damage.x;
+  for (int y = 0; y < damage.height; y++)
+    memcpy(dest + y * pitch, gpu->mapped + bytes + y * damage.width * 4, damage.width * 4);
   return true;
 }
 
@@ -445,5 +460,6 @@ bool vulkan_frame(struct server *server) {
   fprintf(stderr, "native Vulkan frame failed, using Pixman\n");
   vulkan_finish(server->graphics);
   server->graphics = NULL;
+  server->damage = full_frame(server);
   return false;
 }

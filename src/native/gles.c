@@ -18,6 +18,8 @@ struct graphics {
   struct program shaped, converted;
   struct dma_formats *formats;
   GLuint framebuffer, color;
+  uint32_t *readback;
+  size_t capacity;
   int width, height;
   bool disabled;
 };
@@ -43,6 +45,7 @@ void gles_finish(struct graphics *graphics) {
     if (graphics->pbuffer != EGL_NO_SURFACE) eglDestroySurface(graphics->display, graphics->pbuffer);
     eglTerminate(graphics->display);
   }
+  free(graphics->readback);
   free(graphics);
 }
 
@@ -162,15 +165,30 @@ static bool paint(struct graphics *graphics, const struct scene_draw *draw) {
   return true;
 }
 
-static bool read_pixels(pixman_image_t *image) {
-  // Row zero is at GL's bottom edge both on upload and readback.
-  int width = pixman_image_get_width(image), height = pixman_image_get_height(image);
-  uint32_t *pixels = pixman_image_get_data(image);
-  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+static bool read_pixels(pixman_image_t *image, struct rediwm_snap area, struct graphics *graphics) {
+  // Row zero is at GL's bottom edge both on upload and readback. GLES2
+  // packs rows tightly, so a partial-width read needs separate storage.
+  int stride = pixman_image_get_stride(image) / 4;
+  uint32_t *dest = pixman_image_get_data(image) + area.y * stride + area.x;
+  uint32_t *packed = dest;
+  if (area.width != stride && area.height > 1) {
+    if (!graphics) return false;
+    size_t count = (size_t)area.width * area.height;
+    if (count > graphics->capacity) {
+      uint32_t *next = realloc(graphics->readback, count * sizeof *next);
+      if (!next) return false;
+      graphics->readback = next;
+      graphics->capacity = count;
+    }
+    packed = graphics->readback;
+  }
+  glReadPixels(area.x, area.y, area.width, area.height, GL_RGBA, GL_UNSIGNED_BYTE, packed);
   if (glGetError() != GL_NO_ERROR) return false;
-  for (int i = 0; i < width * height; i++) {
-    const uint8_t *rgba = (const uint8_t *)&pixels[i];
-    pixels[i] = ((uint32_t)rgba[3] << 24) | (rgba[0] << 16) | (rgba[1] << 8) | rgba[2];
+  for (int y = 0; y < area.height; y++) {
+    for (int x = 0; x < area.width; x++) {
+      const uint8_t *rgba = (const uint8_t *)&packed[y * area.width + x];
+      dest[y * stride + x] = ((uint32_t)rgba[3] << 24) | (rgba[0] << 16) | (rgba[1] << 8) | rgba[2];
+    }
   }
   return true;
 }
@@ -186,7 +204,8 @@ bool gles_materialize(pixman_image_t *image) {
   glGenFramebuffers(1, &framebuffer);
   glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->name, 0);
-  bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && read_pixels(image);
+  struct rediwm_snap extent = {0, 0, pixman_image_get_width(image), pixman_image_get_height(image)};
+  bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && read_pixels(image, extent, NULL);
   glBindFramebuffer(GL_FRAMEBUFFER, previous);
   glDeleteFramebuffers(1, &framebuffer);
   if (!ok) return false;
@@ -211,15 +230,21 @@ bool gles_frame(struct server *server) {
   if (!graphics || graphics->disabled) return false;
   int width = pixman_image_get_width(server->output), height = pixman_image_get_height(server->output);
   if (!resize(graphics, width, height)) goto failed;
+  struct rediwm_snap area = server->damage;
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(area.x, area.y, area.width, area.height);
   glClearColor(0, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT);
   struct scene_draw *draw;
   wl_array_for_each(draw, &server->draws) {
-    if (!paint(graphics, draw)) goto failed;
+    if (draw_intersects(draw, area) && !paint(graphics, draw)) goto failed;
   }
 
-  if (read_pixels(server->output)) return true;
+  glDisable(GL_SCISSOR_TEST);
+  if (read_pixels(server->output, area, graphics)) return true;
 failed:
+  glDisable(GL_SCISSOR_TEST);
+  server->damage = full_frame(server);
   glFinish();
   report("frame failed, using Pixman");
   graphics->disabled = true;

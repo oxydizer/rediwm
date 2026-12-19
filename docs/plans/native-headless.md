@@ -87,7 +87,7 @@ then one idle callback renders the final scene. The output compares its
 pixels to the previous parent submission. A resize replaces the whole
 image. Partial changes damage their enclosing rectangle, and reuse of a
 different SHM slot still copies all pixels. Neither slot is overwritten
-while busy. Internal composition still renders the whole framebuffer. Parent events and blocked
+while busy. Parent events and blocked
 writes share the child event loop. Window close, SIGINT and SIGTERM exit
 cleanly. Loss of the parent connection exits with an error.
 
@@ -245,6 +245,21 @@ sampled red pixels before keyboard input and green after the next swap.
 DMA-BUF feedback named the requested node and the GLX renderer matched
 its PCI vendor and device. Sustained workloads and NVIDIA GLX remain open.
 
+## Incremental composition
+
+All three renderers keep a CPU output image. Compare the final ordered
+draws in each dispatch with the last rendered scene, including image
+revisions, crop, transform, opacity and color. Rebuild the enclosing
+rectangle of the old and new affected bounds, starting with an opaque
+clear. Redraw every intersecting layer in stacking order. An unchanged
+frame skips composition but can still service callbacks and capture.
+
+GLES and Vulkan read back only this rectangle. The Vulkan render target
+can discard everything else because those pixels survive in the CPU
+image. Output reconfiguration, missing history or a failed GPU pass
+requires a full repaint. Separated updates can still damage the space
+between them. Headless publication still writes a complete snapshot.
+
 ## Opt-in EGL/GLES rendering
 
 `make -C src/native gles` builds both executables in
@@ -264,7 +279,7 @@ shader failure or failed frame switches the process to Pixman. The ordinary
 
 The native GL path uses RediWM's shaped shader, compiler and uniform cache.
 It uploads each owned SHM image once, draws the committed stack with the
-same crop and sampling transform as Pixman, and reads back an ARGB frame
+same crop and sampling transform as Pixman, and updates the ARGB frame
 for the snapshot, parent SHM buffer or KMS scanout buffer. It requires little-endian BGRA
 texture uploads. Output still goes through readback and a copy. Physical
 presentation still requires hardware qualification.
@@ -390,8 +405,7 @@ bytes per physical pixel). Compare against it to avoid reading mapped
 device memory. Repair the changed rectangle, the update missed by the
 reused slot and its previous cursor footprint before painting the cursor.
 Unchanged heads skip submission unless callbacks, presentation, capture,
-FIFO or lock coverage require a flip. Composition still renders the entire
-shared scene. Frame callbacks
+FIFO or lock coverage require a flip. Frame callbacks
 follow the surface's primary output and travel with its submission. A
 callback-only commit requests a flip on that output. Presentation feedback
 uses the controller's timestamp and sequence. Lock coverage requires the
@@ -534,8 +548,8 @@ login can be offered. Keep production login on the default backend.
   newer surfaces above older ones at the origin. Attach offsets move the
   content. Integer buffer scales and all eight buffer transforms apply
   at commit, including commits without a new buffer. Drawing and picking
-  use logical surface dimensions. Full repaint ignores damage and opaque
-  hints. Mapped clients share one frame request. Headless uses an
+  use logical surface dimensions. The renderer does not rely on client
+  damage or opaque hints. Mapped clients share one frame request. Headless uses an
   on-demand 60 Hz timer. Nested waits for a parent frame callback and
   holds callbacks while both output buffers are busy with a newer frame
   waiting. Callback-only commits leave the output image alone. Frame
@@ -674,7 +688,7 @@ login can be offered. Keep production login on the default backend.
    isolated parent. Calculator covers app kit startup, editing and exit.
    Video covers software decode, seeking and playback timing with a separate video
    subsurface. Test more apps and device changes before claiming parity.
-   Internal incremental rendering remains future work.
+   Check sustained high-resolution workloads and latency.
 3. **Native rendering and DMA-BUF.** Share the production scene pass.
    Compare SHM and GPU pixels, formats, modifiers, synchronization,
    delayed releases, failed frames and software fallback under load.
@@ -701,7 +715,7 @@ builds, devices, protocols and remaining evidence.
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
 wlroots. Continue with physical login qualification, NVIDIA GLX and
-incremental scene composition. Compare desktop workloads in isolated
+GPU-native scanout. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.
 
