@@ -13,11 +13,11 @@ static void expect(struct server *server, int x, int y, int width, int height) {
   }
 }
 
-static void bind_view(struct server *server, struct scene_view *view, struct rediwm_snap box) {
+static void bind_view(struct server *server, struct scene_view *view, struct rediwm_snap box, pixman_format_code_t format) {
   view->buffer = rediwm_buffer_create_bound(&server->scene->tree, NULL, NULL);
   assert(view->buffer);
   view->buffer->node.data = view;
-  pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, box.width, box.height, NULL, 0);
+  pixman_image_t *image = pixman_image_create_bits(format, box.width, box.height, NULL, 0);
   assert(image);
   rediwm_buffer_set_image(view->buffer, image);
   pixman_image_unref(image);
@@ -38,7 +38,41 @@ static void patch(struct scene_view *view, int x, int y) {
   pixman_image_unref(image);
 }
 
+static void coverage(void) {
+  struct server server = {0};
+  server.scene = rediwm_scene_create(NULL, &server);
+  assert(server.scene);
+  server.scene->buffer_damaged = image_changed;
+  struct scene_view spanning = {.outputs = 3}, left = {0}, right = {0};
+  struct scene_draw initial[] = {
+      {.view = &spanning, .head = 0, .target = {0, 0, 80, 40}},
+      {.view = &spanning, .head = 1, .target = {80, 0, 60, 40}},
+      {.view = &left, .head = 0, .target = {0, 0, 40, 40}},
+      {.view = &right, .head = 0, .target = {40, 0, 40, 40}},
+  };
+  bind_view(&server, &spanning, (struct rediwm_snap){0, 0, 140, 40}, PIXMAN_a8r8g8b8);
+  bind_view(&server, &left, initial[2].target, PIXMAN_x8r8g8b8);
+  bind_view(&server, &right, initial[3].target, PIXMAN_x8r8g8b8);
+  struct scene_draw draws[4];
+  server.draws.data = draws;
+  memcpy(draws, initial, sizeof draws);
+  server.draws.size = sizeof draws;
+  cull_covered(&server);
+  assert(server.draws.size == 3 * sizeof *draws);
+  assert(draws[0].view == &spanning && draws[0].head == 1);
+  assert(spanning.outputs == 3 && spanning.visible_outputs == 2 && pacing_head(&spanning) == 1);
+  right.item.content.opacity = .5f;
+  memcpy(draws, initial, sizeof draws);
+  server.draws.size = sizeof draws;
+  spanning.visible_outputs = 0;
+  cull_covered(&server);
+  assert(server.draws.size == sizeof draws);
+  assert(spanning.visible_outputs == 3 && pacing_head(&spanning) == 0);
+  rediwm_scene_destroy(server.scene);
+}
+
 int main(void) {
+  coverage();
   struct server server = {.full_repaint = true};
   server.scene = rediwm_scene_create(NULL, &server);
   assert(server.scene);
@@ -68,7 +102,7 @@ int main(void) {
   };
   for (unsigned i = 0; i < 3; i++) {
     struct rediwm_snap box = draws[i].target;
-    bind_view(&server, draws[i].view, box);
+    bind_view(&server, draws[i].view, box, PIXMAN_a8r8g8b8);
     draws[i].source = (struct surface_layout){0, 0, box.width, box.height, box.width, box.height};
   }
   server.draws.data = draws;

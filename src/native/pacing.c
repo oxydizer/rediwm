@@ -117,8 +117,8 @@ uint64_t pacing_target(struct update *update, uint64_t now) {
   if (!update->pacing.wait || !surface->barrier) return target;
   struct server *server = surface->server;
   uint64_t delay = HIDDEN_MS * NS_PER_MS;
-  if (surface->visual.outputs && surface->visual.item.content.opacity && server->head_count) {
-    int rate = server->heads[surface->visual.primary].mode.refresh_mhz;
+  if (surface->visual.visible_outputs && server->head_count) {
+    int rate = server->heads[pacing_head(&surface->visual)].mode.refresh_mhz;
     uint64_t period = rate > 0 ? (uint64_t)NS_PER_SECOND * 1000 / rate : NS_PER_SECOND / 60;
     delay = server->backend ? LATE_REFRESHES * period : period;
   }
@@ -131,7 +131,7 @@ uint64_t pacing_target(struct update *update, uint64_t now) {
 uint64_t pacing_ticket(struct server *server, unsigned head) {
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link)
-    if (surface->barrier && surface->visual.primary == head && surface->visual.outputs)
+    if (surface->barrier && surface->visual.visible_outputs && pacing_head(&surface->visual) == head)
       return server->barrier_serial;
   return 0;
 }
@@ -140,7 +140,8 @@ void pacing_latched(struct server *server, unsigned head, uint64_t serial) {
   if (!serial) return;
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
-    if (surface->visual.primary != head || !surface->barrier || surface->barrier > serial) continue;
+    if (!surface->barrier || surface->barrier > serial || !surface->visual.visible_outputs ||
+        pacing_head(&surface->visual) != head) continue;
     surface->barrier = 0;
     // Do not apply commits inside a DRM or parent feedback callback.
     if (server->pacing_deadline) pacing_schedule(server, 1);

@@ -72,7 +72,7 @@ void idle_sync(struct seat *seat) {
   struct inhibitor *inhibitor;
   wl_list_for_each(inhibitor, &seat->inhibitors, link) {
     struct surface *surface = inhibitor->surface;
-    if (surface && surface->base && surface->root && surface->visual.outputs &&
+    if (surface && surface->base && surface->root && surface->visual.visible_outputs &&
         (is_window(surface->root) || surface->root->layer)) {
       inhibited = true;
       break;

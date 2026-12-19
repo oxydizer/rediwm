@@ -255,6 +255,11 @@ rectangle of the old and new affected bounds, starting with an opaque
 clear. Redraw every intersecting layer in stacking order. An unchanged
 frame skips composition but can still service callbacks and capture.
 
+Before rendering, fully opaque unmasked XRGB draws can cover earlier
+draws. Coverage is computed per physical head. The input tree, logical
+output membership and the source stack for single-window capture stay
+intact. A spanning surface can still be visible on its second monitor.
+
 For pixel-aligned SHM and desktop images, compare owned pixels with
 the preceding snapshot. A partial update is safe only when the previous
 draw used that exact snapshot. A missed intermediate replacement, a
@@ -578,7 +583,8 @@ login can be offered. Keep production login on the default backend.
 * ext_idle_notifier_v1 v2 and zwp_idle_inhibit_manager_v1 v1 use
   seat-local deadlines. Input-only subscriptions ignore inhibitors.
   Ordinary subscriptions honor mapped window and layer inhibitors on
-  visible outputs. Minimize, unmap or unplug removes their effect. The
+  visible outputs. Full opaque coverage, minimization, unmap or unplug
+  removes their effect. The
   desktop filters idle notifications through the sandbox idle group.
   This protocol support does not itself suspend or power off a display.
 * wl_seat v9 in nested and KMS builds. One parent seat or the managed
@@ -651,8 +657,9 @@ login can be offered. Keep production login on the default backend.
   Replacement by a desktop-only repaint preserves outstanding feedback
   while another submission still carries the same client update.
   Both output paths clear the zero-copy flag.
-* wp_fifo_v1 barriers follow the primary output's presentation. A single
-  deadline timer releases waits on hidden content at 20 Hz and on stalled
+* wp_fifo_v1 barriers follow presentation on a visible output, preferring
+  the primary intersection. Fully covered updates receive discarded
+  feedback. A single deadline timer releases waits on hidden content at 20 Hz and on stalled
   displays after two refresh periods. Headless snapshots use a 60 Hz
   deadline. Synchronized subsurfaces ignore FIFO waits. With a monotonic
   presentation clock, wp_commit_timing_v1 deadlines hold a complete

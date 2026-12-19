@@ -20,6 +20,7 @@
 
 
 static bool layout_view(struct server *server, struct scene_view *view) {
+  view->visible_outputs = 0;
   output_membership(view, output_intersections(server, view));
   if (!view->item.content.opacity) return true;
   struct rediwm_snap box = view->box;
@@ -39,6 +40,7 @@ static bool layout_view(struct server *server, struct scene_view *view) {
     struct scene_draw *draw = wl_array_add(&server->draws, sizeof *draw);
     if (!draw) return false;
     draw->view = view;
+    draw->head = i;
     draw->source = source;
     draw->target = output_pixels(head, (struct rediwm_snap){x, y, source.dest_width, source.dest_height});
   }
@@ -119,6 +121,11 @@ static void render(void *data) {
   struct server *server = data;
   server->render_idle = NULL;
   if (server->failed || !server->publish) return;
+  // Intermediate layouts within this dispatch may briefly hide a window.
+  // Only discard feedback once its committed image really misses a frame.
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link)
+    if (!surface->visual.visible_outputs && !wl_list_empty(&surface->feedback)) discard_feedback(&surface->feedback);
   server->damage = frame_damage(server);
   if (server->damage.width) {
 #ifdef REDIWM_NATIVE_GLES
@@ -145,8 +152,11 @@ void repaint(struct server *server) {
   desktop_order(server);
   if (server->drag_icon) rediwm_node_raise_to_top(&server->drag_icon->tree->node);
   tree_stack(server);
-  wl_list_for_each(surface, &server->surfaces, link)
-    if (!surface->root) output_membership(&surface->visual, 0);
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (surface->root) continue;
+    surface->visual.visible_outputs = 0;
+    output_membership(&surface->visual, 0);
+  }
   struct scene_view *view;
   server->draws.size = 0;
   wl_list_for_each(view, &server->stack, link) {
@@ -156,6 +166,7 @@ void repaint(struct server *server) {
       return;
     }
   }
+  cull_covered(server);
   capture_sync(server);
   if (server->sync_focus) server->sync_focus(server->seat);
   // Input and output membership follow every applied commit. Only the
@@ -250,7 +261,7 @@ static uint32_t callback_head(struct surface *surface) {
   if ((!surface->root && !surface->cursor_commit) || wl_list_empty(&surface->committed_frames)) return 0;
   // Preserve callback order if a window moves between controllers.
   if (!wl_list_empty(&surface->submitted_frames)) return 0;
-  return 1u << surface->visual.primary;
+  return 1u << pacing_head(&surface->visual);
 }
 
 // Snapshot callbacks with the buffer. Updates arriving while a flip is

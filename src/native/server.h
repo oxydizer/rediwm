@@ -128,7 +128,7 @@ struct scene_view {
   struct rediwm_item item;
   struct rediwm_snap box;
   pixman_image_t *mask;
-  uint32_t outputs;
+  uint32_t outputs, visible_outputs;
   unsigned primary;
 };
 
@@ -136,10 +136,13 @@ struct scene_view {
 // output. Input, popup geometry and the scene itself stay logical.
 struct scene_draw {
   struct scene_view *view;
+  unsigned head;
   struct surface_layout source;
   struct rediwm_snap target;
 };
 
+void cull_covered(struct server *);
+unsigned pacing_head(const struct scene_view *);
 void replace_image(struct scene_view *, pixman_image_t *);
 void image_changed(void *, struct rediwm_buffer *, const pixman_region32_t *);
 struct rediwm_snap full_frame(const struct server *);

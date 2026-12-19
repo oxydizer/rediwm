@@ -288,7 +288,7 @@ def vulkan_fifo(launch, runtime, child, ipc, identity):
 
 
 def pacing(launch, runtime, child):
-    from fifo import ERROR_CASES, assert_paced, build_client as build_fifo, check_timing, parse
+    from fifo import ERROR_CASES, HIDDEN_PERIOD, assert_paced, build_client as build_fifo, check_timing, parse
 
     directory = runtime / "pacing"
     directory.mkdir()
@@ -314,6 +314,18 @@ def pacing(launch, runtime, child):
         assert_paced(presented, [f"{prefix}{i}" for i in range(count)], period)
     assert parse(command("sub 6 sync"))[1], "synchronized subsurface waited on a FIFO"
     assert "e" in parse(command("empty"))[0]
+    assert "map" in parse(command("cover"))[0]
+    # The opaque XRGB cover encloses the whole client. Neither the FIFO
+    # barrier nor the presentation object may get a fictitious latch.
+    started = time.monotonic()
+    presented, discarded, _ = parse(command("burst 6"))
+    elapsed = time.monotonic() - started
+    assert not presented and discarded == [f"b{i}" for i in range(6)], (presented, discarded)
+    assert 4 * HIDDEN_PERIOD <= elapsed < 2, elapsed
+    command("uncover")
+    presented, discarded, _ = parse(command("burst 3"))
+    assert not discarded, discarded
+    assert_paced(presented, ["b0", "b1", "b2"], period)
     fixture.process.stdin.close()
     assert fixture.process.wait(timeout=5) == 0
     for mode, expected in ERROR_CASES:

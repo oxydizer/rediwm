@@ -309,7 +309,11 @@ release and reuse. A driver falling back to SHM fails this check.
 
 Run `make -C tests/native_scene pacing` with GBM and libdrm development
 headers to exercise the production FIFO and commit timing client on the
-nested output and the two native desktops. Its protocol error cases print
+nested output and the two native desktops. Cover the client with an
+opaque XRGB window, require discarded feedback and hidden pacing for
+six updates, then require presented feedback again after uncovering it.
+The idle suite checks that a covered inhibitor stops suppressing idle.
+The protocol error cases print
 expected disconnects. With a Mesa Vulkan driver and vkcube, also run
 `make -C tests/native_scene vulkan-fifo render=/dev/dri/renderD128 driver=/usr/share/vulkan/icd.d/intel_icd.json`
 using the matching node and manifest. This checks real FIFO submission

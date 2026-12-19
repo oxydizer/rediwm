@@ -105,12 +105,12 @@ bool sample_feedback(struct server *server, struct wl_list *list, unsigned head)
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
     if (wl_list_empty(&surface->feedback)) continue;
-    if (!surface->visual.outputs || !surface->visual.item.content.opacity) {
+    if (!surface->visual.visible_outputs) {
       discard_feedback(&surface->feedback);
       continue;
     }
     struct wl_resource *resource;
-    if (surface->visual.primary != head) continue;
+    if (pacing_head(&surface->visual) != head) continue;
     wl_resource_for_each(resource, &surface->feedback) {
       struct sample *sample = malloc(sizeof *sample);
       if (!sample) {

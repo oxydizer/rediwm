@@ -42,6 +42,24 @@ def exercise(root, launch, child, ipc, identity):
     peer.expect("resumed")
     command("watch 100", "watching")
     quiet()
+    # A second client adds a fully opaque cover. The inhibited surface
+    # remains mapped, so visibility must follow what can actually be seen.
+    from fifo import build_client as build_fifo
+    folder = root / "idle-cover"
+    folder.mkdir()
+    build_fifo(folder)
+    cover = Observer(launch([folder / "client"], WAYLAND_DISPLAY=child))
+    cover.expect("done")
+    quiet()
+    for action, expected in (("cover", "idled"), ("uncover", "resumed")):
+        cover.process.stdin.write(action + "\n")
+        cover.process.stdin.flush()
+        cover.expect("done")
+        peer.expect(expected)
+    cover.process.stdin.close()
+    assert cover.process.wait(timeout=5) == 0
+    wait_for(lambda: len(window_ids(ui, identity)) == 1, "cover stayed in the taskbar")
+    quiet()
     toggle()  # Minimize the only inhibiting window.
     peer.expect("idled")
     toggle()
