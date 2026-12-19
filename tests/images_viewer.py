@@ -33,7 +33,7 @@ def run(scale):
         Image.new("RGB", (80, 40), (130, 20, 190)).save(pictures / "f quote'\nline.png")
         (pictures / "z text.txt").write_text("non-image")
         config = tmp / "config.toml"
-        config.write_text('[compositor]\nxwayland = false\ndialog_button_order = "trailing"\n')
+        config.write_text('[compositor]\nxwayland = false\n')
         env = dict(os.environ, HOME=str(tmp), XDG_RUNTIME_DIR=directory,
                    XDG_CONFIG_HOME=str(tmp / "config"), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CACHE_HOME=str(tmp / "cache"), XDG_STATE_HOME=str(tmp / "state"), REDIWM_CONFIG=str(config),
@@ -231,27 +231,45 @@ def run(scale):
                 key(1)
                 csd.wait(timeout=5)
                 assert csd.returncode == 0
-                # Shared deletion dialog: cancel preserves the file; its checkbox
-                # enables permanent deletion only after explicit confirmation.
+                # Shift+Delete preselects permanent deletion without relying
+                # on the footer's Tab order. It still requires confirmation.
                 deletion_dir = tmp / "delete-fixture"
                 deletion_dir.mkdir()
                 target = deletion_dir / "delete-me.png"
                 image.save(target)
-                deleting = start("rediwm-images", str(target), WAYLAND_DISPLAY=display)
+                # Don't let Move to Trash make this test pass by also
+                # removing the fixture from its original directory.
+                bin_dir = deletion_dir / "bin"
+                bin_dir.mkdir()
+                gio = bin_dir / "gio"
+                gio.write_text('#!/bin/sh\nprintf "unexpected gio call\\n" > "$REDIWM_TEST_GIO_LOG"\nexit 1\n')
+                gio.chmod(0o755)
+                gio_log = deletion_dir / "gio.log"
+                deleting = start("rediwm-images", str(target), WAYLAND_DISPLAY=display,
+                                 PATH=str(bin_dir) + os.pathsep + env.get("PATH", os.defpath),
+                                 REDIWM_TEST_GIO_LOG=str(gio_log))
                 win = expect_title("delete-me.png")
                 ui.client_focus(win)
-                key(111)  # Open the delete dialog.
-                key(1)    # Escape cancels.
-                assert target.is_file(), "Escape deleted the fixture"
-                key(111)
-                key(15)   # First Tab reveals focus on Cancel.
-                key(15)   # Move to the permanent-delete checkbox.
-                key(57)   # Check it.
-                assert target.is_file(), "Checking the box deleted the fixture without confirmation"
-                key(15)   # Move from checkbox to Cancel.
-                key(15)   # Move from Cancel to Confirm (trailing order).
-                key(28)
-                wait_for(lambda: not target.exists(), "permanent delete did not remove fixture")
+
+                def request_permanent_delete():
+                    ipc.action('key', {"keycode": 42, "pressed": True})  # Left Shift
+                    try:
+                        key(111)  # Delete
+                    finally:
+                        ipc.action('key', {"keycode": 42, "pressed": False})
+
+                request_permanent_delete()
+                key(1)  # Escape cancels even in permanent mode.
+                assert target.is_file() and viewer(), "Escape did not cancel permanent deletion"
+                request_permanent_delete()
+                assert target.is_file(), "Shift+Delete removed the fixture without confirmation"
+                key(28)  # Enter accepts the default confirmation action.
+
+                def permanently_deleted():
+                    assert not gio_log.exists(), "Images called gio instead of permanently deleting"
+                    return not target.exists()
+
+                wait_for(permanently_deleted, "confirmed permanent deletion did not remove fixture")
                 deleting.wait(timeout=5)
                 assert deleting.returncode == 0
                 assert files.poll() is None
