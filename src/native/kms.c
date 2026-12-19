@@ -160,7 +160,7 @@ static bool enable_output(struct kms *kms) {
   struct server *server = kms->server;
   if (fcntl(kms->fd, F_SETFD, FD_CLOEXEC) < 0) return false;
   struct kms_path paths[MAX_HEADS];
-  int found = kms_discover(kms->fd, true, paths);
+  int found = kms_discover(kms->fd, true, kms->host, paths);
   if (!found && kms->started && kms->session) {
     output_layout(server, NULL, 0);
     lock_presented(server, lock_ticket(server));
@@ -181,10 +181,6 @@ static bool enable_output(struct kms *kms) {
     *output = (struct controller){.kms = kms, .index = i, .path = paths[i]};
     wl_list_init(&output->feedback);
     modes[i] = paths[i].mode;
-    struct output_mode *mode = &modes[i];
-    output_name(mode, i);
-    mode->scale = kms->host->output_scale(kms->host->context, mode->name, mode->width, mode->height,
-                                          mode->physical_width, mode->physical_height);
   }
   kms->count = count;
   if (!output_layout(server, modes, count)) return false;
@@ -286,7 +282,8 @@ static bool unchanged(struct kms *kms, const struct kms_path *paths, unsigned co
     const struct kms_path *before = &kms->outputs[i].path;
     if (before->connector != paths[i].connector || before->crtc != paths[i].crtc ||
         before->mode.width != paths[i].mode.width || before->mode.height != paths[i].mode.height ||
-        before->mode.refresh_mhz != paths[i].mode.refresh_mhz) return false;
+        before->mode.refresh_mhz != paths[i].mode.refresh_mhz || before->mode.scale != paths[i].mode.scale ||
+        strcmp(before->mode.name, paths[i].mode.name)) return false;
   }
   return true;
 }
@@ -298,7 +295,7 @@ static int reprobe(void *data) {
   // descriptor only when the layout actually changes, so outstanding
   // events from the previous configuration cannot target the new one.
   struct kms_path paths[MAX_HEADS];
-  int count = kms_discover(kms->fd, false, paths);
+  int count = kms_discover(kms->fd, false, kms->host, paths);
   if (count >= 0 && unchanged(kms, paths, (unsigned)count)) return 0;
   disable_output(kms);
   if (kms->server->failed || !open_card(kms)) {

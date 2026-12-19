@@ -21,7 +21,7 @@ enum { CRTC = 41, CONNECTOR = 59, WIDTH = 320, HEIGHT = 240, PITCH = WIDTH * 4 +
 static int card = -1, storage;
 static unsigned handles, live, registered, front[2], queued[2];
 static void *cookie[2];
-static bool dual, watch_seat;
+static bool dual, watch_seat, configured;
 static int connected = 2;
 enum { SECOND_WIDTH = 256, SECOND_HEIGHT = 192 };
 
@@ -50,14 +50,17 @@ drmModeResPtr drmModeGetResources(int fd) {
   scenario = getenv("REDIWM_TEST_KMS_CASE");
   drmModeResPtr result = calloc(1, sizeof *result);
   bool hotplug = !strcmp(scenario, "hotplug");
-  bool pair = !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
+  configured = !strcmp(scenario, "settings");
+  bool pair = configured || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));
-  result->connectors = malloc(2 * sizeof(uint32_t));
+  if (configured) result->count_connectors = 3;
+  result->connectors = malloc(3 * sizeof(uint32_t));
   *result->crtcs = CRTC;
   *result->connectors = CONNECTOR;
   result->connectors[1] = CONNECTOR + 1;
+  result->connectors[2] = CONNECTOR + 2;
   result->crtcs[1] = CRTC + 1;
   return result;
 }
@@ -71,17 +74,22 @@ drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
 }
 
 drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
-  assert(fd == card && (id == CONNECTOR || id == CONNECTOR + 1));
+  assert(fd == card && (id == CONNECTOR || id == CONNECTOR + 1 || (configured && id == CONNECTOR + 2)));
   drmModeConnectorPtr connector = calloc(1, sizeof *connector);
   connector->connector_id = id;
-  connector->connection = id - CONNECTOR < (unsigned)connected ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED;
+  connector->connection = configured || id - CONNECTOR < (unsigned)connected ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED;
   connector->count_modes = 2;
   connector->modes = calloc(2, sizeof(drmModeModeInfo));
   connector->modes[0] = (drmModeModeInfo){.hdisplay = 640, .vdisplay = 480, .clock = 25175,
                                           .htotal = 800, .vtotal = 525};
   connector->modes[1] = (drmModeModeInfo){.hdisplay = WIDTH, .vdisplay = HEIGHT, .clock = 6000,
                                           .htotal = 400, .vtotal = 250, .type = DRM_MODE_TYPE_PREFERRED};
-  if (id != CONNECTOR) {
+  if (configured && id == CONNECTOR + 2) {
+    // The configured primary advertises both 90 Hz and a preferred 60 Hz.
+    connector->modes[0] = connector->modes[1];
+    connector->modes[0].clock = 9000;
+    connector->modes[0].type = 0;
+  } else if (configured || id != CONNECTOR) {
     connector->modes[1].hdisplay = SECOND_WIDTH;
     connector->modes[1].vdisplay = SECOND_HEIGHT;
     connector->modes[1].clock = 7500;
@@ -93,6 +101,7 @@ uint32_t drmModeConnectorGetPossibleCrtcs(int fd, const drmModeConnector *connec
   assert(fd == card);
   // Only the first connector is flexible. A greedy assignment of CRTC
   // zero to it would strand the second connector.
+  if (configured) return connector->connector_id == CONNECTOR + 2 ? 2 : 1;
   return connected == 2 && connector->connector_id == CONNECTOR ? 3 : 1;
 }
 
@@ -144,7 +153,9 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
   unsigned index = head(crtc);
   assert(fd == card && !x && !y && strcmp(scenario, "active"));
   if (fb) {
-    assert(count == 1 && *connectors == CONNECTOR + index && dimensions(index, mode->hdisplay, mode->vdisplay) && !front[index]);
+    unsigned expected = configured ? (index ? CONNECTOR : CONNECTOR + 2) : CONNECTOR + index;
+    assert(count == 1 && *connectors == expected && dimensions(index, mode->hdisplay, mode->vdisplay) && !front[index]);
+    if (configured && !index) assert(mode->clock == 9000);
     if (!strcmp(scenario, "modeset")) { errno = EINVAL; return -1; }
     front[index] = fb - FIRST_FB;
     event("enabled", front[index]);

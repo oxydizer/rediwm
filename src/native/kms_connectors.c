@@ -2,6 +2,8 @@
 // possible_crtcs bits refer to the indices in drmModeRes, not object IDs.
 #include <limits.h>
 #include <stdio.h>
+#include <string.h>
+#include "desktop.h"
 #include "kms_connectors.h"
 #include "server.h"
 
@@ -35,26 +37,34 @@ static int refresh_mhz(const drmModeModeInfo *mode) {
   return rate <= INT32_MAX ? (int)rate : 0;
 }
 
-static bool choose(struct kms_path *path, const drmModeConnector *connector) {
-  bool found = false;
+// Match only timings the connector advertised. Without an explicit rate
+// prefer the fastest matching mode, as in output/modes.zig.
+static bool choose(struct kms_path *path, const drmModeConnector *connector, const struct monitor_settings *settings) {
+  const drmModeModeInfo *fallback = NULL, *requested = NULL;
   for (int i = 0; i < connector->count_modes; i++) {
-    drmModeModeInfo mode = connector->modes[i];
-    if (!mode.hdisplay || mode.hdisplay > MAX_SIDE || !mode.vdisplay || mode.vdisplay > MAX_SIDE ||
-        !mode.clock || !mode.htotal || !mode.vtotal) continue;
-    if (found && !(mode.type & DRM_MODE_TYPE_PREFERRED)) continue;
-    path->timing = mode;
-    path->mode = (struct output_mode){.width = mode.hdisplay, .height = mode.vdisplay,
-        .refresh_mhz = refresh_mhz(&mode), .physical_width = connector->mmWidth, .physical_height = connector->mmHeight};
-    found = true;
-    if (mode.type & DRM_MODE_TYPE_PREFERRED) break;
+    const drmModeModeInfo *mode = &connector->modes[i];
+    if (!mode->hdisplay || mode->hdisplay > MAX_SIDE || !mode->vdisplay || mode->vdisplay > MAX_SIDE ||
+        !mode->clock || !mode->htotal || !mode->vtotal) continue;
+    if (!fallback || (!(fallback->type & DRM_MODE_TYPE_PREFERRED) && (mode->type & DRM_MODE_TYPE_PREFERRED)))
+      fallback = mode;
+    if (mode->hdisplay != settings->width || mode->vdisplay != settings->height) continue;
+    int rate = refresh_mhz(mode);
+    if (settings->refresh_mhz && settings->refresh_mhz != rate) continue;
+    if (!requested || rate > refresh_mhz(requested)) requested = mode;
   }
-  return found;
+  const drmModeModeInfo *mode = requested ? requested : fallback;
+  if (!mode) return false;
+  path->timing = *mode;
+  path->mode.width = mode->hdisplay;
+  path->mode.height = mode->vdisplay;
+  path->mode.refresh_mhz = refresh_mhz(mode);
+  return true;
 }
 
-int kms_discover(int fd, bool require_idle, struct kms_path paths[MAX_HEADS]) {
+int kms_discover(int fd, bool require_idle, const struct desktop_host *host, struct kms_path paths[MAX_HEADS]) {
   drmModeRes *resources = drmModeGetResources(fd);
   if (!resources) return -1;
-  unsigned count = 0;
+  unsigned count = 0, primary = MAX_HEADS;
   struct routing routing = {0};
   if (resources->count_crtcs <= 0 || resources->count_crtcs > MAX_CRTCS) goto failed;
   uint32_t available = 0;
@@ -74,15 +84,27 @@ int kms_discover(int fd, bool require_idle, struct kms_path paths[MAX_HEADS]) {
       drmModeFreeConnector(connector);
       continue;
     }
-    if (count == MAX_HEADS || !choose(&paths[count], connector)) {
+    struct output_mode mode = {.identity = connector->connector_id,
+        .physical_width = connector->mmWidth, .physical_height = connector->mmHeight};
+    const char *type = drmModeGetConnectorTypeName(connector->connector_type);
+    if (type && connector->connector_type_id)
+      snprintf(mode.name, sizeof mode.name, "%s-%u", type, connector->connector_type_id);
+    output_name(&mode, i);
+    struct monitor_settings settings;
+    host->monitor_settings(host->context, mode.name, &settings);
+    if (!settings.enabled) {
+      drmModeFreeConnector(connector);
+      continue;
+    }
+    struct kms_path path = {.mode = mode, .connector = connector->connector_id};
+    if (count == MAX_HEADS || !choose(&path, connector, &settings)) {
       drmModeFreeConnector(connector);
       goto failed;
     }
-    paths[count].connector = connector->connector_id;
-    paths[count].mode.identity = connector->connector_id;
-    const char *type = drmModeGetConnectorTypeName(connector->connector_type);
-    if (type && connector->connector_type_id)
-      snprintf(paths[count].mode.name, sizeof paths[count].mode.name, "%s-%u", type, connector->connector_type_id);
+    path.mode.scale = host->output_scale(host->context, mode.name, path.mode.width, path.mode.height,
+                                         mode.physical_width, mode.physical_height);
+    if (settings.primary && primary == MAX_HEADS) primary = count;
+    paths[count] = path;
     routing.possible[count] = drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
     drmModeFreeConnector(connector);
     uint32_t seen = 0;
@@ -91,6 +113,13 @@ int kms_discover(int fd, bool require_idle, struct kms_path paths[MAX_HEADS]) {
   }
   for (int i = 0; i < resources->count_crtcs; i++)
     if (routing.owner[i] >= 0) paths[routing.owner[i]].crtc = resources->crtcs[i];
+  // Keep the matching graph indexed by connector until assignment is
+  // complete. The first head owns the native taskbar and local prompt.
+  if (primary && primary < count) {
+    struct kms_path first = paths[primary];
+    memmove(&paths[1], paths, primary * sizeof *paths);
+    paths[0] = first;
+  }
   drmModeFreeResources(resources);
   return count;
 failed:

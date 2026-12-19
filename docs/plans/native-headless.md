@@ -309,7 +309,13 @@ The backend requires inactive CRTCs. It assigns a distinct compatible
 controller to each connected monitor, preferring the panel's advertised
 mode. A flexible connector can move to a different controller to leave a
 required one free. The initial layout is a horizontal row. Named
-`[[outputs]]` scale settings override the production EDID density policy.
+`[[outputs]]` entries can disable a connector, select a primary and
+request a resolution and refresh in millihertz. Apply disabled flags
+before matching controllers and move the primary to the front afterward.
+An explicit rate must match an advertised timing. Without a rate choose
+the fastest mode at the requested size. Unavailable requests fall back
+to the preferred mode. Custom timings, arbitrary positions and rotations
+remain open. Scale settings override the production EDID density policy.
 Nested and standalone headless outputs stay at scale 1.
 Each monitor has a wl_output, two XRGB8888 scanout buffers with the
 kernel's row pitch, a flip sequence and a refresh interval. The desktop

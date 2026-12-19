@@ -17,6 +17,11 @@ struct desktop_window {
   bool active, minimized;
 };
 
+struct monitor_settings {
+  int width, height, refresh_mhz;
+  bool enabled, primary;
+};
+
 // The input adapter receives a keymap reference and borrows the arrow pixels.
 struct input_settings {
   void *keymap;
@@ -41,6 +46,7 @@ struct desktop_host {
   int (*start)(void *context, void *loop, void *server);
   void (*stop)(void *context);
   bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);
+  void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
   uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
   bool (*input_settings)(void *context, struct input_settings *settings);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);

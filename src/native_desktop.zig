@@ -159,16 +159,28 @@ const Host = struct {
         return policy.pureFilterDecision(null, true, allowed, std.mem.span(name));
     }
 
-    fn outputScale(context: ?*anyopaque, name: [*c]const u8, width: c_int, height: c_int, width_mm: c_int, height_mm: c_int) callconv(.c) u32 {
-        var scale = @import("output_scale.zig").calculate(width, height, width_mm, height_mm);
-        if (from(context).preferences) |*prefs| {
-            for (prefs.outputs) |output| {
-                if (std.mem.eql(u8, output.name, std.mem.span(name))) {
-                    scale = output.scale orelse scale;
-                    break;
-                }
-            }
+    fn monitor(self: *Host, name: [*c]const u8) ?config.loader.OutputConfig {
+        const prefs = if (self.preferences) |*value| value else return null;
+        for (prefs.outputs) |output| {
+            if (std.mem.eql(u8, output.name, std.mem.span(name))) return output;
         }
+        return null;
+    }
+
+    fn monitorSettings(context: ?*anyopaque, name: [*c]const u8, result: [*c]native.struct_monitor_settings) callconv(.c) void {
+        const output = from(context).monitor(name) orelse config.loader.OutputConfig{};
+        result.* = .{
+            .width = output.width orelse 0,
+            .height = output.height orelse 0,
+            .refresh_mhz = output.refresh_mhz orelse 0,
+            .primary = output.primary,
+            .enabled = output.enabled,
+        };
+    }
+
+    fn outputScale(context: ?*anyopaque, name: [*c]const u8, width: c_int, height: c_int, width_mm: c_int, height_mm: c_int) callconv(.c) u32 {
+        const output = from(context).monitor(name) orelse config.loader.OutputConfig{};
+        const scale = output.scale orelse @import("output_scale.zig").calculate(width, height, width_mm, height_mm);
         return @intFromFloat(@round(std.math.clamp(scale, 1, 3) * 120));
     }
 
@@ -505,6 +517,7 @@ pub fn main(init: std.process.Init) u8 {
         .start = Host.start,
         .stop = Host.stop,
         .allow_global = Host.allowGlobal,
+        .monitor_settings = Host.monitorSettings,
         .output_scale = Host.outputScale,
         .input_settings = Host.inputSettings,
         .step = Host.step,

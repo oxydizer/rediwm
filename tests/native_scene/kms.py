@@ -69,44 +69,23 @@ class Scanout:
 
         drain()
         if self.scenario == "lock":
-            locker = Observer(launch([driver.parent / "security/fixture", "lock"], env=env))
-            queued()
-            self.complete(1)
-            assert not select.select([locker.process.stdout], [], [], .15)[0], "lock before primary flip"
-            self.complete(0)
-            locker.expect("locked")
-            drain()
-            locker.process.stdin.write("exit\n")
-            locker.process.stdin.flush()
-            assert locker.process.wait(timeout=5) == 0
-            left, right = queued()
-            for index, w, h in ((left, 320, 240), (right, 256, 192)):
-                # A disappearing client leaves fully opaque blanking
-                # across every active row, excluding scanout pitch padding.
-                pixels = self.image(index)
-                assert all(pixels[row * PITCH:row * PITCH + w * 4] == b"\x00\x00\x00\xff" * w
-                           for row in range(h)), "abandoned lock did not cover both heads"
-            self.complete(0)
-            self.complete(1)
-            drain()
-            self.server.terminate()
-            assert self.server.wait(timeout=5) == 0
-            assert {self.event("disabled"), self.event("disabled")} == {0, 1}
-            assert self.event("released") == 0
-            return
+            return self.check_dual_lock(launch, env, driver, queued, drain)
         client = Observer(launch([OUT / "native-scene/client", "dual"], env=env))
         client.expect("mapped")
         modes = [line for line in client.events if line.startswith("mode ")]
-        assert modes == ["mode NATIVE-1 0 320 240 60000", "mode NATIVE-2 320 256 192 75000"], modes
+        configured = self.scenario == "settings"
+        primary, secondary = ("NATIVE-3", "NATIVE-1") if configured else ("NATIVE-1", "NATIVE-2")
+        rate = 90000 if configured else 60000
+        assert modes == [f"mode {primary} 0 320 240 {rate}", f"mode {secondary} 320 256 192 75000"], modes
         mixed = self.scenario == "hotplug"
         logical = "160 120" if mixed else "256 192"
-        assert "logical NATIVE-1 320 240" in client.events, client.events
-        assert "position NATIVE-2 320 0" in client.events, client.events
-        assert f"logical NATIVE-2 {logical}" in client.events, client.events
-        assert f"scale NATIVE-2 {2 if mixed else 1}" in client.events, client.events
+        assert f"logical {primary} 320 240" in client.events, client.events
+        assert f"position {secondary} 320 0" in client.events, client.events
+        assert f"logical {secondary} {logical}" in client.events, client.events
+        assert f"scale {secondary} {2 if mixed else 1}" in client.events, client.events
         assert f"density {192 if mixed else 120}" in client.events, client.events
         entered = {line for line in client.events if line.startswith("output-enter")}
-        assert entered == {"output-enter NATIVE-1", "output-enter NATIVE-2"}, client.events
+        assert entered == {f"output-enter {primary}", f"output-enter {secondary}"}, client.events
         # A 4x3 buffer straddles the seam. Verify distinct source columns
         # in each controller's independent scanout, including row pitch.
         left, right = queued()
@@ -127,7 +106,7 @@ class Scanout:
         client.process.stdin.write("s")
         client.process.stdin.flush()
         client.expect(f"configure {logical} fullscreen")
-        client.expect("output-leave NATIVE-1")
+        client.expect(f"output-leave {primary}")
         left, right = queued()
         assert self.pixel(left, 319, 2) != 0xff000101
         if mixed:
@@ -143,72 +122,15 @@ class Scanout:
         self.complete(1)
         drain()
         if monitor is not None:
-            # Move from the logical desktop center to the center of
-            # the fullscreen surface. Its local logical point must map
-            # to the physical cursor pixel on the scaled head.
-            source.sendall(struct.pack("=iii", ord("a"), 0, 0))
-            client.expect("focus 0")
-            drain()
-            boxes = {name: (int(w), int(h)) for name, w, h in
-                     (line.split()[1:] for line in client.events if line.startswith("logical "))}
-            first_w, first_h = boxes["NATIVE-1"]
-            second_w, second_h = boxes["NATIVE-2"]
-            dx = first_w + second_w // 2 - (first_w + second_w) // 2
-            dy = second_h // 2 - max(first_h, second_h) // 2
-            source.sendall(struct.pack("=iii", ord("m"), dx, dy))
-            client.expect(f"enter {second_w // 2} {second_h // 2}")
-            _, right = queued()
-            assert self.pixel(right, 256 // 2, 192 // 2) == arrow_color
-            self.complete(1)
-            self.complete(0)
-            drain()
-            source.sendall(struct.pack("=iii", ord("r"), 0, 0))
-            client.expect("blur")
-            drain()
-            # Address the panel by the actual named output and check that
-            # its margin is measured from that connector's logical origin.
-            panel = launch([driver.parent / "layer-client", "5", "NATIVE-2"], env=env)
-            left, right = queued()
-            panel_pixel = self.pixel(right, 8, 5)
-            assert panel_pixel == 0xff203040 and self.pixel(left, 8, 5) != panel_pixel, hex(panel_pixel)
-            assert self.pixel(right, 7, 5) != panel_pixel and self.pixel(right, 8, 4) != panel_pixel
-            self.complete(1)
-            self.complete(0)
-            drain()
-            # A notification without a connector change must not tear down
-            # scanout. Then remove the fullscreen head, all heads, and
-            # reconnect both without replacing the client or display.
-            monitor.sendall(b"2")
-            assert not select.select([self.control], [], [], .25)[0]
-            monitor.sendall(b"1")
-            assert {self.event("disabled"), self.event("disabled")} == {0, 1}
-            assert self.event("released") == 0
-            self.event("enabled")
-            client.expect("removed NATIVE-2")
-            assert panel.wait(timeout=5) == 0, "panel did not receive closed on unplug"
-            client.expect("configure 320 240 fullscreen")
-            client.expect("output-enter NATIVE-1")
-            assert "density 120" in client.events[client.events.index("density 192") + 1:], client.events
-            front = self.settle(1)
-            assert self.pixel(front, 319, 239) == 0xff081828
-            monitor.sendall(b"0")
-            assert self.event("disabled") == self.event("released") == 0
-            client.expect("removed NATIVE-1")
-            assert not select.select([self.control], [], [], .2)[0]
-            monitor.sendall(b"2")
-            self.event("enabled")
-            self.event("enabled")
-            client.expect("mode NATIVE-1 0 320 240 60000")
-            client.expect("mode NATIVE-2 320 256 192 75000")
-            drain()
+            self.check_hotplug(client, launch, env, driver, monitor, source, arrow_color, queued, drain)
         # Feedback for the faster secondary must not wait for, or take
         # its timestamp from, the primary's still outstanding flip.
-        probe = Observer(launch([driver.parent / "client", "2", "--fullscreen-output", "NATIVE-2"], env=env))
+        probe = Observer(launch([driver.parent / "client", "2", "--fullscreen-output", secondary], env=env))
         probe.expect("global 2")
         queued()
         stamp = self.complete(1)
         report = parse_presented(probe.expect("presented initial"))
-        assert report["output"] == "NATIVE-2" and report["refresh"] == 1_000_000_000 // 75, report
+        assert report["output"] == secondary and report["refresh"] == 1_000_000_000 // 75, report
         assert (report["sec"], report["nsec"]) == stamp and report["seq"] == self.sequence, report
         self.complete(0)
         drain()
@@ -216,6 +138,92 @@ class Scanout:
         assert self.server.wait(timeout=6) == 0
         assert {self.event("disabled"), self.event("disabled")} == {0, 1}
         assert self.event("released") == 0
+
+    def check_dual_lock(self, launch, env, driver, queued, drain):
+        locker = Observer(launch([driver.parent / "security/fixture", "lock"], env=env))
+        queued()
+        self.complete(1)
+        assert not select.select([locker.process.stdout], [], [], .15)[0], "lock before primary flip"
+        self.complete(0)
+        locker.expect("locked")
+        drain()
+        locker.process.stdin.write("exit\n")
+        locker.process.stdin.flush()
+        assert locker.process.wait(timeout=5) == 0
+        left, right = queued()
+        for index, w, h in ((left, 320, 240), (right, 256, 192)):
+            # A disappearing client leaves fully opaque blanking
+            # across every active row, excluding scanout pitch padding.
+            pixels = self.image(index)
+            assert all(pixels[row * PITCH:row * PITCH + w * 4] == b"\x00\x00\x00\xff" * w
+                       for row in range(h)), "abandoned lock did not cover both heads"
+        self.complete(0)
+        self.complete(1)
+        drain()
+        self.server.terminate()
+        assert self.server.wait(timeout=5) == 0
+        assert {self.event("disabled"), self.event("disabled")} == {0, 1}
+        assert self.event("released") == 0
+
+    def check_hotplug(self, client, launch, env, driver, monitor, source, arrow_color, queued, drain):
+        # Move from the logical desktop center to the center of
+        # the fullscreen surface. Its local logical point must map
+        # to the physical cursor pixel on the scaled head.
+        source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+        client.expect("focus 0")
+        drain()
+        boxes = {name: (int(w), int(h)) for name, w, h in
+                 (line.split()[1:] for line in client.events if line.startswith("logical "))}
+        first_w, first_h = boxes["NATIVE-1"]
+        second_w, second_h = boxes["NATIVE-2"]
+        dx = first_w + second_w // 2 - (first_w + second_w) // 2
+        dy = second_h // 2 - max(first_h, second_h) // 2
+        source.sendall(struct.pack("=iii", ord("m"), dx, dy))
+        client.expect(f"enter {second_w // 2} {second_h // 2}")
+        _, right = queued()
+        assert self.pixel(right, 256 // 2, 192 // 2) == arrow_color
+        self.complete(1)
+        self.complete(0)
+        drain()
+        source.sendall(struct.pack("=iii", ord("r"), 0, 0))
+        client.expect("blur")
+        drain()
+        # Address the panel by the actual named output and check that
+        # its margin is measured from that connector's logical origin.
+        panel = launch([driver.parent / "layer-client", "5", "NATIVE-2"], env=env)
+        left, right = queued()
+        panel_pixel = self.pixel(right, 8, 5)
+        assert panel_pixel == 0xff203040 and self.pixel(left, 8, 5) != panel_pixel, hex(panel_pixel)
+        assert self.pixel(right, 7, 5) != panel_pixel and self.pixel(right, 8, 4) != panel_pixel
+        self.complete(1)
+        self.complete(0)
+        drain()
+        # A notification without a connector change must not tear down
+        # scanout. Then remove the fullscreen head, all heads, and
+        # reconnect both without replacing the client or display.
+        monitor.sendall(b"2")
+        assert not select.select([self.control], [], [], .25)[0]
+        monitor.sendall(b"1")
+        assert {self.event("disabled"), self.event("disabled")} == {0, 1}
+        assert self.event("released") == 0
+        self.event("enabled")
+        client.expect("removed NATIVE-2")
+        assert panel.wait(timeout=5) == 0, "panel did not receive closed on unplug"
+        client.expect("configure 320 240 fullscreen")
+        client.expect("output-enter NATIVE-1")
+        assert "density 120" in client.events[client.events.index("density 192") + 1:], client.events
+        front = self.settle(1)
+        assert self.pixel(front, 319, 239) == 0xff081828
+        monitor.sendall(b"0")
+        assert self.event("disabled") == self.event("released") == 0
+        client.expect("removed NATIVE-1")
+        assert not select.select([self.control], [], [], .2)[0]
+        monitor.sendall(b"2")
+        self.event("enabled")
+        self.event("enabled")
+        client.expect("mode NATIVE-1 0 320 240 60000")
+        client.expect("mode NATIVE-2 320 256 192 75000")
+        drain()
 
     def check_capture(self, launch, env, driver, front):
         def send(peer, command):
@@ -427,6 +435,12 @@ def run(binary, directory, scenario, driver, editor):
                    TMPDIR=str(root), WAYLAND_DISPLAY=child)
 
         disable_clock(root, env)
+        if scenario == "settings":
+            with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+                settings.write('[[outputs]]\nname = "NATIVE-2"\nenabled = false\n'
+                               '[[outputs]]\nname = "NATIVE-3"\nprimary = true\n'
+                               'width = 320\nheight = 240\nrefresh_mhz = 90000\n'
+                               '[[outputs]]\nname = "NATIVE-1"\nwidth = 123\nheight = 456\n')
         if scenario == "hotplug":
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nscale = 1.6\n')
@@ -484,7 +498,7 @@ def run(binary, directory, scenario, driver, editor):
 
         Observer(server).expect("ready native-kms")
         front = display.event("enabled")
-        if scenario in ("dual", "hotplug", "lock"):
+        if scenario in ("dual", "settings", "hotplug", "lock"):
             display.check_dual(launch, env, driver, monitor, source, arrow_color)
             assert not (root / child).exists()
             return
@@ -554,6 +568,6 @@ if __name__ == "__main__":
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "hotplug", "lock", "capture"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "settings", "hotplug", "lock", "capture"):
                 run(binary, suite, scenario, driver, args.editor)
-            print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, dual displays, hotplug and unwind passed")
+            print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")

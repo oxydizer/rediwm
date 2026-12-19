@@ -425,7 +425,9 @@ check seam pixels, output membership, fullscreen targeting, independent
 presentation timing and callback ordering. A second head at 1.6× checks
 physical and logical sizes, preferred scale while straddling outputs,
 a full-resolution checkerboard, cursor coordinates and scaled panel
-margins. Simulated DRM events remove the
+margins. A three-connector case with only two controllers checks disabled
+output filtering, primary order, selection of 90 Hz over a preferred 60 Hz
+mode and fallback from an unavailable resolution. Simulated DRM events remove the
 fullscreen monitor, disconnect all outputs and reconnect the pair with
 the original client still mapped. Expected
 failure cases print startup and presentation errors. No display connector
