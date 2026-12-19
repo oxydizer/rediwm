@@ -79,17 +79,25 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     }
     if (renderer == .vulkan) {
         archive.addFileInput(b.path("src/vk/pipeline_build.h"));
+        archive.addFileInput(b.path("src/vk/dma_layout.h"));
         archive.addFileInput(b.path("src/native/vulkan.c"));
         archive.addFileInput(b.path("src/native/vulkan.h"));
+        archive.addFileInput(b.path("src/native/vulkan_dma.h"));
+        archive.addFileInput(b.path("src/native/vulkan_dma.c"));
         module.linkSystemLibrary("vulkan", .{});
+    }
+    if (renderer != .pixman) {
+        for ([_][]const u8{
+            "native/dmabuf.c",     "native/dmabuf.h",     "native/sync.c",          "native/sync.h",
+            "native/nested_dma.c", "native/nested_dma.h", "platform/dmabuf_sync.h",
+        }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+        inline for (.{ "libdrm", "gbm" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     if (renderer == .gles) {
         for ([_][]const u8{
-            "native/gles.c",        "native/gles.h",       "native/dmabuf.c",     "native/dmabuf.h",
-            "native/sync.c",        "native/sync.h",       "scene_dma_image.h",   "scene_program_build.h",
-            "scene_pass_uniform.h", "native/nested_dma.c", "native/nested_dma.h", "platform/dmabuf_sync.h",
+            "native/gles.c", "native/gles.h", "scene_dma_image.h", "scene_program_build.h", "scene_pass_uniform.h",
         }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
-        inline for (.{ "egl", "glesv2", "libdrm", "gbm" }) |lib| module.linkSystemLibrary(lib, .{});
+        inline for (.{ "egl", "glesv2" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     if (xwayland) {
         archive.addArg("xwayland=1");
@@ -113,7 +121,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         archive.addFileInput(b.path("src/native/kms_connectors.h"));
         archive.addFileInput(b.path("src/native/direct_input.c"));
         archive.addFileInput(b.path("src/native/direct_input.h"));
-        if (renderer != .gles) module.linkSystemLibrary("drm", .{});
+        if (renderer == .pixman) module.linkSystemLibrary("drm", .{});
         inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));

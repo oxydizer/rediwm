@@ -6,56 +6,10 @@
 #include <inttypes.h>
 #include <sys/stat.h>
 
-static VkFormat drm_format(uint32_t fourcc) {
-    switch (fourcc) {
-    case DRM_FORMAT_XRGB8888:
-    case DRM_FORMAT_ARGB8888:
-        return VK_FORMAT_B8G8R8A8_UNORM;
-    case DRM_FORMAT_XBGR8888:
-    case DRM_FORMAT_ABGR8888:
-        return VK_FORMAT_R8G8B8A8_UNORM;
-    case DRM_FORMAT_XRGB2101010:
-    case DRM_FORMAT_ARGB2101010:
-        return VK_FORMAT_A2R10G10B10_UNORM_PACK32;
-    case DRM_FORMAT_XBGR2101010:
-    case DRM_FORMAT_ABGR2101010:
-        return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
-    case DRM_FORMAT_XBGR16161616F:
-    case DRM_FORMAT_ABGR16161616F:
-        return VK_FORMAT_R16G16B16A16_SFLOAT;
-    case DRM_FORMAT_RGB565:
-        return VK_FORMAT_R5G6B5_UNORM_PACK16;
-    default:
-        return VK_FORMAT_UNDEFINED;
-    }
-}
+#include "dma_layout.h"
 
-// An RGB modifier can carry compression metadata in extra memory planes.
-// Vulkan still sees one format plane and one dedicated allocation. Plane
-// descriptors may be duplicates, so compare their backing objects.
 bool vk_attachment_backing(const struct wlr_dmabuf_attributes *dma) {
-    if (dma->modifier == DRM_FORMAT_MOD_INVALID || dma->n_planes < 1 || dma->n_planes > WLR_DMABUF_MAX_PLANES)
-        return false;
-    struct stat first;
-    if (fstat(dma->fd[0], &first) < 0) return false;
-    for (int i = 1; i < dma->n_planes; i++) {
-        struct stat next;
-        if (fstat(dma->fd[i], &next) < 0 || first.st_dev != next.st_dev || first.st_ino != next.st_ino)
-            return false;
-    }
-    return true;
-}
-
-static bool attachment_modifiers(struct vk_device *device, VkFormat format, VkDrmFormatModifierPropertiesListEXT *list) {
-    *list = (VkDrmFormatModifierPropertiesListEXT){.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
-    VkFormatProperties2 props = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = list};
-    vkGetPhysicalDeviceFormatProperties2(device->physical, format, &props);
-    if (!list->drmFormatModifierCount) return false;
-    list->pDrmFormatModifierProperties =
-        calloc(list->drmFormatModifierCount, sizeof(*list->pDrmFormatModifierProperties));
-    if (!list->pDrmFormatModifierProperties) return false;
-    vkGetPhysicalDeviceFormatProperties2(device->physical, format, &props);
-    return true;
+    return vk_shared_backing(dma->modifier, dma->n_planes, dma->fd);
 }
 
 static uint32_t attachment_planes(const VkDrmFormatModifierPropertiesListEXT *list, uint64_t modifier) {
@@ -79,7 +33,7 @@ struct wlr_buffer *vk_allocate_buffer(struct vk_device *device, uint32_t fourcc,
     const VkFormat pixel_format = drm_format(fourcc);
     if (!available || !available->len || pixel_format == VK_FORMAT_UNDEFINED) return NULL;
     VkDrmFormatModifierPropertiesListEXT modifiers;
-    if (!attachment_modifiers(device, pixel_format, &modifiers)) return NULL;
+    if (!attachment_modifiers(device->physical, pixel_format, &modifiers)) return NULL;
     struct wlr_drm_format_set candidates = {0};
     for (size_t i = 0; i < available->len; i++) {
         if (attachment_planes(&modifiers, available->modifiers[i]))
@@ -173,7 +127,7 @@ struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int wi
     if (dma) {
         // Output swapchains are supplied by wlroots, outside vk_allocate_buffer.
         VkDrmFormatModifierPropertiesListEXT modifiers;
-        if (!vk_attachment_backing(dma) || !attachment_modifiers(device, format, &modifiers)) return NULL;
+        if (!vk_attachment_backing(dma) || !attachment_modifiers(device->physical, format, &modifiers)) return NULL;
         const uint32_t count = attachment_planes(&modifiers, dma->modifier);
         free(modifiers.pDrmFormatModifierProperties);
         if (count != (uint32_t)dma->n_planes) return NULL;

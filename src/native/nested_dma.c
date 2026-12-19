@@ -101,22 +101,42 @@ void nested_dma_finish(struct nested_dma *output) {
 static bool allocate(struct nested_dma *output, struct target *target, struct graphics *gpu,
                      struct rediwm_snap extent) {
   static const struct zwp_linux_buffer_params_v1_listener listener = {.created = created, .failed = failed};
-  struct gbm_bo *bo = gbm_bo_create_with_modifiers2(output->device, extent.width, extent.height,
-      DRM_FORMAT_XRGB8888, output->modifiers.data, output->modifiers.size / sizeof(uint64_t), GBM_BO_USE_RENDERING);
-  if (!bo) return false;
-  target->bo = bo;
+  // Parent sampling support alone does not guarantee that the local
+  // renderer can import the allocator's preferred layout as a target.
+  uint64_t *modifiers = output->modifiers.data;
+  unsigned count = output->modifiers.size / sizeof *modifiers;
+  struct dma_layout layout;
+  while (count) {
+    struct gbm_bo *bo = gbm_bo_create_with_modifiers2(output->device, extent.width, extent.height,
+        DRM_FORMAT_XRGB8888, modifiers, count, GBM_BO_USE_RENDERING);
+    if (!bo) return false;
+    if (dma_export(bo, &layout)) {
+      target->image = gpu_import(gpu, &layout, true);
+      if (target->image) {
+        target->bo = bo;
+        break;
+      }
+      dma_close(&layout);
+    }
+    uint64_t rejected = gbm_bo_get_modifier(bo);
+    gbm_bo_destroy(bo);
+    unsigned index = 0;
+    while (index < count && modifiers[index] != rejected) index++;
+    if (index == count) return false;
+    modifiers[index] = modifiers[--count];
+    output->modifiers.size = count * sizeof *modifiers;
+  }
+  if (!target->image) return false;
   target->repair = extent;
   target->pending = zwp_linux_dmabuf_v1_create_params(output->manager);
-  if (!target->pending || zwp_linux_buffer_params_v1_add_listener(target->pending, &listener, target))
+  if (!target->pending || zwp_linux_buffer_params_v1_add_listener(target->pending, &listener, target)) {
+    dma_close(&layout);
     return false;
-  struct dma_layout layout;
-  if (!dma_export(bo, &layout)) return false;
-  target->image = gpu_import(gpu, &layout, true);
+  }
   for (unsigned i = 0; i < layout.planes; i++)
     zwp_linux_buffer_params_v1_add(target->pending, layout.fd[i], i, layout.offset[i], layout.stride[i],
                                    layout.modifier >> 32, layout.modifier);
   dma_close(&layout);
-  if (!target->image) return false;
   zwp_linux_buffer_params_v1_create(target->pending, extent.width, extent.height, DRM_FORMAT_XRGB8888, 0);
   return true;
 }

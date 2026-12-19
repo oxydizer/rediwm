@@ -22,20 +22,25 @@ $(out)/xwm.o $(out)/xselection.o: xselection.h desktop.h clipboard.h seat.h
 protocol_objects += $(out)/xwayland-shell.o
 $(out)/xwm.o: $(out)/xwayland-shell-server.h desktop.h
 endif
-ifeq ($(renderer),gles)
-libs += egl glesv2 libdrm gbm
-native_objects += $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o
+ifneq ($(renderer),pixman)
+libs += libdrm gbm
+native_objects += $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/sync.o: $(out)/syncobj-server.h
 $(out)/dmabuf.o: ../platform/dmabuf_sync.h $(out)/linux-dmabuf-server.h
-$(out)/kms.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
-$(out)/server.o $(out)/damage.o $(out)/nested.o $(out)/direct_input.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
+$(out)/kms.o $(out)/server.o $(out)/damage.o $(out)/nested.o $(out)/direct_input.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
 $(out)/server.o $(out)/damage.o $(out)/nested.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
+endif
+ifeq ($(renderer),gles)
+libs += egl glesv2
+native_objects += $(out)/gles.o
+$(out)/server.o $(out)/kms.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
 $(out)/gles.o: ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
 endif
 ifeq ($(renderer),vulkan)
 libs += vulkan
-native_objects += $(out)/vulkan.o
+native_objects += $(out)/vulkan.o $(out)/vulkan_dma.o
+$(out)/vulkan.o $(out)/vulkan_dma.o: ../vk/dma_layout.h vulkan_dma.h dmabuf.h ../platform/dmabuf_sync.h
 $(out)/server.o: override CPPFLAGS += -DREDIWM_NATIVE_VULKAN
 $(out)/server.o $(out)/vulkan.o: vulkan.h
 $(out)/vulkan.o: ../vk/pipeline_build.h ../surface_transform.h ../scene_quad.h texture_mapping.h $(out)/shader_modules.h $(out)/draw_uniforms.h
@@ -128,7 +133,7 @@ nested_sources := $(out)/nested.o $(out)/seat.o $(out)/seat_serial.o $(out)/idle
 $(out)/activation.o: $(out)/xdg-activation-server.h
 $(out)/text_input.o: $(out)/text-input-server.h $(out)/text-input-client.h
 $(out)/pointer.o: seat_internal.h $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h)
-ifeq ($(renderer),gles)
+ifneq ($(renderer),pixman)
 nested_sources += $(out)/nested_dma.o
 $(out)/nested_dma.o $(out)/nested.o: nested_dma.h gles.h dmabuf.h $(out)/linux-dmabuf-client.h
 endif

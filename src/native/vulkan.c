@@ -1,5 +1,5 @@
-// Offscreen SHM path. Use the scene pass's actual SPIR-V, alpha blend,
-// texture mapping and quad. Output remains CPU-readable for both backends.
+// Native Vulkan shares the scene pass SPIR-V. Imported images are borrowed
+// only while recording a frame and retained by the completion fence.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,44 +7,7 @@
 #include "texture_mapping.h"
 #include "../vk/pipeline_build.h"
 
-struct image {
-  VkImage handle;
-  VkDeviceMemory memory;
-  VkImageView view;
-  uint32_t width, height;
-};
-
-struct draw {
-  struct image texture;
-  VkPipeline pipeline;
-  pixman_image_t *source;
-  VkDescriptorSet sets[2];
-};
-
-struct graphics {
-  VkInstance instance;
-  VkDevice device;
-  VkPhysicalDeviceMemoryProperties memory;
-  VkPhysicalDeviceLimits limits;
-  VkQueue queue;
-  VkCommandPool pool;
-  VkCommandBuffer commands;
-  VkDescriptorPool descriptors;
-  VkDescriptorSetLayout sets[2];
-  VkPipelineLayout layout;
-  VkSampler sampler;
-  VkRenderPass pass;
-  VkPipeline pipeline, converted;
-  struct image target;
-  VkFramebuffer framebuffer;
-  VkBuffer staging;
-  VkDeviceMemory allocation;
-  unsigned char *mapped;
-  VkDeviceSize capacity;
-  struct draw *draws;
-  unsigned slots, used;
-};
-
+#include "vulkan_dma.h"
 static const VkFormat format = VK_FORMAT_B8G8R8A8_UNORM;
 
 static bool success(VkResult result, const char *operation) {
@@ -76,11 +39,19 @@ static bool select_device(struct graphics *gpu, VkPhysicalDevice physical) {
   if (family == count) return false;
   const VkDeviceQueueCreateInfo queue = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
       .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &(float){1}};
-  const VkDeviceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+  VkDeviceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
       .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue};
+  gpu->interop = vk_dma_configure(gpu, physical, &info);
+  const char *requested = getenv("REDIWM_RENDER_DRM_DEVICE");
+  if (requested && *requested && (!gpu->interop || strcmp(requested, gpu->node))) return false;
   VkDevice device;
   CHECK(vkCreateDevice(physical, &info, NULL, &device));
   gpu->device = device;
+  gpu->physical = physical;
+  gpu->family = family;
+  VkFenceCreateInfo fence = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  CHECK(vkCreateFence(device, &fence, NULL, &gpu->completion));
+  if (gpu->interop) gpu->interop = vk_dma_init(gpu);
   gpu->limits = props.limits;
   vkGetPhysicalDeviceMemoryProperties(physical, &gpu->memory);
   vkGetDeviceQueue(device, family, 0, &gpu->queue);
@@ -177,6 +148,14 @@ void vulkan_finish(struct graphics *gpu) {
   VkDevice device = gpu->device;
   if (device) {
     vkDeviceWaitIdle(device);
+    gpu->pending = false;
+    dma_finish(gpu->formats);
+    vk_clear_waits(gpu);
+    free(gpu->waits);
+    free(gpu->stages);
+    free(gpu->reads);
+    vkDestroySemaphore(device, gpu->ready, NULL);
+    vkDestroyFence(device, gpu->completion, NULL);
     vkDestroyCommandPool(device, gpu->pool, NULL);
     vkDestroyFramebuffer(device, gpu->framebuffer, NULL);
     vkDestroyDescriptorPool(device, gpu->descriptors, NULL);
@@ -197,9 +176,12 @@ void vulkan_finish(struct graphics *gpu) {
   free(gpu);
 }
 
-struct graphics *vulkan_start(void) {
+struct graphics *vulkan_start(struct server *server) {
   struct graphics *gpu = calloc(1, sizeof *gpu);
-  if (gpu && initialize(gpu)) return gpu;
+  if (gpu && initialize(gpu)) {
+    if (gpu->interop) gpu->formats = dma_start(server, gpu);
+    return gpu;
+  }
   vulkan_finish(gpu);
   fprintf(stderr, "native Vulkan unavailable, using Pixman\n");
   return NULL;
@@ -256,10 +238,12 @@ static bool resize(struct graphics *gpu, struct image *image, uint32_t width, ui
   return true;
 }
 
-// The synchronous readback retires all frame resources together. Keep
-// allocations between submissions, including across idle periods.
+// The completion fence guards reuse of the command pool and staging
+// allocation. A direct frame can remain in flight during event dispatch.
 static bool reserve(struct graphics *gpu, unsigned count, VkDeviceSize bytes) {
   VkDevice device = gpu->device;
+  if (!vk_frame_wait(gpu)) return false;
+  vk_clear_waits(gpu);
   CHECK(vkResetCommandPool(device, gpu->pool, 0));
   if (gpu->descriptors) CHECK(vkResetDescriptorPool(device, gpu->descriptors, 0));
   if (count > gpu->slots) {
@@ -268,6 +252,12 @@ static bool reserve(struct graphics *gpu, unsigned count, VkDeviceSize bytes) {
     memset(draws + gpu->slots, 0, (count - gpu->slots) * sizeof *draws);
     gpu->draws = draws;
     gpu->slots = count;
+    free(gpu->waits);
+    free(gpu->stages);
+    free(gpu->reads);
+    gpu->waits = calloc(count + 1, sizeof *gpu->waits);
+    gpu->stages = calloc(count + 1, sizeof *gpu->stages);
+    gpu->reads = calloc(count, sizeof *gpu->reads);
     vkDestroyDescriptorPool(device, gpu->descriptors, NULL);
     gpu->descriptors = VK_NULL_HANDLE;
     const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2},
@@ -276,6 +266,7 @@ static bool reserve(struct graphics *gpu, unsigned count, VkDeviceSize bytes) {
         .maxSets = count * 2, .poolSizeCount = 2, .pPoolSizes = sizes};
     CHECK(vkCreateDescriptorPool(device, &info, NULL, &gpu->descriptors));
   }
+  if (!gpu->waits || !gpu->stages || !gpu->reads) return false;
   for (unsigned i = count; i < gpu->used; i++) drop_draw(device, &gpu->draws[i]);
   gpu->used = count;
   if (bytes <= gpu->capacity) return true;
@@ -334,11 +325,18 @@ static bool upload(struct graphics *gpu, struct draw *draw, pixman_image_t *pixe
 }
 
 static bool bind_draw(struct graphics *gpu, struct draw *draw, const struct scene_draw *item,
-                      VkDeviceSize uniforms, VkDeviceSize *offset) {
+                      VkDeviceSize uniforms, VkDeviceSize *offset, uint32_t width, uint32_t height) {
   const struct scene_view *view = item->view;
   pixman_image_t *pixels = view->buffer->image;
-  if (!upload(gpu, draw, pixels, offset)) return false;
-  struct shaped_uniforms params = {.target = {gpu->target.width, gpu->target.height},
+  struct texture *imported = pixman_image_get_destroy_data(pixels);
+  if (imported) {
+    if (draw->source) drop_draw(gpu->device, draw);
+    unsigned before = gpu->read_count;
+    if (!vk_acquire_image(gpu, imported->image, imported->wait != NULL)) return false;
+    if (before != gpu->read_count)
+      vk_foreign(gpu, imported->image, true, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
+  } else if (!upload(gpu, draw, pixels, offset)) return false;
+  struct shaped_uniforms params = {.target = {width, height},
       .alpha = view->item.content.opacity, .opaque = pixman_image_get_format(pixels) == PIXMAN_x8r8g8b8};
   bool convert = color_uniforms(view, params.source_color);
   if (convert && !gpu->converted) {
@@ -349,13 +347,13 @@ static bool bind_draw(struct graphics *gpu, struct draw *draw, const struct scen
   }
   draw->pipeline = convert ? gpu->converted : gpu->pipeline;
   float uv[8];
-  if (!texture_mapping(item, false, uv, params.dst)) return false;
+  if (!texture_mapping(item, imported && imported->inverted, uv, params.dst)) return false;
   memcpy(params.coords, uv, sizeof uv);
   memcpy(gpu->mapped + uniforms, &params, sizeof params);
   const VkDescriptorSetAllocateInfo sets = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
       .descriptorPool = gpu->descriptors, .descriptorSetCount = 2, .pSetLayouts = gpu->sets};
   CHECK(vkAllocateDescriptorSets(gpu->device, &sets, draw->sets));
-  const VkDescriptorImageInfo texture = {gpu->sampler, draw->texture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  const VkDescriptorImageInfo texture = {gpu->sampler, imported ? imported->image->image.view : draw->texture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   const VkDescriptorBufferInfo buffer = {gpu->staging, uniforms, sizeof params};
   VkWriteDescriptorSet writes[3];
   for (unsigned i = 0; i < 2; i++)
@@ -373,13 +371,15 @@ static VkDeviceSize aligned(VkDeviceSize bytes, VkDeviceSize alignment) {
   return (bytes + alignment - 1) & ~(alignment - 1);
 }
 
-static bool compose(struct graphics *gpu, struct server *server) {
-  const uint32_t width = pixman_image_get_width(server->output), height = pixman_image_get_height(server->output);
-  if (!resize(gpu, &gpu->target, width, height, true)) return false;
+static bool compose(struct graphics *gpu, struct server *server, struct gpu_image *output, unsigned head) {
+  if (!vk_frame_wait(gpu)) return false;
+  struct rediwm_snap box = output ? server->heads[head].pixels : full_frame(server);
+  const uint32_t width = box.width, height = box.height;
+  if (!output && !resize(gpu, &gpu->target, width, height, true)) return false;
   const VkDeviceSize alignment = gpu->limits.minUniformBufferOffsetAlignment;
   const VkDeviceSize stride = aligned(sizeof(struct shaped_uniforms), alignment);
   const VkDeviceSize start = aligned(sizeof positions, alignment);
-  const struct rediwm_snap damage = server->damage;
+  const struct rediwm_snap damage = output ? box : server->damage;
   VkDeviceSize bytes = start;
   unsigned count = 0;
   struct scene_draw *item;
@@ -388,12 +388,13 @@ static bool compose(struct graphics *gpu, struct server *server) {
     // One device allocation per texture plus the target and staging buffer.
     if (count + 2 >= gpu->limits.maxMemoryAllocationCount) return false;
     bytes += stride;
-    if (draw_intersects(item, damage) && (count >= gpu->used || gpu->draws[count].source != image))
+    if (!pixman_image_get_destroy_data(image) && draw_intersects(item, damage) &&
+        (count >= gpu->used || gpu->draws[count].source != image))
       bytes += (VkDeviceSize)pixman_image_get_width(image) * pixman_image_get_height(image) * 4;
     count++;
   }
-  const VkDeviceSize readback = (VkDeviceSize)damage.width * damage.height * 4;
-  if (!reserve(gpu, count, bytes + readback)) return false;
+  const VkDeviceSize readback = output ? 0 : (VkDeviceSize)damage.width * damage.height * 4;
+  if (!reserve(gpu, count ? count : 1, bytes + readback)) return false;
   memcpy(gpu->mapped, positions, sizeof positions);
   VkCommandBuffer commands = gpu->commands;
   const VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -404,7 +405,10 @@ static bool compose(struct graphics *gpu, struct server *server) {
   wl_array_for_each(item, &server->draws) {
     struct draw *draw = &gpu->draws[index];
     if (draw_intersects(item, damage)) {
-      if (!bind_draw(gpu, draw, item, start + index * stride, &offset)) return false;
+      struct scene_draw local = *item;
+      local.target.x -= box.x;
+      local.target.y -= box.y;
+      if (!bind_draw(gpu, draw, &local, start + index * stride, &offset, width, height)) return false;
     } else {
       // An insertion can move an unrelated snapshot into this slot.
       if (draw->source && draw->source != item->view->buffer->image) drop_draw(gpu->device, draw);
@@ -415,10 +419,11 @@ static bool compose(struct graphics *gpu, struct server *server) {
   if (offset != bytes) return false;
   // The CPU output retains pixels outside the render area. The Vulkan
   // target can still start each frame with undefined contents.
-  const VkRect2D area = {.offset = {damage.x, damage.y}, .extent = {damage.width, damage.height}};
+  if (output) vk_foreign(gpu, output, true, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  const VkRect2D area = {.offset = {damage.x - box.x, damage.y - box.y}, .extent = {damage.width, damage.height}};
   const VkClearValue clear = {.color.float32 = {0, 0, 0, 1}};
   const VkRenderPassBeginInfo render = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-      .renderPass = gpu->pass, .framebuffer = gpu->framebuffer, .renderArea = area,
+      .renderPass = gpu->pass, .framebuffer = output ? output->framebuffer : gpu->framebuffer, .renderArea = area,
       .clearValueCount = 1, .pClearValues = &clear};
   vkCmdBeginRenderPass(commands, &render, VK_SUBPASS_CONTENTS_INLINE);
   VkPipeline bound = VK_NULL_HANDLE;
@@ -435,6 +440,13 @@ static bool compose(struct graphics *gpu, struct server *server) {
     vkCmdDraw(commands, 4, 1, 0, 0);
   }
   vkCmdEndRenderPass(commands);
+  for (unsigned i = 0; i < gpu->read_count; i++)
+    vk_foreign(gpu, gpu->reads[i], false, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
+  if (output) {
+    vk_foreign(gpu, output, false, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    CHECK(vkEndCommandBuffer(commands));
+    return vk_submit_frame(gpu, server, output);
+  }
   const VkBufferImageCopy copy = {.bufferOffset = bytes, .imageSubresource = color_layers,
                                   .imageOffset = {damage.x, damage.y, 0},
                                   .imageExtent = {damage.width, damage.height, 1}};
@@ -444,9 +456,7 @@ static bool compose(struct graphics *gpu, struct server *server) {
   vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                        0, 1, &barrier, 0, NULL, 0, NULL);
   CHECK(vkEndCommandBuffer(commands));
-  const VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &commands};
-  CHECK(vkQueueSubmit(gpu->queue, 1, &submit, VK_NULL_HANDLE));
-  CHECK(vkQueueWaitIdle(gpu->queue));
+  if (!vk_submit_frame(gpu, server, NULL)) return false;
   int pitch = pixman_image_get_stride(server->output) / 4;
   uint32_t *dest = pixman_image_get_data(server->output) + damage.y * pitch + damage.x;
   for (int y = 0; y < damage.height; y++)
@@ -455,11 +465,47 @@ static bool compose(struct graphics *gpu, struct server *server) {
 }
 
 bool vulkan_frame(struct server *server) {
-  if (!server->graphics) return false;
-  if (compose(server->graphics, server)) return true;
+  if (!server->graphics || server->graphics->disabled) return false;
+  if (compose(server->graphics, server, NULL, 0)) return true;
   fprintf(stderr, "native Vulkan frame failed, using Pixman\n");
-  vulkan_finish(server->graphics);
-  server->graphics = NULL;
+  server->graphics->disabled = true;
   server->damage = full_frame(server);
   return false;
+}
+
+bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, struct rediwm_snap repair) {
+  return gpu_formats(server->graphics) && compose(server->graphics, server, target, head);
+}
+
+// Software fallback and CPU capture can outlive the last GPU draw.
+bool gpu_materialize(pixman_image_t *pixels) {
+  struct texture *texture = pixman_image_get_destroy_data(pixels);
+  if (!texture || texture->copied) return true;
+  struct gpu_image *image = texture->image;
+  struct graphics *gpu = image->gpu;
+  unsigned width = image->image.width, height = image->image.height;
+  if (!reserve(gpu, 1, (VkDeviceSize)width * height * 4) ||
+      !vk_acquire_image(gpu, image, texture->wait != NULL)) return false;
+  VkCommandBufferBeginInfo info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+      .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+  CHECK(vkBeginCommandBuffer(gpu->commands, &info));
+  vk_foreign(gpu, image, true, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT);
+  VkBufferImageCopy copy = {.imageSubresource = color_layers, .imageExtent = {width, height, 1}};
+  vkCmdCopyImageToBuffer(gpu->commands, image->image.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gpu->staging, 1, &copy);
+  vk_foreign(gpu, image, false, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT);
+  VkMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+      .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+  vkCmdPipelineBarrier(gpu->commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                       0, 1, &barrier, 0, NULL, 0, NULL);
+  CHECK(vkEndCommandBuffer(gpu->commands));
+  if (!vk_submit_frame(gpu, NULL, NULL)) return false;
+  for (unsigned y = 0; y < height; y++) {
+    uint32_t *row = (uint32_t *)gpu->mapped + (texture->inverted ? height - 1 - y : y) * width;
+    uint32_t *dest = pixman_image_get_data(pixels) + y * width;
+    if (image->format == VK_FORMAT_B8G8R8A8_UNORM) memcpy(dest, row, width * 4);
+    else for (unsigned x = 0; x < width; x++)
+      dest[x] = (row[x] & 0xff00ff00) | ((row[x] & 0xff) << 16) | ((row[x] >> 16) & 0xff);
+  }
+  texture->copied = true;
+  return true;
 }

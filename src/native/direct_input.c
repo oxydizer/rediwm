@@ -15,7 +15,7 @@
 #include "direct_input.h"
 #include "desktop.h"
 #include "seat.h"
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
 #include "dmabuf.h"
 #endif
 
@@ -348,7 +348,7 @@ struct direct_cursor direct_input_cursor(struct direct_input *input, const struc
 
 bool direct_cursor_paint(const struct direct_cursor *cursor, pixman_image_t *target) {
   if (!cursor->image) return true;
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
   if (cursor->matrix && !gpu_materialize(cursor->image)) return false;
 #endif
   return output_blit(cursor->image, cursor->mask, target, cursor->matrix, cursor->source, cursor->stamp.position);

@@ -10,10 +10,12 @@
 #include "xdg-server.h"
 #include "server.h"
 #include "desktop.h"
-#ifdef REDIWM_NATIVE_GLES
-#include "gles.h"
+#ifdef REDIWM_NATIVE_GPU
 #include "dmabuf.h"
 #include "sync.h"
+#endif
+#ifdef REDIWM_NATIVE_GLES
+#include "gles.h"
 #elif defined(REDIWM_NATIVE_VULKAN)
 #include "vulkan.h"
 #endif
@@ -49,7 +51,7 @@ static bool layout_view(struct server *server, struct scene_view *view) {
 
 static bool composite(struct scene_view *view, pixman_image_t *target,
                       struct rediwm_snap source, struct rediwm_snap destination) {
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
   if (!gpu_materialize(view->buffer->image)) return false;
 #endif
   pixman_image_t *image = color_software(view);
@@ -352,7 +354,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
   surface->committed = true;
   if (surface->role && !surface->top && !surface->popup.resource)
     return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "missing role");
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
   if (!timeline_validate(surface)) return;
 #endif
   const struct size_limits *limits = &surface->pending_window.limits;
@@ -365,7 +367,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
       return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "configure first");
     pixman_image_t *image = NULL;
     if (surface->pending) {
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
       if (dma_resource(surface->pending)) {
         image = dma_acquire(client, surface);
       } else
@@ -659,7 +661,7 @@ int run_server(const char *socket, const struct native_output *backend) {
 #ifdef REDIWM_NATIVE_GLES
     server.graphics = gles_start(&server);
 #elif defined(REDIWM_NATIVE_VULKAN)
-    server.graphics = vulkan_start();
+    server.graphics = vulkan_start(&server);
 #endif
     if (backend) {
       if (!backend->start(&server)) {

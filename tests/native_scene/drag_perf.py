@@ -119,9 +119,9 @@ def run(args, probe, hook, binary, size, rate, root, stack):
     parent_cpu = (cpu_seconds(parent) - outer) * 100 / elapsed
     if args.require_direct and binary != args.normal:
         log = trace.read_bytes()
-        assert b"native nested DMA-BUF output" in log[:offset], "No direct GLES frame before drag"
-        assert b"readback gles" in log[:offset], "Readback probe missed startup"
-        assert b"readback gles" not in log[offset:], "GLES readback during drag"
+        assert b"native nested DMA-BUF output" in log[:offset], "No direct GPU frame before drag"
+        assert b"readback " in log[:offset], "Readback probe missed startup"
+        assert b"readback " not in log[offset:], "GPU readback during drag"
     stats = ipc.get_perf()
     assert not stats["output_failed_commits"] and stats["output_commits"] > 1, stats
     assert client.poll() is None and bounds() == expected, "Drag lost its final position"
@@ -172,7 +172,7 @@ def main():
     parser.add_argument("--presentation", action="store_true")
     parser.add_argument("--vk-driver", type=Path, help="Vulkan ICD manifest for the private desktop")
     parser.add_argument("--require-direct", action="store_true",
-                        help="Require native GLES DMA-BUF output and no readback during the drag")
+                        help="Require native DMA-BUF output and no readback during the drag")
     args = parser.parse_args()
     if min(args.seconds, args.idle, *args.rates) <= 0:
         parser.error("Durations and motion rates must be positive")

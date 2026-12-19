@@ -2,7 +2,7 @@
 // rendered. Never keep a client resource or imported texture alive here.
 #include <string.h>
 #include "server.h"
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
 #include "dmabuf.h"
 #endif
 
@@ -74,7 +74,7 @@ void image_changed(void *data, struct rediwm_buffer *buffer, const pixman_region
 
 static bool owned_pixels(pixman_image_t *image) {
   if (!image) return false;
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
   // Imported storage may still be waiting for an acquire point and its
   // CPU allocation is not populated until a software read is needed.
   const struct texture *texture = pixman_image_get_destroy_data(image);

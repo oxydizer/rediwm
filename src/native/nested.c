@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "seat.h"
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
 #include "dmabuf.h"
 #include "nested_dma.h"
 #endif
@@ -264,7 +264,7 @@ static bool needs_submission(struct server *server) {
   return lock_ticket(server) || capture_requested(server, 0) || pending_feedback(server) || pacing_ticket(server, 0);
 }
 
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
 static bool render_direct(struct server *server) {
   struct nested *nested = server->backend->data;
   if (!nested->dma || !nested->configured || nested->closed) return false;
@@ -401,7 +401,7 @@ void nested_cursor(struct cursor *cursor) {
   if (!nested->cursor_surface) nested->cursor_surface = wl_compositor_create_surface(nested->compositor);
   if (!nested->cursor_surface) return fail(server);
   pixman_image_t *image = surface->visual.buffer->image;
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
   if (!gpu_materialize(image)) return fail(server);
 #endif
   // Each cursor commit has independent storage. Destroying the proxy
@@ -505,7 +505,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   struct nested *nested = data;
   static const struct xdg_wm_base_listener listener = {.ping = ping};
   if (nested->host) nested->host->bind(nested->host->context, registry, name, interface, version);
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
   if (!nested->dma && version >= 3 && !strcmp(interface, "zwp_linux_dmabuf_v1"))
     nested->dma = nested_dma_bind(registry, name);
 #endif
@@ -600,7 +600,7 @@ static bool start(struct server *server) {
   server->publish = present;
   server->request_frame = request_frame;
   server->defer_render = defer_render;
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
   server->render_direct = render_direct;
 #endif
   bool initialized = seat_init(server);
@@ -643,7 +643,7 @@ static void finish(struct server *server) {
   if (nested->surface) wl_surface_destroy(nested->surface);
   for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++)
     discard(&nested->slots[i]);
-#ifdef REDIWM_NATIVE_GLES
+#ifdef REDIWM_NATIVE_GPU
   nested_dma_finish(nested->dma);
 #endif
   if (nested->shell) xdg_wm_base_destroy(nested->shell);

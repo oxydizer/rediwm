@@ -86,6 +86,12 @@ pacing: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --pacing
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --pacing
 
+# Require a working Vulkan ICD and a real render node. No physical KMS device is opened.
+.PHONY: vulkan-dma
+vulkan-dma: vulkan-build
+	python3 outer.py ../../zig-out/native-vulkan --desktop ../../zig-out/native-desktop-vulkan/bin/rediwm-native-desktop --vk-driver "$(driver)" --render-node "$(render)" --dmabuf --timelines
+	python3 kms.py --gpu "$(render)" ../../zig-out/native-kms-vulkan/bin/rediwm-native-desktop
+
 .PHONY: vulkan-fifo
 vulkan-fifo: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --pacing --vkcube --render-node "$(render)" --vk-driver "$(driver)"
