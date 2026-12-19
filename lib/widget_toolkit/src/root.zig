@@ -10,6 +10,7 @@ test "beveled highlights" {
     _ = bevel;
 }
 
+pub const avatar = @import("avatar.zig");
 pub const button = @import("button.zig");
 pub const checkbox = @import("checkbox.zig");
 pub const dialog_footer = @import("dialog_footer.zig");
@@ -23,6 +24,7 @@ pub const stepper = @import("stepper.zig");
 pub const tooltip = @import("tooltip.zig");
 
 test {
+    _ = avatar;
     _ = button;
     _ = toggle;
     _ = checkbox;
