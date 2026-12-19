@@ -53,7 +53,7 @@ class Scanout:
             self.complete()
         return index
 
-    def check_dual(self, launch, env, driver):
+    def check_dual(self, launch, env, driver, monitor):
         self.event("enabled")
 
         def queued():
@@ -92,6 +92,31 @@ class Scanout:
         self.complete(0)
         self.complete(1)
         drain()
+        if monitor is not None:
+            # A notification without a connector change must not tear down
+            # scanout. Then remove the fullscreen head, all heads, and
+            # reconnect both without replacing the client or display.
+            monitor.sendall(b"2")
+            assert not select.select([self.control], [], [], .25)[0]
+            monitor.sendall(b"1")
+            assert {self.event("disabled"), self.event("disabled")} == {0, 1}
+            assert self.event("released") == 0
+            self.event("enabled")
+            client.expect("removed NATIVE-2")
+            client.expect("configure 320 240 fullscreen")
+            client.expect("output-enter NATIVE-1")
+            front = self.settle(1)
+            assert self.pixel(front, 319, 239) == 0xff000203
+            monitor.sendall(b"0")
+            assert self.event("disabled") == self.event("released") == 0
+            client.expect("removed NATIVE-1")
+            assert not select.select([self.control], [], [], .2)[0]
+            monitor.sendall(b"2")
+            self.event("enabled")
+            self.event("enabled")
+            client.expect("mode NATIVE-1 0 320 240 60000")
+            client.expect("mode NATIVE-2 320 256 192 75000")
+            drain()
         # Feedback for the faster secondary must not wait for, or take
         # its timestamp from, the primary's still outstanding flip.
         probe = Observer(launch([driver.parent / "client", "2", "--fullscreen-output", "NATIVE-2"], env=env))
@@ -242,7 +267,7 @@ def run(binary, directory, scenario, driver):
             stack.callback(lambda: process.kill() if process.poll() is None else None)
             return process
 
-        commands = None
+        commands = monitor = None
         descriptors = [device.fileno(), storage.fileno()]
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
@@ -255,7 +280,12 @@ def run(binary, directory, scenario, driver):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if scenario in ("seat", "input"):
+        if scenario in ("seat", "input", "hotplug"):
+            monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            stack.enter_context(monitor)
+            stack.enter_context(notifications)
+            descriptors.append(notifications.fileno())
+            driver_env["REDIWM_TEST_MONITOR_FD"] = str(notifications.fileno())
             source, events = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(source)
             stack.enter_context(events)
@@ -284,8 +314,8 @@ def run(binary, directory, scenario, driver):
 
         Observer(server).expect("ready native-kms")
         front = display.event("enabled")
-        if scenario == "dual":
-            display.check_dual(launch, env, driver)
+        if scenario in ("dual", "hotplug"):
+            display.check_dual(launch, env, driver, monitor)
             assert not (root / child).exists()
             return
         if scenario == "input":
@@ -319,6 +349,6 @@ if __name__ == "__main__":
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "hotplug"):
                 run(binary, suite, scenario, driver)
-            print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input and unwind passed")
+            print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, dual displays, hotplug and unwind passed")

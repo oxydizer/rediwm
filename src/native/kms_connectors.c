@@ -1,6 +1,7 @@
 // Map each connected output to a distinct inactive display controller.
 // possible_crtcs bits refer to the indices in drmModeRes, not object IDs.
 #include <limits.h>
+#include <stdio.h>
 #include "kms_connectors.h"
 #include "server.h"
 
@@ -50,9 +51,9 @@ static bool choose(struct kms_path *path, const drmModeConnector *connector) {
   return found;
 }
 
-unsigned kms_discover(int fd, struct kms_path paths[MAX_HEADS]) {
+int kms_discover(int fd, bool require_idle, struct kms_path paths[MAX_HEADS]) {
   drmModeRes *resources = drmModeGetResources(fd);
-  if (!resources) return 0;
+  if (!resources) return -1;
   unsigned count = 0;
   struct routing routing = {0};
   if (resources->count_crtcs <= 0 || resources->count_crtcs > MAX_CRTCS) goto failed;
@@ -62,7 +63,7 @@ unsigned kms_discover(int fd, struct kms_path paths[MAX_HEADS]) {
     if (!crtc) goto failed;
     bool idle = !crtc->mode_valid && !crtc->buffer_id;
     drmModeFreeCrtc(crtc);
-    if (!idle) goto failed;
+    if (require_idle && !idle) goto failed;
     available |= 1u << i;
     routing.owner[i] = -1;
   }
@@ -78,6 +79,10 @@ unsigned kms_discover(int fd, struct kms_path paths[MAX_HEADS]) {
       goto failed;
     }
     paths[count].connector = connector->connector_id;
+    paths[count].mode.identity = connector->connector_id;
+    const char *type = drmModeGetConnectorTypeName(connector->connector_type);
+    if (type && connector->connector_type_id)
+      snprintf(paths[count].mode.name, sizeof paths[count].mode.name, "%s-%u", type, connector->connector_type_id);
     routing.possible[count] = drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
     drmModeFreeConnector(connector);
     uint32_t seen = 0;
@@ -90,5 +95,5 @@ unsigned kms_discover(int fd, struct kms_path paths[MAX_HEADS]) {
   return count;
 failed:
   drmModeFreeResources(resources);
-  return 0;
+  return -1;
 }

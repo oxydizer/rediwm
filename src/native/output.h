@@ -10,6 +10,8 @@ enum { MAX_HEADS = 16 };
 struct output_mode {
   int width, height, refresh_mhz;
   int physical_width, physical_height;
+  uint32_t identity;
+  char name[48];
 };
 
 struct output_head {

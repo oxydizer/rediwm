@@ -21,7 +21,8 @@ enum { CRTC = 41, CONNECTOR = 59, WIDTH = 320, HEIGHT = 240, PITCH = WIDTH * 4 +
 static int card = -1, storage;
 static unsigned handles, live, registered, front[2], queued[2];
 static void *cookie[2];
-static bool dual;
+static bool dual, watch_seat;
+static int connected = 2;
 enum { SECOND_WIDTH = 256, SECOND_HEIGHT = 192 };
 
 static bool dimensions(unsigned index, uint32_t w, uint32_t h) {
@@ -48,8 +49,10 @@ drmModeResPtr drmModeGetResources(int fd) {
   storage = atoi(getenv("REDIWM_TEST_SCANOUT_FD"));
   scenario = getenv("REDIWM_TEST_KMS_CASE");
   drmModeResPtr result = calloc(1, sizeof *result);
-  dual = !strcmp(scenario, "dual");
-  result->count_crtcs = result->count_connectors = dual ? 2 : 1;
+  bool hotplug = !strcmp(scenario, "hotplug");
+  bool pair = !strcmp(scenario, "dual") || hotplug;
+  if (!live) dual = pair && connected == 2;
+  result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));
   result->connectors = malloc(2 * sizeof(uint32_t));
   *result->crtcs = CRTC;
@@ -60,7 +63,7 @@ drmModeResPtr drmModeGetResources(int fd) {
 }
 
 drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
-  assert(fd == card && (id == CRTC || (dual && id == CRTC + 1)));
+  assert(fd == card && (id == CRTC || id == CRTC + 1));
   drmModeCrtcPtr crtc = calloc(1, sizeof *crtc);
   crtc->crtc_id = id;
   crtc->mode_valid = !strcmp(scenario, "active");
@@ -68,10 +71,10 @@ drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
 }
 
 drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
-  assert(fd == card && (id == CONNECTOR || (dual && id == CONNECTOR + 1)));
+  assert(fd == card && (id == CONNECTOR || id == CONNECTOR + 1));
   drmModeConnectorPtr connector = calloc(1, sizeof *connector);
   connector->connector_id = id;
-  connector->connection = DRM_MODE_CONNECTED;
+  connector->connection = id - CONNECTOR < (unsigned)connected ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED;
   connector->count_modes = 2;
   connector->modes = calloc(2, sizeof(drmModeModeInfo));
   connector->modes[0] = (drmModeModeInfo){.hdisplay = 640, .vdisplay = 480, .clock = 25175,
@@ -90,7 +93,7 @@ uint32_t drmModeConnectorGetPossibleCrtcs(int fd, const drmModeConnector *connec
   assert(fd == card);
   // Only the first connector is flexible. A greedy assignment of CRTC
   // zero to it would strand the second connector.
-  return dual && connector->connector_id == CONNECTOR ? 3 : 1;
+  return connected == 2 && connector->connector_id == CONNECTOR ? 3 : 1;
 }
 
 int drmGetCap(int fd, uint64_t capability, uint64_t *value) {
@@ -209,6 +212,7 @@ struct libseat *libseat_open_seat(const struct libseat_seat_listener *listener, 
   seat->listener = listener;
   seat->owner = owner;
   seat->initial = true;
+  watch_seat = true;
   return seat;
 }
 
@@ -275,4 +279,65 @@ int libseat_close_seat(struct libseat *seat) {
   assert(!seat->device && !seat->input);
   free(seat);
   return 0;
+}
+
+// Only the private seat's DRM monitor is synthetic. Other udev users
+// (including the EGL implementation) keep their own real contexts.
+#include <libudev.h>
+static int monitor_fd = -1;
+static char monitor_cookie, change_cookie;
+#define MONITOR ((struct udev_monitor *)&monitor_cookie)
+#define CHANGE ((struct udev_device *)&change_cookie)
+#define NEXT(name) ((__typeof__(&name))dlsym(RTLD_NEXT, #name))
+
+struct udev_monitor *udev_monitor_new_from_netlink(struct udev *udev, const char *name) {
+  const char *value = getenv("REDIWM_TEST_MONITOR_FD");
+  if (!watch_seat || !value || monitor_fd >= 0 || strcmp(name, "udev"))
+    return NEXT(udev_monitor_new_from_netlink)(udev, name);
+  monitor_fd = atoi(value);
+  return MONITOR;
+}
+
+int udev_monitor_filter_add_match_subsystem_devtype(struct udev_monitor *monitor,
+                                                    const char *subsystem, const char *type) {
+  if (monitor != MONITOR) return NEXT(udev_monitor_filter_add_match_subsystem_devtype)(monitor, subsystem, type);
+  assert(!strcmp(subsystem, "drm"));
+  return 0;
+}
+
+int udev_monitor_enable_receiving(struct udev_monitor *monitor) {
+  return monitor == MONITOR ? 0 : NEXT(udev_monitor_enable_receiving)(monitor);
+}
+
+int udev_monitor_get_fd(struct udev_monitor *monitor) {
+  return monitor == MONITOR ? monitor_fd : NEXT(udev_monitor_get_fd)(monitor);
+}
+
+struct udev_device *udev_monitor_receive_device(struct udev_monitor *monitor) {
+  if (monitor != MONITOR) return NEXT(udev_monitor_receive_device)(monitor);
+  char value;
+  assert(read(monitor_fd, &value, 1) == 1);
+  assert(value >= '0' && value <= '2');
+  connected = value - '0';
+  return CHANGE;
+}
+
+const char *udev_device_get_devnode(struct udev_device *device) {
+  return device == CHANGE ? "/dev/dri/fixture-only" : NEXT(udev_device_get_devnode)(device);
+}
+
+const char *udev_device_get_property_value(struct udev_device *device, const char *key) {
+  if (device != CHANGE) return NEXT(udev_device_get_property_value)(device, key);
+  assert(!strcmp(key, "HOTPLUG"));
+  return "1";
+}
+
+struct udev_device *udev_device_unref(struct udev_device *device) {
+  return device == CHANGE ? NULL : NEXT(udev_device_unref)(device);
+}
+
+struct udev_monitor *udev_monitor_unref(struct udev_monitor *monitor) {
+  if (monitor != MONITOR) return NEXT(udev_monitor_unref)(monitor);
+  monitor_fd = -1;
+  return NULL;
 }

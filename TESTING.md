@@ -336,7 +336,9 @@ The private libinput fixture checks real Wayland events and the scanout
 cursor, including hotplug and a held modifier across a seat change.
 Two simulated controllers with different modes and restricted routing
 check seam pixels, output membership, fullscreen targeting, independent
-presentation timing and callback ordering. Expected
+presentation timing and callback ordering. Simulated DRM events remove the
+fullscreen monitor, disconnect all outputs and reconnect the pair with
+the original client still mapped. Expected
 failure cases print startup and presentation errors. No display connector
 or seat is opened by this test.
 

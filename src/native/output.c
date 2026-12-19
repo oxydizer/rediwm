@@ -37,7 +37,7 @@ static void bind_output(struct wl_client *client, void *data, uint32_t version, 
   if (version >= WL_OUTPUT_NAME_SINCE_VERSION) {
     char name[32];
     snprintf(name, sizeof name, "NATIVE-%u", head->index + 1);
-    wl_output_send_name(resource, name);
+    wl_output_send_name(resource, head->mode.name[0] ? head->mode.name : name);
     wl_output_send_description(resource, server->backend ? server->backend->description : "RediWM virtual output");
   }
   if (version >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(resource, 1);
@@ -79,8 +79,44 @@ static void remove_head(struct output_head *head) {
   head->global = NULL;
 }
 
+// A floating window follows the connector it occupied. If that
+// connector disappears, keep it reachable on the primary instead.
+static void relocate(struct server *server, const struct output_mode *modes, unsigned count) {
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (!surface->map_id || !surface->top) continue;
+    unsigned old = surface->visual.primary;
+    if (old >= MAX_HEADS || !server->heads[old].mode.identity) continue;
+    struct output_head *previous = &server->heads[old];
+    int left = 0;
+    unsigned next = 0;
+    while (next < count && modes[next].identity != previous->mode.identity)
+      left += modes[next++].width;
+    if (next == count) {
+      left = 0;
+      next = 0;
+    }
+    surface->visual.primary = next;
+    struct rediwm_snap box = window_bounds(surface);
+    int64_t x = (int64_t)box.x - previous->box.x;
+    int64_t y = (int64_t)box.y - previous->box.y;
+    if (x >= modes[next].width || x + box.width <= 0) x = 0;
+    if (y >= modes[next].height || y + box.height <= 0) y = 0;
+    if (!surface->fullscreen && !surface->maximized)
+      rediwm_node_set_position(&surface->tree->node,
+          rediwm_node_coordinate(left + x - surface->window.geometry.x),
+          rediwm_node_coordinate(y - surface->window.geometry.y));
+    if (surface->restore.width && rediwm_snap_contains(previous->box, surface->restore.x, surface->restore.y))
+      surface->restore.x = rediwm_node_coordinate((int64_t)surface->restore.x - previous->box.x + left);
+  }
+}
+
 bool output_layout(struct server *server, const struct output_mode *modes, unsigned count) {
-  if (!count || count > MAX_HEADS) return false;
+  if (count > MAX_HEADS) return false;
+  if (!count) {
+    while (server->head_count) remove_head(&server->heads[--server->head_count]);
+    return true;
+  }
   int width = 0, height = 0;
   for (unsigned i = 0; i < count; i++) {
     if (modes[i].width < 1 || modes[i].height < 1 ||
@@ -98,10 +134,12 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
     if (server->output) pixman_image_unref(server->output);
     server->output = image;
   }
+  if (modes[0].identity) relocate(server, modes, count);
   while (server->head_count > count) remove_head(&server->heads[--server->head_count]);
   int x = 0;
   for (unsigned i = 0; i < count; i++) {
     struct output_head *head = &server->heads[i];
+    if (head->global && head->mode.identity != modes[i].identity) remove_head(head);
     head->server = server;
     head->index = i;
     head->mode = modes[i];
@@ -129,6 +167,8 @@ static int overlap(int a, int length, int b, int size) {
 }
 
 uint32_t output_intersections(struct server *server, struct scene_view *view) {
+  // Preserve the last physical anchor across an all-disconnected period.
+  if (!server->head_count) return 0;
   struct rediwm_snap box = view->box;
   unsigned largest = 0;
   uint32_t mask = 0;

@@ -196,7 +196,14 @@ Presentation feedback still follows the individual controller's timestamp
 and sequence. A callback-only commit requests another flip. Shutdown
 disables each active CRTC before releasing its scanout buffers.
 
-Physical seat qualification, display hotplug, saved monitor positions,
+The managed path listens for DRM hotplug events on the specified card
+node. It debounces notifications, skips unchanged layouts and reopens
+the card on topology changes. This currently resets input and modesets
+the entire group. The display socket and client scene survive removal of
+the last monitor. Reconnecting restores scanout. Use a canonical card
+path, since matching uses the udev device node.
+
+Physical seat qualification, saved monitor positions,
 per-device preferences, atomic planes and forced revocation recovery
 remain outstanding. The simulated driver cannot establish physical parity.
 
@@ -390,7 +397,9 @@ descriptor. Simulated libinput events also verified cursor pixels,
 keyboard modifiers, clicks, high-resolution wheel conversion and loss
 of a held modifier across pause. Two simulated outputs at 60 and 75 Hz
 checked cross-output pixels, entry and leave, reverse-order flip completion
-and fullscreen presentation timing on the second output. No physical
+and fullscreen presentation timing on the second output. The client
+survived removal of the fullscreen monitor, loss of the last output and
+reconnection of both. No physical
 modesetting device was used.
 
 ### Next integration work

@@ -20,6 +20,7 @@ void observe_input(struct wl_registry *registry, uint32_t global, uint32_t versi
 struct test_output {
   struct wl_output *output;
   int x, width;
+  uint32_t global;
   char name[32];
 };
 struct wl_output *observe_output(struct wl_registry *, uint32_t, uint32_t, struct test_output *);

@@ -9,4 +9,4 @@ struct kms_path {
   struct output_mode mode;
 };
 
-unsigned kms_discover(int fd, struct kms_path paths[MAX_HEADS]);
+int kms_discover(int fd, bool require_idle, struct kms_path paths[MAX_HEADS]);

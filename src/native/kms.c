@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
 #include <libseat.h>
+#include <libudev.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,7 +39,8 @@ struct controller {
 struct kms {
   struct server *server;
   const struct desktop_host *host;
-  struct wl_event_source *events, *seat_events;
+  struct wl_event_source *events, *seat_events, *hotplug, *reprobe;
+  struct udev_monitor *monitor;
   struct libseat *session;
   struct direct_input *input;
   const char *path;
@@ -153,11 +155,17 @@ static bool enable_output(struct kms *kms) {
   struct server *server = kms->server;
   if (fcntl(kms->fd, F_SETFD, FD_CLOEXEC) < 0) return false;
   struct kms_path paths[MAX_HEADS];
-  unsigned count = kms_discover(kms->fd, paths);
-  if (!count) {
+  int found = kms_discover(kms->fd, true, paths);
+  if (!found && kms->started && kms->session) {
+    output_layout(server, NULL, 0);
+    repaint(server);
+    return true;
+  }
+  if (found <= 0) {
     fprintf(stderr, "KMS needs connected outputs with compatible inactive CRTCs\n");
     return false;
   }
+  unsigned count = (unsigned)found;
   uint64_t monotonic = 0;
   if (drmGetCap(kms->fd, DRM_CAP_TIMESTAMP_MONOTONIC, &monotonic) || !monotonic ||
       (!kms->started && !init_presentation(server, CLOCK_MONOTONIC))) return false;
@@ -239,10 +247,7 @@ static void disable_seat(struct libseat *session, void *data) {
   if (libseat_disable_seat(session) < 0) kms->server->failed = 1;
 }
 
-static bool dispatch_session(struct kms *kms) {
-  // Reopen after dispatch returns. The old descriptor can be revoked
-  // during a seat switch and cannot be reused on the next enable.
-  if (libseat_dispatch(kms->session, 0) < 0 || kms->server->failed) return false;
+static bool open_card(struct kms *kms) {
   if (!kms->requested || kms->fd >= 0) return true;
   kms->device_id = libseat_open_device(kms->session, kms->path, &kms->fd);
   if (kms->device_id < 0) {
@@ -255,11 +260,69 @@ static bool dispatch_session(struct kms *kms) {
 static int seat_event(int fd, uint32_t mask, void *data) {
   struct kms *kms = data;
   if (fd != libseat_get_fd(kms->session) || (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) ||
-      !dispatch_session(kms)) {
+      libseat_dispatch(kms->session, 0) < 0 || kms->server->failed || !open_card(kms)) {
     kms->server->failed = 1;
     wl_display_terminate(kms->server->display);
   }
   return 0;
+}
+
+static bool unchanged(struct kms *kms, const struct kms_path *paths, unsigned count) {
+  if (count != kms->count) return false;
+  for (unsigned i = 0; i < count; i++) {
+    const struct kms_path *before = &kms->outputs[i].path;
+    if (before->connector != paths[i].connector || before->crtc != paths[i].crtc ||
+        before->mode.width != paths[i].mode.width || before->mode.height != paths[i].mode.height ||
+        before->mode.refresh_mhz != paths[i].mode.refresh_mhz) return false;
+  }
+  return true;
+}
+
+static int reprobe(void *data) {
+  struct kms *kms = data;
+  if (!kms->requested || kms->fd < 0) return 0;
+  // Probe without changing the active controllers. Reacquire a fresh
+  // descriptor only when the layout actually changes, so outstanding
+  // events from the previous configuration cannot target the new one.
+  struct kms_path paths[MAX_HEADS];
+  int count = kms_discover(kms->fd, false, paths);
+  if (count >= 0 && unchanged(kms, paths, (unsigned)count)) return 0;
+  disable_output(kms);
+  if (kms->server->failed || !open_card(kms)) {
+    kms->server->failed = 1;
+    wl_display_terminate(kms->server->display);
+  }
+  return 0;
+}
+
+static int changed(int fd, uint32_t mask, void *data) {
+  struct kms *kms = data;
+  if (fd == udev_monitor_get_fd(kms->monitor) && !(mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP))) {
+    struct udev_device *device = udev_monitor_receive_device(kms->monitor);
+    if (!device) return 0;
+    const char *path = udev_device_get_devnode(device);
+    const char *hotplug = udev_device_get_property_value(device, "HOTPLUG");
+    bool ours = path && !strcmp(path, kms->path) && hotplug && !strcmp(hotplug, "1");
+    udev_device_unref(device);
+    enum { SETTLE_MS = 100 };
+    if (!ours || wl_event_source_timer_update(kms->reprobe, SETTLE_MS) == 0) return 0;
+  }
+  kms->server->failed = 1;
+  wl_display_terminate(kms->server->display);
+  return 0;
+}
+
+static bool watch_connectors(struct kms *kms) {
+  struct udev *udev = udev_new();
+  if (!udev) return false;
+  kms->monitor = udev_monitor_new_from_netlink(udev, "udev");
+  udev_unref(udev);
+  if (!kms->monitor || udev_monitor_filter_add_match_subsystem_devtype(kms->monitor, "drm", NULL) < 0 ||
+      udev_monitor_enable_receiving(kms->monitor) < 0) return false;
+  struct wl_event_loop *loop = wl_display_get_event_loop(kms->server->display);
+  kms->reprobe = wl_event_loop_add_timer(loop, reprobe, kms);
+  kms->hotplug = wl_event_loop_add_fd(loop, udev_monitor_get_fd(kms->monitor), WL_EVENT_READABLE, changed, kms);
+  return kms->hotplug && kms->reprobe;
 }
 
 static bool start(struct server *server) {
@@ -274,12 +337,16 @@ static bool start(struct server *server) {
   if (fd < 0) return false;
   kms->seat_events = wl_event_loop_add_fd(wl_display_get_event_loop(server->display),
                                            fd, WL_EVENT_READABLE, seat_event, kms);
-  return kms->seat_events && dispatch_session(kms);
+  return kms->seat_events && watch_connectors(kms) && libseat_dispatch(kms->session, 0) >= 0 &&
+         !server->failed && open_card(kms);
 }
 
 static void finish(struct server *server) {
   struct kms *kms = server->backend->data;
   if (kms->seat_events) wl_event_source_remove(kms->seat_events);
+  if (kms->reprobe) wl_event_source_remove(kms->reprobe);
+  if (kms->hotplug) wl_event_source_remove(kms->hotplug);
+  if (kms->monitor) udev_monitor_unref(kms->monitor);
   disable_output(kms);
   if (kms->session && libseat_close_seat(kms->session) < 0) server->failed = 1;
   seat_finish(server->seat);

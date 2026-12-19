@@ -43,6 +43,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   if (client->dual && !strcmp(interface, "wl_output")) {
     assert(client->head_count < 2);
     struct test_output *head = &client->heads[client->head_count++];
+    head->global = name;
     head->output = observe_output(registry, name, version, head);
   }
   if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version, client->interactive ? &client->window : NULL);
@@ -54,6 +55,16 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     client->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
   if (!strcmp(interface, "xdg_wm_base"))
     client->shell = wl_registry_bind(registry, name, &xdg_wm_base_interface, client->interactive ? 6 : 1);
+}
+
+static void removed(void *data, struct wl_registry *registry, uint32_t name) {
+  struct client *client = data;
+  if (!client->dual || !client->head_count) return;
+  struct test_output *head = &client->heads[client->head_count - 1];
+  if (head->global != name) return;
+  printf("removed %s\n", head->name);
+  wl_output_release(head->output);
+  client->head_count--;
 }
 
 static void bounds(void *data, struct xdg_toplevel *top, int32_t width, int32_t height) {
@@ -216,7 +227,7 @@ int main(int argc, char **argv) {
   struct wl_display *display = wl_display_connect(getenv("WAYLAND_DISPLAY"));
   assert(display);
   struct wl_registry *registry = wl_display_get_registry(display);
-  const struct wl_registry_listener globals = {.global = global};
+  const struct wl_registry_listener globals = {.global = global, .global_remove = removed};
   wl_registry_add_listener(registry, &globals, &client);
   assert(wl_display_roundtrip(display) >= 0);
   assert(client.compositor && client.shm && client.shell);
