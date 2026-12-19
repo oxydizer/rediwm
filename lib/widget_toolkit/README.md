@@ -24,6 +24,11 @@ const toolkit = b.dependency("widget_toolkit", .{ .target = target, .optimize = 
 exe.root_module.addImport("widget_toolkit", toolkit.module("widget_toolkit"));
 ```
 
+`ScrollViewport` takes the content and visible extents along one axis, both
+excluding padding. Use `clampOffset` after layout or movement and `reveal`
+to bring a content-relative interval into view. The host owns the offset,
+input routing, and animation.
+
 Use `@import("widget_toolkit")` for `Rect` and `dialog_footer`. Pin a revision:
 the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.
