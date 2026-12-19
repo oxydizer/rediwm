@@ -185,7 +185,7 @@ struct surface {
   struct wl_resource *xrole;
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;
-  bool xwayland;
+  bool xwayland, x_unmanaged;
   bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
   struct wl_resource *lock_surface;
   struct output_head *lock_head;
@@ -218,7 +218,7 @@ bool pixel_mapping(enum wl_output_transform transform, int width, int height,
 bool resolve_geometry(struct surface *surface, struct update *update);
 bool init_subcompositor(struct server *server);
 static inline bool is_window(const struct surface *surface) {
-  return surface->top || surface->xwindow;
+  return surface->top || (surface->xwindow && !surface->x_unmanaged);
 }
 
 #ifdef REDIWM_NATIVE_XWAYLAND

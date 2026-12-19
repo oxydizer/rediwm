@@ -135,6 +135,12 @@ static void sync_lock(struct seat *seat) {
   focus(seat, seat->active && seat->keymap >= 0 ? seat->selected : NULL);
 }
 
+// The X server handles keyboard grabs for its menus. Pointer delivery
+// to an override-redirect window must not replace the managed selection.
+static bool selectable(struct surface *surface) {
+  return !surface->x_unmanaged && layer_accepts_focus(surface);
+}
+
 static void sync_focus(struct seat *seat) {
   touch_sync(&seat->touch);
   if (seat->server->locker) return sync_lock(seat);
@@ -154,7 +160,7 @@ static void sync_focus(struct seat *seat) {
   desktop_motion(seat->server, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
                  seat->inside && !popup && !seat->hover && !seat->panel_hover && (!seat->buttons || seat->desktop_grab));
   // Selection survives parent keyboard leave, but never child unmap.
-  if (!mapped(seat->selected) || !layer_accepts_focus(seat->selected)) seat->selected = NULL;
+  if (!mapped(seat->selected) || !selectable(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
   if (seat->server->pending_focus) {
     struct surface *surface;
@@ -199,7 +205,7 @@ bool seat_touch_focus(struct seat *seat, struct surface *target) {
     return false;
   }
   if (!target) return false;
-  if (!layer_accepts_focus(target->root)) return true;
+  if (!selectable(target->root)) return true;
   seat->server->desktop_selected = false;
   seat->selected = target->root;
   sync_focus(seat);
@@ -426,7 +432,7 @@ void seat_button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
   if (pressed) {
     if (!seat->buttons) {
       seat->desktop_grab = !seat->server->locker && seat->server->desktop_input && seat->inside && !seat->hover;
-      if ((seat->hover && layer_accepts_focus(seat->hover->root)) || seat->desktop_grab) {
+      if ((seat->hover && selectable(seat->hover->root)) || seat->desktop_grab) {
         seat->server->desktop_selected = seat->desktop_grab;
         seat->selected = seat->hover ? seat->hover->root : NULL;
         sync_focus(seat);

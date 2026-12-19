@@ -31,6 +31,10 @@ struct surface *window_modal(struct surface *surface) {
 void window_refresh(struct server *server) {
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
+    if (surface->x_unmanaged) {
+      map_content(surface);
+      continue;
+    }
     if (!is_window(surface) || !surface->map_id) continue;
     bool visible = window_visible(surface);
     if (!visible) popup_close_children(surface);
@@ -90,7 +94,7 @@ void window_parent(struct wl_client *client, struct wl_resource *resource, struc
 void window_unparent(struct surface *surface) {
   if (!surface->map_id && !surface->owner) return;
   struct server *server = surface->server;
-  if (surface->owner && server->focused_window == surface->map_id)
+  if (surface->map_id && surface->owner && server->focused_window == surface->map_id)
     server->pending_focus = surface->owner->map_id;
   struct surface *child;
   wl_list_for_each(child, &server->surfaces, link)

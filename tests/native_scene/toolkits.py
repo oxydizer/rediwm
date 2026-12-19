@@ -129,18 +129,47 @@ def x11_command(sockets, fixture):
            "--setenv", "XDG_RUNTIME_DIR", "/tmp", sys.executable, "/tmp/client.py"]
 
 
-def x11_dialogs(ipc, identity, root, launch, sockets, listener):
+def start_gtk_x11(ui, identity, root, launch, sockets, name):
     from desktop import window_ids
     from desktop_zoom import wait_for
-    from ui_driver import UIDriver
-    ui = UIDriver(ipc)
-    fixture = Path(__file__).resolve().parents[1] / "xwayland_gtk_dialog_client.py"
-    wait_for(lambda: not window_ids(ui, identity), "previous X window still on the taskbar")
+    wait_for(lambda: not window_ids(ui, identity), "previous X window remained on taskbar")
+    fixture = Path(__file__).resolve().parents[1] / name
     gtk, owner = start_window(ui, identity, launch, x11_command(sockets, fixture),
                               GDK_BACKEND="x11", XDG_DATA_DIRS="/usr/share", GSETTINGS_BACKEND="memory",
                               DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/no-session-bus",
                               GTK_A11Y="none", NO_AT_BRIDGE="1")
     gtk.expect("created")
+    return gtk, owner
+
+
+def x11_menu(ipc, identity, root, launch, sockets, listener):
+    from desktop import window_ids
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    gtk, owner = start_gtk_x11(ui, identity, root, launch, sockets, "xwayland_gtk_client.py")
+    owner_id = listener.expect("mapped GtkXwaylandFixture").split()[2]
+    first = len(listener.events)
+    for _ in range(2):
+        ipc.key_down_up(68)  # F10 opens the GTK menu from its owner.
+        gtk.expect("menu-mapped")
+        ipc.wait_for_frame()
+        assert window_ids(ui, identity) == {owner}, "GTK popup received its own taskbar entry"
+        ipc.key_down_up(1)
+        gtk.expect("menu-hidden")
+    gtk.process.stdin.write("quit\n")
+    gtk.process.stdin.flush()
+    assert gtk.process.wait(timeout=5) == 0
+    listener.expect(f"closed {owner_id}")
+    assert all(line.split()[2] == owner_id for line in listener.events[first:] if line.startswith("mapped ")), listener.events
+    print("Native GTK menu passed: keyboard opening, Escape, reopening and window list isolation")
+
+
+def x11_dialogs(ipc, identity, root, launch, sockets, listener):
+    from desktop import window_ids
+    from desktop_zoom import wait_for
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    gtk, owner = start_gtk_x11(ui, identity, root, launch, sockets, "xwayland_gtk_dialog_client.py")
     owner_id = listener.expect("mapped GtkXwaylandDialogFixture").split()[2]
 
     def command(value, expected):

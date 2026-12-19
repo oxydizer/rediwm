@@ -99,7 +99,7 @@ void map_content(struct surface *surface) {
   // A newly created child remains detached until its parent's commit,
   // even when its own buffer has already been applied in desync mode.
   bool attached = (surface->layer && surface->layer->head && surface->layer->current.initialized) ||
-      is_window(surface) || surface->lock_head || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
+      surface->top || surface->xwindow || surface->lock_head || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
   bool enabled = surface->base && surface->visual.buffer->image && attached && !surface->minimized;
   if (enabled && !surface->map_id && is_window(surface)) {
     surface->map_id = ++surface->server->newest_window;

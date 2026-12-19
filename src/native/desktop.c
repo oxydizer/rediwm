@@ -290,7 +290,7 @@ void desktop_order(struct server *server) {
   wl_list_for_each_reverse(node, &server->scene->tree.children, link) {
     if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
     struct surface *surface = node->data;
-    if (surface && (surface->drag_role || surface->layer)) continue;
+    if (surface && (surface->drag_role || surface->layer || surface->x_unmanaged)) continue;
     if (surface && is_window(surface)) {
       struct surface *owner = window_owner(surface);
       struct rediwm_snap area = output_area(owner, true);

@@ -232,7 +232,13 @@ taskbar entry. Focus changes synchronize X stacking with the scene.
 Changing the transient hint can detach or regroup a live dialog. An
 unmapped owner leaves its surviving dialog available for independent use.
 
-The clipboard checks use scale one, a disposable X listener and SHM. XFixes tracks text ownership for CLIPBOARD and PRIMARY separately.
+The X server's MapNotify determines whether each mapping uses
+override-redirect. Unmanaged popups receive pointer events without
+replacing the managed selection or entering the window list, taskbar
+or keyboard switcher. The X server handles keyboard grabs for menus.
+
+The clipboard checks use scale one, a disposable X listener and SHM.
+XFixes tracks text ownership for CLIPBOARD and PRIMARY separately.
 An X11 owner must hold Xwayland focus at copy time. The focused Wayland
 recipient can paste later. X11 requests for Wayland text require Xwayland
 focus at read time. These are limits between the two display systems.
@@ -242,7 +248,7 @@ The bridge transfers UTF-8 with nonblocking descriptors, accepts incremental
 X11 replies, and limits each selection to one pending conversion, five
 seconds and the smaller of the app-kit clipboard limit and X server request
 capacity. It does not persist content. Arbitrary
-MIME types, cross-protocol drags, override-redirect policy,
+MIME types, cross-protocol drags,
 high DPI and broader driver coverage remain open.
 
 The accelerated check selected the Intel render node both alone and

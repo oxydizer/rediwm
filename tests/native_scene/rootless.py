@@ -18,6 +18,37 @@ def build_client(root):
     return client
 
 
+def popup_input(ipc, identity, send, observer, listener, owner_id):
+    from desktop import window_ids
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    owner, = window_ids(ui, identity)
+    send("popup")
+    _, x, y, width, height = observer.expect("popup-geometry").split()
+    dx, dy = int(width) // 2, int(height) // 2
+    ipc.wait_for("window_geometry_settled", window_id=identity)
+    box = ipc.get_window_debug(identity)["client_box"]
+    # Check X root to nested output translation at the center of the
+    # fixture's undecorated black popup, over the white owner.
+    px, py = box["x"] + int(x) + dx, box["y"] + int(y) + dy
+    wait_for(lambda: ipc.sample_pixels(px, py)["pixels"] == [0xff000000], "X11 popup did not paint")
+    ipc.move_cursor(px, py)
+    ipc.click()
+    observer.expect(f"popup-button-press 1 {dx} {dy}")
+    observer.expect(f"popup-button-release 1 {dx} {dy}")
+    ipc.key_down_up(30)
+    observer.expect("key-press 38")
+    assert window_ids(ui, identity) == {owner}, "override-redirect popup received a taskbar entry"
+    send("close-popup")
+    wait_for(lambda: ipc.sample_pixels(px, py)["pixels"] == [0xffffffff], "popup left stale pixels")
+    # The title update provides a barrier for the independent observer.
+    start = len(listener.events)
+    send("title AfterPopup")
+    listener.expect(f"mapped XwaylandFixture {owner_id} AfterPopup")
+    assert all(line.split()[2] == owner_id for line in listener.events[start:] if line.startswith("mapped ")), listener.events
+    print("Native X11 popup passed: pixels, XCB click, owner keyboard focus and taskbar isolation")
+
+
 def exercise(root, launch, command, ipc, app, child, out):
     client = build_client(root)
     with ExitStack() as stack:
@@ -52,7 +83,6 @@ def exercise(root, launch, command, ipc, app, child, out):
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
     ipc.wait_for("window_geometry_settled", window_id=identity)
-    box = ipc.get_window_debug(identity)["client_box"]
     listener = Observer(launch([compile_listener(root, out)], WAYLAND_DISPLAY=child))
     listener.expect("watching")
     with socket.socket(socket.AF_UNIX) as connection:
@@ -65,10 +95,15 @@ def exercise(root, launch, command, ipc, app, child, out):
         observer.process.stdin.write(command + "\n")
         observer.process.stdin.flush()
 
-    def click_window():
+    def click_window(geometry="55 45 130 94", remap=False):
         # Check X11 coordinate conversion against the latest ConfigureNotify.
-        send("configure 55 45 130 94")
-        _, x, y, width, height = observer.expect("configure 55 45 130 94").split()
+        send("configure " + geometry)
+        _, x, y, width, height = observer.expect("configure " + geometry).split()
+        if remap:
+            send("map")
+            observer.expect("mapped")
+        ipc.wait_for("window_geometry_settled", window_id=identity)
+        box = ipc.get_window_debug(identity)["client_box"]
         dx, dy = int(width) // 2, int(height) // 2
         px, py = box["x"] + int(x) + dx, box["y"] + int(y) + dy
         wait_for(lambda: ipc.sample_pixels(px, py, 1, 1)["pixels"] == [0xffffffff],
@@ -77,8 +112,9 @@ def exercise(root, launch, command, ipc, app, child, out):
         ipc.click()
         observer.expect(f"button-press 1 {dx} {dy}")
         observer.expect(f"button-release 1 {dx} {dy}")
-        ipc.key_down_up(30)
-        observer.expect("key-press 38")  # evdev A plus the X11 keycode offset
+        if not remap:
+            ipc.key_down_up(30)
+            observer.expect("key-press 38")  # evdev A plus the X11 keycode offset
 
     mapped = listener.expect("mapped XwaylandFixture")
     assert mapped.endswith(" X11 Fixture"), mapped
@@ -89,20 +125,32 @@ def exercise(root, launch, command, ipc, app, child, out):
     send("unmap")
     observer.expect("unmapped")
     listener.expect(f"closed {initial}")
-    send("configure 40 40 120 90")
-    observer.expect("configure 40 40 120 90")
+    # The same XID can change its role between maps. Verify actual X
+    # pointer delivery using the new ConfigureNotify geometry.
+    from desktop import window_ids
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    wait_for(lambda: not window_ids(ui, identity), "unmapped owner remained on taskbar")
+    send("override 1")
+    click_window("40 40 120 90", remap=True)
+    assert not window_ids(ui, identity), "unmanaged XID reached the taskbar"
+    send("unmap")
+    observer.expect("unmapped")
+    send("override 0")
     send("map")
     observer.expect("mapped")
     remapped = listener.expect("mapped XwaylandFixture").split()[2]
     assert remapped != initial
     click_window()
+    popup_input(ipc, identity, send, observer, listener, remapped)
     ipc.key(56, True)
     ipc.key_down_up(62)
     ipc.key(56, False)
     observer.expect("close")
     assert observer.process.wait(timeout=5) == 0
     listener.expect(f"closed {remapped}")
-    from toolkits import x11_dialogs, x11_selections
+    from toolkits import x11_dialogs, x11_menu, x11_selections
+    x11_menu(ipc, identity, root, launch, sockets, listener)
     x11_dialogs(ipc, identity, root, launch, sockets, listener)
     x11_selections(ipc, identity, root, launch, child, sockets)
     bridge.terminate()

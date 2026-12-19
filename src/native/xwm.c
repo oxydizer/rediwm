@@ -25,7 +25,7 @@ struct xwm {
 struct xwindow {
   struct wl_list link;
   xcb_window_t id, transient_for;
-  bool modal;
+  bool modal, mapped, override_redirect;
   uint64_t serial;
   struct surface *surface;
   int x, y;
@@ -39,13 +39,16 @@ static struct xwindow *find(struct xwm *wm, xcb_window_t id) {
 }
 
 static void detach(struct xwindow *window) {
+  window->mapped = false;
   window->serial = 0;
   struct surface *surface = window->surface;
   if (!surface) return;
   window_unparent(surface);
   window->surface = NULL;
   surface->xwindow = NULL;
-  surface->map_id = 0;
+  surface->x_unmanaged = false;
+  surface->map_id = surface->last_active = 0;
+  surface->minimized = false;
   rediwm_node_set_enabled(&surface->tree->node, false);
   desktop_windows_changed(surface->server);
   repaint(surface->server);
@@ -65,12 +68,13 @@ void xwm_forget(struct surface *surface) {
     surface->xwindow->surface = NULL;
     surface->xwindow->serial = 0;
     surface->xwindow = NULL;
+    surface->x_unmanaged = false;
   }
 }
 
 static void metadata(struct xwindow *window) {
   struct surface *surface = window->surface;
-  if (!surface) return;
+  if (!surface || surface->x_unmanaged) return;
   free(surface->title);
   free(surface->app_id);
   surface->title = strdup(window->title ? window->title : "X11");
@@ -86,6 +90,7 @@ static bool update_owner(struct xwm *wm, struct xwindow *window) {
   struct xwindow *parent = find(wm, window->transient_for);
   struct surface *previous = surface->owner;
   if (!window_set_owner(surface, parent ? parent->surface : NULL)) return false;
+  if (surface->x_unmanaged && previous != surface->owner) map_content(surface);
   return previous != surface->owner;
 }
 
@@ -170,9 +175,11 @@ static void position(struct xwindow *window) {
 }
 
 static void attach(struct xwindow *window, struct surface *surface) {
-  if (window->surface || surface->xwindow) return;
+  if (!window->mapped || window->surface || surface->xwindow) return;
   window->surface = surface;
   surface->xwindow = window;
+  surface->x_unmanaged = window->override_redirect;
+  if (surface->x_unmanaged) update_owner(surface->server->xwm, window);
   surface->modal = window->modal;
   metadata(window);
   position(window);
@@ -216,6 +223,19 @@ void xwm_close(struct surface *surface) {
   xcb_flush(wm->connection);
 }
 
+// Resolve the role from each map, including windows that changed
+// override-redirect while unmapped and therefore bypass MapRequest.
+static void associate_mapped(struct xwm *wm, struct xwindow *window) {
+  if (!window->mapped || !window->serial || window->surface) return;
+  struct surface *surface;
+  wl_list_for_each(surface, &wm->server->surfaces, link) {
+    if (surface->xserial != window->serial || !surface->base) continue;
+    attach(window, surface);
+    repaint(wm->server);
+    return;
+  }
+}
+
 static void event(struct xwm *wm, xcb_generic_event_t *raw) {
   xcb_connection_t *connection = wm->connection;
   struct xwindow *window;
@@ -240,6 +260,16 @@ static void event(struct xwm *wm, xcb_generic_event_t *raw) {
       property(wm, window, XCB_ATOM_WM_NAME);
       property(wm, window, XCB_ATOM_WM_CLASS);
       xcb_map_window(connection, window->id);
+      break;
+    }
+    case XCB_MAP_NOTIFY: {
+      xcb_map_notify_event_t *map = (void *)raw;
+      window = find(wm, map->window);
+      if (!window) return;
+      window->mapped = true;
+      window->override_redirect = map->override_redirect;
+      if (window->override_redirect) property(wm, window, XCB_ATOM_WM_TRANSIENT_FOR);
+      associate_mapped(wm, window);
       break;
     }
     case XCB_PROPERTY_NOTIFY: {
@@ -279,14 +309,7 @@ static void event(struct xwm *wm, xcb_generic_event_t *raw) {
         return modal_state(wm, window, message->data.data32[0]);
       if (message->type != wm->serial || window->surface) return;
       window->serial = message->data.data32[0] | ((uint64_t)message->data.data32[1] << 32);
-      if (!window->serial) return;
-      struct surface *surface;
-      wl_list_for_each(surface, &wm->server->surfaces, link) {
-        if (surface->xserial != window->serial || !surface->base) continue;
-        attach(window, surface);
-        repaint(wm->server);
-        break;
-      }
+      associate_mapped(wm, window);
       break;
     }
     case XCB_UNMAP_NOTIFY:
