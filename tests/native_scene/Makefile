@@ -45,6 +45,7 @@ readback:
 		dir=../../zig-out/native-$$api; \
 		$(MAKE) renderer=$$api out=$$dir smoke; \
 		python3 smoke.py $$dir --readback $$api; \
+		if [ "$$api" = gles ]; then python3 smoke.py $$dir --readback gles --reject-bgra; fi; \
 		python3 smoke.py $$dir --readback $$api --fail-readback; \
 	done
 

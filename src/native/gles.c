@@ -6,6 +6,7 @@
 #include <GLES2/gl2ext.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "gles.h"
 #include "texture_mapping.h"
 #include "dmabuf.h"
@@ -21,7 +22,7 @@ struct graphics {
   uint32_t *readback;
   size_t capacity;
   int width, height;
-  bool disabled;
+  bool disabled, pack_rows, read_bgra;
 };
 
 static void report(const char *message) {
@@ -96,6 +97,10 @@ struct graphics *gles_start(struct server *server) {
   glDisable(GL_DITHER);
   if (glGetError() != GL_NO_ERROR) goto failed;
   fprintf(stderr, "native GLES renderer: %s\n", glGetString(GL_RENDERER));
+  const char *extensions = (const char *)glGetString(GL_EXTENSIONS);
+  graphics->read_bgra = extensions && strstr(extensions, "GL_EXT_read_format_bgra");
+  const char *version = (const char *)glGetString(GL_VERSION);
+  graphics->pack_rows = version && !strncmp(version, "OpenGL ES 3.", 12);
   graphics->formats = dma_start(server, graphics->display);
   return graphics;
 failed:
@@ -165,12 +170,15 @@ static bool paint(struct graphics *graphics, const struct scene_draw *draw) {
 }
 
 static bool read_pixels(pixman_image_t *image, struct rediwm_snap area, struct graphics *graphics) {
-  // Row zero is at GL's bottom edge both on upload and readback. GLES2
-  // packs rows tightly, so a partial-width read needs separate storage.
+  // The private context uses a zero pack row length outside readback.
+  // On little-endian hosts BGRA bytes already form Pixman ARGB words.
   int stride = pixman_image_get_stride(image) / 4;
   uint32_t *dest = pixman_image_get_data(image) + area.y * stride + area.x;
   uint32_t *packed = dest;
-  if (area.width != stride && area.height > 1) {
+  bool partial = area.width != stride && area.height > 1;
+  bool bgra = graphics && graphics->read_bgra;
+  bool strided = partial && bgra && graphics->pack_rows;
+  if (partial && !strided) {
     if (!graphics) return false;
     size_t count = (size_t)area.width * area.height;
     if (count > graphics->capacity) {
@@ -181,8 +189,23 @@ static bool read_pixels(pixman_image_t *image, struct rediwm_snap area, struct g
     }
     packed = graphics->readback;
   }
-  glReadPixels(area.x, area.y, area.width, area.height, GL_RGBA, GL_UNSIGNED_BYTE, packed);
-  if (glGetError() != GL_NO_ERROR) return false;
+  if (strided) glPixelStorei(GL_PACK_ROW_LENGTH_NV, stride);
+  glReadPixels(area.x, area.y, area.width, area.height, bgra ? GL_BGRA_EXT : GL_RGBA, GL_UNSIGNED_BYTE, packed);
+  if (strided) glPixelStorei(GL_PACK_ROW_LENGTH_NV, 0);
+  GLenum error = glGetError();
+  // Some drivers advertise BGRA but restrict the format/type pair on
+  // this attachment. Retry once using the portable GLES pair.
+  if (bgra && (error == GL_INVALID_OPERATION || error == GL_INVALID_ENUM)) {
+    graphics->read_bgra = false;
+    return read_pixels(image, area, graphics);
+  }
+  if (error != GL_NO_ERROR) return false;
+  if (bgra) {
+    if (packed != dest)
+      for (int y = 0; y < area.height; y++)
+        memcpy(dest + y * stride, packed + y * area.width, area.width * sizeof *dest);
+    return true;
+  }
   for (int y = 0; y < area.height; y++) {
     for (int x = 0; x < area.width; x++) {
       const uint8_t *rgba = (const uint8_t *)&packed[y * area.width + x];

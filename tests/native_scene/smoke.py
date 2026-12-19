@@ -99,6 +99,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         environment = dict(env, WAYLAND_DEBUG="client") if debug else env
         if measuring:
             environment = dict(env, LD_PRELOAD=str(library))
+            if "--reject-bgra" in sys.argv:
+                environment["REDIWM_TEST_REJECT_BGRA"] = "1"
             if "--fail-readback" in sys.argv:
                 environment["REDIWM_TEST_READBACK_FAIL"] = "1"
         process = stack.enter_context(subprocess.Popen(

@@ -6,9 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
 #include <vulkan/vulkan.h>
 
 static bool fail;
+static bool rejected_bgra;
 
 static void measure(const char *api, int x, int y, unsigned width, unsigned height) {
   fprintf(stderr, "readback %s %d %d %u %u\n", api, x, y, width, height);
@@ -17,6 +19,11 @@ static void measure(const char *api, int x, int y, unsigned width, unsigned heig
 
 void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels) {
   PFNGLREADPIXELSPROC read_pixels = (PFNGLREADPIXELSPROC)dlsym(RTLD_NEXT, "glReadPixels");
+  if (format == GL_BGRA_EXT && getenv("REDIWM_TEST_REJECT_BGRA")) {
+    rejected_bgra = true;
+    fprintf(stderr, "rejected BGRA\n");
+    return;
+  }
   measure("gles", x, y, width, height);
   read_pixels(x, y, width, height, format, type, pixels);
 }
@@ -24,6 +31,10 @@ void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format
 GLenum glGetError(void) {
   PFNGLGETERRORPROC get_error = (PFNGLGETERRORPROC)dlsym(RTLD_NEXT, "glGetError");
   GLenum result = get_error();
+  if (rejected_bgra) {
+    rejected_bgra = false;
+    return GL_INVALID_OPERATION;
+  }
   if (!fail) return result;
   fail = false;
   return GL_OUT_OF_MEMORY;

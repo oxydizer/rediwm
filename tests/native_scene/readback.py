@@ -12,6 +12,7 @@ def build(runtime):
 
 def verify(trace, api, failure):
     messages = trace.read_text()
+    assert messages.count("rejected BGRA") <= 1, messages[-1000:]
     areas = [tuple(map(int, line.split()[2:])) for line in messages.splitlines()
              if line.startswith(f"readback {api} ")]
     full = (0, 0, 320, 240)
