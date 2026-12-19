@@ -135,9 +135,7 @@ static void focus(struct seat *seat, struct surface *target) {
   seat->focus = target;
   seat->input_count = seat->input_next = 0;
   clipboard_focus(&seat->clipboard, target ? wl_resource_get_client(target->base) : NULL);
-  seat->server->focused_window = target ? target->root->map_id : 0;
-  if (target) window_owner(target->root)->last_active = target->root->map_id;
-  desktop_windows_changed(seat->server);
+  window_focus(seat->server, target);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);
 }

@@ -174,6 +174,7 @@ def exercise_taskbar(ipc, identity, client):
     assert chip["enabled"] and chip["rect"]["w"] > 0 and chip["rect"]["h"] > 0, chip
     ui.client_click(identity, chip["id"])
     client.expect("blur")
+    client.expect("inactive")
     box = ipc.get_window_debug(identity)["client_box"]
 
     def visible():
@@ -182,6 +183,7 @@ def exercise_taskbar(ipc, identity, client):
 
     wait_for(lambda: not visible(), "minimized window still covered the desktop")
     ui.client_click(identity, chip["id"])
+    client.expect("active")
     client.expect("focus 0")
     wait_for(visible, "taskbar did not restore the window")
     ui.client_click(identity, chip["id"])

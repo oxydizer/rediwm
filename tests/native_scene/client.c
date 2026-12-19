@@ -79,6 +79,11 @@ static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t he
     printf("configure %d %d %s\n", width, height, mode);
     wp_viewport_set_destination(client->window.viewport, width, height);
     client->window.commit = true;
+  } else if (client->observe && client->configs >= 3) {
+    assert(!width && !height);
+    assert(!states->size || (states->size == sizeof(uint32_t) &&
+           *(uint32_t *)states->data == XDG_TOPLEVEL_STATE_ACTIVATED));
+    puts(states->size ? "active" : "inactive");
   } else if (client->configs % 3 == 1) {
     // The fixture requests maximize and restore before each initial attach.
     assert(width > 0 && height > 0 && states->size == sizeof(uint32_t));

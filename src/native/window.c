@@ -13,14 +13,46 @@ static void configure(struct surface *surface, struct rediwm_snap box, uint32_t 
   entry->edges = edges;
   entry->state = state;
   entry->box = box;
-  struct wl_array states = {.size = state ? sizeof state : 0, .data = &state};
   if (surface->popup.resource) {
     surface->popup.configured = box;
     xdg_popup_send_configure(surface->popup.resource, box.x, box.y, box.width, box.height);
-  } else
+  } else {
+    uint32_t flags[2];
+    size_t count = 0;
+    if (state) flags[count++] = state;
+    if (surface->map_id && surface->map_id == surface->server->focused_window)
+      flags[count++] = XDG_TOPLEVEL_STATE_ACTIVATED;
+    struct wl_array states = {.size = count * sizeof flags[0], .data = flags};
     xdg_toplevel_send_configure(surface->top, box.width, box.height, &states);
+  }
   xdg_surface_send_configure(surface->role, entry->serial);
   if (surface->phase == INITIAL) surface->phase = CONFIGURED;
+}
+
+// A client can skip a configure and acknowledge just the newest serial.
+// Preserve any outstanding size and placement across a focus transition.
+static void activation_configure(struct surface *surface) {
+  struct window_configure request = surface->pending_window.ack;
+  size_t count = surface->serials.size / sizeof request;
+  if (count) request = ((struct window_configure *)surface->serials.data)[count - 1];
+  if (request.serial)
+    return configure(surface, request.box, request.edges, request.state);
+  if (surface->maximized || surface->fullscreen) return window_configure(surface);
+  configure(surface, (struct rediwm_snap){0}, 0, 0);
+}
+
+void window_focus(struct server *server, struct surface *target) {
+  uint64_t previous = server->focused_window;
+  uint64_t next = target ? target->root->map_id : 0;
+  if (next == previous) return;
+  server->focused_window = next;
+  if (target) window_owner(target->root)->last_active = next;
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (!surface->base || !surface->top || !surface->map_id) continue;
+    if (surface->map_id == next || surface->map_id == previous) activation_configure(surface);
+  }
+  desktop_windows_changed(server);
 }
 
 void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {

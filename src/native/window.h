@@ -31,6 +31,7 @@ void window_unparent(struct surface *);
 void window_place_dialog(struct surface *);
 void window_refresh(struct server *);
 void window_raise(struct surface *);
+void window_focus(struct server *, struct surface *);
 void window_close(struct surface *);
 bool window_fullscreen(const struct surface *surface);
 void window_configure(struct surface *surface);
