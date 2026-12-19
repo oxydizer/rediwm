@@ -121,6 +121,7 @@ static bool apply(struct surface *surface, struct update *update) {
   update->image = NULL;
   surface->width = update->width;
   surface->height = update->height;
+  surface->matrix = update->matrix;
   if (surface->image && !pixman_image_set_transform(surface->image, &update->matrix))
     wl_resource_post_no_memory(surface->base);
   dirty |= surface->opacity != update->opacity;

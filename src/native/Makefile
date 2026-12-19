@@ -1,5 +1,10 @@
 # Independent of the desktop build graph and its dependency discovery.
+.DEFAULT_GOAL := all
+renderer ?= pixman
 out := ../../zig-out/native-scene
+ifeq ($(renderer),gles)
+out := ../../zig-out/native-gles
+endif
 protocols := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 stable := $(protocols)/stable
 xdg := $(stable)/xdg-shell/xdg-shell.xml
@@ -8,6 +13,15 @@ libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
 native_objects := $(addprefix $(out)/,server.o tree.o pixels.o viewport.o presentation.o)
 protocol_objects := $(addprefix $(out)/,xdg.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+ifeq ($(renderer),gles)
+libs += egl glesv2
+native_objects += $(out)/gles.o
+$(out)/server.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
+$(out)/server.o $(out)/gles.o: gles.h
+$(out)/gles.o: ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
+$(out)/gles_sources.h $(out)/draw_uniforms.h &: ../../tools/scene_shaders.py $(wildcard ../shaders/*.glsl ../shaders/*.def ../shaders/spirv/*.spv) | $(out)
+	python3 ../../tools/scene_shaders.py embed $(out)
+endif
 common := $(native_objects) $(protocol_objects)
 .PHONY: all
 all: $(server)
@@ -20,7 +34,7 @@ $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-serve
 $(out)/server.o: $(out)/xdg-server.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
 $(native_objects): $(out)/%.o: %.c server.h ../surface_layout.h Makefile
-	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
 $(protocol_objects): $(out)/%.o: $(out)/%.c
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags wayland-server) -c $< -o $@
@@ -40,6 +54,10 @@ $(eval $(call protocol,viewporter,$(viewporter)))
 $(eval $(call protocol,single-pixel-buffer,$(protocols)/staging/single-pixel-buffer/single-pixel-buffer-v1.xml))
 $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-modifier-v1.xml))
 
+.PHONY: gles
+gles:
+	$(MAKE) renderer=gles all nested
+
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
@@ -48,4 +66,4 @@ $(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../plat
 
 $(out)/nested.o: $(out)/xdg-client.h $(out)/presentation-protocol-client.h
 $(out)/nested.o $(out)/seat.o: $(out)/%.o: %.c server.h ../surface_layout.h seat.h Makefile
-	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@

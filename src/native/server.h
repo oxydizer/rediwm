@@ -12,6 +12,7 @@ struct server {
   char path[128], temporary[128];
   int failed;
   struct nested *nested;
+  struct graphics *graphics;
   struct seat *seat;
   void (*sync_focus)(struct seat *);
   bool (*publish)(struct server *);
@@ -57,6 +58,8 @@ struct surface {
   int32_t dx, dy;
   int64_t x, y;
   pixman_image_t *image, *latest;
+  struct surface_layout layout;
+  pixman_transform_t matrix;
   int width, height; // Logical extents shared by drawing and picking.
   int32_t pending_scale, pending_transform;
   struct wl_resource *viewport, *alpha_modifier;
@@ -85,6 +88,7 @@ struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
 void destroy_request(struct wl_client *client, struct wl_resource *resource);
 bool init_pixels(struct server *server);
 pixman_image_t *snapshot(struct wl_client *client, struct wl_resource *resource);
+uint16_t opacity_mask(uint32_t opacity);
 void apply_opacity(struct surface *surface, uint32_t opacity);
 
 bool init_presentation(struct server *server, uint32_t clock);

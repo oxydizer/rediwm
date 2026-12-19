@@ -71,6 +71,23 @@ with intermediate repaints coalesced in Pixman. Parent events and blocked
 writes share the child event loop. Window close, SIGINT and SIGTERM exit
 cleanly. Loss of the parent connection exits with an error.
 
+## Opt-in EGL/GLES rendering
+
+`make -C src/native gles` builds both executables in
+`zig-out/native-gles/`. Use the same private socket arguments as above.
+This variant adds EGL, GLESv2 and Python 3 for the shared shader generator.
+It opens a private surfaceless EGL display and logs the selected GL renderer.
+A software GL driver is possible. An unsupported display or upload format,
+shader failure or failed frame switches the process to Pixman. The ordinary
+`native-scene` targets have no GL dependency.
+
+The native GL path uses RediWM's shaped shader, compiler and uniform cache.
+It uploads each owned SHM image once, draws the committed stack with the
+same crop and sampling transform as Pixman, and reads back an ARGB frame
+for the snapshot or parent SHM buffer. It requires little-endian BGRA
+texture uploads. It still copies frames and has no DMA-BUF import, hardware
+presentation or explicit synchronization.
+
 ## Child protocol boundary
 
 * wl_compositor v4, wl_surface v4 and wl_region v1. Creation order stacks

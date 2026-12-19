@@ -22,10 +22,18 @@ def pixels(launch, runtime, child, ipc, box):
         observer.expect(f"done {sequence}")
 
     def color(expected, x=100, y=100):
+        observed = set()
+
         def matches():
             ipc.wait_for_frame()
-            return ipc.sample_pixels(box["x"] + x, box["y"] + y)["pixels"] == [expected]
-        wait_for(matches, f"missing {expected:#x} at {x},{y}", timeout=3)
+            pixel = ipc.sample_pixels(box["x"] + x, box["y"] + y)["pixels"][0]
+            observed.add(hex(pixel))
+            return pixel == expected
+
+        try:
+            wait_for(matches, f"missing {expected:#x} at {x},{y}", timeout=3)
+        except AssertionError as error:
+            raise AssertionError(f"{error}, observed {sorted(observed)}") from error
 
     # The production fixture maps a 160x100 child over a blue 320x240 root.
     color(0xffff0000)

@@ -251,6 +251,14 @@ linked libraries and disposable runtime and supplies a private /dev. The
 headless production parent and test clients run outside this namespace.
 Keep the independent build trace check above for build-time dependencies.
 
+Run `make -C tests/native_scene gles` with the interop prerequisites, EGL
+and GLESv2. It repeats the pixel comparisons, timing probes and real app
+workload and fails on software fallback. Check the logged GL renderer to
+distinguish a hardware context from a software GL implementation.
+`make -C tests/native_scene gles-fallback` also runs the nested GLES
+executable without vendor drivers in the isolated filesystem, then checks
+for a successful Pixman fallback with the same app workload.
+
 Production keeps wlroots transforms, buffer lifetime, damage and pacing.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
 (headless GLES2 with a render node) for production coverage.

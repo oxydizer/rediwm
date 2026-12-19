@@ -23,3 +23,23 @@ isolated: nested
 .PHONY: interop
 interop: nested
 	python3 outer.py $(out) --interop
+
+# Keep the GLES builds out of the Pixman output directory. Check diagnostics
+# so an automatic software fallback cannot pass the renderer comparison.
+.PHONY: gles
+gles:
+	@set -eu; log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	if ! $(MAKE) renderer=gles out=../../zig-out/native-gles interop >"$$log" 2>&1; then \
+		tail -60 "$$log"; exit 1; \
+	fi; \
+	grep -E 'native GLES|passed:' "$$log"; \
+	grep -q '^native GLES renderer:' "$$log" && ! grep -q 'using Pixman' "$$log"
+
+.PHONY: gles-fallback
+gles-fallback: gles
+	@set -eu; log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	if ! python3 outer.py ../../zig-out/native-gles --isolated --interop >"$$log" 2>&1; then \
+		tail -60 "$$log"; exit 1; \
+	fi; \
+	grep -E 'native GLES|passed:' "$$log"; \
+	grep -q '^native GLES unavailable .*using Pixman' "$$log"

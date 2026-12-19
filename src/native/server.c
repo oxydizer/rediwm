@@ -1,4 +1,4 @@
-// Single Pixman output.
+// One virtual output with a shared layout for the native renderers.
 #define _POSIX_C_SOURCE 200809L
 #include <signal.h>
 #include <stdio.h>
@@ -9,6 +9,9 @@
 #include <time.h>
 #include "xdg-server.h"
 #include "server.h"
+#ifdef REDIWM_NATIVE_GLES
+#include "gles.h"
+#endif
 
 extern uint32_t frame_time_ms(void);
 
@@ -64,7 +67,7 @@ static void membership(struct surface *surface, bool visible) {
 
 // Bottom to top in creation order. Intersect before converting coordinates
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
-static void draw(struct surface *surface) {
+static void layout_surface(struct surface *surface) {
   int width = surface->width, height = surface->height;
   int right = pixman_image_get_width(surface->server->output);
   int bottom = pixman_image_get_height(surface->server->output);
@@ -78,11 +81,23 @@ static void draw(struct surface *surface) {
   struct surface_layout layout = {0, 0, width, height, width, height};
   pixman_region32_t opaque;
   pixman_region32_init(&opaque);
-  if (surface->opacity && surface_layout_apply(&layout, crop, &opaque))
-    pixman_image_composite32(PIXMAN_OP_OVER, surface->image, surface->mask, surface->server->output,
-                             layout.x, layout.y, 0, 0, x + crop.x, y + crop.y,
-                             layout.dest_width, layout.dest_height);
+  bool valid = surface_layout_apply(&layout, crop, &opaque);
   pixman_region32_fini(&opaque);
+  surface->layout = valid ? layout : (struct surface_layout){0};
+}
+
+static void software_frame(struct server *server) {
+  uint32_t *pixels = pixman_image_get_data(server->output);
+  int count = pixman_image_get_width(server->output) * pixman_image_get_height(server->output);
+  for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
+  struct surface *surface;
+  wl_list_for_each(surface, &server->stack, stack_link) {
+    if (!surface->on_output || !surface->opacity) continue;
+    const struct surface_layout *layout = &surface->layout;
+    pixman_image_composite32(PIXMAN_OP_OVER, surface->image, surface->mask, server->output,
+                             layout->x, layout->y, 0, 0, surface->x + (int)layout->x,
+                             surface->y + (int)layout->y, layout->dest_width, layout->dest_height);
+  }
 }
 
 static bool publish(struct server *server) {
@@ -100,14 +115,15 @@ static bool publish(struct server *server) {
 
 void repaint(struct server *server) {
   if (server->failed || !server->publish) return;
-  uint32_t *pixels = pixman_image_get_data(server->output);
-  int count = pixman_image_get_width(server->output) * pixman_image_get_height(server->output);
-  for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
   struct surface *surface;
   tree_stack(server);
   wl_list_for_each(surface, &server->surfaces, link)
     if (!surface->root) membership(surface, false);
-  wl_list_for_each(surface, &server->stack, stack_link) draw(surface);
+  wl_list_for_each(surface, &server->stack, stack_link) layout_surface(surface);
+#ifdef REDIWM_NATIVE_GLES
+  if (!gles_frame(server))
+#endif
+    software_frame(server);
   if (server->sync_focus) server->sync_focus(server->seat);
   if (!server->publish(server)) {
     perror("publish native output");
@@ -538,6 +554,9 @@ int run_server(const char *socket, struct nested *nested,
     fprintf(stderr, "cannot initialize native output\n");
     server.failed = 1;
   } else {
+#ifdef REDIWM_NATIVE_GLES
+    server.graphics = gles_start();
+#endif
     if (nested) {
       if (!start(&server)) {
         fprintf(stderr, "cannot start nested output\n");
@@ -550,6 +569,9 @@ int run_server(const char *socket, struct nested *nested,
     if (!server.failed) wl_display_run(server.display);
     server.publish = NULL; // Suppress repaints while destroying clients.
     wl_display_destroy_clients(server.display);
+#ifdef REDIWM_NATIVE_GLES
+    gles_finish(server.graphics);
+#endif
     if (nested) finish(nested);
     else unlink(server.path);
   }

@@ -65,11 +65,15 @@ bool init_pixels(struct server *server) {
          wl_global_create(server->display, &wp_alpha_modifier_v1_interface, 1, server, bind_alpha);
 }
 
+uint16_t opacity_mask(uint32_t opacity) {
+  return ((uint64_t)opacity * UINT16_MAX + UINT32_MAX / 2) / UINT32_MAX;
+}
+
 void apply_opacity(struct surface *surface, uint32_t opacity) {
   if (surface->opacity == opacity) return;
   pixman_image_t *mask = NULL;
   if (opacity && opacity != UINT32_MAX) {
-    pixman_color_t color = {.alpha = ((uint64_t)opacity * UINT16_MAX + UINT32_MAX / 2) / UINT32_MAX};
+    pixman_color_t color = {.alpha = opacity_mask(opacity)};
     mask = pixman_image_create_solid_fill(&color);
     if (!mask) return wl_resource_post_no_memory(surface->base);
   }
