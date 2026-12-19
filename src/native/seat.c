@@ -2,22 +2,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <wayland-client.h>
-#include <wayland-server-protocol.h>
-#include "seat.h"
+#include "seat_internal.h"
 #include "drag.h"
 #include "desktop.h"
 #include "xdg-client.h"
 #include <math.h>
 
-enum { SEAT_VERSION = 9, WHEEL_STEP = 120 };
+enum { SEAT_VERSION = 9 };
 
 extern void native_resize(int width, int height, double dx, double dy, bool top, bool bottom,
                           bool left, bool right, const struct size_limits *limits, struct rediwm_snap *result);
-
-static bool owns(struct wl_resource *device, struct surface *target) {
-  return target && target->base && wl_resource_get_client(device) == wl_resource_get_client(target->base);
-}
 
 static uint32_t serial(struct seat *seat) {
   return wl_display_next_serial(seat->server->display);
@@ -58,11 +52,6 @@ static struct surface *grab_root(struct seat *seat) {
   if (!popup) return NULL;
   while (popup->popup.parent && popup->popup.parent->popup.grabbed) popup = popup->popup.parent;
   return popup;
-}
-
-static void frame(struct wl_resource *resource) {
-  if (wl_resource_get_version(resource) >= WL_POINTER_FRAME_SINCE_VERSION)
-    wl_pointer_send_frame(resource);
 }
 
 static void pointer_enter(struct seat *seat, struct wl_resource *resource, uint32_t event) {
@@ -262,7 +251,7 @@ static void begin_grab(struct surface *surface, struct wl_resource *binding, uin
   drag(seat);
 }
 
-static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
+void seat_enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                   struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
@@ -274,7 +263,7 @@ static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial
   sync_focus(seat);
 }
 
-static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
+void seat_leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                   struct wl_surface *surface) {
   struct seat *seat = data;
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
@@ -436,76 +425,6 @@ void seat_button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
   sync_focus(seat);
 }
 
-// Keep both axes and their metadata in a single pointer frame. Older
-// parents lack frames and send only the axis value.
-static void pointer_frame(void *data, struct wl_pointer *pointer) {
-  struct seat *seat = data;
-  if (!seat->scrolling) return;
-  seat->scrolling = false;
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &seat->pointers)
-    if (owns(resource, seat->hover)) frame(resource);
-}
-
-static void axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
-  struct seat *seat = data;
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &seat->pointers)
-    if (owns(resource, seat->hover)) wl_pointer_send_axis(resource, time, axis, value);
-  seat->scrolling = true;
-  if (pointer && wl_pointer_get_version(pointer) < WL_POINTER_FRAME_SINCE_VERSION) pointer_frame(seat, pointer);
-}
-
-static void axis_source(void *data, struct wl_pointer *pointer, uint32_t source) {
-  struct seat *seat = data;
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &seat->pointers) {
-    int version = wl_resource_get_version(resource);
-    if (!owns(resource, seat->hover) || version < WL_POINTER_AXIS_SOURCE_SINCE_VERSION) continue;
-    bool legacy = source == WL_POINTER_AXIS_SOURCE_WHEEL_TILT && version < WL_POINTER_AXIS_SOURCE_WHEEL_TILT_SINCE_VERSION;
-    wl_pointer_send_axis_source(resource, legacy ? WL_POINTER_AXIS_SOURCE_WHEEL : source);
-  }
-}
-
-static void axis_stop(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis) {
-  struct seat *seat = data;
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &seat->pointers)
-    if (owns(resource, seat->hover) && wl_resource_get_version(resource) >= WL_POINTER_AXIS_STOP_SINCE_VERSION)
-      wl_pointer_send_axis_stop(resource, time, axis);
-  seat->scrolling = true;
-}
-
-static void axis_direction(void *data, struct wl_pointer *pointer, uint32_t axis, uint32_t direction) {
-  struct seat *seat = data;
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &seat->pointers)
-    if (owns(resource, seat->hover) && wl_resource_get_version(resource) >= WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION)
-      wl_pointer_send_axis_relative_direction(resource, axis, direction);
-}
-
-static void axis_value120(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t value) {
-  struct seat *seat = data;
-  if (!seat->hover || axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL || !value) return;
-  int64_t total = (int64_t)seat->wheel_remainder[axis] + value;
-  int32_t steps = total / WHEEL_STEP;
-  seat->wheel_remainder[axis] = total % WHEEL_STEP;
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &seat->pointers) {
-    if (!owns(resource, seat->hover)) continue;
-    int version = wl_resource_get_version(resource);
-    if (version >= WL_POINTER_AXIS_VALUE120_SINCE_VERSION)
-      wl_pointer_send_axis_value120(resource, axis, value);
-    else if (steps && version >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION)
-      wl_pointer_send_axis_discrete(resource, axis, steps);
-  }
-}
-
-static void axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t steps) {
-  int64_t units = (int64_t)steps * WHEEL_STEP;
-  if (units >= INT32_MIN && units <= INT32_MAX) axis_value120(data, pointer, axis, (int32_t)units);
-}
-
 static void keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int fd, uint32_t size) {
   struct seat *seat = data;
   if (seat->keymap >= 0) close(seat->keymap);
@@ -627,10 +546,6 @@ static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32
       wl_keyboard_send_repeat_info(resource, rate, delay);
 }
 
-const struct wl_pointer_listener seat_pointer_events = {
-    .enter = enter, .leave = leave, .motion = seat_motion, .button = seat_button, .axis = axis,
-    .frame = pointer_frame, .axis_source = axis_source, .axis_stop = axis_stop, .axis_discrete = axis_discrete,
-    .axis_value120 = axis_value120, .axis_relative_direction = axis_direction};
 const struct wl_keyboard_listener seat_keyboard_events = {
     .keymap = keymap, .enter = keyboard_in, .leave = keyboard_out,
     .key = key, .modifiers = modifiers, .repeat_info = repeat};
@@ -644,7 +559,7 @@ static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
       if (seat->pointer) wl_pointer_add_listener(seat->pointer, &seat_pointer_events, seat);
     }
   } else if (seat->pointer) {
-    leave(seat, seat->pointer, 0, NULL);
+    seat_leave(seat, seat->pointer, 0, NULL);
     cursor_pointer(&seat->cursor, NULL);
     if (wl_pointer_get_version(seat->pointer) >= WL_POINTER_RELEASE_SINCE_VERSION)
       wl_pointer_release(seat->pointer);
