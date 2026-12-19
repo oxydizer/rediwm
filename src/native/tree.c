@@ -82,7 +82,7 @@ struct surface *surface_at(struct server *server, wl_fixed_t x, wl_fixed_t y, wl
   if (!rediwm_snap_contains(output, wl_fixed_to_double(x), wl_fixed_to_double(y))) return NULL;
   struct scene_view *view;
   wl_list_for_each_reverse(view, &server->stack, link) {
-    if (!view->on_output) continue;
+    if (!view->outputs) continue;
     if (view->surface) {
       if (view->surface->root == server->drag_icon && server->drag_icon) continue;
       if (surface_local(view->surface, x, y, false, sx, sy)) return view->surface;

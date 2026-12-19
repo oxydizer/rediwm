@@ -17,71 +17,14 @@
 
 extern uint32_t frame_time_ms(void);
 
-static void send_mode(struct server *server, struct wl_resource *output) {
-  wl_output_send_mode(output, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
-      pixman_image_get_width(server->output), pixman_image_get_height(server->output), server->refresh_mhz);
-  if (wl_resource_get_version(output) >= WL_OUTPUT_DONE_SINCE_VERSION)
-    wl_output_send_done(output);
-}
-
-void output_resized(struct server *server) {
-  struct wl_resource *output;
-  wl_resource_for_each(output, &server->output_bindings) send_mode(server, output);
-  struct surface *surface;
-  wl_list_for_each(surface, &server->surfaces, link)
-    if (surface->top && surface->phase != INITIAL && (surface->maximized || surface->fullscreen))
-      window_configure(surface);
-}
-
-static void output_gone(struct wl_resource *resource) {
-  wl_list_remove(wl_resource_get_link(resource));
-}
-
-static void bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
-  static const struct wl_output_interface requests = {.release = destroy_request};
-  struct server *server = data;
-  struct wl_resource *output = wl_resource_create(client, &wl_output_interface, version, id);
-  if (!output) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(output, &requests, server, output_gone);
-  wl_list_insert(&server->output_bindings, wl_resource_get_link(output));
-  wl_output_send_geometry(output, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "RediWM",
-                          server->backend ? server->backend->model : "Headless", WL_OUTPUT_TRANSFORM_NORMAL);
-  if (version >= WL_OUTPUT_NAME_SINCE_VERSION) {
-    wl_output_send_name(output, "NATIVE-1");
-    wl_output_send_description(output, server->backend ? server->backend->description : "RediWM virtual output");
-  }
-  if (version >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(output, 1);
-  send_mode(server, output);
-
-  struct surface *surface;
-  wl_list_for_each(surface, &server->surfaces, link)
-    if (surface->visual.on_output && surface->base && wl_resource_get_client(surface->base) == client)
-      wl_surface_send_enter(surface->base, output);
-}
-
-static void membership(struct scene_view *view, bool visible) {
-  if (view->on_output == visible) return;
-  view->on_output = visible;
-  struct surface *surface = view->surface;
-  if (!surface || !surface->base) return;
-  struct wl_resource *output;
-  wl_resource_for_each(output, &surface->server->output_bindings) {
-    if (wl_resource_get_client(output) != wl_resource_get_client(surface->base)) continue;
-    if (visible) wl_surface_send_enter(surface->base, output);
-    else wl_surface_send_leave(surface->base, output);
-  }
-}
-
 // Bottom to top in creation order. Intersect before converting coordinates
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
 static void layout_view(struct server *server, struct scene_view *view) {
   int width = view->box.width, height = view->box.height;
   int right = pixman_image_get_width(server->output);
   int bottom = pixman_image_get_height(server->output);
-  bool visible = view->box.x > -width && view->box.x < right &&
-                 view->box.y > -height && view->box.y < bottom;
-  membership(view, visible);
-  if (!visible) return;
+  output_membership(view, output_intersections(server, view));
+  if (!view->outputs) return;
   int x = view->box.x, y = view->box.y;
   struct surface_crop crop = {x < 0 ? -x : 0, y < 0 ? -y : 0,
                              x > 0 ? right - x : right, y > 0 ? bottom - y : bottom};
@@ -99,7 +42,7 @@ static void software_frame(struct server *server) {
   for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
   struct scene_view *view;
   wl_list_for_each(view, &server->stack, link) {
-    if (!view->on_output || !view->item.content.opacity) continue;
+    if (!view->outputs || !view->item.content.opacity) continue;
 #ifdef REDIWM_NATIVE_GLES
     if (!gles_materialize(view->buffer->image)) {
       fprintf(stderr, "native DMA-BUF readback failed\n");
@@ -152,7 +95,7 @@ void repaint(struct server *server) {
   if (server->drag_icon) rediwm_node_raise_to_top(&server->drag_icon->tree->node);
   tree_stack(server);
   wl_list_for_each(surface, &server->surfaces, link)
-    if (!surface->root) membership(&surface->visual, false);
+    if (!surface->root) output_membership(&surface->visual, 0);
   struct scene_view *view;
   wl_list_for_each(view, &server->stack, link) layout_view(server, view);
   if (server->sync_focus) server->sync_focus(server->seat);
@@ -176,6 +119,7 @@ static void reset_role(struct surface *surface) {
   surface->phase = INITIAL;
   surface->pending_window = surface->window = (struct window_state){0};
   surface->restore = (struct rediwm_snap){0};
+  surface->fullscreen_head = NULL;
   surface->maximized = surface->fullscreen = surface->minimized = false;
   if (surface->map_id) desktop_windows_changed(surface->server);
   surface->map_id = surface->last_active = 0;
@@ -566,11 +510,11 @@ int run_server(const char *socket, const struct native_output *backend) {
     server.frame_timer = wl_event_loop_add_timer(loop, headless_tick, &server);
   }
   server.scene = rediwm_scene_create(NULL, NULL);
-  server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
-  if (!server.scene || (!backend && !server.frame_timer) || !term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
+  const struct output_mode initial = {.width = WIDTH, .height = HEIGHT};
+  if (!server.scene || (!backend && !server.frame_timer) || !term || !interrupt || wl_display_init_shm(server.display) ||
       (!backend && !init_presentation(&server, CLOCK_MONOTONIC)) ||
       !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
-      !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
+      !output_layout(&server, &initial, 1) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 6, &server, bind_shell) ||
       wl_display_add_socket(server.display, socket)) {

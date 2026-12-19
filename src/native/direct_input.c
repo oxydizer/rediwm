@@ -194,8 +194,8 @@ static void pointer(struct seat *seat, struct libinput_event_pointer *event, enu
       wl_fixed_to_double(seat->x) + libinput_event_pointer_get_dx(event);
   double y = absolute ? libinput_event_pointer_get_absolute_y_transformed(event, height) :
       wl_fixed_to_double(seat->y) + libinput_event_pointer_get_dy(event);
-  seat_motion(seat, NULL, time, wl_fixed_from_double(fmin(fmax(0, x), width - 1)),
-                              wl_fixed_from_double(fmin(fmax(0, y), height - 1)));
+  output_clamp(seat->server, &x, &y);
+  seat_motion(seat, NULL, time, wl_fixed_from_double(x), wl_fixed_from_double(y));
   repaint(seat->server);
 }
 

@@ -13,6 +13,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
         "native/popup.c",        "native/popup.h",
+        "native/output.c",       "native/output.h",
         "native/window.c",       "native/window.h",
         "native/Makefile",       "native/server.c",
         "native/server.h",       "native/tree.c",

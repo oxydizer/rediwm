@@ -118,7 +118,7 @@ static bool submit(struct kms *kms) {
     kms->enabled = true;
     return true;
   }
-  if (!sample_feedback(server, &kms->feedback)) return false;
+  if (!sample_feedback(server, &kms->feedback, 0)) return false;
   if (drmModePageFlip(kms->fd, kms->crtc, buffer->fb, DRM_MODE_PAGE_FLIP_EVENT, kms)) {
     discard_samples(&kms->feedback, false);
     return false;
@@ -145,7 +145,7 @@ static void flipped(int fd, unsigned sequence, unsigned seconds, unsigned usec, 
   kms->front = 1 - kms->front;
   kms->pending = false;
   kms->sequence += (uint32_t)(sequence - (uint32_t)kms->sequence);
-  uint32_t interval = server->refresh_mhz ? 1000000000000ULL / server->refresh_mhz : 0;
+  uint32_t interval = server->heads[0].mode.refresh_mhz ? 1000000000000ULL / server->heads[0].mode.refresh_mhz : 0;
   presented(server, &kms->feedback, 0, seconds, usec * 1000, interval, kms->sequence >> 32,
             sequence, WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
   if (!server->render_idle && !kms->dirty) frame_ready(server);
@@ -173,11 +173,9 @@ static bool enable_output(struct kms *kms) {
   uint64_t monotonic = 0;
   if (drmGetCap(kms->fd, DRM_CAP_TIMESTAMP_MONOTONIC, &monotonic) || !monotonic ||
       (!kms->started && !init_presentation(server, CLOCK_MONOTONIC))) return false;
-  server->refresh_mhz = refresh_mhz(&kms->mode);
-  pixman_image_t *output = pixman_image_create_bits(PIXMAN_a8r8g8b8, kms->mode.hdisplay, kms->mode.vdisplay, NULL, 0);
-  if (!output) return false;
-  pixman_image_unref(server->output);
-  server->output = output;
+  const struct output_mode mode = {.width = kms->mode.hdisplay, .height = kms->mode.vdisplay,
+                                   .refresh_mhz = refresh_mhz(&kms->mode)};
+  if (!output_layout(server, &mode, 1)) return false;
   if (!allocate(kms, &kms->buffers[0]) || !allocate(kms, &kms->buffers[1])) return false;
   kms->events = wl_event_loop_add_fd(wl_display_get_event_loop(server->display), kms->fd,
                                       WL_EVENT_READABLE, dispatch, kms);

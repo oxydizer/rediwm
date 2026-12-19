@@ -218,7 +218,7 @@ bool gles_frame(struct server *server) {
   glClear(GL_COLOR_BUFFER_BIT);
   struct scene_view *view;
   wl_list_for_each(view, &server->stack, link) {
-    if (!view->on_output || !view->item.content.opacity) continue;
+    if (!view->outputs || !view->item.content.opacity) continue;
     if (!paint(&graphics->shaped, view)) goto failed;
   }
 

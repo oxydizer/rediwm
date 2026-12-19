@@ -1,6 +1,7 @@
 #pragma once
 #include "../surface_layout.h"
 #include "popup.h"
+#include "output.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
@@ -22,7 +23,8 @@ struct server {
   char path[128], temporary[128];
   int failed;
   const struct native_output *backend;
-  int refresh_mhz;
+  struct output_head heads[MAX_HEADS];
+  unsigned head_count;
   struct graphics *graphics;
   struct desktop *desktop;
   const struct desktop_host *desktop_input;
@@ -42,7 +44,6 @@ struct server {
   uint32_t presentation_clock;
 };
 
-void output_resized(struct server *server);
 void ready(struct server *server);
 void repaint(struct server *server);
 int run_server(const char *socket, const struct native_output *backend);
@@ -74,7 +75,8 @@ struct scene_view {
   struct rediwm_snap box;
   struct surface_layout layout;
   pixman_image_t *mask;
-  bool on_output;
+  uint32_t outputs;
+  unsigned primary;
 };
 
 struct surface {
@@ -104,6 +106,7 @@ struct surface {
   struct window_state pending_window, window;
   struct rediwm_snap restore;
   bool maximized, fullscreen, minimized;
+  struct output_head *fullscreen_head;
   int32_t dx, dy;
   pixman_image_t *latest;
   int32_t pending_scale, pending_transform;
@@ -145,7 +148,7 @@ void apply_opacity(struct surface *surface, uint32_t opacity);
 bool init_presentation(struct server *server, uint32_t clock);
 void discard_feedback(struct wl_list *list);
 void discard_samples(struct wl_list *list, bool resubmitting);
-bool sample_feedback(struct server *server, struct wl_list *list);
+bool sample_feedback(struct server *server, struct wl_list *list, unsigned head);
 void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi, uint32_t seconds_lo,
                uint32_t ns, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags);
 void snapshot_presented(struct server *server);

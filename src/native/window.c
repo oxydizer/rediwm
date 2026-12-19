@@ -200,10 +200,8 @@ static void advertise_actions(struct surface *surface) {
     xdg_toplevel_send_wm_capabilities(surface->top, &supported);
   }
   if (version >= XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION) {
-    struct rediwm_snap area = surface->server->work_area;
-    pixman_image_t *output = surface->server->output;
-    xdg_toplevel_send_configure_bounds(surface->top, area.width ? area.width : pixman_image_get_width(output),
-                                      area.height ? area.height : pixman_image_get_height(output));
+    struct rediwm_snap area = output_area(surface->owner ? surface->owner : surface, false);
+    xdg_toplevel_send_configure_bounds(surface->top, area.width, area.height);
   }
 }
 
@@ -213,12 +211,7 @@ void window_configure(struct surface *surface) {
   uint32_t state = surface->fullscreen ? XDG_TOPLEVEL_STATE_FULLSCREEN :
                    surface->maximized ? XDG_TOPLEVEL_STATE_MAXIMIZED : 0;
   struct rediwm_snap box = surface->restore;
-  if (surface->maximized && !surface->fullscreen && surface->server->work_area.width) {
-    box = surface->server->work_area;
-  } else if (state) {
-    pixman_image_t *output = surface->server->output;
-    box = (struct rediwm_snap){0, 0, pixman_image_get_width(output), pixman_image_get_height(output)};
-  }
+  if (state) box = output_area(surface, surface->fullscreen);
   configure(surface, box, 0, state);
 }
 
@@ -240,9 +233,13 @@ static void unmaximize(struct wl_client *client, struct wl_resource *resource) {
   set_mode(resource, false, false);
 }
 static void fullscreen(struct wl_client *client, struct wl_resource *resource, struct wl_resource *output) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  surface->fullscreen_head = output ? wl_resource_get_user_data(output) : NULL;
   set_mode(resource, true, true);
 }
 static void unfullscreen(struct wl_client *client, struct wl_resource *resource) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  surface->fullscreen_head = NULL;
   set_mode(resource, true, false);
 }
 static void menu(struct wl_client *client, struct wl_resource *resource,

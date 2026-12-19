@@ -17,6 +17,7 @@ struct feedback {
 struct sample {
   struct wl_list submission, update;
   struct feedback *feedback;
+  unsigned head;
 };
 
 static void drop_sample(struct sample *sample) {
@@ -99,16 +100,17 @@ void discard_samples(struct wl_list *list, bool resubmitting) {
   }
 }
 
-bool sample_feedback(struct server *server, struct wl_list *list) {
+bool sample_feedback(struct server *server, struct wl_list *list, unsigned head) {
   wl_list_init(list);
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
     if (wl_list_empty(&surface->feedback)) continue;
-    if (!surface->visual.on_output || !surface->visual.item.content.opacity) {
+    if (!surface->visual.outputs || !surface->visual.item.content.opacity) {
       discard_feedback(&surface->feedback);
       continue;
     }
     struct wl_resource *resource;
+    if (surface->visual.primary != head) continue;
     wl_resource_for_each(resource, &surface->feedback) {
       struct sample *sample = malloc(sizeof *sample);
       if (!sample) {
@@ -116,6 +118,7 @@ bool sample_feedback(struct server *server, struct wl_list *list) {
         discard_samples(list, false);
         return false;
       }
+      sample->head = head;
       sample->feedback = wl_resource_get_user_data(resource);
       wl_list_insert(&sample->feedback->samples, &sample->update);
       wl_list_insert(list->prev, &sample->submission);
@@ -130,7 +133,8 @@ void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi,
     struct sample *sample = wl_container_of(list->next, sample, submission);
     struct wl_resource *resource = sample->feedback->resource, *output;
     wl_resource_for_each(output, &server->output_bindings)
-      if (wl_resource_get_client(output) == wl_resource_get_client(resource))
+      if (wl_resource_get_user_data(output) == &server->heads[sample->head] &&
+          wl_resource_get_client(output) == wl_resource_get_client(resource))
         wp_presentation_feedback_send_sync_output(resource, output);
     // Both output paths still copy the composed image.
     wp_presentation_feedback_send_presented(resource, seconds_hi, seconds_lo, ns, refresh,
@@ -141,7 +145,7 @@ void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi,
 
 void snapshot_presented(struct server *server) {
   struct wl_list list;
-  if (!sample_feedback(server, &list) || wl_list_empty(&list)) return;
+  if (!sample_feedback(server, &list, 0) || wl_list_empty(&list)) return;
   // Atomic snapshot publication has no scanout counter or guaranteed refresh.
   const uint64_t ns_per_second = 1000000000;
   uint64_t time = frame_time_ns(), seconds = time / ns_per_second;

@@ -147,10 +147,7 @@ static struct rediwm_snap parent_origin(struct surface *parent, const struct pos
 
 struct rediwm_snap popup_placement(struct surface *surface) {
   struct surface *parent = surface->popup.parent;
-  struct server *server = surface->server;
-  struct rediwm_snap area = server->work_area;
-  if (!area.width || (parent->root && window_fullscreen(parent->root)))
-    area = (struct rediwm_snap){0, 0, pixman_image_get_width(server->output), pixman_image_get_height(server->output)};
+  struct rediwm_snap area = output_area(parent, parent->root && window_fullscreen(parent->root));
   struct positioner *rules = &surface->popup.rules;
   struct rediwm_snap origin = parent_origin(parent, rules);
   struct rediwm_snap box = {.width = rules->width, .height = rules->height};

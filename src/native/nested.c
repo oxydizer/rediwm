@@ -152,7 +152,7 @@ static bool submit_feedback(struct server *server) {
     .sync_output = sync_output, .presented = parent_presented, .discarded = parent_discarded};
   struct nested *nested = server->backend->data;
   struct wl_list pending;
-  if (!sample_feedback(server, &pending)) return false;
+  if (!sample_feedback(server, &pending, 0)) return false;
   if (wl_list_empty(&pending)) return true;
   struct submission *submission = calloc(1, sizeof *submission);
   if (!submission) {
@@ -314,15 +314,8 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
     return;
   }
   bool resized = width != desired_width || height != desired_height;
-  if (resized) {
-    pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, desired_width, desired_height, NULL, 0);
-    if (!image) {
-      fail(server);
-      return;
-    }
-    pixman_image_unref(server->output);
-    server->output = image;
-  }
+  const struct output_mode mode = {.width = desired_width, .height = desired_height};
+  if (resized && !output_layout(server, &mode, 1)) return fail(server);
   xdg_surface_ack_configure(role, serial);
   bool initial = !nested->configured;
   nested->configured = true;

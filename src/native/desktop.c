@@ -44,7 +44,9 @@ static bool update(struct desktop *desktop, bool wake, bool *changed) {
   int delay = 0;
   struct panel_box panel = {0};
   int panel_delay = 0;
-  bool bar_dirty = host->panel_step(host->context, width, height, server->windows_revision, &panel, &panel_delay);
+  struct rediwm_snap primary = server->heads[0].box;
+  bool bar_dirty = host->panel_step(host->context, primary.width, primary.height,
+                                    server->windows_revision, &panel, &panel_delay);
   server->work_area = (struct rediwm_snap){panel.work_x, panel.work_y, panel.work_width, panel.work_height};
   bool dirty = host->step(host->context, width, height, wake, &delay);
   if (panel_delay > 0 && (!delay || delay > panel_delay)) delay = panel_delay;
@@ -216,7 +218,11 @@ void desktop_order(struct server *server) {
     if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
     struct surface *surface = node->data;
     if (surface && surface->drag_role) continue;
-    if (surface && surface->top && window_fullscreen(window_owner(surface))) visible = false;
+    if (surface && surface->top) {
+      struct surface *owner = window_owner(surface);
+      if (output_area(owner, true).x != server->heads[0].box.x) continue;
+      if (window_fullscreen(owner)) visible = false;
+    }
     break;
   }
   desktop->host->panel_visibility(desktop->host->context, visible);

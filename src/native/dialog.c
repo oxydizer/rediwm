@@ -102,9 +102,7 @@ void window_place_dialog(struct surface *surface) {
   struct surface *owner = surface->owner;
   if (!surface->fullscreen && !surface->maximized) {
     struct rediwm_snap parent = window_bounds(owner), box = window_bounds(surface);
-    struct rediwm_snap area = server->work_area;
-    if (!area.width) area = (struct rediwm_snap){0, 0, pixman_image_get_width(server->output),
-                                               pixman_image_get_height(server->output)};
+    struct rediwm_snap area = output_area(owner, window_fullscreen(owner));
     int64_t x = center(parent.x, parent.width, box.width, area.x, area.width);
     int64_t y = center(parent.y, parent.height, box.height, area.y, area.height);
     rediwm_node_set_position(&surface->tree->node,
