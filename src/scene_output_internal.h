@@ -121,6 +121,10 @@ struct rediwm_output_renderer {
         bool linear;
     } panorama_wallpaper;
 };
+static inline bool scene_desktop_layer(const struct rediwm_node *node, const struct rediwm_node *const *layers) {
+    while (node->parent && node->parent->node.parent) node = &node->parent->node;
+    return node == layers[0] || node == layers[1] || node == layers[2];
+}
 // Stage 3 parity deliberately retains the legacy layout snap, then snaps
 // output-scaled edges. Removing that first snap is a geometry change, not a
 // renderer switch. No view node position/size is consulted here.

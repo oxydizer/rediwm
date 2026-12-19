@@ -1,17 +1,24 @@
-// State transitions for a `.stepper` widget: a "− value +" row where the
-// two end zones are buttons and the middle is a plain label (see paint.zig's
-// `paintStepper` for the matching draw geometry — `button_width` must stay
-// in sync with it).
+//! RediWM sizing, widget state and callbacks for the numeric stepper.
+const stepper = @import("widget_toolkit").stepper;
 const std = @import("std");
 const layout = @import("../layout.zig");
 const Widget = layout.Widget;
 
-const button_width: f32 = 28;
+pub const button_width: f32 = 28;
+
+pub fn geometry(widget: *const Widget) stepper.Layout {
+    return stepper.Layout.init(.{
+        .x = widget.computed_x,
+        .y = widget.computed_y,
+        .w = widget.computed_width,
+        .h = widget.computed_height,
+    }, button_width);
+}
 
 pub fn changeBy(widget: *Widget, delta: f32) void {
     switch (widget.kind) {
         .stepper => |*data| {
-            const value = std.math.clamp(data.value + delta, data.min, data.max);
+            const value = stepper.changeBy(data.value, delta, data.min, data.max);
             if (value == data.value) return;
             data.value = value;
             widget.markDirty();
@@ -28,11 +35,10 @@ pub fn clickAt(widget: *Widget, pointer_x: f32) void {
         .stepper => |data| data,
         else => return,
     };
-    const rel = pointer_x - widget.computed_x;
-    if (rel < button_width) {
-        changeBy(widget, -data.step);
-    } else if (rel >= widget.computed_width - button_width) {
-        changeBy(widget, data.step);
+    switch (geometry(widget).targetAt(pointer_x)) {
+        .minus => changeBy(widget, -data.step),
+        .plus => changeBy(widget, data.step),
+        .label => {},
     }
 }
 

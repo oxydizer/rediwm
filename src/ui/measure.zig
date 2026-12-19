@@ -22,7 +22,7 @@ const slider_height: f32 = 12;
 const swatch_size: f32 = 24;
 const segmented_pad_x: f32 = 12;
 const segmented_pad_y: f32 = 8;
-const stepper_button_width: f32 = 28;
+const stepper_button_width = @import("widgets/stepper.zig").button_width;
 const stepper_value_width: f32 = 56;
 const stepper_height: f32 = 28;
 

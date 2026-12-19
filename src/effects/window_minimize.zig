@@ -24,8 +24,6 @@ duration: f32,
 last_tick: i64 = -1,
 bounds: wlr.Box,
 
-extern fn rediwm_output_snapshot(renderer: *@import("../scene_output.zig").Renderer, projection: *@import("../projection.zig").Projection, output: *@import("../scene_outputs.zig").SceneOutput, root: *sn.Node, box: wlr.Box, scale: f32, buffer: *wlr.Buffer, fence: ?*@import("../explicit_sync.zig").ReadFence, dest: *sn.Buffer) bool;
-
 pub fn cancelAll(server: *Server) void {
     while (server.minimize_ribbons) |self| remove(&server.minimize_ribbons, self);
 }
@@ -67,24 +65,6 @@ pub fn start(top: *Top) void {
 fn create(top: *Top, preset: ribbon.Preset) !void {
     const server = top.server;
     const output = top.currentOutput() orelse return error.NoOutput;
-    const out = server.scene_outputs.get(output.wlr_output) orelse return error.NoOutput;
-    const origin = top.frameWorld(0, 0);
-    const corner = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
-    const top_left = server.world.toLayout(origin.x, origin.y);
-    const bottom_right = server.world.toLayout(corner.x, corner.y);
-    const box: wlr.Box = .{ .x = @intFromFloat(@round(top_left.x)), .y = @intFromFloat(@round(top_left.y)), .width = @intFromFloat(@round(bottom_right.x) - @round(top_left.x)), .height = @intFromFloat(@round(bottom_right.y) - @round(top_left.y)) };
-    if (box.width <= 0 or box.height <= 0) return error.NoGeometry;
-    // At most 8 Mi pixels per snapshot; oversized windows use a smaller raster.
-    const area = @as(f32, @floatFromInt(box.width)) * @as(f32, @floatFromInt(box.height));
-    const scale = @min(output.wlr_output.scale, @sqrt(8 * 1024 * 1024 / area));
-    const width: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.width)) * scale))));
-    const height: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.height)) * scale))));
-    const formats = server.renderer.getTextureFormats(server.renderer.render_buffer_caps) orelse return error.NoFormat;
-    const format = formats.get(0x34325241) orelse return error.NoFormat;
-    const swapchain = try wlr.Swapchain.create(server.allocator, width, height, @constCast(format));
-    defer swapchain.destroy();
-    const buffer = try swapchain.acquire();
-    defer buffer.unlock();
     const self = try gpa.create(Self);
     errdefer gpa.destroy(self);
     const tree = try server.nodes.tree.createSceneTree();
@@ -95,11 +75,39 @@ fn create(top: *Top, preset: ribbon.Preset) !void {
     const node = mesh_scene.create(tree) orelse return error.OutOfMemory;
     node.node.setEnabled(false);
     server.world.syncPresentation();
-    if (!rediwm_output_snapshot(server.output_renderer, server.world.projection, out, &top.frame_tree.node, box, scale, buffer, server.read_fence, node)) return error.SnapshotFailed;
+    const box = try captureWindow(top, output, node);
     self.* = .{ .next = server.minimize_ribbons, .id = top.id, .tree = tree, .node = node, .source = .{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y), .width = @floatFromInt(box.width), .height = @floatFromInt(box.height) }, .target = destination(top, output), .preset = preset, .started = anim.nowMs(), .duration = 720 / anim.speed(), .bounds = box };
     server.minimize_ribbons = self;
     self.update(self.started);
     server.scheduleFrames();
+}
+
+/// Close effects use the last presentation. Syncing after unmap would
+/// capture just the decorations because the client subtree is disabled.
+pub fn captureClosingFrame(top: *Top, tree: *sn.Tree) !*sn.Buffer {
+    const output = top.currentOutput() orelse return error.NoOutput;
+    const picture = try tree.createSceneBuffer(null);
+    errdefer picture.node.destroy();
+    picture.point_accepts_input = Top.ignoreCloseInput;
+    picture.setFilterMode(.bilinear);
+    picture.node.lowerToBottom();
+    _ = try captureWindow(top, output, picture);
+    picture.setDestSize(top.chrome_width, top.chrome_height);
+    return picture;
+}
+
+/// Snapshot the displayed frame into an input-transparent effect node.
+/// The node owns the texture independently of the client and its lifetime.
+pub fn captureWindow(top: *Top, output: *Output, node: *sn.Buffer) !wlr.Box {
+    const server = top.server;
+    const origin = top.frameWorld(0, 0);
+    const corner = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
+    const top_left = server.world.toLayout(origin.x, origin.y);
+    const bottom_right = server.world.toLayout(corner.x, corner.y);
+    const box: wlr.Box = .{ .x = @intFromFloat(@round(top_left.x)), .y = @intFromFloat(@round(top_left.y)), .width = @intFromFloat(@round(bottom_right.x) - @round(top_left.x)), .height = @intFromFloat(@round(bottom_right.y) - @round(top_left.y)) };
+    if (box.width <= 0 or box.height <= 0) return error.NoGeometry;
+    try @import("snapshot.zig").capture(output, node, box, .{ .window = &top.frame_tree.node });
+    return box;
 }
 
 fn destination(top: *Top, output: *Output) ribbon.Point {

@@ -96,12 +96,18 @@ pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
     else
         1.0;
     const lift = toplevel.dragLiftOffset();
-    const x = visualX(toplevel, now_ms) + toplevel.rail.dx + animOffset(toplevel.dodge_x, now_ms) + animOffset(toplevel.switch_x, now_ms) - lift.x;
-    const y = visualY(toplevel, now_ms) + toplevel.rail.dy + animOffset(toplevel.dodge_y, now_ms) + animOffset(toplevel.switch_y, now_ms) - lift.y;
+    const impact = toplevel.motion_fx.shift;
+    const x = visualX(toplevel, now_ms) + toplevel.rail.dx + animOffset(toplevel.dodge_x, now_ms) + animOffset(toplevel.switch_x, now_ms) - lift.x + impact[0];
+    const y = visualY(toplevel, now_ms) + toplevel.rail.dy + animOffset(toplevel.dodge_y, now_ms) + animOffset(toplevel.switch_y, now_ms) - lift.y + impact[1];
     if (toplevel.in_world and !toplevel.closing) {
         const shown = toplevel.switch_leaving or @import("../window_visibility.zig").visible(toplevel);
         toplevel.frame_tree.node.setEnabled(toplevel.server.world.overview.contains(toplevel.id) or
             (shown and !@import("../scroll_tiling.zig").culled(toplevel, x, y) and (pane != .none or toplevel.cameraFocusOpacity() > 0)));
+    }
+    if (toplevel.crt_open) |*opening| {
+        opening.flash.tree.node.setPosition(x, y - impact[1]);
+        opening.flash.tree.node.setEnabled(toplevel.frame_tree.node.enabled);
+        if (opening.hidden) toplevel.frame_tree.node.setEnabled(false);
     }
     const zone = @import("../hybrid_zones.zig").forWindow(toplevel);
     if (!projection.setTreeViewport(&toplevel.frame_tree.node, zone)) {
