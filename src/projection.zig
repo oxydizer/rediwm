@@ -59,6 +59,7 @@ pub const Liquid = extern struct {
     upper: [2]f32,
     lower: [2]f32,
     lift: [2]f32,
+    bow: [2]f32,
     vertical: bool,
 };
 extern fn rediwm_projection_set_liquid(target: *node.Node, flow: ?*const Liquid) bool;

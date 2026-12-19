@@ -298,6 +298,7 @@ static void liquid_shape(struct rediwm_pass_shape *shape, const struct rediwm_li
         data[2][i] = flow->upper[i];
         data[2][2 + i] = flow->lower[i];
         data[3][i] = flow->lift[i];
+        data[3][2 + i] = flow->bow[i];
     }
 }
 

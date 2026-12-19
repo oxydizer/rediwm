@@ -391,6 +391,13 @@ chrome, capture, or retained panel painting. General rules remain in
   on fast flicks. Measure each side's curve along its shortened height.
   The projection limit is 60% to keep the inverse bounded. `braking_impulse`
   controls its outward swing and `recovery_frequency` sets the return rate.
+  Braking also loads a chain of up to four seams, starting at the leading
+  pane in the destination view. Each spring follows the previous one.
+  Both sides of a seam share the displacement in logical pixels, capped
+  by the narrower column. Measure the bow against the full cross extent
+  so different corner lifts cannot split the seam. Stacked or shorter
+  windows move the seam uniformly. The gap and pressure together must
+  stay within the projection's 20% side displacement limit.
   Keep `liquid_point` in `scene_graph.h` and `liquid_source` in
   `shaped.frag.glsl` in sync. Undo side travel before lift. The shader
   maps the whole frame through one basis, including its analytic shadow.

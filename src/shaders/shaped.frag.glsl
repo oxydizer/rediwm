@@ -247,7 +247,8 @@ vec2 liquid_source(vec2 p, out float lift) {
     float v = dot(delta, across) / dot(across, across);
     vec2 t = clamp(v / (1. - liquid[3].xy), 0., 1.);
     t *= t;
-    vec2 edge = mix(liquid[2].xy, liquid[2].zw, t * t);
+    float arch = 4. * max(0., v * (1. - v));
+    vec2 edge = mix(liquid[2].xy, liquid[2].zw, t * t) + liquid[3].zw * (arch * arch);
     float x = (u - edge.x) / (1. + edge.y - edge.x);
     float dx = mix(edge.x, edge.y, clamp(x, 0., 1.));
     lift = mix(liquid[3].x, liquid[3].y, smoothstep(0., 1., x));

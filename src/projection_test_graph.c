@@ -52,12 +52,21 @@ static void test_clean_sync(struct rediwm_scene_outputs *scene) {
   // A peeling corner moves inward while the top still closes the gap.
   // Both the lifted edge and the overhanging shadow must round-trip.
   struct rediwm_liquid flow = {.frame = {0, 0, 40, 30}, .upper = {0, .1f},
-                               .lower = {0, -.1f}, .lift = {0, .55f}};
+                               .lower = {0, -.1f}, .lift = {0, .55f}, .bow = {.075f, -.05f}};
   for (int axis = 0; axis < 2; axis++) {
     flow.vertical = axis != 0;
     assert(rediwm_projection_set_liquid(&frame->node, &flow));
     rediwm_projection_sync(p, 2, 0, 0, 0, 0);
     assert(l->item.content.liquid.frame.width == 40);
+    // The middle of the unlifted side bows inward along either strip axis.
+    x = flow.vertical ? 20 : 0;
+    y = flow.vertical ? 0 : 15;
+    rediwm_projection_motion_point(&frame->node, &x, &y, false);
+    assert(fabs(x - (flow.vertical ? 20 : 3)) < 1e-5);
+    assert(fabs(y - (flow.vertical ? 2.25 : 15)) < 1e-5);
+    rediwm_projection_motion_point(&frame->node, &x, &y, true);
+    assert(fabs(x - (flow.vertical ? 20 : 0)) < 1e-5);
+    assert(fabs(y - (flow.vertical ? 0 : 15)) < 1e-5);
     for (int pad = 0; pad <= 4; pad += 4) {
       x = 40 + pad;
       y = 30 + pad;

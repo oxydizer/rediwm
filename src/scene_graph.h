@@ -405,14 +405,18 @@ static inline struct rediwm_snap rediwm_bend_bounds(struct rediwm_snap box, stru
 // Keep the inverse in shaped.frag.glsl in sync with liquid_point.
 struct rediwm_liquid {
   struct rediwm_snap frame;
-  float upper[2], lower[2], lift[2];
+  float upper[2], lower[2], lift[2], bow[2];
   bool vertical;
 };
 // Measure the bend along the visible side, even when lift has shortened it.
 static inline double liquid_edge(const struct rediwm_liquid *flow, int side, double v) {
   double t = fmin(1, fmax(0, v / (1 - flow->lift[side])));
   t *= t;
-  return flow->upper[side] + t * t * (flow->lower[side] - flow->upper[side]);
+  // The pressure wave shares one height across the seam, even if only
+  // one corner lifts. Both ends of the bow meet the frame tangentially.
+  const double arch = 4 * fmax(0, v * (1 - v));
+  return flow->upper[side] + t * t * (flow->lower[side] - flow->upper[side]) +
+      flow->bow[side] * arch * arch;
 }
 static inline void liquid_point(const struct rediwm_liquid *flow, double *x, double *y, bool inverse) {
   const struct rediwm_snap frame = flow->frame;
@@ -442,7 +446,7 @@ static inline void liquid_point(const struct rediwm_liquid *flow, double *x, dou
 static inline int liquid_side_pad(const struct rediwm_liquid *flow) {
   double along = 0;
   for (int i = 0; i < 2; i++)
-    along = fmax(along, fmax(fabs(flow->upper[i]), fabs(flow->lower[i])));
+    along = fmax(along, fmax(fabs(flow->upper[i]), fabs(flow->lower[i])) + fabs(flow->bow[i]));
   return 2 + (int)ceil(along * (flow->vertical ? flow->frame.height : flow->frame.width));
 }
 static inline int liquid_pad(const struct rediwm_liquid *flow) {
@@ -495,6 +499,7 @@ static inline bool rediwm_content_equal(const struct rediwm_content *a,
           !memcmp(&a->liquid.frame, &b->liquid.frame, sizeof(a->liquid.frame)) &&
           !memcmp(a->liquid.upper, b->liquid.upper, sizeof(a->liquid.upper)) &&
           !memcmp(a->liquid.lower, b->liquid.lower, sizeof(a->liquid.lower)) &&
+          !memcmp(a->liquid.bow, b->liquid.bow, sizeof(a->liquid.bow)) &&
           !memcmp(a->liquid.lift, b->liquid.lift, sizeof(a->liquid.lift)))) &&
          a->bend.span == b->bend.span && (!a->bend.span ||
          (a->bend.pin == b->bend.pin && a->bend.vertical == b->bend.vertical &&

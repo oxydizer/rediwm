@@ -194,7 +194,9 @@ bool rediwm_projection_set_liquid(struct rediwm_node *node, const struct rediwm_
   if (flow) {
     if (flow->frame.width <= 0 || flow->frame.height <= 0) return false;
     for (int i = 0; i < 2; i++)
-      if (!(fabs(flow->upper[i]) <= .2 && fabs(flow->lower[i]) <= .2 && flow->lift[i] >= 0 && flow->lift[i] <= .6f)) return false;
+      if (!(fabs(flow->upper[i]) + fabs(flow->bow[i]) <= .2 &&
+            fabs(flow->lower[i]) + fabs(flow->bow[i]) <= .2 &&
+            flow->lift[i] >= 0 && flow->lift[i] <= .6f)) return false;
   }
   props->liquid = flow ? *flow : (struct rediwm_liquid){0};
   rediwm_node_touch(node);

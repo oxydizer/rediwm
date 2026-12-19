@@ -65,7 +65,7 @@ struct rediwm_pass_shape {
   // Signed half-step in device pixels, then slope and intercept of the
   // subpixel displacement across a cloth band. Zero for rigid shapes.
   float cloth_edge[4];
-  // Frame origin and padding, main/cross basis, upper/lower travel, lift.
+  // Frame origin and padding, main/cross basis, upper/lower travel, lift and bow.
   float liquid[4][4];
   // A polygon instead of the rounded rectangle when `poly_count` is 3 or more:
   // its vertices in device pixels from the box's corner, and `radii` is not used.
