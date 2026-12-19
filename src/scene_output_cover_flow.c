@@ -65,6 +65,7 @@ static bool render_card(struct rediwm_output_renderer *r, struct rediwm_scene_ou
         .radius = {(float)(c->radius / c->capture.width), (float)(c->radius / c->capture.height)},
         .reflection = {mirrored ? flow->reflection : 0, flow->reflection_gap, flow->reflection_depth},
         .opacity = c->opacity,
+        .fold = c->fold,
         .accent = {flow->accent[0], flow->accent[1], flow->accent[2], flow->accent[3] * c->accent},
     };
     scene_output_point(v, a.x, a.top + v0 * a.height, card.corners[0]);

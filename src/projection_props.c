@@ -167,6 +167,62 @@ static bool set_tree_inert(struct wlr_addon_set *set, void **slot, bool inert) {
   return true;
 }
 
+// Chrome and shell windows hit-test in frame coordinates. Use the same
+// layout-pixel bands as picking the client, in both directions.
+void rediwm_projection_motion_point(const struct rediwm_node *node, double *x, double *y, bool inverse) {
+  const struct tree_props *props = node->props;
+  if (!props) return;
+  if (!inverse) {
+    *x *= 1 + props->stretch_x;
+    *y *= 1 + props->stretch_y;
+  }
+  if (props->liquid.frame.width) liquid_point(&props->liquid, x, y, inverse);
+  if (props->bend && props->motion_scale > 0) {
+    const double cross = props->vertical ? *x : *y;
+    const int at = (int)floor(props->cross_origin + cross * props->motion_scale);
+    const double offset = rediwm_bend_offset(props->resolved_bend, at) / props->motion_scale;
+    *(props->vertical ? y : x) += inverse ? -offset : offset;
+  }
+  if (inverse) {
+    *x /= 1 + props->stretch_x;
+    *y /= 1 + props->stretch_y;
+  }
+}
+bool rediwm_projection_set_liquid(struct rediwm_node *node, const struct rediwm_liquid *flow) {
+  struct tree_props *props = tree_props_get(&node->addons, &node->props);
+  if (!props) return false;
+  if (flow) {
+    if (flow->frame.width <= 0 || flow->frame.height <= 0) return false;
+    for (int i = 0; i < 2; i++)
+      if (!(fabs(flow->upper[i]) + fabs(flow->bow[i]) <= .2 &&
+            fabs(flow->lower[i]) + fabs(flow->bow[i]) <= .2 &&
+            flow->lift[i] >= 0 && flow->lift[i] <= .6f)) return false;
+  }
+  props->liquid = flow ? *flow : (struct rediwm_liquid){0};
+  rediwm_node_touch(node);
+  return true;
+}
+bool rediwm_projection_set_tree_motion(struct rediwm_node *node, double sx, double sy,
+                                         const float *bend, double pin, double span, bool vertical) {
+  if (!(sx >= .8 && sx <= 1.2 && sy >= .015625 && sy <= 1.2 && (!bend || span > 0) &&
+        isfinite(pin) && isfinite(span) && span >= 0)) return false;
+  if (bend) for (int i = 0; i < REDIWM_CLOTH_SEGMENTS; i++)
+    if (!(fabs(bend[i]) <= 64)) return false;
+  struct tree_props *props = tree_props_get(&node->addons, &node->props);
+  if (!props) return false;
+  if (props->stretch_x == sx - 1 && props->stretch_y == sy - 1 && props->bend == (bend != NULL) &&
+      (!bend || !memcmp(props->offsets, bend, sizeof(props->offsets))) &&
+      props->pin == pin && props->span == span && props->vertical == vertical) return true;
+  props->stretch_x = sx - 1;
+  props->stretch_y = sy - 1;
+  props->bend = bend != NULL;
+  if (bend) memcpy(props->offsets, bend, sizeof(props->offsets));
+  props->pin = pin;
+  props->span = span;
+  props->vertical = vertical;
+  rediwm_node_touch(node);
+  return true;
+}
 bool rediwm_projection_set_tree_zoom(struct rediwm_node *node, double scale) { props_changed = false; bool ok = set_tree_zoom(&node->addons, &node->props, scale); if (props_changed) rediwm_node_touch(node); return ok; }
 bool rediwm_projection_set_tree_scale(struct rediwm_node *node, double factor) { props_changed = false; bool ok = set_tree_scale(&node->addons, &node->props, factor); if (props_changed) rediwm_node_touch(node); return ok; }
 bool rediwm_projection_set_tree_clip(struct rediwm_node *node, const struct rediwm_clip_spec *spec) { props_changed = false; bool ok = set_tree_clip(&node->addons, &node->props, spec); if (props_changed) rediwm_node_touch(node); return ok; }

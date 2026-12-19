@@ -71,5 +71,5 @@ struct wlr_buffer *rediwm_scene_output_sdr_copy(struct rediwm_output_renderer *,
 bool rediwm_scene_output_set_encode(struct rediwm_output_renderer *, struct rediwm_scene_output *,
     const struct rediwm_pass_encode *);
 bool rediwm_output_snapshot(struct rediwm_output_renderer *, struct rediwm_projection *,
-    struct rediwm_scene_output *, struct rediwm_node *, struct wlr_box, float,
+    struct rediwm_scene_output *, struct rediwm_node *, const struct rediwm_node *const *, struct wlr_box, float,
     struct wlr_buffer *, struct rediwm_read_fence *, struct rediwm_buffer *);

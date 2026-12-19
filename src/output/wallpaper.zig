@@ -53,6 +53,7 @@ const wake_center_below_pointer = 85;
 const wake_displacement_limit = 0.045;
 
 pub const Fog = struct {
+    waves: [scene.WallpaperFog.wave_count]?Wave = @splat(null),
     draw: scene.WallpaperFog = .{},
     phase_ms: i64 = 0,
     last_step_ms: ?i64 = null,
@@ -142,6 +143,7 @@ fn updateWake(output: *Output, image: Wallpaper, crop: wlr.FBox, fog: *Fog, delt
 }
 
 pub fn armFog(output: *Output, scene_output: *scene.SceneOutput, now_ms: i64) void {
+    if (output.server.wallpaper == null or !output.server.wallpaper.?.arctic_fog) return;
     const fog = &output.wallpaper_fog;
     if (!scene_output.wallpaperFogVisible() or !fogMotion(output) or anim.clockOverridden()) {
         if (fog.timer) |timer| timer.remove();
@@ -161,4 +163,89 @@ pub fn armFog(output: *Output, scene_output: *scene.SceneOutput, now_ms: i64) vo
 fn wakeFog(output: *Output) c_int {
     if (fogMotion(output)) output.wlr_output.scheduleFrame();
     return 0;
+}
+
+const wave_duration_ms = 1300;
+const wave_travel = 152;
+const wave_band = 66;
+
+pub const Wave = struct {
+    start: i64,
+    x: f64,
+    y: f64,
+    half_width: f64,
+    half_height: f64,
+    radius: f64,
+    strength: f32,
+};
+
+pub fn ripple(output: *Output, frame: Wave) void {
+    const box = output.cached_box;
+    const fog = &output.wallpaper_fog;
+    if (output.wallpaper == null or !fogMotion(output) or box.width <= 0 or box.height <= 0) return;
+    var wave = frame;
+    wave.x -= @floatFromInt(box.x);
+    wave.y -= @floatFromInt(box.y);
+    const reach_x = wave.half_width + wave_travel + wave_band;
+    const reach_y = wave.half_height + wave_travel + wave_band;
+    if (wave.x < -reach_x or wave.y < -reach_y or wave.x > @as(f64, @floatFromInt(box.width)) + reach_x or
+        wave.y > @as(f64, @floatFromInt(box.height)) + reach_y) return;
+    if (fog.waves[0]) |last| {
+        const elapsed = @as(f32, @floatFromInt(wave.start - last.start)) * anim.speed();
+        if (elapsed >= 0 and elapsed < wave_duration_ms / fog.waves.len) return;
+    }
+    std.mem.copyBackwards(?Wave, fog.waves[1..], fog.waves[0 .. fog.waves.len - 1]);
+    fog.waves[0] = wave;
+    output.wlr_output.scheduleFrame();
+}
+
+pub fn tickWater(output: *Output, scene_output: *scene.SceneOutput, now: i64) bool {
+    const fog = &output.wallpaper_fog;
+    if (fog.waves[0] == null and fog.draw.extent[0] == 0) return false;
+    const image = output.server.wallpaper orelse return false;
+    const node = output.wallpaper orelse return false;
+    const crop = node.src_box;
+    const box = output.cached_box;
+    const previous = fog.draw;
+    fog.draw.ripples = @splat(@splat(0));
+    fog.draw.wave_frames = @splat(@splat(0));
+    fog.draw.extent = .{ 0, 0 };
+    const width: f64 = @floatFromInt(image.width());
+    const height: f64 = @floatFromInt(image.height());
+    if (output.server.config.compositor.underwater and fogMotion(output) and anim.speed() > 0 and crop.width > 0 and crop.height > 0 and box.width > 0 and box.height > 0) {
+        const sx = crop.width / @as(f64, @floatFromInt(box.width));
+        const sy = crop.height / @as(f64, @floatFromInt(box.height));
+        for (&fog.waves, &fog.draw.ripples, &fog.draw.wave_frames) |*slot, *packet, *frame| {
+            const wave = slot.* orelse continue;
+            const age = @as(f32, @floatFromInt(now - wave.start)) * anim.speed() / wave_duration_ms;
+            if (age >= 1 or age < 0) {
+                slot.* = null;
+                continue;
+            }
+            const amplitude = wave.strength * @min(1, age * 14) * (1 - age);
+            packet.* = .{ @floatCast((crop.x + wave.x * sx) / width), @floatCast((crop.y + wave.y * sy) / height), age * wave_travel, amplitude };
+            frame.* = .{ @floatCast(wave.half_width), @floatCast(wave.half_height), @floatCast(wave.radius), wave_band };
+            fog.draw.wave_light = @import("ui").theme.global.relief_light;
+            fog.draw.extent = .{ @floatCast(width / sx), @floatCast(height / sy) };
+        }
+    } else fog.waves = @splat(null);
+    const active = fog.draw.extent[0] > 0;
+    if (!image.arctic_fog) fog.draw.phase = -1;
+    if (!std.meta.eql(previous, fog.draw)) {
+        if (active or image.arctic_fog) scene_output.setWallpaperFog(&node.node, &fog.draw) else scene_output.setWallpaperFog(null, null);
+        var damage: pixman.Region32 = undefined;
+        damage.init();
+        defer damage.deinit();
+        for ([2]scene.WallpaperFog{ previous, fog.draw }) |state| {
+            for (state.ripples, state.wave_frames) |wave, frame| {
+                if (wave[3] == 0) continue;
+                const reach = wave[2] + frame[3];
+                const dx = (frame[0] + reach) * width / state.extent[0];
+                const dy = (frame[1] + reach) * height / state.extent[1];
+                _ = damage.unionRect(&damage, @intFromFloat(@floor(wave[0] * width - dx)), @intFromFloat(@floor(wave[1] * height - dy)), @intFromFloat(@ceil(2 * dx) + 2), @intFromFloat(@ceil(2 * dy) + 2));
+            }
+        }
+        output.server.world.projection.damageBuffer(node, &damage);
+    }
+    return active;
 }

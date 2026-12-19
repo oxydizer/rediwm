@@ -8,6 +8,7 @@
 // evaluated inline before the split; keep operands and order, since a rounding
 // that moves by one pixel at a half-pixel edge is a visible change.
 #pragma once
+#include <stdlib.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -369,8 +370,105 @@ enum rediwm_item_kind {
   REDIWM_ITEM_SHADOW,
   REDIWM_ITEM_RIBBON, // an input-transparent procedural ribbon mesh
 };
+// Cloth moves parallel bands perpendicular to their stacking axis. The grab
+// stays fixed and deflection increases toward the loose ends. Drawing and
+// picking use the same quantized displacement, including on negative origins.
+#define REDIWM_CLOTH_SEGMENTS 12
+struct rediwm_bend {
+  int pin, span;
+  int8_t offsets[REDIWM_CLOTH_SEGMENTS + 1]; // zero at the pin
+  int8_t low, high;
+  bool vertical;
+};
+static inline double rediwm_bend_position(struct rediwm_bend bend, double cross) {
+  if (!bend.span) return 0;
+  double at = fabs((double)cross - bend.pin) * REDIWM_CLOTH_SEGMENTS / bend.span;
+  if (at >= REDIWM_CLOTH_SEGMENTS) return bend.offsets[REDIWM_CLOTH_SEGMENTS];
+  int i = (int)at;
+  return bend.offsets[i] + (at - i) * (bend.offsets[i + 1] - bend.offsets[i]);
+}
+static inline int rediwm_bend_offset(struct rediwm_bend bend, int cross) {
+  return (int)lround(rediwm_bend_position(bend, cross));
+}
+static inline struct rediwm_snap rediwm_bend_bounds(struct rediwm_snap box, struct rediwm_bend bend) {
+  if (bend.vertical) {
+    box.y += bend.low;
+    box.height += bend.high - bend.low;
+  } else {
+    box.x += bend.low;
+    box.width += bend.high - bend.low;
+  }
+  return box;
+}
+// Signed edge travel in fractions of the frame. Cross-axis lift is
+// applied first, then the main-axis edges curve with the resulting height.
+// Keep the inverse in shaped.frag.glsl in sync with liquid_point.
+struct rediwm_liquid {
+  struct rediwm_snap frame;
+  float upper[2], lower[2], lift[2], bow[2];
+  bool vertical;
+};
+// Measure the bend along the visible side, even when lift has shortened it.
+static inline double liquid_edge(const struct rediwm_liquid *flow, int side, double v) {
+  double t = fmin(1, fmax(0, v / (1 - flow->lift[side])));
+  t *= t;
+  // The pressure wave shares one height across the seam, even if only
+  // one corner lifts. Both ends of the bow meet the frame tangentially.
+  const double arch = 4 * fmax(0, v * (1 - v));
+  return flow->upper[side] + t * t * (flow->lower[side] - flow->upper[side]) +
+      flow->bow[side] * arch * arch;
+}
+static inline void liquid_point(const struct rediwm_liquid *flow, double *x, double *y, bool inverse) {
+  const struct rediwm_snap frame = flow->frame;
+  const double width = flow->vertical ? frame.height : frame.width;
+  const double height = flow->vertical ? frame.width : frame.height;
+  double *main = flow->vertical ? y : x, *cross = flow->vertical ? x : y;
+  double u = *main / width, v = *cross / height;
+  for (int step = 0; step < 2; step++) {
+    if (inverse == (step == 0)) {
+      const double left = liquid_edge(flow, 0, v);
+      const double right = liquid_edge(flow, 1, v);
+      const double span = 1 + right - left;
+      const double at = inverse ? (u - left) / span : u;
+      const double shift = left + (right - left) * fmin(1, fmax(0, at));
+      u += inverse ? -shift : shift;
+    } else {
+      double t = fmin(1, fmax(0, u));
+      t = t * t * (3 - 2 * t);
+      const double lift = flow->lift[0] + t * (flow->lift[1] - flow->lift[0]);
+      if (inverse) v += lift * fmin(1, fmax(0, v / (1 - lift)));
+      else v -= lift * fmin(1, fmax(0, v));
+    }
+  }
+  *main = u * width;
+  *cross = v * height;
+}
+static inline int liquid_side_pad(const struct rediwm_liquid *flow) {
+  double along = 0;
+  for (int i = 0; i < 2; i++)
+    along = fmax(along, fmax(fabs(flow->upper[i]), fabs(flow->lower[i])) + fabs(flow->bow[i]));
+  return 2 + (int)ceil(along * (flow->vertical ? flow->frame.height : flow->frame.width));
+}
+static inline int liquid_pad(const struct rediwm_liquid *flow) {
+  const int cross = flow->vertical ? flow->frame.width : flow->frame.height;
+  return (int)fmax(liquid_side_pad(flow), 2 + ceil(fmax(flow->lift[0], flow->lift[1]) * cross));
+}
+static inline struct rediwm_snap liquid_bounds(struct rediwm_snap box, const struct rediwm_liquid *flow) {
+  if (!flow->frame.width || box.width <= 0 || box.height <= 0) return box;
+  // Lift only moves toward the pinned side. The closest edge of this
+  // leaf bounds its reach because the cross-axis mapping is monotone.
+  const int side = liquid_side_pad(flow);
+  const int offset = flow->vertical ? box.x - flow->frame.x : box.y - flow->frame.y;
+  const int cross = flow->vertical ? flow->frame.width : flow->frame.height;
+  const int lift = 2 + (int)ceil(fmax(flow->lift[0], flow->lift[1]) * fmin(cross, fmax(0, offset)));
+  if (flow->vertical)
+    return (struct rediwm_snap){box.x - lift, box.y - side, box.width + lift + 2, box.height + 2 * side};
+  return (struct rediwm_snap){box.x - side, box.y - lift, box.width + 2 * side, box.height + lift + 2};
+}
 // What a leaf draws, apart from where. `color` is premultiplied.
 struct rediwm_content {
+  struct rediwm_bend bend;
+  struct rediwm_liquid liquid;
   float opacity;
   // How much of the brightness and of the color the window the leaf belongs to
   // has lost (a fraction, set on its tree: `rediwm_projection_set_tree_dim`). 0
@@ -388,6 +486,7 @@ struct rediwm_content {
   enum wlr_color_range color_range;
   // `rediwm_buffer.contrast_effect`: the serial of the glass effect whose blur
   // colors this item (rediwm_scene_pass_add_texture_contrast); 0 for none.
+  uint32_t smoke_revision;
   uint64_t contrast_effect;
   float contrast_under[4]; // `rediwm_buffer.contrast_under`
 };
@@ -395,7 +494,17 @@ struct rediwm_content {
 // compiler-rt's bytewise bcmp, which cost more than the work it skipped.
 static inline bool rediwm_content_equal(const struct rediwm_content *a,
                                         const struct rediwm_content *b) {
-  return a->opacity == b->opacity && a->dim_brightness == b->dim_brightness &&
+  return a->liquid.frame.width == b->liquid.frame.width &&
+         (!a->liquid.frame.width || (a->liquid.vertical == b->liquid.vertical &&
+          !memcmp(&a->liquid.frame, &b->liquid.frame, sizeof(a->liquid.frame)) &&
+          !memcmp(a->liquid.upper, b->liquid.upper, sizeof(a->liquid.upper)) &&
+          !memcmp(a->liquid.lower, b->liquid.lower, sizeof(a->liquid.lower)) &&
+          !memcmp(a->liquid.bow, b->liquid.bow, sizeof(a->liquid.bow)) &&
+          !memcmp(a->liquid.lift, b->liquid.lift, sizeof(a->liquid.lift)))) &&
+         a->bend.span == b->bend.span && (!a->bend.span ||
+         (a->bend.pin == b->bend.pin && a->bend.vertical == b->bend.vertical &&
+          !memcmp(a->bend.offsets, b->bend.offsets, sizeof(a->bend.offsets)))) &&
+         a->opacity == b->opacity && a->dim_brightness == b->dim_brightness &&
          a->dim_saturation == b->dim_saturation && a->color[0] == b->color[0] &&
          a->color[1] == b->color[1] && a->color[2] == b->color[2] &&
          a->color[3] == b->color[3] && a->src_box.x == b->src_box.x &&
@@ -407,6 +516,7 @@ static inline bool rediwm_content_equal(const struct rediwm_content *a,
          a->transfer_function == b->transfer_function &&
          a->primaries == b->primaries && a->color_encoding == b->color_encoding &&
          a->color_range == b->color_range && a->contrast_effect == b->contrast_effect &&
+         a->smoke_revision == b->smoke_revision &&
          a->contrast_under[0] == b->contrast_under[0] && a->contrast_under[1] == b->contrast_under[1] &&
          a->contrast_under[2] == b->contrast_under[2] && a->contrast_under[3] == b->contrast_under[3];
 }

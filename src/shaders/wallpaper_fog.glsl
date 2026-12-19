@@ -1,3 +1,33 @@
+// A wave expands along the normals of each previous window outline.
+// Measure in logical pixels even on a cropped or scaled background.
+vec2 refract_wallpaper(vec2 point, out float slope) {
+    vec2 shift = vec2(0.);
+    slope = 0.;
+    for (int i = 0; i < 5; i++) {
+        vec4 wave = ripples[i];
+        if (wave.w <= 0.) continue;
+        vec4 frame = wave_frames[i];
+        vec2 delta = (point - wave.xy) * wall_extent;
+        vec2 edge = abs(delta) - frame.xy + frame.z;
+        vec2 outer = max(edge, 0.);
+        float radius = length(outer);
+        float distance_to_front = radius + min(max(edge.x, edge.y), 0.) - frame.z - wave.z;
+        if (abs(distance_to_front) >= frame.w) continue;
+        vec2 normal = radius > .001 ? outer / radius :
+            (edge.x > edge.y ? vec2(1., 0.) : vec2(0., 1.));
+        float height = wave.w * (1. - smoothstep(0., frame.w, abs(distance_to_front)));
+        // Vary the wave along the edge to break up long straight crests.
+        vec2 flow = point * wall_extent;
+        float swell = sin(dot(flow, vec2(.043, .032)) + wave.z * .052)
+                    + .42 * sin(dot(flow, vec2(.095, -.081)) - wave.z * .067);
+        float phase = distance_to_front * .145 + swell * .86;
+        shift += sign(delta) * normal * (sin(phase) * height);
+        slope += cos(phase) * height * .07;
+    }
+    slope = clamp(slope, -1., 1.);
+    return clamp(point + shift / wall_extent, 0., 1.);
+}
+
 // Periodic value noise so the wind can wrap without a seam.
 float fog_hash(vec2 cell) {
     vec2 p = fract(mod(cell, 32.) * vec2(.1031, .11369));

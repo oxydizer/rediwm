@@ -55,6 +55,7 @@ pub fn cancelFor(server: *Server, id: u64) void {
 }
 
 pub fn start(top: *Top) void {
+    @import("window_motion.zig").grabbed(top);
     startWith(top, top.server.config.effects.window_move, false);
 }
 

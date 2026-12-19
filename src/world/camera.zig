@@ -27,7 +27,9 @@ pub fn keepWindowsReachable(world: *World) void {
     var iterator = world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
         if (!top.in_world or top.backend_gone or top.closing or top.layout() != .floating or top.isFullscreen()) continue;
-        if (input.grabbed_toplevel == top or top.isResizing()) continue;
+        // A display arrangement publishes heads individually. Carry owns
+        // these positions until the complete layout is ready.
+        if (top.output_arrangement_pending or input.grabbed_toplevel == top or top.isResizing()) continue;
         const strip: f64 = 96;
         const width = @max(1, @as(f64, @floatFromInt(top.chrome_width)) * top.zoom_scale);
         const height = @max(1, @as(f64, @floatFromInt(top.chrome_height)) * top.zoom_scale);

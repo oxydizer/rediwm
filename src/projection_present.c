@@ -6,7 +6,7 @@
 // last drew and the one it draws now, in layout space.
 void projection_damage_shadow(struct leaf *l, bool show, struct rediwm_snap at) {
   const float opacity = l->item.content.opacity;
-  if (show == l->has_shadow_drawn &&
+  if (!l->item.content.liquid.frame.width && show == l->has_shadow_drawn &&
       (!show || (at.x == l->shadow_drawn.x && at.y == l->shadow_drawn.y &&
                  at.width == l->shadow_drawn.width && at.height == l->shadow_drawn.height &&
                  opacity == l->shadow_drawn_opacity &&
@@ -135,7 +135,8 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
   struct rediwm_item *item = &l->item;
   // Round in layout coordinates first. Rounding a scaled local offset would
   // change pixels at fractional zoom and when crossing negative origins.
-  const struct rediwm_snap snap = rediwm_edges_snap(item->edges);
+  const struct rediwm_snap snap = liquid_bounds(
+      rediwm_bend_bounds(rediwm_edges_snap(item->edges), item->content.bend), &item->content.liquid);
   const bool enabled = item->enabled && snap.width > 0 && snap.height > 0;
   if (l->shown_home != item->home_output) {
     forget_shown(l);
@@ -204,7 +205,7 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
       backing = &l->surface->surface->buffer->base;
     if (l->dirty || l->last_buffer != backing) {
       const pixman_region32_t *damage =
-          backing && (l->surface || l->owned_damage) && l->dirty && !l->full_damage
+          !item->content.liquid.frame.width && !item->content.bend.span && backing && (l->surface || l->owned_damage) && l->dirty && !l->full_damage
               ? &l->damage : NULL;
       if (!restyled && l->has_shown)
         damage_event_for_buffer(l, damage,
