@@ -371,6 +371,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     nested->presentation = wl_registry_bind(registry, name, &wp_presentation_interface, version < 2 ? version : 2);
     if (nested->presentation) wp_presentation_add_listener(nested->presentation, &timing, nested);
   }
+  if (!strcmp(interface, "zwp_text_input_manager_v3")) text_bind_parent(nested->seat, registry, name);
   if (!strcmp(interface, "wp_cursor_shape_manager_v1")) cursor_bind(&nested->seat->cursor, registry, name);
   if (!strcmp(interface, "wl_seat")) seat_bind_parent(nested->seat, registry, name, version);
   if (!nested->compositor && !strcmp(interface, "wl_compositor"))

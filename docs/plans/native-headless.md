@@ -190,7 +190,13 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   cancel events follow device removal, parent cancellation or target loss.
   Over shell controls and clients without a wl_touch resource, the first
   contact emulates a primary-button drag. A physical pointer event ends
-  emulation. IME remains unsupported.
+  emulation.
+* When the parent provides text-input-v3, a focused child field connects
+  to the parent's input method. The relay buffers field changes until
+  commit, translates the caret rectangle to parent coordinates and
+  disables the old parent proxy on focus loss. Only the text input
+  endpoint is exposed to children. Legacy text-input-v1 and hosting a
+  separate native input method remain outstanding.
 * The nested seat forwards wl_pointer cursor images and hidden cursors.
   A focused client uses its child enter serial. The parent receives its
   own enter serial and a separate ARGB buffer with the committed hotspot.

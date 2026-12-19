@@ -19,6 +19,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
         "native/activation.c",   "native/activation.h",
         "native/drag.c",         "native/drag.h",
         "native/clipboard.c",    "native/clipboard.h",
+        "native/text_input.c",   "native/text_input.h",
         "native/touch.c",        "native/touch.h",
         "native/seat.c",         "native/seat.h",
         "node.c",                "node_core.h",

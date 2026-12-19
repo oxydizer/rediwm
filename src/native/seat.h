@@ -3,6 +3,7 @@
 
 #include "cursor.h"
 #include "touch.h"
+#include "text_input.h"
 #include "clipboard.h"
 #include "activation.h"
 
@@ -37,6 +38,7 @@ struct seat {
   struct activation activation;
   struct cursor cursor;
   struct touch touch;
+  struct text_relay text;
   uint32_t input_serials[INPUT_HISTORY];
   unsigned input_next, input_count;
   bool dismiss_grab, scrolling;

@@ -303,7 +303,9 @@ minimized window by pointer and keyboard, launches Calculator from a
 private catalog, and verifies a multi-buffer UTF-8 clipboard transfer by
 saving the pasted document in a second Editor process. Files opens a
 document in an existing Editor window. The test checks the activation
-handoff, focus and saved typing. The raw SHM client checks move, Escape, fixed-edge resize, size constraints
+handoff, focus and saved typing. The input-method fixture on the private
+parent composes text into the nested Editor, verifies surrounding deletion
+and UTF-8 commits, and checks that editing resumes after minimize/restore. The raw SHM client checks move, Escape, fixed-edge resize, size constraints
 and maximize/restore. It also opens a grabbed popup from a pointer event
 and dismisses it on the exposed output. The zoom fixture checks popup
 overhang, nested picking, slide constraints and parent unmap.

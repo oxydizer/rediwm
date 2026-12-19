@@ -341,3 +341,55 @@ def exercise_activation(ipc, identity, root, launch, child, binaries):
         editor.wait(timeout=5)
     wait_for(lambda: not window_ids(ui, identity), "Files or Editor stayed mapped")
     print("Native activation passed: Files to running Editor, raised focus and saved typing")
+
+
+def exercise_ime(ipc, identity, root, launch, child, parent, binaries):
+    """The input method is a peer of the outer seat only."""
+    import os
+    from input_protocols import Peer, compile_client
+    from ipc_client import stop_process
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    directory = root / "method"
+    directory.mkdir()
+    compile_client(directory)
+    document = directory / "composition.txt"
+    document.write_text("hello")
+    clients = []
+    try:
+        ime = Peer(directory, dict(PATH=os.environ["PATH"], HOME=str(root), XDG_RUNTIME_DIR=str(root),
+                                   WAYLAND_DISPLAY=parent), clients, "input", "ime")
+        ime.send("method")
+        editor = launch([binaries / "rediwm-editor", document], WAYLAND_DISPLAY=child)
+        wait_for(lambda: len(window_ids(ui, identity)) == 1, "IME Editor did not map")
+        editor_chip, = window_ids(ui, identity)
+        ime.expect("activate\n")
+        ipc.key_down_up(102)  # Home
+        for _ in range(3):
+            ipc.key_down_up(106)  # Right
+        ime.expect("surround hello 3 3\n")
+        ime.send("compose")
+        ime.expect("surround hcomposedo 9 9\n")
+        ime.send("commit-text 雪")
+        ime.expect("surround hcomposed雪o 12 12\n")
+        control(ipc, 31)
+        wait_for(lambda: document.read_text() == "hcomposed雪o", "composed text not saved")
+        deactivated = ime.text().splitlines().count("deactivate")
+        ui.client_click(identity, editor_chip)
+        wait_for(lambda: ime.text().splitlines().count("deactivate") > deactivated,
+                 "minimizing Editor did not deactivate the input method")
+        activated = ime.text().splitlines().count("activate")
+        ui.client_click(identity, editor_chip)
+        wait_for(lambda: ime.text().splitlines().count("activate") > activated,
+                 "restoring Editor did not reactivate the input method")
+        ime.send("commit-only")
+        ime.expect("surround hcomposed雪finalo")
+        control(ipc, 31)
+        wait_for(lambda: document.read_text() == "hcomposed雪finalo", "IME edit after restore not saved")
+        control(ipc, 17)
+        assert editor.wait(timeout=5) == 0
+        wait_for(lambda: not window_ids(ui, identity), "IME Editor did not close")
+    finally:
+        for process in clients:
+            stop_process(process)
+    print("Native IME passed: surrounding text, preedit, deletion, UTF-8 commit and refocus")

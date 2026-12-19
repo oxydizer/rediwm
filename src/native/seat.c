@@ -127,7 +127,7 @@ static void focus(struct seat *seat, struct surface *target) {
       desktop_changed(seat->server);
     }
   }
-  if (seat->focus == target) return;
+  if (seat->focus == target) return text_sync(seat);
   struct wl_resource *resource;
   uint32_t leave = serial(seat), enter = serial(seat);
   wl_resource_for_each(resource, &seat->keyboards)
@@ -138,6 +138,7 @@ static void focus(struct seat *seat, struct surface *target) {
   window_focus(seat->server, target);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);
+  text_sync(seat);
 }
 
 static void sync_focus(struct seat *seat) {
@@ -762,6 +763,7 @@ bool seat_init(struct server *server) {
   seat->cursor.server = server;
   seat->touch.server = server;
   wl_list_init(&seat->touch.devices);
+  wl_list_init(&seat->text.inputs);
   seat->keymap = -1;
   wl_array_init(&seat->keys);
   wl_list_init(&seat->bindings);
@@ -780,6 +782,7 @@ void seat_finish(struct seat *seat) {
   seat->grab.target = NULL;
   seat->hover = seat->focus = seat->selected = NULL; // Child resources have already been destroyed.
   seat_remove_parent(seat, seat->name);
+  text_finish(seat);
   cursor_finish(&seat->cursor);
   wl_array_release(&seat->keys);
   free(seat);

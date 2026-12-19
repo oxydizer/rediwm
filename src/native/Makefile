@@ -46,7 +46,7 @@ $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
 $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
-$(protocol_objects) $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o: $(out)/%.o: $(out)/%.c
+$(protocol_objects) $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o $(out)/text-input.o: $(out)/%.o: $(out)/%.c
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags wayland-server) -c $< -o $@
 
 $(out):
@@ -61,6 +61,7 @@ endef
 $(eval $(call protocol,syncobj,$(protocols)/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml))
 $(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
+$(eval $(call protocol,text-input,$(protocols)/unstable/text-input/text-input-unstable-v3.xml))
 $(eval $(call protocol,xdg-activation,$(protocols)/staging/xdg-activation/xdg-activation-v1.xml))
 $(eval $(call protocol,xdg-dialog,$(protocols)/staging/xdg-dialog/xdg-dialog-v1.xml))
 $(eval $(call protocol,cursor-shape,$(protocols)/staging/cursor-shape/cursor-shape-v1.xml))
@@ -74,9 +75,10 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_sources := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/activation.o
+nested_sources := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/activation.o $(out)/text_input.o
 $(out)/activation.o: $(out)/xdg-activation-server.h
-nested_objects := $(nested_sources) $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
+$(out)/text_input.o: $(out)/text-input-server.h $(out)/text-input-client.h
+nested_objects := $(nested_sources) $(out)/text-input.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
 $(out)/clipboard.o $(out)/drag.o $(out)/seat.o: drag.h
 $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 .PHONY: nested
@@ -87,7 +89,7 @@ $(out)/rediwm-native-nested: ../native_nested.zig ../platform/login_io.zig ../na
 
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/nested.o: $(out)/presentation-protocol-client.h
-$(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h activation.h clipboard.h cursor.h touch.h Makefile
+$(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h text_input.h activation.h clipboard.h cursor.h touch.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 .PHONY: archive
