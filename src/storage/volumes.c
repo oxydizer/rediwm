@@ -3,8 +3,10 @@
 #define _GNU_SOURCE
 #endif
 #include "volumes.h"
+#ifdef __linux__
 #include "automount_sysfs.h"
 #include "automount_uevent.h"
+#endif
 
 #include <gio/gio.h>
 #include <stdlib.h>
@@ -195,6 +197,7 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
         r->hint_ignore = flag_property(block, "HintIgnore");
         r->hint_system = flag_property(block, "HintSystem");
         r->policy_flags_known = known_flag(block, "HintIgnore") && known_flag(block, "HintSystem");
+#ifdef __linux__
         GVariant *number = property(block, "DeviceNumber");
         if (number) {
             if (g_variant_is_of_type(number, G_VARIANT_TYPE_UINT64)) {
@@ -205,6 +208,7 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
             }
             g_variant_unref(number);
         }
+#endif
         GVariant *size = property(block, "Size");
         if (size) {
             if (g_variant_is_of_type(size, G_VARIANT_TYPE_UINT64))
@@ -673,6 +677,7 @@ void vol_stop(vol_monitor *m)
 int vol_attachment_open(uint64_t *baseline)
 {
     *baseline = 0;
+#ifdef __linux__
     int fd = automount_uevent_open();
     if (fd < 0) return -1;
     int dir = open("/sys/kernel", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -682,10 +687,14 @@ int vol_attachment_open(uint64_t *baseline)
     }
     if (!*baseline) { close(fd); return -1; }
     return fd;
+#else
+    return -1;
+#endif
 }
 
 int vol_attachment_next(int fd, uint64_t *sequence, uint64_t *disk, int *added)
 {
+#ifdef __linux__
     automount_event event = {0};
     int status = automount_uevent_next(fd, &event);
     if (status == 1) {
@@ -694,6 +703,13 @@ int vol_attachment_next(int fd, uint64_t *sequence, uint64_t *disk, int *added)
         *added = event.added;
     }
     return status;
+#else
+    (void)fd;
+    (void)sequence;
+    (void)disk;
+    (void)added;
+    return -1;
+#endif
 }
 
 uint64_t vol_ready_generation(vol_monitor *m)

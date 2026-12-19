@@ -97,7 +97,10 @@ From the root, `zig build -Dnative-desktop=pixman` builds
 `zig-out/bin/rediwm-native-desktop`. Select `-Dnative-desktop=gles` for the
 GLES variant. Both use the production Zig modules, fonts, shell icons,
 theme and wallpaper codec. These are host builds and require the desktop
-graphics development libraries and the native build tools above. The build
+graphics development libraries and the native build tools above. On
+FreeBSD install GNU Make as `gmake`. The Zig build selects it on that host.
+For a Linux-to-FreeBSD compile check, see the
+[FreeBSD cross-check](../../tools/freebsd-cross/README.md). The build
 returns before creating the wlroots module or probing it for Vulkan.
 
 Pass the same explicit parent and child names as the nested executable.
@@ -184,8 +187,9 @@ The check uses the local pacman database to inspect the required package
 closure, then mounts the extracted private prefix read-only in a disposable
 namespace. It validates launcher paths, the executable manifest, and each
 ELF dependency closure. It runs the packaged Calculator and Editor under
-the packaged desktop with a native headless parent. The host filesystem
-receives no installation.
+the packaged desktop with a native headless parent. A second run drives
+the packaged desktop through simulated DRM, libseat and libinput, including
+a save and close in the packaged Editor. The host receives no installation.
 
 ## Rootless Xwayland
 

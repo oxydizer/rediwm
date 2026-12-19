@@ -13,8 +13,16 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     options.addOption(bool, "kms", kms);
     options.addOption(bool, "xwayland", xwayland);
     module.addOptions("native_options", options);
-    const archive = b.addSystemCommand(&.{ "make", "-C" });
+    const host = b.graph.host.result;
+    const target = module.resolved_target.?;
+    const make = if (host.os.tag == .freebsd) "gmake" else "make";
+    const archive = b.addSystemCommand(&.{ make, "-C" });
     archive.addDirectoryArg(b.path("src/native"));
+    // An external make otherwise compiles the archive for the build host.
+    if (target.result.os.tag != host.os.tag or target.result.cpu.arch != host.cpu.arch) {
+        const triple = target.query.zigTriple(b.allocator) catch @panic("OOM");
+        archive.addArg(b.fmt("CC=zig cc -target {s}", .{triple}));
+    }
     archive.addArgs(&.{ "archive", b.fmt("renderer={s}", .{@tagName(renderer)}) });
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
