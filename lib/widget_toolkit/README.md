@@ -48,3 +48,7 @@ supplies the configured order preference and exposes the same footer types.
 The `toggle` module places an on/off switch thumb for flat and shaded
 controls. The host supplies the track box and animation position; it keeps
 its own colors, focus, timing, and reduced-motion policy.
+
+`button.sampleProximity(box, x, y, clip)` measures pointer distance to the
+visible part of a button in logical pixels. A fully clipped button returns
+infinite distance. Coordinates stay relative to the original box.
