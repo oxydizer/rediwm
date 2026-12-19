@@ -109,6 +109,9 @@ struct walk {
   double x, y;
   bool enabled, inert;
   bool popup;
+  struct rediwm_liquid liquid;
+  struct rediwm_bend bend;
+  double anchor_x, anchor_y, stretch_x, stretch_y;
   struct wl_list *popup_items;
   uint64_t home_output;
   struct wlr_box viewport;
@@ -118,6 +121,19 @@ struct walk {
   const struct dim *dim;
   const struct rediwm_shadow *shadow;
 };
+static void stretch_edges(const struct walk *w, struct rediwm_edges *edges) {
+  edges->x1 += (edges->x1 - w->anchor_x) * w->stretch_x;
+  edges->x2 += (edges->x2 - w->anchor_x) * w->stretch_x;
+  edges->y1 += (edges->y1 - w->anchor_y) * w->stretch_y;
+  edges->y2 += (edges->y2 - w->anchor_y) * w->stretch_y;
+}
+static void stretch_clip(const struct walk *w, struct rediwm_clip *clip) {
+  stretch_edges(w, &clip->edges);
+  for (int i = 0; i < clip->poly_count; i++) {
+    clip->poly[i][0] += (clip->poly[i][0] - w->anchor_x) * w->stretch_x;
+    clip->poly[i][1] += (clip->poly[i][1] - w->anchor_y) * w->stretch_y;
+  }
+}
 // `here` and `cast` hold the tree's clip and shadow for as long as the walk is below
 // it.
 static void apply_tree(struct rediwm_projection *p, struct tree_props *props, struct walk *w,
@@ -133,6 +149,41 @@ static void apply_tree(struct rediwm_projection *p, struct tree_props *props, st
   // Window zoom composes with the camera, around the frame origin.
   if (props->has_zoom) w->t = rediwm_xform_scale_about(w->t, props->zoom, w->x, w->y);
   if (props->has_scale) w->t = rediwm_xform_scale_about(w->t, props->scale, w->x, w->y);
+  if (props->bend || props->stretch_x || props->stretch_y) {
+    rediwm_xform_point(w->t, w->x, w->y, &w->anchor_x, &w->anchor_y);
+    w->stretch_x = props->stretch_x;
+    w->stretch_y = props->stretch_y;
+    if (props->bend) {
+      struct rediwm_bend bend = {.vertical = props->vertical};
+      for (int i = 0; i < REDIWM_CLOTH_SEGMENTS; i++) {
+        int offset = (int)lround(fmin(64, fmax(-64, props->offsets[i] * w->t.scale)));
+        bend.offsets[i + 1] = offset;
+        if (offset < bend.low) bend.low = offset;
+        if (offset > bend.high) bend.high = offset;
+      }
+      if (bend.low != bend.high) {
+        const double origin = props->vertical ? w->anchor_x : w->anchor_y;
+        bend.pin = (int)lround(origin + props->pin * w->t.scale);
+        bend.span = (int)fmax(1, round(props->span * w->t.scale));
+        w->bend = bend;
+      }
+    }
+    props->resolved_bend = w->bend;
+    props->cross_origin = props->vertical ? w->anchor_x : w->anchor_y;
+    props->motion_scale = w->t.scale;
+  }
+  if (props->liquid.frame.width) {
+    w->liquid = props->liquid;
+    double x, y;
+    rediwm_xform_point(w->t, w->x, w->y, &x, &y);
+    struct rediwm_snap *frame = &w->liquid.frame;
+    frame->x = (int)lround(x);
+    frame->y = (int)lround(y);
+    frame->width = (int)fmax(1, round(x + frame->width * w->t.scale) - frame->x);
+    frame->height = (int)fmax(1, round(y + frame->height * w->t.scale) - frame->y);
+  }
+  if (props->popup) w->liquid = (struct rediwm_liquid){0};
+  if (props->popup) w->bend = (struct rediwm_bend){0};
   if (props->unclipped) {
     w->clip = NULL;
     w->dim = NULL;
@@ -142,6 +193,7 @@ static void apply_tree(struct rediwm_projection *p, struct tree_props *props, st
   if (props->has_dim) w->dim = &props->dim;
   if (props->has_clip) {
     *here = rediwm_clip_resolve(w->t, w->x, w->y, &props->clip);
+    if (w->stretch_x || w->stretch_y) stretch_clip(w, here);
     w->clip = here;
     // A hidden window damages nothing; showing it will.
     if (w->enabled) {
@@ -162,6 +214,7 @@ static void apply_tree(struct rediwm_projection *p, struct tree_props *props, st
   }
   if (props->has_shadow) {
     *cast = rediwm_shadow_resolve(w->t, w->x, w->y, &props->shadow);
+    if (w->stretch_x || w->stretch_y) stretch_clip(w, &cast->shape);
     w->shadow = cast;
   }
 }
@@ -254,6 +307,7 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
     content->primaries = b->primaries;
     content->color_encoding = b->color_encoding;
     content->color_range = b->color_range;
+    content->smoke_revision = b->smoke_revision;
     content->contrast_effect = b->contrast_effect;
     memcpy(content->contrast_under, b->contrast_under, sizeof(content->contrast_under));
   }
@@ -290,6 +344,19 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
       item->has_reveal = true;
       item->reveal = cut;
     }
+  }
+  if (w->stretch_x || w->stretch_y) {
+    stretch_edges(w, &item->edges);
+    if (item->has_reveal) stretch_edges(w, &item->reveal);
+  }
+  if (w->liquid.frame.width) {
+    if (item->kind == REDIWM_ITEM_EFFECT) item->enabled = false;
+    else item->content.liquid = w->liquid;
+  }
+  if (w->bend.span) {
+    // A moving backdrop cannot use the undistorted glass mask.
+    if (item->kind == REDIWM_ITEM_EFFECT) item->enabled = false;
+    else item->content.bend = w->bend;
   }
 }
 static void resolve_own(struct rediwm_projection *p, struct group *g, struct rediwm_node *node,

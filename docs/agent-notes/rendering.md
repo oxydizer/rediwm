@@ -375,6 +375,67 @@ chrome, capture, or retained panel painting. General rules remain in
   the SDR buffer in the commit event and leaves damage tracking and frame
   cleanup to wlroots. `tests/hdr_linear.py --ten-bit-capture` checks both
   capture protocols and the screencopy buffer release.
+* **Window motion** (`effects/window_motion.zig`) samples the frame before
+  deformation. Liquid collisions stretch projected edges and clips without
+  resizing clients. Cloth samples twelve springs from the
+  grab point to the free edge. Drawing, picking and chrome coordinates share
+  `rediwm_bend_offset`. Damage covers both extremes during rebound. The
+  shaped pass keeps the fractional displacement across each band for
+  antialiasing the sides. Keep `PassShape` in `capture/window_source.zig`
+  in sync with `rediwm_pass_shape`. Bent leaves claim no opaque cover and
+  temporarily skip glass because its mask assumes a straight frame.
+* **Scrolling liquid** (`effects/scroll_liquid.zig`) samples the displayed
+  strip view, including snap braking. For a focus reveal, subtract the
+  remaining window travel from the target view. The springs never hold the
+  view. `lift_fraction` caps the lower corner's lift at 55% of the frame
+  on fast flicks. Measure each side's curve along its shortened height.
+  The projection limit is 60% to keep the inverse bounded. `braking_impulse`
+  controls its outward swing and `recovery_frequency` sets the return rate.
+  Braking also loads a chain of up to four seams, starting at the leading
+  pane in the destination view. Each spring follows the previous one.
+  Both sides of a seam share the displacement in logical pixels, capped
+  by the narrower column. Measure the bow against the full cross extent
+  so different corner lifts cannot split the seam. Stacked or shorter
+  windows move the seam uniformly. The gap and pressure together must
+  stay within the projection's 20% side displacement limit.
+  Keep `liquid_point` in `scene_graph.h` and `liquid_source` in
+  `shaped.frag.glsl` in sync. Undo side travel before lift. The shader
+  maps the whole frame through one basis, including its analytic shadow.
+  Deformed leaves use their padded footprint for damage and claim no cover.
+* **Window smoke** (`effects/smoke.zig`, `shaders/window_smoke.glsl`) uses a
+  shaped GPU snapshot on an inert sibling tree. Keep the live frame pickable
+  while hiding its surface, decorations and shadow together. A moving body
+  follows the frame center with a damped spring. Wake samples stay in layout
+  pixels. The node borrows the uniform array from a stable effect instance.
+  Rebind it immediately when transferring a drag or opening to close.
+  Increment the content revision and touch the buffer for changes within
+  unchanged bounds. The projection damages the old and new quads.
+  Refresh opening and unmaximize snapshots under dense smoke to include
+  newly committed client pixels. On unmap, use the last presentation without
+  synchronizing. Up to eight closing clouds stay above surviving windows
+  through focus changes. A failed capture falls back to the normal animation.
+  Reduced motion suppresses smoke. CRT takes priority on open and close.
+* **Ghost trails** (`effects/ghost_trails.zig`) take one snapshot when a
+  drag crosses the speed threshold. Four inert buffers share it below the
+  live frame. Sample the path by distance in logical screen pixels and
+  measure speed between position changes so idle repaints cannot trigger
+  the effect. `window_motion.reset` also destroys the trail on unmap.
+* **CRT transitions** (`effects/crt.zig`) play one timeline in both
+  directions. Power-on uses the live frame and shares its vertical scale
+  with projection picking. Shutdown samples the last presented frame
+  before unmap clears it. Keep the explicit presentation sync in the
+  minimize ribbon caller, since syncing in `captureWindow` during unmap
+  would drop the client pixels. Shutdown takes precedence over smoke and
+  the minimize ribbon. A restore during shutdown reverses from its current
+  phase and releases the frozen frame.
+* **Underwater** uses the wallpaper fog pass on ordinary wallpapers too.
+  A negative phase skips Arctic grading. Only Arctic Blue arms the drift
+  timer. Each wave records the previous window center, half size and
+  corner radius. The shader measures distance from the entire outline and
+  lights its crests with `relief_light`. Keep the front and band width in
+  logical pixels for both refraction and old and new source-space damage.
+  Run `python3 tests/window_ribbons.py` at 1× on one output for pixel
+  checks of window motion, close smoke and both CRT transitions.
 * **Arctic Blue's wallpaper fog** samples the same image UVs as the wallpaper,
   including its output crop and transform. `output/wallpaper.zig` advances it
   on a 67 ms deadline while the background is visible, and reports damage to
@@ -389,6 +450,16 @@ chrome, capture, or retained panel painting. General rules remain in
   without extra locks, so mark long-held locks ignorable. v4
   `attach(buffer, 0, 0)` still sets OFFSET; only nonzero dx/dy remaps. Don't
   resend unchanged `set_buffer_scale`; prefer compositor v5.
+* **Desktop mode cube** (`effects/desktop_cube.zig`) uses the cover-flow
+  renderer for a quarter turn on each output. Only taskbar choices start it.
+  The first face holds a GPU snapshot. During collection the background,
+  desktop and world layers feed the live second face with their own opaque
+  cover. The wallpaper behind the cube uses the output crop. The taskbar
+  and overlays stay outside both faces. The signed `fold` selects the
+  shared edge for shading. The outgoing face extends under the incoming
+  edge by one device pixel to avoid a translucent seam. Cancel the cube
+  before opening cover flow, which shares its card texture and output state.
+  Exercise both directions and reduced motion in `tests/taskbar_sections.py`.
 * **Cover-flow cards** (the switcher's `cover_flow` style, `scene_cover_flow.h`)
   are panes by another name: subtree `i` has pane `REDIWM_PANE_CARD + i`, is laid
   out flat in its card's `capture` box and is composed into one shared texture

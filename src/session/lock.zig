@@ -145,6 +145,7 @@ pub const Lock = struct {
         server.switcher.cancel();
         server.screenshot_selector.cancel();
         server.locker = self;
+        @import("../effects/desktop_cube.zig").cancelAll(server);
         @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
         server.clipboard_history.read.cancel();
         @import("../taskbar/preview.zig").closeAll(server);

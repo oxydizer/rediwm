@@ -86,16 +86,20 @@ pub fn configureTitlebarGlass(toplevel: *Toplevel, radius: f32) void {
 pub fn applyOpacity(toplevel: *Toplevel, now_ms: i64) void {
     const strip_drop: f32 = if (toplevel.strip_drop_fade) @import("../input/window_drop.zig").faded else 1;
     var opacity = std.math.clamp(toplevel.effectiveOpacity(now_ms) * toplevel.map_opacity.value(now_ms) * toplevel.switch_fade.value(now_ms) * strip_drop, 0, 1);
+    // The live tree stays pickable. The snapshot shader owns the entire reveal.
+    if (toplevel.motion_fx.smoke) |*smoke| if (!smoke.capturing) {
+        opacity = 0;
+    };
+    toplevel.shape_opacity = opacity;
     toplevel.frame_tree.setSurfaceOpacity(opacity);
-    toplevel.frame_tree.node.forEachBuffer(*f32, struct {
-        fn iter(buffer: *sn.Buffer, _: c_int, _: c_int, value: *f32) void {
-            if (buffer.surface == null) buffer.setOpacity(value.*);
+    toplevel.frame_tree.node.forEachBuffer(*Toplevel, struct {
+        fn iter(buffer: *sn.Buffer, _: c_int, _: c_int, top: *Toplevel) void {
+            if (buffer.surface == null) buffer.setOpacity(top.shape_opacity);
         }
-    }.iter, &opacity);
+    }.iter, toplevel);
     const color = toplevel.borderColor().scale(opacity);
     for (toplevel.border_rects) |rect| col.setRect(rect, color);
     for (toplevel.frame_fills) |rect| col.setRect(rect, chrome.fillColor().scale(opacity));
-    toplevel.shape_opacity = opacity;
     toplevel.applyDim(now_ms);
     toplevel.applyShape();
     configureTitlebarGlass(toplevel, toplevel.cornerRadius());

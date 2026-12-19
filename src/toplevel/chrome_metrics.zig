@@ -122,6 +122,15 @@ pub fn footerHeight(toplevel: *const Toplevel) i32 {
 pub fn frameLocal(toplevel: *const Toplevel, lx: f64, ly: f64) geometry.Vec2 {
     const point = @import("../world/panorama.zig").worldFor(toplevel, lx, ly);
     const lift = toplevel.dragLiftOffset();
+    if (toplevel.motion_fx.applied) {
+        const frame = &toplevel.frame_tree.node;
+        var local = geometry.toLocal(point.x, point.y, frame.x, frame.y);
+        const scale = toplevel.worldScale() * toplevel.drag_lift_value;
+        local.x /= scale;
+        local.y /= scale;
+        @import("../projection.zig").motionPoint(frame, &local.x, &local.y, true);
+        return local;
+    }
     const local = geometry.toLocal(point.x, point.y, toplevel.x + toplevel.rail.dx - lift.x, toplevel.y + toplevel.rail.dy - lift.y);
     const scale = toplevel.worldScale() * toplevel.drag_lift_value;
     return .{ .x = local.x / scale, .y = local.y / scale };
@@ -130,6 +139,15 @@ pub fn frameLocal(toplevel: *const Toplevel, lx: f64, ly: f64) geometry.Vec2 {
 pub fn frameWorld(toplevel: *const Toplevel, x: f64, y: f64) geometry.Vec2 {
     const lift = toplevel.dragLiftOffset();
     const scale = toplevel.worldScale() * toplevel.drag_lift_value;
+    if (toplevel.motion_fx.applied) {
+        const frame = &toplevel.frame_tree.node;
+        var point = geometry.Vec2{ .x = x, .y = y };
+        @import("../projection.zig").motionPoint(frame, &point.x, &point.y, false);
+        return .{
+            .x = @as(f64, @floatFromInt(frame.x)) + point.x * scale,
+            .y = @as(f64, @floatFromInt(frame.y)) + point.y * scale,
+        };
+    }
     return .{
         .x = @as(f64, @floatFromInt(toplevel.x + toplevel.rail.dx - lift.x)) + x * scale,
         .y = @as(f64, @floatFromInt(toplevel.y + toplevel.rail.dy - lift.y)) + y * scale,

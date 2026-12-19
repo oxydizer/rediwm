@@ -425,3 +425,32 @@ test "grid swap refuses a member too large for the destination slot" {
     try testing.expectEqual(@as(usize, 0), strip.locate(a.key).?.column);
     try testing.expectEqual(@as(usize, 1), strip.locate(b.key).?.column);
 }
+
+test "two half columns fit without moving when focus alternates" {
+    const members = [_]Member{ member(1), member(2) };
+    for ([_]scroll.Direction{ .horizontal, .vertical }) |direction| {
+        for ([_]i32{ 1280, 1281 }) |length| {
+            for ([_]u32{ 0, 1, 2, 3, 8 }) |gap| {
+                var strip: Strip = .{};
+                defer strip.deinit(testing.allocator);
+                const axes = scroll.Axes.of(direction);
+                const viewport = axes.make(100, 50, length, 600);
+                try strip.sync(testing.allocator, &members, viewport, gap, .{
+                    .direction = direction,
+                    .border_seams = true,
+                });
+                const first = strip.rectangle(members[0].key).?;
+                const second = strip.rectangle(members[1].key).?;
+                strip.reveal(members[1].key, .on_overflow);
+                try testing.expectEqual(first, strip.rectangle(members[0].key).?);
+                try testing.expectEqual(second, strip.rectangle(members[1].key).?);
+                strip.reveal(members[0].key, .on_overflow);
+                try testing.expectEqual(first, strip.rectangle(members[0].key).?);
+                try testing.expectEqual(second, strip.rectangle(members[1].key).?);
+                try testing.expectEqual(@as(f64, 0), strip.maxView());
+                try testing.expectEqual(strip.inner_gap, axes.main(second) - axes.main(first) - axes.mainLen(first));
+                try testing.expectEqual(axes.main(viewport) + length - strip.gap, axes.main(second) + axes.mainLen(second));
+            }
+        }
+    }
+}

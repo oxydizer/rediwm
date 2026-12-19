@@ -8,6 +8,7 @@ struct collect_output {
     struct rediwm_scene_output *out;
     struct wlr_box logical;
     pixman_region32_t covered;
+    pixman_region32_t cube_covered;
     pixman_region32_t panorama_source;
     pixman_region32_t panes[3];
 };
@@ -53,8 +54,12 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
     // A cover-flow card's window, composed into the card's texture. Cards
     // overlap one another, so they neither hide nor are hidden.
     const bool card = rediwm_pane_is_card(item->pane);
+    // The incoming desktop stays live. Redirect only this output's draw
+    // into the second card, leaving the graph and other outputs untouched.
+    const struct rediwm_scene_output *out = collector->outputs[0].out;
+    const bool cube = out->cube_layers[0] && scene_desktop_layer(transport, out->cube_layers);
     const bool desktop = item->pane == REDIWM_PANE_DESKTOP;
-    if ((pane || card) && item->kind == REDIWM_ITEM_EFFECT) return true;
+    if ((pane || card || cube) && item->kind == REDIWM_ITEM_EFFECT) return true;
     struct rediwm_snap s = rediwm_edges_snap(item->edges);
     if (s.width <= 0 || s.height <= 0) { return true; }
     struct wlr_box box = {s.x, s.y, s.width, s.height}, intersection;
@@ -63,6 +68,11 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         const struct rediwm_snap reveal = rediwm_edges_snap(item->reveal);
         const struct wlr_box bounds = {reveal.x, reveal.y, reveal.width, reveal.height};
         if (!wlr_box_intersection(&footprint, &box, &bounds)) return true;
+    }
+    if (item->content.bend.span || item->content.liquid.frame.width) {
+        const struct rediwm_snap bounds = liquid_bounds(rediwm_bend_bounds(
+            (struct rediwm_snap){footprint.x, footprint.y, footprint.width, footprint.height}, item->content.bend), &item->content.liquid);
+        footprint = (struct wlr_box){bounds.x, bounds.y, bounds.width, bounds.height};
     }
     // An overhanging window may intersect a peer geometrically. Only its
     // home draws it or adds it to the opaque cover for that output.
@@ -77,7 +87,8 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         if (card && (uint32_t)(item->pane - REDIWM_PANE_CARD) >= co->out->cover_flow.count) continue;
         const struct wlr_box *viewport = card ? &co->out->cover_flow.cards[item->pane - REDIWM_PANE_CARD].capture :
             pane ? &co->out->panorama.panes[item->pane - 1].capture : &co->logical;
-        pixman_region32_t *covered = card ? NULL : pane ? &co->panes[item->pane - 1] : &co->covered;
+        const bool face = co->out->cube_layers[0] && scene_desktop_layer(transport, co->out->cube_layers);
+        pixman_region32_t *covered = card ? NULL : face ? &co->cube_covered : pane ? &co->panes[item->pane - 1] : &co->covered;
         if ((item->home_output && co->out->serial != item->home_output) ||
                 !wlr_box_intersection(&part, &footprint, viewport)) continue;
         if (item->viewport.width && !wlr_box_intersection(&part, &part, &item->viewport)) continue;
@@ -127,6 +138,7 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
     if (!e) { pixman_region32_fini(&visible); return false; }
     *e = (struct entry){.item = *item, .transport = transport,
         .box = box, .visible = visible};
+    if (cube) e->item.pane = REDIWM_PANE_CARD + 1;
     pixman_region32_init(&e->opaque);
     if (item->kind == REDIWM_ITEM_EFFECT) {
         // The blur reads three sigma around the surface, below the effect in
@@ -176,9 +188,12 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         }
         pixman_region32_intersect(&e->opaque, &e->opaque, &collector->cover);
     }
+    // The bounding rectangle includes uncovered pixels along both curved edges.
+    if (item->content.liquid.frame.width || item->content.bend.span || item->content.smoke_revision) pixman_region32_clear(&e->opaque);
     for (size_t i = 0; i < collector->count; i++) if (!card && (overlaps & (1ull << i))) {
         struct collect_output *co = &collector->outputs[i];
-        pixman_region32_t *covered = pane ? &co->panes[item->pane - 1] : &co->covered;
+        const bool face = co->out->cube_layers[0] && scene_desktop_layer(transport, co->out->cube_layers);
+        pixman_region32_t *covered = face ? &co->cube_covered : pane ? &co->panes[item->pane - 1] : &co->covered;
         if (desktop && co->out->panorama.source.width) {
             pixman_region32_t ordinary;
             pixman_region32_init(&ordinary);
@@ -227,6 +242,7 @@ bool scene_output_collect_frame(struct rediwm_output_renderer *r, struct rediwm_
     for (size_t i = 0; i < collector.count; i++) {
         struct collect_output *co = &collector.outputs[i];
         pixman_region32_init(&co->covered);
+        if (co->out->cube_layers[0]) pixman_region32_init(&co->cube_covered);
         if (co->out->panorama.source.width) {
             const struct wlr_box *source = &co->out->panorama.source;
             pixman_region32_init_rect(&co->panorama_source, source->x, source->y, source->width, source->height);
@@ -245,6 +261,7 @@ bool scene_output_collect_frame(struct rediwm_output_renderer *r, struct rediwm_
     for (size_t i = 0; i < collector.count; i++) {
         struct collect_output *co = &collector.outputs[i];
         pixman_region32_fini(&co->covered);
+        if (co->out->cube_layers[0]) pixman_region32_fini(&co->cube_covered);
         if (co->out->panorama.source.width) {
             pixman_region32_fini(&co->panorama_source);
             for (int j = 0; j < 3; j++) pixman_region32_fini(&co->panes[j]);

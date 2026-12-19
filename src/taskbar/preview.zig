@@ -470,6 +470,7 @@ pub fn settingAffectsPreview(comptime key: []const u8) bool {
 const CompositorConfig = @import("config").loader.CompositorConfig;
 
 pub fn configChanged(server: *Server, old: *const CompositorConfig, new: *const CompositorConfig) void {
+    @setEvalBranchQuota(2000);
     inline for (@typeInfo(CompositorConfig).@"struct".field_names) |key| {
         if (comptime settingAffectsPreview(key)) {
             if (@field(old, key) != @field(new, key)) return closeAll(server);
