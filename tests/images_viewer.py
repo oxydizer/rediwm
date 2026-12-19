@@ -33,7 +33,7 @@ def run(scale):
         Image.new("RGB", (80, 40), (130, 20, 190)).save(pictures / "f quote'\nline.png")
         (pictures / "z text.txt").write_text("non-image")
         config = tmp / "config.toml"
-        config.write_text('[compositor]\nxwayland = false\n')
+        config.write_text('[compositor]\nxwayland = false\ndialog_button_order = "trailing"\n')
         env = dict(os.environ, HOME=str(tmp), XDG_RUNTIME_DIR=directory,
                    XDG_CONFIG_HOME=str(tmp / "config"), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CACHE_HOME=str(tmp / "cache"), XDG_STATE_HOME=str(tmp / "state"), REDIWM_CONFIG=str(config),
@@ -239,14 +239,17 @@ def run(scale):
                 image.save(target)
                 deleting = start("rediwm-images", str(target), WAYLAND_DISPLAY=display)
                 win = expect_title("delete-me.png")
-                ipc.focus_window(win["id"])
-                key(111)  # Delete
-                key(1)    # Cancel
-                assert target.exists()
+                ui.client_focus(win)
+                key(111)  # Open the delete dialog.
+                key(1)    # Escape cancels.
+                assert target.is_file(), "Escape deleted the fixture"
                 key(111)
-                key(15)   # Tab: permanent-delete checkbox
-                key(57)   # Space: check
-                key(15)   # Tab: confirm
+                key(15)   # First Tab reveals focus on Cancel.
+                key(15)   # Move to the permanent-delete checkbox.
+                key(57)   # Check it.
+                assert target.is_file(), "Checking the box deleted the fixture without confirmation"
+                key(15)   # Move from checkbox to Cancel.
+                key(15)   # Move from Cancel to Confirm (trailing order).
                 key(28)
                 wait_for(lambda: not target.exists(), "permanent delete did not remove fixture")
                 deleting.wait(timeout=5)
