@@ -296,6 +296,12 @@ overhang, nested picking, slide constraints and parent unmap.
 Video also enters fullscreen and restores its
 original size before timed playback.
 
+Run `make -C tests/native_scene touch` after a Debug build with the
+`touch_mapping.py` prerequisites. Only the private production headless
+parent loads the simulated input device. The standalone nested compositor
+and both desktop variants deliver two contacts to the fullscreen Wayland
+peer, then exercise cancellation and hotplug recovery.
+
 Production keeps its wlroots output and buffer adapter.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
 (headless GLES2 with a render node) for production coverage.

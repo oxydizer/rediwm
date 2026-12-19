@@ -7,6 +7,7 @@
 #include "seat.h"
 #include "clipboard.h"
 #include "cursor.h"
+#include "touch.h"
 #include "desktop.h"
 #include "xdg-client.h"
 #include <math.h>
@@ -43,6 +44,7 @@ struct seat {
   struct wl_array keys;
   struct clipboard clipboard;
   struct cursor cursor;
+  struct touch touch;
   uint32_t input_serials[INPUT_HISTORY];
   unsigned input_next, input_count;
   bool dismiss_grab, scrolling;
@@ -67,7 +69,7 @@ static bool mapped(struct surface *surface) {
 
 // A button release can precede the client's reply to its press. Keep a
 // short history, scoped to keyboard focus, and consume each serial once.
-static void remember_input(struct seat *seat, struct wl_resource *device, uint32_t serial) {
+void remember_input(struct seat *seat, struct wl_resource *device, uint32_t serial) {
   if (!owns(device, seat->focus)) return;
   if (seat->input_count && seat->input_serials[(seat->input_next + INPUT_HISTORY - 1) % INPUT_HISTORY] == serial) return;
   seat->input_serials[seat->input_next] = serial;
@@ -96,27 +98,6 @@ static struct surface *grab_root(struct seat *seat) {
   if (!popup) return NULL;
   while (popup->popup.parent && popup->popup.parent->popup.grabbed) popup = popup->popup.parent;
   return popup;
-}
-
-static bool local_point(struct seat *seat, struct surface *surface, bool grabbed) {
-  double sx, sy;
-  if (!rediwm_item_local(&surface->visual.item, surface->visual.box, surface->visual.buffer,
-                         wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
-                         grabbed, &sx, &sy)) return false;
-  seat->sx = wl_fixed_from_double(sx);
-  seat->sy = wl_fixed_from_double(sy);
-  return true;
-}
-
-static struct surface *pick(struct seat *seat) {
-  if (!seat->inside) return NULL;
-  struct rediwm_snap output = {0, 0, pixman_image_get_width(seat->server->output),
-                               pixman_image_get_height(seat->server->output)};
-  if (!rediwm_snap_contains(output, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y))) return NULL;
-  struct scene_view *view;
-  wl_list_for_each_reverse(view, &seat->server->stack, link)
-    if (view->surface && view->on_output && local_point(seat, view->surface, false)) return view->surface;
-  return NULL;
 }
 
 static void frame(struct wl_resource *resource) {
@@ -196,17 +177,19 @@ static void focus(struct seat *seat, struct surface *target) {
 }
 
 static void sync_focus(struct seat *seat) {
+  touch_sync(&seat->touch);
   if (seat->grab.target && !mapped(seat->grab.target)) seat->grab.target = NULL;
   // A disappearing grab owner must not redirect its releases to a sibling.
   seat->panel_hover = desktop_panel_motion(seat->server, wl_fixed_to_double(seat->x),
       wl_fixed_to_double(seat->y), seat->inside && (!seat->buttons || seat->panel_grab));
   struct surface *popup = popup_grab(seat->server);
   if (!seat->buttons) {
-    struct surface *target = seat->panel_hover ? NULL : pick(seat);
+    struct surface *target = seat->panel_hover || !seat->inside ? NULL :
+        surface_at(seat->server, seat->x, seat->y, &seat->sx, &seat->sy);
     if (popup && target && target->root != popup->popup.parent->root) target = NULL;
     hover(seat, target);
   }
-  else if (!mapped(seat->hover) || !local_point(seat, seat->hover, true)) hover(seat, NULL);
+  else if (!mapped(seat->hover) || !surface_local(seat->hover, seat->x, seat->y, true, &seat->sx, &seat->sy)) hover(seat, NULL);
   desktop_motion(seat->server, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
                  seat->inside && !popup && !seat->hover && !seat->panel_hover && (!seat->buttons || seat->desktop_grab));
   // Selection survives parent keyboard leave, but never child unmap.
@@ -235,6 +218,21 @@ static void sync_focus(struct seat *seat) {
   const struct desktop_host *host = seat->server->desktop_input;
   struct surface *target = mapped(popup) ? popup : seat->selected;
   focus(seat, host && host->menu_open(host->context) ? NULL : target);
+}
+
+bool seat_touch_focus(struct seat *seat, struct surface *target) {
+  const struct desktop_host *host = seat->server->desktop_input;
+  if (host && host->menu_open(host->context)) return false;
+  struct surface *popup = grab_root(seat);
+  if (popup && (!target || popup->root != target->root)) {
+    popup_dismiss(popup);
+    return false;
+  }
+  if (!target) return false;
+  seat->server->desktop_selected = false;
+  seat->selected = target->root;
+  sync_focus(seat);
+  return true;
 }
 
 static void move_to(struct surface *surface, struct rediwm_snap box) {
@@ -661,7 +659,9 @@ static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
     seat->keymap = -1;
     seat->rate = seat->delay = 0;
   }
-  seat->capabilities = (seat->pointer ? WL_SEAT_CAPABILITY_POINTER : 0) |
+  touch_capability(&seat->touch, parent, flags & WL_SEAT_CAPABILITY_TOUCH);
+  seat->capabilities = (seat->touch.parent ? WL_SEAT_CAPABILITY_TOUCH : 0) |
+                       (seat->pointer ? WL_SEAT_CAPABILITY_POINTER : 0) |
                        (seat->keyboard ? WL_SEAT_CAPABILITY_KEYBOARD : 0);
   seat->observed |= seat->capabilities;
   struct wl_resource *resource;
@@ -733,7 +733,10 @@ static void get_keyboard(struct wl_client *client, struct wl_resource *binding, 
 }
 
 static void get_touch(struct wl_client *client, struct wl_resource *binding, uint32_t id) {
-  wl_resource_post_error(binding, WL_SEAT_ERROR_MISSING_CAPABILITY, "no touch device");
+  struct seat *seat = wl_resource_get_user_data(binding);
+  if (!(seat->observed & WL_SEAT_CAPABILITY_TOUCH))
+    return wl_resource_post_error(binding, WL_SEAT_ERROR_MISSING_CAPABILITY, "no touch device");
+  touch_bind(&seat->touch, client, binding, id);
 }
 
 static void bind_seat(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
@@ -752,6 +755,8 @@ bool seat_init(struct server *server) {
   if (!seat) return false;
   seat->server = server;
   seat->cursor.server = server;
+  seat->touch.server = server;
+  wl_list_init(&seat->touch.devices);
   seat->keymap = -1;
   wl_array_init(&seat->keys);
   wl_list_init(&seat->bindings);

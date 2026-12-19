@@ -113,6 +113,8 @@ void tree_cancel(struct surface *surface);
 void tree_destroy(struct surface *surface);
 void tree_commit(struct surface *surface, bool dirty);
 void tree_stack(struct server *server);
+bool surface_local(struct surface *, wl_fixed_t, wl_fixed_t, bool, wl_fixed_t *, wl_fixed_t *);
+struct surface *surface_at(struct server *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
 void discard_frames(struct wl_list *frames);
 void schedule_callbacks(struct server *server);
 void frame_ready(struct server *server);

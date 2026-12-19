@@ -71,7 +71,7 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_sources := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o $(out)/cursor.o
+nested_sources := $(out)/nested.o $(out)/seat.o $(out)/clipboard.o $(out)/cursor.o $(out)/touch.o
 nested_objects := $(nested_sources) $(out)/cursor-shape.o $(out)/tablet.o
 $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 $(out)/nested.o $(out)/cursor.o $(out)/seat.o: cursor.h
@@ -84,6 +84,7 @@ $(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../plat
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/nested.o: $(out)/presentation-protocol-client.h
 $(out)/seat.o $(out)/clipboard.o: clipboard.h
+$(out)/seat.o $(out)/touch.o: touch.h
 $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
