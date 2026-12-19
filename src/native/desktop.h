@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK };
 
 struct panel_box {
   int x, y, width, height;
@@ -32,6 +32,9 @@ struct desktop_host {
   void *context;
   int xwayland_fd, wm_fd, ready_fd;
   bool startup_locked;
+  void (*guard_key)(void *context, uint32_t code);
+  bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
+  void (*guard_clear)(void *context);
   void (*announce_lock)(void *context, bool locked);
   int (*start)(void *context, void *loop, void *server);
   void (*stop)(void *context);
@@ -63,6 +66,8 @@ struct desktop_host {
 int run_kms(int fd, const char *path, const char *socket, const struct desktop_host *host);
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
+void desktop_guard_changed(void *server);
+void desktop_guard_authenticated(void *server);
 bool desktop_capturing(void *server);
 void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);

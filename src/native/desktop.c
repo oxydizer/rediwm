@@ -8,7 +8,9 @@
 struct desktop {
   struct server *server;
   const struct desktop_host *host;
-  struct scene_view view, panel, menu;
+  struct scene_view view, panel, menu, prompt;
+  struct rediwm_snap prompt_box;
+  bool prompt_dirty;
   uint64_t foreign_revision;
   bool panel_visible;
   struct wl_event_source *wake, *timer, *idle;
@@ -164,6 +166,7 @@ void desktop_finish(struct server *server) {
     desktop->host->stop(desktop->host->context);
     server->desktop_input = NULL;
   }
+  if (desktop->prompt.buffer) rediwm_node_destroy(&desktop->prompt.buffer->node);
   if (desktop->menu.buffer) rediwm_node_destroy(&desktop->menu.buffer->node);
   if (desktop->panel.buffer) rediwm_node_destroy(&desktop->panel.buffer->node);
   if (desktop->view.buffer) rediwm_node_destroy(&desktop->view.buffer->node);
@@ -225,9 +228,53 @@ size_t desktop_windows(void *data, struct desktop_window *out, size_t capacity) 
   return count;
 }
 
+void desktop_guard_changed(void *data) {
+  struct server *server = data;
+  if (!server->desktop || !server->locker || server->locker->origin != LOCK_BUILTIN) return;
+  server->desktop->prompt_dirty = true;
+  repaint(server);
+}
+
+static bool paint_prompt(void *data, uint32_t *pixels) {
+  struct desktop *desktop = data;
+  return desktop->host->guard_paint(desktop->host->context, pixels,
+                                    desktop->prompt_box.width, desktop->prompt_box.height);
+}
+
+// A missing prompt (including allocation failure) leaves the opaque guard
+// in place. No ordinary desktop buffer is admitted to the locked scene.
+static void order_prompt(struct desktop *desktop) {
+  struct server *server = desktop->server;
+  struct scene_view *view = &desktop->prompt;
+  if (!server->locker || server->locker->origin != LOCK_BUILTIN ||
+      !desktop->host->guard_paint || !server->head_count) {
+    if (view->buffer) rediwm_node_set_enabled(&view->buffer->node, false);
+    server->guard_view = NULL;
+    return;
+  }
+  if (!view->buffer) {
+    view->buffer = rediwm_buffer_create_bound(&server->scene->tree, NULL, NULL);
+    if (!view->buffer) return;
+    view->buffer->node.data = view;
+  }
+  struct rediwm_snap area = server->heads[0].box;
+  if (!server->guard_view || desktop->prompt_dirty || memcmp(&desktop->prompt_box, &area, sizeof area)) {
+    desktop->prompt_box = area;
+    if (!paint_view(view, area, paint_prompt, desktop)) {
+      rediwm_node_set_enabled(&view->buffer->node, false);
+      server->guard_view = NULL;
+      return;
+    }
+    desktop->prompt_dirty = false;
+    server->guard_view = view;
+    rediwm_node_set_enabled(&view->buffer->node, true);
+  }
+}
+
 void desktop_order(struct server *server) {
   struct desktop *desktop = server->desktop;
   if (!desktop || !desktop->panel.buffer) return;
+  order_prompt(desktop);
   if (server->layer_count) rediwm_node_lower_to_bottom(&desktop->view.buffer->node);
   struct rediwm_node *panel = &desktop->panel.buffer->node;
   bool visible = desktop->panel_visible && !server->locker;

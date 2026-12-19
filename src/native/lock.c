@@ -132,18 +132,28 @@ static void destroy_lock(struct wl_client *client, struct wl_resource *resource)
   wl_resource_destroy(resource);
 }
 
+static void release(struct server *server) {
+  server->reset_input(server->seat);
+  server->pending_focus = server->locker->restore_id;
+  server->locker = NULL;
+  server->desktop_input->announce_lock(server->desktop_input->context, false);
+  desktop_windows_changed(server);
+  repaint(server);
+}
+
+void desktop_guard_authenticated(void *data) {
+  struct server *server = data;
+  if (server->locker && server->locker->origin == LOCK_BUILTIN && !server->locker->client)
+    release(server);
+}
+
 static void unlock(struct wl_client *client, struct wl_resource *resource) {
   struct server *server = wl_resource_get_user_data(resource);
   if (!server || !server->locker || server->locker->client != resource || !server->locker->covered)
     return wl_resource_post_error(resource, EXT_SESSION_LOCK_V1_ERROR_INVALID_UNLOCK, "lock not confirmed");
   detach(server);
-  server->reset_input(server->seat);
-  server->pending_focus = server->locker->restore_id;
-  server->locker = NULL;
-  server->desktop_input->announce_lock(server->desktop_input->context, false);
   wl_resource_destroy(resource);
-  desktop_windows_changed(server);
-  repaint(server);
+  release(server);
 }
 
 static void engage(struct server *server, enum lock_origin origin) {
@@ -155,6 +165,26 @@ static void engage(struct server *server, enum lock_origin origin) {
   server->guard = (struct lock){.origin = origin, .restore_id = server->focused_window};
   server->reset_input(server->seat);
   desktop_windows_changed(server);
+}
+
+bool lock_key(struct server *server, uint32_t code, bool pressed) {
+  struct lock *guard = server->locker;
+  if (!guard || guard->client) return false;
+  const struct desktop_host *host = server->desktop_input;
+  if (!pressed || !host || !host->guard_key) return true;
+  if (guard->origin == LOCK_CLIENT) {
+    // A key after client death requests local recovery. Once local input
+    // begins no replacement client may see further keystrokes.
+    guard->origin = LOCK_BUILTIN;
+    repaint(server);
+  } else if (server->guard_view) host->guard_key(host->context, code);
+  return true;
+}
+
+void lock_local(struct server *server) {
+  if (server->locker || !server->desktop_input || !server->desktop_input->guard_key) return;
+  engage(server, LOCK_BUILTIN);
+  repaint(server);
 }
 
 static void request_lock(struct wl_client *client, struct wl_resource *manager, uint32_t id) {

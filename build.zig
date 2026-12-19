@@ -243,7 +243,7 @@ pub fn build(b: *std.Build) void {
         desktop_module.addImport("dbus", dbus_mod);
         desktop_module.addImport("c_png", c_headers.png);
         desktop_module.addImport("xkbcommon", xkbcommon);
-        @import("build/native.zig").add(b, desktop_module, renderer == .gles, use_llvm);
+        @import("build/native.zig").add(b, desktop_module, renderer == .gles, use_llvm, layout.sysconfdir);
         if (b.option(bool, "native-apps", "Include standalone RediWM applications in the native prefix") orelse false) {
             _ = apps.add(ctx, video_build.add(ctx).install_step);
             player_build.add(ctx);
@@ -356,9 +356,8 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("libpulse", .{});
     addBass(b, compositor.root_module);
     addBassDsp(b, target);
-    compositor.root_module.linkSystemLibrary("pam", .{});
+    support.addSessionAuth(b, compositor.root_module, layout.sysconfdir);
     compositor.root_module.linkSystemLibrary("xcb", .{});
-    compositor.root_module.addCSourceFile(.{ .file = b.path("src/session/auth.c"), .flags = &.{ "-std=c11", b.fmt("-DREDIWM_SYSCONFDIR=\"{s}\"", .{layout.sysconfdir}) } });
     compositor.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const vulkan = b.option(bool, "vulkan", "Build the Vulkan scene backend (default: follow wlroots and Vulkan development files)") orelse blk: {
         const pkg = b.graph.environ_map.get("PKG_CONFIG") orelse "pkg-config";

@@ -2,10 +2,13 @@
 const std = @import("std");
 const support = @import("support.zig");
 
-pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool) void {
+pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool, sysconfdir: []const u8) void {
     const kms = b.option(bool, "native-kms", "Include the experimental DRM and libseat output") orelse false;
     const xwayland = b.option(bool, "native-xwayland", "Support inherited rootless Xwayland sockets") orelse false;
+    const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
     const options = b.addOptions();
+    options.addOption(bool, "auth", auth);
+    if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);
     options.addOption(bool, "xwayland", xwayland);
     module.addOptions("native_options", options);
@@ -72,10 +75,35 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
     support.addWallpaperCodec(b, module);
     support.addVolumes(b, module);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "librsvg-2.0", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
+    if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",
         .root_module = module,
         .use_llvm = use_llvm,
         .use_lld = use_llvm,
     }));
+}
+
+fn addLockTest(b: *std.Build, module: *std.Build.Module, use_llvm: bool) void {
+    const fixture = b.addExecutable(.{
+        .name = "native-lock-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/native_lock_fixture.zig"),
+            .target = module.resolved_target.?,
+            .optimize = module.optimize.?,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    fixture.root_module.addImport("desktop", module);
+    fixture.root_module.addCSourceFile(.{
+        .file = b.path("tests/auth_test.c"),
+        .flags = &.{ "-std=c11", "-UNDEBUG", "-DREDIWM_AUTH_EXTERNAL_WORKER", "-DREDIWM_AUTH_EMBEDDED_TEST" },
+    });
+    const run = b.addSystemCommand(&.{"python3"});
+    run.addFileArg(b.path("tests/native_scene/outer.py"));
+    run.addArgs(&.{ "zig-out/native-scene", "--auth", "--desktop" });
+    run.addArtifactArg(fixture);
+    b.step("test-native-auth", "Exercise native lock recovery with link-time fake PAM").dependOn(&run.step);
 }

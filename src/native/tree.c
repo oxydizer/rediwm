@@ -51,7 +51,7 @@ static void collect(struct rediwm_buffer *buffer, int x, int y, void *data) {
     if (server->locker && (!owner || !owner->lock_head)) return;
     if (!server->locker && owner && owner->lock_role) return;
     view->surface->root = owner;
-  } else if (server->locker) return;
+  } else if (server->locker && view != server->guard_view) return;
   struct rediwm_item *item = &view->item;
   item->kind = view->surface ? REDIWM_ITEM_SURFACE : REDIWM_ITEM_BUFFER;
   item->enabled = true;

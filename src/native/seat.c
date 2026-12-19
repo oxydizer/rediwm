@@ -503,6 +503,8 @@ static void keyboard_out(void *data, struct wl_keyboard *keyboard, uint32_t pare
                          struct wl_surface *surface) {
   struct seat *seat = data;
   seat->active = false;
+  const struct desktop_host *host = seat->server->desktop_input;
+  if (seat->server->locker && host && host->guard_clear) host->guard_clear(host->context);
   drag_cancel(seat);
   struct surface *popup = grab_root(seat);
   if (popup) popup_dismiss(popup);
@@ -517,6 +519,7 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
                 uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
   if (!seat->active) return;
+  if (lock_key(seat->server, code, state == WL_KEYBOARD_KEY_STATE_PRESSED)) return;
   enum { EVDEV_ESCAPE = 1 };
   if (code == EVDEV_ESCAPE && (seat->grab.target || seat->transfer || seat->consumed_escape)) {
     seat->consumed_escape = state == WL_KEYBOARD_KEY_STATE_PRESSED;
@@ -530,6 +533,8 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
   // Keep shell-only presses out of wl_keyboard.enter and suppress their
   // matching releases even when dismissal restores the child immediately.
   bool pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+  int shortcut = pressed && host ? host->shortcut(host->context, code) : SHORTCUT_NONE;
+  if (shortcut == SHORTCUT_LOCK) return lock_local(seat->server);
   if (pressed && host && host->menu_open(host->context)) {
     host->key(host->context, code, true);
     desktop_changed(seat->server);
@@ -537,7 +542,7 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
   }
   if (pressed && host && !seat->buttons && !popup_grab(seat->server) &&
       !(seat->focus && seat->focus->root->layer)) {
-    switch (host->shortcut(host->context, code)) {
+    switch (shortcut) {
       case SHORTCUT_NEXT: return cycle_windows(seat, 1);
       case SHORTCUT_PREVIOUS: return cycle_windows(seat, -1);
       case SHORTCUT_CLOSE: return window_close(seat->selected);

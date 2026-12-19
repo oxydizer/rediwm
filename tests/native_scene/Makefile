@@ -107,3 +107,12 @@ apps-build:
 apps: nested apps-build
 	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-suite/bin/rediwm-native-desktop --bundled
 	python3 outer.py $(out) --desktop ../../zig-out/native-suite/bin/rediwm-native-desktop --bundled --build-run --interop
+
+.PHONY: auth auth-build
+auth-build:
+	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-auth=true --prefix zig-out/native-auth-pixman
+	cd ../.. && zig build -Dnative-desktop=gles -Dnative-auth=true --prefix zig-out/native-auth-gles
+
+auth: nested auth-build
+	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-auth=true test-native-auth
+	cd ../.. && zig build -Dnative-desktop=gles -Dnative-auth=true test-native-auth

@@ -75,6 +75,8 @@ const Keys = struct {
     }
 };
 
+const auth_enabled = @import("native_options").auth;
+const Guard = @import("session/native_guard.zig");
 const Bar = @import("taskbar/native.zig");
 
 const Host = struct {
@@ -90,6 +92,7 @@ const Host = struct {
     app_scopes: ?*scopes.Scopes = null,
     target: KeyTarget = undefined,
     keys: Keys = undefined,
+    guard: ?*Guard = null,
 
     fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
@@ -178,6 +181,8 @@ const Host = struct {
     fn init(self: *Host) !void {
         @import("i18n").init(self.env);
         settings.loadTheme(a, self.io, self.env);
+        if (auth_enabled) self.guard = try Guard.create(self.server, self.loop, ui.compose.localeFromEnviron(self.env));
+        errdefer if (auth_enabled) self.guard.?.destroy();
         self.preferences = self.loadPreferences();
         errdefer if (self.preferences) |*prefs| prefs.deinit();
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
@@ -294,9 +299,37 @@ const Host = struct {
         from(context).keys.key_repeat.setInfo(rate, delay);
     }
 
+    fn guardPaint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int) callconv(.c) bool {
+        const guard = from(context).guard orelse return false;
+        guard.paint(pixels, width, height);
+        return true;
+    }
+
+    fn guardKey(context: ?*anyopaque, code: u32) callconv(.c) void {
+        const self = from(context);
+        const state = self.keys.xkb_state orelse return;
+        self.guard.?.key(state, self.target.ctrl or self.target.alt, code);
+    }
+
+    fn guardClear(context: ?*anyopaque) callconv(.c) void {
+        const guard = from(context).guard orelse return;
+        guard.clear();
+        guard.changed();
+    }
+
     fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
         const self = from(context);
         const state = self.keys.xkb_state orelse return native.SHORTCUT_NONE;
+        if (auth_enabled) {
+            const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+            const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+            const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+            if (self.preferences) |*prefs| {
+                if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
+                    if (action == .lock_screen) return native.SHORTCUT_LOCK;
+                }
+            } else if (logo and !mods.ctrl and !mods.alt and !mods.shift and sym == c.XKB_KEY_l) return native.SHORTCUT_LOCK;
+        }
         if (!self.target.alt or self.target.ctrl) return native.SHORTCUT_NONE;
         return switch (c.xkb_state_key_get_one_sym(state, code + 8)) {
             c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => if (self.target.shift) native.SHORTCUT_PREVIOUS else native.SHORTCUT_NEXT,
@@ -368,6 +401,7 @@ const Host = struct {
     fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
+        if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
         self.bar.deinit();
         if (self.cursor_theme) |*theme| theme.deinit();
@@ -421,6 +455,9 @@ pub fn main(init: std.process.Init) u8 {
         .ready_fd = sockets[2],
         .startup_locked = session_activation.takeLockRequest(host.env),
         .announce_lock = Host.announceLock,
+        .guard_paint = if (auth_enabled) Host.guardPaint else null,
+        .guard_key = if (auth_enabled) Host.guardKey else null,
+        .guard_clear = if (auth_enabled) Host.guardClear else null,
         .start = Host.start,
         .stop = Host.stop,
         .allow_global = Host.allowGlobal,

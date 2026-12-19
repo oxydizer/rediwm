@@ -333,10 +333,23 @@ confirm a newer lock.
 
 Client loss leaves an opaque guard. Only an abandoned client lock accepts
 another lock client. A queued supervisor lock request starts behind the
-guard before the first frame and cannot be taken over by a client. The
-native target has no built-in authentication UI or PAM recovery yet.
-A supervisor-restored guard therefore stays covered for the lifetime of
-this experimental process. Keep production login on the default backend.
+guard before the first frame and cannot be taken over by a client.
+
+`-Dnative-auth=true` adds the production PAM worker, the shared event-driven
+authentication path and a keyboard-only local prompt. It honors the configured
+lock shortcut. A key after client death activates local recovery, consumes that
+key and closes the replacement window for other lock clients. The primary
+shows the masked field and other heads remain opaque. The local field and
+key scratch live on locked pages and are wiped on focus loss. Authentication
+and account checks must both succeed before the supervisor receives the
+unlock report. Without this option a supervisor-restored guard stays covered
+for the life of the process.
+
+The private qualification uses a noninstalled fake PAM implementation.
+Never enter login credentials in a nested desktop. The parent can see
+the keyboard stream. A dedicated physical seat is required to validate
+system PAM, seat switching, suspend and the production supervisor before
+login can be offered. Keep production login on the default backend.
 
 ## Child protocol boundary
 
@@ -492,7 +505,7 @@ feedback again after boot. Commands and prerequisites are in
 
 | Path | Observed result | Remaining evidence |
 | --- | --- | --- |
-| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 26 ELF files, including the KMS and Xwayland variants and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
+| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 28 ELF files, including the KMS, Xwayland and PAM variants and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
 | Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
@@ -543,7 +556,7 @@ modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with lock authentication, X11 session startup and
+wlroots. Continue with supervised startup, lock-before-sleep, X11 session startup and
 selections, and per-output scale and presentation. Compare desktop workloads in isolated
 sessions before enabling native session launch. Keep the default and
 fallback in place until physical sign-off.

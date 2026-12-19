@@ -245,3 +245,8 @@ pub fn addCatalogInputs(build: *std.Build, run: *std.Build.Step.Run) void {
     }.less);
     for (paths.items) |path| run.addFileInput(build.path(path));
 }
+
+pub fn addSessionAuth(b: *std.Build, module: *std.Build.Module, sysconfdir: []const u8) void {
+    module.linkSystemLibrary("pam", .{});
+    module.addCSourceFile(.{ .file = b.path("src/session/auth.c"), .flags = &.{ "-std=c11", b.fmt("-DREDIWM_SYSCONFDIR=\"{s}\"", .{sysconfdir}) } });
+}
