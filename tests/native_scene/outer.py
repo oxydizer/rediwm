@@ -35,7 +35,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                    REDIWM_CONFIG=str(config), REDIWM_IPC_AUTOMATION="1")
     ipc = stack.enter_context(IPCClient(root))
     parent, = [path.name for path in root.glob("wayland-*") if path.is_socket()]
-    server = launch([out / app, parent, child], WAYLAND_DISPLAY="unused")
+    command = [out / app, parent, child]
+    if "--isolated" in sys.argv[2:]:
+        from isolated import isolated_command
+        command = isolated_command(out / app, runtime, parent, child)
+    server = launch(command, WAYLAND_DISPLAY="unused")
     assert select.select([server.stdout], [], [], 5)[0]
     assert server.stdout.readline().strip() == "ready " + child
     ipc.wait_for("window_mapped", app_id=app)

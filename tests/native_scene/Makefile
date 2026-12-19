@@ -15,3 +15,7 @@ nested: smoke
 .PHONY: outer
 outer: nested
 	python3 outer.py $(out)
+
+.PHONY: isolated
+isolated: nested
+	python3 outer.py $(out) --isolated

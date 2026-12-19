@@ -216,13 +216,22 @@ HOME and runtime, samples an independent client's pixels through parent IPC
 before and after maximize, then asks the parent to close the nested window.
 Two clients also check picking through a region hole, pointer grabs, axis
 delivery, keymap and repeat events, child serials, Shift, held keys and focus
-recovery after parent focus loss or a focused client disconnect. They verify the initial output mode,
-surface entry and the resized mode against the parent client box.
+recovery after parent focus loss or a focused client disconnect. They verify
+the initial output mode, surface entry and the resized mode against the
+parent client box.
 Input comes from the isolated parent IPC.
 The same test starts the built RediWM Calculator on the child socket, checks
 the display pixels after a digit and Escape, and exits with Ctrl+Q. Only
 this additional test uses the desktop build. Both native smoke modes also
 check the full frame at buffer scale 2 across all eight transforms.
+
+On Linux with Bubblewrap, readelf, ldd and user namespaces available, run
+`make -C tests/native_scene isolated` to repeat the outer test with the
+nested executable in an empty filesystem. The test rejects missing libraries
+and wlroots in the dependency tree. It mounts the executable, ELF loader,
+linked libraries and disposable runtime and supplies a private /dev. The
+headless production parent and test clients run outside this namespace.
+Keep the independent build trace check above for build-time dependencies.
 
 Production keeps wlroots transforms, buffer lifetime, damage and pacing.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
