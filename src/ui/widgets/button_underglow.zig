@@ -65,8 +65,14 @@ pub fn paint(renderer: *Renderer, box: Rect, radius: f32, palette: *const theme.
         const t = (x - box.x) / box.w;
         const taper_x = taper((1 - @abs(x - peak) / (box.w * 0.5)) * 1.3);
         if (taper_x <= 0) continue;
-        const tint = paint_mod.toColor(color(palette, style, t));
+        const tone = color(palette, style, t);
+        const tint = paint_mod.toColor(tone);
         if (tint.a <= 0) continue;
+        // A primary button may already be filled with the exact accent.
+        // Brighten only the inner rim so it remains visible in a tight layer.
+        var rim_tone = paint_mod.lerp4(tone, palette.button_underglow_white, 0.45 * palette.button_underglow_white[3]);
+        rim_tone[3] = tone[3];
+        const rim_tint = paint_mod.toColor(rim_tone);
         var row = y0;
         while (row < y1) : (row += 1) {
             const cy = @as(f32, @floatFromInt(row)) + 0.5;
@@ -78,7 +84,8 @@ pub fn paint(renderer: *Renderer, box: Rect, radius: f32, palette: *const theme.
                 // Do not fill the transparent corners of rounded buttons.
                 alpha *= paint_mod.sdf.coverage(paint_mod.sdf.sdRoundedBox(cx, cy, box.x * scale, box.y * scale, box.w * scale, box.h * scale, radius_px));
             }
-            paint_mod.blendPixel(&renderer.pixels[@intCast(row * renderer.width + col)], tint, alpha);
+            const ink = if (distance < 0) rim_tint else tint;
+            paint_mod.blendPixel(&renderer.pixels[@intCast(row * renderer.width + col)], ink, alpha);
         }
     }
 }
@@ -116,6 +123,9 @@ test "raster paints the lower edge at fractional scale without crossing its clip
     const near_pixel = pixels[38 * 100 + center];
     const far_pixel = pixels[43 * 100 + center];
     try std.testing.expect(inner_pixel >> 24 > 0);
+    // The inner rim is brighter than the accent, while the exterior keeps it.
+    try std.testing.expect(((inner_pixel >> 16) & 0xff) * 100 > (inner_pixel >> 24) * 45);
+    try std.testing.expect(((near_pixel >> 16) & 0xff) * 100 < (near_pixel >> 24) * 25);
     try std.testing.expect(near_pixel >> 24 > far_pixel >> 24);
     try std.testing.expect(far_pixel >> 24 > 0);
     try std.testing.expectEqual(@as(u32, 0), pixels[44 * 100 + 18]); // outside damage x
