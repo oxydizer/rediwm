@@ -51,6 +51,21 @@ pub const Projection = opaque {
     /// Frame callbacks of the world's client surfaces for one output.
     pub const sendFrameDone = rediwm_projection_send_frame_done;
 };
+extern fn rediwm_projection_motion_point(target: *const node.Node, x: *f64, y: *f64, inverse: bool) void;
+pub const motionPoint = rediwm_projection_motion_point;
+extern fn rediwm_projection_set_tree_motion(target: *node.Node, sx: f64, sy: f64, bend: ?*const ClothOffsets, pin: f64, span: f64, vertical: bool) bool;
+pub const Liquid = extern struct {
+    frame: [4]i32,
+    upper: [2]f32,
+    lower: [2]f32,
+    lift: [2]f32,
+    bow: [2]f32,
+    vertical: bool,
+};
+extern fn rediwm_projection_set_liquid(target: *node.Node, flow: ?*const Liquid) bool;
+pub const setLiquid = rediwm_projection_set_liquid;
+pub const ClothOffsets = [12]f32; // REDIWM_CLOTH_SEGMENTS in scene_graph.h
+pub const setTreeMotion = rediwm_projection_set_tree_motion;
 extern fn rediwm_projection_set_tree_zoom(target: *node.Node, scale: f64) bool;
 pub const setTreeZoom = rediwm_projection_set_tree_zoom;
 extern fn rediwm_projection_set_tree_scale(target: *node.Node, factor: f64) bool;

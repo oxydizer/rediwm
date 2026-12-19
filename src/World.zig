@@ -25,6 +25,8 @@ projection: *Projection,
 toplevels: wl.list.Head(Toplevel, .link) = undefined,
 /// Unmapped windows whose close animation still owns a scene tree.
 closing: wl.list.Head(Toplevel, .closing_link) = undefined,
+crt_shutdowns: [8]?@import("effects/crt.zig").Shutdown = @splat(null),
+smoke: [8]?*@import("effects/close_smoke.zig") = @splat(null),
 workspaces: @import("workspaces.zig") = .{},
 camera: camera_mod.Camera = .{},
 overview: @import("world/overview.zig") = .{},
@@ -90,6 +92,11 @@ pub const tickHover = world_focus.tickHover;
 
 /// Windows whose backend is still alive are freed later by its destroy signal.
 pub fn destroyClosing(world: *World) void {
+    _ = @import("effects/crt.zig").cancelShutdown(world, null);
+    for (&world.smoke) |*slot| {
+        if (slot.*) |puff| puff.deinit();
+        slot.* = null;
+    }
     while (world.closing.first()) |toplevel| {
         toplevel.finishClose();
     }

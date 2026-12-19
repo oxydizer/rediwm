@@ -28,7 +28,7 @@ struct rediwm_card {
     float depth;  // paint order: the deepest card is drawn first
     float radius; // corner radius, layout pixels of the flat card
     float accent; // strength of the hover ring
-    float reserved;
+    float fold; // cube seam on the left (-1) or right (+1), zero for standalone cards
 };
 struct rediwm_cover_flow {
     struct wlr_box source; // the area the cards and their reflections can reach

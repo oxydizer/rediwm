@@ -6,9 +6,19 @@ tracking. The host supplies the action IDs and order. The same layout drives
 painting and input. The package does not read RediWM settings, load fonts or
 icons, or link to a renderer or display server.
 
-`tooltip.Metrics` sizes a card from measured text width and line count. The
-host supplies padding, line height, and rounding slack, wraps text using
-`textWidth`, and paints each line in its `lineRect`.
+The segmented control module computes equal-width cells and maps pointer
+positions to them. The caller owns selection, callbacks, labels, and styling.
+
+The slider module maps pointer positions to values, captures magnetic stops,
+snaps values to steps, and places flat and shaded thumbs. The host supplies
+the dimensions and keeps painting, animation, and input dispatch.
+
+For a numeric stepper, pass the widget bounds and button width to
+`stepper.Layout.init`. Draw its `minus`, `label`, and `plus` rectangles. After
+the host hit-tests the widget, use `targetAt` with the pointer x coordinate in
+the same space as the bounds. If the buttons overlap, minus takes priority.
+Use `stepper.changeBy` to clamp a signed delta to the value range. The host
+owns key bindings, focus, formatting, and change notifications.
 
 From this directory with the Zig version specified in `build.zig.zon`:
 
@@ -28,6 +38,21 @@ const toolkit = b.dependency("widget_toolkit", .{ .target = target, .optimize = 
 exe.root_module.addImport("widget_toolkit", toolkit.module("widget_toolkit"));
 ```
 
-Use `@import("widget_toolkit")` for `Rect`, `dialog_footer`, and `tooltip`. Pin a revision:
+Use `@import("widget_toolkit")` for `Rect`, `Grid`, `dialog_footer`, and
+`checkbox`. The checkbox API lays out the indicator, optional icon, and
+label; it selects the mark and returns the next value for enabled controls.
+The host handles input dispatch, focus, painting, and callbacks. Pin a revision:
 the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.
+
+The `toggle` module places an on/off switch thumb for flat and shaded
+controls. The host supplies the track box and animation position; it keeps
+its own colors, focus, timing, and reduced-motion policy.
+
+`button.sampleProximity(box, x, y, clip)` measures pointer distance to the
+visible part of a button in logical pixels. A fully clipped button returns
+infinite distance. Coordinates stay relative to the original box.
+
+`tooltip.Metrics` sizes a card from measured text width and line count. The
+host supplies padding, line height, and rounding slack, wraps text using
+`textWidth`, and paints each line in its `lineRect`.

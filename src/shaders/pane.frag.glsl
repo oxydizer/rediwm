@@ -64,7 +64,14 @@ void main() {
             d = (k - 1.) * k / length(n / r);
         } else
             d = -min(a.x, a.y);
-        c = mix(c, vec4(accent.rgb, 1.), accent.a * (1. - smoothstep(1.5, 2.5, -d)));
+        if (fold != 0.) {
+            // Grazing light across a turning face, brightest at the near edge.
+            float distanceToFold = fold > 0. ? 1. - uv.x : uv.x;
+            float shade = .58 + .42 * smoothstep(0., 1., distanceToFold);
+            c.rgb = mix(c.rgb, accent.rgb * c.a, accent.a * shade);
+        } else {
+            c = mix(c, vec4(accent.rgb, 1.), accent.a * (1. - smoothstep(1.5, 2.5, -d)));
+        }
         float cover = clamp(.5 - d, 0., 1.) * opacity;
         if (mirror) {
             float f = clamp(1. - lv / card.w, 0., 1.);

@@ -2,6 +2,7 @@
 // paint.zig's `paintSlider` — the whole widget rect is the track, so the
 // value is a linear map of the pointer's x across `computed_x .. +width`.
 const std = @import("std");
+const slider_core = @import("widget_toolkit").slider;
 const anim = @import("../anim.zig");
 const layout = @import("../layout.zig");
 const scrollbar = @import("scrollbar.zig");
@@ -41,8 +42,8 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Re
     const track_h = @min(h - 2, @max(0.5, (if (settings) palette.slider_settings_track_height else palette.slider_track_height) * (1 + palette.slider_track_grow * data.feel.wide)));
     const diameter = @min(@min(w, h) - 2, @max(1, @min(palette.slider_thumb_size, if (settings) palette.slider_settings_thumb_height else palette.slider_thumb_size)));
     const radius = diameter / 2;
-    const fraction = if (data.max > data.min) std.math.clamp((data.value - data.min) / (data.max - data.min), 0, 1) else 0;
-    const cx = std.math.clamp(fraction * w, radius + 1, w - radius - 1);
+    const fraction = (slider_core.Range{ .min = data.min, .max = data.max }).fraction(data.value);
+    const cx = slider_core.shadedThumbCenter(fraction, w, radius);
     const cy = h / 2;
     renderer.maskProjection(widget.computed_x, widget.computed_y + cy - track_h / 2, w, track_h, track_h / 2);
     renderer.maskProjection(widget.computed_x + cx - radius, widget.computed_y + cy - radius, diameter, diameter, radius);
@@ -149,18 +150,11 @@ fn blend(pixel: *u32, color: [4]f32, coverage: f32) void {
     text.blendPixel(pixel, .{ .r = color[0], .g = color[1], .b = color[2], .a = color[3] }, coverage);
 }
 
-fn snap(value: f32, min: f32, max: f32, step: f32) f32 {
-    const clamped = std.math.clamp(value, min, max);
-    if (step <= 0) return clamped;
-    const steps = @round((clamped - min) / step);
-    return std.math.clamp(min + steps * step, min, max);
-}
-
 /// Commit the same snapped, constrained value for keyboard and numeric entry.
 pub fn setValue(widget: *Widget, value: f32) void {
     const data = &widget.kind.slider;
     if (data.disabled or !std.math.isFinite(value)) return;
-    const next = snap(value, data.min, data.max, data.step);
+    const next = (slider_core.Range{ .min = data.min, .max = data.max, .step = data.step }).snap(value);
     if (next == data.value) return;
     data.value = next;
     widget.markDirty();
@@ -341,23 +335,8 @@ pub fn stepFeedback(widget: *Widget, now_ms: i64) Step {
 pub fn setFromPointer(widget: *Widget, pointer_x: f32) void {
     if (widget.kind != .slider) return;
     const data = widget.kind.slider;
-    const w = widget.computed_width;
-    const fraction = if (w > 0) std.math.clamp((pointer_x - widget.computed_x) / w, 0, 1) else 0;
-    const raw = data.min + fraction * (data.max - data.min);
-    var value = raw;
-    // A small logical-pixel capture radius keeps the stops usable at any scale.
-    if (w > 0 and data.max > data.min) {
-        var distance = 4 * (data.max - data.min) / w;
-        for (data.snap_points) |point| {
-            if (point < data.min or point > data.max) continue;
-            const delta = @abs(raw - point);
-            if (delta < distance) {
-                distance = delta;
-                value = point;
-            }
-        }
-    }
-    setValue(widget, value);
+    const range: slider_core.Range = .{ .min = data.min, .max = data.max };
+    setValue(widget, range.pointerValue(pointer_x, widget.computed_x, widget.computed_width, data.snap_points));
 }
 
 test "setFromPointer maps position across the widget's own width" {
