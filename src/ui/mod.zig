@@ -12,7 +12,7 @@ pub const filename_selection = @import("filename_selection.zig");
 pub const input = @import("input.zig");
 pub const button_interaction = @import("button_interaction.zig");
 pub const interaction_surface = @import("interaction_surface.zig");
-pub const trackpad_navigation = @import("trackpad_navigation.zig");
+pub const trackpad_navigation = @import("widget_toolkit").trackpad_navigation;
 
 pub const folder_dwell = @import("folder_dwell.zig");
 
