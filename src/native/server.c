@@ -70,7 +70,8 @@ static void membership(struct surface *surface, bool visible) {
 // Bottom to top in creation order. Intersect before converting coordinates
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
 static void layout_surface(struct surface *surface) {
-  int width = surface->width, height = surface->height;
+  int width, height;
+  rediwm_buffer_size(surface->buffer, &width, &height);
   int right = pixman_image_get_width(surface->server->output);
   int bottom = pixman_image_get_height(surface->server->output);
   bool visible = surface->x > -width && surface->x < right &&
@@ -96,7 +97,7 @@ static void software_frame(struct server *server) {
   wl_list_for_each(surface, &server->stack, stack_link) {
     if (!surface->on_output || !surface->opacity) continue;
 #ifdef REDIWM_NATIVE_GLES
-    if (!gles_materialize(surface->image)) {
+    if (!gles_materialize(surface->buffer->image)) {
       fprintf(stderr, "native DMA-BUF readback failed\n");
       server->failed = 1;
       wl_display_terminate(server->display);
@@ -104,7 +105,7 @@ static void software_frame(struct server *server) {
     }
 #endif
     const struct surface_layout *layout = &surface->layout;
-    pixman_image_composite32(PIXMAN_OP_OVER, surface->image, surface->mask, server->output,
+    pixman_image_composite32(PIXMAN_OP_OVER, surface->buffer->image, surface->mask, server->output,
                              layout->x, layout->y, 0, 0, surface->x + (int)layout->x,
                              surface->y + (int)layout->y, layout->dest_width, layout->dest_height);
   }
@@ -154,9 +155,10 @@ static void unmap(struct surface *surface) {
   surface->x = surface->y = 0;
   if (surface->latest) pixman_image_unref(surface->latest);
   surface->latest = NULL;
-  if (!surface->image) return;
-  pixman_image_unref(surface->image);
-  surface->image = NULL;
+  if (!surface->buffer->image) return;
+  rediwm_node_set_enabled(&surface->tree->node, false);
+  rediwm_node_set_position(&surface->tree->node, 0, 0);
+  rediwm_buffer_set_image(surface->buffer, NULL);
   repaint(surface->server);
 }
 
@@ -330,6 +332,7 @@ static void resource_gone(struct wl_resource *resource) {
   unmap(surface);
   if (!surface->base && !surface->role && !surface->top) {
     wl_list_remove(&surface->link);
+    rediwm_node_destroy(&surface->tree->node);
     pixman_region32_fini(&surface->input);
     pixman_region32_fini(&surface->pending_input);
     free(surface);
@@ -415,16 +418,22 @@ static void create_surface(struct wl_client *client, struct wl_resource *resourc
   if (!surface) return wl_client_post_no_memory(client);
   surface->opacity = surface->pending_opacity = UINT32_MAX;
   surface->pending_scale = 1;
+  surface->server = wl_resource_get_user_data(resource);
+  if (!tree_init(surface)) {
+    free(surface);
+    return wl_client_post_no_memory(client);
+  }
   surface->base = create_version(client, id, wl_resource_get_version(resource),
                                  &wl_surface_interface, &requests, surface, resource_gone);
-  if (!surface->base) return free(surface);
-  surface->server = wl_resource_get_user_data(resource);
+  if (!surface->base) {
+    rediwm_node_destroy(&surface->tree->node);
+    return free(surface);
+  }
   pixman_region32_init(&surface->input);
   pixman_region32_init(&surface->pending_input);
   surface->buffer_destroy.notify = buffer_gone;
   wl_array_init(&surface->serials);
   wl_list_init(&surface->frames);
-  tree_init(surface);
   wl_list_insert(surface->server->surfaces.prev, &surface->link);
 }
 
@@ -498,7 +507,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
       .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = popup,
       .set_window_geometry = rectangle, .ack_configure = ack};
   struct surface *surface = wl_resource_get_user_data(base);
-  if (surface->role || surface->was_child || surface->image || surface->pending)
+  if (surface->role || surface->was_child || surface->buffer->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
   surface->role = create_version(client, id, wl_resource_get_version(resource),
                                  &xdg_surface_interface, &requests, surface, resource_gone);
@@ -564,8 +573,9 @@ int run_server(const char *socket, struct nested *nested,
     server.request_frame = request_tick;
     server.frame_timer = wl_event_loop_add_timer(loop, headless_tick, &server);
   }
+  server.scene = rediwm_scene_create(NULL, NULL);
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
-  if ((!nested && !server.frame_timer) || !term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
+  if (!server.scene || (!nested && !server.frame_timer) || !term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
       (!nested && !init_presentation(&server, CLOCK_MONOTONIC)) ||
       !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
@@ -599,6 +609,7 @@ int run_server(const char *socket, struct nested *nested,
   if (server.frame_timer) wl_event_source_remove(server.frame_timer);
   if (interrupt) wl_event_source_remove(interrupt);
   if (term) wl_event_source_remove(term);
+  rediwm_scene_destroy(server.scene);
   wl_display_destroy(server.display);
   if (server.output) pixman_image_unref(server.output);
   return server.failed;

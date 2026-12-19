@@ -15,6 +15,7 @@
 //
 // Single-threaded, like the rest of the compositor.
 #pragma once
+#include <limits.h>
 #include <pixman.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -157,6 +158,12 @@ struct rediwm_scene {
   // nothing the tree shows has changed (input skips re-syncing presentation).
   uint64_t serial;
 };
+
+// Off-screen descendants can be positioned beyond the range of an int.
+// Narrow only after summing the entire path, so opposite offsets cancel.
+static inline int rediwm_node_coordinate(int64_t value) {
+  return value < INT_MIN ? INT_MIN : value > INT_MAX ? INT_MAX : (int)value;
+}
 
 static inline struct rediwm_tree *rediwm_tree_from_node(struct rediwm_node *node) {
   return node->type == REDIWM_NODE_TREE ? (struct rediwm_tree *)node : NULL;

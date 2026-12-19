@@ -1,11 +1,13 @@
 #pragma once
 #include "../surface_layout.h"
+#include "../node_core.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server {
   struct wl_display *display;
+  struct rediwm_scene *scene;
   struct wl_list surfaces, stack, output_bindings, transactions;
   pixman_image_t *output;
   const char *socket;
@@ -48,12 +50,14 @@ struct surface {
   struct server *server;
   struct wl_list link, frames, committed_frames, stack_link;
   struct wl_list pending_feedback, feedback;
-  struct wl_list children, pending_link, placements, below, above, applied_link;
+  struct wl_list children, pending_link, placements;
+  struct rediwm_tree *tree;
+  struct rediwm_buffer *buffer;
   struct surface *parent, *root;
   struct wl_resource *subsurface;
   struct sync_surface *sync;
   struct update *cached;
-  int32_t pending_x, pending_y, relative_x, relative_y;
+  int32_t pending_x, pending_y;
   bool synchronized, pending_above, was_child, children_dirty;
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
@@ -62,10 +66,9 @@ struct surface {
   struct wl_array serials;
   int32_t dx, dy;
   int64_t x, y;
-  pixman_image_t *image, *latest;
+  pixman_image_t *latest;
   struct surface_layout layout;
   pixman_transform_t matrix;
-  int width, height; // Logical extents shared by drawing and picking.
   int32_t pending_scale, pending_transform;
   struct wl_resource *viewport, *alpha_modifier;
   uint32_t opacity, pending_opacity;
@@ -79,7 +82,7 @@ struct surface {
 bool init_viewporter(struct server *server);
 bool resolve_geometry(struct surface *surface, struct update *update);
 bool init_subcompositor(struct server *server);
-void tree_init(struct surface *surface);
+bool tree_init(struct surface *surface);
 void tree_resume(struct server *server);
 void tree_cancel(struct surface *surface);
 void tree_destroy(struct surface *surface);

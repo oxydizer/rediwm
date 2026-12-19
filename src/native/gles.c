@@ -138,11 +138,11 @@ static bool bind_image(pixman_image_t *image, bool *inverted) {
 
 static bool paint(struct program *program, const struct surface *surface) {
   bool inverted = false;
-  if (!bind_image(surface->image, &inverted)) return false;
+  if (!bind_image(surface->buffer->image, &inverted)) return false;
   const struct surface_layout *layout = &surface->layout;
   const pixman_transform_t *matrix = &surface->matrix;
-  const int width = pixman_image_get_width(surface->image);
-  const int height = pixman_image_get_height(surface->image);
+  const int width = pixman_image_get_width(surface->buffer->image);
+  const int height = pixman_image_get_height(surface->buffer->image);
   float uv[8];
   for (int i = 0; i < 4; i++) {
     double x = layout->x + positions[2 * i] * layout->width;
@@ -161,7 +161,7 @@ static bool paint(struct program *program, const struct surface *surface) {
   // Pixman blends ARGB32 using the high byte of the solid mask.
   uint8_t alpha = opacity_mask(surface->opacity) >> 8;
   uniform_1f(program, program->loc.alpha, alpha / (float)UINT8_MAX);
-  uniform_1f(program, program->loc.opaque, pixman_image_get_format(surface->image) == PIXMAN_x8r8g8b8);
+  uniform_1f(program, program->loc.opaque, pixman_image_get_format(surface->buffer->image) == PIXMAN_x8r8g8b8);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   return true;
 }

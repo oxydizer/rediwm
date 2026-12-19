@@ -25,7 +25,10 @@ $(out)/gles.o: ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sour
 $(out)/gles_sources.h $(out)/draw_uniforms.h &: ../../tools/scene_shaders.py $(wildcard ../shaders/*.glsl ../shaders/*.def ../shaders/spirv/*.spv) | $(out)
 	python3 ../../tools/scene_shaders.py embed $(out)
 endif
-common := $(native_objects) $(protocol_objects)
+common := $(native_objects) $(protocol_objects) $(out)/node.o
+node_headers := ../node_core.h ../node_attachment.h
+$(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) $(shell pkg-config --cflags wayland-server pixman-1) -c $< -o $@
 .PHONY: all
 all: $(server)
 
@@ -36,7 +39,7 @@ $(out)/presentation.o: $(out)/presentation-protocol-server.h
 $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
 $(out)/server.o: $(out)/xdg-server.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
-$(native_objects): $(out)/%.o: %.c server.h ../surface_layout.h Makefile
+$(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
 $(protocol_objects): $(out)/%.o: $(out)/%.c
@@ -70,5 +73,5 @@ $(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../plat
 	zig build-exe ../native_nested.zig $(out)/nested.o $(out)/seat.o $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o: $(out)/xdg-client.h $(out)/presentation-protocol-client.h
-$(out)/nested.o $(out)/seat.o: $(out)/%.o: %.c server.h ../surface_layout.h seat.h Makefile
+$(out)/nested.o $(out)/seat.o: $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@

@@ -42,16 +42,8 @@ static struct surface *pick(struct seat *seat) {
   double x = wl_fixed_to_double(seat->x), y = wl_fixed_to_double(seat->y);
   if (x < 0 || y < 0 || x >= pixman_image_get_width(seat->server->output) ||
       y >= pixman_image_get_height(seat->server->output)) return NULL;
-  struct surface *surface;
-  wl_list_for_each_reverse(surface, &seat->server->stack, stack_link) {
-    if (!mapped(surface)) continue;
-    int64_t sx = (int)x - surface->x, sy = (int)y - surface->y;
-    if (sx < 0 || sy < 0 || sx >= surface->width ||
-        sy >= surface->height) continue;
-    if (!surface->limited || pixman_region32_contains_point(&surface->input, sx, sy, NULL))
-      return surface;
-  }
-  return NULL;
+  struct rediwm_node *hit = rediwm_node_at(&seat->server->scene->tree.node, x, y, NULL, NULL);
+  return hit && hit->type == REDIWM_NODE_BUFFER ? hit->data : NULL;
 }
 
 static void frame(struct wl_resource *resource) {
@@ -108,7 +100,7 @@ static void sync_focus(struct seat *seat) {
   if (!seat->active || seat->keymap < 0) return;
   if (!seat->selected) {
     struct surface *surface;
-    wl_list_for_each_reverse(surface, &seat->server->surfaces, link) {
+    wl_list_for_each_reverse(surface, &seat->server->stack, stack_link) {
       if (!surface->top || !mapped(surface)) continue;
       seat->selected = surface;
       break;

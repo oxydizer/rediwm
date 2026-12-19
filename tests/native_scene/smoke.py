@@ -177,7 +177,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         ("c", "moved", ("BR", "BR")),
         ("d", "hidden", ("RR", "RR")),
         ("e", "immediate", ("BR", "BR")),
-        ("f", "detached", ("RR", "RR")),
+        ("f", "pending-sibling", ("BR", "BR")),
+        ("g", "above-sibling", ("GR", "BR")),
+        ("h", "below-sibling", ("BR", "BR")),
+        ("i", "split-stack", ("GR", "RR")),
+        ("j", "detached", ("RR", "RR")),
     ]:
         send(branch, command)
         expect(branch, event)

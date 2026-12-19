@@ -192,15 +192,15 @@ void rediwm_node_reparent(struct rediwm_node *node, struct rediwm_tree *parent) 
 }
 
 bool rediwm_node_coords(struct rediwm_node *node, int *lx, int *ly) {
-  int x = 0, y = 0;
+  int64_t x = 0, y = 0;
   bool enabled = true;
   for (struct rediwm_node *n = node; n; n = n->parent ? &n->parent->node : NULL) {
     x += n->x;
     y += n->y;
     enabled = enabled && n->enabled;
   }
-  if (lx) *lx = x;
-  if (ly) *ly = y;
+  if (lx) *lx = rediwm_node_coordinate(x);
+  if (ly) *ly = rediwm_node_coordinate(y);
   return enabled;
 }
 
@@ -351,7 +351,7 @@ struct rediwm_node *rediwm_node_at(struct rediwm_node *node, double x, double y,
   return node;
 }
 
-static void for_each_buffer(struct rediwm_node *node, int x, int y, rediwm_buffer_iterator fn, void *data) {
+static void for_each_buffer(struct rediwm_node *node, int64_t x, int64_t y, rediwm_buffer_iterator fn, void *data) {
   if (!node->enabled) return;
   x += node->x;
   y += node->y;
@@ -360,7 +360,7 @@ static void for_each_buffer(struct rediwm_node *node, int x, int y, rediwm_buffe
     wl_list_for_each(child, &((struct rediwm_tree *)node)->children, link)
         for_each_buffer(child, x, y, fn, data);
   } else if (node->type == REDIWM_NODE_BUFFER) {
-    fn((struct rediwm_buffer *)node, x, y, data);
+    fn((struct rediwm_buffer *)node, rediwm_node_coordinate(x), rediwm_node_coordinate(y), data);
   }
 }
 

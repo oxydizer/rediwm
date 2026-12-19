@@ -36,7 +36,6 @@ void exercise_tree(struct wl_display *display, struct wl_compositor *compositor,
   struct wl_surface *leaf = wl_compositor_create_surface(compositor);
   struct wl_subsurface *branch = wl_subcompositor_get_subsurface(manager, child, root);
   struct wl_subsurface *tip = wl_subcompositor_get_subsurface(manager, leaf, child);
-  wl_subcompositor_destroy(manager);
   wl_subsurface_set_position(branch, 1, 1);
   wl_subsurface_set_position(tip, 1, 0);
   wl_subsurface_set_desync(tip); // Still synchronized through the branch.
@@ -64,6 +63,23 @@ void exercise_tree(struct wl_display *display, struct wl_compositor *compositor,
   checkpoint(display, "hidden", 'e', &frames, 3);
   attach(child, blue);
   checkpoint(display, "immediate", 'f', &frames, 3);
+  // The second branch must remain invisible until root applies its placement.
+  struct wl_surface *sibling = wl_compositor_create_surface(compositor);
+  struct wl_subsurface *marker = wl_subcompositor_get_subsurface(manager, sibling, root);
+  wl_subcompositor_destroy(manager);
+  wl_subsurface_set_desync(marker);
+  attach(sibling, green);
+  checkpoint(display, "pending-sibling", 'g', &frames, 3);
+  wl_surface_commit(root);
+  checkpoint(display, "above-sibling", 'h', &frames, 3);
+  wl_subsurface_place_below(marker, child);
+  wl_surface_commit(root);
+  checkpoint(display, "below-sibling", 'i', &frames, 3);
+  wl_subsurface_place_below(branch, root);
+  wl_surface_commit(root);
+  checkpoint(display, "split-stack", 'j', &frames, 3);
+  wl_subsurface_destroy(marker);
+  wl_surface_destroy(sibling);
   wl_subsurface_set_sync(branch);
   attach(leaf, green);
   wl_surface_commit(child);

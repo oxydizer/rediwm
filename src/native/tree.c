@@ -1,5 +1,5 @@
-// Native surface transactions. Like node_subsurface_tree.c, visit the
-// children below a surface, the surface itself, then the children above.
+// Wayland transactions stage state and ordering until commit. Applied state
+// lives in RediWM's scene tree, shared by rendering and input.
 #include <stdlib.h>
 #include <wayland-server-protocol.h>
 #include "server.h"
@@ -12,36 +12,55 @@ struct placement {
   bool above;
 };
 
-void tree_init(struct surface *surface) {
+static bool accepts_input(struct rediwm_buffer *buffer, double *x, double *y) {
+  struct surface *surface = buffer->node.data;
+  return !surface->limited ||
+      pixman_region32_contains_point(&surface->input, (int)*x, (int)*y, NULL);
+}
+
+bool tree_init(struct surface *surface) {
+  surface->tree = rediwm_tree_create(&surface->server->scene->tree);
+  if (!surface->tree) return false;
+  rediwm_node_set_enabled(&surface->tree->node, false);
+  surface->buffer = rediwm_buffer_create_bound(surface->tree, NULL, NULL);
+  if (!surface->buffer) {
+    rediwm_node_destroy(&surface->tree->node);
+    return false;
+  }
+  surface->tree->node.data = surface;
+  surface->buffer->node.data = surface;
+  surface->buffer->point_accepts_input = accepts_input;
   wl_list_init(&surface->committed_frames);
   wl_list_init(&surface->pending_feedback);
   wl_list_init(&surface->feedback);
   wl_list_init(&surface->children);
   wl_list_init(&surface->placements);
-  wl_list_init(&surface->below);
-  wl_list_init(&surface->above);
-  wl_list_init(&surface->applied_link);
+  return true;
 }
 
-static void stack_tree(struct surface *surface, struct surface *root) {
-  if (!surface->base || !surface->image) return;
-  if (surface != root) {
-    surface->x = surface->parent->x + surface->relative_x;
-    surface->y = surface->parent->y + surface->relative_y;
-  }
-  surface->root = root;
-  struct surface *child;
-  wl_list_for_each(child, &surface->below, applied_link) stack_tree(child, root);
-  wl_list_insert(surface->server->stack.prev, &surface->stack_link);
-  wl_list_for_each(child, &surface->above, applied_link) stack_tree(child, root);
+static void collect(struct rediwm_buffer *buffer, int x, int y, void *data) {
+  struct server *server = data;
+  struct surface *surface = buffer->node.data;
+  struct rediwm_tree *root = buffer->node.parent;
+  while (root->node.parent != &server->scene->tree) root = root->node.parent;
+  surface->root = root->node.data;
+  surface->x = x;
+  surface->y = y;
+  wl_list_insert(server->stack.prev, &surface->stack_link);
 }
 
 void tree_stack(struct server *server) {
   struct surface *surface;
   wl_list_init(&server->stack);
   wl_list_for_each(surface, &server->surfaces, link) surface->root = NULL;
-  wl_list_for_each(surface, &server->surfaces, link)
-    if (surface->top) stack_tree(surface, surface);
+  rediwm_node_for_each_buffer(&server->scene->tree.node, collect, server);
+}
+
+static void map_content(struct surface *surface) {
+  // A newly created child remains detached until its parent's commit,
+  // even when its own buffer has already been applied in desync mode.
+  bool attached = surface->top || surface->tree->node.parent != &surface->server->scene->tree;
+  rediwm_node_set_enabled(&surface->tree->node, surface->base && surface->buffer->image && attached);
 }
 
 static bool synchronized(struct surface *surface) {
@@ -117,20 +136,16 @@ static bool capture_children(struct surface *surface, struct update *update) {
 static bool apply(struct surface *surface, struct update *update) {
   bool dirty = update->dirty;
   if (update->attached && !surface->subsurface) {
-    if (update->image) {
-      surface->x += update->dx;
-      surface->y += update->dy;
-    } else {
-      surface->x = surface->y = 0;
-    }
+    struct rediwm_node *node = &surface->tree->node;
+    int64_t x = update->image ? (int64_t)node->x + update->dx : 0;
+    int64_t y = update->image ? (int64_t)node->y + update->dy : 0;
+    rediwm_node_set_position(node, rediwm_node_coordinate(x), rediwm_node_coordinate(y));
   }
-  if (surface->image) pixman_image_unref(surface->image);
-  surface->image = update->image;
-  update->image = NULL;
-  surface->width = update->width;
-  surface->height = update->height;
+  rediwm_buffer_set_image(surface->buffer, update->image);
+  rediwm_buffer_set_dest_size(surface->buffer, update->width, update->height);
+  map_content(surface);
   surface->matrix = update->matrix;
-  if (surface->image && !pixman_image_set_transform(surface->image, &update->matrix))
+  if (update->image && !pixman_image_set_transform(update->image, &update->matrix))
     wl_resource_post_no_memory(surface->base);
   dirty |= surface->opacity != update->opacity;
   apply_opacity(surface, update->opacity);
@@ -143,19 +158,30 @@ static bool apply(struct surface *surface, struct update *update) {
   append(&surface->feedback, &update->feedback);
   dirty |= !wl_list_empty(&surface->feedback);
 
+  struct rediwm_node *previous = NULL;
+  struct rediwm_node *content = &surface->buffer->node;
   struct placement *position;
   wl_list_for_each(position, &update->placements, link) {
     struct surface *child = position->child;
-    struct wl_list *siblings = position->above ? &surface->above : &surface->below;
-    wl_list_remove(&child->applied_link);
-    wl_list_insert(siblings->prev, &child->applied_link);
-    child->relative_x = position->x;
-    child->relative_y = position->y;
+    struct rediwm_node *node = &child->tree->node;
+    rediwm_node_reparent(node, surface->tree);
+    rediwm_node_set_position(node, position->x, position->y);
+    if (position->above && content) {
+      if (previous) rediwm_node_place_above(content, previous);
+      else rediwm_node_lower_to_bottom(content);
+      previous = content;
+      content = NULL;
+    }
+    if (previous) rediwm_node_place_above(node, previous);
+    else rediwm_node_lower_to_bottom(node);
+    previous = node;
+    map_content(child);
     if (position->dependency) {
       dirty |= apply(child, position->dependency);
       position->dependency = NULL;
     }
   }
+  if (content && previous) rediwm_node_place_above(content, previous);
   discard(update);
   return dirty;
 }
@@ -262,13 +288,12 @@ static void detach(struct surface *surface) {
   struct placement *position, *next;
   wl_list_for_each_safe(position, next, &surface->placements, child_link) drop_placement(position);
   wl_list_remove(&surface->pending_link);
-  wl_list_remove(&surface->applied_link);
-  wl_list_init(&surface->applied_link);
+  rediwm_node_set_enabled(&surface->tree->node, false);
+  rediwm_node_reparent(&surface->tree->node, &surface->server->scene->tree);
   surface->parent = NULL;
   discard(surface->cached);
   surface->cached = NULL;
-  if (surface->image) pixman_image_unref(surface->image);
-  surface->image = NULL;
+  rediwm_buffer_set_image(surface->buffer, NULL);
   if (surface->latest) pixman_image_unref(surface->latest);
   surface->latest = NULL;
 }
@@ -278,7 +303,7 @@ void tree_destroy(struct surface *surface) {
   detach(surface);
   struct surface *child, *next;
   wl_list_for_each_safe(child, next, &surface->children, pending_link) detach(child);
-  if (surface->root && !surface->image) repaint(surface->server);
+  if (surface->root && !surface->buffer->image) repaint(surface->server);
   tree_resume(surface->server);
 }
 
