@@ -5,6 +5,7 @@ const theme = ui.theme;
 const W = ui.layout.Widget;
 const c = @import("c_gfx");
 const Model = @import("model.zig").Model;
+const underglow = @import("underglow.zig");
 
 /// Give the entry twice the usual large-button label size.
 fn entrySize() f32 {
@@ -105,6 +106,9 @@ pub const App = struct {
     scale: i32 = 1,
     density: f64 = 1,
     dirty: bool = true,
+    animating: bool = false,
+    equals_glow: underglow.Fade = .{},
+    equals_button: *W = undefined,
     closed: bool = false,
     suspended: bool = false,
     focused: bool = false,
@@ -129,13 +133,18 @@ pub const App = struct {
     }
     pub fn setSuspended(self: *App, suspended: bool) void {
         self.suspended = suspended;
-        if (suspended) self.cancelDrag();
+        if (suspended) {
+            self.cancelDrag();
+            self.animating = false;
+            self.equals_glow = .{};
+        }
         self.dirty = true;
     }
     fn ensureWidgets(self: *App) void {
         if (self.initialized) return;
         self.initialized = true;
         for (&self.buttons, keypad) |*button, spec| {
+            if (spec.key == .equals) self.equals_button = button;
             button.* = .{ .name = @tagName(spec.key), .kind = .{ .button = .{
                 .label = spec.label,
                 .icon = if (spec.key == .divide) .divide else null,
@@ -301,11 +310,19 @@ pub const App = struct {
         if (history.len > 0) self.textRight(cr, history, 16 + status, status, false);
         const expression = self.model.display();
         self.textRight(cr, if (expression.len == 0) "0" else expression, 28 + status + heading, heading, true);
+        const key = self.equals_button;
+        const palette = keypadTheme();
+        const highlighted = self.dispatcher.hovered == key or
+            (self.focused and self.dispatcher.focused == key);
+        const glow = self.equals_glow.sample(ui.anim.nowMs(), palette.accent[3] > 0 and highlighted);
+        self.animating = glow.animating;
+        const key_bottom = @as(f64, key.computed_y) + key.computed_height;
+        underglow.paint(cr, key.computed_x, key_bottom, key.computed_width, palette.accent, glow.opacity);
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = null;
         if (cairo.Layer.begin(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) })) |value| {
             var layer = value;
-            layer.renderer.palette = keypadTheme();
+            layer.renderer.palette = palette;
             ui.paint.paint(&self.root, &layer.renderer);
             layer.finish();
         }

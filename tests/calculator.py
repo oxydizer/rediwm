@@ -130,6 +130,22 @@ def run(scale):
                 wait_for(lambda: same(references["11"], readout()), "repeated Enter failed")
 
                 ui = UIDriver(ipc)
+                # Sample the outer strip from the live Equals key geometry.
+                # Stay clear of the key's own hover paint and of the cursor.
+                key = ui.client_locate(win, "equals")["rect"]
+                bottom = key["y"] + key["h"]
+                glow_strip = (key["x"], bottom + 1, key["x"] + key["w"], bottom + 6)
+                rest = capture(glow_strip)
+                ui.client_hover(win, "equals")
+
+                def has_underglow():
+                    delta = ImageChops.difference(rest, capture(glow_strip))
+                    area = delta.getbbox()
+                    return area and 0 < area[0] < delta.width // 2 < area[2] < delta.width
+
+                wait_for(has_underglow, "Equals hover did not light beneath the center of the key")
+                ipc.move_cursor(0, 0)
+                wait_for(lambda: same(rest, capture(glow_strip)), "Equals underglow stayed on after pointer leave")
                 clear()
                 for key in ("digit_1", "digit_0", "digit_0", "add", "digit_5", "percent", "equals"):
                     ui.client_click(win, key)  # 100+5%=
