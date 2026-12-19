@@ -10,6 +10,7 @@ const TextInputData = layout.TextInputData;
 const ScrollState = layout.ScrollState;
 const ToggleData = layout.ToggleData;
 const SliderData = layout.SliderData;
+const slider = @import("widget_toolkit").slider;
 const SegmentedData = layout.SegmentedData;
 const SwatchData = layout.SwatchData;
 const StepperData = layout.StepperData;
@@ -319,14 +320,13 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
     const track_color = lerp4(palette.slider_track, .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.slider_track_tint_alpha * palette.accent[3] }, tint);
     renderer.fillRect(widget.computed_x, track_y, w, track_h, .{ .relief = palette.slider_track_relief, .color = track_color, .radius = track_h / 2 });
 
-    const frac = if (data.max > data.min) std.math.clamp((data.value - data.min) / (data.max - data.min), 0, 1) else 0;
+    const frac = (slider.Range{ .min = data.min, .max = data.max }).fraction(data.value);
     const fill_w = frac * w;
     const fill_rest: f32 = if (settings) 1 else palette.slider_fill_alpha;
     const fill_color: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.accent[3] * (fill_rest + (1 - fill_rest) * tint) };
     if (fill_w > 0) renderer.fillRect(widget.computed_x, track_y, fill_w, track_h, .{ .color = fill_color, .radius = track_h / 2 });
 
-    const thumb_offset = fill_w - thumb_w / 2;
-    const thumb_x = widget.computed_x + if (settings) std.math.clamp(thumb_offset, 0, @max(0, w - thumb_w)) else thumb_offset;
+    const thumb_x = widget.computed_x + slider.flatThumbOffset(fill_w, w, thumb_w, settings);
     renderer.maskProjection(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, if (settings) palette.slider_thumb_radius else thumb_h / 2);
     renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) @min(palette.slider_thumb_radius, thumb_h / 2) else palette.slider_thumb_size / 2 });
 }
