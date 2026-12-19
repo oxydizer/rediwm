@@ -31,6 +31,7 @@ struct input_settings {
 struct desktop_host {
   void *context;
   int xwayland_fd, wm_fd, ready_fd;
+  size_t clipboard_limit;
   bool startup_locked;
   bool (*session_ready)(void *context);
   void (*guard_key)(void *context, uint32_t code);

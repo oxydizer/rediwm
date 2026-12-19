@@ -71,6 +71,9 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, use_llv
     if (xwayland) {
         archive.addArg("xwayland=1");
         archive.addFileInput(b.path("src/native/xwm.c"));
+        archive.addFileInput(b.path("src/native/xselection.c"));
+        archive.addFileInput(b.path("src/native/xselection.h"));
+        module.linkSystemLibrary("xcb-xfixes", .{});
         module.linkSystemLibrary("xcb", .{});
         module.linkSystemLibrary("xcb-composite", .{});
     }

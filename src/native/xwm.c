@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <xcb/composite.h>
 #include "desktop.h"
+#include "xselection.h"
 #include "server.h"
 #include "xwayland-shell-server.h"
 
@@ -15,6 +16,7 @@ struct xwm {
   struct wl_event_source *source;
   struct wl_list windows;
   xcb_connection_t *connection;
+  struct xselections *selections;
   xcb_atom_t serial, protocols, delete_window;
   uint64_t last_serial;
   int ready, wm;
@@ -215,6 +217,7 @@ static int dispatch(int fd, uint32_t mask, void *data) {
   struct xwm *wm = data;
   xcb_generic_event_t *raw;
   while ((raw = xcb_poll_for_event(wm->connection))) {
+    xselections_event(wm->selections, raw);
     event(wm, raw);
     free(raw);
   }
@@ -227,9 +230,9 @@ static int dispatch(int fd, uint32_t mask, void *data) {
   return 0;
 }
 
-static xcb_atom_t intern(struct xwm *wm, const char *name) {
-  xcb_intern_atom_cookie_t cookie = xcb_intern_atom(wm->connection, false, strlen(name), name);
-  xcb_intern_atom_reply_t *reply = xcb_intern_atom_reply(wm->connection, cookie, NULL);
+xcb_atom_t xwm_atom(xcb_connection_t *connection, const char *name) {
+  xcb_intern_atom_cookie_t cookie = xcb_intern_atom(connection, false, strlen(name), name);
+  xcb_intern_atom_reply_t *reply = xcb_intern_atom_reply(connection, cookie, NULL);
   if (!reply) return XCB_NONE;
   xcb_atom_t atom = reply->atom;
   free(reply);
@@ -253,16 +256,17 @@ static int start(int fd, uint32_t mask, void *data) {
   uint32_t events = XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT;
   xcb_change_window_attributes(connection, root, XCB_CW_EVENT_MASK, &events);
   xcb_composite_redirect_subwindows(connection, root, XCB_COMPOSITE_REDIRECT_MANUAL);
-  wm->serial = intern(wm, "WL_SURFACE_SERIAL");
-  wm->protocols = intern(wm, "WM_PROTOCOLS");
-  wm->delete_window = intern(wm, "WM_DELETE_WINDOW");
+  wm->serial = xwm_atom(connection, "WL_SURFACE_SERIAL");
+  wm->protocols = xwm_atom(connection, "WM_PROTOCOLS");
+  wm->delete_window = xwm_atom(connection, "WM_DELETE_WINDOW");
   if (!wm->serial || !wm->protocols || !wm->delete_window) goto fail;
   // Xwayland defers accepting ordinary clients until a WM owns WM_S0.
   xcb_window_t owner = xcb_generate_id(connection);
   xcb_create_window(connection, XCB_COPY_FROM_PARENT, owner, root, 0, 0, 1, 1, 0,
                     XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0, NULL);
-  xcb_set_selection_owner(connection, owner, intern(wm, "WM_S0"), XCB_CURRENT_TIME);
-  xcb_set_selection_owner(connection, owner, intern(wm, "_NET_WM_CM_S0"), XCB_CURRENT_TIME);
+  wm->selections = xselections_start(wm->server, connection, root, owner);
+  xcb_set_selection_owner(connection, owner, xwm_atom(connection, "WM_S0"), XCB_CURRENT_TIME);
+  xcb_set_selection_owner(connection, owner, xwm_atom(connection, "_NET_WM_CM_S0"), XCB_CURRENT_TIME);
   wm->source = wl_event_loop_add_fd(wl_display_get_event_loop(wm->server->display),
       xcb_get_file_descriptor(connection), WL_EVENT_READABLE, dispatch, wm);
   if (wm->source) return dispatch(fd, 0, wm);
@@ -311,6 +315,8 @@ static void bind_shell(struct wl_client *client, void *data, uint32_t version, u
 static void disconnected(struct wl_listener *listener, void *data) {
   struct xwm *wm = wl_container_of(listener, wm, gone);
   wm->server->xwayland = NULL;
+  xselections_finish(wm->selections);
+  wm->selections = NULL;
   wl_list_remove(&listener->link);
 }
 

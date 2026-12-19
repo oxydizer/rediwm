@@ -15,8 +15,9 @@ native_objects := $(addprefix $(out)/,server.o output.o color.o color_pixels.o l
 protocol_objects := $(addprefix $(out)/,xdg.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
 CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND
-libs += xcb xcb-composite
-native_objects += $(out)/xwm.o
+libs += xcb xcb-composite xcb-xfixes
+native_objects += $(out)/xwm.o $(out)/xselection.o
+$(out)/xwm.o $(out)/xselection.o: xselection.h desktop.h clipboard.h seat.h
 protocol_objects += $(out)/xwayland-shell.o
 $(out)/xwm.o: $(out)/xwayland-shell-server.h desktop.h
 endif

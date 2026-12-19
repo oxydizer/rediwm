@@ -28,6 +28,7 @@ static void receive(struct wl_client *client, struct wl_resource *offer, const c
 
 void source_send(struct data_source *source, const char *mime, int32_t fd) {
   if (source && source_advertised(source, mime)) {
+    if (source->receive) return source->receive(source, fd);
     if (source->clipboard->primary) zwp_primary_selection_source_v1_send_send(source->resource, mime, fd);
     else wl_data_source_send_send(source->resource, mime, fd);
   }
@@ -107,6 +108,8 @@ void clipboard_focus(struct seat *seat, struct wl_client *client) {
       zwp_primary_selection_device_v1_send_selection(device, NULL);
   seat->clipboard.focus = seat->primary.focus = client;
   seat->primary.owner_serial = 0;
+  if (seat->clipboard.focus_changed) seat->clipboard.focus_changed(&seat->clipboard);
+  if (seat->primary.focus_changed) seat->primary.focus_changed(&seat->primary);
   publish(&seat->clipboard);
   publish(&seat->primary);
 }
@@ -116,6 +119,7 @@ static void source_gone(struct wl_resource *resource) {
   if (!source->clipboard->primary) drag_source_gone(source);
   if (source->clipboard->source == source) {
     source->clipboard->source = NULL;
+    if (source->clipboard->changed) source->clipboard->changed(source->clipboard);
     publish(source->clipboard);
   }
   char **type;
@@ -175,6 +179,13 @@ static void cancel(struct data_source *source) {
   else wl_data_source_send_cancelled(source->resource);
 }
 
+void clipboard_replace(struct clipboard *clipboard, struct data_source *source) {
+  if (clipboard->source && clipboard->source->resource) cancel(clipboard->source);
+  clipboard->source = source;
+  if (clipboard->changed) clipboard->changed(clipboard);
+  publish(clipboard);
+}
+
 static void set_selection(struct wl_client *client, struct wl_resource *device,
                           struct wl_resource *resource, uint32_t serial) {
   struct clipboard *clipboard = wl_resource_get_user_data(device);
@@ -189,16 +200,15 @@ static void set_selection(struct wl_client *client, struct wl_resource *device,
   enum serial_use use = clipboard->primary ? PRIMARY_SELECTION : INPUT_ACTION;
   // A toolkit may replace its own primary source twice during one
   // selection edit. Reuse never survives the source or keyboard focus.
-  bool replace = clipboard->primary && clipboard->source && serial && serial == clipboard->owner_serial &&
+  bool replace = clipboard->primary && clipboard->source && clipboard->source->resource &&
+                 serial && serial == clipboard->owner_serial &&
                  wl_resource_get_client(clipboard->source->resource) == client;
   if (client != clipboard->focus || (!replace && !seat_take_serial(clipboard->seat, client, serial, use))) {
     if (source) cancel(source);
     return;
   }
-  if (clipboard->source) cancel(clipboard->source);
-  clipboard->source = source;
   clipboard->owner_serial = serial;
-  publish(clipboard);
+  clipboard_replace(clipboard, source);
 }
 
 static void device_gone(struct wl_resource *device) {

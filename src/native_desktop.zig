@@ -444,6 +444,7 @@ const Host = struct {
 
 pub fn main(init: std.process.Init) u8 {
     session_activation.setSessionFdInheritance(init.minimal.environ, false);
+    if (@import("native_options").xwayland) @import("platform").process.ignoreBrokenPipes();
     var args = init.minimal.args.vector;
     var sockets = [3]c_int{ -1, -1, -1 };
     if (@import("native_options").xwayland and args.len >= 6 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland-fds")) {
@@ -479,6 +480,7 @@ pub fn main(init: std.process.Init) u8 {
     defer Host.deinit();
     const callbacks = native.struct_desktop_host{
         .context = &host,
+        .clipboard_limit = kit.window.clipboard_limit,
         .xwayland_fd = sockets[0],
         .wm_fd = sockets[1],
         .ready_fd = sockets[2],

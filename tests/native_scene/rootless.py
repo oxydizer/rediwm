@@ -21,7 +21,9 @@ def exercise(root, launch, command, ipc, app, child, out):
         listener = socket.socket(socket.AF_UNIX)
         for endpoint in (wayland, peer, manager, wm, listener):
             stack.enter_context(endpoint)
-        path = str(root / "X")
+        sockets = root / "X11"
+        sockets.mkdir(mode=0o700)
+        path = str(sockets / "X1")
         listener.bind(path)
         listener.listen()
         ready, notify = os.pipe()
@@ -95,6 +97,8 @@ def exercise(root, launch, command, ipc, app, child, out):
     observer.expect("close")
     assert observer.process.wait(timeout=5) == 0
     listener.expect(f"closed {remapped}")
+    from toolkits import x11_selections
+    x11_selections(ipc, identity, root, launch, child, sockets)
     bridge.terminate()
     bridge.wait(timeout=5)
     assert server.poll() is None

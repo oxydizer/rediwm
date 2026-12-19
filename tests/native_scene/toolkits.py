@@ -27,10 +27,20 @@ def qt_entry():
     sys.exit(app.exec())
 
 
+def start_window(ui, identity, launch, args, **env):
+    from desktop import window_ids
+    from desktop_zoom import wait_for
+    from seat import Observer
+    before = window_ids(ui, identity)
+    app = Observer(launch(args, **env))
+    added = wait_for(lambda: window_ids(ui, identity) - before, f"{args} did not map on the nested socket", timeout=8)
+    chip, = added
+    return app, chip
+
+
 def exercise(ipc, identity, root, launch, child):
     from desktop import control, window_ids
     from desktop_zoom import wait_for
-    from seat import Observer
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
     env = dict(WAYLAND_DISPLAY=child, XDG_DATA_DIRS="/usr/share",
@@ -39,11 +49,7 @@ def exercise(ipc, identity, root, launch, child):
                GSETTINGS_BACKEND="memory", GSK_RENDERER="cairo", QT_QPA_PLATFORM="wayland")
 
     def start(args, **extra):
-        before = window_ids(ui, identity)
-        app = Observer(launch(args, **env, **extra))
-        added = wait_for(lambda: window_ids(ui, identity) - before, f"{args} did not map on the nested socket", timeout=8)
-        chip, = added
-        return app, chip
+        return start_window(ui, identity, launch, args, **env, **extra)
 
     wait_for(lambda: not window_ids(ui, identity), "unexpected client before toolkit tests")
     gtk_command = [sys.executable, Path(__file__).resolve().parents[1] / "clipboard_gtk_client.py"]
@@ -110,6 +116,71 @@ def exercise(ipc, identity, root, launch, child):
     assert dialog.process.wait(timeout=5) == 0
     wait_for(lambda: not window_ids(ui, identity), "GTK 4 dialog did not close")
     print("Native toolkits passed: GTK 3 and Qt 6 clipboard round trip, GTK 4 entry and exit")
+
+
+def x11_selections(ipc, identity, root, launch, child, sockets):
+    from desktop import control, window_ids
+    from desktop_zoom import wait_for
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    fixture = Path(__file__).resolve().parents[1] / "clipboard_gtk_client.py"
+    # Give the X11 process only our listener. Its abstract socket namespace
+    # and /tmp are private, so :1 cannot resolve to a host X server.
+    x11 = ["bwrap", "--unshare-net", "--die-with-parent", "--ro-bind", "/usr", "/usr",
+           "--ro-bind", "/etc", "/etc", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
+           "--symlink", "usr/bin", "/bin", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+           "--ro-bind", sockets, "/tmp/.X11-unix", "--ro-bind", fixture, "/tmp/client.py", "--chdir", "/tmp",
+           "--setenv", "DISPLAY", ":1", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp",
+           "--setenv", "XDG_RUNTIME_DIR", "/tmp", sys.executable, "/tmp/client.py"]
+
+    def copy(app, text):
+        app.process.stdin.write(f"copy {text}\n")
+        app.process.stdin.flush()
+        app.expect("copied")
+
+    def finish(app):
+        app.process.stdin.write("quit\n")
+        app.process.stdin.flush()
+        assert app.process.wait(timeout=5) == 0
+
+    for selection in ("clipboard", "primary"):
+        env = dict(CLIPBOARD_SELECTION=selection, XDG_DATA_DIRS="/usr/share", GSETTINGS_BACKEND="memory",
+                   DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/no-session-bus", GTK_A11Y="none", NO_AT_BRIDGE="1")
+        wait_for(lambda: not window_ids(ui, identity), "stale taskbar entry before clipboard test")
+        native, native_chip = start_window(ui, identity, launch, [sys.executable, fixture],
+                                           WAYLAND_DISPLAY=child, GDK_BACKEND="wayland", **env)
+        native.expect("created")
+        control(ipc, 47)
+        native.expect("pasted-none")
+        copy(native, "from Wayland")
+        legacy, legacy_chip = start_window(ui, identity, launch, x11, GDK_BACKEND="x11", **env)
+        legacy.expect("created")
+        ui.client_click(identity, legacy_chip)
+        control(ipc, 47)
+        legacy.expect("pasted 12 bytes: 'from Wayland'")
+        copy(legacy, "from X11")
+        ui.client_click(identity, native_chip)
+        control(ipc, 47)
+        native.expect("pasted 8 bytes: 'from X11'")
+        if selection == "clipboard":
+            # These payloads exceed a pipe buffer. The receiver checks
+            # the full length and reports the first 80 characters.
+            payload = "Wayland!" * 25000
+            copy(native, payload)
+            legacy.process.stdin.write("paste\n")
+            legacy.process.stdin.flush()
+            legacy.expect("pasted-none")  # No data while Wayland has focus.
+            ui.client_click(identity, legacy_chip)
+            control(ipc, 47)
+            legacy.expect(f"pasted {len(payload)} bytes: {payload[:80]!r}")
+            payload = "X11!" * 50000
+            copy(legacy, payload)
+            ui.client_click(identity, native_chip)
+            control(ipc, 47)
+            native.expect(f"pasted {len(payload)} bytes: {payload[:80]!r}")
+        finish(legacy)
+        finish(native)
+        print(f"Native Xwayland {selection} passed: GTK text in both directions across focus changes")
 
 
 if __name__ == "__main__":

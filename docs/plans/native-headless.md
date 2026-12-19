@@ -186,7 +186,7 @@ receives no installation.
 
 ## Rootless Xwayland handoff
 
-`-Dnative-xwayland=true` adds libxcb and XCB Composite to the independent
+`-Dnative-xwayland=true` adds libxcb, XCB Composite and XFixes to the independent
 desktop. A supervisor can prepend `--xwayland-fds WAYLAND WM READY` to the
 normal desktop arguments. Pass three distinct inherited descriptors above
 standard error. WAYLAND and WM are the compositor ends of private stream
@@ -199,8 +199,18 @@ Only the dedicated client sees xwayland_shell_v1. Match a committed
 64-bit serial against WL_SURFACE_SERIAL in either arrival order. The shared
 scene, taskbar, input, capture and window list then follow the mapping.
 The isolated qualification uses scale one, a disposable X listener and
-SHM. Automatic X server startup, X11 selections and drag, transient and
-override-redirect policy, high DPI and GPU rendering remain open.
+SHM. XFixes tracks text ownership for CLIPBOARD and PRIMARY separately.
+An X11 owner must hold Xwayland focus at copy time. The focused Wayland
+recipient can paste later. X11 requests for Wayland text require Xwayland
+focus at read time. These are limits between the two display systems.
+Applications on one X server share its trust boundary.
+
+The bridge transfers UTF-8 with nonblocking descriptors, accepts incremental
+X11 replies, and limits each selection to one pending conversion, five
+seconds and the smaller of the app-kit clipboard limit and X server request
+capacity. It does not persist content. Automatic X server startup, arbitrary
+MIME types and cross-protocol drags, transient and override-redirect policy,
+high DPI and GPU rendering remain open.
 
 ## Opt-in EGL/GLES rendering
 
@@ -636,8 +646,8 @@ modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with lock-before-sleep, X11 session startup and
-selections, and per-output scale and presentation. Compare desktop workloads in isolated
+wlroots. Continue with lock-before-sleep, X11 session startup, and per-output
+scale and presentation. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.
 

@@ -387,13 +387,15 @@ outer comparison compositor comes from the production build. Use
 `make -C tests/native_scene apps-build` for the independent build alone.
 
 Run `make -C tests/native_scene xwayland` with Xwayland, Bubblewrap,
-user namespaces and libxcb including Composite. A private X listener,
+user namespaces, GTK 3 with PyGObject and libxcb including Composite and XFixes. A private X listener,
 Wayland connection and WM socket connect the nested executable to a
 rootless Xwayland with no host X sockets or graphics devices. Both renderers
 must show the XCB client's pixels, deliver clicks and keys, update the
 window title, remap with a new identity and close via Alt+F4. The ordinary
-Wayland observer must never see the private Xwayland shell. X11 uses SHM
-with GLX disabled. This does not qualify accelerated X11 rendering.
+Wayland observer must never see the private Xwayland shell. GTK clients
+on the two protocols must transfer the clipboard and primary selection
+in both directions. The test also checks 200 KB transfers and refuses
+unfocused X11 clipboard reads. X11 uses SHM with GLX disabled. This does not qualify accelerated X11 rendering.
 
 Run `make -C tests/native_scene toolkits` with the desktop-input prerequisites,
 GTK 3 with PyGObject, Qt 6 with PySide6 and the Qt Wayland plugin, and
