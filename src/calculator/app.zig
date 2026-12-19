@@ -5,6 +5,7 @@ const theme = ui.theme;
 const W = ui.layout.Widget;
 const c = @import("c_gfx");
 const Model = @import("model.zig").Model;
+const underglow = @import("underglow.zig");
 
 /// Give the entry twice the usual large-button label size.
 fn entrySize() f32 {
@@ -105,6 +106,8 @@ pub const App = struct {
     scale: i32 = 1,
     density: f64 = 1,
     dirty: bool = true,
+    animating: bool = false,
+    key_glows: [keypad.len]underglow.Fade = @splat(.{}),
     closed: bool = false,
     suspended: bool = false,
     focused: bool = false,
@@ -129,7 +132,11 @@ pub const App = struct {
     }
     pub fn setSuspended(self: *App, suspended: bool) void {
         self.suspended = suspended;
-        if (suspended) self.cancelDrag();
+        if (suspended) {
+            self.cancelDrag();
+            self.animating = false;
+            self.key_glows = @splat(.{});
+        }
         self.dirty = true;
     }
     fn ensureWidgets(self: *App) void {
@@ -236,7 +243,13 @@ pub const App = struct {
         self.py = -1;
         if (self.dispatcher.pressed) |button| ui.widgets.button.setState(button, .idle);
         self.dispatcher.pressed = null;
-        if (self.initialized) self.dispatcher.pointerLeave(&self.root);
+        if (self.initialized) {
+            self.dispatcher.pointerLeave(&self.root);
+            // Pointer leave clears proximity, but retains hovered buttons.
+            // Stop lighting the key until the pointer comes back.
+            if (self.dispatcher.hovered) |button| ui.widgets.button.setState(button, .idle);
+            self.dispatcher.hovered = null;
+        }
         self.dirty = true;
     }
     pub fn cursorName(self: *App) [*:0]const u8 {
@@ -301,11 +314,22 @@ pub const App = struct {
         if (history.len > 0) self.textRight(cr, history, 16 + status, status, false);
         const expression = self.model.display();
         self.textRight(cr, if (expression.len == 0) "0" else expression, 28 + status + heading, heading, true);
+        const palette = keypadTheme();
+        const now = ui.anim.nowMs();
+        self.animating = false;
+        for (&self.buttons, &self.key_glows) |*key, *fade| {
+            const highlighted = self.dispatcher.hovered == key or
+                (self.focused and self.dispatcher.focused == key);
+            const glow = fade.sample(now, palette.accent[3] > 0 and highlighted);
+            self.animating = self.animating or glow.animating;
+            const key_bottom = @as(f64, key.computed_y) + key.computed_height;
+            underglow.paint(cr, key.computed_x, key_bottom, key.computed_width, palette.accent, glow.opacity);
+        }
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = null;
         if (cairo.Layer.begin(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) })) |value| {
             var layer = value;
-            layer.renderer.palette = keypadTheme();
+            layer.renderer.palette = palette;
             ui.paint.paint(&self.root, &layer.renderer);
             layer.finish();
         }
