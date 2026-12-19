@@ -75,3 +75,31 @@ test "a centered Settings button gives its semibold label the full measured widt
         try std.testing.expectEqualSlices(u32, expected, actual);
     }
 }
+
+test "card measurement and placement agree across a padded grid breakpoint" {
+    var cards = [_]layout.Widget{
+        .{ .kind = .container, .height = .{ .fixed = 20 } },
+        .{ .kind = .container, .height = .{ .fixed = 40 } },
+        .{ .kind = .container, .height = .{ .fixed = 10 }, .grid_span = true },
+    };
+    var page: layout.Widget = .{
+        .kind = .container,
+        .grid_breakpoint = 200,
+        .gap = 10,
+        .padding = layout.Edges.all(5),
+        .children = &cards,
+    };
+    page.linkParents();
+
+    for ([_]f32{ 210, 209, 210 }) |width| {
+        const wide = width == 210;
+        measure.measureAtScale(&page, width, 300, 1.5);
+        try std.testing.expectEqual(@as(f32, if (wide) 70 else 100), page.computed_height);
+        arrange(&page, 2, 3, width, page.computed_height);
+        try std.testing.expectEqual(@as(f32, if (wide) 95 else 199), cards[0].computed_width);
+        try std.testing.expectEqual(@as(f32, if (wide) 112 else 7), cards[1].computed_x);
+        try std.testing.expectEqual(@as(f32, if (wide) 8 else 38), cards[1].computed_y);
+        try std.testing.expectEqual(width - 10, cards[2].computed_width);
+        try std.testing.expectEqual(page.computed_y + page.computed_height - 5, cards[2].computed_y + cards[2].computed_height);
+    }
+}

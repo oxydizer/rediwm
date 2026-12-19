@@ -550,7 +550,7 @@ pub const WidgetKind = union(enum) {
     container,
 };
 
-pub const Grid = @import("layout_grid.zig").Grid;
+pub const Grid = @import("widget_toolkit").CardGrid;
 
 pub const ProximityRect = struct {
     x: f32 = 0,

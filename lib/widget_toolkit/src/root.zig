@@ -4,6 +4,7 @@ pub const menu_highlight = @import("menu_highlight.zig");
 pub const Rect = @import("geometry.zig").Rect;
 pub const SelectRows = @import("select.zig").SelectRows;
 pub const Grid = @import("grid.zig").Grid;
+pub const CardGrid = @import("grid.zig").CardGrid;
 pub const bevel = @import("bevel.zig");
 
 test "beveled highlights" {
