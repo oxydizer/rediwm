@@ -7,10 +7,12 @@
 #include <unistd.h>
 #include "xdg-client.h"
 #include "input.h"
+#include "viewporter-client.h"
 
 struct client {
   struct wl_compositor *compositor;
   struct wl_shm *shm;
+  struct wp_viewporter *viewporter;
   struct wl_output *output;
   struct xdg_wm_base *shell;
   bool observe, geometry;
@@ -26,6 +28,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   if (client->observe && !strcmp(interface, "wl_output"))
     client->output = observe_output(registry, name, version);
   if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version);
+  if (client->geometry && !strcmp(interface, "wp_viewporter"))
+    client->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
   if (!strcmp(interface, "wl_shm"))
     client->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
   if (!strcmp(interface, "xdg_wm_base"))
@@ -55,6 +59,42 @@ static void done(void *data, struct wl_callback *callback, uint32_t time) {
   (void)time;
   ((struct client *)data)->frames++;
   wl_callback_destroy(callback);
+}
+
+static int geometry_commands(struct client *client, struct wl_display *display,
+                             struct wl_surface *surface, int command) {
+  assert(client->viewporter);
+  struct wp_viewport *viewport = wp_viewporter_get_viewport(client->viewporter, surface);
+  wp_viewporter_destroy(client->viewporter);
+  while (command >= '0' && command <= '7') {
+    wl_surface_set_buffer_transform(surface, command - '0');
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0);
+    puts("transformed");
+    fflush(stdout);
+    command = getchar();
+  }
+  if (command == 'v') {
+    wp_viewport_set_source(viewport, 0, wl_fixed_from_double(0.25),
+                           wl_fixed_from_int(1), wl_fixed_from_double(0.5));
+    wp_viewport_set_destination(viewport, 3, 2);
+    assert(wl_display_roundtrip(display) >= 0);
+    puts("pending");
+    fflush(stdout);
+    assert(getchar() == 'c');
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0);
+    puts("cropped");
+    fflush(stdout);
+    assert(getchar() == 'r');
+    wp_viewport_destroy(viewport);
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0);
+    puts("reset");
+    fflush(stdout);
+    command = getchar();
+  }
+  return command;
 }
 
 int main(int argc, char **argv) {
@@ -143,14 +183,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     int command = getchar();
-    while (client.geometry && command >= '0' && command <= '7') {
-      wl_surface_set_buffer_transform(surface, command - '0');
-      wl_surface_commit(surface);
-      assert(wl_display_roundtrip(display) >= 0);
-      puts("transformed");
-      fflush(stdout);
-      command = getchar();
-    }
+    if (client.geometry) command = geometry_commands(&client, display, surface, command);
     if (command == 'd') {
       // Exit with live resources and an uncommitted frame request.
       wl_surface_frame(surface);

@@ -33,7 +33,7 @@ def stop(process):
     process.wait()
 
 
-def check(path, base=False, overlay=False, disconnect=False, transformed=None):
+def check(path, base=False, overlay=False, disconnect=False, transformed=None, cropped=False):
     pixels = array("I", [0xff000000]) * (320 * 240)
     if base:
         for y in range(2):
@@ -49,6 +49,10 @@ def check(path, base=False, overlay=False, disconnect=False, transformed=None):
         red, blue = transformed
         pixels[red] = 0xffff0000
         pixels[blue] = 0xff0000ff
+    if cropped:
+        for y in range(2):
+            for x in range(3):
+                pixels[y * 320 + x] = 0xff0000ff
     expected = pixels.tobytes()
     deadline = time.monotonic() + 2
     while (actual := path.read_bytes()) != expected:
@@ -132,6 +136,16 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         send(geometry, str(transform))
         expect(geometry, "transformed")
         check(path, transformed=positions)
+    # Crop the upper half-pixel of the rotated blue half after scale.
+    send(geometry, "v")
+    expect(geometry, "pending")
+    check(path, transformed=(320, 0))
+    send(geometry, "c")
+    expect(geometry, "cropped")
+    check(path, cropped=True)
+    send(geometry, "r")
+    expect(geometry, "reset")
+    check(path, transformed=(320, 0))
     send(geometry, "d")
     assert geometry.wait(timeout=5) == 0
     check(path, disconnect=True)

@@ -7,8 +7,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "xdg-server.h"
-#include "surface_layout.h"
-#include "surface_transform.h"
 #include "server.h"
 
 extern uint32_t frame_time_ms(void);
@@ -213,6 +211,7 @@ static void set_scale(struct wl_client *client, struct wl_resource *resource, in
   struct surface *surface = wl_resource_get_user_data(resource);
   if (scale <= 0)
     return wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_SCALE, "nonpositive scale");
+  surface->geometry_dirty |= surface->pending_scale != scale;
   surface->pending_scale = scale;
 }
 
@@ -220,52 +219,15 @@ static void set_transform(struct wl_client *client, struct wl_resource *resource
   struct surface *surface = wl_resource_get_user_data(resource);
   if (transform < WL_OUTPUT_TRANSFORM_NORMAL || transform > WL_OUTPUT_TRANSFORM_FLIPPED_270)
     return wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid transform");
+  surface->geometry_dirty |= surface->pending_transform != transform;
   surface->pending_transform = transform;
-}
-
-// Keep the owned buffer unchanged so a later state-only commit can reinterpret it.
-static bool apply_geometry(struct surface *surface) {
-  int width = pixman_image_get_width(surface->image);
-  int height = pixman_image_get_height(surface->image);
-  int scale = surface->pending_scale;
-  if (width % scale || height % scale) {
-    wl_resource_post_error(surface->base, WL_SURFACE_ERROR_INVALID_SIZE, "buffer is not divisible by scale");
-    return false;
-  }
-  surface->scale = scale;
-  surface->transform = surface->pending_transform;
-  bool swap = surface->transform & 1;
-  surface->width = (swap ? height : width) / scale;
-  surface->height = (swap ? width : height) / scale;
-
-  // As in scene_output_draw, undo the client's buffer transform before
-  // mapping the destination basis back to source pixels.
-  enum wl_output_transform inverse = surface->transform;
-  if (inverse == WL_OUTPUT_TRANSFORM_90) inverse = WL_OUTPUT_TRANSFORM_270;
-  else if (inverse == WL_OUTPUT_TRANSFORM_270) inverse = WL_OUTPUT_TRANSFORM_90;
-  double u, v, ux, vx, uy, vy;
-  if (!surface_source_uv(inverse, 0, 0, &u, &v) ||
-      !surface_source_uv(inverse, 1, 0, &ux, &vx) ||
-      !surface_source_uv(inverse, 0, 1, &uy, &vy)) {
-    wl_resource_post_error(surface->base, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid transform");
-    return false;
-  }
-  pixman_transform_t matrix = {{{
-      pixman_double_to_fixed((ux - u) * scale), pixman_double_to_fixed((uy - u) * scale),
-      pixman_double_to_fixed(u * width)}, {
-      pixman_double_to_fixed((vx - v) * scale), pixman_double_to_fixed((vy - v) * scale),
-      pixman_double_to_fixed(v * height)}, {0, 0, pixman_fixed_1}}};
-  if (!pixman_image_set_transform(surface->image, &matrix)) {
-    wl_resource_post_no_memory(surface->base);
-    return false;
-  }
-  return true;
 }
 
 static void commit(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->role && !surface->top)
     return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "missing role");
+  if (!surface->pending && !surface->image && !apply_geometry(surface)) return;
   surface->limited = surface->pending_limited;
   if (surface->limited && !pixman_region32_copy(&surface->input, &surface->pending_input))
     return wl_client_post_no_memory(client);
@@ -283,8 +245,7 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
     if (surface->top) repaint(surface->server);
   } else if (surface->attached && surface->image) {
     unmap(surface);
-  } else if (surface->image && (surface->scale != surface->pending_scale ||
-                                surface->transform != surface->pending_transform)) {
+  } else if (surface->image && surface->geometry_dirty) {
     if (!apply_geometry(surface)) return;
     if (surface->top) repaint(surface->server);
   } else if (surface->top && surface->image) {
@@ -300,6 +261,8 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
 static void resource_gone(struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (resource == surface->base) {
+    if (surface->viewport) wl_resource_set_user_data(surface->viewport, NULL);
+    surface->viewport = NULL;
     surface->base = NULL;
     clear_pending(surface);
     finish_frames(surface, false);
@@ -538,6 +501,7 @@ int run_server(const char *socket, struct nested *nested,
   struct wl_event_source *interrupt = wl_event_loop_add_signal(loop, SIGINT, stop, server.display);
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
   if (!term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
+      !init_viewporter(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 1, &server, bind_shell) ||

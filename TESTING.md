@@ -223,7 +223,8 @@ Input comes from the isolated parent IPC.
 The same test starts the built RediWM Calculator on the child socket, checks
 the display pixels after a digit and Escape, and exits with Ctrl+Q. Only
 this additional test uses the desktop build. Both native smoke modes also
-check the full frame at buffer scale 2 across all eight transforms.
+check the full frame at buffer scale 2 across all eight transforms and
+verify fractional viewport cropping, scaling and reset on the retained buffer.
 
 On Linux with Bubblewrap, readelf, ldd and user namespaces available, run
 `make -C tests/native_scene isolated` to repeat the outer test with the

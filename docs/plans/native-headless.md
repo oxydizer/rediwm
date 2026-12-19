@@ -7,7 +7,7 @@ uses wlroots. There is no production backend selector or new DRM path.
 
 Build from the repository root with `make -C src/native`. This invokes Zig
 0.17 for the entry point and shared platform clock, a C11 compiler, pkg-config
-and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell XML.
+and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell and viewporter XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
 or source checkout are needed. Only clients and the opt-in nested executable need libwayland-client.
@@ -78,6 +78,9 @@ cleanly. Loss of the parent connection exits with an error.
   at commit, including commits without a new buffer. Drawing and picking
   use logical surface dimensions. Full repaint ignores damage and opaque
   hints. Subsurfaces and frame pacing remain unsupported.
+* wp_viewporter v1 supports fractional source rectangles and integer
+  destinations. Cropping follows buffer transformation and scaling. A
+  viewport change or removal takes effect on the next surface commit.
 * wl_output v4 publishes one virtual output named NATIVE-1 at scale 1.
   Its current mode follows the framebuffer size. Physical size and refresh
   are unknown. Mapped toplevels enter and leave on intersection changes.

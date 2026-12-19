@@ -1,5 +1,5 @@
 #pragma once
-#include <pixman.h>
+#include "../surface_layout.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
@@ -35,7 +35,13 @@ struct surface {
   int64_t x, y;
   pixman_image_t *image;
   int width, height; // Logical extents shared by drawing and picking.
-  int32_t scale, pending_scale, transform, pending_transform;
+  int32_t pending_scale, pending_transform;
+  struct wl_resource *viewport;
+  struct surface_layout view;
+  bool geometry_dirty;
   pixman_region32_t input, pending_input;
   bool limited, pending_limited;
 };
+
+bool init_viewporter(struct server *server);
+bool apply_geometry(struct surface *surface);
