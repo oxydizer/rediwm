@@ -225,6 +225,7 @@ static inline bool is_window(const struct surface *surface) {
 bool xwm_init(struct server *server);
 void xwm_finish(struct server *server);
 void xwm_associate(struct surface *surface);
+void xwm_mapped(struct surface *surface);
 void xwm_forget(struct surface *surface);
 void xwm_focus(struct server *server, struct surface *target);
 void xwm_close(struct surface *surface);

@@ -1,4 +1,4 @@
-// Transient xdg toplevels have independent scene trees. Unlike subsurfaces
+// Transient xdg and X11 toplevels have independent scene trees. Unlike subsurfaces
 // and popups their owner can change and they can outlive it.
 #include <stdlib.h>
 #include "xdg-server.h"
@@ -64,19 +64,27 @@ void window_raise(struct surface *surface) {
     if (item->owner && window_owner(item) == root) order_owners(item);
 }
 
+bool window_set_owner(struct surface *surface, struct surface *owner) {
+  for (struct surface *ancestor = owner; ancestor; ancestor = ancestor->owner)
+    if (ancestor == surface) return false;
+  if (owner && !owner->map_id) owner = NULL;
+  if (surface->owner == owner) return true;
+  surface->owner = owner;
+  if (surface->map_id) {
+    if (surface->server->focused_window == surface->map_id) window_owner(surface)->last_active = surface->map_id;
+    order_owners(surface);
+    window_refresh(surface->server);
+  }
+  return true;
+}
+
 void window_parent(struct wl_client *client, struct wl_resource *resource, struct wl_resource *parent) {
   struct surface *surface = wl_resource_get_user_data(resource);
   struct surface *owner = parent ? wl_resource_get_user_data(parent) : NULL;
-  for (struct surface *ancestor = owner; ancestor; ancestor = ancestor->owner)
-    if (ancestor == surface)
-      return wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_PARENT, "cyclic window owner");
-  if (owner && !owner->map_id) owner = NULL;
-  if (surface->owner == owner) return;
-  surface->owner = owner;
-  if (!surface->map_id) return;
-  order_owners(surface);
-  window_refresh(surface->server);
-  repaint(surface->server);
+  struct surface *previous = surface->owner;
+  if (!window_set_owner(surface, owner))
+    return wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_PARENT, "cyclic window owner");
+  if (surface->map_id && previous != surface->owner) repaint(surface->server);
 }
 
 void window_unparent(struct surface *surface) {
@@ -100,7 +108,8 @@ static int32_t center(int origin, int extent, int size, int start, int available
 void window_place_dialog(struct surface *surface) {
   struct server *server = surface->server;
   struct surface *owner = surface->owner;
-  if (!surface->fullscreen && !surface->maximized) {
+  // X clients position their transients in X root coordinates.
+  if (!surface->xwindow && !surface->fullscreen && !surface->maximized) {
     struct rediwm_snap parent = window_bounds(owner), box = window_bounds(surface);
     struct rediwm_snap area = output_area(owner, window_fullscreen(owner));
     int64_t x = center(parent.x, parent.width, box.width, area.x, area.width);

@@ -44,6 +44,9 @@ def open_dialog():
     dialog = Gtk.Dialog(title="Dialog", transient_for=window, modal=True)
     dialog.add_button("OK", Gtk.ResponseType.OK)
     dialog.set_default_size(200, 100)
+    dialog.connect("key-press-event", lambda _, event: emit("dialog-key " + Gdk.keyval_name(event.keyval)))
+    dialog.connect("focus-in-event", lambda *_: emit("dialog-focused"))
+    dialog.connect("focus-out-event", lambda *_: emit("dialog-blurred"))
     dialog.connect("map-event", lambda *_a: (emit("dialog-mapped"), False)[1])
     dialog.connect("unmap-event", lambda *_a: (emit("dialog-unmapped"), False)[1])
 
@@ -95,6 +98,12 @@ def handle_command(line):
         open_dialog()
     elif line == "close_dialog":
         close_dialog()
+    elif line == "detach_dialog":
+        dialog.set_transient_for(None)
+        emit("dialog-detached")
+    elif line == "attach_dialog":
+        dialog.set_transient_for(window)
+        emit("dialog-attached")
     elif line == "filedialog":
         open_filedialog()
     elif line == "filedialog_geometry":
@@ -130,6 +139,7 @@ def main():
     window = Gtk.Window(title="GTK Dialog Fixture")
     window.set_wmclass("gtk-xwayland-dialog-fixture", "GtkXwaylandDialogFixture")
     window.set_default_size(300, 200)
+    window.connect("key-press-event", lambda _, event: emit("owner-key " + Gdk.keyval_name(event.keyval)))
     window.connect("destroy", lambda *_a: None if owner_destroyed else Gtk.main_quit())
     window.show_all()
     GLib.io_add_watch(sys.stdin, GLib.IO_IN, on_stdin)

@@ -433,7 +433,10 @@ user namespaces, GTK 3 with PyGObject and libxcb including Composite and XFixes,
 Wayland connection and WM socket connect the nested executable to a
 rootless Xwayland with no host X sockets or graphics devices. Both renderers
 must show the XCB client's pixels, deliver clicks and keys, update the
-window title, remap with a new identity and close via Alt+F4. The ordinary
+window title, remap with a new identity and close via Alt+F4. A real
+GTK dialog checks modal focus during keyboard cycling, live ownership
+changes, grouped taskbar minimization and restoration, focus after close
+and independent use after the owner exits. The ordinary
 Wayland observer must never see the private Xwayland shell. GTK clients
 on the two protocols must transfer the clipboard and primary selection
 in both directions. The test also checks 200 KB transfers and refuses

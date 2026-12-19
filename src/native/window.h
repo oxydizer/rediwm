@@ -26,6 +26,7 @@ bool init_dialogs(struct server *);
 struct surface *window_owner(struct surface *);
 struct surface *window_modal(struct surface *);
 bool window_visible(struct surface *);
+bool window_set_owner(struct surface *, struct surface *owner);
 void window_parent(struct wl_client *, struct wl_resource *, struct wl_resource *);
 void window_unparent(struct surface *);
 void window_place_dialog(struct surface *);

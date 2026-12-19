@@ -102,7 +102,8 @@ def exercise(root, launch, command, ipc, app, child, out):
     observer.expect("close")
     assert observer.process.wait(timeout=5) == 0
     listener.expect(f"closed {remapped}")
-    from toolkits import x11_selections
+    from toolkits import x11_dialogs, x11_selections
+    x11_dialogs(ipc, identity, root, launch, sockets, listener)
     x11_selections(ipc, identity, root, launch, child, sockets)
     bridge.terminate()
     bridge.wait(timeout=5)

@@ -226,6 +226,12 @@ all three close-on-exec before starting workers.
 Only the dedicated client sees xwayland_shell_v1. Match a committed
 64-bit serial against WL_SURFACE_SERIAL in either arrival order. The shared
 scene, taskbar, input, capture and window list then follow the mapping.
+Managed X11 dialogs use `WM_TRANSIENT_FOR` and the modal state in
+`_NET_WM_STATE`. They keep their X root coordinates and share the owner's
+taskbar entry. Focus changes synchronize X stacking with the scene.
+Changing the transient hint can detach or regroup a live dialog. An
+unmapped owner leaves its surviving dialog available for independent use.
+
 The clipboard checks use scale one, a disposable X listener and SHM. XFixes tracks text ownership for CLIPBOARD and PRIMARY separately.
 An X11 owner must hold Xwayland focus at copy time. The focused Wayland
 recipient can paste later. X11 requests for Wayland text require Xwayland
@@ -236,7 +242,7 @@ The bridge transfers UTF-8 with nonblocking descriptors, accepts incremental
 X11 replies, and limits each selection to one pending conversion, five
 seconds and the smaller of the app-kit clipboard limit and X server request
 capacity. It does not persist content. Arbitrary
-MIME types and cross-protocol drags, transient and override-redirect policy,
+MIME types, cross-protocol drags, override-redirect policy,
 high DPI and broader driver coverage remain open.
 
 The accelerated check selected the Intel render node both alone and

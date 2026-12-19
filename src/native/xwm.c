@@ -17,14 +17,15 @@ struct xwm {
   struct wl_list windows;
   xcb_connection_t *connection;
   struct xselections *selections;
-  xcb_atom_t serial, protocols, delete_window;
+  xcb_atom_t serial, protocols, delete_window, net_state, modal;
   uint64_t last_serial;
   int ready, wm;
 };
 
 struct xwindow {
   struct wl_list link;
-  xcb_window_t id;
+  xcb_window_t id, transient_for;
+  bool modal;
   uint64_t serial;
   struct surface *surface;
   int x, y;
@@ -41,6 +42,7 @@ static void detach(struct xwindow *window) {
   window->serial = 0;
   struct surface *surface = window->surface;
   if (!surface) return;
+  window_unparent(surface);
   window->surface = NULL;
   surface->xwindow = NULL;
   surface->map_id = 0;
@@ -76,16 +78,80 @@ static void metadata(struct xwindow *window) {
   desktop_windows_changed(surface->server);
 }
 
+// X properties and committed Wayland images can arrive in either order.
+// Store XIDs while either surface is absent. Only link live mappings.
+static bool update_owner(struct xwm *wm, struct xwindow *window) {
+  struct surface *surface = window->surface;
+  if (!surface) return false;
+  struct xwindow *parent = find(wm, window->transient_for);
+  struct surface *previous = surface->owner;
+  if (!window_set_owner(surface, parent ? parent->surface : NULL)) return false;
+  return previous != surface->owner;
+}
+
+void xwm_mapped(struct surface *surface) {
+  struct xwm *wm = surface->server->xwm;
+  struct xwindow *window = surface->xwindow, *child;
+  update_owner(wm, window);
+  wl_list_for_each(child, &wm->windows, link)
+    if (child->transient_for == window->id) update_owner(wm, child);
+}
+
+enum state_action { STATE_REMOVE, STATE_ADD, STATE_TOGGLE, STATE_READ };
+
+// Keep unrelated EWMH state atoms intact when the toolkit changes
+// modality after map. The initial state arrives as a window property.
+static void modal_state(struct xwm *wm, struct xwindow *window, enum state_action action) {
+  xcb_get_property_cookie_t cookie = xcb_get_property(wm->connection, false, window->id, wm->net_state,
+                                                       XCB_ATOM_ATOM, 0, 1024);
+  xcb_get_property_reply_t *reply = xcb_get_property_reply(wm->connection, cookie, NULL);
+  if (!reply) return;
+  if (reply->bytes_after || (reply->type != XCB_NONE && (reply->type != XCB_ATOM_ATOM || reply->format != 32))) {
+    free(reply);
+    return;
+  }
+  xcb_atom_t *atoms = xcb_get_property_value(reply);
+  uint32_t others = 0;
+  for (uint32_t i = 0; i < reply->value_len; i++)
+    if (atoms[i] != wm->modal) atoms[others++] = atoms[i];
+  bool modal = others != reply->value_len;
+  if (action != STATE_READ) {
+    bool wanted = action == STATE_TOGGLE ? !modal : action == STATE_ADD;
+    if (wanted && !modal)
+      xcb_change_property(wm->connection, XCB_PROP_MODE_APPEND, window->id, wm->net_state,
+                          XCB_ATOM_ATOM, 32, 1, &wm->modal);
+    else if (!wanted && modal)
+      xcb_change_property(wm->connection, XCB_PROP_MODE_REPLACE, window->id, wm->net_state,
+                          XCB_ATOM_ATOM, 32, others, atoms);
+    modal = wanted;
+  }
+  free(reply);
+  window->modal = modal;
+  if (window->surface && window->surface->modal != modal) {
+    window->surface->modal = modal;
+    repaint(wm->server);
+  }
+}
+
 // Only read properties on the X dispatch path. xcb_wait_for_reply may
 // queue further events, which that same dispatch loop will drain.
 static void property(struct xwm *wm, struct xwindow *window, xcb_atom_t atom) {
-  if (atom != XCB_ATOM_WM_NAME && atom != XCB_ATOM_WM_CLASS) return;
+  if (atom == wm->net_state) return modal_state(wm, window, STATE_READ);
+  if (atom != XCB_ATOM_WM_NAME && atom != XCB_ATOM_WM_CLASS && atom != XCB_ATOM_WM_TRANSIENT_FOR) return;
   xcb_get_property_cookie_t cookie = xcb_get_property(wm->connection, false, window->id, atom,
                                                        XCB_GET_PROPERTY_TYPE_ANY, 0, 1024);
   xcb_get_property_reply_t *reply = xcb_get_property_reply(wm->connection, cookie, NULL);
   if (!reply) return;
   size_t length = xcb_get_property_value_length(reply);
   char *value = xcb_get_property_value(reply);
+  if (atom == XCB_ATOM_WM_TRANSIENT_FOR) {
+    window->transient_for = XCB_NONE;
+    if (reply->type == XCB_ATOM_WINDOW && reply->format == 32 && length == sizeof(xcb_window_t))
+      memcpy(&window->transient_for, value, sizeof window->transient_for);
+    free(reply);
+    if (update_owner(wm, window)) repaint(wm->server);
+    return;
+  }
   char **field = atom == XCB_ATOM_WM_NAME ? &window->title : &window->app;
   if (atom == XCB_ATOM_WM_CLASS && length) {
     size_t skip = strnlen(value, length) + 1;
@@ -107,6 +173,7 @@ static void attach(struct xwindow *window, struct surface *surface) {
   if (window->surface || surface->xwindow) return;
   window->surface = surface;
   surface->xwindow = window;
+  surface->modal = window->modal;
   metadata(window);
   position(window);
   // The first committed image can already be waiting on the Wayland side.
@@ -125,8 +192,16 @@ void xwm_focus(struct server *server, struct surface *target) {
   xcb_window_t id = XCB_NONE;
   if (target && target->xwindow) {
     id = target->xwindow->id;
+    // Mirror scene order in X so focusing an owner cannot cover a
+    // transient that the compositor still shows above that owner.
     uint32_t above = XCB_STACK_MODE_ABOVE;
-    xcb_configure_window(wm->connection, id, XCB_CONFIG_WINDOW_STACK_MODE, &above);
+    struct rediwm_node *node;
+    wl_list_for_each(node, &server->scene->tree.children, link) {
+      if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
+      struct surface *member = node->data;
+      if (member && member->xwindow)
+        xcb_configure_window(wm->connection, member->xwindow->id, XCB_CONFIG_WINDOW_STACK_MODE, &above);
+    }
   }
   xcb_set_input_focus(wm->connection, XCB_INPUT_FOCUS_POINTER_ROOT, id, XCB_CURRENT_TIME);
   xcb_flush(wm->connection);
@@ -160,6 +235,8 @@ static void event(struct xwm *wm, xcb_generic_event_t *raw) {
     case XCB_MAP_REQUEST: {
       window = find(wm, ((xcb_map_request_event_t *)raw)->window);
       if (!window) return;
+      property(wm, window, wm->net_state);
+      property(wm, window, XCB_ATOM_WM_TRANSIENT_FOR);
       property(wm, window, XCB_ATOM_WM_NAME);
       property(wm, window, XCB_ATOM_WM_CLASS);
       xcb_map_window(connection, window->id);
@@ -194,9 +271,13 @@ static void event(struct xwm *wm, xcb_generic_event_t *raw) {
     }
     case XCB_CLIENT_MESSAGE: {
       xcb_client_message_event_t *message = (void *)raw;
-      if (message->type != wm->serial || message->format != 32) return;
+      if (message->format != 32) return;
       window = find(wm, message->window);
-      if (!window || window->surface) return;
+      if (!window) return;
+      if (message->type == wm->net_state && message->data.data32[0] <= STATE_TOGGLE &&
+          (message->data.data32[1] == wm->modal || message->data.data32[2] == wm->modal))
+        return modal_state(wm, window, message->data.data32[0]);
+      if (message->type != wm->serial || window->surface) return;
       window->serial = message->data.data32[0] | ((uint64_t)message->data.data32[1] << 32);
       if (!window->serial) return;
       struct surface *surface;
@@ -214,7 +295,12 @@ static void event(struct xwm *wm, xcb_generic_event_t *raw) {
       break;
     case XCB_DESTROY_NOTIFY:
       window = find(wm, ((xcb_destroy_notify_event_t *)raw)->window);
-      if (window) drop(window);
+      if (window) {
+        struct xwindow *child;
+        wl_list_for_each(child, &wm->windows, link)
+          if (child->transient_for == window->id) child->transient_for = XCB_NONE;
+        drop(window);
+      }
       break;
   }
 }
@@ -276,7 +362,9 @@ static int start(int fd, uint32_t mask, void *data) {
   wm->serial = xwm_atom(connection, "WL_SURFACE_SERIAL");
   wm->protocols = xwm_atom(connection, "WM_PROTOCOLS");
   wm->delete_window = xwm_atom(connection, "WM_DELETE_WINDOW");
-  if (!wm->serial || !wm->protocols || !wm->delete_window) goto fail;
+  wm->net_state = xwm_atom(connection, "_NET_WM_STATE");
+  wm->modal = xwm_atom(connection, "_NET_WM_STATE_MODAL");
+  if (!wm->serial || !wm->protocols || !wm->delete_window || !wm->net_state || !wm->modal) goto fail;
   // Xwayland defers accepting ordinary clients until a WM owns WM_S0.
   xcb_window_t owner = xcb_generate_id(connection);
   xcb_create_window(connection, XCB_COPY_FROM_PARENT, owner, root, 0, 0, 1, 1, 0,

@@ -103,6 +103,9 @@ void map_content(struct surface *surface) {
   bool enabled = surface->base && surface->visual.buffer->image && attached && !surface->minimized;
   if (enabled && !surface->map_id && is_window(surface)) {
     surface->map_id = ++surface->server->newest_window;
+#ifdef REDIWM_NATIVE_XWAYLAND
+    if (surface->xwindow) xwm_mapped(surface);
+#endif
     if (surface->owner) window_place_dialog(surface);
     desktop_windows_changed(surface->server);
     surface->server->desktop_selected = false;

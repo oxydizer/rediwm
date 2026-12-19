@@ -118,20 +118,95 @@ def exercise(ipc, identity, root, launch, child):
     print("Native toolkits passed: GTK 3 and Qt 6 clipboard round trip, GTK 4 entry and exit")
 
 
+def x11_command(sockets, fixture):
+    # Give the X11 process only our listener. Its abstract socket namespace
+    # and /tmp are private, so :1 cannot resolve to a host X server.
+    return ["bwrap", "--unshare-net", "--die-with-parent", "--ro-bind", "/usr", "/usr",
+           "--ro-bind", "/etc", "/etc", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
+           "--symlink", "usr/bin", "/bin", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+           "--ro-bind", sockets, "/tmp/.X11-unix", "--ro-bind", fixture, "/tmp/client.py", "--chdir", "/tmp",
+           "--setenv", "DISPLAY", ":1", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp",
+           "--setenv", "XDG_RUNTIME_DIR", "/tmp", sys.executable, "/tmp/client.py"]
+
+
+def x11_dialogs(ipc, identity, root, launch, sockets, listener):
+    from desktop import window_ids
+    from desktop_zoom import wait_for
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    fixture = Path(__file__).resolve().parents[1] / "xwayland_gtk_dialog_client.py"
+    wait_for(lambda: not window_ids(ui, identity), "previous X window still on the taskbar")
+    gtk, owner = start_window(ui, identity, launch, x11_command(sockets, fixture),
+                              GDK_BACKEND="x11", XDG_DATA_DIRS="/usr/share", GSETTINGS_BACKEND="memory",
+                              DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/no-session-bus",
+                              GTK_A11Y="none", NO_AT_BRIDGE="1")
+    gtk.expect("created")
+    owner_id = listener.expect("mapped GtkXwaylandDialogFixture").split()[2]
+
+    def command(value, expected):
+        gtk.process.stdin.write(value + "\n")
+        gtk.process.stdin.flush()
+        gtk.expect(expected)
+
+    def key(target):
+        ipc.key_down_up(64)
+        gtk.expect(target + "-key F6")
+
+    def open_dialog():
+        command("dialog", "dialog-mapped")
+        dialog_id = listener.expect("mapped").split()[2]
+        assert dialog_id != owner_id
+        key("dialog")
+        assert window_ids(ui, identity) == {owner}, "transient received its own taskbar entry"
+        return dialog_id
+
+    key("owner")
+    dialog_id = open_dialog()
+    # Cycling back to the owner of a modal dialog must leave keyboard
+    # input with the dialog. GTK reports delivery on the receiving widget.
+    before = len(gtk.events)
+    ipc.key(56, True)
+    ipc.key_down_up(15)
+    ipc.key(56, False)
+    key("dialog")
+    assert "dialog-blurred" not in gtk.events[before:], gtk.events
+    command("detach_dialog", "dialog-detached")
+    wait_for(lambda: len(window_ids(ui, identity)) == 2, "detached dialog did not gain a taskbar entry")
+    command("attach_dialog", "dialog-attached")
+    wait_for(lambda: window_ids(ui, identity) == {owner}, "dialog did not rejoin its owner")
+    ui.client_click(identity, owner)
+    gtk.expect("dialog-blurred")
+    ui.client_click(identity, owner)
+    gtk.expect("dialog-focused")
+    key("dialog")
+    ipc.key(56, True)
+    ipc.key_down_up(62)
+    ipc.key(56, False)
+    gtk.expect("dialog-destroyed")
+    listener.expect(f"closed {dialog_id}")
+    key("owner")
+    dialog_id = open_dialog()
+    command("destroy_owner", "owner-destroyed")
+    listener.expect(f"closed {owner_id}")
+    def independent():
+        entries = window_ids(ui, identity)
+        return len(entries) == 1 and owner not in entries
+
+    wait_for(independent, "surviving dialog did not become independent")
+    key("dialog")
+    command("close_dialog", "dialog-destroyed")
+    listener.expect(f"closed {dialog_id}")
+    assert gtk.process.wait(timeout=5) == 0
+    print("Native X11 dialogs passed: GTK ownership, grouped restore, focus return and owner destruction")
+
+
 def x11_selections(ipc, identity, root, launch, child, sockets):
     from desktop import control, window_ids
     from desktop_zoom import wait_for
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
     fixture = Path(__file__).resolve().parents[1] / "clipboard_gtk_client.py"
-    # Give the X11 process only our listener. Its abstract socket namespace
-    # and /tmp are private, so :1 cannot resolve to a host X server.
-    x11 = ["bwrap", "--unshare-net", "--die-with-parent", "--ro-bind", "/usr", "/usr",
-           "--ro-bind", "/etc", "/etc", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
-           "--symlink", "usr/bin", "/bin", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-           "--ro-bind", sockets, "/tmp/.X11-unix", "--ro-bind", fixture, "/tmp/client.py", "--chdir", "/tmp",
-           "--setenv", "DISPLAY", ":1", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp",
-           "--setenv", "XDG_RUNTIME_DIR", "/tmp", sys.executable, "/tmp/client.py"]
+    x11 = x11_command(sockets, fixture)
 
     def copy(app, text):
         app.process.stdin.write(f"copy {text}\n")
