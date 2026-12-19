@@ -78,14 +78,15 @@ static bool submit_output(struct controller *output) {
   struct kms *kms = output->kms;
   struct server *server = kms->server;
   struct kms_path *path = &output->path;
-  struct rediwm_snap box = server->heads[output->index].box;
+  const struct output_head *head = &server->heads[output->index];
+  struct rediwm_snap box = head->pixels;
   struct scanout *buffer = &output->buffers[1 - output->front];
   int stride = pixman_image_get_stride(server->output);
   const uint8_t *pixels = (const uint8_t *)pixman_image_get_data(server->output) +
                           (size_t)box.y * stride + box.x * 4;
   for (int y = 0; y < box.height; y++)
     memcpy(buffer->pixels + (size_t)y * buffer->pitch, pixels + (size_t)y * stride, box.width * 4);
-  if (!direct_input_cursor(kms->input, box, buffer->pixels, buffer->pitch)) return false;
+  if (!direct_input_cursor(kms->input, head, buffer->pixels, buffer->pitch)) return false;
   if (!output->enabled) {
     if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
     output->front = 1 - output->front;
@@ -180,6 +181,10 @@ static bool enable_output(struct kms *kms) {
     *output = (struct controller){.kms = kms, .index = i, .path = paths[i]};
     wl_list_init(&output->feedback);
     modes[i] = paths[i].mode;
+    struct output_mode *mode = &modes[i];
+    output_name(mode, i);
+    mode->scale = kms->host->output_scale(kms->host->context, mode->name, mode->width, mode->height,
+                                          mode->physical_width, mode->physical_height);
   }
   kms->count = count;
   if (!output_layout(server, modes, count)) return false;

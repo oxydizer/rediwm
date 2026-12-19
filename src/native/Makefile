@@ -11,8 +11,8 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o output.o color.o color_pixels.o layer.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o)
-protocol_objects := $(addprefix $(out)/,xdg.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+native_objects := $(addprefix $(out)/,server.o output.o scale.o color.o color_pixels.o layer.o window.o dialog.o popup.o desktop.o capture.o lock.o security.o foreign.o tree.o pixels.o viewport.o presentation.o)
+protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
 CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND
 libs += xcb xcb-composite xcb-xfixes
@@ -54,6 +54,7 @@ $(server): ../native_headless.zig ../layer_layout.zig ../platform/mod.zig ../res
 	zig build-exe --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
 $(out)/color_pixels.o: ../shaders/matrices.glsl
+$(out)/scale.o: $(out)/fractional-scale-server.h $(out)/xdg-output-server.h
 $(out)/color.o: $(out)/color-management-server.h
 $(out)/layer.o: $(out)/layer-shell-server.h
 $(out)/capture.o: $(out)/capture-source-server.h $(out)/capture-copy-server.h desktop.h
@@ -87,6 +88,8 @@ endef
 $(eval $(call protocol,syncobj,$(protocols)/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml))
 $(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
+$(eval $(call protocol,fractional-scale,$(protocols)/staging/fractional-scale/fractional-scale-v1.xml))
+$(eval $(call protocol,xdg-output,$(protocols)/unstable/xdg-output/xdg-output-unstable-v1.xml))
 $(eval $(call protocol,color-management,$(protocols)/staging/color-management/color-management-v1.xml))
 $(eval $(call protocol,layer-shell,../../protocol/wlr-layer-shell-unstable-v1.xml))
 $(eval $(call protocol,primary-selection,$(protocols)/unstable/primary-selection/primary-selection-unstable-v1.xml))

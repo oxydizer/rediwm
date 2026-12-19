@@ -82,8 +82,7 @@ static bool coordinates(struct surface *surface, wl_fixed_t sx, wl_fixed_t sy, w
   struct rediwm_snap box = surface->visual.box;
   const int64_t unit = wl_fixed_from_int(1);
   int64_t gx = box.x * unit + sx, gy = box.y * unit + sy;
-  if (gx < 0 || gy < 0 || gx >= pixman_image_get_width(surface->server->output) * unit ||
-      gy >= pixman_image_get_height(surface->server->output) * unit) return false;
+  if (!output_contains(surface->server, (double)gx / unit, (double)gy / unit)) return false;
   *x = gx;
   *y = gy;
   return surface_local(surface, *x, *y, false, &sx, &sy);

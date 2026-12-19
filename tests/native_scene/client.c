@@ -10,6 +10,8 @@
 #include "cursor-shape-client.h"
 #include "tree.h"
 #include "viewporter-client.h"
+#include "fractional-scale-client.h"
+#include "xdg-output-client.h"
 
 struct client {
   struct wl_compositor *compositor;
@@ -18,10 +20,14 @@ struct client {
   struct drop_target target;
   struct wl_subcompositor *subcompositor;
   struct wp_viewporter *viewporter;
+  struct wp_fractional_scale_manager_v1 *fractional;
+  struct zxdg_output_manager_v1 *logical;
   struct wl_output *output;
   struct test_output heads[2];
   int head_count;
-  bool dual;
+  bool dual, pattern;
+  struct wl_buffer *dense_buffer;
+  uint32_t density;
   struct xdg_wm_base *shell;
   bool observe, geometry, tree, interactive;
   struct window_observer window;
@@ -40,13 +46,17 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     client->window.shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
   if (client->observe && !strcmp(interface, "wl_output"))
     client->output = observe_output(registry, name, version, NULL);
+  if (client->dual && !strcmp(interface, "wp_fractional_scale_manager_v1"))
+    client->fractional = wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1);
+  if (client->dual && !strcmp(interface, "zxdg_output_manager_v1"))
+    client->logical = wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, 3);
   if (client->dual && !strcmp(interface, "wl_output")) {
     assert(client->head_count < 2);
     struct test_output *head = &client->heads[client->head_count++];
     head->global = name;
     head->output = observe_output(registry, name, version, head);
   }
-  if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version, client->interactive ? &client->window : NULL);
+  if ((client->observe || client->dual) && !strcmp(interface, "wl_seat")) observe_input(registry, name, version, client->interactive ? &client->window : NULL);
   if ((client->geometry || client->interactive || client->dual) && !strcmp(interface, "wp_viewporter"))
     client->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
   if ((client->tree || client->observe) && !strcmp(interface, "wl_subcompositor"))
@@ -83,6 +93,35 @@ static void capabilities(void *data, struct xdg_toplevel *top, struct wl_array *
   printf("minimize %d\n", minimize);
 }
 
+static struct wl_shm_pool *pool_from_pixels(struct client *client, const void *pixels, size_t bytes) {
+  FILE *file = tmpfile();
+  assert(file && fwrite(pixels, bytes, 1, file) == 1 && fflush(file) == 0);
+  struct wl_shm_pool *pool = wl_shm_create_pool(client->shm, fileno(file), bytes);
+  fclose(file);
+  return pool;
+}
+
+// One-pixel alternation must survive the viewport and output transforms
+// without an intermediate reduction to logical resolution.
+static void dense_pattern(struct client *client, int logical_width, int logical_height) {
+  enum { unit = 120 };
+  int width = (logical_width * client->density + unit / 2) / unit;
+  int height = (logical_height * client->density + unit / 2) / unit;
+  size_t bytes = (size_t)width * height * sizeof(uint32_t);
+  uint32_t *pixels = malloc(bytes);
+  assert(pixels);
+  for (int y = 0; y < height; y++)
+    for (int x = 0; x < width; x++) pixels[y * width + x] = ((x + y) & 1) ? 0x00d0e0f0 : 0x00081828;
+  struct wl_shm_pool *pool = pool_from_pixels(client, pixels, bytes);
+  free(pixels);
+  struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4, WL_SHM_FORMAT_XRGB8888);
+  wl_shm_pool_destroy(pool);
+  wl_surface_attach(client->window.surface, buffer, 0, 0);
+  wl_surface_damage(client->window.surface, 0, 0, logical_width, logical_height);
+  client->dense_buffer = buffer;
+  client->pattern = true;
+}
+
 static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,
                  struct wl_array *states) {
   (void)top;
@@ -96,6 +135,13 @@ static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t he
       if (*state == XDG_TOPLEVEL_STATE_FULLSCREEN) mode = "fullscreen";
     }
     printf("configure %d %d %s\n", width, height, mode);
+    // The dual-output client expands from the 4x3 seam probe to a
+    // fullscreen surface. Its original tiny region is no longer suitable.
+    if (client->dual) {
+      wl_surface_set_input_region(client->window.surface, NULL);
+      if (client->density > 120 && !client->pattern && !strcmp(mode, "fullscreen"))
+        dense_pattern(client, width, height);
+    }
     wp_viewport_set_destination(client->window.viewport, width, height);
     client->window.commit = true;
   } else if (client->observe && client->configs >= 3) {
@@ -119,6 +165,10 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
   if (client->window.commit) {
     client->window.commit = false;
     wl_surface_commit(client->window.surface);
+    if (client->dense_buffer) {
+      wl_buffer_destroy(client->dense_buffer);
+      client->dense_buffer = NULL;
+    }
   }
 }
 
@@ -189,10 +239,7 @@ static struct wl_shm_pool *fixture_pixels(struct client *client, struct wl_surfa
     for (int y = 0; y < 2; y++)
       for (int x = 0; x < 4; x++) pixels[y][x] = x < 2 ? 0x00ff0000u : 0x000000ffu;
   }
-  FILE *file = tmpfile();
-  assert(file && fwrite(pixels, sizeof pixels, 1, file) == 1 && fflush(file) == 0);
-  struct wl_shm_pool *pool = wl_shm_create_pool(client->shm, fileno(file), sizeof pixels);
-  fclose(file);
+  struct wl_shm_pool *pool = pool_from_pixels(client, pixels, sizeof pixels);
   if (interactive) {
     client->window.compositor = client->compositor;
     client->window.shell = client->shell;
@@ -212,6 +259,35 @@ static struct wl_shm_pool *fixture_pixels(struct client *client, struct wl_surfa
     wl_surface_commit(overhang);
   }
   return pool;
+}
+
+static void density(void *data, struct wp_fractional_scale_v1 *resource, uint32_t scale) {
+  ((struct client *)data)->density = scale;
+  printf("density %u\n", scale);
+}
+
+static int logical_event(const void *data, void *proxy, uint32_t opcode,
+                         const struct wl_message *message, union wl_argument *args) {
+  const struct test_output *head = data;
+  if (!strcmp(message->name, "logical_position"))
+    printf("position %s %d %d\n", head->name, args[0].i, args[1].i);
+  if (!strcmp(message->name, "logical_size"))
+    printf("logical %s %d %d\n", head->name, args[0].i, args[1].i);
+  return 0;
+}
+
+static void observe_layout(struct client *client, struct wl_surface *surface) {
+  assert(client->head_count == 2 && client->viewporter && client->fractional && client->logical);
+  static const struct wp_fractional_scale_v1_listener listener = {.preferred_scale = density};
+  struct wp_fractional_scale_v1 *scale = wp_fractional_scale_manager_v1_get_fractional_scale(client->fractional, surface);
+  wp_fractional_scale_v1_add_listener(scale, &listener, client);
+  for (int i = 0; i < client->head_count; i++) {
+    struct test_output *head = &client->heads[i];
+    struct zxdg_output_v1 *output = zxdg_output_manager_v1_get_xdg_output(client->logical, head->output);
+    wl_proxy_add_dispatcher((struct wl_proxy *)output, logical_event, head, NULL);
+  }
+  client->window.surface = surface;
+  client->window.viewport = wp_viewporter_get_viewport(client->viewporter, surface);
 }
 
 int main(int argc, char **argv) {
@@ -234,11 +310,7 @@ int main(int argc, char **argv) {
 
   struct wl_surface *surface = wl_compositor_create_surface(client.compositor);
   if (client.observe || client.dual) observe_membership(surface, client.output);
-  if (client.dual) {
-    assert(client.head_count == 2 && client.viewporter);
-    client.window.surface = surface;
-    client.window.viewport = wp_viewporter_get_viewport(client.viewporter, surface);
-  }
+  if (client.dual) observe_layout(&client, surface);
   struct xdg_surface *role = xdg_wm_base_get_xdg_surface(client.shell, surface);
   struct xdg_toplevel *top = xdg_surface_get_toplevel(role);
   const struct xdg_surface_listener config = {.configure = configure};

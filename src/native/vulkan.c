@@ -333,8 +333,9 @@ static bool upload(struct graphics *gpu, struct draw *draw, pixman_image_t *pixe
   return true;
 }
 
-static bool bind_draw(struct graphics *gpu, struct draw *draw, const struct scene_view *view,
+static bool bind_draw(struct graphics *gpu, struct draw *draw, const struct scene_draw *item,
                       VkDeviceSize uniforms, VkDeviceSize *offset) {
+  const struct scene_view *view = item->view;
   pixman_image_t *pixels = view->buffer->image;
   if (!upload(gpu, draw, pixels, offset)) return false;
   struct shaped_uniforms params = {.target = {gpu->target.width, gpu->target.height},
@@ -348,7 +349,7 @@ static bool bind_draw(struct graphics *gpu, struct draw *draw, const struct scen
   }
   draw->pipeline = convert ? gpu->converted : gpu->pipeline;
   float uv[8];
-  if (!texture_mapping(view, false, uv, params.dst)) return false;
+  if (!texture_mapping(item, false, uv, params.dst)) return false;
   memcpy(params.coords, uv, sizeof uv);
   memcpy(gpu->mapped + uniforms, &params, sizeof params);
   const VkDescriptorSetAllocateInfo sets = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -380,10 +381,9 @@ static bool compose(struct graphics *gpu, struct server *server) {
   const VkDeviceSize start = aligned(sizeof positions, alignment);
   VkDeviceSize bytes = start;
   unsigned count = 0;
-  struct scene_view *view;
-  wl_list_for_each(view, &server->stack, link) {
-    if (!view->outputs || !view->item.content.opacity) continue;
-    pixman_image_t *image = view->buffer->image;
+  struct scene_draw *item;
+  wl_array_for_each(item, &server->draws) {
+    pixman_image_t *image = item->view->buffer->image;
     // One device allocation per texture plus the target and staging buffer.
     if (count + 2 >= gpu->limits.maxMemoryAllocationCount) return false;
     bytes += stride;
@@ -400,9 +400,8 @@ static bool compose(struct graphics *gpu, struct server *server) {
   CHECK(vkBeginCommandBuffer(commands, &begin));
   unsigned index = 0;
   VkDeviceSize offset = start + count * stride;
-  wl_list_for_each(view, &server->stack, link) {
-    if (!view->outputs || !view->item.content.opacity) continue;
-    if (!bind_draw(gpu, &gpu->draws[index], view, start + index * stride, &offset)) return false;
+  wl_array_for_each(item, &server->draws) {
+    if (!bind_draw(gpu, &gpu->draws[index], item, start + index * stride, &offset)) return false;
     index++;
   }
   if (offset != bytes) return false;

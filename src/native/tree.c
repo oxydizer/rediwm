@@ -82,8 +82,7 @@ bool surface_local(struct surface *surface, wl_fixed_t x, wl_fixed_t y, bool gra
 }
 
 struct surface *surface_at(struct server *server, wl_fixed_t x, wl_fixed_t y, wl_fixed_t *sx, wl_fixed_t *sy) {
-  struct rediwm_snap output = {0, 0, pixman_image_get_width(server->output), pixman_image_get_height(server->output)};
-  if (!rediwm_snap_contains(output, wl_fixed_to_double(x), wl_fixed_to_double(y))) return NULL;
+  if (!output_contains(server, wl_fixed_to_double(x), wl_fixed_to_double(y))) return NULL;
   struct scene_view *view;
   wl_list_for_each_reverse(view, &server->stack, link) {
     if (!view->outputs) continue;

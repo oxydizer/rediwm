@@ -25,6 +25,8 @@ struct server {
   struct wl_global *xwayland_shell;
   struct rediwm_scene *scene;
   struct wl_list surfaces, popups, stack, output_bindings, transactions;
+  struct wl_array draws;
+  int logical_width, logical_height;
   struct wl_list contexts, subscriptions, handles;
   uint64_t generation, description_id;
   struct wl_list captures;
@@ -108,10 +110,17 @@ struct scene_view {
   struct rediwm_buffer *buffer;
   struct rediwm_item item;
   struct rediwm_snap box;
-  struct surface_layout layout;
   pixman_image_t *mask;
   uint32_t outputs;
   unsigned primary;
+};
+
+// A scene leaf contributes one clipped draw per intersected physical
+// output. Input, popup geometry and the scene itself stay logical.
+struct scene_draw {
+  struct scene_view *view;
+  struct surface_layout source;
+  struct rediwm_snap target;
 };
 
 struct surface {
@@ -137,10 +146,12 @@ struct surface {
   struct layer *layer;
   bool layer_role;
   struct color_signal color, pending_color;
+  struct wl_resource *fractional;
+  uint32_t preferred_scale;
   struct wl_resource *color_control;
   struct wl_list color_feedback;
   pixman_image_t *converted;
-  pixman_transform_t color_matrix;
+  pixman_transform_t source_matrix;
   struct wl_resource *xrole;
   uint64_t pending_xserial, xserial;
   struct xwindow *xwindow;

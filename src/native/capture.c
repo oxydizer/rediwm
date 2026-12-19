@@ -47,7 +47,7 @@ static bool geometry(const struct source *source, struct rediwm_snap *box, unsig
   } else {
     if (!source->head || !source->head->global) return false;
     *index = source->head->index;
-    *box = source->head->box;
+    *box = source->head->pixels;
   }
   return box->width > 0 && box->height > 0 && box->width <= MAX_SIDE && box->height <= MAX_SIDE;
 }

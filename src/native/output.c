@@ -4,6 +4,10 @@
 #include <wayland-server-protocol.h>
 #include "server.h"
 
+void output_name(struct output_mode *mode, unsigned index) {
+  if (!mode->name[0]) snprintf(mode->name, sizeof mode->name, "NATIVE-%u", index + 1);
+}
+
 static void send_mode(struct output_head *head, struct wl_resource *resource) {
   struct server *server = head->server;
   wl_output_send_geometry(resource, head->box.x, head->box.y,
@@ -11,7 +15,9 @@ static void send_mode(struct output_head *head, struct wl_resource *resource) {
                           WL_OUTPUT_SUBPIXEL_UNKNOWN, "RediWM",
                           server->backend ? server->backend->model : "Headless", WL_OUTPUT_TRANSFORM_NORMAL);
   wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
-                      head->box.width, head->box.height, head->mode.refresh_mhz);
+                      head->mode.width, head->mode.height, head->mode.refresh_mhz);
+  if (wl_resource_get_version(resource) >= WL_OUTPUT_SCALE_SINCE_VERSION)
+    wl_output_send_scale(resource, (head->mode.scale + SCALE_UNIT - 1) / SCALE_UNIT);
   if (wl_resource_get_version(resource) >= WL_OUTPUT_DONE_SINCE_VERSION)
     wl_output_send_done(resource);
 }
@@ -37,12 +43,9 @@ static void bind_output(struct wl_client *client, void *data, uint32_t version, 
   if (!resource) return;
   wl_list_insert(&server->output_bindings, wl_resource_get_link(resource));
   if (version >= WL_OUTPUT_NAME_SINCE_VERSION) {
-    char name[32];
-    snprintf(name, sizeof name, "NATIVE-%u", head->index + 1);
-    wl_output_send_name(resource, head->mode.name[0] ? head->mode.name : name);
+    wl_output_send_name(resource, head->mode.name);
     wl_output_send_description(resource, server->backend ? server->backend->description : "RediWM virtual output");
   }
-  if (version >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(resource, 1);
   send_mode(head, resource);
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link)
@@ -54,6 +57,7 @@ void output_membership(struct scene_view *view, uint32_t mask) {
   uint32_t changed = view->outputs ^ mask;
   view->outputs = mask;
   struct surface *surface = view->surface;
+  scale_membership(surface, mask);
   if (!changed || !surface || !surface->base) return;
   struct wl_resource *resource;
   wl_resource_for_each(resource, &surface->server->output_bindings) {
@@ -67,6 +71,7 @@ void output_membership(struct scene_view *view, uint32_t mask) {
 
 static void remove_head(struct output_head *head) {
   struct server *server = head->server;
+  logical_outputs_remove(head);
   color_output_gone(head);
   layer_output_gone(head);
   lock_output_gone(head);
@@ -84,8 +89,13 @@ static void remove_head(struct output_head *head) {
   head->global = NULL;
 }
 
-// A floating window follows the connector it occupied. If that
-// connector disappears, keep it reachable on the primary instead.
+static int logical_extent(int pixels, uint32_t scale) {
+  if (!scale) return pixels;
+  int size = (pixels * SCALE_UNIT + scale / 2) / scale;
+  return size > 0 ? size : 1;
+}
+
+// A floating window follows its connector or falls back to the primary.
 static void relocate(struct server *server, const struct output_mode *modes, unsigned count) {
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
@@ -95,8 +105,10 @@ static void relocate(struct server *server, const struct output_mode *modes, uns
     struct output_head *previous = &server->heads[old];
     int left = 0;
     unsigned next = 0;
-    while (next < count && modes[next].identity != previous->mode.identity)
-      left += modes[next++].width;
+    while (next < count && modes[next].identity != previous->mode.identity) {
+      left += logical_extent(modes[next].width, modes[next].scale);
+      next++;
+    }
     if (next == count) {
       left = 0;
       next = 0;
@@ -105,8 +117,8 @@ static void relocate(struct server *server, const struct output_mode *modes, uns
     struct rediwm_snap box = window_bounds(surface);
     int64_t x = (int64_t)box.x - previous->box.x;
     int64_t y = (int64_t)box.y - previous->box.y;
-    if (x >= modes[next].width || x + box.width <= 0) x = 0;
-    if (y >= modes[next].height || y + box.height <= 0) y = 0;
+    if (x >= logical_extent(modes[next].width, modes[next].scale) || x + box.width <= 0) x = 0;
+    if (y >= logical_extent(modes[next].height, modes[next].scale) || y + box.height <= 0) y = 0;
     if (!surface->fullscreen && !surface->maximized)
       rediwm_node_set_position(&surface->tree->node,
           rediwm_node_coordinate(left + x - surface->window.geometry.x),
@@ -141,22 +153,32 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
   }
   if (modes[0].identity) relocate(server, modes, count);
   while (server->head_count > count) remove_head(&server->heads[--server->head_count]);
-  int x = 0;
+  int x = 0, physical_x = 0;
+  server->logical_height = 0;
   for (unsigned i = 0; i < count; i++) {
     struct output_head *head = &server->heads[i];
     if (head->global && head->mode.identity != modes[i].identity) remove_head(head);
     head->server = server;
     head->index = i;
     head->mode = modes[i];
-    head->box = (struct rediwm_snap){x, 0, modes[i].width, modes[i].height};
-    x += modes[i].width;
+    output_name(&head->mode, i);
+    if (!head->mode.scale) head->mode.scale = SCALE_UNIT;
+    head->pixels = (struct rediwm_snap){physical_x, 0, modes[i].width, modes[i].height};
+    head->box = (struct rediwm_snap){x, 0, logical_extent(modes[i].width, head->mode.scale),
+                                    logical_extent(modes[i].height, head->mode.scale)};
+    x += head->box.width;
+    physical_x += modes[i].width;
+    if (head->box.height > server->logical_height) server->logical_height = head->box.height;
     if (!head->global) {
+      wl_list_init(&head->logical_outputs);
       wl_list_init(&head->color_outputs);
       head->global = wl_global_create(server->display, &wl_output_interface, 4, head, bind_output);
       if (!head->global) return false;
     }
   }
+  server->logical_width = x;
   server->head_count = count;
+  for (unsigned i = 0; i < count; i++) logical_outputs_update(&server->heads[i]);
   struct wl_resource *resource;
   wl_resource_for_each(resource, &server->output_bindings) {
     struct output_head *head = wl_resource_get_user_data(resource);
@@ -205,8 +227,54 @@ struct rediwm_snap output_area(struct surface *surface, bool whole) {
   return head->box;
 }
 
+// Round both edges relative to the head. Adjacent logical boxes then
+// share an exact physical edge even at a non-integral density.
+struct rediwm_snap output_pixels(const struct output_head *head, struct rediwm_snap logical) {
+  const double dx = (double)head->pixels.width / head->box.width;
+  const double dy = (double)head->pixels.height / head->box.height;
+  double x = (double)logical.x - head->box.x;
+  double y = (double)logical.y - head->box.y;
+  struct rediwm_edges edges = {x * dx, y * dy, (x + logical.width) * dx, (y + logical.height) * dy};
+  struct rediwm_snap box = rediwm_edges_snap(edges);
+  box.x = rediwm_node_coordinate((int64_t)box.x + head->pixels.x);
+  box.y = rediwm_node_coordinate((int64_t)box.y + head->pixels.y);
+  return box;
+}
+
+bool output_blit(pixman_image_t *image, pixman_image_t *mask, pixman_image_t *target,
+                 const pixman_transform_t *base, struct rediwm_snap source, struct rediwm_snap destination) {
+  if (destination.width <= 0 || destination.height <= 0) return true;
+  bool scaled = source.width != destination.width || source.height != destination.height;
+  if (scaled) {
+    // Crops can have large logical origins when a viewport stretches a
+    // tiny buffer. Convert to fixed point only after applying its matrix.
+    pixman_f_transform_t mapping, original, combined;
+    pixman_f_transform_init_scale(&mapping, (double)source.width / destination.width,
+                                  (double)source.height / destination.height);
+    mapping.m[0][2] = source.x;
+    mapping.m[1][2] = source.y;
+    if (base) {
+      pixman_f_transform_from_pixman_transform(&original, base);
+      pixman_f_transform_multiply(&combined, &original, &mapping);
+    }
+    pixman_transform_t transform;
+    if (!pixman_transform_from_pixman_f_transform(&transform, base ? &combined : &mapping) ||
+        !pixman_image_set_transform(image, &transform)) return false;
+    source.x = source.y = 0;
+  }
+  pixman_image_composite32(PIXMAN_OP_OVER, image, mask, target, source.x, source.y, 0, 0,
+                           destination.x, destination.y, destination.width, destination.height);
+  return !scaled || pixman_image_set_transform(image, base);
+}
+
+bool output_contains(const struct server *server, double x, double y) {
+  for (unsigned i = 0; i < server->head_count; i++)
+    if (rediwm_snap_contains(server->heads[i].box, x, y)) return true;
+  return false;
+}
+
 void output_clamp(struct server *server, double *x, double *y) {
-  int width = pixman_image_get_width(server->output);
+  int width = server->logical_width;
   if (*x < 0) *x = 0;
   if (*x >= width) *x = width - 1;
   for (unsigned i = 0; i < server->head_count; i++) {

@@ -137,7 +137,8 @@ static bool bind_image(pixman_image_t *image, bool *inverted) {
   return glGetError() == GL_NO_ERROR;
 }
 
-static bool paint(struct graphics *graphics, const struct scene_view *view) {
+static bool paint(struct graphics *graphics, const struct scene_draw *draw) {
+  const struct scene_view *view = draw->view;
   float color[4];
   bool convert = color_uniforms(view, color);
   struct program *program = convert ? &graphics->converted : &graphics->shaped;
@@ -149,7 +150,7 @@ static bool paint(struct graphics *graphics, const struct scene_view *view) {
   bool inverted = false;
   if (!bind_image(view->buffer->image, &inverted)) return false;
   float uv[8], dst[4];
-  if (!texture_mapping(view, inverted, uv, dst)) return false;
+  if (!texture_mapping(draw, inverted, uv, dst)) return false;
   const struct rediwm_content *content = &view->item.content;
   uniform_4fv(program, program->loc.coords, 2, uv);
   uniform_4fv(program, program->loc.dst, 1, dst);
@@ -210,10 +211,9 @@ bool gles_frame(struct server *server) {
   if (!resize(graphics, width, height)) goto failed;
   glClearColor(0, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT);
-  struct scene_view *view;
-  wl_list_for_each(view, &server->stack, link) {
-    if (!view->outputs || !view->item.content.opacity) continue;
-    if (!paint(graphics, view)) goto failed;
+  struct scene_draw *draw;
+  wl_array_for_each(draw, &server->draws) {
+    if (!paint(graphics, draw)) goto failed;
   }
 
   if (read_pixels(server->output)) return true;

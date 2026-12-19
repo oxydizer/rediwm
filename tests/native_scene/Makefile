@@ -2,8 +2,8 @@ out := ../../zig-out/native-scene
 
 .PHONY: smoke
 smoke:
-	$(MAKE) -C ../../src/native all $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/ext-foreign-list-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
-	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c tree.c $(out)/xdg.c $(out)/viewporter.c $(out)/cursor-shape.c $(out)/tablet.c \
+	$(MAKE) -C ../../src/native all $(out)/fractional-scale-client.h $(out)/xdg-output-client.h $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/ext-foreign-list-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c tree.c $(out)/fractional-scale.c $(out)/xdg-output.c $(out)/xdg.c $(out)/viewporter.c $(out)/cursor-shape.c $(out)/tablet.c \
 		$(shell pkg-config --cflags --libs wayland-client) -o $(out)/client
 	python3 smoke.py $(out)
 

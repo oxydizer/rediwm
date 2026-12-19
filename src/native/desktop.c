@@ -42,8 +42,8 @@ static bool paint_view(struct scene_view *view, struct rediwm_snap box,
 static bool update(struct desktop *desktop, bool wake, bool *changed) {
   struct server *server = desktop->server;
   const struct desktop_host *host = desktop->host;
-  int width = pixman_image_get_width(server->output);
-  int height = pixman_image_get_height(server->output);
+  int width = server->logical_width;
+  int height = server->logical_height;
   if (desktop->foreign_revision != server->windows_revision) {
     foreign_sync(server);
     desktop->foreign_revision = server->windows_revision;

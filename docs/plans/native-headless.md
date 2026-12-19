@@ -308,13 +308,23 @@ modesets for a dedicated test seat with an independent recovery session.
 The backend requires inactive CRTCs. It assigns a distinct compatible
 controller to each connected monitor, preferring the panel's advertised
 mode. A flexible connector can move to a different controller to leave a
-required one free. The initial layout is a horizontal row at scale 1.
+required one free. The initial layout is a horizontal row. Named
+`[[outputs]]` scale settings override the production EDID density policy.
+Nested and standalone headless outputs stay at scale 1.
 Each monitor has a wl_output, two XRGB8888 scanout buffers with the
 kernel's row pitch, a flip sequence and a refresh interval. The desktop
 uses one shared scene and the primary monitor hosts the taskbar. Fullscreen
 requests can select an output. The largest visible intersection determines
 the default output and presentation feedback. The layout has at most 16
 heads, up to 4096 pixels per side per head and 33,554,432 pixels total.
+
+A scene leaf spanning two heads contributes one clipped draw per head.
+The GPU and software paths consume the same source rectangles and rounded
+physical edges. High-density client buffers can therefore retain their
+individual pixels. Pointer picking, UI and popup geometry use logical
+coordinates. The cursor maps to each scanout independently. Monitor capture
+uses physical pixels and individual window capture uses logical geometry.
+Desktop and taskbar rasters still originate at logical resolution.
 
 The compositor waits for all pending flips before copying another shared
 scene. This bounds memory but ties group pacing to the slowest head.
@@ -459,9 +469,10 @@ login can be offered. Keep production login on the default backend.
 * wp_viewporter v1 supports fractional source rectangles and integer
   destinations. Cropping follows buffer transformation and scaling. A
   viewport change or removal takes effect on the next surface commit.
-* wl_output v4 publishes one virtual output named NATIVE-1 at scale 1.
-  Its current mode follows the framebuffer size. Physical size and refresh
-  are unknown. Mapped surfaces enter and leave on intersection changes.
+* wl_output v4 publishes the physical mode and integer scale. The nested
+  output is NATIVE-1 at scale 1. zxdg_output_manager_v1 v3 supplies logical
+  origins and sizes. wp_fractional_scale_manager_v1 v1 reports the highest
+  intersected density in 120ths. Enter and leave follow logical overlap.
 * wl_seat v9 in nested and KMS builds. One parent seat or the managed
   libinput context supplies pointer, touch and keyboard capabilities. Without a seat the parent can still display frames. Picking
   follows committed input regions in reverse paint order. A pressed button
@@ -639,15 +650,17 @@ of a held modifier across pause. Two simulated outputs at 60 and 75 Hz
 checked cross-output pixels, entry and leave, reverse-order flip completion
 and fullscreen presentation timing on the second output. The client
 survived removal of the fullscreen monitor, loss of the last output and
-reconnection of both. No physical
-modesetting device was used.
+reconnection of both. The mixed-scale case used 1× and 1.6×. It compared
+every physical pixel in a fullscreen checkerboard with the client input,
+matched the logical pointer position to a physical cursor pixel and
+checked scale recovery on unplug. No physical modesetting device was used.
 
 ### Next integration work
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with lock-before-sleep, X11 session startup, and per-output
-scale and presentation. Compare desktop workloads in isolated
+wlroots. Continue with lock-before-sleep, X11 session startup, and independent
+per-output presentation. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.
 

@@ -55,7 +55,7 @@ class Scanout:
             self.complete()
         return index
 
-    def check_dual(self, launch, env, driver, monitor):
+    def check_dual(self, launch, env, driver, monitor, source, arrow_color):
         self.event("enabled")
 
         def queued():
@@ -98,13 +98,27 @@ class Scanout:
         client.expect("mapped")
         modes = [line for line in client.events if line.startswith("mode ")]
         assert modes == ["mode NATIVE-1 0 320 240 60000", "mode NATIVE-2 320 256 192 75000"], modes
+        mixed = self.scenario == "hotplug"
+        logical = "160 120" if mixed else "256 192"
+        assert "logical NATIVE-1 320 240" in client.events, client.events
+        assert "position NATIVE-2 320 0" in client.events, client.events
+        assert f"logical NATIVE-2 {logical}" in client.events, client.events
+        assert f"scale NATIVE-2 {2 if mixed else 1}" in client.events, client.events
+        assert f"density {192 if mixed else 120}" in client.events, client.events
         entered = {line for line in client.events if line.startswith("output-enter")}
         assert entered == {"output-enter NATIVE-1", "output-enter NATIVE-2"}, client.events
         # A 4x3 buffer straddles the seam. Verify distinct source columns
         # in each controller's independent scanout, including row pitch.
         left, right = queued()
         assert self.pixel(left, 319, 2) == 0xff000101
-        assert self.pixel(right, 0, 2) == 0xff000102
+        if mixed:
+            # The two source columns on the denser monitor occupy three
+            # physical pixels. Its logical y=1 starts at physical y=2.
+            assert self.pixel(right, 0, 2) == 0xff000002
+            assert self.pixel(right, 2, 5) == 0xff000203
+            assert self.pixel(right, 3, 5) != 0xff000203
+        else:
+            assert self.pixel(right, 0, 2) == 0xff000102
         self.complete(1)
         assert not select.select([client.process.stdout], [], [], .1)[0], "frame before both flips"
         self.complete(0)
@@ -112,21 +126,52 @@ class Scanout:
         client.expect("both presented")
         client.process.stdin.write("s")
         client.process.stdin.flush()
-        client.expect("configure 256 192 fullscreen")
+        client.expect(f"configure {logical} fullscreen")
         client.expect("output-leave NATIVE-1")
         left, right = queued()
         assert self.pixel(left, 319, 2) != 0xff000101
-        assert self.pixel(right, 255, 191) == 0xff000203
+        if mixed:
+            # Compare every physical sample, skipping only DRM pitch padding.
+            frame = self.image(right)
+            for row in range(192):
+                pixels = struct.unpack_from("=256I", frame, row * PITCH)
+                pair = (0xff081828, 0xffd0e0f0)
+                assert pixels == (pair[::-1] if row % 2 else pair) * 128, (row, pixels[:6])
+        else:
+            assert self.pixel(right, 255, 191) == 0xff000203
         self.complete(0)
         self.complete(1)
         drain()
         if monitor is not None:
+            # Move from the logical desktop center to the center of
+            # the fullscreen surface. Its local logical point must map
+            # to the physical cursor pixel on the scaled head.
+            source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+            client.expect("focus 0")
+            drain()
+            boxes = {name: (int(w), int(h)) for name, w, h in
+                     (line.split()[1:] for line in client.events if line.startswith("logical "))}
+            first_w, first_h = boxes["NATIVE-1"]
+            second_w, second_h = boxes["NATIVE-2"]
+            dx = first_w + second_w // 2 - (first_w + second_w) // 2
+            dy = second_h // 2 - max(first_h, second_h) // 2
+            source.sendall(struct.pack("=iii", ord("m"), dx, dy))
+            client.expect(f"enter {second_w // 2} {second_h // 2}")
+            _, right = queued()
+            assert self.pixel(right, 256 // 2, 192 // 2) == arrow_color
+            self.complete(1)
+            self.complete(0)
+            drain()
+            source.sendall(struct.pack("=iii", ord("r"), 0, 0))
+            client.expect("blur")
+            drain()
             # Address the panel by the actual named output and check that
             # its margin is measured from that connector's logical origin.
             panel = launch([driver.parent / "layer-client", "5", "NATIVE-2"], env=env)
             left, right = queued()
-            panel_pixel = self.pixel(right, 5, 3)
-            assert panel_pixel == 0xff203040 and self.pixel(left, 5, 3) != panel_pixel, hex(panel_pixel)
+            panel_pixel = self.pixel(right, 8, 5)
+            assert panel_pixel == 0xff203040 and self.pixel(left, 8, 5) != panel_pixel, hex(panel_pixel)
+            assert self.pixel(right, 7, 5) != panel_pixel and self.pixel(right, 8, 4) != panel_pixel
             self.complete(1)
             self.complete(0)
             drain()
@@ -143,8 +188,9 @@ class Scanout:
             assert panel.wait(timeout=5) == 0, "panel did not receive closed on unplug"
             client.expect("configure 320 240 fullscreen")
             client.expect("output-enter NATIVE-1")
+            assert "density 120" in client.events[client.events.index("density 192") + 1:], client.events
             front = self.settle(1)
-            assert self.pixel(front, 319, 239) == 0xff000203
+            assert self.pixel(front, 319, 239) == 0xff081828
             monitor.sendall(b"0")
             assert self.event("disabled") == self.event("released") == 0
             client.expect("removed NATIVE-1")
@@ -381,6 +427,9 @@ def run(binary, directory, scenario, driver, editor):
                    TMPDIR=str(root), WAYLAND_DISPLAY=child)
 
         disable_clock(root, env)
+        if scenario == "hotplug":
+            with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+                settings.write('[[outputs]]\nname = "NATIVE-2"\nscale = 1.6\n')
 
         def launch(command, **options):
             process = stack.enter_context(subprocess.Popen(command, stdin=subprocess.PIPE,
@@ -388,12 +437,12 @@ def run(binary, directory, scenario, driver, editor):
             stack.callback(lambda: process.kill() if process.poll() is None else None)
             return process
 
-        commands = monitor = None
+        commands = monitor = source = arrow_color = None
         descriptors = [device.fileno(), storage.fileno()]
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
-        if scenario == "input":
+        if scenario in ("input", "hotplug"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
             theme = icons / "default/cursors"
@@ -436,7 +485,7 @@ def run(binary, directory, scenario, driver, editor):
         Observer(server).expect("ready native-kms")
         front = display.event("enabled")
         if scenario in ("dual", "hotplug", "lock"):
-            display.check_dual(launch, env, driver, monitor)
+            display.check_dual(launch, env, driver, monitor, source, arrow_color)
             assert not (root / child).exists()
             return
         if scenario == "input":

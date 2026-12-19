@@ -17,7 +17,7 @@ bool color_apply(struct surface *surface, const struct update *update) {
   surface->color = next;
   if (surface->converted) pixman_image_unref(surface->converted);
   surface->converted = NULL;
-  surface->color_matrix = update->matrix;
+  surface->source_matrix = update->matrix;
   return changed;
 }
 
@@ -81,7 +81,7 @@ pixman_image_t *color_software(struct scene_view *view) {
   int width = pixman_image_get_width(image), height = pixman_image_get_height(image);
   pixman_image_t *result = pixman_image_create_bits(PIXMAN_a8r8g8b8, width, height, NULL, 0);
   if (!result) return NULL;
-  if (!pixman_image_set_transform(result, &surface->color_matrix)) {
+  if (!pixman_image_set_transform(result, &surface->source_matrix)) {
     pixman_image_unref(result);
     return NULL;
   }

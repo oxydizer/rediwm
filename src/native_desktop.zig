@@ -159,6 +159,19 @@ const Host = struct {
         return policy.pureFilterDecision(null, true, allowed, std.mem.span(name));
     }
 
+    fn outputScale(context: ?*anyopaque, name: [*c]const u8, width: c_int, height: c_int, width_mm: c_int, height_mm: c_int) callconv(.c) u32 {
+        var scale = @import("output_scale.zig").calculate(width, height, width_mm, height_mm);
+        if (from(context).preferences) |*prefs| {
+            for (prefs.outputs) |output| {
+                if (std.mem.eql(u8, output.name, std.mem.span(name))) {
+                    scale = output.scale orelse scale;
+                    break;
+                }
+            }
+        }
+        return @intFromFloat(@round(std.math.clamp(scale, 1, 3) * 120));
+    }
+
     fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_settings) callconv(.c) bool {
         const self = from(context);
         const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
@@ -198,8 +211,6 @@ const Host = struct {
         settings.loadTheme(a, self.io, self.env);
         if (auth_enabled) self.guard = try Guard.create(self.server, self.loop, ui.compose.localeFromEnviron(self.env));
         errdefer if (auth_enabled) self.guard.?.destroy();
-        self.preferences = self.loadPreferences();
-        errdefer if (self.preferences) |*prefs| prefs.deinit();
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
         errdefer self.bar.deinit();
         if (@import("session/launch_policy.zig").isTruthy(self.env.getPosix("REDIWM_APP_SCOPES")))
@@ -422,7 +433,6 @@ const Host = struct {
         self.keys.deinit();
         self.bar.deinit();
         if (self.cursor_theme) |*theme| theme.deinit();
-        if (self.preferences) |*prefs| prefs.deinit();
         const worker = app.worker;
         app.deinit();
         worker.stopAndJoin();
@@ -478,6 +488,8 @@ pub fn main(init: std.process.Init) u8 {
         std.mem.span(args[args.len - 1]);
     var host = Host{ .io = init.io, .env = env, .socket = socket };
     defer Host.deinit();
+    host.preferences = host.loadPreferences();
+    defer if (host.preferences) |*prefs| prefs.deinit();
     const callbacks = native.struct_desktop_host{
         .context = &host,
         .clipboard_limit = kit.window.clipboard_limit,
@@ -493,6 +505,7 @@ pub fn main(init: std.process.Init) u8 {
         .start = Host.start,
         .stop = Host.stop,
         .allow_global = Host.allowGlobal,
+        .output_scale = Host.outputScale,
         .input_settings = Host.inputSettings,
         .step = Host.step,
         .paint = Host.paint,

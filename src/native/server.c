@@ -19,35 +19,41 @@
 #endif
 
 
-// Bottom to top in creation order. Intersect before converting coordinates
-// to Pixman integers. Full repaint makes damage and opaque hints optional.
-static void layout_view(struct server *server, struct scene_view *view) {
-  int width = view->box.width, height = view->box.height;
-  int right = pixman_image_get_width(server->output);
-  int bottom = pixman_image_get_height(server->output);
+static bool layout_view(struct server *server, struct scene_view *view) {
   output_membership(view, output_intersections(server, view));
-  if (!view->outputs) return;
-  int x = view->box.x, y = view->box.y;
-  struct surface_crop crop = {x < 0 ? -x : 0, y < 0 ? -y : 0,
-                             x > 0 ? right - x : right, y > 0 ? bottom - y : bottom};
-  struct surface_layout layout = {0, 0, width, height, width, height};
-  pixman_region32_t opaque;
-  pixman_region32_init(&opaque);
-  bool valid = surface_layout_apply(&layout, crop, &opaque);
-  pixman_region32_fini(&opaque);
-  view->layout = valid ? layout : (struct surface_layout){0};
+  if (!view->item.content.opacity) return true;
+  struct rediwm_snap box = view->box;
+  for (unsigned i = 0; i < server->head_count; i++) {
+    if (!(view->outputs & (1u << i))) continue;
+    struct output_head *head = &server->heads[i];
+    int x = box.x < head->box.x ? head->box.x : box.x;
+    int y = box.y < head->box.y ? head->box.y : box.y;
+    struct surface_crop crop = {x - box.x, y - box.y, head->box.x + head->box.width - x,
+                                head->box.y + head->box.height - y};
+    struct surface_layout source = {0, 0, box.width, box.height, box.width, box.height};
+    pixman_region32_t opaque;
+    pixman_region32_init(&opaque);
+    bool valid = surface_layout_apply(&source, crop, &opaque);
+    pixman_region32_fini(&opaque);
+    if (!valid) continue;
+    struct scene_draw *draw = wl_array_add(&server->draws, sizeof *draw);
+    if (!draw) return false;
+    draw->view = view;
+    draw->source = source;
+    draw->target = output_pixels(head, (struct rediwm_snap){x, y, source.dest_width, source.dest_height});
+  }
+  return true;
 }
 
-static bool composite(struct scene_view *view, pixman_image_t *target, int sx, int sy,
-                      int x, int y, int width, int height) {
+static bool composite(struct scene_view *view, pixman_image_t *target,
+                      struct rediwm_snap source, struct rediwm_snap destination) {
 #ifdef REDIWM_NATIVE_GLES
   if (!gles_materialize(view->buffer->image)) return false;
 #endif
   pixman_image_t *image = color_software(view);
   if (!image) return false;
-  pixman_image_composite32(PIXMAN_OP_OVER, image, view->mask, target,
-                           sx, sy, 0, 0, x, y, width, height);
-  return true;
+  return output_blit(image, view->mask, target, view->surface ? &view->surface->source_matrix : NULL,
+                     source, destination);
 }
 
 // Capture only this window's committed content and subsurfaces. Sampling
@@ -61,7 +67,8 @@ bool compose_window(struct surface *window, pixman_image_t *target, struct rediw
     if (surface != window) continue;
     int64_t x = (int64_t)view->box.x - box.x, y = (int64_t)view->box.y - box.y;
     if (x >= box.width || y >= box.height || x <= -view->box.width || y <= -view->box.height) continue;
-    if (!composite(view, target, 0, 0, x, y, view->box.width, view->box.height)) return false;
+    struct rediwm_snap source = {0, 0, view->box.width, view->box.height};
+    if (!composite(view, target, source, (struct rediwm_snap){x, y, source.width, source.height})) return false;
   }
   return true;
 }
@@ -70,12 +77,11 @@ static void software_frame(struct server *server) {
   uint32_t *pixels = pixman_image_get_data(server->output);
   int count = pixman_image_get_width(server->output) * pixman_image_get_height(server->output);
   for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
-  struct scene_view *view;
-  wl_list_for_each(view, &server->stack, link) {
-    if (!view->outputs || !view->item.content.opacity) continue;
-    const struct surface_layout *layout = &view->layout;
-    if (!composite(view, server->output, layout->x, layout->y, view->box.x + (int)layout->x,
-                   view->box.y + (int)layout->y, layout->dest_width, layout->dest_height)) {
+  struct scene_draw *draw;
+  wl_array_for_each(draw, &server->draws) {
+    const struct surface_layout *layout = &draw->source;
+    struct rediwm_snap source = {layout->x, layout->y, layout->dest_width, layout->dest_height};
+    if (!composite(draw->view, server->output, source, draw->target)) {
       fprintf(stderr, "native software composition failed\n");
       server->failed = 1;
       wl_display_terminate(server->display);
@@ -126,7 +132,14 @@ void repaint(struct server *server) {
   wl_list_for_each(surface, &server->surfaces, link)
     if (!surface->root) output_membership(&surface->visual, 0);
   struct scene_view *view;
-  wl_list_for_each(view, &server->stack, link) layout_view(server, view);
+  server->draws.size = 0;
+  wl_list_for_each(view, &server->stack, link) {
+    if (!layout_view(server, view)) {
+      server->failed = 1;
+      wl_display_terminate(server->display);
+      return;
+    }
+  }
   capture_sync(server);
   if (server->sync_focus) server->sync_focus(server->seat);
   // Input and output membership follow every applied commit. Only the
@@ -320,6 +333,7 @@ void resource_gone(struct wl_resource *resource) {
 #ifdef REDIWM_NATIVE_XWAYLAND
     if (surface->xwayland) xwm_forget(surface);
 #endif
+    if (surface->fractional) wl_resource_set_user_data(surface->fractional, NULL);
     color_forget(surface);
     layer_forget(surface);
     lock_forget(surface);
@@ -546,6 +560,7 @@ int run_server(const char *socket, const struct native_output *backend) {
   snprintf(server.path, sizeof server.path, "%s.argb", socket);
   snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
   if (!backend && !lstat(server.path, &info)) return 1;
+  wl_array_init(&server.draws);
   wl_list_init(&server.captures);
   wl_list_init(&server.surfaces);
   wl_list_init(&server.popups);
@@ -565,7 +580,7 @@ int run_server(const char *socket, const struct native_output *backend) {
   const struct output_mode initial = {.width = WIDTH, .height = HEIGHT};
   if (!server.scene || (!backend && !server.frame_timer) || !term || !interrupt || wl_display_init_shm(server.display) ||
       (!backend && !init_presentation(&server, CLOCK_MONOTONIC)) ||
-      !color_init(&server) || !layer_init(&server) || !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
+      !scale_init(&server) || !color_init(&server) || !layer_init(&server) || !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !output_layout(&server, &initial, 1) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 6, &server, bind_shell) ||
@@ -604,6 +619,7 @@ int run_server(const char *socket, const struct native_output *backend) {
   if (interrupt) wl_event_source_remove(interrupt);
   if (term) wl_event_source_remove(term);
   rediwm_scene_destroy(server.scene);
+  wl_array_release(&server.draws);
   wl_display_destroy(server.display);
   if (server.output) pixman_image_unref(server.output);
   return server.failed;

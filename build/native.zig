@@ -47,6 +47,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, use_llv
         "scene_sector.h",        "surface_layout.h",
         "surface_transform.h",   "native/dialog.c",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+    archive.addFileInput(b.path("src/native/scale.c"));
     archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     if (renderer != .pixman) {
         archive.addFileInput(b.path("src/scene_quad.h"));

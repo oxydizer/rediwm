@@ -188,7 +188,10 @@ static void output_mode(void *data, struct wl_output *output, uint32_t flags, in
 }
 
 static void output_done(void *data, struct wl_output *output) { puts("output-done"); }
-static void output_scale(void *data, struct wl_output *output, int32_t scale) { assert(scale == 1); }
+static void output_scale(void *data, struct wl_output *output, int32_t scale) {
+  if (data) printf("scale %s %d\n", ((struct test_output *)data)->name, scale);
+  else assert(scale == 1);
+}
 static void output_name(void *data, struct wl_output *output, const char *name) {
   if (data) snprintf(((struct test_output *)data)->name, sizeof ((struct test_output *)data)->name, "%s", name);
   else assert(!strcmp(name, "NATIVE-1"));
@@ -206,14 +209,14 @@ struct wl_output *observe_output(struct wl_registry *registry, uint32_t global, 
 }
 
 static void surface_enter(void *data, struct wl_surface *surface, struct wl_output *output) {
-  if (data) {
+  if (data != surface) {
     assert(data == output);
     puts("output-enter");
   } else printf("output-enter %s\n", ((struct test_output *)wl_output_get_user_data(output))->name);
 }
 
 static void surface_leave(void *data, struct wl_surface *surface, struct wl_output *output) {
-  if (data) {
+  if (data != surface) {
     assert(data == output);
     puts("output-leave");
   } else printf("output-leave %s\n", ((struct test_output *)wl_output_get_user_data(output))->name);
@@ -221,7 +224,9 @@ static void surface_leave(void *data, struct wl_surface *surface, struct wl_outp
 
 void observe_membership(struct wl_surface *surface, struct wl_output *output) {
   static const struct wl_surface_listener listener = {.enter = surface_enter, .leave = surface_leave};
-  wl_surface_add_listener(surface, &listener, output);
+  // A root spanning multiple outputs has no single expected output.
+  // Keep non-null user data so input still identifies it as a root.
+  wl_surface_add_listener(surface, &listener, output ? (void *)output : (void *)surface);
 }
 
 // Raw surface drop target. The sender is the shared desktop transfer fixture.

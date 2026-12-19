@@ -5,8 +5,9 @@
 #include "../scene_quad.h"
 #include "surface_transform.h"
 
-static inline bool texture_mapping(const struct scene_view *view, bool inverted, float uv[8], float dst[4]) {
-  const struct surface_layout *layout = &view->layout;
+static inline bool texture_mapping(const struct scene_draw *draw, bool inverted, float uv[8], float dst[4]) {
+  const struct scene_view *view = draw->view;
+  const struct surface_layout *layout = &draw->source;
   const struct rediwm_content *content = &view->item.content;
   const struct rediwm_source_box source = content->src_box;
   const enum wl_output_transform inverse = surface_inverse(content->transform);
@@ -21,9 +22,9 @@ static inline bool texture_mapping(const struct scene_view *view, bool inverted,
     double sample_y = (source.y + source.height * v) / height;
     uv[2 * i + 1] = inverted ? 1 - sample_y : sample_y;
   }
-  dst[0] = view->box.x + layout->x;
-  dst[1] = view->box.y + layout->y;
-  dst[2] = layout->dest_width;
-  dst[3] = layout->dest_height;
+  dst[0] = draw->target.x;
+  dst[1] = draw->target.y;
+  dst[2] = draw->target.width;
+  dst[3] = draw->target.height;
   return true;
 }

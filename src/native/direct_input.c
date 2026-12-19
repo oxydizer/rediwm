@@ -119,8 +119,8 @@ static bool capabilities(struct direct_input *input) {
   }
   if (((flags & ~old) & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard(input)) return false;
   if ((flags & ~old) & WL_SEAT_CAPABILITY_POINTER) {
-    int width = pixman_image_get_width(seat->server->output);
-    int height = pixman_image_get_height(seat->server->output);
+    int width = seat->server->logical_width;
+    int height = seat->server->logical_height;
     seat_pointer_events.enter(seat, NULL, 0, NULL, wl_fixed_from_int(width / 2), wl_fixed_from_int(height / 2));
   }
   seat_capabilities(seat, flags);
@@ -187,8 +187,8 @@ static void pointer(struct seat *seat, struct libinput_event_pointer *event, enu
   }
   if (type != LIBINPUT_EVENT_POINTER_MOTION && type != LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE)
     return scroll(seat, event, type);
-  int width = pixman_image_get_width(seat->server->output);
-  int height = pixman_image_get_height(seat->server->output);
+  int width = seat->server->logical_width;
+  int height = seat->server->logical_height;
   bool absolute = type == LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE;
   double x = absolute ? libinput_event_pointer_get_absolute_x_transformed(event, width) :
       wl_fixed_to_double(seat->x) + libinput_event_pointer_get_dx(event);
@@ -208,8 +208,8 @@ static void touch(struct seat *seat, struct libinput_event_touch *event, enum li
   uint32_t time = libinput_event_touch_get_time(event);
   int32_t id = libinput_event_touch_get_seat_slot(event);
   if (type == LIBINPUT_EVENT_TOUCH_UP) return seat_touch_events.up(&seat->touch, NULL, 0, time, id);
-  int width = pixman_image_get_width(seat->server->output);
-  int height = pixman_image_get_height(seat->server->output);
+  int width = seat->server->logical_width;
+  int height = seat->server->logical_height;
   wl_fixed_t x = wl_fixed_from_double(libinput_event_touch_get_x_transformed(event, width));
   wl_fixed_t y = wl_fixed_from_double(libinput_event_touch_get_y_transformed(event, height));
   if (type == LIBINPUT_EVENT_TOUCH_DOWN) seat_touch_events.down(&seat->touch, NULL, 0, time, NULL, id, x, y);
@@ -306,7 +306,7 @@ failed:
   return NULL;
 }
 
-bool direct_input_cursor(struct direct_input *input, struct rediwm_snap box, void *pixels, uint32_t pitch) {
+bool direct_input_cursor(struct direct_input *input, const struct output_head *head, void *pixels, uint32_t pitch) {
   if (!input || !input->pointers) return true;
   struct seat *seat = input->seat;
   struct cursor *cursor = &seat->cursor;
@@ -325,12 +325,17 @@ bool direct_input_cursor(struct direct_input *input, struct rediwm_snap box, voi
     x = cursor->x;
     y = cursor->y;
   }
+  if (width <= 0 || height <= 0) return true;
+  struct rediwm_snap position = output_pixels(head, (struct rediwm_snap){
+      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->x) - x),
+      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->y) - y), width, height});
+  position.x = rediwm_node_coordinate((int64_t)position.x - head->pixels.x);
+  position.y = rediwm_node_coordinate((int64_t)position.y - head->pixels.y);
   pixman_image_t *target = pixman_image_create_bits(PIXMAN_x8r8g8b8,
-      box.width, box.height, pixels, pitch);
+      head->pixels.width, head->pixels.height, pixels, pitch);
   if (!target) return false;
-  pixman_image_composite32(PIXMAN_OP_OVER, image, mask, target, 0, 0, 0, 0,
-      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->x) - x - box.x),
-      rediwm_node_coordinate((int64_t)wl_fixed_to_int(seat->y) - y - box.y), width, height);
+  bool ok = output_blit(image, mask, target, cursor->image ? &cursor->image->source_matrix : NULL,
+                        (struct rediwm_snap){0, 0, width, height}, position);
   pixman_image_unref(target);
-  return true;
+  return ok;
 }

@@ -6,26 +6,35 @@ struct server;
 struct surface;
 struct scene_view;
 
-enum { MAX_HEADS = 16 };
+enum { MAX_HEADS = 16, SCALE_UNIT = 120 };
 struct output_mode {
   int width, height, refresh_mhz;
   int physical_width, physical_height;
-  uint32_t identity;
+  uint32_t identity, scale;
   char name[48];
 };
 
 struct output_head {
   struct server *server;
   struct wl_global *global;
-  struct wl_list color_outputs;
+  struct wl_list color_outputs, logical_outputs;
   unsigned index;
-  struct rediwm_snap box, usable;
+  struct rediwm_snap box, usable, pixels;
   struct output_mode mode;
 };
 
+bool scale_init(struct server *);
+void scale_membership(struct surface *, uint32_t mask);
+void logical_outputs_update(struct output_head *);
+void logical_outputs_remove(struct output_head *);
+void output_name(struct output_mode *, unsigned index);
+struct rediwm_snap output_pixels(const struct output_head *, struct rediwm_snap logical);
+bool output_blit(pixman_image_t *image, pixman_image_t *mask, pixman_image_t *target,
+                 const pixman_transform_t *base, struct rediwm_snap source, struct rediwm_snap destination);
 bool output_layout(struct server *, const struct output_mode *modes, unsigned count);
 void output_resized(struct server *);
 void output_membership(struct scene_view *, uint32_t mask);
 uint32_t output_intersections(struct server *, struct scene_view *);
 struct rediwm_snap output_area(struct surface *, bool whole);
+bool output_contains(const struct server *, double x, double y);
 void output_clamp(struct server *, double *x, double *y);
