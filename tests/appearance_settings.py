@@ -482,6 +482,12 @@ def test_appearance_settings():
                 theme_indices = {pack["id"]: i for i, pack in enumerate(shown_packs)}
                 light_index = theme_indices["rediwm-light"]
                 dark_index = theme_indices["rediwm-dark"]
+                def wait_for_active_theme(theme_id):
+                    # The picker updates its selection before the disk worker applies the pack.
+                    wait_for(lambda: ipc.query("theme.list")["active"] == theme_id,
+                             f"Theme {theme_id!r} did not become active")
+                    ipc.wait_for_panel_settled("control_center")
+
                 before_switch = read_config()
                 previous_tokens = ipc.action("get_theme")["tokens"]
                 click_widget(ui.scroll_into_view("theme"))
@@ -489,7 +495,7 @@ def test_appearance_settings():
                 for _ in range(light_index):
                     ipc.key_press("Down")
                 ipc.key_press("Return")
-                ipc.wait_for_panel_settled("control_center")
+                wait_for_active_theme("rediwm-light")
                 assert ui.scroll_into_view("theme")["selected_index"] == light_index
                 expected_config = dict(before_switch, theme=dict(before_switch["theme"], base="rediwm-light"))
                 actual_config = read_config()
@@ -599,7 +605,7 @@ def test_appearance_settings():
                 for _ in range(blue_index):
                     ipc.key_press("Down")
                 ipc.key_press("Return")
-                ipc.wait_for_panel_settled("control_center")
+                wait_for_active_theme("redi-blue")
                 assert ui.scroll_into_view("theme")["selected_index"] == blue_index
                 blue_theme = tomllib.loads((Path(__file__).resolve().parents[1] /
                                            "assets/themes/redi-blue.toml").read_text())["theme"]
@@ -632,7 +638,7 @@ def test_appearance_settings():
                 for _ in range(dark_index):
                     ipc.key_press("Down")
                 ipc.key_press("Return")
-                ipc.wait_for_panel_settled("control_center")
+                wait_for_active_theme("rediwm-dark")
                 assert ui.scroll_into_view("theme")["selected_index"] == dark_index
                 assert "shell_accent" not in read_config()["theme"]
                 assert "scrollbar_thumb_active" not in read_config()["theme"]
