@@ -18,6 +18,8 @@ struct server {
   struct wl_display *display;
   struct rediwm_scene *scene;
   struct wl_list surfaces, popups, stack, output_bindings, transactions;
+  struct wl_list contexts, subscriptions, handles;
+  uint64_t generation;
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];
@@ -168,6 +170,11 @@ bool sample_feedback(struct server *server, struct wl_list *list, unsigned head)
 void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi, uint32_t seconds_lo,
                uint32_t ns, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags);
 void snapshot_presented(struct server *server);
+
+bool security_init(struct server *);
+void security_finish(struct server *);
+bool foreign_init(struct server *);
+void foreign_sync(struct server *);
 
 struct desktop_host;
 bool desktop_configure(struct server *server, const struct desktop_host *host);

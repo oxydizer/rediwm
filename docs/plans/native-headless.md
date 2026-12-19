@@ -12,7 +12,8 @@ wlroots until physical parity and rollback have been signed off.
 Build from the repository root with `make -C src/native`. This invokes Zig
 0.17 for the entry point and shared platform clock, a C11 compiler, pkg-config
 and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell,
-viewporter and presentation-time XML plus staging single-pixel-buffer, xdg-dialog and alpha-modifier XML.
+viewporter and presentation-time XML plus staging single-pixel-buffer, xdg-dialog, security-context,
+ext-foreign-toplevel-list and alpha-modifier XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
 or source checkout are needed. Only clients and the opt-in nested executable
@@ -51,7 +52,9 @@ SIGINT or SIGTERM, including between clients. While running, open
 atomic replacement contains 320 × 240 native-endian 0xAARRGGBB words,
 top row first, opaque black background. This file exposes all clients'
 pixels. Use only trusted test clients in a disposable runtime directory.
-There is no resource quota, sandbox, lock or capture policy.
+There is no resource quota or lock integration. The desktop variants
+support security-context listeners. This does not isolate clients that
+can open the main socket directly.
 
 ## Run nested
 
@@ -208,6 +211,21 @@ path, since matching uses the udev device node.
 Physical seat qualification, saved monitor positions,
 per-device preferences, atomic planes and forced revocation recovery
 remain outstanding. The simulated driver cannot establish physical parity.
+
+## Native desktop client visibility
+
+The desktop advertises wp_security_context_manager_v1 and
+ext_foreign_toplevel_list_v1. A committed context accepts Unix socket
+connections until its close descriptor signals hangup. Client labels
+come from the context creator, independently of the toplevel app ID.
+The global filter uses the production privilege table and the startup
+`[[sandbox_allow]]` configuration. Sandboxed clients cannot create another
+context. The `windows` group grants the read-only list. The native
+desktop does not yet reload these rules or expose production IPC.
+
+A foreign handle tracks a single mapping. All observers receive the same
+identifier, and remapping the same surface creates a new identifier.
+A broker's exit does not change the privileges of clients it admitted.
 
 ## Child protocol boundary
 

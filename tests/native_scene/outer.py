@@ -49,6 +49,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
             f'Exec="{binary}"\n')
         env.update(REDIWM_DESKTOP_BUILTINS="0", XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+    if "--security" in sys.argv:
+        assert desktop_binary
+        rules = root / "security.toml"
+        rules.write_text('[[sandbox_allow]]\napp_id = "org.example.List"\nengine = "org.rediwm.test"\nallow = ["windows"]\n')
+        env["REDIWM_CONFIG"] = str(rules)
     command = [desktop_binary or out / app, parent, child]
     if "--isolated" in sys.argv[2:]:
         from isolated import isolated_command
@@ -59,6 +64,14 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
+
+    if "--security" in sys.argv:
+        import security
+        security.exercise(root, launch, child, out)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        assert not (root / child).exists()
+        sys.exit(0)
 
     def observe(mode):
         observer = Observer(launch([out / "client", mode], WAYLAND_DISPLAY=child))

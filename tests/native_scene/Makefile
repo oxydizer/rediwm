@@ -2,7 +2,7 @@ out := ../../zig-out/native-scene
 
 .PHONY: smoke
 smoke:
-	$(MAKE) -C ../../src/native all $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
+	$(MAKE) -C ../../src/native all $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/ext-foreign-list-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c tree.c $(out)/xdg.c $(out)/viewporter.c $(out)/cursor-shape.c $(out)/tablet.c \
 		$(shell pkg-config --cflags --libs wayland-client) -o $(out)/client
 	python3 smoke.py $(out)
@@ -85,3 +85,8 @@ kms: smoke
 	cd ../.. && zig build -Dnative-desktop=gles -Dnative-kms=true --prefix zig-out/native-kms-gles
 	python3 kms.py ../../zig-out/native-kms-pixman/bin/rediwm-native-desktop \
 		../../zig-out/native-kms-gles/bin/rediwm-native-desktop
+
+.PHONY: security
+security: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --security
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --security

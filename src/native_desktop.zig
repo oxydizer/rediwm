@@ -126,6 +126,15 @@ const Host = struct {
         return config.loader.load(path, a, self.io, self.env) catch null;
     }
 
+    fn allowGlobal(context: ?*anyopaque, engine: [*c]const u8, app: [*c]const u8, name: [*c]const u8) callconv(.c) bool {
+        const policy = @import("global_filter.zig");
+        const allowed = if (from(context).preferences) |*prefs|
+            prefs.sandboxAllowGroups(if (app != null) std.mem.span(app) else null, if (engine != null) std.mem.span(engine) else null)
+        else
+            policy.GroupSet.empty;
+        return policy.pureFilterDecision(null, true, allowed, std.mem.span(name));
+    }
+
     fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_settings) callconv(.c) bool {
         const self = from(context);
         const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
@@ -393,6 +402,7 @@ pub fn main(init: std.process.Init) u8 {
         .context = &host,
         .start = Host.start,
         .stop = Host.stop,
+        .allow_global = Host.allowGlobal,
         .input_settings = Host.inputSettings,
         .step = Host.step,
         .paint = Host.paint,

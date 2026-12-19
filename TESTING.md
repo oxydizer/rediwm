@@ -314,6 +314,12 @@ overhang, nested picking, slide constraints and parent unmap.
 Video also enters fullscreen and restores its
 original size before timed playback.
 
+Run `make -C tests/native_scene security` with the desktop and
+`wlr_protocols.py` fixture prerequisites. It compares registry visibility
+on the main socket and two security-context listeners. It also checks
+that an authorized window list survives broker exit and that observers
+agree on window identity through unmap and remap.
+
 Run `make -C tests/native_scene toolkits` with the desktop-input prerequisites,
 GTK 3 with PyGObject, Qt 6 with PySide6 and the Qt Wayland plugin, and
 GTK 4 Zenity. The private parent switches between native GTK and Qt clients

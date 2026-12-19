@@ -9,6 +9,7 @@ struct desktop {
   struct server *server;
   const struct desktop_host *host;
   struct scene_view view, panel, menu;
+  uint64_t foreign_revision;
   bool panel_visible;
   struct wl_event_source *wake, *timer, *idle;
   bool inside;
@@ -41,6 +42,10 @@ static bool update(struct desktop *desktop, bool wake, bool *changed) {
   const struct desktop_host *host = desktop->host;
   int width = pixman_image_get_width(server->output);
   int height = pixman_image_get_height(server->output);
+  if (desktop->foreign_revision != server->windows_revision) {
+    foreign_sync(server);
+    desktop->foreign_revision = server->windows_revision;
+  }
   int delay = 0;
   struct panel_box panel = {0};
   int panel_delay = 0;
@@ -129,6 +134,7 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     int fd = host->start(host->context, loop, server);
     if (fd < 0) return false;
     server->desktop_input = host;
+    if (!security_init(server) || !foreign_init(server)) return false;
     desktop->timer = wl_event_loop_add_timer(loop, deadline, desktop);
     desktop->wake = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, worker_ready, desktop);
     if (!desktop->wake || !desktop->timer) return false;
@@ -144,6 +150,7 @@ void desktop_finish(struct server *server) {
   if (desktop->wake) wl_event_source_remove(desktop->wake);
   if (desktop->timer) wl_event_source_remove(desktop->timer);
   if (server->desktop_input) {
+    security_finish(server);
     desktop->host->stop(desktop->host->context);
     server->desktop_input = NULL;
   }

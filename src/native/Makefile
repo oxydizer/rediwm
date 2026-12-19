@@ -11,8 +11,8 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o output.o window.o dialog.o popup.o desktop.o tree.o pixels.o viewport.o presentation.o)
-protocol_objects := $(addprefix $(out)/,xdg.o xdg-dialog.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+native_objects := $(addprefix $(out)/,server.o output.o window.o dialog.o popup.o desktop.o security.o foreign.o tree.o pixels.o viewport.o presentation.o)
+protocol_objects := $(addprefix $(out)/,xdg.o xdg-dialog.o security-context.o ext-foreign-list.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(renderer),gles)
 libs += egl glesv2 libdrm
 shader_dir ?= ../shaders
@@ -36,6 +36,8 @@ all: $(server)
 $(server): ../native_headless.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
 	zig build-exe --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
+$(out)/security.o: $(out)/security-context-server.h desktop.h
+$(out)/foreign.o: $(out)/ext-foreign-list-server.h
 $(out)/presentation.o: $(out)/presentation-protocol-server.h
 $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
 $(out)/dialog.o: $(out)/xdg-dialog-server.h
@@ -68,6 +70,8 @@ $(eval $(call protocol,relative-pointer,$(protocols)/unstable/relative-pointer/r
 $(eval $(call protocol,pointer-warp,$(protocols)/staging/pointer-warp/pointer-warp-v1.xml))
 $(eval $(call protocol,text-input,$(protocols)/unstable/text-input/text-input-unstable-v3.xml))
 $(eval $(call protocol,xdg-activation,$(protocols)/staging/xdg-activation/xdg-activation-v1.xml))
+$(eval $(call protocol,security-context,$(protocols)/staging/security-context/security-context-v1.xml))
+$(eval $(call protocol,ext-foreign-list,$(protocols)/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml))
 $(eval $(call protocol,xdg-dialog,$(protocols)/staging/xdg-dialog/xdg-dialog-v1.xml))
 $(eval $(call protocol,cursor-shape,$(protocols)/staging/cursor-shape/cursor-shape-v1.xml))
 $(eval $(call protocol,tablet,$(stable)/tablet/tablet-v2.xml))

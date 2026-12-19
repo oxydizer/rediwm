@@ -19,6 +19,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
         "native/server.h",       "native/tree.c",
         "native/pixels.c",       "native/viewport.c",
         "native/presentation.c", "native/desktop.c",
+        "native/security.c",     "native/foreign.c",
         "native/desktop.h",      "native/nested.c",
         "native/cursor.c",       "native/cursor.h",
         "native/activation.c",   "native/activation.h",
