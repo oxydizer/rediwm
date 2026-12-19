@@ -220,21 +220,25 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   Replacement by a desktop-only repaint preserves outstanding feedback
   while another submission still carries the same client update.
   Both output paths clear the zero-copy flag.
-* Stable xdg_wm_base v2 with an xdg_toplevel subset. Empty initial commit,
+* Stable xdg_wm_base v6 with an xdg_toplevel subset. Empty initial commit,
   client-chosen size, configure acknowledgment, null-buffer unmap and fresh
   configure on remap. Move and resize require a current pointer press
   on the requesting window tree. Escape cancels a grab. The shared
   `resize.zig` model constrains dimensions. Placement follows the
   acknowledged commit, including when a fence delays it. Maximize and
   fullscreen follow the virtual output and preserve the floating box.
-  The desktop implements minimization. Parent hints still lack policy.
-* xdg_positioner and xdg_popup v2 use the parent window geometry for
+  The initial configure advertises the usable bounds, maximize and
+  fullscreen. The desktop also advertises and implements minimization.
+  Toplevel parent hints still lack policy.
+* xdg_positioner and xdg_popup v6 use the parent window geometry for
   placement. The positioner applies flip, slide and resize constraints
   against the work area. Child scene trees can extend beyond the owner.
   Explicit popup grabs use the active seat and a recent child input
   serial. An outside click dismisses the grabbed chain. Submenus detach
   before their parent, and pointer and keyboard leave precede popup_done.
-  Repositioning and reactive positioning need xdg-shell v3.
+  Reposition tokens precede the new configure. Reactive popups follow
+  changes in constraints. The parent configure serial and size hints can
+  identify an outstanding parent resize before its buffer arrives.
 
 ## Exit gates
 

@@ -40,8 +40,8 @@ static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fix
 }
 static void popup_configure(void *data, struct xdg_popup *popup, int32_t x, int32_t y,
                             int32_t width, int32_t height) {
-  assert(x == 4 && y == 3 && width == 4 && height == 3);
-  puts("popup configured");
+  assert(width == 4 && height == 3);
+  printf("popup configured %d %d\n", x, y);
 }
 
 static void popup_ack(void *data, struct xdg_surface *role, uint32_t serial) {
@@ -65,7 +65,11 @@ static void open_popup(struct window_observer *window, uint32_t serial) {
   struct xdg_positioner *position = xdg_wm_base_create_positioner(window->shell);
   xdg_positioner_set_size(position, 4, 3);
   xdg_positioner_set_anchor_rect(position, 0, 0, 4, 3);
-  xdg_positioner_set_anchor(position, XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
+  xdg_positioner_set_anchor(position, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+  xdg_positioner_set_offset(position, -2, -2);
+  xdg_positioner_set_reactive(position);
+  xdg_positioner_set_constraint_adjustment(position, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                                                    XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
   xdg_positioner_set_gravity(position, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
   window->popup_surface = wl_compositor_create_surface(window->compositor);
   wl_surface_set_user_data(window->popup_surface, window);

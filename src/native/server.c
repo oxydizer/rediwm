@@ -147,6 +147,7 @@ static void render(void *data) {
 void repaint(struct server *server) {
   if (server->failed || !server->publish) return;
   struct surface *surface;
+  popup_refresh(server);
   desktop_order(server);
   tree_stack(server);
   wl_list_for_each(surface, &server->surfaces, link)
@@ -566,7 +567,7 @@ int run_server(const char *socket, struct nested *nested,
       !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
-      !wl_global_create(server.display, &xdg_wm_base_interface, 2, &server, bind_shell) ||
+      !wl_global_create(server.display, &xdg_wm_base_interface, 6, &server, bind_shell) ||
       wl_display_add_socket(server.display, socket)) {
     fprintf(stderr, "cannot initialize native output\n");
     server.failed = 1;

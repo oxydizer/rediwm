@@ -49,10 +49,27 @@ static void constraints(struct wl_client *client, struct wl_resource *resource, 
   rules->adjustments = value;
 }
 
+static void reactive(struct wl_client *client, struct wl_resource *resource) {
+  struct positioner *rules = wl_resource_get_user_data(resource);
+  rules->reactive = true;
+}
+
+static void parent_size(struct wl_client *client, struct wl_resource *resource, int32_t width, int32_t height) {
+  struct positioner *rules = wl_resource_get_user_data(resource);
+  rules->parent_width = width;
+  rules->parent_height = height;
+}
+
+static void parent_configure(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {
+  struct positioner *rules = wl_resource_get_user_data(resource);
+  rules->parent_serial = serial;
+}
+
 void create_positioner(struct wl_client *client, struct wl_resource *shell, uint32_t id) {
   static const struct xdg_positioner_interface requests = {.destroy = destroy_request, .set_size = size,
     .set_anchor_rect = anchor_rect, .set_anchor = anchor, .set_gravity = gravity,
-    .set_offset = offset, .set_constraint_adjustment = constraints};
+    .set_offset = offset, .set_constraint_adjustment = constraints,
+    .set_reactive = reactive, .set_parent_size = parent_size, .set_parent_configure = parent_configure};
   struct positioner *rules = calloc(1, sizeof *rules);
   if (!rules) return wl_client_post_no_memory(client);
   if (!create_version(client, id, wl_resource_get_version(shell), &xdg_positioner_interface,
@@ -106,19 +123,51 @@ static int32_t place_axis(const struct positioner *rules, bool vertical, int64_t
   return rediwm_node_coordinate(pos - origin);
 }
 
+// A client can position against a configure before committing its new
+// parent buffer, including a resize pinned to the right or bottom edge.
+static struct rediwm_snap parent_origin(struct surface *parent, const struct positioner *rules) {
+  struct rediwm_snap origin = parent->window.geometry;
+  int x, y;
+  rediwm_node_coords(&parent->tree->node, &x, &y);
+  origin.x = rediwm_node_coordinate((int64_t)x + origin.x);
+  origin.y = rediwm_node_coordinate((int64_t)y + origin.y);
+  if (!rules->parent_serial || !parent->top) return origin;
+  const struct window_configure *ack = &parent->pending_window.ack;
+  struct window_configure *queued;
+  wl_array_for_each(queued, &parent->serials)
+    if (queued->serial == rules->parent_serial) ack = queued;
+  if (ack->serial != rules->parent_serial || !ack->box.width) return origin;
+  origin = ack->box;
+  if (rules->parent_width > 0 && (ack->edges & XDG_TOPLEVEL_RESIZE_EDGE_LEFT))
+    origin.x = rediwm_node_coordinate((int64_t)origin.x + origin.width - rules->parent_width);
+  if (rules->parent_height > 0 && (ack->edges & XDG_TOPLEVEL_RESIZE_EDGE_TOP))
+    origin.y = rediwm_node_coordinate((int64_t)origin.y + origin.height - rules->parent_height);
+  return origin;
+}
+
 struct rediwm_snap popup_placement(struct surface *surface) {
   struct surface *parent = surface->popup.parent;
   struct server *server = surface->server;
   struct rediwm_snap area = server->work_area;
   if (!area.width || (parent->root && window_fullscreen(parent->root)))
     area = (struct rediwm_snap){0, 0, pixman_image_get_width(server->output), pixman_image_get_height(server->output)};
-  int x, y;
-  rediwm_node_coords(&parent->tree->node, &x, &y);
   struct positioner *rules = &surface->popup.rules;
+  struct rediwm_snap origin = parent_origin(parent, rules);
   struct rediwm_snap box = {.width = rules->width, .height = rules->height};
-  box.x = place_axis(rules, false, (int64_t)x + parent->window.geometry.x, area.x, area.x + area.width, &box.width);
-  box.y = place_axis(rules, true, (int64_t)y + parent->window.geometry.y, area.y, area.y + area.height, &box.height);
+  box.x = place_axis(rules, false, origin.x, area.x, area.x + area.width, &box.width);
+  box.y = place_axis(rules, true, origin.y, area.y, area.y + area.height, &box.height);
   return box;
+}
+
+void popup_refresh(struct server *server) {
+  struct popup *popup;
+  wl_list_for_each_reverse(popup, &server->popups, link) {
+    struct surface *surface = wl_resource_get_user_data(popup->resource);
+    if (surface->phase == INITIAL || !popup->rules.reactive) continue;
+    struct rediwm_snap next = popup_placement(surface), last = popup->configured;
+    if (last.x != next.x || last.y != next.y || last.width != next.width || last.height != next.height)
+      window_configure(surface);
+  }
 }
 
 void popup_detach(struct surface *surface) {
@@ -182,9 +231,25 @@ static void grab(struct wl_client *client, struct wl_resource *resource, struct 
   surface->popup.grabbed = true;
 }
 
+static bool valid(struct surface *surface, const struct positioner *rules) {
+  if (rules->width && rules->anchor_rect.width && rules->anchor_rect.height) return true;
+  wl_resource_post_error(surface->shell, XDG_WM_BASE_ERROR_INVALID_POSITIONER, "incomplete positioner");
+  return false;
+}
+
+static void reposition(struct wl_client *client, struct wl_resource *resource,
+                       struct wl_resource *positioner, uint32_t token) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  struct positioner *rules = wl_resource_get_user_data(positioner);
+  if (!surface->popup.parent || !valid(surface, rules)) return;
+  surface->popup.rules = *rules;
+  xdg_popup_send_repositioned(resource, token);
+  window_configure(surface);
+}
+
 void get_popup(struct wl_client *client, struct wl_resource *role, uint32_t id,
                struct wl_resource *parent_role, struct wl_resource *positioner) {
-  static const struct xdg_popup_interface requests = {.destroy = destroy_request, .grab = grab};
+  static const struct xdg_popup_interface requests = {.destroy = destroy_request, .grab = grab, .reposition = reposition};
   struct surface *surface = wl_resource_get_user_data(role);
   struct surface *parent = parent_role ? wl_resource_get_user_data(parent_role) : NULL;
   struct positioner *rules = wl_resource_get_user_data(positioner);
@@ -192,8 +257,7 @@ void get_popup(struct wl_client *client, struct wl_resource *role, uint32_t id,
     return wl_resource_post_error(role, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "already constructed");
   if (!parent || (!parent->top && !parent->popup.parent))
     return wl_resource_post_error(surface->shell, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT, "missing popup parent");
-  if (!rules->width || !rules->anchor_rect.width || !rules->anchor_rect.height)
-    return wl_resource_post_error(surface->shell, XDG_WM_BASE_ERROR_INVALID_POSITIONER, "incomplete positioner");
+  if (!valid(surface, rules)) return;
   surface->popup.resource = create_version(client, id, wl_resource_get_version(role), &xdg_popup_interface,
                                             &requests, surface, resource_gone);
   if (!surface->popup.resource) return;

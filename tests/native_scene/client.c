@@ -41,7 +41,23 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   if (!strcmp(interface, "wl_shm"))
     client->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
   if (!strcmp(interface, "xdg_wm_base"))
-    client->shell = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
+    client->shell = wl_registry_bind(registry, name, &xdg_wm_base_interface, client->interactive ? 6 : 1);
+}
+
+static void bounds(void *data, struct xdg_toplevel *top, int32_t width, int32_t height) {
+  printf("bounds %d %d\n", width, height);
+}
+
+static void capabilities(void *data, struct xdg_toplevel *top, struct wl_array *actions) {
+  bool maximize = false, fullscreen = false, minimize = false;
+  uint32_t *action;
+  wl_array_for_each(action, actions) {
+    maximize |= *action == XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE;
+    fullscreen |= *action == XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN;
+    minimize |= *action == XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
+  }
+  assert(maximize && fullscreen);
+  printf("minimize %d\n", minimize);
 }
 
 static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,
@@ -152,7 +168,8 @@ int main(int argc, char **argv) {
   struct xdg_surface *role = xdg_wm_base_get_xdg_surface(client.shell, surface);
   struct xdg_toplevel *top = xdg_surface_get_toplevel(role);
   const struct xdg_surface_listener config = {.configure = configure};
-  const struct xdg_toplevel_listener dimensions = {.configure = size};
+  const struct xdg_toplevel_listener dimensions = {
+      .configure = size, .configure_bounds = bounds, .wm_capabilities = capabilities};
   xdg_toplevel_add_listener(top, &dimensions, &client);
   xdg_surface_add_listener(role, &config, &client);
   xdg_toplevel_set_title(top, "SHM sample");

@@ -136,14 +136,23 @@ def exercise_grabs(ipc, identity, window, root, launch, display, work=None):
         assert actual == (0, 255, 0), actual
     ipc.click(0x114)
     wait_for(lambda: ipc.get_input_state()["cursor_name"] == "text", "shape did not reach the parent")
-    # Open beyond the raw surface's bottom right and dismiss on exposed output.
+    # A reactive popup overhangs the top left, slides onto the work
+    # area on maximize, then returns to its original parent-relative box.
+    area = work or {"x": 0, "y": 0, "w": parent["width"], "h": parent["height"]}
+    assert f"bounds {round(area['w'])} {round(area['h'])}" in window.events, window.events
+    assert f"minimize {int(work is not None)}" in window.events, window.events
+    middle = 0x112
     ipc.click(0x113)
-    window.expect("popup configured")
-    wait_for(lambda: green(left + 4, top + 3), "grabbed popup missing")
+    window.expect("popup configured -2 -2")
+    wait_for(lambda: green(left - 2, top - 2), "grabbed popup missing")
+    ipc.click(middle)
+    window.expect("popup configured 0 0")
+    ipc.click(middle)
+    window.expect("popup configured -2 -2")
     ipc.move_cursor(parent["x"] + parent["width"] // 2, parent["y"] + parent["height"] // 2)
     ipc.click(primary)
     window.expect("popup dismissed")
-    wait_for(lambda: not green(left + 4, top + 3), "outside click left the grab visible")
+    wait_for(lambda: not green(left - 2, top - 2), "outside click left the grab visible")
     press(primary)
     old = left, top
     left += parent["width"] // 5
@@ -174,10 +183,8 @@ def exercise_grabs(ipc, identity, window, root, launch, display, work=None):
              "resize did not preserve the fixed edges")
     # The client's middle-button handler toggles maximize. Its floating
     # position and committed size must both survive the round trip.
-    middle = 0x112
     ipc.move_cursor(right - 2, bottom - 2)
     ipc.click(middle)
-    area = work or {"x": 0, "y": 0, "w": parent["width"], "h": parent["height"]}
     window.expect(f"configure {round(area['w'])} {round(area['h'])} maximized")
     far_x = parent["x"] + round(area["x"] + area["w"]) - 2
     far_y = parent["y"] + round(area["y"] + area["h"]) - 2

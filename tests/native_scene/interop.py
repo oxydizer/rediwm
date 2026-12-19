@@ -291,7 +291,7 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
     build_zoom(directory)
     observer = Observer(launch([directory / "client"], WAYLAND_DISPLAY=child,
                                REDIWM_TEST_COMMANDS="1", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_HIDE_CURSOR="1",
-                               REDIWM_TEST_FILL="ff304050", REDIWM_TEST_POPUP_SLIDE="1"))
+                               REDIWM_TEST_FILL="ff304050", REDIWM_TEST_POPUP_SLIDE="1", REDIWM_TEST_XDG_VERSION="6"))
     _, width, height = observer.expect("configure").split()
     width, height = int(width), int(height)
 
@@ -320,11 +320,11 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
     command("close-nested")
     observer.expect("nested closed")
     wait_for(lambda: pixel(width + 1, height + 1) == 0xffffff00, "submenu survived close")
-    command("close-popup")
-    observer.expect("popup closed")
-    command("reopen -30 -20")
+    command("reposition -30 -20")
+    observer.expect("repositioned 1")
     observer.expect("popup 0 0 100 60")
     wait_for(lambda: pixel(0, 0) == 0xffffff00, "popup did not slide to the output")
+    wait_for(lambda: pixel(width + 1, height + 1) != 0xffffff00, "reposition left old pixels")
     if desktop_id is not None:
         from ui_driver import UIDriver
         controls = UIDriver(ipc).client_snapshot(desktop_id)["toolbar"]
