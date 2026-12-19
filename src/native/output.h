@@ -30,7 +30,10 @@ bool scale_init(struct server *);
 void scale_membership(struct surface *, uint32_t mask);
 void logical_outputs_update(struct output_head *);
 void logical_outputs_remove(struct output_head *);
-struct rediwm_snap output_damage(const uint32_t *previous, pixman_image_t *, struct rediwm_snap box);
+void damage_include(struct rediwm_snap *bounds, struct rediwm_snap area);
+struct rediwm_snap damage_local(struct rediwm_snap box, struct rediwm_snap area);
+struct rediwm_snap output_damage(const uint32_t *previous, pixman_image_t *, struct rediwm_snap box,
+                                 struct rediwm_snap dirty);
 void output_name(struct output_mode *, unsigned index);
 struct rediwm_snap output_pixels(const struct output_head *, struct rediwm_snap logical);
 bool output_blit(pixman_image_t *image, pixman_image_t *mask, pixman_image_t *target,

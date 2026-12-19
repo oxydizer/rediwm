@@ -239,7 +239,8 @@ no window and is outside the graphical launch check.
 
 **Opt-in native nested output.** Run `make -C tests/native_scene nested`
 to repeat the pixel checks through a separate native headless parent.
-The suite also pauses the parent to hold buffers, checks explicit socket
+The suite pauses the parent to hold both buffers, queues disjoint changes
+including a subsurface overhang, checks recovery and explicit socket
 selection and verifies teardown on parent loss. Six chained frame callbacks
 must be paced without replacing the snapshot. With the parent stopped,
 roundtrips and releases continue while frame callbacks wait. Audit the nested build

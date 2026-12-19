@@ -33,7 +33,7 @@ def stop(process):
     process.wait()
 
 
-def check(path, base=False, overlay=False, disconnect=False, transformed=None, cropped=False, tree=(), patched=False):
+def check(path, base=False, overlay=False, disconnect=False, transformed=None, cropped=False, tree=(), patched=False, inset=False):
     pixels = array("I", [0xff000000]) * (320 * 240)
     if base:
         for y in range(2):
@@ -48,6 +48,11 @@ def check(path, base=False, overlay=False, disconnect=False, transformed=None, c
                 index = y * 320 + x
                 under = pixels[index]
                 pixels[index] = 0xff800000 | ((under & 0xff00) >> 1 & 0xff00) | ((under & 255) >> 1)
+    if inset:
+        for y in range(40, 43):
+            for x in range(40, 44):
+                pixels[320 * y + x] = 0xffff0000
+        pixels[320 * 40 + 45] = 0xffff0000  # subsurface overhang
     if transformed is not None:
         red, blue = transformed
         pixels[red] = 0xffff0000
@@ -153,8 +158,14 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     send(second, "f")
     if nested:
         assert not select.select([second.stdout], [], [], 0.1)[0], "child ignored stopped parent"
+        from seat import Observer
+        inset = Observer(launch("client", None, "inset"))
+        inset.expect("mapped")
         outer.send_signal(signal.SIGCONT)
     expect(second, "paced")
+    if nested:
+        check(path, base=True, overlay=True, inset=True)
+        stop(inset.process)
     check(path, base=True, overlay=True)
     send(second, "u")
     expect(second, "unmapped")

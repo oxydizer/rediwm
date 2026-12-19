@@ -6,27 +6,40 @@
 #include "dmabuf.h"
 #endif
 
-// The previous frame is packed for one head. The current frame can
-// span several monitors. Return damage in head-local physical pixels.
-struct rediwm_snap output_damage(const uint32_t *previous, pixman_image_t *image, struct rediwm_snap box) {
-  int width = box.width, height = box.height;
+struct rediwm_snap damage_local(struct rediwm_snap box, struct rediwm_snap area) {
+  int x = area.x - box.x, y = area.y - box.y;
+  int right = x + area.width, bottom = y + area.height;
+  if (x < 0) x = 0;
+  if (y < 0) y = 0;
+  if (right > box.width) right = box.width;
+  if (bottom > box.height) bottom = box.height;
+  if (right <= x || bottom <= y) return (struct rediwm_snap){0};
+  return (struct rediwm_snap){x, y, right - x, bottom - y};
+}
+
+// Previous pixels and accumulated damage are local to one head. The
+// current frame can span multiple heads with a different row stride.
+struct rediwm_snap output_damage(const uint32_t *previous, pixman_image_t *image,
+                                 struct rediwm_snap box, struct rediwm_snap dirty) {
+  if (!dirty.width) return (struct rediwm_snap){0};
   int stride = pixman_image_get_stride(image) / 4;
   const uint32_t *pixels = pixman_image_get_data(image) + box.y * stride + box.x;
-  int left = width, right = 0, top = height, bottom = 0;
-  for (int y = 0; y < height; y++) {
-    const uint32_t *old = previous + y * width;
+  int end = dirty.x + dirty.width;
+  int left = end, right = dirty.x, top = dirty.y + dirty.height, bottom = 0;
+  for (int y = dirty.y; y < dirty.y + dirty.height; y++) {
+    const uint32_t *old = previous + y * box.width;
     const uint32_t *next = pixels + y * stride;
-    if (!memcmp(old, next, width * sizeof *old)) continue;
-    if (top == height) top = y;
+    if (!memcmp(old + dirty.x, next + dirty.x, dirty.width * sizeof *old)) continue;
+    if (!bottom) top = y;
     bottom = y + 1;
-    int x = 0;
+    int x = dirty.x;
     while (x < left && old[x] == next[x]) x++;
     left = x;
-    x = width;
+    x = end;
     while (x > right && old[x - 1] == next[x - 1]) x--;
     right = x;
   }
-  if (bottom == 0) return (struct rediwm_snap){0};
+  if (!bottom) return (struct rediwm_snap){0};
   return (struct rediwm_snap){left, top, right - left, bottom - top};
 }
 
@@ -69,7 +82,7 @@ void replace_image(struct scene_view *view, pixman_image_t *image) {
       pixman_image_get_height(previous) == pixman_image_get_height(image);
   if (compare) {
     struct rediwm_snap box = {0, 0, pixman_image_get_width(image), pixman_image_get_height(image)};
-    view->changed_pixels = output_damage(pixman_image_get_data(previous), image, box);
+    view->changed_pixels = output_damage(pixman_image_get_data(previous), image, box, box);
   }
   rediwm_buffer_set_image(view->buffer, image);
   // The difference is valid only against this exact predecessor. A
@@ -101,7 +114,7 @@ static bool same_layout(const struct draw_state *old, const struct scene_draw *d
       rediwm_content_equal(&old->content, &next.content);
 }
 
-static void include(struct rediwm_snap *bounds, struct rediwm_snap box) {
+void damage_include(struct rediwm_snap *bounds, struct rediwm_snap box) {
   if (!box.width || !box.height) return;
   if (!bounds->width) {
     *bounds = box;
@@ -133,14 +146,10 @@ static bool changed_area(const struct draw_state *old, const struct scene_draw *
   if (old->content.transform != WL_OUTPUT_TRANSFORM_NORMAL || box.x || box.y ||
       box.width != old->width || box.height != old->height ||
       source.dest_width != target.width || source.dest_height != target.height) return false;
-  int x = patch.x - (int)source.x, y = patch.y - (int)source.y;
-  int right = x + patch.width, bottom = y + patch.height;
-  if (x < 0) x = 0;
-  if (y < 0) y = 0;
-  if (right > target.width) right = target.width;
-  if (bottom > target.height) bottom = target.height;
-  if (right > x && bottom > y)
-    include(area, (struct rediwm_snap){target.x + x, target.y + y, right - x, bottom - y});
+  patch = damage_local((struct rediwm_snap){source.x, source.y, target.width, target.height}, patch);
+  patch.x += target.x;
+  patch.y += target.y;
+  damage_include(area, patch);
   return true;
 }
 
@@ -175,8 +184,8 @@ struct rediwm_snap frame_damage(struct server *server) {
     }
     for (size_t i = 0; i < before || i < after; i++) {
       if (i < before && i < after && changed_area(&old[i], &draws[i], &damage)) continue;
-      if (i < before) include(&damage, old[i].target);
-      if (i < after) include(&damage, draws[i].target);
+      if (i < before) damage_include(&damage, old[i].target);
+      if (i < after) damage_include(&damage, draws[i].target);
     }
   }
   // Rendering either succeeds, reconstructs the frame in software, or
@@ -188,7 +197,5 @@ struct rediwm_snap frame_damage(struct server *server) {
 }
 
 bool draw_intersects(const struct scene_draw *draw, struct rediwm_snap area) {
-  struct rediwm_snap box = draw->target;
-  return box.x < area.x + area.width && area.x < box.x + box.width &&
-         box.y < area.y + area.height && area.y < box.y + box.height;
+  return damage_local(draw->target, area).width > 0;
 }

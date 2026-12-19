@@ -461,6 +461,11 @@ class Scanout:
         # Both buffers are busy. The clients still roundtrip and release,
         # but a frame callback cannot overtake the held presentation.
         assert not select.select([self.control, first.process.stdout], [], [], .15)[0]
+        # Queue a separate update away from the translucent overlap.
+        # It must not replace the earlier damage while scanout is busy.
+        inset = Observer(launch([OUT / "native-scene/client", "inset"], env=env))
+        inset.expect("mapped")
+        assert not select.select([self.control, first.process.stdout], [], [], .1)[0]
         assert visible == self.image(front) and pending == self.image(queued)
         if commands is not None:
             commands.sendall(b"d")
@@ -481,6 +486,7 @@ class Scanout:
             first.expect("paced")
         assert not select.select([overlay.process.stdout], [], [], .1)[0]
         assert self.pixel(front, 4, 3) == 0xff800000 and self.image(queued) == pending
+        assert self.pixel(front, 40, 40) == self.pixel(front, 45, 40) == 0xffff0000
         self.complete()
         if commands is not None:
             first.expect("paced")
@@ -490,6 +496,7 @@ class Scanout:
         for _ in range(6):
             front = self.event("queued")
             assert self.pixel(front, 4, 3) == 0xff800000
+            assert self.pixel(front, 40, 40) == self.pixel(front, 45, 40) == 0xffff0000
             self.complete()
         first.expect("paced")
         assert not select.select([self.control], [], [], .15)[0], "idle output kept flipping"

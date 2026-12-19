@@ -45,6 +45,19 @@ int main(void) {
   server.scene->buffer_damaged = image_changed;
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, 320, 240, NULL, 0);
   assert(server.output);
+  // Only pixels within the accumulated damage on the second head may
+  // enter the comparison. Its packed row stride differs from the scene.
+  const struct rediwm_snap head = {160, 0, 160, 240};
+  struct rediwm_snap dirty = {0};
+  damage_include(&dirty, damage_local(head, (struct rediwm_snap){155, 5, 10, 2}));
+  damage_include(&dirty, damage_local(head, (struct rediwm_snap){170, 12, 2, 1}));
+  uint32_t *pixels = pixman_image_get_data(server.output);
+  uint32_t previous[160 * 240] = {0};
+  pixels[5 * 320 + 160] = pixels[12 * 320 + 171] = pixels[19 * 320 + 198] = 1;
+  struct rediwm_snap changed = output_damage(previous, server.output, head, dirty);
+  assert(changed.x == 0 && changed.y == 5 && changed.width == 12 && changed.height == 8);
+  assert(!damage_local(head, (struct rediwm_snap){0, 0, 160, 240}).width);
+
   struct surface client = {0};
   struct scene_view wallpaper = {0}, panel = {0};
   client.visual.surface = &client;

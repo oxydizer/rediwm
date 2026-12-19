@@ -83,7 +83,7 @@ static void software_frame(struct server *server) {
   pixman_region32_fini(&clip);
   if (!clipped) {
     pixman_image_set_clip_region32(server->output, NULL);
-    area = full_frame(server);
+    area = server->damage = full_frame(server);
   }
   for (int y = area.y; y < area.y + area.height; y++)
     for (int x = area.x; x < area.x + area.width; x++) pixels[y * stride + x] = 0xff000000;

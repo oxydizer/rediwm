@@ -19,6 +19,7 @@
 
 struct slot {
   struct wl_buffer *buffer;
+  struct rediwm_snap repair;
   void *pixels;
   size_t bytes;
   int width, height;
@@ -84,6 +85,7 @@ static bool allocate(struct slot *slot, struct wl_shm *shm, int width, int heigh
   }
   slot->pixels = pixels;
   slot->bytes = bytes;
+  slot->repair = (struct rediwm_snap){0, 0, width, height};
   slot->width = width;
   slot->height = height;
   slot->buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride, format);
@@ -215,18 +217,27 @@ static bool present(struct server *server) {
   schedule_callbacks(server);
   int width = pixman_image_get_width(server->output);
   int height = pixman_image_get_height(server->output);
-  for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++) {
+  const size_t count = sizeof nested->slots / sizeof *nested->slots;
+  for (size_t i = 0; i < count; i++) {
+    // Only update metadata while the parent owns a slot. A busy slot may
+    // miss several frames even if the other slot is reused on every one.
+    struct slot *slot = &nested->slots[i];
+    if (nested->layout_changed) slot->repair = full_frame(server);
+    else damage_include(&slot->repair, server->damage);
+  }
+  for (size_t i = 0; i < count; i++) {
     struct slot *slot = &nested->slots[i];
     if (slot->busy) continue;
     // Compare with the last parent commit, independent of the free slot.
     const struct slot *previous = nested->submitted;
     struct rediwm_snap damage = {0, 0, width, height};
     if (!nested->layout_changed && previous && previous->width == width && previous->height == height)
-      damage = output_damage(previous->pixels, server->output, damage);
+      damage = output_damage(previous->pixels, server->output, damage, previous->repair);
     if (!damage.width) {
       // A feedback request still needs a presentation opportunity even
       // when the client attached a new buffer with identical pixels.
       if (!lock_ticket(server) && !capture_requested(server, 0) && !pending_feedback(server) && !pacing_ticket(server, 0)) {
+        nested->submitted->repair = (struct rediwm_snap){0};
         nested->dirty = false;
         if (server->frame_pending && !request_frame(server)) return false;
         break;
@@ -235,15 +246,19 @@ static bool present(struct server *server) {
     }
     if ((slot->width != width || slot->height != height) &&
         !allocate(slot, nested->shm, width, height, WL_SHM_FORMAT_XRGB8888)) return false;
-    if (slot != nested->submitted) {
-      memcpy(slot->pixels, pixman_image_get_data(server->output), slot->bytes);
+    struct rediwm_snap repair = slot->repair;
+    if (repair.width == width) {
+      size_t offset = (size_t)repair.y * width * sizeof(uint32_t);
+      memcpy((uint8_t *)slot->pixels + offset, (uint8_t *)pixman_image_get_data(server->output) + offset,
+             (size_t)repair.height * width * sizeof(uint32_t));
     } else {
-      for (int y = damage.y; y < damage.y + damage.height; y++) {
-        int at = y * width + damage.x;
+      for (int y = repair.y; y < repair.y + repair.height; y++) {
+        int at = y * width + repair.x;
         memcpy((uint32_t *)slot->pixels + at, pixman_image_get_data(server->output) + at,
-               damage.width * sizeof(uint32_t));
+               repair.width * sizeof(uint32_t));
       }
     }
+    slot->repair = (struct rediwm_snap){0};
     slot->busy = true;
     nested->dirty = false;
     if (server->frame_pending && !nested->frame && !arm_frame(server)) return false;

@@ -85,9 +85,10 @@ per side. A parent without either protocol gets 1×. During a
 nested dispatch every applied commit updates geometry, input and membership,
 then one idle callback renders the final scene. The output compares its
 pixels to the previous parent submission. A resize replaces the whole
-image. Partial changes damage their enclosing rectangle, and reuse of a
-different SHM slot still copies all pixels. Neither slot is overwritten
-while busy. Parent events and blocked
+image. Each SHM slot accumulates its own repair bounds across missed
+frames. Reuse copies those bounds from the latest composed image. Parent
+damage compares against the most recent submission, whichever slot is
+free. Neither slot is overwritten while busy. Parent events and blocked
 writes share the child event loop. Window close, SIGINT and SIGTERM exit
 cleanly. Loss of the parent connection exits with an error.
 
@@ -407,8 +408,8 @@ Desktop and taskbar rasters still originate at logical resolution.
 Each controller has two scanout buffers and at most one outstanding flip.
 A busy controller skips intermediate updates and checks the latest scene
 on completion. Each head retains a cursor-free copy in CPU memory (four
-bytes per physical pixel). Compare against it to avoid reading mapped
-device memory. Repair the changed rectangle, the update missed by the
+bytes per physical pixel). Compare only the accumulated damage on that
+head, avoiding reads from mapped device memory. Repair the changed rectangle, the update missed by the
 reused slot and its previous cursor footprint before painting the cursor.
 Unchanged heads skip submission unless callbacks, presentation, capture,
 FIFO or lock coverage require a flip. Frame callbacks

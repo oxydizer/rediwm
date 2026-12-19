@@ -34,7 +34,7 @@ struct controller {
   struct scanout buffers[2];
   pixman_image_t *previous, *rotated;
   pixman_transform_t to_device;
-  struct rediwm_snap repair;
+  struct rediwm_snap repair, pending_damage;
   unsigned front;
   bool enabled, pending, dirty;
   struct wl_list feedback;
@@ -176,7 +176,8 @@ static bool submit_output(struct controller *output) {
   struct rediwm_snap damage = {0, 0, box.width, box.height};
   if (output->enabled) {
     if (!sample_feedback(server, &output->feedback, output->index)) return false;
-    damage = output_damage(pixman_image_get_data(output->previous), server->output, box);
+    damage = output_damage(pixman_image_get_data(output->previous), server->output, box, output->pending_damage);
+    output->pending_damage = (struct rediwm_snap){0};
     uint64_t epoch = lock_ticket(server);
     if (!damage.width && same_cursor(output->buffers[output->front].cursor, cursor.stamp) &&
         wl_list_empty(&output->feedback) && !(server->frame_pending & (1u << output->index)) &&
@@ -186,6 +187,7 @@ static bool submit_output(struct controller *output) {
 
   if (!prepare_scanout(output, buffer, &cursor, damage)) return false;
   if (!output->enabled) {
+    output->pending_damage = (struct rediwm_snap){0};
     if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
     output->front = 1 - output->front;
     output->enabled = true;
@@ -218,7 +220,12 @@ static bool submit(struct kms *kms) {
 
 static bool publish(struct server *server) {
   struct kms *kms = server->backend->data;
-  for (unsigned i = 0; i < kms->count; i++) kms->outputs[i].dirty = true;
+  for (unsigned i = 0; i < kms->count; i++) {
+    struct controller *output = &kms->outputs[i];
+    damage_include(&output->pending_damage, damage_local(server->heads[i].pixels, server->damage));
+    // Cursor and protocol obligations can still require a clean head.
+    output->dirty = true;
+  }
   return submit(kms);
 }
 
