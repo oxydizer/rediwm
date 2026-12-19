@@ -24,6 +24,10 @@ const toolkit = b.dependency("widget_toolkit", .{ .target = target, .optimize = 
 exe.root_module.addImport("widget_toolkit", toolkit.module("widget_toolkit"));
 ```
 
-Use `@import("widget_toolkit")` for `Rect` and `dialog_footer`. Pin a revision:
-the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
+Use `@import("widget_toolkit")` for `Rect`, `Grid`, `dialog_footer`, and `radio_list`.
+The radio list computes a tab stop, arrow navigation, and indicator boxes.
+The host supplies enabled and selected flags and handles focus and painting.
+
+Pin a revision while the API is experimental.
+RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.

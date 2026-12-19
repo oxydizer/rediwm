@@ -1,5 +1,6 @@
 // Described, mutually exclusive choices. Each option is a normal focusable
 // row, so pointer picking, disabled state and keyboard activation use the same box.
+const radio = @import("widget_toolkit").radio_list;
 const layout = @import("../layout.zig");
 const paint = @import("../paint.zig");
 const Theme = @import("../theme.zig").Theme;
@@ -75,19 +76,23 @@ pub fn List(comptime count: usize) type {
             }
         }
 
+        fn options(self: *const @This()) [count]radio.Option {
+            var result: [count]radio.Option = undefined;
+            for (&self.rows, &result) |*row, *option| {
+                option.* = .{ .enabled = row.kind.row.state != .disabled, .selected = row.kind.row.selected };
+            }
+            return result;
+        }
+
         pub fn tabStop(self: *@This()) *Widget {
-            for (&self.rows) |*row| if (row.kind.row.selected and row.kind.row.state != .disabled) return row;
-            for (&self.rows) |*row| if (row.kind.row.state != .disabled) return row;
-            return &self.rows[0];
+            return &self.rows[radio.tabStop(&self.options()) orelse 0];
         }
 
         pub fn adjacent(self: *@This(), current: *Widget, forward: bool) ?*Widget {
             for (&self.rows, 0..) |*row, i| {
                 if (row != current) continue;
-                for (1..count + 1) |step| {
-                    const index = (i + if (forward) step else count - step) % count;
-                    if (self.rows[index].kind.row.state != .disabled) return &self.rows[index];
-                }
+                const index = radio.adjacent(&self.options(), i, forward) orelse return null;
+                return &self.rows[index];
             }
             return null;
         }
@@ -96,11 +101,16 @@ pub fn List(comptime count: usize) type {
 
 pub fn indicator(widget: *const Widget, renderer: *paint.Renderer) void {
     const palette = renderer.palette orelse @import("../theme.zig").global;
-    const size: f32 = 14;
-    const left = widget.computed_x + 10;
-    const top = widget.computed_y + (widget.computed_height - size) / 2;
+    const boxes = radio.indicator(.{
+        .x = widget.computed_x,
+        .y = widget.computed_y,
+        .w = widget.computed_width,
+        .h = widget.computed_height,
+    });
+    const ring = boxes.ring;
+    const dot = boxes.dot;
     const selected = widget.kind.row.selected;
     const ink = if (widget.kind.row.state == .disabled) palette.faint else if (selected) palette.accent else palette.dim;
-    renderer.fillRect(left, top, size, size, .{ .radius = size / 2, .color = palette.surface, .border_width = 1.5, .border_color = ink });
-    if (selected) renderer.fillRect(left + 4, top + 4, size - 8, size - 8, .{ .radius = 3, .color = ink });
+    renderer.fillRect(ring.x, ring.y, ring.w, ring.h, .{ .radius = ring.w / 2, .color = palette.surface, .border_width = 1.5, .border_color = ink });
+    if (selected) renderer.fillRect(dot.x, dot.y, dot.w, dot.h, .{ .radius = dot.w / 2, .color = ink });
 }
