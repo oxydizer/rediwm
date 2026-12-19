@@ -43,7 +43,7 @@ installed RediWM or a RediWM compositor running.
 Run it in a Wayland session. A compositor that does not supply server-side
 decorations gets the existing client-drawn titlebar and resize handles.
 The optional RediWM protocols do not prevent launch on other compositors.
-With Weston installed, Nix CI also runs `python3 tests/calculator_wayland_smoke.py zig-out/bin/rediwm-calculator` to check the first buffer commit outside RediWM.
+With Weston installed, Nix CI also runs `python3 tests/wayland_client_smoke.py zig-out/bin/rediwm-calculator rediwm-calculator` to check the first buffer commit outside RediWM.
 Check focus, typing, and fractional-scale presentation before declaring
 interactive qualification complete.
 
@@ -51,3 +51,13 @@ Keep shell icons, theme packs, and compositor policy outside the core. Keep
 the existing rendering paths until there is evidence that a new shared
 interface will help both. Do not promise API stability, custom widgets, or a
 second repository as part of the first extraction.
+
+
+## External consumer
+
+[Toolkit Counter](../../examples/wayland-counter/README.md) uses only the
+public `app_kit` import from its own Zig build. Passing `client-only` to the
+RediWM dependency exposes the window host, widgets and assets without
+configuring the compositor or installing its programs. The counter checks
+mouse activation, keyboard focus, and press cancellation through the same
+button dispatcher used by the built-in apps.

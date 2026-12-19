@@ -76,6 +76,7 @@ let
       ../data
       ../po
       ../tests
+      ../examples/wayland-counter
       ../tools
       ../third_party
       ../LICENSE-MIT
@@ -184,7 +185,18 @@ stdenv.mkDerivation {
       -Dinstall-prefix="$calculatorOnly" --prefix "$calculatorOnly"
     "$calculatorOnly/bin/rediwm-calculator" --help
     test ! -e "$calculatorOnly/bin/rediwm"
-    python3 tests/calculator_wayland_smoke.py "$calculatorOnly/bin/rediwm-calculator"
+    python3 tests/wayland_client_smoke.py "$calculatorOnly/bin/rediwm-calculator" rediwm-calculator
+    # Run the external consumer from its own project, not the compositor build root.
+    counter="$TMPDIR/toolkit-counter"
+    cp -r examples/wayland-counter "$counter"
+    chmod -R u+w "$counter"
+    ln -s "$PWD" "$TMPDIR/rediwm-source"
+    substituteInPlace "$counter/build.zig.zon" --replace-fail '"../.."' '"../rediwm-source"'
+    (
+      cd "$counter"
+      zig build -Doptimize=ReleaseSafe -j"$NIX_BUILD_CORES" test install
+    )
+    python3 tests/wayland_client_smoke.py "$counter/zig-out/bin/toolkit-counter" rediwm-toolkit-counter
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
     runHook postBuild

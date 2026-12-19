@@ -86,13 +86,16 @@ this automatically. A host that will lose filesystem access can call
 
 ## Setting up the package
 
+[Toolkit Counter](../examples/wayland-counter/README.md) is a complete app
+with its own build and dependency manifest.
+
 ```sh
 zig fetch --save=rediwm git+https://github.com/oxydizer/rediwm#<commit>
 ```
 
 ```zig
 // build.zig
-const rediwm = b.dependency("rediwm", .{ .target = target, .optimize = optimize });
+const rediwm = b.dependency("rediwm", .{ .target = target, .optimize = optimize, .@"client-only" = true });
 exe.root_module.addImport("app_kit", rediwm.module("app_kit"));
 ```
 
@@ -118,8 +121,8 @@ pub fn main(init: std.process.Init) !void {
   change with RediWM, so update the pin on purpose and rebuild.
 - **System libraries:** building needs what RediWM's UI links (cairo,
   librsvg, freetype, harfbuzz, fontconfig, xkbcommon and wayland-client)
-  and wayland-protocols. The rest of RediWM's build is configured but
-  not compiled.
+  and wayland-protocols. The `client-only` option does not configure the
+  compositor, request libvterm, or install any RediWM executable.
 - **Translations:** `i18n.tr` looks up RediWM's catalog, so the app's own
   strings show untranslated.
 - **Binary size:** the UI fonts are embedded, so a Debug build is ~40 MB.

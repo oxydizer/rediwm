@@ -68,6 +68,7 @@ pub fn build(b: *std.Build) void {
     // On FreeBSD the self-hosted backend's executables lack crt1's `environ`, which libc.so.7 needs
     // (a Debug rediwm-cursorgen died at startup, its ReleaseSafe build did not), so LLVM is the default there.
     const use_llvm = b.option(bool, "llvm", "Use LLVM and LLD (default for optimized builds and on FreeBSD)") orelse (optimize != .debug or target.result.os.tag == .freebsd);
+    const client_only = b.option(bool, "client-only", "Export the Wayland app kit without configuring the compositor") orelse false;
     const calculator_only = b.option(bool, "calculator-only", "Configure only the Calculator Wayland client") orelse false;
     // Debug aid (TESTING.md): redraw every frame whole and log what the damage missed.
     const damage_audit = b.option(bool, "damage-audit", "Compare every frame with a full repaint and log the difference (slow)") orelse false;
@@ -81,10 +82,11 @@ pub fn build(b: *std.Build) void {
     // start it through scripts/with-wlroots.sh to find the prefix.
     const wlroots_prefix = b.option([]const u8, "wlroots-prefix", "Use wlroots and its bundled dependencies from this private prefix (run through scripts/with-wlroots.sh)");
 
+    const build_compositor = !client_only and !calculator_only;
     // Do not request the terminal dependency from a client-only build.
-    if (!calculator_only and b.lazyDependency("vterm", .{}) == null) return;
+    if (build_compositor and b.lazyDependency("vterm", .{}) == null) return;
     const c_gfx = support.cHeader(b, target, optimize, b.path("src/c/gfx.h"), &support.gfx_libs);
-    const wayland = if (calculator_only) protocols.clientModule(b) else protocols.module(b);
+    const wayland = if (build_compositor) protocols.module(b) else protocols.clientModule(b);
     // Hand-written facades over the parts of xkbcommon and pixman this
     // compositor actually calls; see src/wlr/xkbcommon.zig and
     // src/wlr/pixman.zig. Neither has a package dependency.
@@ -181,6 +183,8 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = widget_toolkit })).step);
         return;
     }
+
+    if (!build_compositor) return;
 
     const c_headers = support.cHeadersWithGfx(b, target, optimize, c_gfx);
     const pixman = b.createModule(.{ .root_source_file = b.path("src/wlr/pixman.zig") });

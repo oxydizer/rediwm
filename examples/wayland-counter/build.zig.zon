@@ -1,0 +1,8 @@
+.{
+    .name = .rediwm_toolkit_counter,
+    .version = "0.0.0",
+    .minimum_zig_version = "0.17.0",
+    .fingerprint = 0x296f1963fe6bbd86,
+    .dependencies = .{ .rediwm = .{ .path = "../.." } },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "README.md" },
+}
