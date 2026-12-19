@@ -11,6 +11,9 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 
+_Static_assert((int)WLR_SCALE_FILTER_BILINEAR == REDIWM_FILTER_BILINEAR &&
+               (int)WLR_SCALE_FILTER_NEAREST == REDIWM_FILTER_NEAREST, "scene filter mapping");
+
 static void buffer_set_buffer(struct rediwm_buffer *b, struct wlr_buffer *buffer);
 static void buffer_set_texture(struct rediwm_buffer *b, struct wlr_texture *texture);
 static void buffer_set_wait_timeline(struct rediwm_buffer *b, struct wlr_drm_syncobj_timeline *timeline,

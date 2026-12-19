@@ -67,6 +67,8 @@ struct rediwm_rect {
   float color[4]; // premultiplied
 };
 
+enum rediwm_filter { REDIWM_FILTER_BILINEAR, REDIWM_FILTER_NEAREST };
+struct rediwm_source_box { double x, y, width, height; };
 struct rediwm_buffer;
 struct rediwm_surface;
 typedef bool (*rediwm_buffer_point_accepts_input)(struct rediwm_buffer *, double *x, double *y);
@@ -84,7 +86,7 @@ struct rediwm_buffer {
   float opacity; // compositor opacity
   float alpha_multiplier; // committed client alpha, also copied into frozen views
   uint32_t filter_mode;
-  struct rediwm_source_box { double x, y, width, height; } src_box;
+  struct rediwm_source_box src_box;
   int dst_width, dst_height;
   enum wl_output_transform transform;
   // Under a tree clip that maps its texture radially (`sector_texture_height`): the

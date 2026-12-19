@@ -241,7 +241,8 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
   item->enabled = enabled;
   item->home_output = w->home_output;
   item->pane = g->pane;
-  item->viewport = w->viewport;
+  item->viewport = (struct rediwm_snap){
+    w->viewport.x, w->viewport.y, w->viewport.width, w->viewport.height};
   item->scale = w->t.scale;
   item->content = (struct rediwm_content){0};
   // Only write what changes: rewriting a NULL over a NULL on every leaf of every
@@ -288,29 +289,8 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
       }
       x += ex;
       y += ey;
-    } else if (!item->width || !item->height) {
-      item->width = b->buffer_width;
-      item->height = b->buffer_height;
-      if (b->transform & 1) {
-        int tmp = item->width;
-        item->width = item->height;
-        item->height = tmp;
-      }
     }
-    struct rediwm_content *content = &item->content;
-    content->src_box = (struct wlr_fbox){
-      b->src_box.x, b->src_box.y, b->src_box.width, b->src_box.height};
-    memcpy(content->sector_rect, b->sector_rect, sizeof(content->sector_rect));
-    content->transform = b->transform;
-    content->opacity = opacity;
-    content->filter_mode = rediwm_filter_at_scale(w->t.scale, b->filter_mode);
-    content->transfer_function = b->transfer_function;
-    content->primaries = b->primaries;
-    content->color_encoding = b->color_encoding;
-    content->color_range = b->color_range;
-    content->smoke_revision = b->smoke_revision;
-    content->contrast_effect = b->contrast_effect;
-    memcpy(content->contrast_under, b->contrast_under, sizeof(content->contrast_under));
+    rediwm_item_set_buffer(item, b, opacity);
   }
   if (w->dim) {
     item->content.dim_brightness = w->dim->brightness;

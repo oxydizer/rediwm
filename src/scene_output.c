@@ -280,7 +280,7 @@ static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
     struct wlr_client_buffer *client = wlr_client_buffer_get(buffer);
     if (client && client->source && client->source->n_locks > 0) buffer = client->source;
     wlr_output_state_set_buffer(&pending, buffer);
-    pending.buffer_src_box = c->src_box;
+    pending.buffer_src_box = rediwm_wlr_source_box(c->src_box);
     pending.buffer_dst_box = dst;
     if (b->wait_timeline)
         wlr_output_state_set_wait_timeline(&pending, b->wait_timeline, b->wait_point);

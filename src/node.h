@@ -5,6 +5,10 @@
 #include <wlr/render/pass.h>
 #include <wlr/util/box.h>
 
+static inline struct wlr_fbox rediwm_wlr_source_box(struct rediwm_source_box box) {
+  return (struct wlr_fbox){box.x, box.y, box.width, box.height};
+}
+
 // Takes a lock on `buffer` (NULL clears), as wlr_scene_buffer_set_buffer. Nothing is
 // damaged here: the caller of a compositor-owned buffer reports its damage to the
 // projection.

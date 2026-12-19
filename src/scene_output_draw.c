@@ -336,7 +336,7 @@ static bool draw_entry(struct rediwm_output_renderer *r, struct entry *e, struct
         device_region(&clip, v, true);
     }
     if (e->item.viewport.width) {
-        const struct wlr_box bounds = device_box(e->item.viewport, v);
+        const struct wlr_box bounds = device_box(scene_output_box(e->item.viewport), v);
         pixman_region32_intersect_rect(&clip, &clip, bounds.x, bounds.y, bounds.width, bounds.height);
     }
     // Apply after device_region: its conservative expansion must not expose
@@ -451,7 +451,7 @@ static bool draw_entry(struct rediwm_output_renderer *r, struct entry *e, struct
             struct wlr_texture *texture = rediwm_output_buffer_texture(r, b);
             if (!texture) { ok = false; goto done; }
             struct wlr_render_texture_options t = {
-                .texture = texture, .dst_box = dst, .src_box = c->src_box,
+                .texture = texture, .dst_box = dst, .src_box = rediwm_wlr_source_box(c->src_box),
                 .transform = wlr_output_transform_compose(wlr_output_transform_invert(c->transform), v->transform),
                 .alpha = &c->opacity, .filter_mode = c->filter_mode,
                 .wait_timeline = b->wait_timeline, .wait_point = b->wait_point,
