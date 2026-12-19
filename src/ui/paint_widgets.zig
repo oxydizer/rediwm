@@ -435,25 +435,25 @@ pub fn paintSwatch(widget: *const Widget, data: SwatchData, renderer: *Renderer)
     }
 }
 
-pub const stepper_button_width: f32 = 28;
+const stepper = @import("widgets/stepper.zig");
+pub const stepper_button_width = stepper.button_width;
 
 pub fn paintStepper(widget: *const Widget, data: StepperData, renderer: *Renderer) void {
     const palette = renderer.palette orelse theme.global;
-    renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
+    const row = stepper.geometry(widget);
+    renderer.fillRect(row.bounds.x, row.bounds.y, row.bounds.w, row.bounds.h, .{
         .color = palette.surface,
         .radius = palette.radius,
         .border_width = 1,
         .border_color = if (ui_input.isFocused(widget)) palette.accent else palette.border,
         .relief = palette.stepper_relief,
     });
-    renderer.drawIcon(widget.computed_x, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .minimize, .color = palette.fg });
-    renderer.drawIcon(widget.computed_x + widget.computed_width - stepper_button_width, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .plus, .color = palette.fg });
+    renderer.drawIcon(row.minus.x, row.minus.y, row.minus.w, row.minus.h, .{ .id = .minimize, .color = palette.fg });
+    renderer.drawIcon(row.plus.x, row.plus.y, row.plus.w, row.plus.h, .{ .id = .plus, .color = palette.fg });
 
     var buf: [32]u8 = undefined;
     const label = std.fmt.bufPrint(&buf, "{d} {s}", .{ @as(i32, @intFromFloat(@round(data.value))), data.unit }) catch "";
-    const mid_x = widget.computed_x + stepper_button_width;
-    const mid_w = @max(0, widget.computed_width - 2 * stepper_button_width);
-    renderer.drawTextCentered(mid_x, widget.computed_y, mid_w, widget.computed_height, .{
+    renderer.drawTextCentered(row.label.x, row.label.y, row.label.w, row.label.h, .{
         .content = label,
         .font_size = palette.font_size,
         .weight = 600,

@@ -6,6 +6,13 @@ tracking. The host supplies the action IDs and order. The same layout drives
 painting and input. The package does not read RediWM settings, load fonts or
 icons, or link to a renderer or display server.
 
+For a numeric stepper, pass the widget bounds and button width to
+`stepper.Layout.init`. Draw its `minus`, `label`, and `plus` rectangles. After
+the host hit-tests the widget, use `targetAt` with the pointer x coordinate in
+the same space as the bounds. If the buttons overlap, minus takes priority.
+Use `stepper.changeBy` to clamp a signed delta to the value range. The host
+owns key bindings, focus, formatting, and change notifications.
+
 From this directory with the Zig version specified in `build.zig.zon`:
 
 ```sh
@@ -24,6 +31,6 @@ const toolkit = b.dependency("widget_toolkit", .{ .target = target, .optimize = 
 exe.root_module.addImport("widget_toolkit", toolkit.module("widget_toolkit"));
 ```
 
-Use `@import("widget_toolkit")` for `Rect` and `dialog_footer`. Pin a revision:
+Use `@import("widget_toolkit")` for `Rect`, `Grid`, `stepper`, and `dialog_footer`. Pin a revision:
 the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.
