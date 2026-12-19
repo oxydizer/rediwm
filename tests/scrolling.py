@@ -563,6 +563,69 @@ def border_inactive_with_gap(gap):
     print(f"PASS: inactive Border rim swaps and stacks without taking focus at {gap}px gap", flush=True)
 
 
+
+def border_offscreen_neighbors():
+    """Border commands use the same immediate partner on and off screen."""
+    for fits, direction, join in ((False, "right", False), (False, "left", False),
+                                  (False, "right", True), (False, "left", True),
+                                  (True, "right", True)):
+        with tempfile.TemporaryDirectory(prefix="rediwm-border-neighbors-") as directory:
+            tmp = Path(directory)
+            build_client(tmp)
+            width = 0.30 if fits else 0.50
+            config = BASE.format(mode="scrolling") + (
+                f'window_controls = "border"\nscroll_column_width = {width}\n'
+            ) + MOTION_OFF
+            s = Session(tmp, config)
+            try:
+                ipc = s.ipc
+                a, b, c = [s.launch(f"border-neighbors-{name}") for name in "abc"]
+                keys = {wid: s.window(wid)["workspace_order"] for wid in (a, b, c)}
+
+                def columns():
+                    return [[m["id"] for m in col["members"]] for col in s.workspace(1)["columns"]]
+
+                wait_for(lambda: columns() == [[keys[a]], [keys[b]], [keys[c]]], "initial three columns")
+                focused, partner = (a, c) if direction == "right" else (c, a)
+                ipc.focus_window(focused)
+                s.settle_all()
+                assert s.shown(b) and s.shown(partner) == fits, (s.workspace(1), s.frame(b), s.frame(partner))
+                view = s.workspace(1)["view"]
+
+                # Measure the actual rim from the live frame, not screen fractions.
+                x, y, w, h = s.frame(b)
+                rim = ipc.get_window_debug(b)["frame_border"]
+                assert rim > 0
+                inset = max(1, rim // 2)
+                point = (x + w - 1 - inset if direction == "right" else x + inset,
+                         y + h // (8 if join else 2))
+                hit = ipc.hit_test(*point)
+                assert hit["window_id"] == b and hit["target_type"] == "chrome", (point, hit)
+                ipc.move_cursor(*point)
+                state = ipc.get_input_state()
+                assert state["cursor_name"] == "pointer", state
+                assert state["keyboard_focused_window_id"] == focused
+                assert s.workspace(1)["view"] == view, "hover moved the viewport"
+                ipc.pointer_button(0x110, True)
+                ipc.pointer_button(0x110, False)
+
+                if direction == "right":
+                    wanted = [[a], [b, c]] if join else [[a], [c], [b]]
+                else:
+                    wanted = [[b, a], [c]] if join else [[b], [a], [c]]
+                expected = [[keys[wid] for wid in col] for col in wanted]
+                wait_for(lambda: columns() == expected, f"{direction} Border operation did not use its neighbor")
+                s.settle_all()
+                assert s.shown(b), ("result was not revealed", s.workspace(1), s.frame(b))
+                assert ipc.get_input_state()["keyboard_focused_window_id"] == focused
+            except Exception:
+                s.dump_log()
+                raise
+            finally:
+                s.stop()
+    print("PASS: Border swaps and joins immediate neighbors regardless of viewport and keeps focus", flush=True)
+
+
 def border_resize_seam():
     """The reserved gutter trades space without stealing rim clicks or focus."""
     with tempfile.TemporaryDirectory(prefix="rediwm-border-resize-seam-") as directory:
@@ -1435,6 +1498,7 @@ if __name__ == "__main__":
     if only in (None, "border-unstack-half"): border_unstack_half()
     if only in (None, "border-tiled-drag"): border_tiled_drag()
     if only in (None, "border-inactive"): border_inactive()
+    if only in (None, "border-offscreen-neighbors"): border_offscreen_neighbors()
     if only in (None, "border-resize-seam"): border_resize_seam()
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()

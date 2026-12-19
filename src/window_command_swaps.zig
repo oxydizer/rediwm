@@ -1,5 +1,6 @@
 //! Swaps shared by the window grid and border controls on a horizontal
-//! scrolling strip. The keyboard tiling bindings keep their own semantics.
+//! scrolling strip, plus Border corner joins. Keyboard tiling bindings
+//! keep their own semantics.
 const std = @import("std");
 const ui = @import("ui");
 const wlr = @import("wlroots");
@@ -15,6 +16,8 @@ pub const Swap = struct {
     /// The selected member, or the leading member used to identify a column.
     key: scroll.Key,
     whole_column: bool,
+    border: bool,
+    join_tile: ?@import("snap.zig").Tile = null,
     box: wlr.Box,
 };
 
@@ -27,19 +30,51 @@ fn stripFor(top: *Top) ?*scroll.Strip {
     return if (strip.direction == .horizontal) strip else null;
 }
 
-pub fn resolve(top: *Top, slot: ui.window_chrome.Slot) ?Resolution {
+pub fn resolve(top: *Top, slot: ui.window_chrome.Slot, border: bool) ?Resolution {
     const side: scroll.Side = switch (slot) {
         .left, .top_left, .bottom_left => .before,
         .right, .top_right, .bottom_right => .after,
         else => return null,
     };
     const strip = stripFor(top) orelse return null;
-    const adjacent = strip.adjacentWindows(tiling.key(top), side) orelse return null;
     const whole_column = slot == .left or slot == .right;
-    if (!whole_column and std.meta.eql(adjacent.first, adjacent.last)) return null;
+    const source = tiling.key(top);
+    const adjacent = strip.adjacentWindows(source, side, !border) orelse {
+        if (!border) return null;
+        // A covered neighbor blocks the command. At a strip end, retain the
+        // legacy half snap (including unstacking into an empty side).
+        const at = strip.locate(source) orelse return .unavailable;
+        return if (!whole_column or strip.nextShown(at.column, side) != null) .unavailable else null;
+    };
+    const single = std.meta.eql(adjacent.first, adjacent.last);
+    if (!whole_column and single and !border) return null;
     const key = if (slot == .bottom_left or slot == .bottom_right) adjacent.last else adjacent.first;
     const other = scrolling.windowFor(top.server, top.workspace_id, key) orelse return .unavailable;
     if (!other.in_world or other.closing or !workspaces.visible(other)) return .unavailable;
+
+    // A Border corner facing a lone neighbor forms a split with that
+    // neighbor. Don't fall back to a viewport-relative snap on failure.
+    if (!whole_column and single) {
+        if (!@import("window_commands.zig").canTile(top)) return .unavailable;
+        const tile: @import("snap.zig").Tile = switch (slot) {
+            .top_left => .top_left,
+            .top_right => .top_right,
+            .bottom_left => .bottom_left,
+            .bottom_right => .bottom_right,
+            else => unreachable,
+        };
+        var prepared = (tiling.prepareBorderJoin(top, key, joinSide(tile)) catch return .unavailable) orelse return .unavailable;
+        defer prepared.deinit();
+        return .{ .ready = .{
+            .side = side,
+            .slot = slot,
+            .key = key,
+            .whole_column = false,
+            .border = true,
+            .join_tile = tile,
+            .box = prepared.rect,
+        } };
+    }
 
     var rect = strip.rectangle(key) orelse return .unavailable;
     if (whole_column) {
@@ -54,6 +89,7 @@ pub fn resolve(top: *Top, slot: ui.window_chrome.Slot) ?Resolution {
         .slot = slot,
         .key = key,
         .whole_column = whole_column,
+        .border = border,
         .box = @import("world/panorama.zig").layoutBoxFor(other, .{
             .x = rect.x,
             .y = rect.y,
@@ -61,6 +97,10 @@ pub fn resolve(top: *Top, slot: ui.window_chrome.Slot) ?Resolution {
             .height = rect.height,
         }),
     } };
+}
+
+fn joinSide(tile: @import("snap.zig").Tile) scroll.Side {
+    return if (tile == .top_left or tile == .top_right) .before else .after;
 }
 
 pub fn run(top: *Top, expected: Swap) void {
@@ -71,13 +111,26 @@ pub fn run(top: *Top, expected: Swap) void {
     defer transaction.finish();
     // Taking the snapshot can flush a pending reflow. Never swap a new
     // occupant that arrived after the grid resolved the selected cell.
-    const swap = switch (resolve(top, expected.slot) orelse return) {
+    const swap = switch (resolve(top, expected.slot, expected.border) orelse return) {
         .ready => |swap| swap,
         .unavailable => return,
     };
-    if (!std.meta.eql(swap.key, expected.key) or swap.whole_column != expected.whole_column) return;
+    if (!std.meta.eql(swap.key, expected.key) or swap.whole_column != expected.whole_column or swap.join_tile != expected.join_tile) return;
+    if (swap.join_tile) |tile| {
+        var prepared = (tiling.prepareBorderJoin(top, swap.key, joinSide(tile)) catch return) orelse return;
+        defer prepared.deinit();
+        tiling.commitStripSnap(top, &prepared, top.floatingGeometry(), tile);
+        scrolling.revealBorderCommand(top);
+        return;
+    }
     const strip = stripFor(top) orelse return;
     const source = tiling.key(top);
     const changed = if (swap.whole_column) strip.moveColumn(source, swap.side) else strip.swapMembers(source, swap.key);
-    if (changed) server.world.workspaces.tiler.schedule(server);
+    if (!changed) return;
+    const manager = &server.world.workspaces.tiler;
+    manager.schedule(server);
+    if (swap.border) {
+        manager.flushNow(server);
+        scrolling.revealBorderCommand(top);
+    }
 }

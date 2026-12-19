@@ -380,11 +380,19 @@ test "grid swaps a split column as a unit or exchanges just its chosen member" {
     strip.setWeight(b.key, 2);
     try strip.rearrange(testing.allocator);
 
-    const right = strip.adjacentWindows(a.key, .after).?;
+    const right = strip.adjacentWindows(a.key, .after, true).?;
     try testing.expectEqual(b.key, right.first);
     try testing.expectEqual(c.key, right.last);
-    try testing.expectEqual(a.key, strip.adjacentWindows(b.key, .before).?.first);
-    try testing.expect(strip.adjacentWindows(c.key, .after) == null);
+    try testing.expectEqual(a.key, strip.adjacentWindows(b.key, .before, true).?.first);
+    try testing.expect(strip.adjacentWindows(c.key, .after, true) == null);
+    // The same key can operate on its immediate neighbor by Border rim.
+    try testing.expectEqual(offscreen.key, strip.adjacentWindows(c.key, .after, false).?.first);
+    try testing.expect(strip.adjacentWindows(offscreen.key, .after, false) == null);
+
+    strip.reveal(offscreen.key, .never);
+    const left = strip.adjacentWindows(offscreen.key, .before, false).?;
+    try testing.expectEqual(b.key, left.first);
+    try testing.expectEqual(c.key, left.last);
 
     var columns = try strip.clone(testing.allocator);
     defer columns.deinit(testing.allocator);
