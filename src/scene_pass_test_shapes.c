@@ -153,6 +153,24 @@ static void gate_no_seams(struct rediwm_scene_renderer *r, struct wlr_buffer *bu
               w.client.y + w.client.height == w.footer.y && w.footer.y + w.footer.height == b->y + b->height,
               "pieces do not tile the window at scale %.2f zoom %.2f", SCALES[si], ZOOMS[zi]);
     }
+    // A one-pixel sideways bend over 32 rows. Both straight sides must
+    // interpolate across the whole band, even far from any corner.
+    const float white[4] = {1, 1, 1, 1}, black[4] = {0, 0, 0, 1};
+    const struct rediwm_pass_shape cloth = {
+        .box = {40, 40, 80, 32}, .cloth_edge = {.5f, 0, 2.f / 32, -1},
+    };
+    struct wlr_render_pass *pass = begin_fill(r, buf, black, NULL);
+    piece(pass, &cloth, cloth.box, white, NULL);
+    finish(pass);
+    read_image(r, buf, img);
+    for (int row = 0; row < cloth.box.height; row++) {
+        int right = (int)lround(255 * (row + .5) / cloth.box.height);
+        int y = cloth.box.y + row;
+        check(diff(at(img, cloth.box.x, y)[0], 255 - right) <= 2 &&
+              diff(at(img, cloth.box.x + cloth.box.width - 1, y)[0], right) <= 2,
+              "cloth sides lost fractional coverage at row %d", row);
+    }
+    puts("PASS: both straight cloth edges retain fractional coverage");
     puts("PASS: titlebar, client and footer meet without a seam at every scale and zoom");
 }
 

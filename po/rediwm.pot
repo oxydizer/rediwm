@@ -259,6 +259,10 @@ msgstr ""
 msgid "Absolute folder path"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Accent"
+msgstr ""
+
 #: src/desktop/app_actions.zig
 msgid "Accent color"
 msgstr ""
@@ -449,6 +453,10 @@ msgstr ""
 
 #: src/clock/layout.zig
 msgid "Alarms follow your local time"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Alert"
 msgstr ""
 
 #: src/clock/paint.zig
@@ -1120,6 +1128,10 @@ msgstr ""
 msgid "Binary files cannot be compared"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Black"
+msgstr ""
+
 #: src/printing/options.zig
 msgid "Black and white"
 msgstr ""
@@ -1314,6 +1326,14 @@ msgstr ""
 
 #: src/system_monitor/app_footer.zig
 msgid "CPU: 100% = one core · Memory: resident · Ctrl+F search · Delete end · Shift+Delete force quit"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "CRT power-on"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "CRT shutdown"
 msgstr ""
 
 #: src/control_center/sections/printers_details.zig
@@ -1936,12 +1956,20 @@ msgstr ""
 msgid "Closing ends this shell and its running jobs."
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Cloth"
+msgstr ""
+
 #: src/system_monitor/app.zig
 msgid "Collapse"
 msgstr ""
 
 #: src/files/app_audio_bar.zig
 msgid "Collapse player"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Collapse to a line and dot on close or minimize instead of smoke or glow"
 msgstr ""
 
 #: src/system_monitor/app_footer.zig
@@ -3277,6 +3305,10 @@ msgid "Desktop mode"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "Desktop mode cube"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "Desktop portals"
 msgstr ""
 
@@ -3436,6 +3468,10 @@ msgstr ""
 msgid "Displays"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Dissolve the window into smoke that sweeps downward"
+msgstr ""
+
 #: src/control_center/sections/display.zig
 msgid "Do nothing"
 msgstr ""
@@ -3562,6 +3598,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Drag scale"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Drag smoke color"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -3946,6 +3986,10 @@ msgstr ""
 
 #: src/system_monitor/app_table.zig
 msgid "Exited"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Expand a glowing dot into a line, then open or restore the window"
 msgstr ""
 
 #: src/files/app_audio_bar.zig
@@ -4548,6 +4592,10 @@ msgstr ""
 msgid "Gateway"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Gather smoke from below into the opening window"
+msgstr ""
+
 #: src/control_center/panel.zig
 msgid "General"
 msgstr ""
@@ -4562,6 +4610,10 @@ msgstr ""
 
 #: src/widget_factory/pages.zig
 msgid "Ghost"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Ghost trails"
 msgstr ""
 
 #: src/files/app_layout.zig
@@ -5320,6 +5372,10 @@ msgstr ""
 msgid "Leave blank to use saved password"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Leave four fading copies behind fast drags"
+msgstr ""
+
 #: src/window_grid.zig
 msgid "Leave full"
 msgstr ""
@@ -5342,6 +5398,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Let other computers check that this one is there."
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Let the loose edges trail behind the pointer"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -5406,6 +5466,10 @@ msgstr ""
 
 #: src/control_center/sections/network_details.zig
 msgid "Link-local only"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Liquid collisions"
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -5966,6 +6030,10 @@ msgstr ""
 
 #: src/images/app_dialogs.zig
 msgid "Moved to Trash."
+msgstr ""
+
+#: src/control_center/sections/appearance.zig
+msgid "Moving and resizing windows"
 msgstr ""
 
 #: src/files/app_transfers.zig
@@ -8881,6 +8949,14 @@ msgstr ""
 msgid "Selected rows carry the accent marker. For the scrollbar, Selected is just after a scroll."
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Send a ripple through neighboring windows"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Send ripples from every edge of a moving window"
+msgstr ""
+
 #: src/control_center/sections/network_editor.zig
 msgid "Servers, separated by commas"
 msgstr ""
@@ -9061,6 +9137,10 @@ msgstr ""
 msgid "Show window chrome"
 msgstr ""
 
+#: src/control_center/sections/appearance.zig
+msgid "Showing and hiding windows"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Shut down the computer."
 msgstr ""
@@ -9170,7 +9250,23 @@ msgid "Smoke"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "Smoke color"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "Smoke drift speed"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Smoke when closing windows"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Smoke when opening windows"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Smoke while moving windows"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -10665,6 +10761,10 @@ msgstr ""
 msgid "Turn the knob; the samples below follow."
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Turn the window into smoke and reform it as movement slows"
+msgstr ""
+
 #: src/control_center/sections/network.zig
 msgid "Turned off"
 msgstr ""
@@ -10751,6 +10851,10 @@ msgstr ""
 
 #: src/control_center/sections/default_apps.zig
 msgid "Unavailable: {name}"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Underwater"
 msgstr ""
 
 #: src/clock/layout.zig
@@ -11202,6 +11306,10 @@ msgstr ""
 msgid "Window and panel transitions"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Window background"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Window buttons"
 msgstr ""
@@ -11264,6 +11372,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Window switching zoom"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Window text"
 msgstr ""
 
 #: src/osd_paint.zig
@@ -12195,6 +12307,10 @@ msgid "taskbar launcher spacing"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "taskbar switch rotate animation"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "taskbar thumbnail hover"
 msgstr ""
 
@@ -12316,6 +12432,50 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "window chrome top bar side always visible on hover hidden"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects appear plume"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects close black smoke tint"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects close disappear puff"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects drag smoke"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects glowing line dot close minimize hide"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects glowing line dot open restore show"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects moving black smoke tint"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects moving drag afterimages fading copies"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects moving drag fabric wobble"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects moving refraction wallpaper ripples"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "window effects moving squash ripple flick"
 msgstr ""
 
 #: src/control_center/search_index.zig

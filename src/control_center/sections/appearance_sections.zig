@@ -107,6 +107,10 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         .{ .name = "taskbar_auto_hide", .kind = .{ .toggle = .{ .on = out.cc.server.config.compositor.taskbar_auto_hide, .owner = out, .on_change = &appearance_chrome.onTaskbarAutoHideChanged } } },
     };
     const auto_hide_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_auto_hide_children };
+    out.desktop_mode_cube_children = .{
+        labelWidget(i18n.tr("Desktop mode cube")),
+        .{ .name = "desktop_mode_cube", .kind = .{ .toggle = .{ .on = compositor.desktop_mode_cube, .owner = out, .on_change = &@import("appearance_rows.zig").MotionToggle("desktop_mode_cube").changed } } },
+    };
     out.taskbar_alignment_children = .{
         labelWidget(i18n.tr("Taskbar alignment")),
         .{ .name = "taskbar_alignment", .kind = .{ .segmented = .{ .labels = section_labels, .selected = @backingInt(out.cc.server.config.compositor.taskbar_alignment), .owner = out, .on_change = &appearance_chrome.onTaskbarAlignmentChanged } }, .width = .{ .fixed = segmented_width } },
@@ -191,6 +195,7 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         panel.sectionTitle(i18n.tr("Taskbar")),
         position_row,
         auto_hide_row,
+        panel.settingRow(&out.desktop_mode_cube_children),
         alignment_row,
         taskbar_row,
         out.projection_children[1],

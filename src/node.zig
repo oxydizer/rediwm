@@ -180,6 +180,8 @@ pub const Buffer = extern struct {
     dst_height: c_int,
     transform: wl.Output.Transform,
     sector_rect: [4]f32,
+    smoke: ?[*]const [4]f32 = null,
+    smoke_revision: u32 = 0,
     opaque_region: pixman.Region32,
     buffer_width: c_int,
     buffer_height: c_int,

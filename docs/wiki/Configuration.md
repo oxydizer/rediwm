@@ -188,6 +188,7 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `default_file_manager`, `default_terminal` | `""` | Desktop IDs. When empty, RediWM uses Files and resolves the terminal from `$TERMINAL` or defaults to RediTerm. |
 | `taskbar_position` | `"bottom"` | `top`, `bottom`, `left` or `right` |
 | `taskbar_icons_only` | `false` | Window buttons show icons without titles |
+| `desktop_mode_cube` | `true` | Rotate between desktop modes over the wallpaper when using the taskbar button or its menu. Reduced motion skips the turn. |
 | `taskbar_auto_hide` | `false` | `true` hides the taskbar until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
 | `dock_position` | `"bottom"` | `top`, `bottom`, `left` or `right`; inside the usable area beside the taskbar |
 | `dock_auto_hide` | `false` | `true` hides the dock until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
@@ -215,6 +216,16 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `dodge_file_drags` | `true` | file manager slides aside while you drag a file out |
 | `drag_feedback` | `true` | softly lift a window during a move drag; suppressed by reduced motion |
 | `drag_scale` | `1.002` | drag lift multiplier, `1.000`–`1.100`; adjustable in Appearance |
+| `open_smoke` | `false` | A plume rises from the bottom of the display and resolves into the window. CRT power-on takes priority. |
+| `close_smoke` | `false` | The window breaks up from the top and sweeps down off the display. CRT shutdown takes priority. |
+| `smoke_color` | `"foreground"` | Opening and closing tint. Choose `foreground`, `background`, `accent`, `danger` or `black`. Black uses the theme’s `smoke_black` color, which defaults to opaque black. |
+| `move_smoke` | `false` | Fast drags turn the window into smoke. The surface reforms when you slow down or stop, even while held. Restoring a maximized window gathers smoke from its previous bounds. |
+| `move_smoke_color` | `"black"` | Sets the drag smoke color independently of the close effect. Accepts the same values as `smoke_color`. |
+| `smoke_body_size` | `0.50` | Fraction of the original width and height at full speed (0.25–1). |
+| `smoke_follow_ms` | `95` | Body response time (25–300 ms). Higher values give more lag on turns. |
+| `smoke_trail_ms` | `680` | Lifetime of each section of the wake (150–1500 ms). |
+| `smoke_reform_ms` | `500` | Time to restore the image after motion subsides (150–1500 ms). |
+| `underwater` | `false` | Moving a window sends ripples across the wallpaper from all four edges. Works with or without drag smoke. |
 | `files_single_click_open` | `true` | Files opens files and folders with one click on their icon in list or icons view |
 | `files_audio_player` | `true` | Files shows a play button on MP3, FLAC and WAV files and plays them in the background player (`rediwm-player`); a default application chosen in Open With takes precedence |
 | `dialog_button_order` | `"trailing"` | Order of dialog buttons in the compositor and RediWM apps: `trailing` puts the main action last (Cancel, OK), `leading` puts it first (OK, Cancel). Escape, Enter and what each button does never change. Qt apps follow it while RediWM colors them (qt5ct/qt6ct `buttonbox_layout`); with `leading`, GTK 3 dialogs that support it swap after the app restarts (`gtk-alternative-button-order`); GTK 4 apps always use `trailing` |

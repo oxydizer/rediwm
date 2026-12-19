@@ -9,6 +9,7 @@ import time
 
 from PIL import Image, ImageChops, ImageDraw
 from desktop_zoom import build_client, wait_for
+from window_motion import check_motion
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 BASE = '[compositor]\nxwayland = false\n[desktop]\nenabled = false\n'
@@ -334,6 +335,146 @@ def check_shell_resize(ipc, move):
     ipc.action("set_anim_time", {"ms": None})
 
 
+def check_ghost_trails(ipc, tmp, display, shot, move):
+    """Compare the same exposed strip during a fast drag and after its ghosts clear."""
+    config = tmp / "rediwm-config.toml"
+    options = "ghost_trails = true\ndrag_feedback = false\n"
+    enabled = BASE.replace("[desktop]", options + "[desktop]") + '[animations]\nreduced_motion = "off"\n'
+    config.write_text(enabled)
+    ipc.reload_config()
+    client = subprocess.Popen([str(tmp / "client"), "--app-id", "ghost-source"], env=dict(
+        os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, REDIWM_TEST_DECORATION="server"),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wid = wait_for(lambda: next((w["id"] for w in ipc.get_windows() if w["app_id"] == "ghost-source"), None),
+                       "ghost client did not map")
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+        clock = int(time.monotonic() * 1000) + 1000
+
+        def step(ms):
+            ipc.action("set_anim_time", {"ms": clock + ms})
+            ipc.wait_for_frame()
+
+        step(0)
+        frame = ipc.get_window_debug(wid)["chrome_box"]
+        # Grab the titlebar and sample the exposed blue client area behind the left edge.
+        x, y = frame["x"] + frame["width"] // 4, frame["y"] + 15
+        move(x, y)
+        ipc.pointer_button(272, True)
+        step(20)
+        move(x + 168, y)
+        ipc.wait_for_frame()
+        fast = shot("ghost-fast", None)
+        moved = ipc.get_window_debug(wid)["chrome_box"]
+        assert moved["x"] == frame["x"] + 168, (frame, moved)
+        row = moved["y"] + moved["height"] * 3 // 4
+        assert ipc.hit_test(moved["x"] - 42, row)["window_id"] is None, "ghost intercepted input"
+        step(230)
+        fading = shot("ghost-fading", None)
+        step(460)
+        rest = shot("ghost-still", None)
+
+        def contrast(image):
+            diff = ImageChops.difference(image, rest)
+            return [diff.getpixel((moved["x"] - distance, row))[2] for distance in (14, 42, 70, 98, 126)]
+
+        levels = contrast(fast)
+        assert levels[0] > levels[1] > levels[2] > levels[3] > levels[4] == 0, levels
+        assert all(0 < faded < peak for faded, peak in zip(contrast(fading)[:4], levels[:4]))
+        step(500)
+        move(x + 178, y)
+        ipc.wait_for_frame()
+        slow = shot("ghost-slow", None)
+        step(600)
+        assert not ImageChops.difference(slow, shot("ghost-slow-rest", None)).getbbox(), "slow drag left ghosts"
+        # A release lets the four copies fade. Reduced motion clears them immediately.
+        step(620)
+        move(x + 346, y)
+        ipc.wait_for_frame()
+        ipc.pointer_button(272, False)
+        step(830)
+        released = shot("ghost-released", None)
+        config.write_text(enabled.replace('reduced_motion = "off"', 'reduced_motion = "on"'))
+        ipc.reload_config()
+        ipc.wait_for_frame()
+        cleared = shot("ghost-reduced", None)
+        left = ipc.get_window_debug(wid)["chrome_box"]["x"]
+        strip = (left - 110, row - 10, left - 35, row + 10)
+        assert ImageChops.difference(released, cleared).crop(strip).getbbox(), "missing release trail"
+        step(950)
+        assert not ImageChops.difference(cleared, shot("ghost-end", None)).crop(strip).getbbox()
+    finally:
+        stop_process(client)
+        ipc.action("set_anim_time", {"ms": None})
+
+
+def check_crt(ipc, tmp, display, shot):
+    """The center of the live frame is the CRT beam's origin in both directions."""
+    config = tmp / "rediwm-config.toml"
+    options = "crt_power_on = true\ncrt_shutdown = true\nclose_smoke = true\n"
+    config.write_text(BASE.replace("[desktop]", options + "[desktop]") + '[animations]\nreduced_motion = "off"\n')
+    ipc.reload_config()
+    clock = int(time.monotonic() * 1000) + 1000
+
+    def step(ms):
+        ipc.action("set_anim_time", {"ms": clock + ms})
+        ipc.wait_for_frame()
+
+    step(0)
+    empty = shot("crt-empty", None)
+    client = subprocess.Popen([str(tmp / "client"), "--app-id", "crt-client"], env=dict(
+        os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, REDIWM_TEST_DECORATION="server"),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wid = wait_for(lambda: next((w["id"] for w in ipc.get_windows() if w["app_id"] == "crt-client"), None),
+                       "CRT client did not map")
+        frame = ipc.get_window_debug(wid)["chrome_box"]
+        width, height = frame["width"], frame["height"]
+        x, y = frame["x"], frame["y"]
+        body = (x, y, x + width, y + height)
+
+        def capture(name, ms):
+            step(ms)
+            return ImageChops.difference(empty, shot("crt-" + name, None)).crop(body)
+
+        def verify(name, start, opening):
+            samples = (("dot", 65), ("line", 195), ("picture", 290))
+            for stage, offset in samples if opening else reversed(samples):
+                image = capture(name + "-" + stage, start + (offset if opening else 390 - offset))
+                bounds = image.getbbox()
+                assert bounds, (name, stage, "missing")
+                left, top, right, bottom = bounds
+                assert abs(left + right - width) <= 4 and abs(top + bottom - height) <= 18, (name, stage, bounds)
+                if stage == "dot":
+                    assert right - left < width / 4 and bottom - top < height / 4, (name, bounds)
+                elif stage == "line":
+                    assert right - left > width * .8 and bottom - top < height / 4, (name, bounds)
+                else:
+                    assert height / 3 < bottom - top < height * .75, (name, bounds)
+                    assert image.crop((0, height // 2, width, height * 2 // 3)).getbbox(), "lost client pixels"
+            settled = capture(name + "-end", start + 500)
+            assert bool(settled.getbbox()) == opening, (name, settled.getbbox())
+
+        verify("open", 0, True)
+        ipc.minimize(wid)
+        verify("minimize", 500, False)
+        ipc.restore(wid)
+        verify("restore", 1000, True)
+        ipc.minimize(wid)
+        step(1600)
+        ipc.restore(wid)
+        # A quick reversal resumes at the partially collapsed picture.
+        resumed = capture("reversed", 1620).getbbox()
+        assert resumed and resumed[3] - resumed[1] > height / 2, resumed
+        step(2000)
+        ipc.action("close_window", {"id": wid})
+        ipc.wait_for("window_closed", window_id=wid)
+        verify("close", 2000, False)
+    finally:
+        stop_process(client)
+        ipc.action("set_anim_time", {"ms": None})
+
+
 def run():
     scale = float(os.environ.get("REDIWM_TEST_SCALE", "1"))
     with tempfile.TemporaryDirectory(prefix="rediwm-ribbons-") as directory:
@@ -540,6 +681,10 @@ def run():
                 wait_for(lambda: not ipc.get_windows(), "window did not disappear")
                 ipc.action("pointer_button", {"button": 272, "pressed": False})
                 ipc.wait_for_frame()
+                if scale == 1 and not mixed:
+                    check_motion(ipc, tmp, display, shot, move, BASE)
+                    check_crt(ipc, tmp, display, shot)
+                    check_ghost_trails(ipc, tmp, display, shot, move)
                 assert process.poll() is None
                 assert ipc.get_perf()["output_failed_commits"] == 0
                 print(f"PASS: move glow, minimize and resize ribbons draw, cancel, reload and return to idle at scale {scale}")

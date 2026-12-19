@@ -63,9 +63,13 @@ fn modeChoiceSaved(server: *Server, value: config.loader.DesktopMode, result: an
 }
 
 /// Return to the last stacking or tiled mode.
-pub fn toggleMode(server: *Server) void {
+pub fn toggleTarget(server: *Server) config.loader.DesktopMode {
     const manager = &server.world.workspaces;
-    chooseMode(server, if (manager.active) manager.last_stacking else manager.last_tiled);
+    return if (manager.active) manager.last_stacking else manager.last_tiled;
+}
+
+pub fn toggleMode(server: *Server) void {
+    chooseMode(server, toggleTarget(server));
 }
 pub fn gap(server: *Server, value: u32, persist: bool) !void {
     _ = try requestGap(server, value, persist, null);

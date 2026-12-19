@@ -295,20 +295,58 @@ pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) Widget {
     }, drag_formatted);
 }
 
-/// Optional flame and glow effects: three independent toggles, off by default.
-/// They
-/// only run while Animations are on (and Reduced motion is not).
+const smoke_labels = [_]i18n.Message{ i18n.msg("Window text"), i18n.msg("Window background"), i18n.msg("Accent"), i18n.msg("Alert"), i18n.msg("Black") };
+
+pub fn MotionToggle(comptime key: []const u8) type {
+    return struct {
+        pub fn changed(owner: ?*anyopaque, _: usize, on: bool) void {
+            const server = @import("appearance_dock.zig").section(owner).cc.server;
+            @import("../../config_runtime/save_jobs.zig").queueWith(server, @import("config").setting_save.saveCompositor, .{ key, on }, .{}, on, saved) catch |err| saved(server, on, err);
+        }
+
+        fn saved(server: *@import("../../Server.zig"), enabled: bool, result: anyerror!void) void {
+            result catch |err| {
+                std.log.warn("could not save " ++ key ++ ": {}", .{err});
+                if (server.input.open_control_center) |cc| cc.refresh();
+                return;
+            };
+            @field(server.config.compositor, key) = enabled;
+            server.scheduleFrames();
+        }
+    };
+}
+
+fn smokeColorRow(out: *Section, comptime key: []const u8, label: []const u8) [2]Widget {
+    const color = @field(out.cc.server.config.compositor, key);
+    return .{
+        labelWidget(label),
+        .{ .name = key, .kind = .{ .select = .{ .labels = panel.translatedLabels(&smoke_labels), .selected = @backingInt(color), .owner = out, .on_change = &appearance_chrome.ChromeSetting(key).changed } } },
+    };
+}
+
 pub fn buildEffectRows(out: *Section, pal: theme.Theme) void {
+    const config = out.cc.server.config.compositor;
+    out.smoke_color_row = smokeColorRow(out, "smoke_color", i18n.tr("Smoke color"));
+    out.move_smoke_color_row = smokeColorRow(out, "move_smoke_color", i18n.tr("Drag smoke color"));
     const effects = out.cc.server.config.effects;
     const rows = .{
         .{ "effect_window_move", i18n.msg("Glow while moving windows"), effects.window_move.enabled, &EffectToggle(.window_move).changed },
         .{ "effect_window_resize", i18n.msg("Glow while resizing windows"), effects.resize().enabled, &EffectToggle(.window_resize).changed },
         .{ "effect_window_minimize", i18n.msg("Filament glow when minimizing windows"), effects.minimize().enabled, &EffectToggle(.window_minimize).changed },
+        .{ "window_cloth", i18n.msg("Cloth"), config.window_cloth, &MotionToggle("window_cloth").changed, i18n.msg("Let the loose edges trail behind the pointer") },
+        .{ "liquid_collisions", i18n.msg("Liquid collisions"), config.liquid_collisions, &MotionToggle("liquid_collisions").changed, i18n.msg("Send a ripple through neighboring windows") },
+        .{ "underwater", i18n.msg("Underwater"), config.underwater, &MotionToggle("underwater").changed, i18n.msg("Send ripples from every edge of a moving window") },
+        .{ "close_smoke", i18n.msg("Smoke when closing windows"), config.close_smoke, &MotionToggle("close_smoke").changed, i18n.msg("Dissolve the window into smoke that sweeps downward") },
+        .{ "crt_power_on", i18n.msg("CRT power-on"), config.crt_power_on, &MotionToggle("crt_power_on").changed, i18n.msg("Expand a glowing dot into a line, then open or restore the window") },
+        .{ "crt_shutdown", i18n.msg("CRT shutdown"), config.crt_shutdown, &MotionToggle("crt_shutdown").changed, i18n.msg("Collapse to a line and dot on close or minimize instead of smoke or glow") },
+        .{ "ghost_trails", i18n.msg("Ghost trails"), config.ghost_trails, &MotionToggle("ghost_trails").changed, i18n.msg("Leave four fading copies behind fast drags") },
+        .{ "move_smoke", i18n.msg("Smoke while moving windows"), config.move_smoke, &MotionToggle("move_smoke").changed, i18n.msg("Turn the window into smoke and reform it as movement slows") },
+        .{ "open_smoke", i18n.msg("Smoke when opening windows"), config.open_smoke, &MotionToggle("open_smoke").changed, i18n.msg("Gather smoke from below into the opening window") },
     };
     inline for (rows, 0..) |row, i| {
         out.effect_label_children[i] = .{
             .{ .kind = .{ .text = .{ .content = row[1].get(), .font_size = theme.global.app_text_size, .weight = 600, .color = pal.fg } } },
-            .{ .kind = .{ .text = .{ .content = i18n.tr("Needs Animations to be on"), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
+            .{ .kind = .{ .text = .{ .content = if (row.len > 4) row[4].get() else i18n.tr("Needs Animations to be on"), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
         };
         out.effect_row_children[i] = .{
             .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &out.effect_label_children[i] },

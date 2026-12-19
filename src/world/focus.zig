@@ -279,6 +279,9 @@ pub fn tickHover(world: *World, now_ms: i64) bool {
         if (toplevel.tickZoom(now_ms)) animating = true;
         if (toplevel.tickZoomBoost(now_ms)) animating = true;
         if (toplevel.tickDragLift(now_ms)) animating = true;
+        if (toplevel.crt_open != null) {
+            if (@import("../effects/crt.zig").tickOpening(toplevel, now_ms)) animating = true;
+        } else if (@import("../effects/window_motion.zig").tick(toplevel, now_ms)) animating = true;
         if (toplevel.tickMap(now_ms)) animating = true;
         if (toplevel.tickMove(now_ms)) animating = true;
         if (toplevel.tickDodge(now_ms)) animating = true;
@@ -312,6 +315,8 @@ pub fn tickHover(world: *World, now_ms: i64) bool {
 
     if (world.overview.update(world, now_ms)) animating = true;
 
+    if (@import("../effects/crt.zig").tickShutdown(world, now_ms)) animating = true;
+    if (@import("../effects/close_smoke.zig").tick(world, now_ms)) animating = true;
     var close_it = world.closing.iterator(.forward);
     while (close_it.next()) |toplevel| {
         const still = toplevel.tickMap(now_ms);
