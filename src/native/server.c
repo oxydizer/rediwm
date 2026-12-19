@@ -12,19 +12,6 @@
 
 extern uint32_t frame_time_ms(void);
 
-struct surface {
-  struct server *server;
-  struct wl_list link, frames;
-  struct wl_resource *base, *shell, *role, *top, *pending;
-  struct wl_listener buffer_destroy;
-  bool attached, constructed;
-  enum { INITIAL, CONFIGURED, ACKED } phase;
-  struct wl_array serials;
-  int32_t dx, dy;
-  int64_t x, y;
-  pixman_image_t *image;
-};
-
 // Bottom to top in creation order. Intersect before converting coordinates
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
 static void draw(struct surface *surface) {
@@ -65,6 +52,7 @@ void repaint(struct server *server) {
   for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) draw(surface);
+  if (server->sync_focus) server->sync_focus(server->seat);
   if (!server->publish(server)) {
     perror("publish native output");
     server->failed = 1;
@@ -172,6 +160,9 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->role && !surface->top)
     return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "missing role");
+  surface->limited = surface->pending_limited;
+  if (surface->limited && !pixman_region32_copy(&surface->input, &surface->pending_input))
+    return wl_client_post_no_memory(client);
   if (surface->pending) {
     if (surface->role && surface->phase != ACKED)
       return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "configure first");
@@ -185,6 +176,8 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
     if (surface->top) repaint(surface->server);
   } else if (surface->attached && surface->image) {
     unmap(surface);
+  } else if (surface->top && surface->image) {
+    if (surface->server->sync_focus) surface->server->sync_focus(surface->server->seat);
   } else if (surface->top && surface->phase == INITIAL) {
     configure(surface);
   }
@@ -208,6 +201,8 @@ static void resource_gone(struct wl_resource *resource) {
   unmap(surface);
   if (!surface->base && !surface->role && !surface->top) {
     wl_list_remove(&surface->link);
+    pixman_region32_fini(&surface->input);
+    pixman_region32_fini(&surface->pending_input);
     free(surface);
   }
 }
@@ -232,26 +227,61 @@ static void destroy_surface(struct wl_client *client, struct wl_resource *resour
   wl_resource_destroy(resource);
 }
 
-// No incremental damage, input hit testing or occlusion optimization yet.
+// No incremental damage or occlusion optimization yet.
 static void rectangle(struct wl_client *client, struct wl_resource *resource,
                       int32_t x, int32_t y, int32_t width, int32_t height) {}
 static void hint(struct wl_client *client, struct wl_resource *resource, struct wl_resource *value) {}
 
+static void input_region(struct wl_client *client, struct wl_resource *resource,
+                         struct wl_resource *region) {
+  struct surface *surface = wl_resource_get_user_data(resource);
+  surface->pending_limited = region != NULL;
+  if (region && !pixman_region32_copy(&surface->pending_input, wl_resource_get_user_data(region)))
+    wl_client_post_no_memory(client);
+}
+
+static void region_add(struct wl_client *client, struct wl_resource *resource,
+                       int32_t x, int32_t y, int32_t width, int32_t height) {
+  pixman_region32_t *region = wl_resource_get_user_data(resource);
+  if (width > 0 && height > 0 && !pixman_region32_union_rect(region, region, x, y, width, height))
+    wl_client_post_no_memory(client);
+}
+
+static void region_subtract(struct wl_client *client, struct wl_resource *resource,
+                            int32_t x, int32_t y, int32_t width, int32_t height) {
+  if (width <= 0 || height <= 0) return;
+  pixman_region32_t *region = wl_resource_get_user_data(resource), cut;
+  pixman_region32_init_rect(&cut, x, y, width, height);
+  if (!pixman_region32_subtract(region, region, &cut)) wl_client_post_no_memory(client);
+  pixman_region32_fini(&cut);
+}
+
+static void region_gone(struct wl_resource *resource) {
+  pixman_region32_t *region = wl_resource_get_user_data(resource);
+  pixman_region32_fini(region);
+  free(region);
+}
+
 static void create_region(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
   static const struct wl_region_interface requests = {
-    .destroy = destroy, .add = rectangle, .subtract = rectangle};
-  create(client, id, &wl_region_interface, &requests, NULL, NULL);
+    .destroy = destroy, .add = region_add, .subtract = region_subtract};
+  pixman_region32_t *region = malloc(sizeof *region);
+  if (!region) return wl_client_post_no_memory(client);
+  if (!create(client, id, &wl_region_interface, &requests, region, region_gone)) return free(region);
+  pixman_region32_init(region);
 }
 
 static void create_surface(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
   static const struct wl_surface_interface requests = {
       .destroy = destroy_surface, .attach = attach, .damage = rectangle, .frame = frame,
-      .set_opaque_region = hint, .set_input_region = hint, .commit = commit};
+      .set_opaque_region = hint, .set_input_region = input_region, .commit = commit};
   struct surface *surface = calloc(1, sizeof *surface);
   if (!surface) return wl_client_post_no_memory(client);
   surface->base = create(client, id, &wl_surface_interface, &requests, surface, resource_gone);
   if (!surface->base) return free(surface);
   surface->server = wl_resource_get_user_data(resource);
+  pixman_region32_init(&surface->input);
+  pixman_region32_init(&surface->pending_input);
   surface->buffer_destroy.notify = buffer_gone;
   wl_array_init(&surface->serials);
   wl_list_init(&surface->frames);

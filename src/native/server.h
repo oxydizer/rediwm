@@ -12,6 +12,8 @@ struct server {
   char path[128], temporary[128];
   int failed;
   struct nested *nested;
+  struct seat *seat;
+  void (*sync_focus)(struct seat *);
   bool (*publish)(struct server *);
 };
 
@@ -19,3 +21,18 @@ void ready(struct server *server);
 void repaint(struct server *server);
 int run_server(const char *socket, struct nested *nested,
                bool (*start)(struct server *), void (*finish)(struct nested *));
+
+struct surface {
+  struct server *server;
+  struct wl_list link, frames;
+  struct wl_resource *base, *shell, *role, *top, *pending;
+  struct wl_listener buffer_destroy;
+  bool attached, constructed;
+  enum { INITIAL, CONFIGURED, ACKED } phase;
+  struct wl_array serials;
+  int32_t dx, dy;
+  int64_t x, y;
+  pixman_image_t *image;
+  pixman_region32_t input, pending_input;
+  bool limited, pending_limited;
+};
