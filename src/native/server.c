@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <time.h>
 #include "xdg-server.h"
 #include "server.h"
 
@@ -89,7 +90,10 @@ static bool publish(struct server *server) {
   if (!file) return false;
   bool ok = fwrite(pixman_image_get_data(server->output), sizeof(uint32_t),
                    WIDTH * HEIGHT, file) == WIDTH * HEIGHT;
-  if (fclose(file) == 0 && ok && rename(server->temporary, server->path) == 0) return true;
+  if (fclose(file) == 0 && ok && rename(server->temporary, server->path) == 0) {
+    snapshot_presented(server);
+    return true;
+  }
   unlink(server->temporary);
   return false;
 }
@@ -424,7 +428,8 @@ static void get_toplevel(struct wl_client *client, struct wl_resource *resource,
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->constructed)
     return wl_resource_post_error(resource, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "already constructed");
-  surface->top = create_resource(client, id, &xdg_toplevel_interface, &requests, surface, resource_gone);
+  surface->top = create_version(client, id, wl_resource_get_version(resource),
+                                 &xdg_toplevel_interface, &requests, surface, resource_gone);
   surface->constructed = true;
 }
 
@@ -459,7 +464,8 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
   struct surface *surface = wl_resource_get_user_data(base);
   if (surface->role || surface->was_child || surface->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
-  surface->role = create_resource(client, id, &xdg_surface_interface, &requests, surface, resource_gone);
+  surface->role = create_version(client, id, wl_resource_get_version(resource),
+                                 &xdg_surface_interface, &requests, surface, resource_gone);
   surface->shell = resource;
   surface->constructed = false;
 }
@@ -476,7 +482,7 @@ static void destroy_shell(struct wl_client *client, struct wl_resource *resource
 static void bind_shell(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
   static const struct xdg_wm_base_interface requests = {
       .destroy = destroy_shell, .get_xdg_surface = get_role, .create_positioner = positioner, .pong = pong};
-  create_resource(client, id, &xdg_wm_base_interface, &requests, data, NULL);
+  create_version(client, id, version, &xdg_wm_base_interface, &requests, data, NULL);
 }
 
 static int stop(int signal_number, void *data) {
@@ -523,10 +529,11 @@ int run_server(const char *socket, struct nested *nested,
   }
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
   if ((!nested && !server.frame_timer) || !term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
+      (!nested && !init_presentation(&server, CLOCK_MONOTONIC)) ||
       !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
-      !wl_global_create(server.display, &xdg_wm_base_interface, 1, &server, bind_shell) ||
+      !wl_global_create(server.display, &xdg_wm_base_interface, 2, &server, bind_shell) ||
       wl_display_add_socket(server.display, socket)) {
     fprintf(stderr, "cannot initialize native output\n");
     server.failed = 1;

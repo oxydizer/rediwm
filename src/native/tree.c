@@ -14,6 +14,8 @@ struct placement {
 
 void tree_init(struct surface *surface) {
   wl_list_init(&surface->committed_frames);
+  wl_list_init(&surface->pending_feedback);
+  wl_list_init(&surface->feedback);
   wl_list_init(&surface->children);
   wl_list_init(&surface->placements);
   wl_list_init(&surface->below);
@@ -62,6 +64,7 @@ static void discard(struct update *update) {
   struct placement *position, *next;
   wl_list_for_each_safe(position, next, &update->placements, link) drop_placement(position);
   discard_frames(&update->frames);
+  discard_feedback(&update->feedback);
   if (update->image) pixman_image_unref(update->image);
   pixman_region32_fini(&update->input);
   free(update);
@@ -127,6 +130,9 @@ static bool apply(struct surface *surface, struct update *update) {
   surface->input = update->input;
   pixman_region32_init(&update->input);
   append(&surface->committed_frames, &update->frames);
+  discard_feedback(&surface->feedback);
+  append(&surface->feedback, &update->feedback);
+  dirty |= !wl_list_empty(&surface->feedback);
 
   struct placement *position;
   wl_list_for_each(position, &update->placements, link) {
@@ -155,6 +161,7 @@ void tree_commit(struct surface *surface, bool dirty) {
   struct update *update = calloc(1, sizeof *update);
   if (!update) return wl_resource_post_no_memory(surface->base);
   wl_list_init(&update->frames);
+  wl_list_init(&update->feedback);
   wl_list_init(&update->placements);
   pixman_region32_init(&update->input);
   update->opacity = surface->pending_opacity;
@@ -169,6 +176,7 @@ void tree_commit(struct surface *surface, bool dirty) {
     return wl_resource_post_no_memory(surface->base);
   }
   append(&update->frames, &surface->frames);
+  append(&update->feedback, &surface->pending_feedback);
   update = merge(surface->cached, update);
   if (synchronized(surface)) {
     surface->cached = update;

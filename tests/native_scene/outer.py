@@ -115,6 +115,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     print("Calculator passed: paint, digit, clear and Ctrl+Q")
     if "--interop" in sys.argv[2:]:
         import interop
+        interop.presentation(launch, root, child, out)
         interop.pixels(launch, root, child, ipc, box)
         interop.video(launch, root, child, ipc, box, out.parent / "bin/rediwm-video")
     ipc.close_window(identity)

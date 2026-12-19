@@ -6,8 +6,8 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o tree.o pixels.o viewport.o)
-protocol_objects := $(addprefix $(out)/,xdg.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+native_objects := $(addprefix $(out)/,server.o tree.o pixels.o viewport.o presentation.o)
+protocol_objects := $(addprefix $(out)/,xdg.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 common := $(native_objects) $(protocol_objects)
 .PHONY: all
 all: $(server)
@@ -15,6 +15,7 @@ all: $(server)
 $(server): ../native_headless.zig ../platform/clock.zig $(common) Makefile
 	zig build-exe ../native_headless.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
+$(out)/presentation.o: $(out)/presentation-protocol-server.h
 $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
 $(out)/server.o: $(out)/xdg-server.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
@@ -34,6 +35,7 @@ $(out)/$(1).c: $(2) | $(out)
 	wayland-scanner private-code $$< $$@
 endef
 $(eval $(call protocol,xdg,$(xdg)))
+$(eval $(call protocol,presentation-protocol,$(stable)/presentation-time/presentation-time.xml))
 $(eval $(call protocol,viewporter,$(viewporter)))
 $(eval $(call protocol,single-pixel-buffer,$(protocols)/staging/single-pixel-buffer/single-pixel-buffer-v1.xml))
 $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-modifier-v1.xml))
@@ -44,6 +46,6 @@ nested: $(out)/rediwm-native-nested
 $(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../platform/clock.zig $(out)/nested.o $(out)/seat.o $(common) Makefile
 	zig build-exe ../native_nested.zig $(out)/nested.o $(out)/seat.o $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
-$(out)/nested.o: $(out)/xdg-client.h
+$(out)/nested.o: $(out)/xdg-client.h $(out)/presentation-protocol-client.h
 $(out)/nested.o $(out)/seat.o: $(out)/%.o: %.c server.h ../surface_layout.h seat.h Makefile
 	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@

@@ -100,3 +100,59 @@ def video(launch, runtime, child, ipc, box, binary):
     player.terminate()
     player.wait(timeout=5)
     print(f"Native Video passed: software decode, seeks, pause and 2s playback in {elapsed:.2f}s")
+
+
+def presentation(launch, runtime, child, out):
+    from presentation_time import build_client as build_probe, parse_presented
+
+    directory = runtime / "timing"
+    directory.mkdir()
+    build_probe(directory)
+    # Exercise both the atomic snapshot timestamp and its nested relay.
+    headless = launch([out / "rediwm-native-headless", "native-timing"])
+    Observer(headless).expect("ready native-timing")
+    relay = launch([out / "rediwm-native-nested", "native-timing", "native-relay"])
+    Observer(relay).expect("ready native-relay")
+    for socket, version in [("native-timing", 2), ("native-relay", 2), (child, 1), (child, 2)]:
+        probe = Observer(launch([directory / "client", str(version)], WAYLAND_DISPLAY=socket))
+        probe.expect("ready")
+
+        def command(name):
+            start = len(probe.events)
+            probe.process.stdin.write(name + "\n")
+            probe.process.stdin.flush()
+            probe.expect("done")
+            return probe.events[start:-1]
+
+        def reports(lines):
+            result = {}
+            for line in lines:
+                if line.startswith("presented "):
+                    report = parse_presented(line)
+                    assert report["output"] == "NATIVE-1" and not report["flags"] & 8, report
+                    label = report.pop("label")
+                    assert label not in result
+                    result[label] = report
+            return result
+
+        assert "initial" in reports(probe.events)
+        assert "single" in reports(command("present"))
+        paired = reports(command("same"))
+        assert paired["same-a"] == paired["same-b"], paired
+        superseded = command("supersede")
+        updates = reports(superseded)
+        assert "fresh" in updates, superseded
+        if socket == child:
+            assert "discarded stale" in superseded, superseded
+        else:
+            # Headless publishes every rename, even two within the same tick.
+            assert "stale" in updates, updates
+            for report in updates.values():
+                assert report["refresh"] == report["seq"] == report["flags"] == 0, report
+        assert "manager" in reports(command("manager"))
+        probe.process.stdin.close()
+        assert probe.process.wait(timeout=5) == 0
+    for process in (relay, headless):
+        process.terminate()
+        assert process.wait(timeout=5) == 0
+    print("Native presentation passed: v1/v2, output, shared timestamps, supersession and manager lifetime")

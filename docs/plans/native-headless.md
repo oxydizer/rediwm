@@ -7,8 +7,8 @@ uses wlroots. There is no production backend selector or new DRM path.
 
 Build from the repository root with `make -C src/native`. This invokes Zig
 0.17 for the entry point and shared platform clock, a C11 compiler, pkg-config
-and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell
-and viewporter XML plus staging single-pixel-buffer and alpha-modifier XML.
+and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell,
+viewporter and presentation-time XML plus staging single-pixel-buffer and alpha-modifier XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
 or source checkout are needed. Only clients and the opt-in nested executable need libwayland-client.
@@ -114,7 +114,13 @@ cleanly. Loss of the parent connection exits with an error.
   Pixman uses eight bits per channel. wp_alpha_modifier_v1 applies an
   additional opacity multiplier to both single-pixel and SHM surfaces on
   commit. The multiplier also follows synchronized child commits.
-* Stable xdg_wm_base v1 with an xdg_toplevel subset. Empty initial commit,
+* wp_presentation v2 reports the shared monotonic clock at atomic
+  headless publication, with no scanout counter or refresh prediction.
+  Nested advertises the protocol only if the parent supplies a presentation
+  clock. Each submitted buffer has its own feedback group. Parent timing
+  and discard events go to that group with the child output identity.
+  Pixman copies clear the zero-copy flag.
+* Stable xdg_wm_base v2 with an xdg_toplevel subset. Empty initial commit,
   client-chosen size, configure acknowledgment, null-buffer unmap and fresh
   configure on remap. Maximize and fullscreen requests receive unchanged
   state. Other window hints have no policy effect. Positioners and popups

@@ -18,6 +18,7 @@ struct server {
   bool (*request_frame)(struct server *);
   struct wl_event_source *frame_timer;
   bool frame_pending;
+  uint32_t presentation_clock;
 };
 
 void output_resized(struct server *server);
@@ -29,7 +30,7 @@ int run_server(const char *socket, struct nested *nested,
 // A synchronized commit owns all the state it captured, including the
 // child updates that were queued at the time of that commit.
 struct update {
-  struct wl_list frames, placements;
+  struct wl_list frames, placements, feedback;
   pixman_image_t *image;
   pixman_transform_t matrix;
   pixman_region32_t input;
@@ -41,6 +42,7 @@ struct update {
 struct surface {
   struct server *server;
   struct wl_list link, frames, committed_frames, stack_link;
+  struct wl_list pending_feedback, feedback;
   struct wl_list children, pending_link, placements, below, above, applied_link;
   struct surface *parent, *root;
   struct wl_resource *subsurface;
@@ -84,3 +86,10 @@ void destroy_request(struct wl_client *client, struct wl_resource *resource);
 bool init_pixels(struct server *server);
 pixman_image_t *snapshot(struct wl_client *client, struct wl_resource *resource);
 void apply_opacity(struct surface *surface, uint32_t opacity);
+
+bool init_presentation(struct server *server, uint32_t clock);
+void discard_feedback(struct wl_list *list);
+void take_feedback(struct server *server, struct wl_list *list);
+void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi, uint32_t seconds_lo,
+               uint32_t ns, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags);
+void snapshot_presented(struct server *server);

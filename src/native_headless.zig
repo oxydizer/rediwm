@@ -5,6 +5,10 @@ pub export fn frame_time_ms() u32 {
     return @truncate(@as(u64, @intCast(clock.monotonicMs())));
 }
 
+pub export fn frame_time_ns() u64 {
+    return @intCast(clock.monotonicNs());
+}
+
 extern fn run_headless(socket: [*:0]const u8) c_int;
 
 pub fn main(init: std.process.Init) u8 {

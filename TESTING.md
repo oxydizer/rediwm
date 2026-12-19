@@ -239,6 +239,9 @@ checks colors after switching buffer types, changing opacity and resizing.
 It also drives RediWM Video with a silent generated clip and compares paused
 frames before and after seeking with FFmpeg's reference pixels. It times
 two seconds of playback and checks that the frame stays put after pause.
+The production presentation-time probe compares paired feedback, discarded
+submissions, clock and output identity and manager lifetime. It covers native
+headless, native nested under that headless parent, and nested under RediWM.
 
 On Linux with Bubblewrap, readelf, ldd and user namespaces available, run
 `make -C tests/native_scene isolated` to repeat the outer test with the

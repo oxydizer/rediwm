@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include "seat.h"
 #include "xdg-client.h"
+#include "presentation-protocol-client.h"
 
 struct slot {
   struct wl_buffer *buffer;
@@ -21,6 +22,9 @@ struct slot {
 struct nested {
   const char *parent;
   struct seat *seat;
+  struct server *server;
+  struct wp_presentation *presentation;
+  struct wl_list batches;
   struct wl_display *display;
   struct wl_event_source *source;
   struct wl_registry *registry;
@@ -102,6 +106,61 @@ static bool request_frame(struct server *server) {
   return flush(nested);
 }
 
+struct submission {
+  struct server *server;
+  struct wl_list link, feedback;
+  struct wp_presentation_feedback *parent;
+};
+
+static void finish_submission(struct submission *submission) {
+  discard_feedback(&submission->feedback);
+  if (submission->parent) wp_presentation_feedback_destroy(submission->parent);
+  wl_list_remove(&submission->link);
+  free(submission);
+}
+
+static void sync_output(void *data, struct wp_presentation_feedback *feedback, struct wl_output *output) {
+  // Child clients have their own wl_output bindings.
+}
+
+static void parent_presented(void *data, struct wp_presentation_feedback *feedback,
+                             uint32_t seconds_hi, uint32_t seconds_lo, uint32_t ns,
+                             uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
+  struct submission *submission = data;
+  presented(submission->server, &submission->feedback, seconds_hi, seconds_lo, ns,
+            refresh, seq_hi, seq_lo, flags);
+  finish_submission(submission);
+}
+
+static void parent_discarded(void *data, struct wp_presentation_feedback *feedback) {
+  finish_submission(data);
+}
+
+static bool submit_feedback(struct server *server) {
+  static const struct wp_presentation_feedback_listener listener = {
+    .sync_output = sync_output, .presented = parent_presented, .discarded = parent_discarded};
+  struct nested *nested = server->nested;
+  struct wl_list pending;
+  take_feedback(server, &pending);
+  if (wl_list_empty(&pending)) return true;
+  struct submission *submission = calloc(1, sizeof *submission);
+  if (!submission) {
+    discard_feedback(&pending);
+    return false;
+  }
+  submission->server = server;
+  wl_list_init(&submission->feedback);
+  wl_list_insert_list(&submission->feedback, &pending);
+  wl_list_insert(&nested->batches, &submission->link);
+  submission->parent = wp_presentation_feedback(nested->presentation, nested->surface);
+  if (!submission->parent ||
+      wp_presentation_feedback_add_listener(submission->parent, &listener, submission) < 0) {
+    finish_submission(submission);
+    return false;
+  }
+  return true;
+}
+
 static bool present(struct server *server) {
   struct nested *nested = server->nested;
   if (nested->closed || !nested->configured) return true;
@@ -116,6 +175,7 @@ static bool present(struct server *server) {
     memcpy(slot->pixels, pixman_image_get_data(server->output), slot->bytes);
     slot->busy = true;
     nested->dirty = false;
+    if (!submit_feedback(server)) return false;
     wl_surface_attach(nested->surface, slot->buffer, 0, 0);
     wl_surface_damage(nested->surface, 0, 0, width, height);
     wl_surface_commit(nested->surface);
@@ -179,10 +239,20 @@ static void ping(void *data, struct xdg_wm_base *shell, uint32_t serial) {
   xdg_wm_base_pong(shell, serial);
 }
 
+static void clock_id(void *data, struct wp_presentation *presentation, uint32_t clock) {
+  struct nested *nested = data;
+  if (!init_presentation(nested->server, clock)) fail(nested->server);
+}
+
 static void global(void *data, struct wl_registry *registry, uint32_t name,
                    const char *interface, uint32_t version) {
   struct nested *nested = data;
   static const struct xdg_wm_base_listener listener = {.ping = ping};
+  if (!nested->presentation && !strcmp(interface, "wp_presentation")) {
+    static const struct wp_presentation_listener timing = {.clock_id = clock_id};
+    nested->presentation = wl_registry_bind(registry, name, &wp_presentation_interface, version < 2 ? version : 2);
+    if (nested->presentation) wp_presentation_add_listener(nested->presentation, &timing, nested);
+  }
   if (!strcmp(interface, "wl_seat")) seat_bind_parent(nested->seat, registry, name, version);
   if (!nested->compositor && !strcmp(interface, "wl_compositor"))
     nested->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
@@ -246,6 +316,8 @@ static int dispatch(int fd, uint32_t mask, void *data) {
 
 static bool start(struct server *server) {
   struct nested *nested = server->nested;
+  wl_list_init(&nested->batches);
+  nested->server = server;
   server->publish = present;
   server->request_frame = request_frame;
   bool initialized = seat_init(server);
@@ -271,6 +343,9 @@ static bool start(struct server *server) {
 static void finish(struct nested *nested) {
   if (nested->source) wl_event_source_remove(nested->source);
   seat_finish(nested->seat);
+  struct submission *submission, *next;
+  wl_list_for_each_safe(submission, next, &nested->batches, link) finish_submission(submission);
+  if (nested->presentation) wp_presentation_destroy(nested->presentation);
   if (nested->frame) wl_callback_destroy(nested->frame);
   if (nested->sync) wl_callback_destroy(nested->sync);
   if (nested->top) xdg_toplevel_destroy(nested->top);
