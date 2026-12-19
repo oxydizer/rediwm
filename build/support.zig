@@ -24,10 +24,10 @@ pub const CHeaders = struct {
 
 pub const gfx_libs = [_][]const u8{ "cairo", "fontconfig", "freetype2", "harfbuzz", "xkbcommon" };
 
-pub fn cHeaders(build: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) CHeaders {
+pub fn cHeadersWithGfx(build: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, gfx: *std.Build.Module) CHeaders {
     return .{
         .libc = cHeader(build, target, optimize, build.path("src/c/libc.h"), &.{}),
-        .gfx = cHeader(build, target, optimize, build.path("src/c/gfx.h"), &gfx_libs),
+        .gfx = gfx,
         .pulse = cHeader(build, target, optimize, build.path("src/c/pulse.h"), &.{"libpulse"}),
         .libinput = cHeader(build, target, optimize, build.path("src/c/libinput.h"), &.{ "libinput", "libudev" }),
         .png = cHeader(build, target, optimize, build.path("src/c/png.h"), &.{"libpng16"}),

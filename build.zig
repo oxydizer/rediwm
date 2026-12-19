@@ -68,6 +68,7 @@ pub fn build(b: *std.Build) void {
     // On FreeBSD the self-hosted backend's executables lack crt1's `environ`, which libc.so.7 needs
     // (a Debug rediwm-cursorgen died at startup, its ReleaseSafe build did not), so LLVM is the default there.
     const use_llvm = b.option(bool, "llvm", "Use LLVM and LLD (default for optimized builds and on FreeBSD)") orelse (optimize != .debug or target.result.os.tag == .freebsd);
+    const calculator_only = b.option(bool, "calculator-only", "Configure only the Calculator Wayland client") orelse false;
     // Debug aid (TESTING.md): redraw every frame whole and log what the damage missed.
     const damage_audit = b.option(bool, "damage-audit", "Compare every frame with a full repaint and log the difference (slow)") orelse false;
     // Debug aid: log the timing of every frame (event, render, commit, presentation).
@@ -80,42 +81,14 @@ pub fn build(b: *std.Build) void {
     // start it through scripts/with-wlroots.sh to find the prefix.
     const wlroots_prefix = b.option([]const u8, "wlroots-prefix", "Use wlroots and its bundled dependencies from this private prefix (run through scripts/with-wlroots.sh)");
 
-    const c_headers = support.cHeaders(b, target, optimize);
-    const wayland = protocols.module(b);
+    // Do not request the terminal dependency from a client-only build.
+    if (!calculator_only and b.lazyDependency("vterm", .{}) == null) return;
+    const c_gfx = support.cHeader(b, target, optimize, b.path("src/c/gfx.h"), &support.gfx_libs);
+    const wayland = if (calculator_only) protocols.clientModule(b) else protocols.module(b);
     // Hand-written facades over the parts of xkbcommon and pixman this
     // compositor actually calls; see src/wlr/xkbcommon.zig and
     // src/wlr/pixman.zig. Neither has a package dependency.
     const xkbcommon = b.createModule(.{ .root_source_file = b.path("src/wlr/xkbcommon.zig") });
-    const pixman = b.createModule(.{ .root_source_file = b.path("src/wlr/pixman.zig") });
-    // One header-backed module supplies every compositor wlroots binding.
-    const wlr_facade = b.createModule(.{
-        .root_source_file = b.path("src/wlr/wlr.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    wlr_facade.addImport("wayland", wayland);
-    wlr_facade.addImport("pixman", pixman);
-    wlr_facade.addImport("xkbcommon", xkbcommon);
-    wlr_facade.linkSystemLibrary("wlroots-0.20", .{});
-    wlr_facade.linkSystemLibrary("xcb", .{});
-    wlr_facade.linkSystemLibrary("xcb-xinput", .{});
-    // Keyboard.setLayoutGroup calls xkbcommon directly (xkb_state_update_latched_locked).
-    wlr_facade.linkSystemLibrary("xkbcommon", .{});
-    const wlr_c = support.cTranslation(b, target, optimize, b.path("src/wlr/c.h"), &.{"wlroots-0.20"});
-
-    // These public wlroots headers include protocol headers which wlroots
-    // does not install. Generate them from the same XML as our Zig bindings.
-    inline for (.{ "wlr-output-power-management-unstable-v1", "wlr-layer-shell-unstable-v1" }) |name| {
-        const run = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
-        run.addFileArg(b.path("protocol/" ++ name ++ ".xml"));
-        const header = run.addOutputFileArg(name ++ "-protocol.h");
-        wlr_c.addIncludePath(header.dirname());
-    }
-    wlr_facade.addImport("wlr_c", b.createModule(.{ .root_source_file = wlr_c.getOutput() }));
-
-    const wlroots = wlr_facade;
-
     // Module roots enforce one-way dependencies: shared code cannot import Server.
     const memory_mod = b.createModule(.{ .root_source_file = b.path("src/memory/allocator.zig"), .target = target, .optimize = optimize });
     // The OS-specific parts (children, file watching, own path): std only.
@@ -167,13 +140,79 @@ pub fn build(b: *std.Build) void {
     ui_mod.addImport("memory", memory_mod);
     ui_mod.addImport("platform", platform_mod);
     ui_mod.addImport("wayland", wayland);
-    ui_mod.addImport("c_gfx", c_headers.gfx);
+    ui_mod.addImport("c_gfx", c_gfx);
     ui_mod.linkSystemLibrary("xkbcommon", .{});
     addShellUi(b, ui_mod);
     // RediWM Dark and Light are compiled in as the fallback; every other
     // theme is an installed pack (theme_pack.zig finds share/rediwm/themes).
     inline for (embedded_themes) |id| ui_mod.addAnonymousImport("theme-" ++ id, .{ .root_source_file = b.path("assets/themes/" ++ id ++ ".toml") });
     ui_mod.addImport("theme-packs-all", allThemePacks(b));
+    const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    config_mod.addImport("key_file", key_file_mod);
+    config_mod.addImport("ui", ui_mod);
+    config_mod.addImport("i18n", i18n_mod);
+    config_mod.addImport("xkbcommon", xkbcommon);
+    config_mod.linkSystemLibrary("xkbcommon", .{});
+    // The standalone-app kit (window host, theme settings and reloads), public
+    // like `ui` for apps built outside this repository.
+    const app_kit_mod = b.addModule("app_kit", .{ .root_source_file = b.path("src/app_kit/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    app_kit_mod.addImport("ui", ui_mod);
+    app_kit_mod.addImport("i18n", i18n_mod);
+    app_kit_mod.addImport("config", config_mod);
+    app_kit_mod.addImport("platform", platform_mod);
+    app_kit_mod.addImport("memory", memory_mod);
+    app_kit_mod.addImport("wayland", wayland);
+    app_kit_mod.addImport("c_gfx", c_gfx);
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
+
+    if (calculator_only) {
+        const calculator = apps.utility(b, target, optimize, use_llvm, wayland, i18n_tool, layout.prefix, "calculator", "calculator", "Calculator");
+        const module = calculator.root_module;
+        module.addImport("app_kit", app_kit_mod);
+        module.addImport("ui", ui_mod);
+        module.addImport("i18n", i18n_mod);
+        module.addImport("memory", memory_mod);
+        module.addImport("c_gfx", c_gfx);
+        module.addImport("widget_toolkit", widget_toolkit);
+        const model = b.createModule(.{ .root_source_file = b.path("src/calculator/model.zig"), .target = target, .optimize = optimize });
+        model.addImport("i18n", i18n_mod);
+        const test_step = b.step("test", "Test Calculator arithmetic and the widget toolkit");
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = model })).step);
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = widget_toolkit })).step);
+        return;
+    }
+
+    const c_headers = support.cHeadersWithGfx(b, target, optimize, c_gfx);
+    const pixman = b.createModule(.{ .root_source_file = b.path("src/wlr/pixman.zig") });
+    // One header-backed module supplies every compositor wlroots binding.
+    const wlr_facade = b.createModule(.{
+        .root_source_file = b.path("src/wlr/wlr.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    wlr_facade.addImport("wayland", wayland);
+    wlr_facade.addImport("pixman", pixman);
+    wlr_facade.addImport("xkbcommon", xkbcommon);
+    wlr_facade.linkSystemLibrary("wlroots-0.20", .{});
+    wlr_facade.linkSystemLibrary("xcb", .{});
+    wlr_facade.linkSystemLibrary("xcb-xinput", .{});
+    // Keyboard.setLayoutGroup calls xkbcommon directly (xkb_state_update_latched_locked).
+    wlr_facade.linkSystemLibrary("xkbcommon", .{});
+    const wlr_c = support.cTranslation(b, target, optimize, b.path("src/wlr/c.h"), &.{"wlroots-0.20"});
+
+    // These public wlroots headers include protocol headers which wlroots
+    // does not install. Generate them from the same XML as our Zig bindings.
+    inline for (.{ "wlr-output-power-management-unstable-v1", "wlr-layer-shell-unstable-v1" }) |name| {
+        const run = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
+        run.addFileArg(b.path("protocol/" ++ name ++ ".xml"));
+        const header = run.addOutputFileArg(name ++ "-protocol.h");
+        wlr_c.addIncludePath(header.dirname());
+    }
+    wlr_facade.addImport("wlr_c", b.createModule(.{ .root_source_file = wlr_c.getOutput() }));
+
+    const wlroots = wlr_facade;
+
     inline for (installed_themes) |id| {
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/themes/" ++ id ++ ".toml"), .prefix, "share/rediwm/themes/" ++ id ++ "/theme.toml").step);
     }
@@ -220,24 +259,6 @@ pub fn build(b: *std.Build) void {
     media_mod.addImport("dbus", dbus_mod);
     media_mod.addImport("wayland", wayland);
     media_mod.addImport("platform", platform_mod);
-    const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    config_mod.addImport("key_file", key_file_mod);
-    config_mod.addImport("ui", ui_mod);
-    config_mod.addImport("i18n", i18n_mod);
-    config_mod.addImport("xkbcommon", xkbcommon);
-    config_mod.linkSystemLibrary("xkbcommon", .{});
-    // The standalone-app kit (window host, theme settings and reloads), public
-    // like `ui` for apps built outside this repository.
-    const app_kit_mod = b.addModule("app_kit", .{ .root_source_file = b.path("src/app_kit/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    app_kit_mod.addImport("ui", ui_mod);
-    app_kit_mod.addImport("i18n", i18n_mod);
-    app_kit_mod.addImport("config", config_mod);
-    app_kit_mod.addImport("platform", platform_mod);
-    app_kit_mod.addImport("memory", memory_mod);
-    app_kit_mod.addImport("wayland", wayland);
-    app_kit_mod.addImport("c_gfx", c_headers.gfx);
-    inline for (.{ "wayland-client", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
-
     const theme_helper = b.addExecutable(.{
         .name = "rediwm-theme",
         .root_module = b.createModule(.{ .root_source_file = b.path("src/theme_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
@@ -340,7 +361,6 @@ pub fn build(b: *std.Build) void {
     run_media_input.addArtifactArg(media_bus_test);
     b.step("test-media-input", "Qualify headless native media keys and MPRIS delivery").dependOn(&run_media_input.step);
 
-
     const msg_cli = b.addExecutable(.{
         .name = "rediwm-msg",
         .root_module = b.createModule(.{
@@ -410,6 +430,7 @@ pub fn build(b: *std.Build) void {
     const images = app.images;
     const monitor = app.monitor;
     const calculator = app.calculator;
+    calculator.root_module.addImport("widget_toolkit", widget_toolkit);
     const widget_factory = app.widget_factory;
     const theme_editor = app.theme_editor;
     const clock = app.clock;
@@ -464,9 +485,10 @@ pub fn build(b: *std.Build) void {
     }
 
     const app_modules = .{
-        files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module,
-        monitor.root_module, calculator.root_module, widget_factory.root_module, theme_editor.root_module, clock.root_module, rediterm.root_module,
-        files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module, clock_tests.root_module,
+        files.root_module,       images.root_module,      editor.root_module,         pdf.root_module,          share_picker.root_module,
+        monitor.root_module,     calculator.root_module,  widget_factory.root_module, theme_editor.root_module, clock.root_module,
+        rediterm.root_module,    files_tests.root_module, images_tests.root_module,   editor_tests.root_module, pdf_tests.root_module,
+        clock_tests.root_module,
     };
     inline for (app_modules) |module| {
         module.addImport("app_kit", app_kit_mod);
@@ -486,7 +508,7 @@ pub fn build(b: *std.Build) void {
         module.addImport("memory", memory_mod);
         module.addImport("platform", platform_mod);
         module.addImport("c", c_headers.libc);
-        module.addImport("c_gfx", c_headers.gfx);
+        module.addImport("c_gfx", c_gfx);
     }
     inline for (.{ compositor.root_module, ui_tests_module, dbus_tests.root_module, dbus_service.root_module, polkit_service.root_module, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, files_tests.root_module }) |module| {
         module.addImport("dbus", dbus_mod);

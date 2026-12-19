@@ -6,6 +6,7 @@
   python3,
   pkg-config,
   wayland-scanner,
+  weston,
   makeWrapper,
   wrapGAppsNoGuiHook,
   autoPatchelfHook,
@@ -100,6 +101,7 @@ stdenv.mkDerivation {
     python3
     pkg-config
     wayland-scanner
+    weston # Headless Wayland smoke test for standalone Calculator.
     makeWrapper
     wrapGAppsNoGuiHook
     autoPatchelfHook
@@ -174,6 +176,13 @@ stdenv.mkDerivation {
     runHook preBuild
     zig build -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
       -Dinstall-prefix="$out" --prefix "$out"
+    # Verify the Calculator client-only graph and its separate install prefix.
+    calculatorOnly="$TMPDIR/calculator-only"
+    zig build -Dcalculator-only=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
+      -Dinstall-prefix="$calculatorOnly" --prefix "$calculatorOnly"
+    "$calculatorOnly/bin/rediwm-calculator" --help
+    test ! -e "$calculatorOnly/bin/rediwm"
+    python3 tests/calculator_wayland_smoke.py "$calculatorOnly/bin/rediwm-calculator"
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
     runHook postBuild

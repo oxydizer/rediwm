@@ -6,7 +6,7 @@ const Scanner = @import("wayland").Scanner;
 /// The generated `wayland` bindings module.
 pub fn module(build: *std.Build) *std.Build.Module {
     const scanner = Scanner.create(build, .{});
-    scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
+    addClientProtocols(build, scanner);
     scanner.addSystemProtocol("stable/linux-dmabuf/linux-dmabuf-v1.xml");
     scanner.generate("zwp_linux_dmabuf_v1", 5);
     scanner.addSystemProtocol("staging/ext-image-capture-source/ext-image-capture-source-v1.xml");
@@ -15,30 +15,16 @@ pub fn module(build: *std.Build) *std.Build.Module {
     scanner.generate("ext_image_copy_capture_manager_v1", 1);
     scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v1.xml");
     scanner.generate("zwp_text_input_manager_v1", 1);
-    scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v3.xml");
-    scanner.generate("zwp_text_input_manager_v3", 1);
-    scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
-    scanner.generate("zwp_primary_selection_device_manager_v1", 1);
-    scanner.addSystemProtocol("staging/xdg-activation/xdg-activation-v1.xml");
-    scanner.addSystemProtocol("staging/xdg-system-bell/xdg-system-bell-v1.xml");
     scanner.addSystemProtocol("staging/security-context/security-context-v1.xml");
     scanner.generate("wp_security_context_manager_v1", 1);
-    scanner.generate("xdg_activation_v1", 1);
-    scanner.generate("xdg_system_bell_v1", 1);
     scanner.addCustomProtocol(build.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     scanner.generate("zwlr_layer_shell_v1", 5);
-    scanner.addSystemProtocol("stable/tablet/tablet-v2.xml");
-    scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
     scanner.addSystemProtocol("staging/ext-idle-notify/ext-idle-notify-v1.xml");
     scanner.addSystemProtocol("staging/color-management/color-management-v1.xml");
     scanner.addSystemProtocol("unstable/idle-inhibit/idle-inhibit-unstable-v1.xml");
-    scanner.addSystemProtocol("unstable/xdg-decoration/xdg-decoration-unstable-v1.xml");
     scanner.addCustomProtocol(build.path("protocol/server-decoration.xml"));
-    scanner.addCustomProtocol(build.path("protocol/rediwm-titlebar-tabs-v1.xml"));
-    scanner.addCustomProtocol(build.path("protocol/rediwm-client-inspection-v1.xml"));
     scanner.addCustomProtocol(build.path("protocol/virtual-keyboard-unstable-v1.xml"));
     scanner.addSystemProtocol("unstable/pointer-gestures/pointer-gestures-unstable-v1.xml");
-    scanner.addSystemProtocol("unstable/xdg-output/xdg-output-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/pointer-constraints/pointer-constraints-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/relative-pointer/relative-pointer-unstable-v1.xml");
     scanner.addSystemProtocol("staging/pointer-warp/pointer-warp-v1.xml");
@@ -57,31 +43,14 @@ pub fn module(build: *std.Build) *std.Build.Module {
 
     // These versions control generated Zig bindings only. They do not change
     // the wlroots ABI used by the compositor.
-    scanner.generate("wl_compositor", 5);
-    scanner.generate("wl_subcompositor", 1);
-    scanner.generate("wl_shm", 1);
-    scanner.generate("wl_output", 4);
-    scanner.generate("wl_seat", 8);
-    scanner.generate("wl_data_device_manager", 3);
-    scanner.generate("xdg_wm_base", 7);
-    scanner.addSystemProtocol("stable/viewporter/viewporter.xml");
-    scanner.generate("wp_viewporter", 1);
-    scanner.addSystemProtocol("staging/fractional-scale/fractional-scale-v1.xml");
-    scanner.generate("wp_fractional_scale_manager_v1", 1);
-    scanner.generate("zwp_tablet_manager_v2", 1);
-    scanner.generate("wp_cursor_shape_manager_v1", 2);
     scanner.generate("ext_idle_notifier_v1", 1);
     scanner.generate("zwp_idle_inhibit_manager_v1", 1);
     scanner.generate("wp_color_manager_v1", 2);
-    scanner.generate("zxdg_decoration_manager_v1", 1);
     scanner.generate("org_kde_kwin_server_decoration_manager", 1);
-    scanner.generate("rediwm_titlebar_tabs_manager_v1", 5);
-    scanner.generate("rediwm_client_inspection_v1", 1);
     scanner.addCustomProtocol(build.path("protocol/rediwm-cursor-preferences-v1.xml"));
     scanner.generate("rediwm_cursor_preferences_v1", 1);
     scanner.generate("zwp_virtual_keyboard_manager_v1", 1);
     scanner.generate("zwp_pointer_gestures_v1", 3);
-    scanner.generate("zxdg_output_manager_v1", 3);
     scanner.generate("zwp_pointer_constraints_v1", 1);
     scanner.generate("zwp_relative_pointer_manager_v1", 1);
     scanner.generate("wp_pointer_warp_v1", 1);
@@ -98,6 +67,48 @@ pub fn module(build: *std.Build) *std.Build.Module {
     scanner.generate("ext_background_effect_manager_v1", 1);
 
     return build.createModule(.{ .root_source_file = scanner.result });
+}
+
+/// Bindings needed by the shared window host, without compositor-only XML.
+pub fn clientModule(build: *std.Build) *std.Build.Module {
+    const scanner = Scanner.create(build, .{});
+    addClientProtocols(build, scanner);
+    return build.createModule(.{ .root_source_file = scanner.result });
+}
+
+fn addClientProtocols(build: *std.Build, scanner: *Scanner) void {
+    scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
+    scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v3.xml");
+    scanner.generate("zwp_text_input_manager_v3", 1);
+    scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
+    scanner.generate("zwp_primary_selection_device_manager_v1", 1);
+    scanner.addSystemProtocol("staging/xdg-activation/xdg-activation-v1.xml");
+    scanner.addSystemProtocol("staging/xdg-system-bell/xdg-system-bell-v1.xml");
+    scanner.generate("xdg_activation_v1", 1);
+    scanner.generate("xdg_system_bell_v1", 1);
+    scanner.addSystemProtocol("stable/tablet/tablet-v2.xml");
+    scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
+    scanner.addSystemProtocol("unstable/xdg-decoration/xdg-decoration-unstable-v1.xml");
+    scanner.addCustomProtocol(build.path("protocol/rediwm-titlebar-tabs-v1.xml"));
+    scanner.addCustomProtocol(build.path("protocol/rediwm-client-inspection-v1.xml"));
+    scanner.addSystemProtocol("unstable/xdg-output/xdg-output-unstable-v1.xml");
+    scanner.generate("wl_compositor", 5);
+    scanner.generate("wl_subcompositor", 1);
+    scanner.generate("wl_shm", 1);
+    scanner.generate("wl_output", 4);
+    scanner.generate("wl_seat", 8);
+    scanner.generate("wl_data_device_manager", 3);
+    scanner.generate("xdg_wm_base", 7);
+    scanner.addSystemProtocol("stable/viewporter/viewporter.xml");
+    scanner.generate("wp_viewporter", 1);
+    scanner.addSystemProtocol("staging/fractional-scale/fractional-scale-v1.xml");
+    scanner.generate("wp_fractional_scale_manager_v1", 1);
+    scanner.generate("zwp_tablet_manager_v2", 1);
+    scanner.generate("wp_cursor_shape_manager_v1", 2);
+    scanner.generate("zxdg_decoration_manager_v1", 1);
+    scanner.generate("rediwm_titlebar_tabs_manager_v1", 5);
+    scanner.generate("rediwm_client_inspection_v1", 1);
+    scanner.generate("zxdg_output_manager_v1", 3);
 }
 
 /// SDR captures of linear outputs (capture_sdr.c), which complete wlroots'

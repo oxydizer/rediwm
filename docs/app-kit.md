@@ -12,6 +12,12 @@ same package exports a standalone [key_file module](key-file.md).
 For the first compositor-free widget package, see the
 [toolkit extraction plan](plans/widget-library.md).
 
+
+To build only the built-in Calculator from a RediWM checkout without
+configuring the compositor, use `zig build -Dcalculator-only=true`.
+See the [Calculator milestone](plans/widget-library.md#calculator-milestone)
+for prerequisites and run commands.
+
 ## What you get
 
 `@import("app_kit")` provides:
