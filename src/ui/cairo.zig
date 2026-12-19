@@ -751,11 +751,11 @@ fn paintProgressRing(cr: *c.cairo_t, box: ItemBox, fraction: f64, color: [4]f32,
     setSource(cr, track);
     c.cairo_arc(cr, x, y, radius, 0, 2 * std.math.pi);
     c.cairo_stroke(cr);
-    const amount = std.math.clamp(fraction, 0, 1);
-    if (amount > 0) {
+    const ProgressArc = @import("widget_toolkit").ProgressArc;
+    if (ProgressArc.fromFraction(fraction)) |arc| {
         setSource(cr, color);
         c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
-        c.cairo_arc(cr, x, y, radius, -std.math.pi / 2.0, -std.math.pi / 2.0 + 2 * std.math.pi * amount);
+        c.cairo_arc(cr, x, y, radius, ProgressArc.start, arc.end);
         c.cairo_stroke(cr);
     }
 }
