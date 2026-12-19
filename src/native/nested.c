@@ -132,6 +132,7 @@ static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
     }
     pixman_image_unref(server->output);
     server->output = image;
+    output_resized(server);
   }
   xdg_surface_ack_configure(role, serial);
   bool initial = !nested->configured;

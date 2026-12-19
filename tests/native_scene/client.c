@@ -11,6 +11,7 @@
 struct client {
   struct wl_compositor *compositor;
   struct wl_shm *shm;
+  struct wl_output *output;
   struct xdg_wm_base *shell;
   bool observe, geometry;
   int sizes, configs, releases, frames;
@@ -22,6 +23,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   struct client *client = data;
   if (!strcmp(interface, "wl_compositor"))
     client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, client->geometry ? 4 : 1);
+  if (client->observe && !strcmp(interface, "wl_output"))
+    client->output = observe_output(registry, name, version);
   if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version);
   if (!strcmp(interface, "wl_shm"))
     client->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
@@ -70,6 +73,7 @@ int main(int argc, char **argv) {
   assert(client.compositor && client.shm && client.shell);
 
   struct wl_surface *surface = wl_compositor_create_surface(client.compositor);
+  if (client.observe) observe_membership(surface, client.output);
   struct xdg_surface *role = xdg_wm_base_get_xdg_surface(client.shell, surface);
   struct xdg_toplevel *top = xdg_surface_get_toplevel(role);
   const struct xdg_surface_listener config = {.configure = configure};

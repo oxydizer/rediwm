@@ -77,7 +77,10 @@ cleanly. Loss of the parent connection exits with an error.
   content. Integer buffer scales and all eight buffer transforms apply
   at commit, including commits without a new buffer. Drawing and picking
   use logical surface dimensions. Full repaint ignores damage and opaque
-  hints. There is no wl_output global, subsurface or frame pacing.
+  hints. Subsurfaces and frame pacing remain unsupported.
+* wl_output v4 publishes one virtual output named NATIVE-1 at scale 1.
+  Its current mode follows the framebuffer size. Physical size and refresh
+  are unknown. Mapped toplevels enter and leave on intersection changes.
 * Nested only, wl_seat v5. One parent seat supplies pointer and keyboard
   capabilities. Without a seat the parent can still display frames. Picking
   follows committed input regions in reverse paint order. A pressed button

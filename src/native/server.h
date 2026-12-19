@@ -6,7 +6,7 @@
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server {
   struct wl_display *display;
-  struct wl_list surfaces;
+  struct wl_list surfaces, output_bindings;
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];
@@ -17,6 +17,7 @@ struct server {
   bool (*publish)(struct server *);
 };
 
+void output_resized(struct server *server);
 void ready(struct server *server);
 void repaint(struct server *server);
 int run_server(const char *socket, struct nested *nested,
@@ -27,7 +28,7 @@ struct surface {
   struct wl_list link, frames;
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
-  bool attached, constructed;
+  bool attached, constructed, on_output;
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   int32_t dx, dy;

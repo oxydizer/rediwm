@@ -13,15 +13,68 @@
 
 extern uint32_t frame_time_ms(void);
 
+static void send_mode(struct server *server, struct wl_resource *output) {
+  wl_output_send_mode(output, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
+      pixman_image_get_width(server->output), pixman_image_get_height(server->output), 0);
+  if (wl_resource_get_version(output) >= WL_OUTPUT_DONE_SINCE_VERSION)
+    wl_output_send_done(output);
+}
+
+void output_resized(struct server *server) {
+  struct wl_resource *output;
+  wl_resource_for_each(output, &server->output_bindings) send_mode(server, output);
+}
+
+static void output_gone(struct wl_resource *resource) {
+  wl_list_remove(wl_resource_get_link(resource));
+}
+
+static void destroy(struct wl_client *client, struct wl_resource *resource);
+
+static void bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+  static const struct wl_output_interface requests = {.release = destroy};
+  struct server *server = data;
+  struct wl_resource *output = wl_resource_create(client, &wl_output_interface, version, id);
+  if (!output) return wl_client_post_no_memory(client);
+  wl_resource_set_implementation(output, &requests, server, output_gone);
+  wl_list_insert(&server->output_bindings, wl_resource_get_link(output));
+  wl_output_send_geometry(output, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "RediWM",
+                          server->nested ? "Nested" : "Headless", WL_OUTPUT_TRANSFORM_NORMAL);
+  if (version >= WL_OUTPUT_NAME_SINCE_VERSION) {
+    wl_output_send_name(output, "NATIVE-1");
+    wl_output_send_description(output, "RediWM virtual output");
+  }
+  if (version >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(output, 1);
+  send_mode(server, output);
+
+  struct surface *surface;
+  wl_list_for_each(surface, &server->surfaces, link)
+    if (surface->on_output && surface->base && wl_resource_get_client(surface->base) == client)
+      wl_surface_send_enter(surface->base, output);
+}
+
+static void membership(struct surface *surface, bool visible) {
+  if (surface->on_output == visible) return;
+  surface->on_output = visible;
+  if (!surface->base) return;
+  struct wl_resource *output;
+  wl_resource_for_each(output, &surface->server->output_bindings) {
+    if (wl_resource_get_client(output) != wl_resource_get_client(surface->base)) continue;
+    if (visible) wl_surface_send_enter(surface->base, output);
+    else wl_surface_send_leave(surface->base, output);
+  }
+}
+
 // Bottom to top in creation order. Intersect before converting coordinates
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
 static void draw(struct surface *surface) {
-  if (!surface->top || !surface->image) return;
   int width = surface->width, height = surface->height;
   int right = pixman_image_get_width(surface->server->output);
   int bottom = pixman_image_get_height(surface->server->output);
-  if (surface->x <= -width || surface->x >= right ||
-      surface->y <= -height || surface->y >= bottom) return;
+  bool visible = surface->top && surface->image && surface->x > -width && surface->x < right &&
+                 surface->y > -height && surface->y < bottom;
+  membership(surface, visible);
+  if (!visible) return;
   int x = surface->x, y = surface->y;
   struct surface_crop crop = {x < 0 ? -x : 0, y < 0 ? -y : 0,
                              x > 0 ? right - x : right, y > 0 ? bottom - y : bottom};
@@ -477,6 +530,7 @@ int run_server(const char *socket, struct nested *nested,
   snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
   if (!nested && !lstat(server.path, &info)) return 1;
   wl_list_init(&server.surfaces);
+  wl_list_init(&server.output_bindings);
   server.display = wl_display_create();
   if (!server.display) return 1;
   struct wl_event_loop *loop = wl_display_get_event_loop(server.display);
@@ -484,6 +538,7 @@ int run_server(const char *socket, struct nested *nested,
   struct wl_event_source *interrupt = wl_event_loop_add_signal(loop, SIGINT, stop, server.display);
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
   if (!term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
+      !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 1, &server, bind_shell) ||
       wl_display_add_socket(server.display, socket)) {

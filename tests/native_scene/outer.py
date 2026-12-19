@@ -41,8 +41,12 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
+
     def observe(mode):
         observer = Observer(launch([out / "client", mode], WAYLAND_DISPLAY=child))
+        observer.expect("mode 320 240")
+        observer.expect("output-done")
+        observer.expect("output-enter")
         observer.expect("mapped")
         assert "keymap" in observer.events and "repeat" in observer.events, observer.events
         return observer
@@ -63,7 +67,11 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     exercise(ipc, identity, client, observe("hole"))
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
-    assert capture() != (320, 240)
+    width, height = capture()
+    assert (width, height) != (320, 240)
+    client.expect(f"mode {width} {height}")
+    client.expect("output-done")
+    assert client.events.count("output-enter") == 1 and "output-leave" not in client.events
     client.process.terminate()
     client.process.wait(timeout=5)
     box = ipc.get_window_debug(identity)["client_box"]
