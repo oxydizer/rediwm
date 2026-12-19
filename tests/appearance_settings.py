@@ -757,11 +757,63 @@ def test_gold_settings_palette():
     print("PASS: Gold Settings content, controls and sidebar colors, live and reloaded")
 
 
+def test_button_underglow():
+    with tempfile.TemporaryDirectory(prefix="rediwm-button-underglow-") as directory:
+        tmp = Path(directory)
+        config = tmp / "rediwm-config.toml"
+        env = {"DBUS_SESSION_BUS_ADDRESS": "", "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent"}
+        process, log = spawn_compositor(tmp, config_content='[compositor]\nxwayland = false\n'
+                                       '[animations]\nenabled = false\n', env_extra=env)
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                panel = "control_center"
+                ui = UIDriver(ipc)
+                enabled, style = "button_underglow_enabled", "button_underglow_style"
+                ipc.action("open_appearance")
+                ipc.wait_for_panel_settled(panel)
+
+                def prefs():
+                    return tomllib.loads(config.read_text())["compositor"]
+
+                def click(name):
+                    widget = ui.scroll_into_view(name, panel=panel)
+                    ui.panel_click(panel, widget["path"])
+
+                assert not ui.scroll_into_view(enabled, panel=panel)["on"]
+                assert ui.scroll_into_view(style, panel=panel)["selected_index"] == 0
+
+                click(style)
+                ipc.key_press("Home")
+                ipc.key_press("Down")
+                ipc.key_press("Return")
+                wait_for(lambda: prefs().get(style) == "rainbow", "underglow style not saved")
+                assert not ui.scroll_into_view(enabled, panel=panel)["on"]
+
+                click(enabled)
+                wait_for(lambda: prefs().get(enabled) is True, "underglow On not saved")
+                ipc.reload_config()
+                ipc.wait_for_panel_settled(panel)
+                assert ui.scroll_into_view(enabled, panel=panel)["on"]
+                assert ui.scroll_into_view(style, panel=panel)["selected_index"] == 1
+
+                click(enabled)
+                wait_for(lambda: prefs().get(enabled) is False, "underglow Off not saved")
+                assert prefs()[style] == "rainbow"
+        finally:
+            stop_process(process)
+            log.close()
+    print("PASS: default-Off underglow and independent style persist across reload")
+
+
 from app_colors import test_app_colors
 
 
 if __name__ == "__main__":
+    if "--button-underglow-only" in sys.argv:
+        test_button_underglow()
+        sys.exit(0)
     if "--app-colors-only" not in sys.argv:
+        test_button_underglow()
         test_gold_settings_palette()
         test_appearance_settings()
         print("PASS: appearance settings (chrome opacity, inactive opacity, animations controls, bundled themes)")

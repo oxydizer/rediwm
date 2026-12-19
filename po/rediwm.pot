@@ -1300,6 +1300,10 @@ msgstr ""
 msgid "Button"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Button underglow"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Buttons"
 msgstr ""
@@ -2194,6 +2198,10 @@ msgstr ""
 
 #: src/session/lock_view.zig
 msgid "Continue"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Cool"
 msgstr ""
 
 #: src/clock/world.zig
@@ -7902,6 +7910,10 @@ msgstr ""
 msgid "Radius"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Rainbow"
+msgstr ""
+
 #: src/theme_editor/panel.zig
 #: src/widget_factory/pages.zig
 msgid "Raised"
@@ -9305,6 +9317,10 @@ msgstr ""
 msgid "Soft"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Soft White"
+msgstr ""
+
 #: src/control_center/sections/users.zig
 msgid "Some accounts may be missing."
 msgstr ""
@@ -10289,6 +10305,10 @@ msgstr ""
 msgid "Theme"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Theme Accent"
+msgstr ""
+
 #: src/theme_editor/app.zig
 msgid "Theme Editor"
 msgstr ""
@@ -10854,6 +10874,10 @@ msgid "Unavailable: {name}"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "Underglow style"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "Underwater"
 msgstr ""
 
@@ -11184,6 +11208,10 @@ msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
 msgid "Wallpaper images"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Warm"
 msgstr ""
 
 #: src/control_center/sections/power.zig
@@ -11695,6 +11723,10 @@ msgid "browser brave chrome firefox falkon gtk qt colors theme sync"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "button glow rainbow accent warm cool soft white"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "button order cancel ok left right confirmation"
 msgstr ""
 
@@ -11864,6 +11896,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "hotkeys keybindings bindings terminal screenshot volume brightness workspaces"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "hover keyboard focus light"
 msgstr ""
 
 #: src/control_center/search_index.zig

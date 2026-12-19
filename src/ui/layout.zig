@@ -627,7 +627,11 @@ pub const Widget = struct {
             const y = @min(widget.computed_y, popup.y);
             return .{ .x = x, .y = y, .w = @max(widget.computed_x + widget.computed_width, popup.x + popup.w) - x, .h = @max(widget.computed_y + widget.computed_height, popup.y + popup.h) - y };
         }
-        return .{ .x = widget.computed_x, .y = widget.computed_y, .w = widget.computed_width, .h = widget.computed_height };
+        const glow: f32 = if (widget.kind == .button and @import("theme.zig").button_underglow.enabled)
+            @import("widgets/button_underglow.zig").reach
+        else
+            0;
+        return .{ .x = widget.computed_x, .y = widget.computed_y, .w = widget.computed_width, .h = widget.computed_height + glow };
     }
 
     /// Walks the tree once, pointing every child's `parent` back at this

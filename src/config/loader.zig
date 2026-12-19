@@ -329,6 +329,9 @@ pub const CompositorConfig = struct {
     projection_opening: types.ProjectionOpening = .scan_in,
     projection_outline_trace: bool = true,
     text_field_focus_trace: bool = true,
+    button_underglow_enabled: bool = false,
+    button_underglow_style: theme_mod.ButtonUnderglowStyle = .theme_accent,
+
     // Legacy keys remain readable for existing configuration files.
     projection_motion: types.ProjectionMotion = .off,
     projection_motion_style: types.ProjectionMotionStyle = .scan,
@@ -394,6 +397,10 @@ pub const CompositorConfig = struct {
     /// Lock before the system sleeps, however sleep was requested; logind
     /// waits until the lock is on screen (`session/power.zig`).
     lock_on_suspend: bool = true,
+
+    pub fn buttonUnderglow(self: *const CompositorConfig) theme_mod.ButtonUnderglow {
+        return .{ .enabled = self.button_underglow_enabled, .style = self.button_underglow_style };
+    }
 
     pub fn minimumZoomPercent(self: CompositorConfig) u8 {
         return @intFromFloat(std.math.clamp(@round(self.camera_zoom_min * 100), 1, 100));

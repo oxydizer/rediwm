@@ -480,3 +480,17 @@ test "taskbar material fields accept only static presets and independent intensi
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&c, a, "taskbar_material", "\"smoke\""));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&c, a, "taskbar_material_intensity", "1.5"));
 }
+
+test "button underglow preferences are independent and off by default" {
+    var config: CompositorConfig = .{};
+    const a = std.testing.allocator;
+    try std.testing.expect(!config.buttonUnderglow().enabled);
+    try std.testing.expect(config.buttonUnderglow().style == .theme_accent);
+    try applyCompositorKey(&config, a, "button_underglow_style", "\"rainbow\"");
+    try std.testing.expect(!config.buttonUnderglow().enabled);
+    try std.testing.expect(config.buttonUnderglow().style == .rainbow);
+    try applyCompositorKey(&config, a, "button_underglow_enabled", "true");
+    try std.testing.expect(config.buttonUnderglow().enabled);
+    try std.testing.expect(config.buttonUnderglow().style == .rainbow);
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&config, a, "button_underglow_style", "\"unknown\""));
+}

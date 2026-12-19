@@ -92,7 +92,8 @@ pub const Frame = struct {
         self.active = self.active or step.active;
         state.hover_elevation = if (!step.active) control.elevation.to else if (step.changed) control.elevation.value(self.now) else control.state.hover_elevation;
         const pad = if (variant == .secondary) self.relief_pad else 0;
-        const painted = button.intersectRect(.{ .x = rect.x - pad, .y = rect.y - pad, .w = rect.w + 2 * pad, .h = rect.h + 2 * pad }, self.clip);
+        const lower_pad = if (theme.button_underglow.enabled) @max(pad, @import("widgets/button_underglow.zig").reach) else pad;
+        const painted = button.intersectRect(.{ .x = rect.x - pad, .y = rect.y - pad, .w = rect.w + 2 * pad, .h = rect.h + pad + lower_pad }, self.clip);
         const bounds = repaint.Rect.around(self.panel.x + painted.x, self.panel.y + painted.y, painted.w, painted.h);
         // Showing a control is a host layout change. Merely learning its
         // initial resting bounds adds no pointer damage.

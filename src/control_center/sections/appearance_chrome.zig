@@ -165,6 +165,22 @@ pub fn onButtonHoverGlowChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     applyThemeChange(section(owner));
 }
 
+const underglow_styles = [_]theme.ButtonUnderglowStyle{ .theme_accent, .rainbow, .warm, .cool, .soft_white };
+
+pub fn onButtonUnderglowChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const server = section(owner).cc.server;
+    if (server.config.compositor.button_underglow_enabled != on)
+        commitChrome(server, "button_underglow_enabled", on);
+}
+
+pub fn onButtonUnderglowStyleChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    if (index >= underglow_styles.len) return;
+    const server = section(owner).cc.server;
+    const style = underglow_styles[index];
+    if (server.config.compositor.button_underglow_style != style)
+        commitChrome(server, "button_underglow_style", style);
+}
+
 pub fn onChromeOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const self = section(owner);
     const clamped = std.math.clamp(value, 0.0, 1.0);
@@ -526,6 +542,7 @@ fn commitChrome(server: *Server, comptime key: []const u8, value: @FieldType(loa
             if (comptime std.mem.eql(u8, key, "taskbar_alignment")) target.refreshTaskbarsGeometry();
             if (comptime std.mem.eql(u8, key, "focus_zoom")) target.world.refreshFocusZoom();
             if (comptime std.mem.eql(u8, key, "dialog_button_order")) @import("../../config_runtime/apply.zig").applyDialogButtonOrder(target);
+            if (comptime std.mem.startsWith(u8, key, "button_underglow_")) @import("../../config_runtime/apply.zig").applyButtonUnderglow(target);
             if (comptime std.mem.eql(u8, key, "window_controls")) @import("../../config_runtime/apply.zig").applyWindowControls(target);
             if (comptime std.mem.eql(u8, key, "taskbar_auto_hide") or
                 std.mem.eql(u8, key, "drag_feedback")) target.scheduleFrames();

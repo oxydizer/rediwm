@@ -198,3 +198,10 @@ For any code that turns key presses into text, here or in an app client.
   a new field or tab disables + commits first. app_kit's
   `window_text_input.zig` does all of this for an App with `composition`
   (RediTerm, `tests/terminal_ime.py`).
+
+* **Button underglow** is a separate, default-off Appearance preference. The
+  shared button painter applies the local palette to a static falloff on
+  hover, press or keyboard focus. Tight Cairo layers show the inner rim;
+  full canvases also show the soft exterior band. Widget and hand-laid
+  button damage includes that band's reach, without expanding hit areas.
+  Neither Rainbow nor any other style requests animation frames.
