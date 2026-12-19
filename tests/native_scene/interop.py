@@ -416,3 +416,40 @@ def drop(launch, runtime, child, ipc, box, out):
         peer.process.terminate()
         peer.process.wait(timeout=5)
     print("Native drag passed: cancellation, copy negotiation, URI transfer and finish")
+
+
+def pointer_protocols(launch, root, child, ipc, box):
+    from pointer_constraints import compile_client
+    directory = root / "pointer"
+    directory.mkdir()
+    compile_client(directory)
+    # The raw fixture maps in the upper left. Start on exposed output
+    # and derive the probe points from the live configured dimensions.
+    ipc.move_cursor(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+    peer = Observer(launch([directory / "constraints-client"], WAYLAND_DISPLAY=child))
+    peer.expect("ready")
+    _, width, height = peer.expect("configure").split()
+    x, y = int(width) // 10, int(height) // 10
+
+    def painted():
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(box["x"] + x, box["y"] + y)["pixels"] == [0xffff0000]
+
+    wait_for(painted, "pointer fixture did not map")
+    ipc.move_cursor(box["x"] + x, box["y"] + y)
+    peer.expect("enter main")
+
+    def position():
+        state = ipc.get_input_state()
+        hit = ipc.hit_test(round(state["pointer_x"]), round(state["pointer_y"]))
+        assert hit["window_id"] == state["pointer_focused_window_id"], (hit, state)
+        return round(hit["local_x"]), round(hit["local_y"])
+
+    def move(dx, dy):
+        ipc.action("move_cursor_relative", {"dx": dx, "dy": dy})
+
+    from seat import exercise_constraints
+    exercise_constraints(peer, x, y, move, position)
+    peer.process.stdin.close()
+    assert peer.process.wait(timeout=5) == 0
+    print("Native pointer passed: relative motion, warp, lock, position hint and confinement")

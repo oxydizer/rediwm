@@ -26,6 +26,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
         "native/clipboard.c",    "native/clipboard.h",
         "native/text_input.c",   "native/text_input.h",
         "native/touch.c",        "native/touch.h",
+        "native/pointer.c",      "native/pointer.h",
         "native/seat_scroll.c",  "native/seat_internal.h",
         "native/seat.c",         "native/seat.h",
         "node.c",                "node_core.h",

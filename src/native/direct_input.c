@@ -194,6 +194,9 @@ static void pointer(struct seat *seat, struct libinput_event_pointer *event, enu
       wl_fixed_to_double(seat->x) + libinput_event_pointer_get_dx(event);
   double y = absolute ? libinput_event_pointer_get_absolute_y_transformed(event, height) :
       wl_fixed_to_double(seat->y) + libinput_event_pointer_get_dy(event);
+  if (!absolute) pointer_relative(seat, libinput_event_pointer_get_time_usec(event),
+      libinput_event_pointer_get_dx(event), libinput_event_pointer_get_dy(event),
+      libinput_event_pointer_get_dx_unaccelerated(event), libinput_event_pointer_get_dy_unaccelerated(event));
   output_clamp(seat->server, &x, &y);
   seat_motion(seat, NULL, time, wl_fixed_from_double(x), wl_fixed_from_double(y));
   repaint(seat->server);
@@ -292,6 +295,7 @@ struct direct_input *direct_input_start(struct server *server, struct libseat *s
   input->context = libinput_udev_create_context(&interface, input, udev);
   udev_unref(udev);
   if (!input->context || libinput_udev_assign_seat(input->context, libseat_seat_name(session))) goto failed;
+  if (!pointer_local_init(input->seat)) goto failed;
   input->seat->cursor.local = true;
   input->events = wl_event_loop_add_fd(wl_display_get_event_loop(server->display), libinput_get_fd(input->context),
                                        WL_EVENT_READABLE, dispatch, input);

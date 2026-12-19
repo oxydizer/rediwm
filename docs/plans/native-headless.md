@@ -16,8 +16,10 @@ viewporter and presentation-time XML plus staging single-pixel-buffer, xdg-dialo
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
 or source checkout are needed. Only clients and the opt-in nested executable
-need libwayland-client. The nested build also uses the staging cursor-shape and xdg-activation, unstable text-input-v3
-and stable tablet-v2 XML. The latter supplies cursor-shape protocol types.
+need libwayland-client. The nested build also uses staging cursor-shape,
+xdg-activation and pointer-warp XML, unstable text-input-v3, pointer
+constraints and relative-pointer XML, and stable tablet-v2 XML.
+The tablet XML supplies cursor-shape protocol types.
 No tablet devices are advertised.
 
 Use a fresh private directory and an explicit socket basename starting with
@@ -247,6 +249,12 @@ remain outstanding. The simulated driver cannot establish physical parity.
   Over shell controls and clients without a wl_touch resource, the first
   contact emulates a primary-button drag. A physical pointer event ends
   emulation.
+* Nested sessions advertise the parent's relative-pointer, pointer-warp
+  and pointer-constraints protocols. The managed KMS seat implements
+  those requests locally. A lock or confinement requires both pointer and
+  keyboard focus. Locks stop absolute motion but preserve relative deltas.
+  The client enter serial authorizes warps in the focused surface tree.
+  Regions and position hints follow the applied surface commit.
 * When the parent provides text-input-v3, a focused child field connects
   to the parent's input method. The relay buffers field changes until
   commit, translates the caret rectangle to parent coordinates and

@@ -132,3 +132,9 @@ double libinput_event_pointer_get_scroll_value_v120(struct libinput_event_pointe
   assert(axis == LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
   return EVENT(second);
 }
+
+uint64_t libinput_event_pointer_get_time_usec(struct libinput_event_pointer *event) {
+  return (uint64_t)libinput_event_pointer_get_time(event) * 1000;
+}
+double libinput_event_pointer_get_dx_unaccelerated(struct libinput_event_pointer *event) { return EVENT(first); }
+double libinput_event_pointer_get_dy_unaccelerated(struct libinput_event_pointer *event) { return EVENT(second); }

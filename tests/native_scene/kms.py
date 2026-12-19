@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from seat import Observer
+from seat import Observer, exercise_constraints
 from desktop import disable_clock
 
 HERE = Path(__file__).resolve().parent
@@ -324,6 +324,17 @@ def run(binary, directory, scenario, driver):
         if scenario == "input":
             client = Observer(launch([OUT / "native-scene/client", "inset"], env=env))
             display.check_input(client, source, commands, front, arrow_color)
+            client.process.terminate()
+            client.process.wait(timeout=5)
+            pointer = Observer(launch([driver.parent / "pointer/constraints-client"], env=env))
+            pointer.expect("ready")
+            _, width, height = pointer.expect("configure").split()
+            pointer.expect("enter main")
+            exercise_constraints(pointer, int(width) // 10, int(height) // 10,
+                                 lambda dx, dy: source.sendall(struct.pack("=iii", ord("m"), dx, dy)))
+            pointer.process.stdin.close()
+            assert pointer.process.wait(timeout=5) == 0
+            display.settle(front)
             server.terminate()
             assert server.wait(timeout=6) == 0
         elif scenario == "flip":
@@ -344,6 +355,10 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         build_client(tmp)
+        from pointer_constraints import compile_client
+        pointer_dir = tmp / "pointer"
+        pointer_dir.mkdir()
+        compile_client(pointer_dir)
         driver = tmp / "kms_fixture.so"
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,

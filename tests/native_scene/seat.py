@@ -196,3 +196,50 @@ def exercise_grabs(ipc, identity, window, root, launch, display, work=None):
     window.process.terminate()
     window.process.wait(timeout=5)
     print("Native grabs passed: move, Escape, constrained top-left resize and final configure")
+
+
+def exercise_constraints(peer, x, y, move, position=None):
+    from desktop_zoom import wait_for
+
+    def command(value, event=None):
+        start = len(peer.events)
+        peer.process.stdin.write(value + "\n")
+        peer.process.stdin.flush()
+        peer.expect("ack " + value)
+        if event and not any(line.startswith(event) for line in peer.events[start:]):
+            peer.expect(event)
+
+    def nudge(dx, dy):
+        move(dx, dy)
+        peer.expect(f"relative {dx:.3f} {dy:.3f} {dx:.3f} {dy:.3f}")
+
+    command("relative")
+    nudge(7, -3)
+    command(f"warp main {x} {y}")
+    if position:
+        wait_for(lambda: position() == (x, y), "client warp did not reach the parent")
+    command("lock persistent", "locked")
+    start = len(peer.events)
+    nudge(40, 25)
+    command("sync")
+    assert not any(line.startswith("motion ") for line in peer.events[start:])
+    if position:
+        assert position() == (x, y), position()
+    command(f"hint {x + 1} {y + 1}")
+    command("unlock")
+    if position:
+        wait_for(lambda: position() == (x + 1, y + 1), "unlock did not apply its committed hint")
+    command(f"confine oneshot {x} {y} 12 10", "confined")
+    nudge(35, 30)
+    command("sync")
+    px, py = position() if position else tuple(float(v) for v in next(
+        line for line in reversed(peer.events) if line.startswith("motion ")).split()[1:])
+    assert x <= px <= x + 12 and y <= py <= y + 10, (px, py)
+    command("unconfine")
+    nudge(20, 20)
+    if position:
+        wait_for(lambda: position()[0] > x + 12, "confinement survived destruction")
+    else:
+        command("sync")
+        last = next(line for line in reversed(peer.events) if line.startswith("motion "))
+        assert float(last.split()[1]) > x + 12, last

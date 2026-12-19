@@ -48,11 +48,24 @@ void ready(struct server *server);
 void repaint(struct server *server);
 int run_server(const char *socket, const struct native_output *backend);
 
+// Region and position hints travel with the commit that captures them.
+struct pointer_rules {
+  unsigned refs;
+  uint64_t generation;
+  bool limited, hint;
+  wl_fixed_t x, y;
+  pixman_region32_t region;
+};
+
+struct pointer_rules *rules_ref(struct pointer_rules *);
+void rules_drop(struct pointer_rules *);
+
 // A synchronized commit owns all the state it captured, including the
 // child updates that were queued at the time of that commit.
 struct update {
   struct wl_list frames, placements, feedback, queue;
   struct surface *owner;
+  struct pointer_rules *rules;
   struct window_state window;
   int32_t dx, dy;
   bool attached;
@@ -114,6 +127,9 @@ struct surface {
   uint32_t opacity, pending_opacity;
   struct surface_layout view;
   bool geometry_dirty;
+  struct constraint *constraint;
+  uint64_t constraint_generation;
+  struct pointer_rules *pointer_rules, *pending_rules;
   pixman_region32_t input, pending_input;
   bool limited, pending_limited;
 };

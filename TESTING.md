@@ -252,7 +252,9 @@ checks colors after switching buffer types, changing opacity and resizing.
 It also drives RediWM Video with a silent generated clip and compares paused
 frames before and after seeking with FFmpeg's reference pixels. It times
 two seconds of playback and checks that the frame stays put after pause.
-The desktop transfer fixture drags a URI list onto a raw Wayland receiver.
+The pointer fixture requests relative motion, warps, a persistent lock,
+a committed position hint and a one-shot confinement. It also runs against
+the simulated libinput seat as part of the KMS test. The desktop transfer fixture drags a URI list onto a raw Wayland receiver.
 It checks Escape, drag icon pixels, offer negotiation, pipe contents and
 completion. The production presentation-time probe compares paired feedback, discarded
 submissions, clock and output identity and manager lifetime. It covers native

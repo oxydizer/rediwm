@@ -46,7 +46,9 @@ $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
 $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
-$(protocol_objects) $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o $(out)/text-input.o: $(out)/%.o: $(out)/%.c
+pointer_protocols := pointer-constraints relative-pointer pointer-warp
+pointer_objects := $(addprefix $(out)/,$(addsuffix .o,$(pointer_protocols)))
+$(protocol_objects) $(pointer_objects) $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o $(out)/text-input.o: $(out)/%.o: $(out)/%.c
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags wayland-server) -c $< -o $@
 
 $(out):
@@ -61,6 +63,9 @@ endef
 $(eval $(call protocol,syncobj,$(protocols)/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml))
 $(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
+$(eval $(call protocol,pointer-constraints,$(protocols)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml))
+$(eval $(call protocol,relative-pointer,$(protocols)/unstable/relative-pointer/relative-pointer-unstable-v1.xml))
+$(eval $(call protocol,pointer-warp,$(protocols)/staging/pointer-warp/pointer-warp-v1.xml))
 $(eval $(call protocol,text-input,$(protocols)/unstable/text-input/text-input-unstable-v3.xml))
 $(eval $(call protocol,xdg-activation,$(protocols)/staging/xdg-activation/xdg-activation-v1.xml))
 $(eval $(call protocol,xdg-dialog,$(protocols)/staging/xdg-dialog/xdg-dialog-v1.xml))
@@ -75,10 +80,11 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_sources := $(out)/nested.o $(out)/seat.o $(out)/seat_scroll.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/activation.o $(out)/text_input.o
+nested_sources := $(out)/nested.o $(out)/seat.o $(out)/seat_scroll.o $(out)/pointer.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/activation.o $(out)/text_input.o
 $(out)/activation.o: $(out)/xdg-activation-server.h
 $(out)/text_input.o: $(out)/text-input-server.h $(out)/text-input-client.h
-nested_objects := $(nested_sources) $(out)/text-input.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
+$(out)/pointer.o: seat_internal.h $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h)
+nested_objects := $(nested_sources) $(pointer_objects) $(out)/text-input.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
 $(out)/clipboard.o $(out)/drag.o $(out)/seat.o: drag.h
 $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 .PHONY: nested
@@ -90,12 +96,12 @@ $(out)/rediwm-native-nested: ../native_nested.zig ../platform/login_io.zig ../na
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/seat.o $(out)/seat_scroll.o: seat_internal.h
 $(out)/nested.o: $(out)/presentation-protocol-client.h
-$(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h text_input.h activation.h clipboard.h cursor.h touch.h Makefile
+$(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 ifeq ($(kms),1)
 kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o
-$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h server.h $(node_headers) ../surface_layout.h seat.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
+$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat libinput libudev xkbcommon wayland-client) -c $< -o $@
 endif
 

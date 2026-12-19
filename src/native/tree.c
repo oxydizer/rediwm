@@ -121,6 +121,17 @@ static void drop_placement(struct placement *position) {
   free(position);
 }
 
+struct pointer_rules *rules_ref(struct pointer_rules *rules) {
+  if (rules) rules->refs++;
+  return rules;
+}
+
+void rules_drop(struct pointer_rules *rules) {
+  if (!rules || --rules->refs) return;
+  pixman_region32_fini(&rules->region);
+  free(rules);
+}
+
 static void discard(struct update *update) {
   if (!update) return;
   struct placement *position, *next;
@@ -128,6 +139,7 @@ static void discard(struct update *update) {
   discard_frames(&update->frames);
   discard_feedback(&update->feedback);
   if (update->image) pixman_image_unref(update->image);
+  rules_drop(update->rules);
   pixman_region32_fini(&update->input);
   free(update);
 }
@@ -196,6 +208,10 @@ static bool apply(struct surface *surface, struct update *update) {
   apply_opacity(surface, update->opacity);
   if (dirty && surface->cursor_commit)
     surface->cursor_commit(surface, update->attached ? update->dx : 0, update->attached ? update->dy : 0);
+  if (update->rules && surface->constraint && update->rules->generation == surface->constraint_generation) {
+    rules_drop(surface->pointer_rules);
+    surface->pointer_rules = rules_ref(update->rules);
+  }
   surface->limited = update->limited;
   pixman_region32_fini(&surface->input);
   surface->input = update->input;
@@ -291,6 +307,7 @@ void tree_commit(struct surface *surface, bool dirty) {
   wl_list_init(&update->placements);
   pixman_region32_init(&update->input);
   update->owner = surface;
+  update->rules = rules_ref(surface->pending_rules);
   update->window = surface->pending_window;
   surface->pending_window.ack = (struct window_configure){0};
   update->attached = surface->attached;

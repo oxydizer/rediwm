@@ -79,6 +79,7 @@ static void hover(struct seat *seat, struct surface *target) {
 void seat_begin_drag(struct seat *seat) {
   seat->press_serial = 0;
   hover(seat, NULL);
+  pointer_sync(seat);
 }
 
 static void send_modifiers(struct seat *seat, struct wl_resource *resource, uint32_t event) {
@@ -116,7 +117,10 @@ static void focus(struct seat *seat, struct surface *target) {
       desktop_changed(seat->server);
     }
   }
-  if (seat->focus == target) return text_sync(seat);
+  if (seat->focus == target) {
+    pointer_sync(seat);
+    return text_sync(seat);
+  }
   struct wl_resource *resource;
   uint32_t leave = serial(seat), enter = serial(seat);
   wl_resource_for_each(resource, &seat->keyboards)
@@ -127,6 +131,7 @@ static void focus(struct seat *seat, struct surface *target) {
   window_focus(seat->server, target);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);
+  pointer_sync(seat);
   text_sync(seat);
 }
 
@@ -246,6 +251,7 @@ static void begin_grab(struct surface *surface, struct wl_resource *binding, uin
   seat->press_serial = 0;
   seat->grab = (struct grab){.target = surface, .initial = box, .edges = edges};
   hover(seat, NULL);
+  pointer_sync(seat);
   window_raise(surface);
   if (edges) repaint(surface->server);
   drag(seat);
@@ -278,12 +284,14 @@ void seat_leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
   seat->panel_grab = seat->panel_hover = false;
   desktop_panel_motion(seat->server, 0, 0, false);
   hover(seat, NULL);
+  pointer_sync(seat);
   desktop_motion(seat->server, 0, 0, false);
 }
 
 void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
   if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
+  if (!pointer_constrain(seat, &x, &y)) return;
   int dx = wl_fixed_to_int(x) - wl_fixed_to_int(seat->x);
   int dy = wl_fixed_to_int(y) - wl_fixed_to_int(seat->y);
   seat->x = x;
@@ -588,6 +596,7 @@ static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
 }
 
 void seat_capabilities(struct seat *seat, uint32_t flags) {
+  pointer_sync(seat);
   seat->capabilities = flags;
   seat->observed |= seat->capabilities;
   struct wl_resource *resource;
@@ -683,6 +692,7 @@ bool seat_init(struct server *server) {
   seat->cursor.server = server;
   seat->touch.server = server;
   wl_list_init(&seat->touch.devices);
+  wl_list_init(&seat->protocols.receivers);
   wl_list_init(&seat->text.inputs);
   seat->keymap = -1;
   wl_array_init(&seat->keys);
@@ -703,6 +713,7 @@ void seat_finish(struct seat *seat) {
   seat->hover = seat->focus = seat->selected = NULL; // Child resources have already been destroyed.
   seat_remove_parent(seat, seat->name);
   if (seat->keymap >= 0) close(seat->keymap);
+  pointer_finish(seat);
   text_finish(seat);
   cursor_finish(&seat->cursor);
   wl_array_release(&seat->keys);

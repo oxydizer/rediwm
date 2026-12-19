@@ -6,6 +6,7 @@
 #include "text_input.h"
 #include "clipboard.h"
 #include "activation.h"
+#include "pointer.h"
 
 enum { INPUT_HISTORY = 32 };
 struct grab {
@@ -36,6 +37,7 @@ struct seat {
   struct wl_array keys;
   struct clipboard clipboard;
   struct activation activation;
+  struct pointer_protocols protocols;
   struct cursor cursor;
   struct touch touch;
   struct text_relay text;
