@@ -278,7 +278,7 @@ draw used that exact snapshot. A missed intermediate replacement, a
 change of layout or a resampled image damages the whole affected draw.
 Imported DMA-BUF storage is never inspected for CPU differences.
 
-GLES and Vulkan read back only this rectangle. The Vulkan render target
+CPU-backed GLES and Vulkan outputs read back only this rectangle. The Vulkan render target
 can discard everything else because those pixels survive in the CPU
 image. Output reconfiguration, missing history or a failed GPU pass
 requires a full repaint. Separated updates can still damage the space
@@ -288,7 +288,7 @@ between them. Headless publication still writes a complete snapshot.
 
 `make -C src/native gles` builds both executables in
 `zig-out/native-gles/`. Use the same private socket arguments as above.
-This variant adds EGL, GLESv2, libdrm, the stable linux-dmabuf XML,
+This variant adds EGL, GLESv2, libdrm, GBM, the stable linux-dmabuf XML,
 staging linux-drm-syncobj XML and Python 3 for the shared shader generator.
 It defaults to a private surfaceless EGL display and logs the GL renderer.
 On a multi-GPU system set `REDIWM_RENDER_DRM_DEVICE` to the desired
@@ -305,8 +305,16 @@ The native GL path uses RediWM's shaped shader, compiler and uniform cache.
 It uploads each owned SHM image once, draws the committed stack with the
 same crop and sampling transform as Pixman, and updates the ARGB frame
 for the snapshot, parent SHM buffer or KMS scanout buffer. It requires little-endian BGRA
-texture uploads. Output still goes through readback and a copy. Physical
-presentation still requires hardware qualification.
+texture uploads. Physical presentation still requires hardware qualification.
+
+Nested GLES binds the parent linux-dmabuf v3 modifier list and allocates
+XRGB8888 targets on the EGL render node. It renders into a released GBM
+buffer after the parent confirms import. Each target accumulates damage
+until reuse. Capture, lock, unavailable slots and failed imports use SHM.
+Changing paths reconstructs the destination before publication. A parent
+frame callback paces interactive motion while input still follows each
+layout update. The native C archive inherits optimization from the Zig
+build mode unless an explicit CFLAGS optimization overrides it.
 
 When EGL reports a DRM render node and sampling modifiers, the GLES
 executables expose linux-dmabuf v4. Default and surface feedback identify
@@ -314,7 +322,7 @@ that device. Supported layouts are the driver's 2D texture modifiers for
 ARGB8888, XRGB8888, ABGR8888 and XBGR8888. A DMA-BUF is imported as an
 EGLImage and retained as a texture. Unlike copied SHM buffers, it is
 released only after the applied and cached surface states stop using it.
-The last output readback completes sampling before reuse. The renderer
+Readback or a GLES finish on direct output completes sampling before reuse. The renderer
 makes no direct scanout claim.
 
 With DRM timeline and eventfd support on the same render node, the server

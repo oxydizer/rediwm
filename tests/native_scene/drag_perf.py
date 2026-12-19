@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from PIL import Image, ImageChops
+import readback
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop_zoom import wait_for
@@ -48,7 +49,8 @@ def run(args, probe, hook, binary, size, rate, root, stack):
     else:
         inner = root
         socket = root / "native-inner"
-        child = start([binary, display.name, socket.name], "child", inner)
+        extra = {"LD_PRELOAD": readback.build(root)} if args.require_direct else {}
+        child = start([binary, display.name, socket.name], "child", inner, **extra)
     window, = wait_for(ipc.get_windows, "Expected one nested desktop")
     key = window["id"]
     ipc.fullscreen(key)
@@ -99,6 +101,8 @@ def run(args, probe, hook, binary, size, rate, root, stack):
     initial = move(0)
     wait_for(lambda: bounds() == initial, "Move request ignored")
     ipc.action("reset_performance_stats")
+    trace = root / "child"
+    offset = trace.stat().st_size
     before, outer = cpu_seconds(child), cpu_seconds(parent)
     start_time = time.monotonic()
     for index in range(1, rate * args.seconds + 1):
@@ -109,6 +113,11 @@ def run(args, probe, hook, binary, size, rate, root, stack):
     elapsed = time.monotonic() - start_time
     cpu = (cpu_seconds(child) - before) * 100 / elapsed
     parent_cpu = (cpu_seconds(parent) - outer) * 100 / elapsed
+    if args.require_direct and binary != args.normal:
+        log = trace.read_bytes()
+        assert b"native nested DMA-BUF output" in log[:offset], "No direct GLES frame before drag"
+        assert b"readback gles" in log[:offset], "Readback probe missed startup"
+        assert b"readback gles" not in log[offset:], "GLES readback during drag"
     stats = ipc.get_perf()
     assert not stats["output_failed_commits"] and stats["output_commits"] > 1, stats
     assert client.poll() is None and bounds() == expected, "Drag lost its final position"
@@ -141,6 +150,8 @@ def main():
     parser.add_argument("--seconds", type=int, default=5)
     parser.add_argument("--idle", type=int, default=3)
     parser.add_argument("--presentation", action="store_true")
+    parser.add_argument("--require-direct", action="store_true",
+                        help="Require native GLES DMA-BUF output and no readback during the drag")
     args = parser.parse_args()
     if min(args.seconds, args.idle, *args.rates) <= 0:
         parser.error("Durations and motion rates must be positive")

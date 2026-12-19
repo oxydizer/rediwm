@@ -26,6 +26,7 @@ struct dma_formats {
   PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bind;
   struct timeline_manager *timelines;
   dev_t device;
+  const char *node;
   struct wl_array pairs, indices;
   int table;
 };
@@ -68,7 +69,7 @@ static void release_image(pixman_image_t *image, void *data) {
   struct dma_buffer *buffer = texture->buffer;
   timeline_release(texture->wait);
   free(texture);
-  // Output readback has completed all texture reads before a replacement
+  // Output rendering has completed all texture reads before a replacement
   // can drop the last reference. A destroyed wl_buffer gets no event.
   if (--buffer->attachments == 0 && buffer->resource && buffer->implicit_release) {
     wl_buffer_send_release(buffer->resource);
@@ -168,6 +169,22 @@ static GLuint import_texture(struct params *params, int width, int height, uint3
     return 0;
   }
   return texture;
+}
+
+const char *dma_node(struct dma_formats *formats) {
+  return formats ? formats->node : NULL;
+}
+
+GLuint dma_target(struct dma_formats *formats, int width, int height, uint64_t modifier,
+                  unsigned planes, const int *fd, const uint32_t *offset, const uint32_t *stride) {
+  if (!formats || !planes || planes > SCENE_DMA_PLANES) return 0;
+  struct params params = {.formats = formats, .modifier = modifier, .planes = planes};
+  for (unsigned i = 0; i < planes; i++) {
+    params.fd[i] = fd[i];
+    params.offset[i] = offset[i];
+    params.stride[i] = stride[i];
+  }
+  return import_texture(&params, width, height, DRM_FORMAT_XRGB8888);
 }
 
 static void create_buffer(struct wl_client *client, struct wl_resource *resource, uint32_t id,
@@ -353,6 +370,7 @@ static bool init_formats(struct dma_formats *formats, struct server *server) {
   const char *path = render_node((EGLDeviceEXT)device, &info);
   if (!path) return false;
   formats->device = info.st_rdev;
+  formats->node = path;
   const uint32_t rgb[] = {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888};
   for (size_t i = 0; i < sizeof rgb / sizeof *rgb; i++)
     if (!collect(formats, modifiers, rgb[i])) return false;

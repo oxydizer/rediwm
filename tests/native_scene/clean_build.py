@@ -11,13 +11,13 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADERS = """glibc linux-api-headers wayland pixman libffi libglvnd libdrm seatd libinput systemd-libs
+HEADERS = """glibc linux-api-headers wayland pixman libffi libglvnd libdrm mesa seatd libinput systemd-libs
 wayland-protocols cairo fontconfig freetype2 glib2 glib2-devel gdk-pixbuf2
 harfbuzz libjpeg-turbo libpng librsvg libwebp libxkbcommon libx11 xorgproto
 zlib libxcb libxau pam vulkan-headers ffmpeg libva pango poppler-glib poppler readline libarchive fribidi""".split()
 TOOLS = """cc gcc as ld ar ranlib zig python3 bash sh make pkg-config
 wayland-scanner wayland-info mkdir readelf env patch fc-cache""".split()
-LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm seat input udev rsvg-2
+LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm gbm seat input udev rsvg-2
 gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp
 gio-2.0 gobject-2.0 glib-2.0 xcb xcb-composite xcb-xfixes Xau archive avformat avcodec avutil swscale swresample
 va va-drm pam vulkan poppler-glib readline pango-1.0 pangocairo-1.0""".split()

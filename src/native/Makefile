@@ -23,7 +23,7 @@ protocol_objects += $(out)/xwayland-shell.o
 $(out)/xwm.o: $(out)/xwayland-shell-server.h desktop.h
 endif
 ifeq ($(renderer),gles)
-libs += egl glesv2 libdrm
+libs += egl glesv2 libdrm gbm
 native_objects += $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/sync.o: $(out)/syncobj-server.h
@@ -127,6 +127,10 @@ nested_sources := $(out)/nested.o $(out)/seat.o $(out)/seat_serial.o $(out)/idle
 $(out)/activation.o: $(out)/xdg-activation-server.h
 $(out)/text_input.o: $(out)/text-input-server.h $(out)/text-input-client.h
 $(out)/pointer.o: seat_internal.h $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h)
+ifeq ($(renderer),gles)
+nested_sources += $(out)/nested_dma.o
+$(out)/nested_dma.o $(out)/nested.o: nested_dma.h gles.h dmabuf.h $(out)/linux-dmabuf-client.h
+endif
 nested_objects := $(nested_sources) $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/text-input.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
 $(out)/clipboard.o $(out)/drag.o $(out)/seat.o: drag.h
 $(out)/clipboard.o: $(out)/primary-selection-server.h

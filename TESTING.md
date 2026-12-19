@@ -384,7 +384,9 @@ The default sweep moves a static 640×400 surface at 60, 120, 240 and
 1000 motions per second on 1080p and 4K outputs. Use `--rates 120` and
 `--sizes 1280x720` for a short run. CPU percentages count one core as
 100%. Check elapsed time against the requested duration plus 80 ms of
-drain time and compare parent commits alongside CPU. A separate paced
+drain time and compare parent commits alongside CPU. For GLES with a
+compatible parent, add `--require-direct` to verify that DMA-BUF output
+starts and the drag causes no GLES readback. A separate paced
 client reports discarded commits and p95 commit-to-presentation time
 with `--presentation`. Headless timings measure the nested pipeline only.
 Repeat runs on an otherwise idle system before comparing results.

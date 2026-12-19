@@ -128,7 +128,8 @@ static void render(void *data) {
   wl_list_for_each(surface, &server->surfaces, link)
     if (!surface->visual.visible_outputs && !wl_list_empty(&surface->feedback)) discard_feedback(&surface->feedback);
   server->damage = frame_damage(server);
-  if (server->damage.width) {
+  bool direct = server->render_direct && server->render_direct(server);
+  if (!direct && server->damage.width) {
 #ifdef REDIWM_NATIVE_GLES
     if (!gles_frame(server))
 #elif defined(REDIWM_NATIVE_VULKAN)

@@ -10,6 +10,7 @@
 #include "seat.h"
 #ifdef REDIWM_NATIVE_GLES
 #include "dmabuf.h"
+#include "nested_dma.h"
 #endif
 #include "desktop.h"
 #include "xdg-client.h"
@@ -50,6 +51,9 @@ struct nested {
   struct xdg_surface *role;
   struct xdg_toplevel *top;
   struct slot slots[2], *submitted;
+  struct nested_dma *dma;
+  struct wl_buffer *direct;
+  bool gpu_current;
   int width, height;
   bool configured, dirty, closed, deferred;
 };
@@ -226,6 +230,62 @@ static bool pending_feedback(struct server *server) {
   return false;
 }
 
+static bool commit_buffer(struct server *server, struct wl_buffer *buffer, struct rediwm_snap damage) {
+  struct nested *nested = server->backend->data;
+  if ((server->frame_pending || interactive(nested)) && !nested->frame && !arm_frame(server)) return false;
+  if (!submit_feedback(server)) return false;
+  wl_surface_attach(nested->surface, buffer, 0, 0);
+  if (nested->viewport && nested->layout_changed)
+    wp_viewport_set_destination(nested->viewport, server->logical.width, server->logical.height);
+  nested->layout_changed = false;
+  if (wl_surface_get_version(nested->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
+    wl_surface_damage_buffer(nested->surface, damage.x, damage.y, damage.width, damage.height);
+  else if (server->heads[0].mode.scale == SCALE_UNIT)
+    wl_surface_damage(nested->surface, damage.x, damage.y, damage.width, damage.height);
+  else
+    wl_surface_damage(nested->surface, 0, 0, server->logical.width, server->logical.height);
+  wl_surface_commit(nested->surface);
+  return true;
+}
+
+static bool needs_submission(struct server *server) {
+  return lock_ticket(server) || capture_requested(server, 0) || pending_feedback(server) || pacing_ticket(server, 0);
+}
+
+#ifdef REDIWM_NATIVE_GLES
+static bool render_direct(struct server *server) {
+  struct nested *nested = server->backend->data;
+  if (!nested->dma || !nested->configured || nested->closed) return false;
+  if (!server->damage.width && !server->locker && !nested->layout_changed && !needs_submission(server))
+    return nested->gpu_current;
+
+  // A path switch invalidates the other path's retained pixels, including
+  // on a capture request with no new scene damage.
+  if (server->damage.width && !server->locker && !capture_requested(server, 0)) {
+    struct rediwm_snap damage = server->damage;
+    if (!nested->gpu_current || nested->layout_changed) server->damage = full_frame(server);
+    nested->direct = nested_dma_draw(nested->dma, server);
+    if (nested->direct) {
+      // Repairing an entire new target does not change what the parent
+      // already displays. Include any SHM updates still awaiting release.
+      if (!nested->layout_changed && nested->submitted) {
+        server->damage = damage;
+        damage_include(&server->damage, nested->submitted->repair);
+      }
+      nested->submitted = NULL;
+      nested->gpu_current = true;
+      return true;
+    }
+    server->damage = damage;
+  }
+  if (nested->gpu_current) {
+    server->damage = full_frame(server);
+    nested->gpu_current = false;
+  }
+  return false;
+}
+#endif
+
 static bool present(struct server *server) {
   struct nested *nested = server->backend->data;
   if (nested->closed || !nested->configured) return true;
@@ -233,6 +293,15 @@ static bool present(struct server *server) {
   // Register callbacks on this submission. A second empty commit can
   // supersede the parent's pending presentation feedback.
   schedule_callbacks(server);
+  if (nested->gpu_current) {
+    nested->dirty = false;
+    struct wl_buffer *buffer = nested->direct;
+    nested->direct = NULL;
+    if (buffer) {
+      if (!commit_buffer(server, buffer, server->damage)) return false;
+    } else if (server->frame_pending && !request_frame(server)) return false;
+    return flush(nested);
+  }
   int width = pixman_image_get_width(server->output);
   int height = pixman_image_get_height(server->output);
   const size_t count = sizeof nested->slots / sizeof *nested->slots;
@@ -254,7 +323,7 @@ static bool present(struct server *server) {
     if (!damage.width) {
       // A feedback request still needs a presentation opportunity even
       // when the client attached a new buffer with identical pixels.
-      if (!lock_ticket(server) && !capture_requested(server, 0) && !pending_feedback(server) && !pacing_ticket(server, 0)) {
+      if (!needs_submission(server)) {
         nested->submitted->repair = (struct rediwm_snap){0};
         nested->dirty = false;
         if (server->frame_pending && !request_frame(server)) return false;
@@ -279,20 +348,8 @@ static bool present(struct server *server) {
     slot->repair = (struct rediwm_snap){0};
     slot->busy = true;
     nested->dirty = false;
-    if ((server->frame_pending || interactive(nested)) && !nested->frame && !arm_frame(server)) return false;
-    if (!submit_feedback(server)) return false;
-    wl_surface_attach(nested->surface, slot->buffer, 0, 0);
-    if (nested->viewport && nested->layout_changed)
-      wp_viewport_set_destination(nested->viewport, server->logical.width, server->logical.height);
-    nested->layout_changed = false;
-    if (wl_surface_get_version(nested->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
-      wl_surface_damage_buffer(nested->surface, damage.x, damage.y, damage.width, damage.height);
-    else if (server->heads[0].mode.scale == SCALE_UNIT)
-      wl_surface_damage(nested->surface, damage.x, damage.y, damage.width, damage.height);
-    else
-      wl_surface_damage(nested->surface, 0, 0, server->logical.width, server->logical.height);
     nested->submitted = slot;
-    wl_surface_commit(nested->surface);
+    if (!commit_buffer(server, slot->buffer, damage)) return false;
     break;
   }
   // Both busy: the Pixman image keeps the latest frame until release.
@@ -428,6 +485,10 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   struct nested *nested = data;
   static const struct xdg_wm_base_listener listener = {.ping = ping};
   if (nested->host) nested->host->bind(nested->host->context, registry, name, interface, version);
+#ifdef REDIWM_NATIVE_GLES
+  if (!nested->dma && version >= 3 && !strcmp(interface, "zwp_linux_dmabuf_v1"))
+    nested->dma = nested_dma_bind(registry, name);
+#endif
   if (!nested->presentation && !strcmp(interface, "wp_presentation")) {
     static const struct wp_presentation_listener timing = {.clock_id = clock_id};
     nested->presentation = wl_registry_bind(registry, name, &wp_presentation_interface, version < 2 ? version : 2);
@@ -519,6 +580,9 @@ static bool start(struct server *server) {
   server->publish = present;
   server->request_frame = request_frame;
   server->defer_render = defer_render;
+#ifdef REDIWM_NATIVE_GLES
+  server->render_direct = render_direct;
+#endif
   bool initialized = seat_init(server);
   nested->seat = server->seat;
   if (!initialized) return false;
@@ -559,6 +623,9 @@ static void finish(struct server *server) {
   if (nested->surface) wl_surface_destroy(nested->surface);
   for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++)
     discard(&nested->slots[i]);
+#ifdef REDIWM_NATIVE_GLES
+  nested_dma_finish(nested->dma);
+#endif
   if (nested->shell) xdg_wm_base_destroy(nested->shell);
   if (nested->shm) wl_shm_destroy(nested->shm);
   if (nested->compositor) wl_compositor_destroy(nested->compositor);

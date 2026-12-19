@@ -1,5 +1,5 @@
 // EGL owns a private offscreen context in the opt-in native executable.
-// Surface storage and the final readback remain shared with the Pixman path.
+// Nested output can render into a parent-imported texture instead of reading pixels back.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -112,7 +112,6 @@ static bool resize(struct graphics *graphics, int width, int height) {
   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
   graphics->width = width;
   graphics->height = height;
-  glViewport(0, 0, width, height);
   return true;
 }
 
@@ -225,12 +224,13 @@ bool gles_materialize(pixman_image_t *image) {
   return true;
 }
 
-bool gles_frame(struct server *server) {
+struct dma_formats *gles_formats(struct graphics *graphics) {
+  return graphics && !graphics->disabled ? graphics->formats : NULL;
+}
+
+static bool draw_area(struct server *server, struct rediwm_snap area) {
   struct graphics *graphics = server->graphics;
-  if (!graphics || graphics->disabled) return false;
-  int width = pixman_image_get_width(server->output), height = pixman_image_get_height(server->output);
-  if (!resize(graphics, width, height)) goto failed;
-  struct rediwm_snap area = server->damage;
+  glViewport(0, 0, graphics->width, graphics->height);
   glEnable(GL_SCISSOR_TEST);
   glScissor(area.x, area.y, area.width, area.height);
   glClearColor(0, 0, 0, 1);
@@ -241,7 +241,35 @@ bool gles_frame(struct server *server) {
   }
 
   glDisable(GL_SCISSOR_TEST);
-  if (read_pixels(server->output, area, graphics)) return true;
+  return glGetError() == GL_NO_ERROR;
+failed:
+  glDisable(GL_SCISSOR_TEST);
+  return false;
+}
+
+bool gles_target_frame(struct server *server, GLuint texture, struct rediwm_snap repair) {
+  struct graphics *graphics = server->graphics;
+  if (!gles_formats(graphics)) return false;
+  // The private color buffer is stale after a direct frame. Reset its
+  // extent so the next CPU-backed frame recreates the attachment.
+  graphics->width = pixman_image_get_width(server->output);
+  graphics->height = pixman_image_get_height(server->output);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+  bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+            draw_area(server, repair);
+  // Client DMA-BUF release points can be signaled as soon as we return.
+  glFinish();
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+  graphics->width = graphics->height = 0;
+  return glGetError() == GL_NO_ERROR && ok;
+}
+
+bool gles_frame(struct server *server) {
+  struct graphics *graphics = server->graphics;
+  if (!graphics || graphics->disabled) return false;
+  int width = pixman_image_get_width(server->output), height = pixman_image_get_height(server->output);
+  if (!resize(graphics, width, height)) goto failed;
+  if (draw_area(server, server->damage) && read_pixels(server->output, server->damage, graphics)) return true;
 failed:
   glDisable(GL_SCISSOR_TEST);
   server->damage = full_frame(server);

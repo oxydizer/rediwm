@@ -85,11 +85,11 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     }
     if (renderer == .gles) {
         for ([_][]const u8{
-            "native/gles.c",        "native/gles.h", "native/dmabuf.c",   "native/dmabuf.h",
-            "native/sync.c",        "native/sync.h", "scene_dma_image.h", "scene_program_build.h",
-            "scene_pass_uniform.h",
+            "native/gles.c",        "native/gles.h",       "native/dmabuf.c",     "native/dmabuf.h",
+            "native/sync.c",        "native/sync.h",       "scene_dma_image.h",   "scene_program_build.h",
+            "scene_pass_uniform.h", "native/nested_dma.c", "native/nested_dma.h",
         }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
-        inline for (.{ "egl", "glesv2", "libdrm" }) |lib| module.linkSystemLibrary(lib, .{});
+        inline for (.{ "egl", "glesv2", "libdrm", "gbm" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     if (xwayland) {
         archive.addArg("xwayland=1");
