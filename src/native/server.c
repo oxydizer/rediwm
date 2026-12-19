@@ -120,6 +120,7 @@ static bool publish(struct server *server) {
 static void render(void *data) {
   struct server *server = data;
   server->render_idle = NULL;
+  if (server->defer_render && server->defer_render(server)) return;
   if (server->failed || !server->publish) return;
   // Intermediate layouts within this dispatch may briefly hide a window.
   // Only discard feedback once its committed image really misses a frame.

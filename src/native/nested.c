@@ -51,7 +51,7 @@ struct nested {
   struct xdg_toplevel *top;
   struct slot slots[2], *submitted;
   int width, height;
-  bool configured, dirty, closed;
+  bool configured, dirty, closed, deferred;
 };
 
 static void discard(struct slot *slot) {
@@ -102,11 +102,29 @@ static bool flush(struct nested *nested) {
   return wl_event_source_fd_update(nested->source, mask) == 0;
 }
 
+// Keep picking and focus current on every motion. Only the latest layout
+// needs rendering when the parent can take another interactive frame.
+static bool interactive(struct nested *nested) {
+  return nested->seat->grab.target || nested->seat->transfer || nested->seat->desktop_grab;
+}
+
+static bool defer_render(struct server *server) {
+  struct nested *nested = server->backend->data;
+  nested->deferred = nested->frame && interactive(nested) && !nested->layout_changed &&
+      !server->locker && !capture_requested(server, 0) && !pacing_ticket(server, 0);
+  return nested->deferred;
+}
+
 static void parent_tick(void *data, struct wl_callback *callback, uint32_t time) {
   struct server *server = data;
   struct nested *nested = server->backend->data;
   wl_callback_destroy(callback);
   nested->frame = NULL;
+  if (nested->deferred && !nested->closed) {
+    nested->deferred = false;
+    repaint(server);
+    return;
+  }
   // A blocked publication must reach the parent before we pace that client.
   if (!nested->dirty && !nested->closed && !server->render_idle) frame_ready(server);
 }
@@ -261,7 +279,7 @@ static bool present(struct server *server) {
     slot->repair = (struct rediwm_snap){0};
     slot->busy = true;
     nested->dirty = false;
-    if (server->frame_pending && !nested->frame && !arm_frame(server)) return false;
+    if ((server->frame_pending || interactive(nested)) && !nested->frame && !arm_frame(server)) return false;
     if (!submit_feedback(server)) return false;
     wl_surface_attach(nested->surface, slot->buffer, 0, 0);
     if (nested->viewport && nested->layout_changed)
@@ -500,6 +518,7 @@ static bool start(struct server *server) {
   nested->server = server;
   server->publish = present;
   server->request_frame = request_frame;
+  server->defer_render = defer_render;
   bool initialized = seat_init(server);
   nested->seat = server->seat;
   if (!initialized) return false;
