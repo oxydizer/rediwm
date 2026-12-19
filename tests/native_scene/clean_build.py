@@ -16,13 +16,13 @@ wayland-protocols cairo fontconfig freetype2 glib2 glib2-devel gdk-pixbuf2
 harfbuzz libjpeg-turbo libpng librsvg libwebp libxkbcommon libx11 xorgproto
 zlib libxcb libxau pam vulkan-headers ffmpeg libva pango poppler-glib poppler readline libarchive fribidi""".split()
 TOOLS = """cc gcc as ld ar ranlib zig python3 bash sh make pkg-config
-wayland-scanner wayland-info mkdir readelf env patch""".split()
+wayland-scanner wayland-info mkdir readelf env patch fc-cache""".split()
 LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm seat input udev rsvg-2
 gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp
 gio-2.0 gobject-2.0 glib-2.0 xcb xcb-composite xcb-xfixes Xau archive avformat avcodec avutil swscale swresample
 va va-drm pam vulkan poppler-glib readline pango-1.0 pangocairo-1.0""".split()
-TOOLCHAIN = """lib/zig lib/gcc lib/python3.* share/wayland-protocols share/wayland
-share/fonts share/xkeyboard-config-* share/X11/locale lib/glib-2.0 lib/*.o lib/libc_nonshared.a lib/libc.so lib/libm.so
+TOOLCHAIN = """lib/zig lib/gcc lib/gconv lib/python3.* share/wayland-protocols share/wayland
+share/fonts share/fontconfig share/poppler share/xkeyboard-config-* share/X11/locale lib/glib-2.0 lib/*.o lib/libc_nonshared.a lib/libc.so lib/libm.so
 lib/libmvec.so* lib/libpthread.a lib/libdl.a lib/libutil.a lib/libresolv.so*
 lib/libanl.a lib/librt.a lib/libgcc_s.so lib/libgcc_s.so.1 lib/libpthread.so.0
 lib/libunwind.so*""".split()
@@ -36,6 +36,7 @@ def sandbox(temp, package=None):
     command = ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv",
                "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
                "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/build",
+               "--dir", "/var/cache/fontconfig",
                "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
                "--symlink", "lib", "/usr/lib64", "--symlink", "usr/bin", "/bin"]
 
@@ -91,9 +92,12 @@ def verify(package=False):
     if subprocess.run(["pkg-config", "--exists", "wlroots-0.20"]).returncode == 0:
         raise RuntimeError("Found wlroots through pkg-config")
     if package:
+        # Sandboxed PDF has no writable font cache. Supply the same
+        # system cache generated when fonts are installed on Arch.
+        subprocess.run(["fc-cache", "--system-only"], check=True)
         verify_suite(PREFIX)
         subprocess.run(["make", "-C", "tests/native_scene", "smoke"], check=True)
-        for entry in ([], ["--session"]):
+        for entry in ([], ["--session", "--launchers"]):
             subprocess.run(["python3", "tests/native_scene/smoke.py", "zig-out/native-scene", "--nested",
                             "--desktop", PREFIX / "bin/rediwm-native-desktop", "--bundled", *entry], check=True)
         # Exercise input and a saved file with the actual archive binaries.

@@ -226,7 +226,11 @@ hardware GLES tests separately.
 To check a locally built Arch preview archive, run
 `python3 tests/native_scene/clean_build.py --archive PATH` with bsdtar
 and pactree installed. The [native build notes](docs/plans/native-headless.md)
-describe the private prefix and package checks.
+describe the private prefix and package checks. This runs all graphical
+desktop entries through the packaged supervisor. It uses the PDF viewer
+fixture, Python Cairo, a private Fontconfig cache and glibc conversion
+modules. The PDF sandbox stays enabled. The background audio player has
+no window and is outside the graphical launch check.
 
 **Opt-in native nested output.** Run `make -C tests/native_scene nested`
 to repeat the pixel checks through a separate native headless parent.

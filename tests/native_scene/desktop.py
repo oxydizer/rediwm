@@ -1,6 +1,7 @@
 """Exercise the shipped Desktop App in the independent nested process."""
 from array import array
 from pathlib import Path
+import shlex
 import sys
 import time
 
@@ -15,6 +16,32 @@ def disable_clock(root, env):
     settings = root / "bar.toml"
     settings.write_text('[compositor]\ntaskbar_items = ["left:start","left:windows","right:tray","right:battery","right:wifi","right:volume","-right:clock"]\n')
     env["REDIWM_CONFIG"] = str(settings)
+
+
+def launcher_commands(binary, root, wallpaper):
+    from pdf_viewer import generate_fixture_pdf
+
+    document = root / "sample.pdf"
+    generate_fixture_pdf(document)
+    args = {"rediwm-files": [root], "rediwm-images": [wallpaper], "rediwm-pdf": [document]}
+    entries = binary.parent.parent / "share/applications"
+    launched = set()
+    for entry in sorted(entries.glob("*.desktop")):
+        executable, = [line[5:] for line in entry.read_text().splitlines() if line.startswith("Exec=")]
+        program, *options = shlex.split(executable)
+        name = Path(program).name
+        # The audio service publishes MPRIS without a window.
+        if name == "rediwm-player":
+            continue
+        assert Path(program) == binary.with_name(name), entry
+        assert name not in launched, entry
+        launched.add(name)
+        assert options in ([], ["%f"], ["%F"]), (entry, options)
+        yield program, *args.get(name, [])
+    programs = set((binary.parent.parent / "programs").read_text().splitlines())
+    helpers = {"rediwm-native-desktop", "rediwm-native-session", "rediwm-player",
+               "rediwm-files-terminal", "rediwm-share-picker"}
+    assert launched == programs - helpers, (launched, programs - helpers)
 
 
 def check(binary, path, env, launch, send, expect):
@@ -80,14 +107,22 @@ def check(binary, path, env, launch, send, expect):
     if "--bundled" in sys.argv:
         # No outer compositor, host PATH launcher or test input is needed.
         # Observe the application through the independent parent's output.
-        for name in ("rediwm-calculator", "rediwm-editor"):
-            process = launch(str(binary.with_name(name)), None)
-            wait_for(painted, f"{name} did not paint over the wallpaper", timeout=6)
-            assert process.poll() is None, (name, process.returncode)
+        commands = [(str(binary.with_name(name)),) for name in ("rediwm-calculator", "rediwm-editor")]
+        if "--launchers" in sys.argv:
+            env.update(SHELL="/usr/bin/bash", REDIWM_FILES_DEVICES="0")
+            commands = launcher_commands(binary, root, wallpaper)
+        for program, *args in commands:
+            process = launch(program, None, *args)
+
+            def mapped():
+                assert process.poll() is None, (program, process.returncode)
+                return painted()
+
+            wait_for(mapped, f"{program} did not paint over the wallpaper", timeout=6)
             process.terminate()
             process.wait(timeout=5)
-            wait_for(lambda: exposed() == empty.tobytes(), f"{name} left stale pixels", timeout=5)
-        print("Bundled Calculator and Editor passed: native display, paint and disconnect")
+            wait_for(lambda: exposed() == empty.tobytes(), f"{program} left stale pixels", timeout=5)
+            print(f"Bundled {Path(program).name} passed: native display, paint and disconnect", flush=True)
     # Allow the chip removal and final child frame callback to reach the parent.
     time.sleep(0.15)
     before = path.stat()

@@ -76,9 +76,12 @@ No physical modesetting device was used.
 
 ## Arch package and FreeBSD compile checks
 
-The ReleaseSafe Arch preview at `3502cb7c` passed the private-prefix
+The ReleaseSafe Arch preview at `ad9859ee` passed the private-prefix
 checks above. Both entry points displayed the packaged Calculator and
-Editor without wlroots. With the isolated production parent, the extracted
+Editor without wlroots. The packaged supervisor also ran all 11 graphical
+desktop entries. The PDF case opened a fixture with its sandbox enabled.
+The launch check verifies painting and disconnect. It does not verify
+every application feature or the background audio service. With the isolated production parent, the extracted
 supervisor survived a locked crash and restored coverage on a new socket.
 The extracted desktop also passed accelerated GLX, Vulkan client pacing
 and render-node selection on this machine. The package was never installed.

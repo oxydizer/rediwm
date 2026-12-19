@@ -188,9 +188,11 @@ closure, then mounts the extracted private prefix read-only in a disposable
 namespace. It validates launcher paths, the executable manifest, and each
 ELF dependency closure. It runs the packaged Calculator and Editor under
 the packaged desktop with a native headless parent, both directly and
-through the packaged session supervisor. Another run drives the desktop
-through simulated DRM, libseat and libinput, including
-a save and close in the packaged Editor. The host receives no installation.
+through the packaged session supervisor. The supervisor test also starts
+every graphical desktop entry, checks that it covers the wallpaper and
+then checks that disconnect restores it. A separate run drives the desktop
+through simulated DRM, libseat and libinput, including a save and close
+in the packaged Editor. The host receives no installation.
 
 ## Rootless Xwayland
 
