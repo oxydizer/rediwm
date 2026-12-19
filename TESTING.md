@@ -196,6 +196,9 @@ to exercise that executable on a temporary private socket. Installed
 
 The damage fixture checks the actual repaint bounds for movement,
 restacking, removal, appearance changes, output reset and idle dispatch.
+It includes single-pixel, identical and coalesced image replacements.
+The nested client changes and restores a single sample in a padded buffer
+and checks both parent damage events against complete snapshots.
 Two independent client processes overlap padded XRGB and translucent ARGB
 surfaces. The test checks full output snapshots, shared layout clipping,
 configure acknowledgments, replacement attachments, releases, multiple

@@ -227,13 +227,14 @@ static int geometry_commands(struct client *client, struct wl_display *display,
 typedef uint32_t pixel_row[5];
 
 static struct wl_shm_pool *fixture_pixels(struct client *client, struct wl_surface *surface,
-                                          struct xdg_surface *role, bool inset, bool overlay) {
+                                          struct xdg_surface *role, bool inset, bool overlay, bool patch) {
   bool interactive = client->interactive;
   // Include row padding and leave XRGB's unused byte clear.
   pixel_row pixels[3] = {0};
   for (int y = 0; y < 3; y++)
     for (int x = 0; x < 4; x++)
       pixels[y][x] = interactive ? 0x0000ff00u : inset ? 0x00ff0000u : overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
+  if (patch) pixels[2][2] = 0x0000ff00;
   if (client->geometry || client->tree) {
     pixels[2][0] = 0x0000ff00u;
     for (int y = 0; y < 2; y++)
@@ -259,6 +260,48 @@ static struct wl_shm_pool *fixture_pixels(struct client *client, struct wl_surfa
     wl_surface_commit(overhang);
   }
   return pool;
+}
+
+static int frame_commands(struct client *client, struct wl_display *display, struct wl_surface *surface,
+                          const struct wl_callback_listener *frame) {
+  int command = getchar();
+  while (command == 'f' || command == 't') {
+    wait_frames(client, display);
+    if (command == 't') {
+      for (int i = 0; i < 6; i++) {
+        wl_callback_add_listener(wl_surface_frame(surface), frame, client);
+        wl_surface_commit(surface);
+        client->expected_frames++;
+        wait_frames(client, display);
+      }
+    }
+    puts("paced");
+    fflush(stdout);
+    command = getchar();
+  }
+  return command;
+}
+
+static int patch_commands(struct client *client, struct wl_display *display, struct wl_surface *surface,
+                          struct xdg_surface *role, struct wl_shm_pool *pool) {
+  int command = 'p';
+  // Replace just one visible sample, then restore the original image.
+  struct wl_shm_pool *patch = fixture_pixels(client, surface, role, false, false, true);
+  for (int i = 0; i < 2; i++) {
+    assert(command == 'p');
+    struct wl_buffer *next = wl_shm_pool_create_buffer(i ? pool : patch, 0, 4, 3,
+        sizeof(pixel_row), WL_SHM_FORMAT_XRGB8888);
+    wl_surface_attach(surface, next, 0, 0);
+    wl_surface_damage(surface, 2, 2, 1, 1);
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0);
+    wl_buffer_destroy(next);
+    puts(i ? "restored" : "patched");
+    fflush(stdout);
+    command = getchar();
+  }
+  wl_shm_pool_destroy(patch);
+  return command;
 }
 
 static void density(void *data, struct wp_fractional_scale_v1 *resource, uint32_t scale) {
@@ -338,7 +381,7 @@ int main(int argc, char **argv) {
   wl_surface_set_opaque_region(surface, overlay ? NULL : region);
   wl_region_destroy(region);
 
-  struct wl_shm_pool *pool = fixture_pixels(&client, surface, role, inset, overlay);
+  struct wl_shm_pool *pool = fixture_pixels(&client, surface, role, inset, overlay, false);
   const struct wl_buffer_listener release = {.release = released};
   const struct wl_callback_listener frame = {.done = done};
   int maps = 0;
@@ -403,21 +446,8 @@ int main(int argc, char **argv) {
       while (wl_display_dispatch(display) >= 0) {}
       return 0;
     }
-    int command = getchar();
-    while (command == 'f' || command == 't') {
-      wait_frames(&client, display);
-      if (command == 't') {
-        for (int i = 0; i < 6; i++) {
-          wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
-          wl_surface_commit(surface);
-          client.expected_frames++;
-          wait_frames(&client, display);
-        }
-      }
-      puts("paced");
-      fflush(stdout);
-      command = getchar();
-    }
+    int command = frame_commands(&client, display, surface, &frame);
+    if (command == 'p') command = patch_commands(&client, display, surface, role, pool);
     if (client.geometry) command = geometry_commands(&client, display, surface, command);
     if (command == 'd') {
       // Exit with live resources and an uncommitted frame request.

@@ -120,7 +120,8 @@ struct update {
 
 // Scene leaves may belong to a client or to the compositor itself.
 struct scene_view {
-  uint64_t image_serial;
+  uint64_t image_serial, compared_serial;
+  struct rediwm_snap changed_pixels;
   struct wl_list link;
   struct surface *surface;
   struct rediwm_buffer *buffer;
@@ -139,6 +140,7 @@ struct scene_draw {
   struct rediwm_snap target;
 };
 
+void replace_image(struct scene_view *, pixman_image_t *);
 void image_changed(void *, struct rediwm_buffer *, const pixman_region32_t *);
 struct rediwm_snap full_frame(const struct server *);
 struct rediwm_snap frame_damage(struct server *);

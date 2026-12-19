@@ -211,7 +211,7 @@ static bool apply(struct surface *surface, struct update *update) {
     }
     rediwm_node_set_position(node, rediwm_node_coordinate(x), rediwm_node_coordinate(y));
   }
-  rediwm_buffer_set_image(surface->visual.buffer, update->image);
+  replace_image(&surface->visual, update->image);
   rediwm_buffer_set_dest_size(surface->visual.buffer, update->width, update->height);
   if (surface->top || surface->popup.parent) window_apply(surface, update);
 #ifdef REDIWM_NATIVE_XWAYLAND

@@ -31,7 +31,7 @@ static bool paint_view(struct scene_view *view, struct rediwm_snap box,
   if (ok) {
     struct rediwm_buffer *buffer = view->buffer;
     rediwm_node_set_position(&buffer->node, box.x, box.y);
-    rediwm_buffer_set_image(buffer, image);
+    replace_image(view, image);
     rediwm_buffer_set_source(buffer, (struct rediwm_source_box){0, 0, width, height});
     rediwm_buffer_set_dest_size(buffer, width, height);
   }

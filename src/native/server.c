@@ -454,7 +454,7 @@ static void destroy_surface(struct wl_client *client, struct wl_resource *resour
   wl_resource_destroy(resource);
 }
 
-// Immutable snapshots invalidate their entire draw even if a client underreports damage.
+// Derive damage from the committed images, independently of client hints.
 static void rectangle(struct wl_client *client, struct wl_resource *resource,
                       int32_t x, int32_t y, int32_t width, int32_t height) {}
 static void hint(struct wl_client *client, struct wl_resource *resource, struct wl_resource *value) {}

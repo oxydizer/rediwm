@@ -15,10 +15,11 @@ feedback again after boot. Commands and prerequisites are in
 ## Incremental readback
 
 On the 320 × 240 headless smoke workload, two runs per renderer before
-the change each transferred 2,534,400 pixels over 33 readbacks. With
-incremental composition the same workload transferred 76,972 pixels
-over 32 readbacks on both GLES (NVIDIA) and Vulkan (Intel). The first
-frame accounts for 76,800 pixels. The fixture checked every output pixel.
+the change each transferred 2,688,000 pixels over 35 readbacks. With
+incremental composition the same workload transferred 76,974 pixels
+over 34 readbacks on both GLES (NVIDIA) and Vulkan (Intel). The first
+frame accounts for 76,800 pixels. Changing and restoring one visible pixel accounted for two
+one-pixel transfers. The fixture checked every output pixel.
 These are requested readback sizes for small test surfaces, not a
 measurement of frame latency, GPU memory traffic or desktop power.
 

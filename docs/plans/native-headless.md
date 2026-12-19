@@ -254,6 +254,12 @@ rectangle of the old and new affected bounds, starting with an opaque
 clear. Redraw every intersecting layer in stacking order. An unchanged
 frame skips composition but can still service callbacks and capture.
 
+For pixel-aligned SHM and desktop images, compare owned pixels with
+the preceding snapshot. A partial update is safe only when the previous
+draw used that exact snapshot. A missed intermediate replacement, a
+change of layout or a resampled image damages the whole affected draw.
+Imported DMA-BUF storage is never inspected for CPU differences.
+
 GLES and Vulkan read back only this rectangle. The Vulkan render target
 can discard everything else because those pixels survive in the CPU
 image. Output reconfiguration, missing history or a failed GPU pass

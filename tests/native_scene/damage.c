@@ -21,9 +21,21 @@ static void bind_view(struct server *server, struct scene_view *view, struct red
   assert(image);
   rediwm_buffer_set_image(view->buffer, image);
   pixman_image_unref(image);
+  rediwm_buffer_set_source(view->buffer, (struct rediwm_source_box){0, 0, box.width, box.height});
   view->item.scale = 1;
   rediwm_item_set_buffer(&view->item, view->buffer, 1);
   assert(view->image_serial);
+}
+
+static void patch(struct scene_view *view, int x, int y) {
+  pixman_image_t *previous = view->buffer->image;
+  int width = pixman_image_get_width(previous), height = pixman_image_get_height(previous);
+  pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, width, height, NULL, 0);
+  assert(image);
+  memcpy(pixman_image_get_data(image), pixman_image_get_data(previous), (size_t)width * height * 4);
+  pixman_image_get_data(image)[y * width + x] = 0xff008844;
+  replace_image(view, image);
+  pixman_image_unref(image);
 }
 
 int main(void) {
@@ -41,11 +53,23 @@ int main(void) {
       {.view = &client.visual, .target = {11, 19, 40, 32}},
       {.view = &panel, .target = {0, 210, 320, 30}},
   };
-  for (unsigned i = 0; i < 3; i++) bind_view(&server, draws[i].view, draws[i].target);
+  for (unsigned i = 0; i < 3; i++) {
+    struct rediwm_snap box = draws[i].target;
+    bind_view(&server, draws[i].view, box);
+    draws[i].source = (struct surface_layout){0, 0, box.width, box.height, box.width, box.height};
+  }
   server.draws.data = draws;
   server.draws.size = sizeof draws;
   expect(&server, 0, 0, 320, 240);
   expect(&server, 0, 0, 0, 0);
+  patch(&client.visual, 5, 7);
+  expect(&server, 16, 26, 1, 1);
+  patch(&client.visual, 5, 7);
+  expect(&server, 0, 0, 0, 0);
+  // The second comparison alone cannot account for the first update.
+  patch(&client.visual, 1, 2);
+  patch(&client.visual, 38, 30);
+  expect(&server, 11, 19, 40, 32);
   draws[1].target.x += 4;
   expect(&server, 11, 19, 44, 32);
   assert(draw_intersects(&draws[0], draws[1].target));
@@ -56,6 +80,10 @@ int main(void) {
   expect(&server, 15, 19, 40, 32);
   draws[1].source.x++;
   expect(&server, 15, 19, 40, 32);
+  patch(&client.visual, 0, 1);
+  expect(&server, 0, 0, 0, 0);
+  patch(&client.visual, 1, 1);
+  expect(&server, 15, 20, 1, 1);
   rediwm_buffer_damage(panel.buffer, NULL);
   expect(&server, 0, 210, 320, 30);
   // Remove the middle draw without invalidating the surviving panel.

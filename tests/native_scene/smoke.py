@@ -33,12 +33,15 @@ def stop(process):
     process.wait()
 
 
-def check(path, base=False, overlay=False, disconnect=False, transformed=None, cropped=False, tree=()):
+def check(path, base=False, overlay=False, disconnect=False, transformed=None, cropped=False, tree=(), patched=False):
     pixels = array("I", [0xff000000]) * (320 * 240)
     if base:
         for y in range(2):
             for x in range(3):
                 pixels[y * 320 + x] |= ((y + 1) << 8) | (x + 1)
+    if patched:
+        # The changed sample at (2, 2) is offset by (-1, -1).
+        pixels[320 + 1] = 0xff00ff00
     if overlay:
         for y in range(1, 4):
             for x in range(1, 5):
@@ -132,6 +135,12 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     assert time.monotonic() - start >= 0.06, "callbacks completed without pacing"
     after = path.stat()
     assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+    for message in ("patched", "restored"):
+        send(first, "p")
+        expect(first, message)
+        check(path, base=True, patched=message == "patched")
+    if trace.exists():
+        assert trace.read_text().count(".damage_buffer(1, 1, 1, 1)") >= 2
     if nested:
         # Hold both parent buffers. Child roundtrips must still complete and
         # the overlay must reach the parent on release without a new commit.
