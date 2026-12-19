@@ -366,7 +366,7 @@ pub fn isResizing(toplevel: *Toplevel) bool {
 }
 
 pub fn isGeometrySettled(toplevel: *Toplevel, now_ms: i64) bool {
-    if (toplevel.isResizing()) return false;
+    if (toplevel.crt_open != null or toplevel.isResizing()) return false;
     return toplevel.rail.outer == 0 and toplevel.rail.park.settled(now_ms) and
         toplevel.move_x.settled(now_ms) and toplevel.move_y.settled(now_ms) and
         toplevel.size_w.settled(now_ms) and toplevel.size_h.settled(now_ms) and

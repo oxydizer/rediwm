@@ -17,6 +17,7 @@ const rubberBand = @import("camera.zig").rubberBand;
 pub const Source = enum { none, swipe, finger };
 
 pub const Motion = struct {
+    liquid: @import("effects/scroll_liquid.zig") = .{},
     /// Fingers are down and the view follows them.
     source: Source = .none,
     /// The view the fingers ask for, before the rubber band.
@@ -125,6 +126,7 @@ pub fn begin(server: *Server, id: u8, source: Source) void {
         motion.snap.cancel(@floatCast(strip.view));
         motion.pending = true;
     }
+    motion.liquid.begin(strip.view, null, now);
     motion.source = source;
     motion.last_ms = now;
     motion.raw = strip.view;
@@ -287,6 +289,10 @@ pub fn tick(server: *Server, now_ms: i64) bool {
         // A settled view always shows the focused column, whatever changed
         // while it moved.
         if (settled) scroll_tiling.revealFocus(server, id);
+    }
+    // A visual rebound never holds the view or delays a snap.
+    for (&server.world.workspaces.tiler.motions, 1..) |*motion, index| {
+        if (motion.liquid.tick(server, @intCast(index), now_ms, motion.active())) animating = true;
     }
     return animating;
 }

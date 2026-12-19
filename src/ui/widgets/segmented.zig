@@ -1,17 +1,16 @@
-// State transitions for a `.segmented` widget: N equal-width cells packed
-// into the widget's own rect (see paint.zig's `paintSegmented` for the
-// matching draw geometry).
+// State transitions for a segmented widget.
 const std = @import("std");
 const layout = @import("../layout.zig");
 const Widget = layout.Widget;
+const core = @import("widget_toolkit").segmented;
+
+pub fn geometry(widget: *const Widget, count: usize) core.Layout {
+    return core.Layout.init(.{ .x = widget.computed_x, .y = widget.computed_y, .w = widget.computed_width, .h = widget.computed_height }, count);
+}
 
 pub fn selectAt(widget: *Widget, pointer_x: f32) void {
     const data = widget.kind.segmented;
-    if (data.labels.len == 0 or widget.computed_width <= 0) return;
-    const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
-    const rel = pointer_x - widget.computed_x;
-    const index = std.math.clamp(@divFloor(rel, cell_w), 0, @as(f32, @floatFromInt(data.labels.len - 1)));
-    select(widget, @intFromFloat(index));
+    if (geometry(widget, data.labels.len).indexAt(pointer_x)) |index| select(widget, index);
 }
 
 pub fn select(widget: *Widget, index: usize) void {

@@ -64,6 +64,7 @@ pub fn arrange(strip: *Strip, viewport: Box, requested_gap: u32, direction: Dire
     var pos: i32 = 0;
     var any = false;
     var trailing: i32 = 0;
+    var rounding: f64 = 0;
     for (strip.columns.items) |*column| {
         column.start = pos;
         column.size = 0;
@@ -80,7 +81,16 @@ pub fn arrange(strip: *Strip, viewport: Box, requested_gap: u32, direction: Dire
             }
         };
         if (widest == 0 and column.cover == .none) continue;
-        if (widest > 0) column.tile_size = @max(strip.widthPixels(column.width), widest);
+        if (widest > 0) {
+            // Carry the rounding remainder so fractions that fill the viewport
+            // also fit in pixels, even with an odd-width gutter.
+            const exact_span = column.width * span + rounding;
+            const rounded_span = @round(exact_span);
+            const tile_size = @as(i32, @intFromFloat(rounded_span)) - strip.inner_gap;
+            column.tile_size = @max(tile_size, widest);
+            rounding = if (tile_size >= widest) exact_span - rounded_span else 0;
+        }
+        if (column.cover != .none) rounding = 0;
         column.size = column.tile_size;
         var leading: i32 = 0;
         var extra_trailing: i32 = 0;
