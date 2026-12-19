@@ -6,3 +6,12 @@ smoke:
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I$(out) client.c $(out)/xdg.c \
 		$(shell pkg-config --cflags --libs wayland-client) -o $(out)/client
 	python3 smoke.py $(out)
+
+.PHONY: nested
+nested: smoke
+	$(MAKE) -C ../../src/native nested
+	python3 smoke.py $(out) --nested
+
+.PHONY: outer
+outer: nested
+	python3 outer.py $(out)

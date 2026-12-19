@@ -54,6 +54,7 @@ static void done(void *data, struct wl_callback *callback, uint32_t time) {
 int main(int argc, char **argv) {
   assert(argc == 2 && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
   bool overlay = !strcmp(argv[1], "overlay");
+  bool inset = !strcmp(argv[1], "inset");
   struct client client = {0};
   struct wl_display *display = wl_display_connect(getenv("WAYLAND_DISPLAY"));
   assert(display);
@@ -84,7 +85,7 @@ int main(int argc, char **argv) {
   uint32_t pixels[3][5] = {0};
   for (int y = 0; y < 3; y++)
     for (int x = 0; x < 4; x++)
-      pixels[y][x] = overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
+      pixels[y][x] = inset ? 0x00ff0000u : overlay ? 0x80800000u : (uint32_t)((y << 8) | x);
   FILE *file = tmpfile();
   assert(file && fwrite(pixels, sizeof pixels, 1, file) == 1 && fflush(file) == 0);
   struct wl_shm_pool *pool = wl_shm_create_pool(client.shm, fileno(file), sizeof pixels);
@@ -106,7 +107,8 @@ int main(int argc, char **argv) {
                                                            WL_SHM_FORMAT_XRGB8888);
     wl_buffer_add_listener(unused, &release, &client);
     wl_surface_attach(surface, unused, 0, 0);
-    wl_surface_attach(surface, buffer, overlay ? 1 : -1, overlay ? 1 : -1);
+    int offset = inset ? 40 : overlay ? 1 : -1;
+    wl_surface_attach(surface, buffer, offset, offset);
     wl_buffer_destroy(unused);
     wl_surface_damage(surface, 0, 0, 4, 3);
     wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);

@@ -9,7 +9,7 @@ all: $(server)
 $(server): ../native_headless.zig ../platform/clock.zig $(out)/server.o $(out)/xdg.o Makefile
 	zig build-exe ../native_headless.zig $(out)/server.o $(out)/xdg.o -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
-$(out)/server.o: server.c ../surface_layout.h $(out)/xdg-server.h Makefile
+$(out)/server.o: server.c server.h ../surface_layout.h $(out)/xdg-server.h Makefile
 	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
 $(out)/xdg.o: $(out)/xdg.c
@@ -21,3 +21,12 @@ $(out)/xdg-%.h: $(xml) | $(out)
 	wayland-scanner $*-header $< $@
 $(out)/xdg.c: $(xml) | $(out)
 	wayland-scanner private-code $< $@
+
+.PHONY: nested
+nested: $(out)/rediwm-native-nested
+
+$(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../platform/clock.zig $(out)/nested.o $(out)/server.o $(out)/xdg.o Makefile
+	zig build-exe ../native_nested.zig $(out)/nested.o $(out)/server.o $(out)/xdg.o -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+
+$(out)/nested.o: nested.c server.h $(out)/xdg-client.h Makefile
+	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@

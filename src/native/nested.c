@@ -1,0 +1,266 @@
+// Parent client objects live on the child server's single event loop.
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "server.h"
+#include "xdg-client.h"
+
+struct slot {
+  struct wl_buffer *buffer;
+  void *pixels;
+  size_t bytes;
+  int width, height;
+  bool busy;
+};
+
+struct nested {
+  const char *parent;
+  struct wl_display *display;
+  struct wl_event_source *source;
+  struct wl_registry *registry;
+  struct wl_callback *sync;
+  struct wl_compositor *compositor;
+  struct wl_shm *shm;
+  struct xdg_wm_base *shell;
+  struct wl_surface *surface;
+  struct xdg_surface *role;
+  struct xdg_toplevel *top;
+  struct slot slots[2];
+  int width, height;
+  bool configured, dirty, closed;
+};
+
+static void discard(struct slot *slot) {
+  if (slot->buffer) wl_buffer_destroy(slot->buffer);
+  if (slot->pixels) munmap(slot->pixels, slot->bytes);
+  *slot = (struct slot){0};
+}
+
+static void released(void *data, struct wl_buffer *buffer) {
+  struct slot *slot = data;
+  slot->busy = false;
+}
+
+static bool allocate(struct slot *slot, struct wl_shm *shm, int width, int height) {
+  static const struct wl_buffer_listener listener = {.release = released};
+  discard(slot);
+  int stride = width * 4, bytes = stride * height;
+  char path[] = ".native-shm-XXXXXX";
+  int fd = mkstemp(path);
+  if (fd < 0) return false;
+  if (unlink(path) || ftruncate(fd, bytes)) {
+    close(fd);
+    return false;
+  }
+  void *pixels = mmap(NULL, bytes, PROT_WRITE, MAP_SHARED, fd, 0);
+  struct wl_shm_pool *pool = pixels == MAP_FAILED ? NULL : wl_shm_create_pool(shm, fd, bytes);
+  close(fd);
+  if (!pool) {
+    if (pixels != MAP_FAILED) munmap(pixels, bytes);
+    return false;
+  }
+  slot->pixels = pixels;
+  slot->bytes = bytes;
+  slot->width = width;
+  slot->height = height;
+  slot->buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride, WL_SHM_FORMAT_XRGB8888);
+  wl_shm_pool_destroy(pool);
+  return slot->buffer && wl_buffer_add_listener(slot->buffer, &listener, slot) == 0;
+}
+
+static bool flush(struct nested *nested) {
+  uint32_t mask = WL_EVENT_READABLE;
+  if (wl_display_flush(nested->display) < 0) {
+    if (errno != EAGAIN) return false;
+    mask |= WL_EVENT_WRITABLE;
+  }
+  return wl_event_source_fd_update(nested->source, mask) == 0;
+}
+
+static bool present(struct server *server) {
+  struct nested *nested = server->nested;
+  if (nested->closed || !nested->configured) return true;
+  nested->dirty = true;
+  int width = pixman_image_get_width(server->output);
+  int height = pixman_image_get_height(server->output);
+  for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++) {
+    struct slot *slot = &nested->slots[i];
+    if (slot->busy) continue;
+    if ((slot->width != width || slot->height != height) &&
+        !allocate(slot, nested->shm, width, height)) return false;
+    memcpy(slot->pixels, pixman_image_get_data(server->output), slot->bytes);
+    slot->busy = true;
+    nested->dirty = false;
+    wl_surface_attach(nested->surface, slot->buffer, 0, 0);
+    wl_surface_damage(nested->surface, 0, 0, width, height);
+    wl_surface_commit(nested->surface);
+    break;
+  }
+  // Both busy: the Pixman image keeps the latest frame until release.
+  return flush(nested);
+}
+
+static void fail(struct server *server) {
+  fprintf(stderr, "nested Wayland output failed\n");
+  server->failed = 1;
+  wl_display_terminate(server->display);
+}
+
+static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
+  struct server *server = data;
+  struct nested *nested = server->nested;
+  if (nested->closed || server->failed) return;
+  int width = pixman_image_get_width(server->output);
+  int height = pixman_image_get_height(server->output);
+  int desired_width = nested->width > 0 ? nested->width : width;
+  int desired_height = nested->height > 0 ? nested->height : height;
+  if (desired_width > MAX_SIDE || desired_height > MAX_SIDE) {
+    fail(server);
+    return;
+  }
+  if (width != desired_width || height != desired_height) {
+    pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, desired_width, desired_height, NULL, 0);
+    if (!image) {
+      fail(server);
+      return;
+    }
+    pixman_image_unref(server->output);
+    server->output = image;
+  }
+  xdg_surface_ack_configure(role, serial);
+  bool initial = !nested->configured;
+  nested->configured = true;
+  repaint(server);
+  if (initial && !server->failed) ready(server);
+}
+
+static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t height,
+                 struct wl_array *states) {
+  struct server *server = data;
+  struct nested *nested = server->nested;
+  nested->width = width;
+  nested->height = height;
+}
+
+static void closed(void *data, struct xdg_toplevel *top) {
+  struct server *server = data;
+  server->nested->closed = true;
+  wl_display_terminate(server->display);
+}
+
+static void ping(void *data, struct xdg_wm_base *shell, uint32_t serial) {
+  xdg_wm_base_pong(shell, serial);
+}
+
+static void global(void *data, struct wl_registry *registry, uint32_t name,
+                   const char *interface, uint32_t version) {
+  struct nested *nested = data;
+  static const struct xdg_wm_base_listener listener = {.ping = ping};
+  if (!nested->compositor && !strcmp(interface, "wl_compositor"))
+    nested->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
+  if (!nested->shm && !strcmp(interface, "wl_shm"))
+    nested->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
+  if (!nested->shell && !strcmp(interface, "xdg_wm_base")) {
+    nested->shell = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
+    if (nested->shell) xdg_wm_base_add_listener(nested->shell, &listener, NULL);
+  }
+}
+
+static void removed(void *data, struct wl_registry *registry, uint32_t name) {}
+
+static void create_window(void *data, struct wl_callback *sync, uint32_t serial) {
+  struct server *server = data;
+  struct nested *nested = server->nested;
+  static const struct xdg_surface_listener role = {.configure = configure};
+  static const struct xdg_toplevel_listener top = {.configure = size, .close = closed};
+  wl_callback_destroy(sync);
+  nested->sync = NULL;
+  if (!nested->compositor || !nested->shm || !nested->shell) {
+    fail(server);
+    return;
+  }
+  nested->surface = wl_compositor_create_surface(nested->compositor);
+  if (!nested->surface) {
+    fail(server);
+    return;
+  }
+  nested->role = xdg_wm_base_get_xdg_surface(nested->shell, nested->surface);
+  if (!nested->role) {
+    fail(server);
+    return;
+  }
+  nested->top = xdg_surface_get_toplevel(nested->role);
+  if (!nested->top) {
+    fail(server);
+    return;
+  }
+  xdg_surface_add_listener(nested->role, &role, server);
+  xdg_toplevel_add_listener(nested->top, &top, server);
+  xdg_toplevel_set_title(nested->top, "RediWM Native");
+  xdg_toplevel_set_app_id(nested->top, "rediwm-native-nested");
+  wl_surface_commit(nested->surface);
+}
+
+static int dispatch(int fd, uint32_t mask, void *data) {
+  struct server *server = data;
+  struct nested *nested = server->nested;
+  if ((mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) ||
+      ((mask & WL_EVENT_READABLE) && wl_display_dispatch(nested->display) < 0)) {
+    fail(server);
+  } else if (!server->failed && !nested->closed) {
+    if (!(nested->dirty ? present(server) : flush(nested))) fail(server);
+  }
+  return 0;
+}
+
+static bool start(struct server *server) {
+  struct nested *nested = server->nested;
+  server->publish = present;
+  // The server has changed into the validated private runtime directory.
+  struct stat info;
+  if (lstat(nested->parent, &info) || !S_ISSOCK(info.st_mode)) return false;
+  nested->display = wl_display_connect(nested->parent);
+  if (!nested->display) return false;
+  nested->source = wl_event_loop_add_fd(wl_display_get_event_loop(server->display),
+      wl_display_get_fd(nested->display), WL_EVENT_READABLE, dispatch, server);
+  if (!nested->source) return false;
+  static const struct wl_registry_listener registry = {.global = global, .global_remove = removed};
+  static const struct wl_callback_listener listener = {.done = create_window};
+  nested->registry = wl_display_get_registry(nested->display);
+  nested->sync = wl_display_sync(nested->display);
+  return nested->registry && nested->sync &&
+      !wl_registry_add_listener(nested->registry, &registry, nested) &&
+      !wl_callback_add_listener(nested->sync, &listener, server) && flush(nested);
+}
+
+static void finish(struct nested *nested) {
+  if (nested->source) wl_event_source_remove(nested->source);
+  if (nested->sync) wl_callback_destroy(nested->sync);
+  if (nested->top) xdg_toplevel_destroy(nested->top);
+  if (nested->role) xdg_surface_destroy(nested->role);
+  if (nested->surface) wl_surface_destroy(nested->surface);
+  for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++)
+    discard(&nested->slots[i]);
+  if (nested->shell) xdg_wm_base_destroy(nested->shell);
+  if (nested->shm) wl_shm_destroy(nested->shm);
+  if (nested->compositor) wl_compositor_destroy(nested->compositor);
+  if (nested->registry) wl_registry_destroy(nested->registry);
+  if (nested->display) {
+    wl_display_flush(nested->display);
+    wl_display_disconnect(nested->display);
+  }
+}
+
+int run_nested(const char *parent, const char *socket) {
+  if (!*parent || strchr(parent, '/') || !strcmp(parent, socket) || getenv("WAYLAND_SOCKET")) {
+    fprintf(stderr, "require distinct parent and child socket basenames and unset WAYLAND_SOCKET\n");
+    return 2;
+  }
+  struct nested nested = {.parent = parent};
+  return run_server(socket, &nested, start, finish);
+}

@@ -203,6 +203,19 @@ readelf -d zig-out/native-scene/rediwm-native-headless | grep NEEDED
 ldd zig-out/native-scene/rediwm-native-headless
 ```
 
+**Opt-in native nested output.** Run `make -C tests/native_scene nested`
+to repeat the pixel checks through a separate native headless parent.
+The suite also pauses the parent to hold buffers, checks explicit socket
+selection and verifies teardown on parent loss. Audit the nested build
+with the same commands above using `make -B -C src/native nested` and
+`zig-out/native-scene/rediwm-native-nested`.
+
+After `zig build`, run `make -C tests/native_scene outer` for an additional
+RediWM headless GLES2 parent (requires a render node). It uses a disposable
+HOME and runtime, samples an independent client's pixels through parent IPC
+before and after maximize, then asks the parent to close the nested window.
+Only this additional test uses the desktop build.
+
 Production keeps wlroots transforms, buffer lifetime, damage and pacing.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
 (headless GLES2 with a render node) for production coverage.

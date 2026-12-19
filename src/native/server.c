@@ -1,4 +1,4 @@
-// Single headless output. All protocol objects we implement are version 1.
+// Single Pixman output. All protocol objects we implement are version 1.
 #define _POSIX_C_SOURCE 200809L
 #include <signal.h>
 #include <stdio.h>
@@ -8,17 +8,9 @@
 #include <unistd.h>
 #include "xdg-server.h"
 #include "surface_layout.h"
+#include "server.h"
 
 extern uint32_t frame_time_ms(void);
-
-enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
-struct server {
-  struct wl_display *display;
-  struct wl_list surfaces;
-  pixman_image_t *output;
-  char path[128], temporary[128];
-  int failed;
-};
 
 struct surface {
   struct server *server;
@@ -39,11 +31,13 @@ static void draw(struct surface *surface) {
   if (!surface->top || !surface->image) return;
   int width = pixman_image_get_width(surface->image);
   int height = pixman_image_get_height(surface->image);
-  if (surface->x <= -width || surface->x >= WIDTH ||
-      surface->y <= -height || surface->y >= HEIGHT) return;
+  int right = pixman_image_get_width(surface->server->output);
+  int bottom = pixman_image_get_height(surface->server->output);
+  if (surface->x <= -width || surface->x >= right ||
+      surface->y <= -height || surface->y >= bottom) return;
   int x = surface->x, y = surface->y;
   struct surface_crop crop = {x < 0 ? -x : 0, y < 0 ? -y : 0,
-                             x > 0 ? WIDTH - x : WIDTH, y > 0 ? HEIGHT - y : HEIGHT};
+                             x > 0 ? right - x : right, y > 0 ? bottom - y : bottom};
   struct surface_layout layout = {0, 0, width, height, width, height};
   pixman_region32_t opaque;
   pixman_region32_init(&opaque);
@@ -64,14 +58,15 @@ static bool publish(struct server *server) {
   return false;
 }
 
-static void repaint(struct server *server) {
-  if (server->failed) return;
+void repaint(struct server *server) {
+  if (server->failed || !server->publish) return;
   uint32_t *pixels = pixman_image_get_data(server->output);
-  for (int i = 0; i < WIDTH * HEIGHT; i++) pixels[i] = 0xff000000;
+  int count = pixman_image_get_width(server->output) * pixman_image_get_height(server->output);
+  for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) draw(surface);
-  if (!publish(server)) {
-    perror("publish headless output");
+  if (!server->publish(server)) {
+    perror("publish native output");
     server->failed = 1;
     wl_display_terminate(server->display);
   }
@@ -359,7 +354,13 @@ static int stop(int signal_number, void *data) {
   return 0;
 }
 
-int run_headless(const char *socket) {
+void ready(struct server *server) {
+  printf("ready %s\n", server->socket);
+  fflush(stdout);
+}
+
+int run_server(const char *socket, struct nested *nested,
+               bool (*start)(struct server *), void (*finish)(struct nested *)) {
   const char *runtime = getenv("XDG_RUNTIME_DIR");
   struct stat info;
   const char *allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
@@ -374,10 +375,10 @@ int run_headless(const char *socket) {
     fprintf(stderr, "runtime unavailable or socket already exists\n");
     return 1;
   }
-  struct server server = {0};
+  struct server server = {.socket = socket, .nested = nested, .publish = publish};
   snprintf(server.path, sizeof server.path, "%s.argb", socket);
   snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
-  if (!lstat(server.path, &info)) return 1;
+  if (!nested && !lstat(server.path, &info)) return 1;
   wl_list_init(&server.surfaces);
   server.display = wl_display_create();
   if (!server.display) return 1;
@@ -389,21 +390,31 @@ int run_headless(const char *socket) {
       !wl_global_create(server.display, &wl_compositor_interface, 1, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 1, &server, bind_shell) ||
       wl_display_add_socket(server.display, socket)) {
-    fprintf(stderr, "cannot initialize native headless output\n");
+    fprintf(stderr, "cannot initialize native output\n");
     server.failed = 1;
   } else {
-    repaint(&server);
-    if (!server.failed) {
-      printf("ready %s\n", socket);
-      fflush(stdout);
-      wl_display_run(server.display);
+    if (nested) {
+      if (!start(&server)) {
+        fprintf(stderr, "cannot start nested output\n");
+        server.failed = 1;
+      }
+    } else {
+      repaint(&server);
+      if (!server.failed) ready(&server);
     }
+    if (!server.failed) wl_display_run(server.display);
+    server.publish = NULL; // Suppress repaints while destroying clients.
     wl_display_destroy_clients(server.display);
-    unlink(server.path);
+    if (nested) finish(nested);
+    else unlink(server.path);
   }
   if (interrupt) wl_event_source_remove(interrupt);
   if (term) wl_event_source_remove(term);
   wl_display_destroy(server.display);
   if (server.output) pixman_image_unref(server.output);
   return server.failed;
+}
+
+int run_headless(const char *socket) {
+  return run_server(socket, NULL, NULL, NULL);
 }

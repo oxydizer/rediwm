@@ -1,7 +1,7 @@
 const std = @import("std");
 const clock = @import("platform/clock.zig");
 
-export fn frame_time_ms() u32 {
+pub export fn frame_time_ms() u32 {
     return @truncate(@as(u64, @intCast(clock.monotonicMs())));
 }
 

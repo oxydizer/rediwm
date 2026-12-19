@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ import time
 
 out = Path(sys.argv[1]).resolve()
 socket = "native-smoke"
+nested = "--nested" in sys.argv
 
 
 def expect(process, message):
@@ -46,7 +48,7 @@ def check(path, base=False, overlay=False, disconnect=False):
     expected = pixels.tobytes()
     deadline = time.monotonic() + 2
     while (actual := path.read_bytes()) != expected:
-        if not disconnect or time.monotonic() >= deadline:
+        if not (disconnect or nested) or time.monotonic() >= deadline:
             assert len(actual) == len(expected), len(actual)
             index = next(i for i, value in enumerate(actual) if value != expected[i]) // 4
             raise AssertionError(f"pixel {index % 320},{index // 320} differs")
@@ -56,23 +58,47 @@ def check(path, base=False, overlay=False, disconnect=False):
 with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     env = dict(PATH=os.environ["PATH"], HOME=runtime, XDG_CONFIG_HOME=runtime,
                XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY=socket, TMPDIR=runtime)
-    path = Path(runtime) / (socket + ".argb")
+    parent = "native-parent" if nested else socket
+    path = Path(runtime) / (parent + ".argb")
 
-    def launch(name, argument, message):
+    def launch(name, message, *args):
         process = stack.enter_context(subprocess.Popen(
-            [out / name, argument], env=env, stdin=subprocess.PIPE,
+            [out / name, *args], env=env, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, text=True))
         stack.callback(stop, process)
         expect(process, message)
         return process
 
-    server = launch("rediwm-native-headless", socket, "ready " + socket)
+    outer = launch("rediwm-native-headless", "ready " + parent, parent)
+    server = outer
+    if nested:
+        binary = "rediwm-native-nested"
+        for args, environment in [
+            (["", socket], dict(env, WAYLAND_DISPLAY=parent)),
+            ([parent, socket], dict(env, WAYLAND_SOCKET="0")),
+            ([socket, socket], env),
+            (["missing", socket], dict(env, WAYLAND_DISPLAY=parent)),
+        ]:
+            result = subprocess.run([out / binary, *args], env=environment, timeout=5)
+            assert result.returncode in (1, 2) and not (Path(runtime) / socket).exists()
+        server = launch(binary, "ready " + socket, parent, socket)
+        assert not (Path(runtime) / (socket + ".argb")).exists()
     check(path)
     if shutil.which("wayland-info"):
         subprocess.run(["wayland-info"], env=env, check=True, timeout=5)
-    first = launch("client", "base", "mapped")
+    first = launch("client", "mapped", "base")
     check(path, base=True)
-    second = launch("client", "overlay", "mapped")
+    if nested:
+        # Hold both parent buffers. Child roundtrips must still complete and
+        # the overlay must reach the parent on release without a new commit.
+        outer.send_signal(signal.SIGSTOP)
+        os.waitpid(outer.pid, os.WUNTRACED)
+        for command, message in [("u", "unmapped"), ("m", "mapped")]:
+            send(first, command)
+            expect(first, message)
+    second = launch("client", "mapped", "overlay")
+    if nested:
+        outer.send_signal(signal.SIGCONT)
     check(path, base=True, overlay=True)
     send(second, "u")
     expect(second, "unmapped")
@@ -88,12 +114,18 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     check(path)
     send(first, "q")
     assert first.wait(timeout=5) == 0
-    later = launch("client", "overlay", "mapped")
+    later = launch("client", "mapped", "overlay")
     check(path, overlay=True)
     send(later, "d")
     assert later.wait(timeout=5) == 0
     check(path, disconnect=True)
     server.terminate()
     assert server.wait(timeout=5) == 0
+    if nested:
+        assert not (Path(runtime) / socket).exists()
+        server = launch(binary, "ready " + socket, parent, socket)
+        outer.terminate()
+        assert outer.wait(timeout=5) == 0
+        assert server.wait(timeout=5) == 1
     assert not path.exists() and not (Path(runtime) / socket).exists()
-    print("native headless passed: pixels, overlap, remap, callbacks, releases, reconnect")
+    print("native", "nested" if nested else "headless", "passed: pixels, overlap, remap, callbacks, releases, reconnect")

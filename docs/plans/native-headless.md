@@ -3,14 +3,14 @@
 Only the standalone prototype below exists on this branch. The desktop still
 uses wlroots. There is no production backend selector or new DRM path.
 
-## Run the prototype
+## Run headless
 
 Build from the repository root with `make -C src/native`. This invokes Zig
 0.17 for the entry point and shared platform clock, a C11 compiler, pkg-config
 and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
-or source checkout are needed. Only clients need libwayland-client.
+or source checkout are needed. Only clients and the opt-in nested executable need libwayland-client.
 
 Use a fresh private directory and an explicit socket basename starting with
 `native-` (ASCII letters, digits, hyphens and underscores, up to 80 characters).
@@ -43,7 +43,34 @@ top row first, opaque black background. This file exposes all clients'
 pixels. Use only trusted test clients in a disposable runtime directory.
 There is no resource quota, sandbox, lock or capture policy.
 
-## Protocol boundary
+## Run nested
+
+Build with `make -C src/native nested`. In a **disposable private runtime**
+with an isolated parent already listening on `wayland-1`, run
+
+```sh
+env -u WAYLAND_SOCKET -u WAYLAND_DISPLAY \
+  zig-out/native-scene/rediwm-native-nested wayland-1 native-inner
+```
+
+Use the actual parent socket basename as the first argument. Both sockets
+must be distinct and in the same private `XDG_RUNTIME_DIR`. The child follows
+the headless naming rules. The executable ignores `WAYLAND_DISPLAY` and
+rejects an inherited `WAYLAND_SOCKET`. After `ready native-inner`, run trusted
+clients with `WAYLAND_DISPLAY=native-inner` and `WAYLAND_SOCKET` unset.
+The same trust limits apply as above. Nested output writes no snapshot file.
+
+An empty initial commit requests parent configuration. The first acknowledged
+configure and framebuffer submission precede readiness. The window starts
+at 320 × 240 unless the parent chooses dimensions. Zero retains the current
+dimension. A size above 4096 on either axis ends the prototype with an error.
+Each resize recomposites the same child surfaces at scale 1. Two XRGB SHM
+buffers carry full-frame damage. Busy buffers remain untouched until release,
+with intermediate repaints coalesced in Pixman. Parent events and blocked
+writes share the child event loop. Window close, SIGINT and SIGTERM exit
+cleanly. Loss of the parent connection exits with an error.
+
+## Child protocol boundary
 
 * wl_compositor v1, wl_surface v1 and wl_region v1. Creation order stacks
   newer surfaces above older ones at the origin. Attach offsets move the
@@ -62,14 +89,15 @@ There is no resource quota, sandbox, lock or capture policy.
 
 ## Exit gates
 
-1. **Standalone headless (this milestone).** Build independently. Compare
+1. **Standalone headless.** Build independently. Compare
    complete SHM output for overlapping independent clients, callback and
    release counts, unmap, disconnect and reuse. Audit dependencies. See
    [testing](../../TESTING.md). The production adapter and native output
    share surface layout only.
-2. **Nested output and seat.** Present to an isolated parent via
-   libwayland-client. Verify resize, scale, damage, pointer and keyboard
-   focus, serials, keymaps and disconnect with independent application clients.
+2. **Nested output (this milestone).** Check parent pixels, buffer reuse,
+   resize, close and disconnect with independent clients. Scale changes,
+   incremental damage and the seat remain future work. Verify pointer and
+   keyboard focus, serials and keymaps before claiming input support.
 3. **Native rendering and DMA-BUF.** Share the production scene pass.
    Compare SHM and GPU pixels, formats, modifiers, synchronization,
    delayed releases, failed frames and software fallback under load.

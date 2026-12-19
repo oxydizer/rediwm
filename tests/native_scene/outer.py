@@ -1,0 +1,64 @@
+"""Exercise the nested executable under an isolated RediWM headless session."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from desktop_zoom import wait_for
+from ipc_client import IPCClient, stop_process
+
+out = Path(sys.argv[1]).resolve()
+app = "rediwm-native-nested"
+child = "native-inner"
+
+with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
+    root = Path(runtime)
+    config = root / "config.toml"
+    config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
+                      '[animations]\nenabled = false\n')
+    env = dict(PATH=os.environ["PATH"], HOME=runtime, XDG_CONFIG_HOME=runtime,
+               XDG_RUNTIME_DIR=runtime, TMPDIR=runtime)
+
+    def launch(args, **extra):
+        process = stack.enter_context(subprocess.Popen(
+            args, env=dict(env, **extra), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+        stack.callback(stop_process, process)
+        return process
+
+    outer = launch([out.parent / "bin/rediwm"], WLR_BACKENDS="headless",
+                   WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="gles2", REDIWM_SCALE="1",
+                   REDIWM_CONFIG=str(config), REDIWM_IPC_AUTOMATION="1")
+    ipc = stack.enter_context(IPCClient(root))
+    parent, = [path.name for path in root.glob("wayland-*") if path.is_socket()]
+    server = launch([out / app, parent, child], WAYLAND_DISPLAY="unused")
+    assert select.select([server.stdout], [], [], 5)[0]
+    assert server.stdout.readline().strip() == "ready " + child
+    ipc.wait_for("window_mapped", app_id=app)
+    window, = [item for item in ipc.get_windows() if item["app_id"] == app]
+    identity = window["id"]
+    client = launch([out / "client", "inset"], WAYLAND_DISPLAY=child)
+    assert select.select([client.stdout], [], [], 5)[0]
+    assert client.stdout.readline().strip() == "mapped"
+
+    def capture():
+        ipc.wait_for("window_geometry_settled", window_id=identity)
+        box = ipc.get_window_debug(identity)["client_box"]
+        print(box)
+        def painted():
+            ipc.wait_for_frame()
+            return ipc.sample_pixels(box["x"] + 40, box["y"] + 40, 4, 3)["pixels"] == [0xffff0000] * 12
+        wait_for(painted, "inner red rectangle missing", timeout=3)
+        return box["width"], box["height"]
+
+    assert capture() == (320, 240)
+    ipc.maximize(identity)
+    wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
+    assert capture() != (320, 240)
+    ipc.close_window(identity)
+    assert server.wait(timeout=5) == 0
+    assert not (root / child).exists()
+    print("RediWM parent passed: capture, resize and close")
