@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "gles.h"
+#include "dmabuf.h"
 #include "scene_program_build.h"
 
 struct graphics {
@@ -14,6 +15,7 @@ struct graphics {
   EGLContext context;
   EGLSurface pbuffer;
   struct program shaped;
+  struct dma_formats *formats;
   GLuint framebuffer, color;
   int width, height;
   bool disabled;
@@ -25,6 +27,7 @@ static void report(const char *message) {
 
 void gles_finish(struct graphics *graphics) {
   if (!graphics) return;
+  dma_finish(graphics->formats);
   if (graphics->display != EGL_NO_DISPLAY) {
     if (graphics->context != EGL_NO_CONTEXT) {
       if (eglGetCurrentContext() == graphics->context) {
@@ -61,14 +64,14 @@ static bool create_context(struct graphics *graphics) {
          eglMakeCurrent(display, graphics->pbuffer, graphics->pbuffer, graphics->context);
 }
 
-static void sampling(void) {
+void gles_sampling(void) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
-struct graphics *gles_start(void) {
+struct graphics *gles_start(struct server *server) {
   struct graphics *graphics = calloc(1, sizeof *graphics);
   const uint32_t one = 1;
   if (*(const uint8_t *)&one != 1 || !graphics || !create_context(graphics)) goto failed;
@@ -78,7 +81,7 @@ struct graphics *gles_start(void) {
   glGenTextures(1, &graphics->color);
   glBindFramebuffer(GL_FRAMEBUFFER, graphics->framebuffer);
   glBindTexture(GL_TEXTURE_2D, graphics->color);
-  sampling();
+  gles_sampling();
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, positions);
   glEnable(GL_BLEND);
@@ -86,6 +89,7 @@ struct graphics *gles_start(void) {
   glDisable(GL_DITHER);
   if (glGetError() != GL_NO_ERROR) goto failed;
   fprintf(stderr, "native GLES renderer: %s\n", glGetString(GL_RENDERER));
+  graphics->formats = dma_start(server, graphics->display);
   return graphics;
 failed:
   fprintf(stderr, "native GLES unavailable (EGL %#x), using Pixman\n", eglGetError());
@@ -107,21 +111,23 @@ static bool resize(struct graphics *graphics, int width, int height) {
 }
 
 static void forget_texture(pixman_image_t *image, void *data) {
-  glDeleteTextures(1, data);
+  struct texture *texture = data;
+  glDeleteTextures(1, &texture->name);
   free(data);
 }
 
-static bool bind_image(pixman_image_t *image) {
-  GLuint *texture = pixman_image_get_destroy_data(image);
+static bool bind_image(pixman_image_t *image, bool *inverted) {
+  struct texture *texture = pixman_image_get_destroy_data(image);
   if (texture) {
-    glBindTexture(GL_TEXTURE_2D, *texture);
+    *inverted = texture->inverted;
+    glBindTexture(GL_TEXTURE_2D, texture->name);
     return true;
   }
-  texture = malloc(sizeof *texture);
+  texture = calloc(1, sizeof *texture);
   if (!texture) return false;
-  glGenTextures(1, texture);
-  glBindTexture(GL_TEXTURE_2D, *texture);
-  sampling();
+  glGenTextures(1, &texture->name);
+  glBindTexture(GL_TEXTURE_2D, texture->name);
+  gles_sampling();
   // Owned images are tight ARGB words. GL_BGRA_EXT describes their byte
   // order on little-endian hosts. A rejected format falls back for this frame.
   glTexImage2D(GL_TEXTURE_2D, 0, GL_BGRA_EXT, pixman_image_get_width(image),
@@ -131,7 +137,8 @@ static bool bind_image(pixman_image_t *image) {
 }
 
 static bool paint(struct program *program, const struct surface *surface) {
-  if (!bind_image(surface->image)) return false;
+  bool inverted = false;
+  if (!bind_image(surface->image, &inverted)) return false;
   const struct surface_layout *layout = &surface->layout;
   const pixman_transform_t *matrix = &surface->matrix;
   const int width = pixman_image_get_width(surface->image);
@@ -144,6 +151,7 @@ static bool paint(struct program *program, const struct surface *surface) {
       const pixman_fixed_t *row = matrix->matrix[axis];
       double source = pixman_fixed_to_double(row[0]) * x + pixman_fixed_to_double(row[1]) * y +
                       pixman_fixed_to_double(row[2]);
+      if (axis && inverted) source = height - source;
       uv[2 * i + axis] = source / (axis ? height : width);
     }
   }
@@ -155,6 +163,50 @@ static bool paint(struct program *program, const struct surface *surface) {
   uniform_1f(program, program->loc.alpha, alpha / (float)UINT8_MAX);
   uniform_1f(program, program->loc.opaque, pixman_image_get_format(surface->image) == PIXMAN_x8r8g8b8);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  return true;
+}
+
+static bool read_pixels(pixman_image_t *image) {
+  // Row zero is at GL's bottom edge both on upload and readback.
+  int width = pixman_image_get_width(image), height = pixman_image_get_height(image);
+  uint32_t *pixels = pixman_image_get_data(image);
+  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+  if (glGetError() != GL_NO_ERROR) return false;
+  for (int i = 0; i < width * height; i++) {
+    const uint8_t *rgba = (const uint8_t *)&pixels[i];
+    pixels[i] = ((uint32_t)rgba[3] << 24) | (rgba[0] << 16) | (rgba[1] << 8) | rgba[2];
+  }
+  return true;
+}
+
+// A frame failure can switch to Pixman while earlier imported buffers are
+// still in the tree. Only then populate their software backing.
+bool gles_materialize(pixman_image_t *image) {
+  struct texture *texture = pixman_image_get_destroy_data(image);
+  if (!texture || !texture->buffer || texture->copied) return true;
+  GLint previous;
+  GLuint framebuffer;
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+  glGenFramebuffers(1, &framebuffer);
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->name, 0);
+  bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && read_pixels(image);
+  glBindFramebuffer(GL_FRAMEBUFFER, previous);
+  glDeleteFramebuffers(1, &framebuffer);
+  if (!ok) return false;
+  if (texture->inverted) {
+    int width = pixman_image_get_width(image), height = pixman_image_get_height(image);
+    uint32_t *pixels = pixman_image_get_data(image);
+    for (int y = 0; y < height / 2; y++) {
+      uint32_t *top = pixels + y * width, *bottom = pixels + (height - y - 1) * width;
+      for (int x = 0; x < width; x++) {
+        uint32_t swap = top[x];
+        top[x] = bottom[x];
+        bottom[x] = swap;
+      }
+    }
+  }
+  texture->copied = true;
   return true;
 }
 
@@ -171,16 +223,9 @@ bool gles_frame(struct server *server) {
     if (!paint(&graphics->shaped, surface)) goto failed;
   }
 
-  // Row zero is at GL's bottom edge both on upload and readback.
-  uint32_t *pixels = pixman_image_get_data(server->output);
-  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-  if (glGetError() != GL_NO_ERROR) goto failed;
-  for (int i = 0; i < width * height; i++) {
-    const uint8_t *rgba = (const uint8_t *)&pixels[i];
-    pixels[i] = ((uint32_t)rgba[3] << 24) | (rgba[0] << 16) | (rgba[1] << 8) | rgba[2];
-  }
-  return true;
+  if (read_pixels(server->output)) return true;
 failed:
+  glFinish();
   report("frame failed, using Pixman");
   graphics->disabled = true;
   return false;

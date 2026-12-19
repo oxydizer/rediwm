@@ -11,6 +11,7 @@
 #include "server.h"
 #ifdef REDIWM_NATIVE_GLES
 #include "gles.h"
+#include "dmabuf.h"
 #endif
 
 extern uint32_t frame_time_ms(void);
@@ -93,6 +94,14 @@ static void software_frame(struct server *server) {
   struct surface *surface;
   wl_list_for_each(surface, &server->stack, stack_link) {
     if (!surface->on_output || !surface->opacity) continue;
+#ifdef REDIWM_NATIVE_GLES
+    if (!gles_materialize(surface->image)) {
+      fprintf(stderr, "native DMA-BUF readback failed\n");
+      server->failed = 1;
+      wl_display_terminate(server->display);
+      return;
+    }
+#endif
     const struct surface_layout *layout = &surface->layout;
     pixman_image_composite32(PIXMAN_OP_OVER, surface->image, surface->mask, server->output,
                              layout->x, layout->y, 0, 0, surface->x + (int)layout->x,
@@ -124,6 +133,7 @@ void repaint(struct server *server) {
   if (!gles_frame(server))
 #endif
     software_frame(server);
+  if (server->failed) return;
   if (server->sync_focus) server->sync_focus(server->seat);
   if (!server->publish(server)) {
     perror("publish native output");
@@ -268,9 +278,16 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
       return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "configure first");
     pixman_image_t *image = NULL;
     if (surface->pending) {
-      image = snapshot(client, surface->pending);
+#ifdef REDIWM_NATIVE_GLES
+      if (dma_resource(surface->pending)) {
+        image = dma_acquire(client, surface->pending);
+      } else
+#endif
+      {
+        image = snapshot(client, surface->pending);
+        if (image) wl_buffer_send_release(surface->pending);
+      }
       if (!image) return;
-      wl_buffer_send_release(surface->pending);
       if (!surface->subsurface) {
         surface->x += surface->dx;
         surface->y += surface->dy;
@@ -555,7 +572,7 @@ int run_server(const char *socket, struct nested *nested,
     server.failed = 1;
   } else {
 #ifdef REDIWM_NATIVE_GLES
-    server.graphics = gles_start();
+    server.graphics = gles_start(&server);
 #endif
     if (nested) {
       if (!start(&server)) {

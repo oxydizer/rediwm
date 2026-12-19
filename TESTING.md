@@ -259,6 +259,12 @@ distinguish a hardware context from a software GL implementation.
 executable without vendor drivers in the isolated filesystem, then checks
 for a successful Pixman fallback with the same app workload.
 
+With EGL DMA-BUF import and a Wayland EGL client driver on the same device,
+run `make -C tests/native_scene dmabuf`. The production EGL probe draws a
+two-color split. Check both sides through parent IPC after six swaps, require
+presentation feedback, and trace the buffer IDs through creation, attachment,
+release and reuse. A driver falling back to SHM fails this check.
+
 Production keeps wlroots transforms, buffer lifetime, damage and pacing.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`
 (headless GLES2 with a render node) for production coverage.

@@ -96,12 +96,17 @@ static void parent_tick(void *data, struct wl_callback *callback, uint32_t time)
   if (!nested->dirty && !nested->closed) frame_ready(server);
 }
 
+static bool arm_frame(struct server *server) {
+  struct nested *nested = server->nested;
+  static const struct wl_callback_listener listener = {.done = parent_tick};
+  nested->frame = wl_surface_frame(nested->surface);
+  return nested->frame && wl_callback_add_listener(nested->frame, &listener, server) == 0;
+}
+
 static bool request_frame(struct server *server) {
   struct nested *nested = server->nested;
   if (!nested->configured || nested->dirty || nested->closed || nested->frame) return true;
-  static const struct wl_callback_listener listener = {.done = parent_tick};
-  nested->frame = wl_surface_frame(nested->surface);
-  if (!nested->frame || wl_callback_add_listener(nested->frame, &listener, server) < 0) return false;
+  if (!arm_frame(server)) return false;
   wl_surface_commit(nested->surface);
   return flush(nested);
 }
@@ -165,6 +170,9 @@ static bool present(struct server *server) {
   struct nested *nested = server->nested;
   if (nested->closed || !nested->configured) return true;
   nested->dirty = true;
+  // Register callbacks on this submission. A second empty commit can
+  // supersede the parent's pending presentation feedback.
+  schedule_callbacks(server);
   int width = pixman_image_get_width(server->output);
   int height = pixman_image_get_height(server->output);
   for (size_t i = 0; i < sizeof nested->slots / sizeof *nested->slots; i++) {
@@ -175,13 +183,13 @@ static bool present(struct server *server) {
     memcpy(slot->pixels, pixman_image_get_data(server->output), slot->bytes);
     slot->busy = true;
     nested->dirty = false;
+    if (server->frame_pending && !nested->frame && !arm_frame(server)) return false;
     if (!submit_feedback(server)) return false;
     wl_surface_attach(nested->surface, slot->buffer, 0, 0);
     wl_surface_damage(nested->surface, 0, 0, width, height);
     wl_surface_commit(nested->surface);
     break;
   }
-  if (server->frame_pending && !nested->frame && !nested->dirty) return request_frame(server);
   // Both busy: the Pixman image keeps the latest frame until release.
   return flush(nested);
 }

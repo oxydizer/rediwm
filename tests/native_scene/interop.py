@@ -164,3 +164,48 @@ def presentation(launch, runtime, child, out):
         process.terminate()
         assert process.wait(timeout=5) == 0
     print("Native presentation passed: v1/v2, output, shared timestamps, supersession and manager lifetime")
+
+
+def dmabuf(launch, runtime, child, ipc, box):
+    """Use the production EGL probe. An EGL driver may silently choose SHM."""
+    import re
+    from presentation_time import build_client as build_probe, parse_presented
+
+    directory = runtime / "dma"
+    directory.mkdir()
+    build_probe(directory, scanout=True)
+    trace = directory / "protocol.log"
+    with trace.open("w") as log:
+        probe = Observer(launch([directory / "client", "2"], stderr=log, WAYLAND_DISPLAY=child,
+                                EGL_PLATFORM="wayland", WAYLAND_DEBUG="client"))
+        probe.expect("ready")
+        for _ in range(6):
+            probe.process.stdin.write("present\n")
+            probe.process.stdin.flush()
+            event = parse_presented(probe.expect("presented single"))
+            assert event["output"] == "NATIVE-1" and not (event["flags"] & 8), event
+            probe.expect("done")
+            # The 320x200 EGL fixture splits at x=160. Check the two
+            # adjacent pixels on each side through the actual parent.
+            ipc.wait_for_frame()
+            row = ipc.sample_pixels(box["x"] + 158, box["y"] + 100, 4, 1)["pixels"]
+            assert row == [0xff00ff00] * 2 + [0xff0000ff] * 2, row
+        probe.process.stdin.close()
+        assert probe.process.wait(timeout=5) == 0
+
+    imported, busy, released, reused = set(), set(), set(), set()
+    for line in trace.read_text().splitlines():
+        if match := re.search(r"zwp_linux_buffer_params_v1[@#]\d+\.(?:created|create_immed)\(new id wl_buffer[@#](\d+)", line):
+            imported.add(match[1])
+        elif match := re.search(r"wl_surface[@#]\d+\.attach\(wl_buffer[@#](\d+)", line):
+            identity = match[1]
+            assert identity in imported and identity not in busy, line
+            if identity in released:
+                reused.add(identity)
+            busy.add(identity)
+        elif match := re.search(r"wl_buffer[@#](\d+)\.release\(", line):
+            assert match[1] in busy, line
+            busy.remove(match[1])
+            released.add(match[1])
+    assert len(imported) >= 2 and reused, (imported, reused)
+    print(f"Native DMA-BUF passed: {len(imported)} imported buffers, releases and six EGL swaps")

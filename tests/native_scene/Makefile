@@ -43,3 +43,7 @@ gles-fallback: gles
 	fi; \
 	grep -E 'native GLES|passed:' "$$log"; \
 	grep -q '^native GLES unavailable .*using Pixman' "$$log"
+
+.PHONY: dmabuf
+dmabuf: gles
+	python3 outer.py ../../zig-out/native-gles --dmabuf

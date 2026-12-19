@@ -75,7 +75,8 @@ cleanly. Loss of the parent connection exits with an error.
 
 `make -C src/native gles` builds both executables in
 `zig-out/native-gles/`. Use the same private socket arguments as above.
-This variant adds EGL, GLESv2 and Python 3 for the shared shader generator.
+This variant adds EGL, GLESv2, libdrm, the stable linux-dmabuf XML and
+Python 3 for the shared shader generator.
 It opens a private surfaceless EGL display and logs the selected GL renderer.
 A software GL driver is possible. An unsupported display or upload format,
 shader failure or failed frame switches the process to Pixman. The ordinary
@@ -85,8 +86,17 @@ The native GL path uses RediWM's shaped shader, compiler and uniform cache.
 It uploads each owned SHM image once, draws the committed stack with the
 same crop and sampling transform as Pixman, and reads back an ARGB frame
 for the snapshot or parent SHM buffer. It requires little-endian BGRA
-texture uploads. It still copies frames and has no DMA-BUF import, hardware
-presentation or explicit synchronization.
+texture uploads. Output still goes through readback and a copy. Hardware
+presentation and explicit synchronization remain unimplemented.
+
+When EGL reports a DRM render node and sampling modifiers, the GLES
+executables expose linux-dmabuf v4. Default and surface feedback identify
+that device. Supported layouts are the driver's 2D texture modifiers for
+ARGB8888, XRGB8888, ABGR8888 and XBGR8888. A DMA-BUF is imported as an
+EGLImage and retained as a texture. Unlike copied SHM buffers, it is
+released only after the applied and cached surface states stop using it.
+The last output readback completes sampling before reuse. Import uses
+implicit synchronization. The renderer makes no direct scanout claim.
 
 ## Child protocol boundary
 
@@ -136,7 +146,7 @@ presentation or explicit synchronization.
   Nested advertises the protocol only if the parent supplies a presentation
   clock. Each submitted buffer has its own feedback group. Parent timing
   and discard events go to that group with the child output identity.
-  Pixman copies clear the zero-copy flag.
+  Both output paths clear the zero-copy flag.
 * Stable xdg_wm_base v2 with an xdg_toplevel subset. Empty initial commit,
   client-chosen size, configure acknowledgment, null-buffer unmap and fresh
   configure on remap. Maximize and fullscreen requests receive unchanged

@@ -14,10 +14,12 @@ server := $(out)/rediwm-native-headless
 native_objects := $(addprefix $(out)/,server.o tree.o pixels.o viewport.o presentation.o)
 protocol_objects := $(addprefix $(out)/,xdg.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(renderer),gles)
-libs += egl glesv2
-native_objects += $(out)/gles.o
+libs += egl glesv2 libdrm
+native_objects += $(out)/gles.o $(out)/dmabuf.o
+protocol_objects += $(out)/linux-dmabuf.o
+$(out)/dmabuf.o: ../scene_dma_image.h $(out)/linux-dmabuf-server.h
 $(out)/server.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
-$(out)/server.o $(out)/gles.o: gles.h
+$(out)/server.o $(out)/gles.o $(out)/dmabuf.o: gles.h dmabuf.h
 $(out)/gles.o: ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
 $(out)/gles_sources.h $(out)/draw_uniforms.h &: ../../tools/scene_shaders.py $(wildcard ../shaders/*.glsl ../shaders/*.def ../shaders/spirv/*.spv) | $(out)
 	python3 ../../tools/scene_shaders.py embed $(out)
@@ -48,6 +50,7 @@ $(out)/$(1)-%.h: $(2) | $(out)
 $(out)/$(1).c: $(2) | $(out)
 	wayland-scanner private-code $$< $$@
 endef
+$(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
 $(eval $(call protocol,presentation-protocol,$(stable)/presentation-time/presentation-time.xml))
 $(eval $(call protocol,viewporter,$(viewporter)))

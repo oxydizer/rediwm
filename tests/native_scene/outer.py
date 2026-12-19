@@ -24,9 +24,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     env = dict(PATH=os.environ["PATH"], HOME=runtime, XDG_CONFIG_HOME=runtime,
                XDG_RUNTIME_DIR=runtime, TMPDIR=runtime)
 
-    def launch(args, **extra):
+    def launch(args, *, stderr=None, **extra):
         process = stack.enter_context(subprocess.Popen(
-            args, env=dict(env, **extra), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+            args, env=dict(env, **extra), stderr=stderr, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
         stack.callback(stop_process, process)
         return process
 
@@ -118,6 +118,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         interop.presentation(launch, root, child, out)
         interop.pixels(launch, root, child, ipc, box)
         interop.video(launch, root, child, ipc, box, out.parent / "bin/rediwm-video")
+    if "--dmabuf" in sys.argv[2:]:
+        import interop
+        interop.dmabuf(launch, root, child, ipc, box)
     ipc.close_window(identity)
     assert server.wait(timeout=5) == 0
     assert not (root / child).exists()
