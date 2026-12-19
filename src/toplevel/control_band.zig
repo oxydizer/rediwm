@@ -104,7 +104,7 @@ pub fn setBandHover(toplevel: *Toplevel, slot: ?Slot) void {
     if (toplevel.band_hover == slot) return;
     toplevel.band_hover = slot;
     // A strip snap costs a trial layout: asked once per segment entered.
-    toplevel.band_hover_disabled = if (slot) |hovered| window_commands.forBorderSlot(toplevel, hovered) == null else false;
+    toplevel.band_hover_disabled = if (slot) |hovered| window_commands.forSlot(toplevel, hovered) == null else false;
     sync(toplevel);
 }
 

@@ -272,9 +272,9 @@ pub fn reveal(top: *Top) void {
     place(server, id, !@import("ui").anim.reducedMotion());
 }
 
-/// Reveal a completed Border operation without focusing its window or
+/// Reveal a completed window command without focusing its window or
 /// recentering a column that already fits in the viewport.
-pub fn revealBorderCommand(top: *Top) void {
+pub fn revealWindowCommand(top: *Top) void {
     const server = top.server;
     const id = top.workspace_id;
     const manager = &server.world.workspaces.tiler;

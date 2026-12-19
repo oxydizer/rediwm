@@ -303,7 +303,7 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
                 const hit = toplevel.chromeHitAt(local.x, local.y);
                 if (hit == .band and hit.band == press.slot) {
                     const commands = @import("../window_commands.zig");
-                    if (commands.forBorderSlot(toplevel, press.slot)) |command| commands.run(input.server, toplevel, command);
+                    if (commands.forSlot(toplevel, press.slot)) |command| commands.run(input.server, toplevel, command);
                 }
                 // A snap or swap can put a different window under a stationary
                 // pointer. Refresh its cursor without following it with focus.

@@ -401,12 +401,13 @@ keep their existing routes.
 **Neighbor swaps.** The grid, live window border and Start/Launcher
 preview rims share `window_commands.forSlot` and
 `window_command_swaps.zig`. In a horizontal scrolling strip, a middle
-side cell (4 or 6) swaps the source column with the visible adjacent
-column. A corner cell selects the top or bottom member of a split
-neighbor and exchanges those two windows without moving the remaining
-members. The grid shows a swap icon and previews the destination. One
-Undo restores the whole exchange. A side with no visible neighbor keeps
-the ordinary snap rules.
+side cell (4 or 6) swaps the source column with the immediate adjacent
+column, even off-screen. A corner exchanges the chosen member of a split
+neighbor or forms a split with a lone neighbor. Covered columns block the
+operation; it never skips a column or wraps. Hover does not scroll.
+A completed command reveals its result as needed without taking keyboard
+focus. One Undo restores the whole exchange. At a strip end, a side
+without a neighbor keeps the ordinary half-snap rules.
 
 **Client-drawn titlebars.** With Border controls and Other applications set
 to Always, a forced frame around a client-drawn window keeps only the rim.

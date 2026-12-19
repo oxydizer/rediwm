@@ -626,6 +626,116 @@ def border_offscreen_neighbors():
     print("PASS: Border swaps and joins immediate neighbors regardless of viewport and keeps focus", flush=True)
 
 
+
+def grid_and_card_offscreen_neighbors():
+    """The grid and preview rims use the same immediate scrolling neighbor."""
+    from ui_driver import UIDriver
+
+    # Check both shell panels and directions, plus a corner join and a swap
+    # from the numbered grid. The existing Border test covers the live rim.
+    cases = (("grid", "right", False), ("grid", "left", True),
+             ("start", "right", False), ("launcher", "left", True))
+    for surface, direction, join in cases:
+        with tempfile.TemporaryDirectory(prefix="rediwm-shared-window-command-") as directory:
+            tmp = Path(directory)
+            build_client(tmp)
+            app_id = "neighbor-fixture"
+            apps = tmp / "XDG_DATA_HOME" / "applications"
+            apps.mkdir(parents=True)
+            (apps / f"{app_id}.desktop").write_text(
+                f"[Desktop Entry]\nType=Application\nName=Neighbor Fixture\nStartupWMClass={app_id}\n"
+                f"Exec={tmp / 'client'} --app-id {app_id}\n")
+            config = BASE.format(mode="scrolling") + (
+                'window_controls = "border"\nscroll_column_width = 0.50\n'
+                'window_grid_flick = false\n'
+            ) + MOTION_OFF
+            s = Session(tmp, config, env_extra={"XDG_DATA_DIRS": str(tmp / "empty")})
+            try:
+                ipc = s.ipc
+                ids = []
+                for title in ("A", "B", "C"):
+                    s.clients[title] = subprocess.Popen(
+                        [str(tmp / "client"), "--app-id", app_id, "--title", title],
+                        env=s.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    ids.append(wait_for(lambda: next((w["id"] for w in ipc.get_windows()
+                        if w["app_id"] == app_id and w["title"] == title), None), title))
+                a, b, c = ids
+                order = {wid: s.window(wid)["workspace_order"] for wid in ids}
+
+                def columns():
+                    return [[member["id"] for member in col["members"]]
+                            for col in s.workspace(1)["columns"]]
+
+                wait_for(lambda: columns() == [[order[wid]] for wid in ids], "initial columns")
+                focused, partner = (a, c) if direction == "right" else (c, a)
+                ipc.focus_window(focused)
+                s.settle_all()
+                assert s.shown(b) and not s.shown(partner), (surface, s.workspace(1))
+                view = s.workspace(1)["view"]
+
+                if surface == "grid":
+                    x, y, w, h = s.frame(b)
+                    point = (x + w // 2, y + h // 2)
+                    assert ipc.hit_test(*point)["window_id"] == b
+                    ipc.move_cursor(*point)
+                    s.chord("g")
+                    assert s.workspace(1)["view"] == view
+                    ipc.key_press("6" if direction == "right" else "7")
+                else:
+                    ui = UIDriver(ipc)
+                    ipc.wait_for("catalog_published", timeout_ms=10000)
+                    ipc.action("open_start_menu" if surface == "start" else "open_launcher")
+                    ipc.wait_for_panel_settled("start_menu")
+                    ui.panel_click("start_menu", f"app_row_{app_id}.desktop")
+                    ipc.wait_for_panel_settled("start_menu")
+                    identity = f"drill_window_{b}"
+
+                    def rim_point():
+                        tree = ipc.get_widget_tree("start_menu")["widgets"]
+                        nodes = [node for node in tree if node.get("semantic_id") == identity]
+                        if len(nodes) != 1:
+                            return None
+                        box = nodes[0]["global_box"]
+                        viewport = ui.panel_target("start_menu", "start_menu/results")["global_box"]
+                        # The point is in the painted card rim: measured from
+                        # the live box, away from its rounded corners.
+                        px = box["x"] + box["width"] - 3 if direction == "right" else box["x"] + 3
+                        py = round(box["y"] + box["height"] / (8 if join else 2))
+                        if (nodes[0]["visible"] and viewport["x"] <= px < viewport["x"] + viewport["width"]
+                                and viewport["y"] + 4 <= py < viewport["y"] + viewport["height"] - 4):
+                            return round(px), py
+                        ipc.move_cursor(viewport["x"] + viewport["width"] // 2,
+                                        viewport["y"] + viewport["height"] // 2)
+                        ipc.scroll(0, 60 if py >= viewport["y"] + viewport["height"] - 4 else -60)
+                        return None
+
+                    point = wait_for(rim_point, f"{surface} target card rim")
+                    assert ipc.hit_test(*point)["target_type"] == "start_menu", (surface, point)
+                    ipc.move_cursor(*point)
+                    ipc.wait_for_frame()
+                    assert s.workspace(1)["view"] == view, f"{surface} hover scrolled the strip"
+                    ipc.click_at(*point)
+
+                if direction == "right":
+                    wanted = [[a], [b, c]] if join else [[a], [c], [b]]
+                else:
+                    wanted = [[b, a], [c]] if join else [[b], [a], [c]]
+                expected = [[order[wid] for wid in col] for col in wanted]
+                wait_for(lambda: columns() == expected, f"{surface} did not use its off-screen neighbor")
+                s.settle_all()
+                assert s.shown(b), (surface, "result was not revealed")
+                if surface == "grid":
+                    assert ipc.get_input_state()["keyboard_focused_window_id"] == focused
+                else:
+                    assert ipc.get_shell_state()["start_menu"]["state"] == "open", "rim activated the card"
+            except Exception:
+                s.dump_log()
+                raise
+            finally:
+                s.stop()
+    print("PASS: Window Grid and Start/Launcher preview rims use off-screen neighbors", flush=True)
+
+
 def border_resize_seam():
     """The reserved gutter trades space without stealing rim clicks or focus."""
     with tempfile.TemporaryDirectory(prefix="rediwm-border-resize-seam-") as directory:
@@ -1499,6 +1609,7 @@ if __name__ == "__main__":
     if only in (None, "border-tiled-drag"): border_tiled_drag()
     if only in (None, "border-inactive"): border_inactive()
     if only in (None, "border-offscreen-neighbors"): border_offscreen_neighbors()
+    if only in (None, "grid-card-offscreen-neighbors"): grid_and_card_offscreen_neighbors()
     if only in (None, "border-resize-seam"): border_resize_seam()
     if only in (None, "lattice-swaps"): lattice_swaps()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
