@@ -77,12 +77,12 @@ void apply_opacity(struct surface *surface, uint32_t opacity) {
     mask = pixman_image_create_solid_fill(&color);
     if (!mask) return wl_resource_post_no_memory(surface->base);
   }
-  if (surface->mask) pixman_image_unref(surface->mask);
-  surface->mask = mask;
+  if (surface->visual.mask) pixman_image_unref(surface->visual.mask);
+  surface->visual.mask = mask;
   surface->opacity = opacity;
   // Keep the resolved item consistent with Pixman's eight-bit blend mask.
   uint8_t alpha = opacity_mask(opacity) >> 8;
-  rediwm_buffer_set_alpha_multiplier(surface->buffer, alpha / (float)UINT8_MAX);
+  rediwm_buffer_set_alpha_multiplier(surface->visual.buffer, alpha / (float)UINT8_MAX);
 }
 
 // Retain owned pixels, never client storage. Copy byte rows so offsets and

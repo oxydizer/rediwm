@@ -39,7 +39,7 @@ static bool mapped(struct surface *surface) {
 
 static bool local_point(struct seat *seat, struct surface *surface, bool grabbed) {
   double sx, sy;
-  if (!rediwm_item_local(&surface->item, surface->box, surface->buffer,
+  if (!rediwm_item_local(&surface->visual.item, surface->visual.box, surface->visual.buffer,
                          wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y),
                          grabbed, &sx, &sy)) return false;
   seat->sx = wl_fixed_from_double(sx);
@@ -52,9 +52,9 @@ static struct surface *pick(struct seat *seat) {
   struct rediwm_snap output = {0, 0, pixman_image_get_width(seat->server->output),
                                pixman_image_get_height(seat->server->output)};
   if (!rediwm_snap_contains(output, wl_fixed_to_double(seat->x), wl_fixed_to_double(seat->y))) return NULL;
-  struct surface *surface;
-  wl_list_for_each_reverse(surface, &seat->server->stack, stack_link)
-    if (surface->on_output && local_point(seat, surface, false)) return surface;
+  struct scene_view *view;
+  wl_list_for_each_reverse(view, &seat->server->stack, link)
+    if (view->surface && view->on_output && local_point(seat, view->surface, false)) return view->surface;
   return NULL;
 }
 
@@ -110,9 +110,10 @@ static void sync_focus(struct seat *seat) {
   if (!mapped(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
   if (!seat->selected) {
-    struct surface *surface;
-    wl_list_for_each_reverse(surface, &seat->server->stack, stack_link) {
-      if (!surface->top || !mapped(surface)) continue;
+    struct scene_view *view;
+    wl_list_for_each_reverse(view, &seat->server->stack, link) {
+      struct surface *surface = view->surface;
+      if (!surface || !surface->top || !mapped(surface)) continue;
       seat->selected = surface;
       break;
     }

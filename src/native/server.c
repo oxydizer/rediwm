@@ -51,14 +51,15 @@ static void bind_output(struct wl_client *client, void *data, uint32_t version, 
 
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link)
-    if (surface->on_output && surface->base && wl_resource_get_client(surface->base) == client)
+    if (surface->visual.on_output && surface->base && wl_resource_get_client(surface->base) == client)
       wl_surface_send_enter(surface->base, output);
 }
 
-static void membership(struct surface *surface, bool visible) {
-  if (surface->on_output == visible) return;
-  surface->on_output = visible;
-  if (!surface->base) return;
+static void membership(struct scene_view *view, bool visible) {
+  if (view->on_output == visible) return;
+  view->on_output = visible;
+  struct surface *surface = view->surface;
+  if (!surface || !surface->base) return;
   struct wl_resource *output;
   wl_resource_for_each(output, &surface->server->output_bindings) {
     if (wl_resource_get_client(output) != wl_resource_get_client(surface->base)) continue;
@@ -69,15 +70,15 @@ static void membership(struct surface *surface, bool visible) {
 
 // Bottom to top in creation order. Intersect before converting coordinates
 // to Pixman integers. Full repaint makes damage and opaque hints optional.
-static void layout_surface(struct surface *surface) {
-  int width = surface->box.width, height = surface->box.height;
-  int right = pixman_image_get_width(surface->server->output);
-  int bottom = pixman_image_get_height(surface->server->output);
-  bool visible = surface->box.x > -width && surface->box.x < right &&
-                 surface->box.y > -height && surface->box.y < bottom;
-  membership(surface, visible);
+static void layout_view(struct server *server, struct scene_view *view) {
+  int width = view->box.width, height = view->box.height;
+  int right = pixman_image_get_width(server->output);
+  int bottom = pixman_image_get_height(server->output);
+  bool visible = view->box.x > -width && view->box.x < right &&
+                 view->box.y > -height && view->box.y < bottom;
+  membership(view, visible);
   if (!visible) return;
-  int x = surface->box.x, y = surface->box.y;
+  int x = view->box.x, y = view->box.y;
   struct surface_crop crop = {x < 0 ? -x : 0, y < 0 ? -y : 0,
                              x > 0 ? right - x : right, y > 0 ? bottom - y : bottom};
   struct surface_layout layout = {0, 0, width, height, width, height};
@@ -85,28 +86,28 @@ static void layout_surface(struct surface *surface) {
   pixman_region32_init(&opaque);
   bool valid = surface_layout_apply(&layout, crop, &opaque);
   pixman_region32_fini(&opaque);
-  surface->layout = valid ? layout : (struct surface_layout){0};
+  view->layout = valid ? layout : (struct surface_layout){0};
 }
 
 static void software_frame(struct server *server) {
   uint32_t *pixels = pixman_image_get_data(server->output);
   int count = pixman_image_get_width(server->output) * pixman_image_get_height(server->output);
   for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
-  struct surface *surface;
-  wl_list_for_each(surface, &server->stack, stack_link) {
-    if (!surface->on_output || !surface->item.content.opacity) continue;
+  struct scene_view *view;
+  wl_list_for_each(view, &server->stack, link) {
+    if (!view->on_output || !view->item.content.opacity) continue;
 #ifdef REDIWM_NATIVE_GLES
-    if (!gles_materialize(surface->buffer->image)) {
+    if (!gles_materialize(view->buffer->image)) {
       fprintf(stderr, "native DMA-BUF readback failed\n");
       server->failed = 1;
       wl_display_terminate(server->display);
       return;
     }
 #endif
-    const struct surface_layout *layout = &surface->layout;
-    pixman_image_composite32(PIXMAN_OP_OVER, surface->buffer->image, surface->mask, server->output,
-                             layout->x, layout->y, 0, 0, surface->box.x + (int)layout->x,
-                             surface->box.y + (int)layout->y, layout->dest_width, layout->dest_height);
+    const struct surface_layout *layout = &view->layout;
+    pixman_image_composite32(PIXMAN_OP_OVER, view->buffer->image, view->mask, server->output,
+                             layout->x, layout->y, 0, 0, view->box.x + (int)layout->x,
+                             view->box.y + (int)layout->y, layout->dest_width, layout->dest_height);
   }
 }
 
@@ -128,8 +129,9 @@ void repaint(struct server *server) {
   struct surface *surface;
   tree_stack(server);
   wl_list_for_each(surface, &server->surfaces, link)
-    if (!surface->root) membership(surface, false);
-  wl_list_for_each(surface, &server->stack, stack_link) layout_surface(surface);
+    if (!surface->root) membership(&surface->visual, false);
+  struct scene_view *view;
+  wl_list_for_each(view, &server->stack, link) layout_view(server, view);
 #ifdef REDIWM_NATIVE_GLES
   if (!gles_frame(server))
 #endif
@@ -151,13 +153,13 @@ static void reset_role(struct surface *surface) {
 
 static void unmap(struct surface *surface) {
   reset_role(surface);
-  surface->box = (struct rediwm_snap){0};
+  surface->visual.box = (struct rediwm_snap){0};
   if (surface->latest) pixman_image_unref(surface->latest);
   surface->latest = NULL;
-  if (!surface->buffer->image) return;
+  if (!surface->visual.buffer->image) return;
   rediwm_node_set_enabled(&surface->tree->node, false);
   rediwm_node_set_position(&surface->tree->node, 0, 0);
-  rediwm_buffer_set_image(surface->buffer, NULL);
+  rediwm_buffer_set_image(surface->visual.buffer, NULL);
   repaint(surface->server);
 }
 
@@ -211,8 +213,8 @@ void frame_ready(struct server *server) {
   server->frame_pending = false;
   uint32_t time = frame_time_ms();
   struct surface *surface;
-  wl_list_for_each(surface, &server->stack, stack_link)
-    finish_frames(&surface->committed_frames, true, time);
+  wl_list_for_each(surface, &server->surfaces, link)
+    if (surface->root) finish_frames(&surface->committed_frames, true, time);
 }
 
 static int headless_tick(void *data) {
@@ -232,8 +234,8 @@ static bool request_tick(struct server *server) {
 void schedule_callbacks(struct server *server) {
   if (!server->publish || server->failed || server->frame_pending) return;
   struct surface *surface;
-  wl_list_for_each(surface, &server->stack, stack_link) {
-    if (wl_list_empty(&surface->committed_frames)) continue;
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (!surface->root || wl_list_empty(&surface->committed_frames)) continue;
     server->frame_pending = true;
     if (!server->request_frame(server)) {
       server->failed = 1;
@@ -310,8 +312,8 @@ static void resource_gone(struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (resource == surface->base) {
     if (surface->alpha_modifier) wl_resource_set_user_data(surface->alpha_modifier, NULL);
-    if (surface->mask) pixman_image_unref(surface->mask);
-    surface->mask = NULL;
+    if (surface->visual.mask) pixman_image_unref(surface->visual.mask);
+    surface->visual.mask = NULL;
     if (surface->viewport) wl_resource_set_user_data(surface->viewport, NULL);
     surface->viewport = NULL;
     surface->base = NULL;
@@ -506,7 +508,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
       .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = popup,
       .set_window_geometry = rectangle, .ack_configure = ack};
   struct surface *surface = wl_resource_get_user_data(base);
-  if (surface->role || surface->was_child || surface->buffer->image || surface->pending)
+  if (surface->role || surface->was_child || surface->visual.buffer->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
   surface->role = create_version(client, id, wl_resource_get_version(resource),
                                  &xdg_surface_interface, &requests, surface, resource_gone);

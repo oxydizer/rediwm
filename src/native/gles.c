@@ -137,19 +137,19 @@ static bool bind_image(pixman_image_t *image, bool *inverted) {
   return glGetError() == GL_NO_ERROR;
 }
 
-static bool paint(struct program *program, const struct surface *surface) {
+static bool paint(struct program *program, const struct scene_view *view) {
   bool inverted = false;
-  if (!bind_image(surface->buffer->image, &inverted)) return false;
-  const struct surface_layout *layout = &surface->layout;
-  const struct rediwm_content *content = &surface->item.content;
+  if (!bind_image(view->buffer->image, &inverted)) return false;
+  const struct surface_layout *layout = &view->layout;
+  const struct rediwm_content *content = &view->item.content;
   const struct rediwm_source_box source = content->src_box;
   const enum wl_output_transform inverse = surface_inverse(content->transform);
-  const int width = pixman_image_get_width(surface->buffer->image);
-  const int height = pixman_image_get_height(surface->buffer->image);
+  const int width = pixman_image_get_width(view->buffer->image);
+  const int height = pixman_image_get_height(view->buffer->image);
   float uv[8];
   for (int i = 0; i < 4; i++) {
-    double x = (layout->x + positions[2 * i] * layout->width) / surface->item.width;
-    double y = (layout->y + positions[2 * i + 1] * layout->height) / surface->item.height;
+    double x = (layout->x + positions[2 * i] * layout->width) / view->item.width;
+    double y = (layout->y + positions[2 * i + 1] * layout->height) / view->item.height;
     double u, v;
     if (!surface_source_uv(inverse, x, y, &u, &v)) return false;
     uv[2 * i] = (source.x + source.width * u) / width;
@@ -157,10 +157,10 @@ static bool paint(struct program *program, const struct surface *surface) {
     uv[2 * i + 1] = inverted ? 1 - sample_y : sample_y;
   }
   uniform_4fv(program, program->loc.coords, 2, uv);
-  uniform_4f(program, program->loc.dst, surface->box.x + layout->x, surface->box.y + layout->y,
+  uniform_4f(program, program->loc.dst, view->box.x + layout->x, view->box.y + layout->y,
              layout->dest_width, layout->dest_height);
   uniform_1f(program, program->loc.alpha, content->opacity);
-  uniform_1f(program, program->loc.opaque, pixman_image_get_format(surface->buffer->image) == PIXMAN_x8r8g8b8);
+  uniform_1f(program, program->loc.opaque, pixman_image_get_format(view->buffer->image) == PIXMAN_x8r8g8b8);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   return true;
 }
@@ -216,10 +216,10 @@ bool gles_frame(struct server *server) {
   if (!resize(graphics, width, height)) goto failed;
   glClearColor(0, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT);
-  struct surface *surface;
-  wl_list_for_each(surface, &server->stack, stack_link) {
-    if (!surface->on_output || !surface->item.content.opacity) continue;
-    if (!paint(&graphics->shaped, surface)) goto failed;
+  struct scene_view *view;
+  wl_list_for_each(view, &server->stack, link) {
+    if (!view->on_output || !view->item.content.opacity) continue;
+    if (!paint(&graphics->shaped, view)) goto failed;
   }
 
   if (read_pixels(server->output)) return true;

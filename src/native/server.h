@@ -48,13 +48,25 @@ struct update {
   bool limited, dirty;
 };
 
+// Scene leaves may belong to a client or to the compositor itself.
+struct scene_view {
+  struct wl_list link;
+  struct surface *surface;
+  struct rediwm_buffer *buffer;
+  struct rediwm_item item;
+  struct rediwm_snap box;
+  struct surface_layout layout;
+  pixman_image_t *mask;
+  bool on_output;
+};
+
 struct surface {
   struct server *server;
-  struct wl_list link, frames, committed_frames, stack_link;
+  struct wl_list link, frames, committed_frames;
+  struct scene_view visual;
   struct wl_list pending_feedback, feedback;
   struct wl_list children, pending_link, placements;
   struct rediwm_tree *tree;
-  struct rediwm_buffer *buffer;
   struct surface *parent, *root;
   struct wl_resource *subsurface;
   struct sync_surface *sync;
@@ -63,18 +75,14 @@ struct surface {
   bool synchronized, pending_above, was_child, children_dirty;
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
-  bool attached, constructed, on_output, blocked;
+  bool attached, constructed, blocked;
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   int32_t dx, dy;
-  struct rediwm_item item;
-  struct rediwm_snap box;
   pixman_image_t *latest;
-  struct surface_layout layout;
   int32_t pending_scale, pending_transform;
   struct wl_resource *viewport, *alpha_modifier;
   uint32_t opacity, pending_opacity;
-  pixman_image_t *mask;
   struct surface_layout view;
   bool geometry_dirty;
   pixman_region32_t input, pending_input;
