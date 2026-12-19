@@ -35,6 +35,12 @@ test "embedded dialog placement" {
     _ = DialogPlacement;
 }
 
+pub const FlexLine = @import("flex_line.zig").FlexLine;
+
+test "flex line layout" {
+    _ = FlexLine;
+}
+
 test {
     _ = avatar;
     _ = button;
