@@ -95,13 +95,17 @@ pub const Key = struct {
 
     /// Convert libc stat identity to the representation used by dirwalk.
     pub fn fromStat(info: *const c.struct_stat) Key {
-        const raw: u64 = @intCast(info.st_dev);
+        return fromDeviceInode(@intCast(info.st_dev), @intCast(info.st_ino));
+    }
+
+    /// Convert raw libc device and inode fields already recorded by a worker.
+    pub fn fromDeviceInode(raw: u64, ino: u64) Key {
         const dev = if (builtin.os.tag == .linux) blk: {
             const major = ((raw >> 8) & 0xfff) | ((raw >> 32) & 0xfffff000);
             const minor = (raw & 0xff) | ((raw >> 12) & 0xffffff00);
             break :blk (major << 32) | minor;
         } else raw;
-        return .{ .dev = dev, .ino = @intCast(info.st_ino) };
+        return .{ .dev = dev, .ino = ino };
     }
 };
 pub const Id = u32;

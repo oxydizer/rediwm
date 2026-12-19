@@ -438,7 +438,13 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             continue;
         };
 
+        // Use the identity from the discovery stat; do not stat again on the UI thread.
+        const entry_key = if (entry.metadata.device_id != null and entry.metadata.inode_id != null)
+            @import("sizetree.zig").Key.fromDeviceInode(entry.metadata.device_id.?, entry.metadata.inode_id.?)
+        else
+            null;
         self.recursive_results.append(self.allocator, .{
+            .entry_key = entry_key,
             .name = name,
             .label = label,
             .path = path,
@@ -640,6 +646,7 @@ test "recursive search respects hidden names and uses the regular MIME icon" {
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, "needle-child"),
         .kind = .other,
+        .metadata = .{ .device_id = 0, .inode_id = 42 },
     });
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, "needle-unavailable"),
@@ -655,6 +662,7 @@ test "recursive search respects hidden names and uses the regular MIME icon" {
 
     try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
     try std.testing.expectEqualStrings("needle-child", app.recursive_results.items[0].label);
+    try std.testing.expectEqual(@as(?@import("sizetree.zig").Key, .{ .dev = 0, .ino = 42 }), app.recursive_results.items[0].entry_key);
     try std.testing.expectEqualStrings("text-x-generic", app.recursive_results.items[0].icon_name);
     try std.testing.expect(app.recursive_search_failed);
     try std.testing.expect(!app.recursive_search_truncated);
