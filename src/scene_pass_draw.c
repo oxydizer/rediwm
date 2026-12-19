@@ -1,6 +1,7 @@
 // The owned pass and its draws: rects, textures, shapes, shadows and the dim.
 // Part of scene_pass.c.
 #include "scene_pass_internal.h"
+#include "node.h"
 
 void scene_pass_bind(struct pass *p, struct program *program, enum wlr_render_blend_mode blend) {
     p->bound = program;
@@ -53,11 +54,14 @@ void scene_pass_draw(struct pass *p, const pixman_region32_t *clip) {
     scene_pass_mesh(p, clip, positions, 4);
 }
 void scene_pass_set_shape(const struct pass *p, struct program *g, const struct rediwm_pass_shape *s) {
-    uniform_1f(g, g->loc.use_shape, 1.f);
+    const bool liquid = s->liquid[0][2] > 0;
+    uniform_1f(g, g->loc.use_shape, liquid ? 2.f : 1.f);
+    if (liquid) uniform_4fv(g, g->loc.liquid, 4, s->liquid[0]);
     if (p->redirected) uniform_2f(g, g->loc.origin, s->box.x - p->region.x, s->box.y - p->region.y);
     else uniform_2f(g, g->loc.origin, s->box.x, s->box.y);
     uniform_2f(g, g->loc.size, s->box.width, s->box.height);
     uniform_4f(g, g->loc.radii, s->radii[0], s->radii[1], s->radii[2], s->radii[3]);
+    uniform_4fv(g, g->loc.cloth_edge, 1, s->cloth_edge);
     const bool sector = s->sector.radii[1] > 0;
     if (g->loc.sector_map.location >= 0) uniform_2f(g, g->loc.sector_map, s->sector_texture_height, s->sector_texture_flip);
     if (g->loc.sector_rect.location >= 0) uniform_4fv(g, g->loc.sector_rect, 1, s->sector_texture_rect);
@@ -225,7 +229,9 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
     // one (the mean baseline is the control and wins over a grid).
     const bool mean = contrast != NULL && !p->vk && contrast_mean_baseline();
     const int grid = contrast != NULL && !p->vk && !mean ? contrast_grid() : 0;
-    uniform_1f(program, program->loc.mode, fog ? -1.f
+    const float (*smoke)[4] = p->source ? p->source->smoke : NULL;
+    if (smoke) uniform_4fv(program, program->loc.smoke, 21, smoke[0]);
+    uniform_1f(program, program->loc.mode, smoke ? -2.f : fog ? -1.f
         : !contrast ? (diagnostic ? 6.f : 0.f)
         : mean ? (diagnostic ? 8.f : 7.f)
         : grid == 1 ? (diagnostic ? 10.f : 9.f)
@@ -252,6 +258,11 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
         }
     }
     if (fog) {
+        const int waves = sizeof(fog->ripples) / sizeof(fog->ripples[0]);
+        uniform_4fv(program, program->loc.ripples, waves, &fog->ripples[0][0]);
+        uniform_4fv(program, program->loc.wave_frames, waves, &fog->wave_frames[0][0]);
+        uniform_4fv(program, program->loc.wave_light, 1, fog->wave_light);
+        uniform_2f(program, program->loc.wall_extent, fog->extent[0], fog->extent[1]);
         uniform_1f(program, program->loc.fog_phase, fog->phase);
         uniform_4f(program, program->loc.fog_wake, fog->center[0], fog->center[1],
             fog->displacement[0], fog->displacement[1]);

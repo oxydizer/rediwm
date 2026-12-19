@@ -11,6 +11,7 @@ const Rect = @import("field.zig").Rect;
 const sdf = @import("../sdf.zig");
 const lighting = @import("../light.zig");
 const text = @import("../text.zig");
+const core = @import("widget_toolkit").toggle;
 
 /// Natural switch size, shared by widget trees (measure.zig) and hand-laid panels.
 pub const width: f32 = theme.settings.switch_width;
@@ -48,10 +49,8 @@ pub fn paint(renderer: *Renderer, box: Rect, opts: Options) void {
         .border_width = if (opts.focused and !opts.disabled) 2 else 0,
         .border_color = palette.controlFocusColor(),
     });
-    const inset: f32 = 2;
-    const side = @max(0, box.h - inset * 2);
-    const x = box.x + inset + (box.w - 2 * inset - side) * restPosition(opts);
-    renderer.fillRect(x, box.y + inset, side, side, .{ .relief = if (opts.disabled) .flat else palette.toggle_thumb_relief, .color = thumb, .radius = if (opts.style == .settings) palette.toggle_thumb_radius else side / 2 });
+    const knob = core.thumb(box, .flat, core.position(opts.on, opts.position));
+    renderer.fillRect(knob.x, knob.y, knob.w, knob.h, .{ .relief = if (opts.disabled) .flat else palette.toggle_thumb_relief, .color = thumb, .radius = if (opts.style == .settings) palette.toggle_thumb_radius else knob.w / 2 });
 }
 
 /// Recessed track and raised knob, contained in the control's damage bounds.
@@ -74,9 +73,10 @@ fn paintShaded(renderer: *Renderer, box: Rect, opts: Options, tokens: theme.Them
     const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), right)));
     const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), bottom)));
     const radius = if (opts.style == .settings) tokens.toggle_radius else box.h / 2;
-    const inset = box.h * 0.14;
-    const side = box.h - 2 * inset;
-    const thumb_x = inset + (box.w - 2 * inset - side) * restPosition(opts);
+    const knob_bounds = core.thumb(.{ .x = 0, .y = 0, .w = box.w, .h = box.h }, .shaded, core.position(opts.on, opts.position));
+    const inset = knob_bounds.y;
+    const side = knob_bounds.w;
+    const thumb_x = knob_bounds.x;
     const thumb_radius = if (opts.style == .settings) tokens.toggle_thumb_radius else side / 2;
     const track = trackColor(tokens, opts);
     const thumb = tokens.toggle_thumb orelse tokens.control_thumb;
@@ -136,15 +136,11 @@ fn paintShaded(renderer: *Renderer, box: Rect, opts: Options, tokens: theme.Them
     renderer.paintShapeRelief(thumb_relief, knob_box, .{ .within = track_box });
 }
 
-fn restPosition(opts: Options) f32 {
-    return opts.position orelse if (opts.on) 1 else 0;
-}
-
 /// The track fades between its off and on colors as the knob travels.
 fn trackColor(tokens: theme.Theme, opts: Options) [4]f32 {
     const off = tokens.toggle_track;
     const on = tokens.toggle_on orelse tokens.accent;
-    const at = std.math.clamp(restPosition(opts), 0, 1);
+    const at = std.math.clamp(core.position(opts.on, opts.position), 0, 1);
     if (at <= 0) return off;
     if (at >= 1) return on;
     return mix(off, on, at);

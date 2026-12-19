@@ -10,6 +10,7 @@ const TextInputData = layout.TextInputData;
 const ScrollState = layout.ScrollState;
 const ToggleData = layout.ToggleData;
 const SliderData = layout.SliderData;
+const slider = @import("widget_toolkit").slider;
 const SegmentedData = layout.SegmentedData;
 const SwatchData = layout.SwatchData;
 const StepperData = layout.StepperData;
@@ -319,14 +320,13 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
     const track_color = lerp4(palette.slider_track, .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.slider_track_tint_alpha * palette.accent[3] }, tint);
     renderer.fillRect(widget.computed_x, track_y, w, track_h, .{ .relief = palette.slider_track_relief, .color = track_color, .radius = track_h / 2 });
 
-    const frac = if (data.max > data.min) std.math.clamp((data.value - data.min) / (data.max - data.min), 0, 1) else 0;
+    const frac = (slider.Range{ .min = data.min, .max = data.max }).fraction(data.value);
     const fill_w = frac * w;
     const fill_rest: f32 = if (settings) 1 else palette.slider_fill_alpha;
     const fill_color: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.accent[3] * (fill_rest + (1 - fill_rest) * tint) };
     if (fill_w > 0) renderer.fillRect(widget.computed_x, track_y, fill_w, track_h, .{ .color = fill_color, .radius = track_h / 2 });
 
-    const thumb_offset = fill_w - thumb_w / 2;
-    const thumb_x = widget.computed_x + if (settings) std.math.clamp(thumb_offset, 0, @max(0, w - thumb_w)) else thumb_offset;
+    const thumb_x = widget.computed_x + slider.flatThumbOffset(fill_w, w, thumb_w, settings);
     renderer.maskProjection(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, if (settings) palette.slider_thumb_radius else thumb_h / 2);
     renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) @min(palette.slider_thumb_radius, thumb_h / 2) else palette.slider_thumb_size / 2 });
 }
@@ -386,14 +386,13 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
         .border_color = if (ui_input.isFocused(widget)) palette.accent else palette.border,
         .relief = palette.segmented_relief,
     });
-    if (data.labels.len == 0) return;
-    const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
+    const segments = @import("widgets/segmented.zig").geometry(widget, data.labels.len);
     for (data.labels, 0..) |label, i| {
-        const cell_x = widget.computed_x + cell_w * @as(f32, @floatFromInt(i));
+        const cell = segments.cell(i);
         const selected = i == data.selected;
         if (selected) {
             const accent_wash: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.segmented_selected_alpha * palette.accent[3] };
-            renderer.fillRect(cell_x + 2, widget.computed_y + 2, cell_w - 4, widget.computed_height - 4, .{
+            renderer.fillRect(cell.x + 2, cell.y + 2, cell.w - 4, cell.h - 4, .{
                 .color = accent_wash,
                 .radius = @max(0, palette.radius - 2),
                 .relief = palette.segmented_selected_relief,
@@ -401,7 +400,7 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
                 .border_color = palette.accent,
             });
         }
-        renderer.drawTextCentered(cell_x, widget.computed_y, cell_w, widget.computed_height, .{
+        renderer.drawTextCentered(cell.x, cell.y, cell.w, cell.h, .{
             .content = label,
             .font_size = palette.font_size,
             .weight = 600,
@@ -435,25 +434,25 @@ pub fn paintSwatch(widget: *const Widget, data: SwatchData, renderer: *Renderer)
     }
 }
 
-pub const stepper_button_width: f32 = 28;
+const stepper = @import("widgets/stepper.zig");
+pub const stepper_button_width = stepper.button_width;
 
 pub fn paintStepper(widget: *const Widget, data: StepperData, renderer: *Renderer) void {
     const palette = renderer.palette orelse theme.global;
-    renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
+    const row = stepper.geometry(widget);
+    renderer.fillRect(row.bounds.x, row.bounds.y, row.bounds.w, row.bounds.h, .{
         .color = palette.surface,
         .radius = palette.radius,
         .border_width = 1,
         .border_color = if (ui_input.isFocused(widget)) palette.accent else palette.border,
         .relief = palette.stepper_relief,
     });
-    renderer.drawIcon(widget.computed_x, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .minimize, .color = palette.fg });
-    renderer.drawIcon(widget.computed_x + widget.computed_width - stepper_button_width, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .plus, .color = palette.fg });
+    renderer.drawIcon(row.minus.x, row.minus.y, row.minus.w, row.minus.h, .{ .id = .minimize, .color = palette.fg });
+    renderer.drawIcon(row.plus.x, row.plus.y, row.plus.w, row.plus.h, .{ .id = .plus, .color = palette.fg });
 
     var buf: [32]u8 = undefined;
     const label = std.fmt.bufPrint(&buf, "{d} {s}", .{ @as(i32, @intFromFloat(@round(data.value))), data.unit }) catch "";
-    const mid_x = widget.computed_x + stepper_button_width;
-    const mid_w = @max(0, widget.computed_width - 2 * stepper_button_width);
-    renderer.drawTextCentered(mid_x, widget.computed_y, mid_w, widget.computed_height, .{
+    renderer.drawTextCentered(row.label.x, row.label.y, row.label.w, row.label.h, .{
         .content = label,
         .font_size = palette.font_size,
         .weight = 600,

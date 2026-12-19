@@ -29,6 +29,8 @@ struct rediwm_scene_outputs;
 struct rediwm_scene_output {
     struct rediwm_panorama panorama;
     struct rediwm_cover_flow cover_flow;
+    // The background, desktop and world roots while the second face is live.
+    const struct rediwm_node *cube_layers[3];
   const struct rediwm_node *fog_wallpaper; // owned by Output
   struct rediwm_wallpaper_fog wallpaper_fog;
   bool fog_visible;
@@ -112,6 +114,7 @@ struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs
 
 void rediwm_scene_output_set_panorama(struct rediwm_scene_output *, const struct rediwm_panorama *);
 // Null or no cards ends the cover flow on this output.
+void rediwm_scene_output_set_cube_layers(struct rediwm_scene_output *, const struct rediwm_node *const *);
 void rediwm_scene_output_set_cover_flow(struct rediwm_scene_output *, const struct rediwm_cover_flow *);
 
 // Damage in the output's device pixels (a frame is requested if any is on the buffer).

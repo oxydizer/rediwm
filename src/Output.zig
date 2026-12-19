@@ -80,6 +80,7 @@ wlr_output: *wlr.Output,
 canvas_grid: @import("world/canvas_grid.zig") = .{},
 wallpaper: ?*sn.Buffer = null,
 wallpaper_fog: output_wallpaper.Fog = .{},
+desktop_cube: ?@import("effects/desktop_cube.zig") = null,
 taskbar: ?*Taskbar = null,
 dock: @import("Dock.zig") = .{},
 zone_headers: @import("zone_headers.zig") = .{},
@@ -617,6 +618,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     // Remove the layout entry now so remaining automatic positions have
     // settled before we cache their boxes and rebuild output-local UI.
     server.output_layout.remove(output.wlr_output);
+    @import("effects/desktop_cube.zig").cancel(output);
     @import("taskbar/preview.zig").invalidateTarget(server, output.id, null);
     {
         // Automatic outputs right of it close the gap, windows and all.

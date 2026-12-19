@@ -431,6 +431,11 @@ void rediwm_scene_output_set_panorama(struct rediwm_scene_output *out,
     rediwm_scene_output_damage_whole(out);
 }
 
+void rediwm_scene_output_set_cube_layers(struct rediwm_scene_output *out, const struct rediwm_node *const *layers) {
+    if (layers) memcpy(out->cube_layers, layers, sizeof(out->cube_layers));
+    else memset(out->cube_layers, 0, sizeof(out->cube_layers));
+}
+
 void rediwm_scene_output_set_cover_flow(struct rediwm_scene_output *out,
         const struct rediwm_cover_flow *flow) {
     static const struct rediwm_cover_flow empty = {0};

@@ -18,6 +18,7 @@ fn describe(w: *ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std
         .button => |button| {
             node.label = button.label;
             node.semantic_id = try std.fmt.allocPrint(allocator, "btn_{s}", .{button.label});
+            node.is_focused = ui.input.isFocused(w);
             node.is_disabled = button.state == .disabled;
         },
         .text => |text| {

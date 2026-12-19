@@ -475,7 +475,7 @@ pub const Strip = struct {
         return true;
     }
 
-    fn nextShown(strip: *const Strip, from: usize, side: Side) ?usize {
+    pub fn nextShown(strip: *const Strip, from: usize, side: Side) ?usize {
         var index = from;
         while (true) {
             if (side == .before) {
