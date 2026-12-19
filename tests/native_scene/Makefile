@@ -78,3 +78,10 @@ clean-build:
 toolkits: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --toolkits
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --toolkits
+
+.PHONY: kms
+kms: smoke
+	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-kms=true --prefix zig-out/native-kms-pixman
+	cd ../.. && zig build -Dnative-desktop=gles -Dnative-kms=true --prefix zig-out/native-kms-gles
+	python3 kms.py ../../zig-out/native-kms-pixman/bin/rediwm-native-desktop \
+		../../zig-out/native-kms-gles/bin/rediwm-native-desktop

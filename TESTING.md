@@ -206,7 +206,7 @@ ldd zig-out/native-scene/rediwm-native-headless
 On Arch Linux with the native development packages, Bubblewrap, enabled
 user namespaces and the Zig dependencies already in `zig-pkg`, run
 `make -C tests/native_scene clean-build`. This test reads local package
-manifests with `pacman -Qlq`. It builds and runs all six independent
+manifests with `pacman -Qlq`. It builds and runs eight independent
 variants in an empty filesystem with fresh build caches and no wlroots
 headers, libraries or pkg-config files. The ELF interpreter checks the
 runtime dependency closure of each artifact. No graphics driver or
@@ -324,6 +324,15 @@ and both desktop variants deliver two contacts to the fullscreen Wayland
 peer, then exercise cancellation and hotplug recovery. A second peer
 without wl_touch checks primary-button emulation and release on unplug.
 The two desktops also open and close Start by tapping its live button.
+
+Run `make -C tests/native_scene kms` on Linux with libdrm development
+files and the native desktop prerequisites. Both KMS-enabled desktop
+executables receive a private socketpair and file-backed scanout storage
+from the noninstalled fixture. It simulates a display controller, holds a
+page flip while two clients commit, checks feedback and idle behavior,
+and verifies resource cleanup on early failure and shutdown. Expected
+failure cases print startup and presentation errors. No display connector
+or seat is opened by this test.
 
 Production keeps its wlroots output and buffer adapter.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`

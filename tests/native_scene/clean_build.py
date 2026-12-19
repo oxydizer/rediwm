@@ -89,9 +89,11 @@ def verify():
     subprocess.run(["make", "-C", "tests/native_scene", "desktop"], check=True)
     subprocess.run(["make", "-C", "tests/native_scene", "renderer=gles",
                     "out=../../zig-out/native-gles", "nested"], check=True)
+    subprocess.run(["make", "-C", "tests/native_scene", "kms"], check=True)
     for renderer, directory in (("pixman", "native-scene"), ("gles", "native-gles")):
         for binary in (f"{directory}/rediwm-native-headless", f"{directory}/rediwm-native-nested",
-                       f"native-desktop-{renderer}/bin/rediwm-native-desktop"):
+                       f"native-desktop-{renderer}/bin/rediwm-native-desktop",
+                       f"native-kms-{renderer}/bin/rediwm-native-desktop"):
             artifact = Path("zig-out") / binary
             headers = output("readelf", "-lW", artifact)
             loader = re.search(r"Requesting program interpreter: (/[^\]]+)\]", headers)

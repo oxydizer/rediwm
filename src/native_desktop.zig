@@ -330,12 +330,15 @@ const Host = struct {
 
 pub fn main(init: std.process.Init) u8 {
     const args = init.minimal.args.vector;
-    if (args.len != 3) {
+    const kms = @import("native_options").kms;
+    const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
+    if (!inherited and args.len != 3) {
         std.debug.print("usage: rediwm-native-desktop PARENT native-NAME\n", .{});
+        if (kms) std.debug.print("       rediwm-native-desktop --drm-fd FD native-NAME\n", .{});
         return 2;
     }
     if (std.c.getuid() == 0 or std.c.geteuid() == 0) return 1;
-    var host = Host{ .io = init.io, .env = init.minimal.environ, .socket = std.mem.span(args[2]) };
+    var host = Host{ .io = init.io, .env = init.minimal.environ, .socket = std.mem.span(args[args.len - 1]) };
     defer Host.deinit();
     const callbacks = native.struct_desktop_host{
         .context = &host,
@@ -362,5 +365,9 @@ pub fn main(init: std.process.Init) u8 {
         .attach = Host.attach,
         .unbind = Host.unbind,
     };
+    if (kms and inherited) {
+        const fd = std.fmt.parseInt(c_int, std.mem.span(args[2]), 10) catch return 2;
+        return @intCast(native.run_kms(fd, args[3], &callbacks));
+    }
     return @intCast(native.run_nested(args[1], args[2], &callbacks));
 }

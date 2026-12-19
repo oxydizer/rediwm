@@ -3,6 +3,10 @@ const std = @import("std");
 const support = @import("support.zig");
 
 pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool) void {
+    const kms = b.option(bool, "native-kms", "Include the experimental inherited DRM output") orelse false;
+    const options = b.addOptions();
+    options.addOption(bool, "kms", kms);
+    module.addOptions("native_options", options);
     const archive = b.addSystemCommand(&.{ "make", "-C" });
     archive.addDirectoryArg(b.path("src/native"));
     archive.addArgs(&.{ "archive", if (gles) "renderer=gles" else "renderer=pixman" });
@@ -36,6 +40,11 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
         archive.addFileInput(b.path("tools/scene_shaders.py"));
         archive.addDirectoryArg2(b.path("src/shaders"), .{ .prefix = "shader_dir=", .make_absolute = true });
         inline for (.{ "egl", "glesv2", "libdrm" }) |lib| module.linkSystemLibrary(lib, .{});
+    }
+    if (kms) {
+        archive.addArg("kms=1");
+        archive.addFileInput(b.path("src/native/kms.c"));
+        if (!gles) module.linkSystemLibrary("drm", .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));

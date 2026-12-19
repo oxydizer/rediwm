@@ -3,18 +3,20 @@
 The production session still uses wlroots. The independent executables share
 RediWM's node tree, projected scene items, input geometry and shader code.
 A separate nested target also runs the desktop App and filesystem worker.
-There is no production backend selector or native modesetting path.
+The desktop can also be built with an experimental Linux KMS output.
+There is no production backend selector. Keep the default session on
+wlroots until physical parity and rollback have been signed off.
 
 ## Run headless
 
 Build from the repository root with `make -C src/native`. This invokes Zig
 0.17 for the entry point and shared platform clock, a C11 compiler, pkg-config
 and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell,
-viewporter and presentation-time XML plus staging single-pixel-buffer and alpha-modifier XML.
+viewporter and presentation-time XML plus staging single-pixel-buffer, xdg-dialog and alpha-modifier XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
 or source checkout are needed. Only clients and the opt-in nested executable
-need libwayland-client. The nested build also uses the staging cursor-shape
+need libwayland-client. The nested build also uses the staging cursor-shape and xdg-activation, unstable text-input-v3
 and stable tablet-v2 XML. The latter supplies cursor-shape protocol types.
 No tablet devices are advertised.
 
@@ -130,9 +132,9 @@ shader failure or failed frame switches the process to Pixman. The ordinary
 The native GL path uses RediWM's shaped shader, compiler and uniform cache.
 It uploads each owned SHM image once, draws the committed stack with the
 same crop and sampling transform as Pixman, and reads back an ARGB frame
-for the snapshot or parent SHM buffer. It requires little-endian BGRA
+for the snapshot, parent SHM buffer or KMS scanout buffer. It requires little-endian BGRA
 texture uploads. Output still goes through readback and a copy. Physical
-presentation remains unimplemented.
+presentation still requires hardware qualification.
 
 When EGL reports a DRM render node and sampling modifiers, the GLES
 executables expose linux-dmabuf v4. Default and surface feedback identify
@@ -150,6 +152,31 @@ for acquire via an eventfd and applies queued updates in window tree order.
 Other windows keep running. On last use the compositor signals the release
 point. Without explicit points the client uses implicit synchronization
 and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
+
+## Experimental Linux KMS output
+
+Build with `zig build -Dnative-desktop=pixman -Dnative-kms=true`, or
+select `gles` with the same option. This adds libdrm to the Pixman build.
+The default desktop build still accepts only a nested parent. The
+KMS-enabled executable also accepts `--drm-fd FD native-NAME`, where FD is
+an inherited, dedicated DRM descriptor supplied by a seat or lease owner.
+The caller is responsible for obtaining and revoking access. The compositor
+sets close-on-exec before starting the desktop worker.
+
+Run `make -C tests/native_scene kms` for a simulated device. Reserve real
+modesets for a dedicated test seat with an independent recovery session.
+The current backend accepts a single connected connector and a compatible
+inactive CRTC. It chooses the preferred supported mode, uses the same
+desktop and scene as nested output, and copies into two XRGB8888 dumb
+buffers with the kernel's row pitch. It leaves both buffers untouched
+while a flip is pending and presents the newest accumulated scene after
+completion. A callback-only commit requests another flip. The output
+reports the monotonic kernel timestamp and sequence to presentation
+clients and disables the CRTC on shutdown.
+
+This is an output-only milestone. Direct input, seat pause/resume, hotplug,
+multi-monitor layout, atomic plane selection and recovery after revocation
+are outstanding. The simulated driver cannot establish physical parity.
 
 ## Child protocol boundary
 
@@ -292,7 +319,7 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 
 ## Qualification record, 2026-12-20
 
-The following checks cover the opt-in executables through `f7d080bb`.
+The original comparison table covers the opt-in executables through `f7d080bb`.
 Device numbers describe this run only. Resolve them from EGL and DRM
 feedback again after boot. Commands and prerequisites are in
 [TESTING.md](../../TESTING.md).
@@ -326,7 +353,16 @@ Alt+Tab and checked Start filtering and dismissal. A private catalog
 launched Calculator by keyboard over a focused client and by pointer
 from the desktop. A client that answers close with a transient verified
 centering, group minimization, restoration, dialog close and focus return.
-These tests cover a single virtual output.
+Files handed a document to the running Editor, and the parent input method
+committed text before and after restoring the Editor. The GTK 3 and Qt 6
+fixtures exchanged clipboard text, and a GTK 4 dialog accepted keyboard
+input. These tests cover a single virtual output.
+
+The simulated KMS test ran the actual desktop entry point with Pixman
+and GLES. It checked inactive-controller selection, a padded scanout
+stride, delayed flips, coalescing, presentation timestamps, callback
+pacing and idle behavior. It also exercised allocation, modeset and flip
+failures. No physical modesetting device was used.
 
 ### Next integration work
 
