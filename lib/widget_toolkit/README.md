@@ -52,3 +52,7 @@ its own colors, focus, timing, and reduced-motion policy.
 `button.sampleProximity(box, x, y, clip)` measures pointer distance to the
 visible part of a button in logical pixels. A fully clipped button returns
 infinite distance. Coordinates stay relative to the original box.
+
+`tooltip.Metrics` sizes a card from measured text width and line count. The
+host supplies padding, line height, and rounding slack, wraps text using
+`textWidth`, and paints each line in its `lineRect`.
