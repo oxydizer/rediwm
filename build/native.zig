@@ -18,6 +18,10 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     const make = if (host.os.tag == .freebsd) "gmake" else "make";
     const archive = b.addSystemCommand(&.{ make, "-C" });
     archive.addDirectoryArg(b.path("src/native"));
+    // Keep the C flags in the archive cache key and emit machine code even
+    // if the host package builder enables GCC link-time optimization.
+    const flags = b.graph.environ_map.get("CFLAGS") orelse "";
+    archive.addArg(b.fmt("CFLAGS={s} -fno-lto", .{flags}));
     // An external make otherwise compiles the archive for the build host.
     if (target.result.os.tag != host.os.tag or target.result.cpu.arch != host.cpu.arch) {
         const triple = target.query.zigTriple(b.allocator) catch @panic("OOM");

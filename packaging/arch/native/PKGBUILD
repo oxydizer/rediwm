@@ -17,12 +17,13 @@ depends=(
   'wayland' 'xkeyboard-config'
 )
 makedepends=('git' 'glib2-devel' 'patch' 'pkgconf' 'python' 'wayland-protocols' 'xorgproto' 'zig>=0.17.0')
-optdepends=('xorg-xwayland: rootless X11 through an external socket supervisor')
-options=('!debug')
+optdepends=('xorg-xwayland: optional rootless X11 applications')
+# The native C archive is linked with Zig's LLD, which cannot consume GCC LTO.
+options=('!debug' '!lto')
 
 build() {
     cd "$_root"
-    zig build -Doptimize=ReleaseSafe -Dnative-desktop=gles -Dnative-apps=true \
+    zig build --cache-dir "$srcdir/zig-cache" -Doptimize=ReleaseSafe -Dnative-desktop=gles -Dnative-apps=true \
         -Dnative-session=true -Dnative-auth=true -Dnative-kms=true -Dnative-xwayland=true \
         -Dinstall-prefix="$_prefix" --prefix "$srcdir/native"
 }
