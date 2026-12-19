@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Paint
+Comment=Draw and edit PNG images
+Exec=@BINDIR@/rediwm-paint %f
+Icon=rediwm-paint
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=image/png;
+Keywords=draw;brush;paint;image;
+StartupWMClass=rediwm-paint

@@ -70,6 +70,7 @@ pub fn build(b: *std.Build) void {
     const use_llvm = b.option(bool, "llvm", "Use LLVM and LLD (default for optimized builds and on FreeBSD)") orelse (optimize != .debug or target.result.os.tag == .freebsd);
     const client_only = b.option(bool, "client-only", "Export the Wayland app kit without configuring the compositor") orelse false;
     const calculator_only = b.option(bool, "calculator-only", "Configure only the Calculator Wayland client") orelse false;
+    const paint_only = b.option(bool, "paint-only", "Configure only the Paint Wayland client") orelse false;
     // Debug aid (TESTING.md): redraw every frame whole and log what the damage missed.
     const damage_audit = b.option(bool, "damage-audit", "Compare every frame with a full repaint and log the difference (slow)") orelse false;
     // Debug aid: log the timing of every frame (event, render, commit, presentation).
@@ -82,7 +83,7 @@ pub fn build(b: *std.Build) void {
     // start it through scripts/with-wlroots.sh to find the prefix.
     const wlroots_prefix = b.option([]const u8, "wlroots-prefix", "Use wlroots and its bundled dependencies from this private prefix (run through scripts/with-wlroots.sh)");
 
-    const build_compositor = !client_only and !calculator_only;
+    const build_compositor = !client_only and !calculator_only and !paint_only;
     // Do not request the terminal dependency from a client-only build.
     if (build_compositor and b.lazyDependency("vterm", .{}) == null) return;
     const c_gfx = support.cHeader(b, target, optimize, b.path("src/c/gfx.h"), &support.gfx_libs);
@@ -166,6 +167,24 @@ pub fn build(b: *std.Build) void {
     app_kit_mod.addImport("wayland", wayland);
     app_kit_mod.addImport("c_gfx", c_gfx);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
+
+    if (paint_only or build_compositor) {
+        const paint = apps.utility(b, target, optimize, use_llvm, wayland, i18n_tool, layout.prefix, "paint", "paint", "Paint");
+        paint.root_module.addImport("app_kit", app_kit_mod);
+        const paint_tests = b.createModule(.{
+            .root_source_file = b.path("src/paint/png.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        const test_paint = b.step("test-paint", "Test Paint strokes, editing history, and PNG export");
+        test_paint.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = paint_tests })).step);
+        if (paint_only) {
+            const test_step = b.step("test", "Test Paint and the widget toolkit");
+            test_step.dependOn(test_paint);
+            test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = widget_toolkit })).step);
+            return;
+        }
+    }
 
     if (calculator_only) {
         const calculator = apps.utility(b, target, optimize, use_llvm, wayland, i18n_tool, layout.prefix, "calculator", "calculator", "Calculator");

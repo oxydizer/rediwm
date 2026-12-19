@@ -1,0 +1,333 @@
+const std = @import("std");
+const kit = @import("app_kit");
+const c = kit.c;
+const model = @import("model.zig");
+const png = @import("png.zig");
+const view = @import("view.zig");
+const allocator = std.heap.c_allocator;
+
+extern "c" fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
+extern "c" fn fread(ptr: [*]u8, size: usize, count: usize, file: *anyopaque) usize;
+extern "c" fn fwrite(ptr: [*]const u8, size: usize, count: usize, file: *anyopaque) usize;
+extern "c" fn rewind(file: *anyopaque) void;
+extern "c" fn fclose(file: *anyopaque) c_int;
+
+pub const App = struct {
+    w: i32 = 1000,
+    h: i32 = 680,
+    scale: i32 = 1,
+    density: f64 = 1,
+    dirty: bool = true,
+    closed: bool = false,
+    suspended: bool = false,
+    focused: bool = false,
+    ctrl: bool = false,
+    shift: bool = false,
+    alt: bool = false,
+    canvas: model.Canvas,
+    tool: view.Tool = .pencil,
+    color: u32 = view.swatches[0],
+    x: f64 = -1,
+    y: f64 = -1,
+    drag: enum { none, stroke, size, opacity, red, green, blue } = .none,
+    pressed: ?view.Button = null,
+    status: [160]u8 = undefined,
+    status_len: usize = 0,
+
+    pub fn init(input: ?[:0]const u8) !App {
+        var canvas = if (input) |path| try loadPng(path) else try model.Canvas.init(allocator, 720, 480);
+        canvas.brush_size = 6;
+        return .{ .canvas = canvas };
+    }
+
+    pub fn deinit(self: *App) void {
+        self.canvas.deinit();
+    }
+
+    pub fn getTitle(_: *App) [*:0]const u8 {
+        return "RediWM Paint";
+    }
+
+    pub fn requestClose(self: *App) void {
+        self.closed = true;
+    }
+
+    pub fn setSuspended(self: *App, suspended: bool) void {
+        self.suspended = suspended;
+        if (suspended) self.cancelDrag();
+        self.dirty = true;
+    }
+
+    pub fn resize(self: *App, width: i32, height: i32) void {
+        self.cancelDrag();
+        self.w = width;
+        self.h = height;
+        self.dirty = true;
+    }
+
+    pub fn cancelDrag(self: *App) void {
+        if (self.drag == .stroke) self.canvas.endStroke();
+        self.drag = .none;
+        self.pressed = null;
+        self.x = -1;
+        self.y = -1;
+        self.dirty = true;
+    }
+
+    pub fn geometry(self: *const App) view.Layout {
+        return view.Layout.init(self.w, self.h, self.canvas.width, self.canvas.height);
+    }
+
+    pub fn cursorName(self: *App) [*:0]const u8 {
+        const l = self.geometry();
+        if (l.canvas.contains(self.x, self.y)) return "crosshair";
+        if (l.buttonAt(self.x, self.y) != null or l.swatchAt(self.x, self.y) != null or
+            l.size.contains(self.x, self.y) or l.opacity.contains(self.x, self.y)) return "pointer";
+        for (0..3) |i| if (l.channel(i).contains(self.x, self.y)) return "pointer";
+        return "default";
+    }
+
+    fn canvasPoint(self: *const App, rect: view.Rect) struct { x: i32, y: i32 } {
+        // Input and layout use the same logical box, independent of the output scale.
+        const w: f64 = @floatFromInt(self.canvas.width);
+        const h: f64 = @floatFromInt(self.canvas.height);
+        return .{
+            .x = @intFromFloat(@floor(std.math.clamp((self.x - rect.x) * w / rect.w, -w, 2 * w))),
+            .y = @intFromFloat(@floor(std.math.clamp((self.y - rect.y) * h / rect.h, -h, 2 * h))),
+        };
+    }
+
+    pub fn handleMotion(self: *App, x: f64, y: f64) void {
+        self.x = x;
+        self.y = y;
+        self.updateDrag(self.geometry());
+        self.dirty = true;
+    }
+
+    fn updateDrag(self: *App, l: view.Layout) void {
+        switch (self.drag) {
+            .none => {},
+            .stroke => {
+                const point = self.canvasPoint(l.canvas);
+                self.canvas.extendStroke(point.x, point.y);
+            },
+            .size => self.canvas.brush_size = view.sliderValue(l.size, self.x, 1, 64),
+            .opacity => self.canvas.brush_opacity = view.sliderValue(l.opacity, self.x, 0, 255),
+            .red, .green, .blue => {
+                const i: usize = switch (self.drag) {
+                    .red => 0,
+                    .green => 1,
+                    .blue => 2,
+                    else => unreachable,
+                };
+                const shift_by: u5 = @intCast((2 - i) * 8);
+                const value: u32 = view.sliderValue(l.channel(i), self.x, 0, 255);
+                self.color = (self.color & ~(@as(u32, 255) << shift_by)) | (value << shift_by);
+            },
+        }
+    }
+
+    pub fn handleButton(self: *App, code: u32, down: bool) void {
+        if (code != 0x110) return;
+        const l = self.geometry();
+        self.dirty = true;
+        if (!down) {
+            if (self.drag == .stroke) self.canvas.endStroke();
+            self.drag = .none;
+            if (self.pressed) |button| {
+                if (l.buttonAt(self.x, self.y) == button) self.activate(button);
+            }
+            self.pressed = null;
+            return;
+        }
+        if (l.buttonAt(self.x, self.y)) |button| {
+            if ((button == .undo and !self.canvas.canUndo()) or
+                (button == .redo and !self.canvas.canRedo())) return;
+            self.pressed = button;
+            return;
+        }
+        if (l.swatchAt(self.x, self.y)) |i| {
+            self.color = view.swatches[i];
+            return;
+        }
+        if (l.size.contains(self.x, self.y)) {
+            self.drag = .size;
+        } else if (l.opacity.contains(self.x, self.y)) {
+            self.drag = .opacity;
+        } else if (l.channel(0).contains(self.x, self.y)) {
+            self.drag = .red;
+        } else if (l.channel(1).contains(self.x, self.y)) {
+            self.drag = .green;
+        } else if (l.channel(2).contains(self.x, self.y)) {
+            self.drag = .blue;
+        } else if (l.canvas.contains(self.x, self.y)) {
+            const point = self.canvasPoint(l.canvas);
+            if (self.tool == .picker) {
+                if (self.canvas.sample(point.x, point.y)) |color| self.color = color;
+                self.tool = .pencil;
+            } else {
+                self.canvas.beginStroke(point.x, point.y, if (self.tool == .eraser) .eraser else .pencil, self.color) catch {
+                    self.setStatus("Not enough memory to start a stroke", .{});
+                    return;
+                };
+                self.drag = .stroke;
+            }
+            return;
+        }
+        self.updateDrag(l);
+    }
+
+    fn activate(self: *App, button: view.Button) void {
+        switch (button) {
+            .pencil => self.tool = .pencil,
+            .eraser => self.tool = .eraser,
+            .picker => self.tool = .picker,
+            .undo => _ = self.canvas.undo(),
+            .redo => _ = self.canvas.redo(),
+            .save => self.save(),
+        }
+        self.dirty = true;
+    }
+
+    pub fn handleKey(self: *App, symbol: u32, _: []const u8) void {
+        if (!self.focused or self.alt or self.drag != .none) return;
+        if (self.ctrl) {
+            switch (symbol) {
+                c.XKB_KEY_z, c.XKB_KEY_Z => self.activate(if (self.shift) .redo else .undo),
+                c.XKB_KEY_y, c.XKB_KEY_Y => self.activate(.redo),
+                c.XKB_KEY_s, c.XKB_KEY_S => self.activate(.save),
+                c.XKB_KEY_q, c.XKB_KEY_Q => self.requestClose(),
+                else => {},
+            }
+            return;
+        }
+        switch (symbol) {
+            c.XKB_KEY_b, c.XKB_KEY_B => self.activate(.pencil),
+            c.XKB_KEY_e, c.XKB_KEY_E => self.activate(.eraser),
+            c.XKB_KEY_i, c.XKB_KEY_I => self.activate(.picker),
+            else => {},
+        }
+    }
+
+    pub fn keyRepeats(_: *App, _: u32, _: []const u8) bool {
+        return false;
+    }
+
+    pub fn inspectionSnapshot(self: *const App, arena: std.mem.Allocator, titlebar_height: i32, _: u32, _: u32) !kit.ui.client_inspection.Snapshot {
+        const inspection = kit.ui.client_inspection;
+        const title: f64 = @floatFromInt(titlebar_height);
+        const l = self.geometry();
+        const controls = try arena.alloc(inspection.Control, 1 + view.buttons.len + 5 + view.swatches.len);
+        controls[0] = .{ .id = "canvas", .rect = inspectRect(l.canvas, title) };
+        for (view.buttons, 1..) |button, i| controls[i] = .{
+            .id = @tagName(button),
+            .rect = inspectRect(l.button(button), title),
+            .enabled = switch (button) {
+                .undo => self.canvas.canUndo(),
+                .redo => self.canvas.canRedo(),
+                else => true,
+            },
+        };
+        const start = 1 + view.buttons.len;
+        controls[start] = .{ .id = "size", .rect = inspectRect(l.size, title) };
+        controls[start + 1] = .{ .id = "opacity", .rect = inspectRect(l.opacity, title) };
+        for ([_][]const u8{ "red", "green", "blue" }, 0..) |id, i| controls[start + 2 + i] = .{
+            .id = id,
+            .rect = inspectRect(l.channel(i), title),
+        };
+        for (0..view.swatches.len) |i| controls[start + 5 + i] = .{
+            .id = try std.fmt.allocPrint(arena, "swatch_{d}", .{i}),
+            .rect = inspectRect(l.swatch(i), title),
+        };
+        return .{
+            .width = self.w,
+            .height = self.h + titlebar_height,
+            .scale = self.scale,
+            .folder = "",
+            .list_view = false,
+            .location_field = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+            .toolbar = if (self.closed or self.suspended) &.{} else controls,
+            .breadcrumbs = &.{},
+            .sidebar_rows = &.{},
+            .viewport = inspectRect(l.canvas, title),
+            .entries = &.{},
+            .entries_offset = 0,
+            .entries_total = 0,
+        };
+    }
+
+    pub fn render(self: *App, cr: *c.cairo_t) void {
+        view.render(self, cr);
+    }
+
+    fn setStatus(self: *App, comptime fmt: []const u8, args: anytype) void {
+        const result = std.fmt.bufPrint(&self.status, fmt, args) catch "";
+        self.status_len = result.len;
+    }
+
+    fn save(self: *App) void {
+        const bytes = png.encode(allocator, self.canvas.width, self.canvas.height, self.canvas.pixels) catch {
+            self.setStatus("Could not encode the PNG", .{});
+            return;
+        };
+        defer allocator.free(bytes);
+        var name: [64]u8 = undefined;
+        for (1..100) |i| {
+            const path = std.fmt.bufPrintZ(&name, "rediwm-paint-{d}.png", .{i}) catch unreachable;
+            // Exclusive creation: saving never overwrites an existing file.
+            const file = fopen(path, "wbx") orelse continue;
+            const written = fwrite(bytes.ptr, 1, bytes.len, file);
+            const closed = fclose(file);
+            if (written != bytes.len or closed != 0) {
+                self.setStatus("Could not finish writing {s}", .{path});
+                return;
+            }
+            self.setStatus("Saved {s}", .{path});
+            return;
+        }
+        self.setStatus("Could not create a new PNG in this directory", .{});
+    }
+};
+
+fn inspectRect(rect: view.Rect, title: f64) kit.ui.client_inspection.Rect {
+    return .{ .x = rect.x, .y = rect.y + title, .w = rect.w, .h = rect.h };
+}
+
+fn readPngData(context: ?*anyopaque, bytes: [*c]u8, length: c_uint) callconv(.c) c.cairo_status_t {
+    if (fread(bytes, 1, length, context.?) != length) return c.CAIRO_STATUS_READ_ERROR;
+    return c.CAIRO_STATUS_SUCCESS;
+}
+
+fn loadPng(path: [:0]const u8) !model.Canvas {
+    const file = fopen(path, "rb") orelse return error.CannotOpenImage;
+    defer _ = fclose(file);
+    // Check the canvas limits before the decoder allocates an image buffer.
+    var header: [24]u8 = undefined;
+    if (fread(&header, 1, header.len, file) != header.len or
+        !std.mem.eql(u8, header[0..8], "\x89PNG\r\n\x1a\n") or
+        !std.mem.eql(u8, header[12..16], "IHDR")) return error.InvalidPng;
+    const w = std.mem.readInt(u32, header[16..20], .big);
+    const h = std.mem.readInt(u32, header[20..24], .big);
+    _ = try model.pixelCount(w, h);
+    rewind(file);
+    const image = c.cairo_image_surface_create_from_png_stream(readPngData, file) orelse return error.InvalidPng;
+    defer c.cairo_surface_destroy(image);
+    if (c.cairo_surface_status(image) != c.CAIRO_STATUS_SUCCESS or
+        c.cairo_image_surface_get_width(image) != @as(c_int, @intCast(w)) or
+        c.cairo_image_surface_get_height(image) != @as(c_int, @intCast(h))) return error.InvalidPng;
+    var canvas = try model.Canvas.init(allocator, w, h);
+    errdefer canvas.deinit();
+    const target = view.surface(&canvas) orelse return error.InvalidImageSurface;
+    defer c.cairo_surface_destroy(target);
+    if (c.cairo_surface_status(target) != c.CAIRO_STATUS_SUCCESS) return error.InvalidImageSurface;
+    const cr = c.cairo_create(target) orelse return error.InvalidImageSurface;
+    defer c.cairo_destroy(cr);
+    if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return error.InvalidImageSurface;
+    // Flatten transparency onto the white canvas that the eraser uses.
+    c.cairo_set_source_rgb(cr, 1, 1, 1);
+    c.cairo_paint(cr);
+    c.cairo_set_source_surface(cr, image, 0, 0);
+    c.cairo_paint(cr);
+    c.cairo_surface_flush(target);
+    return canvas;
+}

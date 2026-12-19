@@ -1,0 +1,27 @@
+const std = @import("std");
+const kit = @import("app_kit");
+const App = @import("paint/app.zig").App;
+
+pub fn main(init: std.process.Init) !void {
+    const args = init.minimal.args.vector;
+    if (args.len > 2) return error.UnexpectedArgument;
+    const input = if (args.len == 2) std.mem.span(args[1]) else null;
+    if (input) |path| {
+        if (std.mem.eql(u8, path, "--help") or std.mem.eql(u8, path, "-h")) {
+            std.debug.print("Usage: rediwm-paint [image.png]\nB: pencil   E: eraser   I: eyedropper\nCtrl+Z: undo   Ctrl+Shift+Z: redo   Ctrl+S: save a new PNG\n", .{});
+            return;
+        }
+    }
+    defer _ = kit.memory.deinit();
+    defer kit.ui.text.deinit();
+    defer kit.ui.shell_icons.deinit();
+    var app = try App.init(input);
+    defer app.deinit();
+    try kit.window.run(App, &app, init, .{
+        .app_id = "rediwm-paint",
+        .default_width = 1000,
+        .default_height = 680,
+        .min_width = 640,
+        .min_height = 430,
+    });
+}

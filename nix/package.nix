@@ -186,6 +186,14 @@ stdenv.mkDerivation {
     "$calculatorOnly/bin/rediwm-calculator" --help
     test ! -e "$calculatorOnly/bin/rediwm"
     python3 tests/wayland_client_smoke.py "$calculatorOnly/bin/rediwm-calculator" rediwm-calculator
+
+    # Paint uses the app kit and the real canvas without configuring wlroots.
+    paintOnly="$TMPDIR/paint-only"
+    zig build -Dpaint-only=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
+      -Dinstall-prefix="$paintOnly" --prefix "$paintOnly" test install
+    "$paintOnly/bin/rediwm-paint" --help
+    test ! -e "$paintOnly/bin/rediwm"
+    python3 tests/wayland_client_smoke.py "$paintOnly/bin/rediwm-paint" rediwm-paint
     # Run the external consumer from its own project, not the compositor build root.
     counter="$TMPDIR/toolkit-counter"
     cp -r examples/wayland-counter "$counter"

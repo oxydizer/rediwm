@@ -18,6 +18,14 @@ configuring the compositor, use `zig build -Dcalculator-only=true`.
 See the [Calculator milestone](plans/widget-library.md#calculator-milestone)
 for prerequisites and run commands.
 
+Paint is a second stand-alone example with a custom canvas and shared UI.
+Use `zig build -Dpaint-only=true` to build it without configuring the
+compositor, or `zig build -Dpaint-only=true test` to run its raster and
+PNG tests. Run `zig-out/bin/rediwm-paint [image.png]` in a Wayland session.
+The first version opens PNG files from the command line or file manager,
+and saves a new numbered PNG in the working directory. It does not
+overwrite the original.
+
 ## What you get
 
 `@import("app_kit")` provides:
