@@ -40,6 +40,13 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     parent, = [path.name for path in root.glob("wayland-*") if path.is_socket()]
     if desktop_binary:
         (root / "Desktop").mkdir()
+        catalog = root / "data/applications"
+        catalog.mkdir(parents=True)
+        env["XDG_DATA_DIRS"] = str(root / "empty")
+        binary = out.parent / "bin/rediwm-calculator"
+        (catalog / "rediwm-calculator.desktop").write_text(
+            '[Desktop Entry]\nType=Application\nName=Calculator\n'
+            f'Exec="{binary}"\n')
         env.update(REDIWM_DESKTOP_BUILTINS="0", XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
     command = [desktop_binary or out / app, parent, child]
@@ -79,6 +86,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if desktop_binary:
         import desktop
         work = desktop.exercise_taskbar(ipc, identity, client)
+        desktop.exercise_start(ipc, identity, client)
     overlay = observe("hole")
 
     # The first client still owns keyboard focus underneath the overlay.
@@ -137,6 +145,12 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if desktop_binary:
         wait_for(lambda: len(set(display())) == 1, "desktop-launched Calculator did not close", timeout=5)
         entry.unlink()
+        desktop.launch_from_start(ipc, identity)
+        wait_for(lambda: len(set(display())) > 1, "Start did not launch Calculator", timeout=5)
+        ipc.key(29, True)
+        ipc.key_down_up(16)
+        ipc.key(29, False)
+        wait_for(lambda: len(set(display())) == 1, "Start-launched Calculator did not close", timeout=5)
         print("Desktop launcher passed: real Calculator focused on the child socket")
     else:
         assert calculator.wait(timeout=5) == 0

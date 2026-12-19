@@ -35,7 +35,6 @@ struct seat {
   wl_fixed_t press_x, press_y;
   struct grab grab;
   bool consumed_escape;
-  uint32_t cycle_key;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;
@@ -158,6 +157,17 @@ static void sync_focus(struct seat *seat) {
   // Selection survives parent keyboard leave, but never child unmap.
   if (!mapped(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
+  if (seat->server->launched_window) {
+    struct surface *surface;
+    wl_list_for_each(surface, &seat->server->surfaces, link) {
+      if (surface->map_id == seat->server->launched_window && mapped(surface)) {
+        seat->selected = surface;
+        seat->server->desktop_selected = false;
+        break;
+      }
+    }
+    seat->server->launched_window = 0;
+  }
   if (!seat->selected && !seat->server->desktop_selected) {
     struct scene_view *view;
     wl_list_for_each_reverse(view, &seat->server->stack, link) {
@@ -167,7 +177,8 @@ static void sync_focus(struct seat *seat) {
       break;
     }
   }
-  focus(seat, seat->selected);
+  const struct desktop_host *host = seat->server->desktop_input;
+  focus(seat, host && host->menu_open(host->context) ? NULL : seat->selected);
 }
 
 static void move_to(struct surface *surface, struct rediwm_snap box) {
@@ -395,7 +406,6 @@ static void keyboard_out(void *data, struct wl_keyboard *keyboard, uint32_t pare
   struct seat *seat = data;
   seat->active = false;
   seat->consumed_escape = false;
-  seat->cycle_key = 0;
   end_grab(seat, true);
   seat->keys.size = 0;
   seat->depressed = seat->latched = seat->locked = seat->group = 0;
@@ -413,30 +423,33 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
     return;
   }
   const struct desktop_host *host = seat->server->desktop_input;
-  if (seat->cycle_key && seat->cycle_key == code) {
-    if (state == WL_KEYBOARD_KEY_STATE_RELEASED) seat->cycle_key = 0;
+  // Keep shell-only presses out of wl_keyboard.enter and suppress their
+  // matching releases even when dismissal restores the child immediately.
+  bool pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+  if (pressed && host && host->menu_open(host->context)) {
+    host->key(host->context, code, true);
+    desktop_changed(seat->server);
     return;
   }
-  if (host && !seat->buttons && state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+  if (pressed && host && !seat->buttons) {
     int direction = host->cycle_direction(host->context, code);
-    if (direction) {
-      seat->cycle_key = code;
-      cycle_windows(seat, direction);
-      return;
-    }
+    if (direction) return cycle_windows(seat, direction);
   }
   uint32_t *held;
-  if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+  if (pressed) {
     held = wl_array_add(&seat->keys, sizeof *held);
     if (!held) return;
     *held = code;
   } else {
+    bool found = false;
     wl_array_for_each(held, &seat->keys) {
       if (*held != code) continue;
       seat->keys.size -= sizeof *held;
       *held = ((uint32_t *)seat->keys.data)[seat->keys.size / sizeof *held];
+      found = true;
       break;
     }
+    if (!found && !seat->desktop_focus) return;
   }
   if (host && seat->desktop_focus) {
     host->key(host->context, code, state == WL_KEYBOARD_KEY_STATE_PRESSED);

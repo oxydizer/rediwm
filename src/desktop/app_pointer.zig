@@ -439,6 +439,14 @@ fn pickerButton(self: *App, button_code: u32, pressed: bool) void {
     }
 }
 
+pub fn beginLaunch(self: *App) u64 {
+    const token = self.nextLaunchToken();
+    self.launch_after_id = self.host.newestWindow();
+    self.launched = null;
+    showLaunch(self);
+    return token;
+}
+
 pub fn openSelected(self: *App) void {
     _ = self.nextLaunchToken();
     self.launch_after_id = self.host.newestWindow();
@@ -452,8 +460,12 @@ pub fn openSelected(self: *App) void {
         self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = icon.item.exec, .terminal = icon.item.terminal, .folder = icon.item.folder, .prepare_trash = icon.item.builtin == .trash, .volume = if (icon.item.volume) |volume| volume.target else null, .token = self.launch_token });
         launching = true;
     };
-    if (!launching) return;
-    self.launching_until = nowMs() + 30000;
+    if (launching) showLaunch(self);
+}
+
+fn showLaunch(self: *App) void {
+    const launch_timeout_ms = 30000;
+    self.launching_until = nowMs() + launch_timeout_ms;
     self.syncCursor();
 }
 

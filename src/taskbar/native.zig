@@ -20,7 +20,9 @@ const Taskbar = @import("../Taskbar.zig");
 const Inspection = ui.client_inspection;
 const a = std.heap.c_allocator;
 const Bar = @This();
-const Box = struct {
+const start_button = @import("start_button.zig");
+const start_id = std.math.maxInt(u64);
+pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
     width: i32 = 0,
@@ -43,6 +45,9 @@ const Chip = struct {
     app_id: []const u8,
 };
 
+start: @import("native_start.zig") = .{},
+start_box: Box = .{},
+logo: ?@import("../icon_service.zig").Entry = null,
 windows: std.ArrayList(native.struct_desktop_window) = .empty,
 chips: std.ArrayList(Chip) = .empty,
 scratch: std.ArrayList(u32) = .empty,
@@ -69,6 +74,14 @@ visible: bool = false,
 inspection: Inspection = .{},
 
 pub fn init(self: *Bar, io: std.Io, env: std.process.Environ) void {
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const theme = @import("../icon_theme.zig").resolveConfig(arena.allocator(), env) catch return;
+    const custom = ui.theme.global.start_button_icon;
+    const logo = if (custom.len > 0) custom else start_button.builtin_logo;
+    if (@import("../icon_cache.zig").get(theme, io, logo, metrics.startIconSize())) |icon| {
+        self.logo = .{ .id = 0, .pixels = icon.pixels, .size = icon.size };
+    }
     const path = config.path.resolvePath(env, a) catch return;
     defer a.free(path);
     std.Io.Dir.cwd().access(io, path, .{}) catch return;
@@ -90,6 +103,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ) void {
 
 pub fn deinit(self: *Bar) void {
     if (self.clock_locale) |locale| c.freelocale(locale);
+    self.start.model.deinit();
     self.windows.deinit(a);
     self.chips.deinit(a);
     self.scratch.deinit(a);
@@ -169,6 +183,9 @@ fn arrange(self: *Bar) void {
     const clock_width = clock.measureColumn(time, date, 1, self.clock_cell) catch 0;
     const length: f32 = @floatFromInt(box.width);
     var widths: [items.count]f32 = @splat(0);
+    const sid = @backingInt(items.Item.start);
+    const button_size = metrics.buttonSize();
+    widths[sid] = @floatFromInt(button_size);
     const wid = @backingInt(items.Item.windows);
     const cid = @backingInt(items.Item.clock);
     widths[wid] = @as(f32, @floatFromInt(count)) * (if (side) @as(f32, @floatFromInt(layout.rowPitch())) else preferred) +
@@ -177,6 +194,13 @@ fn arrange(self: *Bar) void {
     const inset: f32 = @floatFromInt(metrics.startButtonGap());
     const end: f32 = @floatFromInt(Taskbar.edge_pad);
     const arranged = items.arrange(self.sections, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
+    self.start_box = .{};
+    if (arranged.x[sid]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        const center = @divTrunc(box.height - button_size, 2);
+        self.start_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
+    }
+    self.layoutMenu();
     self.clock_box = .{};
     if (arranged.x[cid]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
@@ -198,6 +222,19 @@ fn arrange(self: *Bar) void {
     }
 }
 
+pub fn layoutMenu(self: *Bar) void {
+    var anchor = self.start_box;
+    anchor.x += self.box.x;
+    anchor.y += self.box.y;
+    self.start.layout(self.work, anchor);
+}
+
+pub fn dismiss(self: *Bar) void {
+    if (!self.start.open) return;
+    self.start.open = false;
+    self.dirty = true;
+}
+
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
     if (self.revision != revision) {
         self.refreshWindows(server) catch return false;
@@ -211,6 +248,10 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
+    result.menu_x = self.start.box.x;
+    result.menu_y = self.start.box.y;
+    result.menu_width = self.start.box.width;
+    result.menu_height = self.start.box.height;
     return self.dirty;
 }
 
@@ -257,10 +298,17 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     const pixels = ptr[0..@intCast(width * height)];
     const radius = shape.effectiveRadius(ui.theme.global.taskbar_radius, @min(width, height));
     const look = shape.Look{ .width = @floatFromInt(width), .height = @floatFromInt(height), .radius = radius, .outline = ui.theme.global.taskbar_outline_width, .flush = shape.flush(self.output, self.box, radius, false), .top = self.position == .top, .side = if (self.position.vertical()) self.position else null };
+    const start = self.start_box;
+    const sample = start_button.Paint{ .hover = if (self.hover == start_id) 1 else 0, .open_amt = if (self.start.open or self.pressed == start_id) 1 else 0 };
     for (pixels, 0..) |*pixel, i| {
         const x: f32 = @floatFromInt(@mod(@as(i32, @intCast(i)), width));
         const y: f32 = @floatFromInt(@divTrunc(@as(i32, @intCast(i)), width));
-        pixel.* = shape.background(Color, look, x + 0.5, y + 0.5, 1, Color.bar_fill(), Color.outline()).argb();
+        var color = shape.background(Color, look, x + 0.5, y + 0.5, 1, Color.bar_fill(), Color.outline());
+        if (start.width > 0) {
+            const py = y + 0.5 - @as(f32, @floatFromInt(start.y));
+            color = raster.paintStartPixel(start.x, self.logo, sample, start.height, x + 0.5, py, 1, .all).over(color);
+        }
+        pixel.* = color.argb();
     }
     for (self.chips.items) |chip| try self.drawChip(chip, pixels);
     const area = self.clock_box;
@@ -283,19 +331,30 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
             break;
         }
     };
-    changed.* = id != self.hover or (!inside and self.pressed != 0);
+    if (hit and self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
+    changed.* = self.start.motion(x, y, inside) or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
-    return hit;
+    return hit or (inside and self.start.open);
 }
 
-pub fn button(self: *Bar, code: u32, pressed: bool) u64 {
-    if (code != 0x110) return 0;
+pub fn button(self: *Bar, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
+    const primary = 0x110;
+    if (code != primary) return 0;
+    if (self.start.open) {
+        self.start.button(app, pressed);
+        self.dirty = true;
+        return 0;
+    }
     const last = self.pressed;
     self.pressed = if (pressed) self.hover else 0;
     self.dirty = true;
-    return if (!pressed and last == self.hover) last else 0;
+    if (pressed or last != self.hover) return 0;
+    if (last != start_id) return last;
+    self.start.show(app);
+    self.layoutMenu();
+    return 0;
 }
 
 pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
@@ -305,6 +364,12 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
     const mem = arena.allocator();
     var controls: std.ArrayList(Inspection.Control) = .empty;
     const empty = Inspection.Rect{ .x = 0, .y = 0, .w = 0, .h = 0 };
+    if (self.visible and self.start_box.width > 0) {
+        var start = self.start_box;
+        start.x += self.box.x;
+        start.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/start", .rect = start.rect() }) catch return;
+    }
     for (self.chips.items) |chip| {
         if (!self.visible) break;
         if (chip.box.width <= 0) continue;
@@ -322,6 +387,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
+        .menu = self.start.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),

@@ -5,6 +5,7 @@
 
 struct panel_box {
   int x, y, width, height;
+  int menu_x, menu_y, menu_width, menu_height;
   int work_x, work_y, work_width, work_height;
 };
 
@@ -33,6 +34,8 @@ struct desktop_host {
                      struct panel_box *box, int *delay);
   void (*panel_visibility)(void *context, bool visible);
   bool (*panel_paint)(void *context, uint32_t *pixels);
+  bool (*menu_open)(void *context);
+  bool (*menu_paint)(void *context, uint32_t *pixels);
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
   void (*bind)(void *context, void *registry, uint32_t name, const char *interface, uint32_t version);

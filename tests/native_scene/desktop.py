@@ -193,3 +193,51 @@ def exercise_taskbar(ipc, identity, client):
     assert 0 < work["h"] < box["height"], work
     print("Native taskbar passed: live control identity, minimize, restore and keyboard focus")
     return work
+
+
+CALCULATOR_ROW = "start/app/rediwm-calculator.desktop"
+
+
+def exercise_start(ipc, identity, client):
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+
+    def rows():
+        menu = ui.client_snapshot(identity).get("menu")
+        return [row["id"] for row in menu["rows"]] if menu else None
+
+    ui.client_click(identity, "taskbar/start")
+    client.expect("blur")
+    wait_for(lambda: rows() == [CALCULATOR_ROW], "missing private Calculator result", timeout=5)
+    ipc.key_down_up(44)  # z
+    wait_for(lambda: rows() == [], "query did not filter Start results")
+    ipc.key_down_up(14)  # Backspace
+    wait_for(lambda: rows() == [CALCULATOR_ROW], "Backspace did not restore results")
+    ipc.key_down_up(1)  # Escape
+    wait_for(lambda: rows() is None, "Escape did not dismiss Start")
+    client.expect("focus 0")
+    # Launch over a focused client. The new process must receive Ctrl+Q,
+    # then focus must return to the original window without a leaked Enter.
+    ui.client_click(identity, "taskbar/start")
+    client.expect("blur")
+    ipc.key_down_up(28)
+    wait_for(lambda: len([control for control in ui.client_snapshot(identity)["toolbar"]
+                          if control["id"].startswith("taskbar/window/")]) == 2,
+             "Start did not map a second window", timeout=5)
+    ipc.key(29, True)
+    ipc.key_down_up(16)
+    ipc.key(29, False)
+    wait_for(lambda: len([control for control in ui.client_snapshot(identity)["toolbar"]
+                          if control["id"].startswith("taskbar/window/")]) == 1,
+             "the newly launched app did not get keyboard focus", timeout=5)
+    client.expect("focus 0")
+    assert not any(event.startswith(("key 28 ", "key 1 ")) for event in client.events)
+    print("Native Start passed: app catalog, keyboard search, dismissal and launch focus")
+
+
+def launch_from_start(ipc, identity):
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    ui.client_click(identity, "taskbar/start")
+    ui.client_click(identity, {"menu": CALCULATOR_ROW})
+    wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Start did not close after launch")

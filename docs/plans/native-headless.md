@@ -100,8 +100,14 @@ click again to restore it. Alt+Tab and Alt+Shift+Tab cycle through windows
 in taskbar order, including minimized windows, when the parent passes
 those keys through. Maximization reserves the strip and fullscreen hides
 it. The desktop and bar each repaint their own buffer when dirty.
-The settings host, notification area, lock policy and login integration
-are still outstanding.
+Start uses the desktop worker's application catalog and the production
+search model. Type to filter, use arrows to select, press Enter or click
+a result to launch, and press Escape to return to the focused window.
+Launch rechecks the desktop file. Only a new window owned by the launched
+process can take focus automatically. Matching the app ID alone ends the
+busy indication. This compact menu currently lacks live catalog refresh,
+history, settings results and the production window cards. The settings
+host, notification area, lock policy and login integration are outstanding.
 
 ## Opt-in EGL/GLES rendering
 
@@ -258,7 +264,11 @@ a composed character,
 a desktop entry launch of Calculator, keyboard editing and Ctrl+Q. The
 native test client exercised move, cancellation, a constrained top-left
 resize and maximize/restore. Video exercised fullscreen and restore during
-the software playback check. These tests cover a single virtual output.
+the software playback check. The parent inspected native taskbar bounds,
+minimized and restored a window by its chip, repeated restoration with
+Alt+Tab and checked Start filtering and dismissal. A private catalog
+launched Calculator by keyboard over a focused client and by pointer
+from the desktop. These tests cover a single virtual output.
 
 ### Next integration work
 

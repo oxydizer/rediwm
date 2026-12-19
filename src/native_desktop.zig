@@ -25,15 +25,23 @@ comptime {
 // model also reads its modifiers during pointer dispatch.
 const KeyTarget = struct {
     model: *desktop.App,
+    bar: *Bar,
     ctrl: bool = false,
     shift: bool = false,
     alt: bool = false,
 
     pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
+        if (self.bar.start.open) {
+            self.bar.start.key(self.model, sym, if (self.alt or self.ctrl) "" else text);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         self.model.key(sym, text);
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
+        if (self.bar.start.open) return sym == c.XKB_KEY_BackSpace or sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down;
         return self.model.keyRepeats(sym, text);
     }
 };
@@ -124,7 +132,7 @@ const Host = struct {
         _ = child_env.swapRemove("REDIWM_SOCKET");
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
-        self.target = .{ .model = &self.app.? };
+        self.target = .{ .model = &self.app.?, .bar = &self.bar };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
     }
 
@@ -162,21 +170,34 @@ const Host = struct {
             const timeout: c_int = @intCast(std.math.clamp(ms, 1, 60000));
             delay.* = if (delay.* == 0) timeout else @min(delay.*, timeout);
         }
+        if (self.bar.start.sync(app)) {
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            delay.* = 1;
+        }
         return app.dirty;
     }
 
     fn paint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
-        const app = &from(context).app.?;
-        const width = app.geometry.w;
-        const height = app.geometry.h;
+        return from(context).paintLayer(pixels, false);
+    }
+
+    fn menuPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        return from(context).paintLayer(pixels, true);
+    }
+
+    fn paintLayer(self: *Host, pixels: [*c]u32, menu: bool) bool {
+        const app = &self.app.?;
+        const width = if (menu) self.bar.start.box.width else app.geometry.w;
+        const height = if (menu) self.bar.start.box.height else app.geometry.h;
         const surface = c.cairo_image_surface_create_for_data(@ptrCast(pixels), c.CAIRO_FORMAT_ARGB32, width, height, width * 4) orelse return false;
         defer c.cairo_surface_destroy(surface);
         const cr = c.cairo_create(surface) orelse return false;
         defer c.cairo_destroy(cr);
-        app.paint(cr, &.{ .full = true });
+        if (menu) self.bar.start.paint(cr) else app.paint(cr, &.{ .full = true });
         c.cairo_surface_flush(surface);
         if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return false;
-        app.presented();
+        if (!menu) app.presented();
         return true;
     }
 
@@ -231,6 +252,7 @@ const Host = struct {
     fn blur(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         self.keys.reset();
+        self.bar.dismiss();
         self.app.?.keyboardLeft(false);
     }
 
@@ -240,7 +262,13 @@ const Host = struct {
     }
 
     fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
-        from(context).bar.visible = visible;
+        const bar = &from(context).bar;
+        bar.visible = visible;
+        if (!visible) bar.dismiss();
+    }
+
+    fn menuOpen(context: ?*anyopaque) callconv(.c) bool {
+        return from(context).bar.start.open;
     }
 
     fn panelPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
@@ -253,7 +281,11 @@ const Host = struct {
     }
 
     fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
-        return from(context).bar.button(code, pressed);
+        const self = from(context);
+        const open = self.bar.start.open;
+        const id = self.bar.button(code, pressed, &self.app.?);
+        if (open != self.bar.start.open) self.keys.reset();
+        return id;
     }
 
     fn bind(context: ?*anyopaque, registry: ?*anyopaque, name: u32, interface: [*c]const u8, version: u32) callconv(.c) void {
@@ -319,6 +351,8 @@ pub fn main(init: std.process.Init) u8 {
         .panel_step = Host.panelStep,
         .panel_visibility = Host.panelVisibility,
         .panel_paint = Host.panelPaint,
+        .menu_open = Host.menuOpen,
+        .menu_paint = Host.menuPaint,
         .panel_motion = Host.panelMotion,
         .panel_button = Host.panelButton,
         .bind = Host.bind,

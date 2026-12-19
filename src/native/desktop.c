@@ -8,7 +8,7 @@
 struct desktop {
   struct server *server;
   const struct desktop_host *host;
-  struct scene_view view, panel;
+  struct scene_view view, panel, menu;
   bool panel_visible;
   struct wl_event_source *wake, *timer, *idle;
   bool inside;
@@ -53,6 +53,8 @@ static bool update(struct desktop *desktop, bool wake, bool *changed) {
   if (bar_dirty) {
     struct rediwm_snap box = {panel.x, panel.y, panel.width, panel.height};
     if (!paint_view(&desktop->panel, box, host->panel_paint, host->context)) return false;
+    struct rediwm_snap menu = {panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height};
+    if (!paint_view(&desktop->menu, menu, host->menu_paint, host->context)) return false;
     desktop->panel_visible = panel.width > 0 && panel.height > 0;
   }
   return !dirty || paint_view(&desktop->view, (struct rediwm_snap){0, 0, width, height},
@@ -118,6 +120,9 @@ bool desktop_configure(struct server *server, const struct desktop_host *host) {
     desktop->panel.buffer = rediwm_buffer_create_bound(&server->scene->tree, NULL, NULL);
     if (!desktop->panel.buffer) return false;
     desktop->panel.buffer->node.data = &desktop->panel;
+    desktop->menu.buffer = rediwm_buffer_create_bound(&server->scene->tree, NULL, NULL);
+    if (!desktop->menu.buffer) return false;
+    desktop->menu.buffer->node.data = &desktop->menu;
     struct wl_event_loop *loop = wl_display_get_event_loop(server->display);
     int fd = host->start(host->context, loop, server);
     if (fd < 0) return false;
@@ -140,6 +145,7 @@ void desktop_finish(struct server *server) {
     desktop->host->stop(desktop->host->context);
     server->desktop_input = NULL;
   }
+  if (desktop->menu.buffer) rediwm_node_destroy(&desktop->menu.buffer->node);
   if (desktop->panel.buffer) rediwm_node_destroy(&desktop->panel.buffer->node);
   if (desktop->view.buffer) rediwm_node_destroy(&desktop->view.buffer->node);
   free(desktop);
@@ -154,15 +160,21 @@ uint64_t desktop_newest_window(void *data) {
 bool desktop_window_appeared(void *data, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after) {
   struct server *server = data;
   struct surface *surface;
+  bool app_match = false;
   wl_list_for_each(surface, &server->surfaces, link) {
     if (!surface->base || !surface->top || !surface->root || surface->map_id <= after) continue;
     pid_t owner;
     wl_client_get_credentials(wl_resource_get_client(surface->base), &owner, NULL, NULL);
-    if (pid > 0 && owner == pid) return true;
+    // Only a direct child can take focus from a running client. App IDs
+    // are self-reported and only complete launch feedback.
+    if (pid > 0 && owner == pid) {
+      server->launched_window = surface->map_id;
+      return true;
+    }
     if (length && surface->app_id && strlen(surface->app_id) == length &&
-        !memcmp(surface->app_id, app_id, length)) return true;
+        !memcmp(surface->app_id, app_id, length)) app_match = true;
   }
-  return false;
+  return app_match;
 }
 
 void desktop_windows_changed(struct server *server) {
@@ -203,6 +215,10 @@ void desktop_order(struct server *server) {
   desktop->host->panel_visibility(desktop->host->context, visible);
   rediwm_node_set_enabled(panel, visible);
   if (visible) rediwm_node_raise_to_top(panel);
+  struct rediwm_node *menu = &desktop->menu.buffer->node;
+  bool open = visible && desktop->host->menu_open(desktop->host->context);
+  rediwm_node_set_enabled(menu, open);
+  if (open) rediwm_node_raise_to_top(menu);
 }
 
 bool desktop_panel_motion(struct server *server, double x, double y, bool inside) {

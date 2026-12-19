@@ -139,7 +139,7 @@ pub fn execute(self: *Worker, cmd: Command) !void {
             try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = temp, .data = data });
             try std.Io.Dir.renameAbsolute(temp, self.layout, self.io);
         },
-        .launch => try launchApp(self, cmd),
+        .launch, .catalog_launch => try launchApp(self, cmd),
         .folder => {
             if (cmd.file_cell) |cell| {
                 const path = try a.dupeSentinel(u8, cmd.path, 0);
@@ -397,7 +397,22 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     else
         &.{};
     var cwd: std.process.Child.Cwd = .inherit;
-    if (cmd.volume != null) {
+    if (cmd.kind == .catalog_launch) {
+        const launch = @import("../start_menu/launch.zig");
+        const cached = defaults.find(self.catalog, cmd.value) orelse return error.EntryNoLongerAvailable;
+        const entry = try launch.revalidate(mem, self.io, self.environ, "", cached);
+        if (entry.exec.len == 0 and entry.dbus_activatable) {
+            try args.appendSlice(mem, &.{ "gio", "launch", entry.desktop_file_path });
+        } else {
+            if (entry.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(self.catalog, preferences.terminal), self.environ));
+            const parsed = try launch.parseExec(mem, entry.exec, &entry);
+            if (parsed.len == 0) return error.EmptyCommand;
+            try args.appendSlice(mem, parsed);
+        }
+        if (entry.path) |path| {
+            if (path.len > 0) cwd = .{ .path = path };
+        }
+    } else if (cmd.volume != null) {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
     } else if (bundled) |program| {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, program), "--", cmd.path });

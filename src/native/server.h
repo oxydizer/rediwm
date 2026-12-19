@@ -18,7 +18,7 @@ struct server {
   struct desktop *desktop;
   const struct desktop_host *desktop_input;
   bool desktop_selected;
-  uint64_t newest_window, windows_revision, focused_window;
+  uint64_t newest_window, windows_revision, focused_window, launched_window;
   struct rediwm_snap work_area;
   struct seat *seat;
   void (*sync_focus)(struct seat *);

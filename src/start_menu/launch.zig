@@ -247,17 +247,20 @@ fn launchRevalidated(
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const locale = applications.catalogLocale(i18n.resolve(server.config.region.language, server.environ));
-    const parsed = (applications.readLauncher(a, server.io, entry.desktop_file_path, locale) catch
-        return error.EntryNoLongerAvailable) orelse return error.EntryNoLongerAvailable;
-    if (!parsed.visibleIn(server.environ.getPosix("XDG_CURRENT_DESKTOP"))) {
-        return error.EntryNoLongerAvailable;
-    }
-    if (parsed.try_exec) |try_exec| {
-        if (!applications.checkTryExec(try_exec, server.environ)) return error.EntryNoLongerAvailable;
-    }
-    const live = AppEntry.fromDesktop(entry.id, entry.desktop_file_path, parsed);
+    const live = try revalidate(a, server.io, server.environ, server.config.region.language, entry);
     return launchReady(allocator, server, &live, uris);
+}
+
+/// Refresh a cached desktop entry in the caller's launch arena.
+pub fn revalidate(a: Allocator, io: std.Io, env: std.process.Environ, language: []const u8, entry: *const AppEntry) !AppEntry {
+    const locale = applications.catalogLocale(i18n.resolve(language, env));
+    const parsed = (applications.readLauncher(a, io, entry.desktop_file_path, locale) catch
+        return error.EntryNoLongerAvailable) orelse return error.EntryNoLongerAvailable;
+    if (!parsed.visibleIn(env.getPosix("XDG_CURRENT_DESKTOP"))) return error.EntryNoLongerAvailable;
+    if (parsed.try_exec) |try_exec| {
+        if (!applications.checkTryExec(try_exec, env)) return error.EntryNoLongerAvailable;
+    }
+    return AppEntry.fromDesktop(entry.id, entry.desktop_file_path, parsed);
 }
 
 fn launchReady(
