@@ -8,7 +8,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +32,7 @@ def output(*args):
     return subprocess.check_output(args, text=True, env={"PATH": "/usr/bin", "LC_ALL": "C"})
 
 
-def sandbox(temp):
+def sandbox(temp, package=None):
     command = ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv",
                "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
                "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/build",
@@ -78,15 +77,25 @@ def sandbox(temp):
     for name in ("src", "build", "build.zig", "build.zig.zon", "zig-pkg", "data", "tools",
                  "protocol", "assets", "po", "third_party", "tests"):
         bind(ROOT / name, "/build/" + name)
-    return command + ["--chdir", "/build", "python3", "tests/native_scene/clean_build.py", "--inside"]
+    args = ["--chdir", "/build", "python3", "tests/native_scene/clean_build.py", "--inside"]
+    if package:
+        bind(package, str(PREFIX))
+        args.append("--package")
+    return command + args
 
 
-def verify():
+def verify(package=False):
     for pattern in ("lib/libwlroots*", "include/wlroots*", "include/wlr", "*/pkgconfig/*wlroots*"):
         if any(Path("/usr").glob(pattern)):
             raise RuntimeError(f"Unexpected wlroots path matching {pattern}")
     if subprocess.run(["pkg-config", "--exists", "wlroots-0.20"]).returncode == 0:
         raise RuntimeError("Found wlroots through pkg-config")
+    if package:
+        verify_suite(PREFIX)
+        subprocess.run(["make", "-C", "tests/native_scene", "smoke"], check=True)
+        subprocess.run(["python3", "tests/native_scene/smoke.py", "zig-out/native-scene", "--nested",
+                        "--desktop", PREFIX / "bin/rediwm-native-desktop", "--bundled"], check=True)
+        return
     subprocess.run(["make", "-C", "tests/native_scene", "apps-build"], check=True)
     subprocess.run(["make", "-C", "tests/native_scene", "desktop"], check=True)
     subprocess.run(["python3", "tests/native_scene/smoke.py", "zig-out/native-scene", "--nested",
@@ -100,7 +109,22 @@ def verify():
     subprocess.run(["make", "-C", "tests/native_scene", "vulkan-build"], check=True)
     subprocess.run(["python3", "tests/native_scene/smoke.py", "zig-out/native-vulkan", "--nested",
                     "--desktop", "zig-out/native-desktop-vulkan/bin/rediwm-native-desktop"], check=True)
-    suite = Path("zig-out/native-suite")
+    verify_suite(Path("zig-out/native-suite"))
+    for renderer, directory in (("pixman", "native-scene"), ("gles", "native-gles"), ("vulkan", "native-vulkan")):
+        programs = [f"{directory}/rediwm-native-headless", f"{directory}/rediwm-native-nested",
+                    f"native-desktop-{renderer}/bin/rediwm-native-desktop",
+                    f"native-kms-{renderer}/bin/rediwm-native-desktop"]
+        if renderer != "vulkan":
+            programs.extend([f"native-auth-{renderer}/bin/rediwm-native-desktop",
+                             f"native-auth-{renderer}/bin/rediwm-native-session",
+                             f"native-x11-{renderer}/bin/rediwm-native-desktop"])
+        for binary in programs:
+            artifact = Path("zig-out") / binary
+            verify_dependencies(artifact, interpreter(artifact))
+
+
+def verify_suite(suite):
+    assert (suite / "install-prefix").read_text().strip() == str(suite.resolve())
     programs = (suite / "programs").read_text().splitlines()
     assert programs == sorted(item.name for item in (suite / "bin").iterdir()), programs
     assert "rediwm" not in programs and "rediwm-session" not in programs, programs
@@ -113,17 +137,6 @@ def verify():
             with artifact.open("rb") as stream:
                 if stream.read(4) == b"\x7fELF":
                     verify_dependencies(artifact, loader)
-    for renderer, directory in (("pixman", "native-scene"), ("gles", "native-gles"), ("vulkan", "native-vulkan")):
-        programs = [f"{directory}/rediwm-native-headless", f"{directory}/rediwm-native-nested",
-                    f"native-desktop-{renderer}/bin/rediwm-native-desktop",
-                    f"native-kms-{renderer}/bin/rediwm-native-desktop"]
-        if renderer != "vulkan":
-            programs.extend([f"native-auth-{renderer}/bin/rediwm-native-desktop",
-                             f"native-auth-{renderer}/bin/rediwm-native-session",
-                             f"native-x11-{renderer}/bin/rediwm-native-desktop"])
-        for binary in programs:
-            artifact = Path("zig-out") / binary
-            verify_dependencies(artifact, interpreter(artifact))
 
 
 def interpreter(artifact):
@@ -141,10 +154,40 @@ def verify_dependencies(artifact, loader):
     print(f"Verified dynamic dependencies for {artifact}")
 
 
+PREFIX = Path("/usr/lib/rediwm-native")
+
+
+def unpack(archive, temp):
+    # This is for locally built preview archives. Inspect the package
+    # manager's dependency graph independently of the ELF checks.
+    metadata = output("bsdtar", "-xOf", archive, ".PKGINFO")
+    assert "pkgname = rediwm-native-preview" in metadata.splitlines()
+    packages = set()
+    for dependency in re.findall(r"^depend = ([^<>=\s]+)", metadata, re.MULTILINE):
+        packages.update(output("pactree", "-u", dependency).splitlines())
+    assert packages and not any("wlroots" in item.lower() for item in packages), sorted(packages)
+    print(f"Verified {len(packages)} required packages in the local Arch dependency closure", flush=True)
+    for name in output("bsdtar", "-tf", archive).splitlines():
+        if name.endswith("/") or name in (".PKGINFO", ".BUILDINFO", ".MTREE"):
+            continue
+        assert ".." not in Path(name).parts and name.startswith(
+            ("usr/lib/rediwm-native/", "usr/share/licenses/rediwm-native-preview/")), name
+    subprocess.run(["bsdtar", "-xf", archive, "-C", temp, "usr/lib/rediwm-native"], check=True)
+    return temp / PREFIX.relative_to("/")
+
+
 if __name__ == "__main__":
     os.umask(0o077)
-    if sys.argv[1:] == ["--inside"]:
-        verify()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--inside", action="store_true")
+    parser.add_argument("--package", action="store_true")
+    parser.add_argument("--archive", type=Path)
+    args = parser.parse_args()
+    if args.inside:
+        verify(args.package)
     else:
         with tempfile.TemporaryDirectory() as directory:
-            raise SystemExit(subprocess.run(sandbox(Path(directory))).returncode)
+            temp = Path(directory)
+            package = unpack(args.archive.resolve(strict=True), temp) if args.archive else None
+            raise SystemExit(subprocess.run(sandbox(temp, package)).returncode)

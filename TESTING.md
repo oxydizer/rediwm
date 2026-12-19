@@ -223,6 +223,11 @@ must save text entered through libinput. No graphics driver or
 desktop session is exposed. GLES and Vulkan fall back to Pixman here, so run the
 hardware GLES tests separately.
 
+To check a locally built Arch preview archive, run
+`python3 tests/native_scene/clean_build.py --archive PATH` with bsdtar
+and pactree installed. The [native build notes](docs/plans/native-headless.md)
+describe the private prefix and package checks.
+
 **Opt-in native nested output.** Run `make -C tests/native_scene nested`
 to repeat the pixel checks through a separate native headless parent.
 The suite also pauses the parent to hold buffers, checks explicit socket

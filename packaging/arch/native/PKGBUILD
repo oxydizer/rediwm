@@ -1,0 +1,47 @@
+# Build this checkout without replacing the production desktop or login files.
+pkgname=rediwm-native-preview
+_root="$startdir/../../.."
+_prefix=/usr/lib/rediwm-native
+pkgver=$(git -C "$_root" describe --long --tags --match 'v[0-9]*' |
+    sed -E 's/^v//; s/-([0-9]+)-g/.r\1./')
+pkgrel=1
+pkgdesc='Experimental standalone RediWM desktop, nested supervisor and applications'
+arch=('x86_64')
+url='https://github.com/oxydizer/rediwm'
+license=('MIT' 'Apache-2.0')
+depends=(
+  'cairo' 'ffmpeg' 'fontconfig' 'freetype2' 'gdk-pixbuf2' 'glib2' 'glibc'
+  'harfbuzz' 'libarchive' 'libdrm' 'libglvnd' 'libinput' 'libjpeg-turbo'
+  'libpng' 'librsvg' 'libva' 'libwebp' 'libxcb' 'libxkbcommon' 'pam'
+  'pango' 'pixman' 'poppler-glib' 'readline' 'seatd' 'systemd-libs'
+  'wayland' 'xkeyboard-config'
+)
+makedepends=('git' 'glib2-devel' 'patch' 'pkgconf' 'python' 'wayland-protocols' 'xorgproto' 'zig>=0.17.0')
+optdepends=('xorg-xwayland: rootless X11 through an external socket supervisor')
+options=('!debug')
+
+build() {
+    cd "$_root"
+    zig build -Doptimize=ReleaseSafe -Dnative-desktop=gles -Dnative-apps=true \
+        -Dnative-session=true -Dnative-auth=true -Dnative-kms=true -Dnative-xwayland=true \
+        -Dinstall-prefix="$_prefix" --prefix "$srcdir/native"
+}
+
+check() {
+    cd "$srcdir/native"
+    diff -u programs <(printf '%s\n' bin/* | sed 's|^bin/||' | LC_ALL=C sort)
+    local binary
+    for binary in bin/* lib/rediwm/*.so; do
+        ldd "$binary" > "$srcdir/dependencies"
+        if grep -E 'wlroots|not found' "$srcdir/dependencies"; then
+            return 1
+        fi
+    done
+}
+
+package() {
+    mkdir -p "$pkgdir$_prefix"
+    cp -a "$srcdir/native/." "$pkgdir$_prefix/"
+    install -Dm644 "$_root/LICENSE-MIT" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+    install -Dm644 "$_root/LICENSE-APACHE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+}

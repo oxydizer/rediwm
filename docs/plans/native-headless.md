@@ -160,6 +160,30 @@ and service configuration. A native launch should use private user data
 and a private parent as described above. Keep the normal install prefix
 and session selection unchanged.
 
+## Isolated Arch preview archive
+
+From an Arch checkout with the Zig dependencies already present, run
+`(cd packaging/arch/native && makepkg --clean)`. This local recipe builds
+the current tree. It stages ReleaseSafe GLES, the applications, nested
+supervisor, PAM support, KMS and inherited Xwayland support under
+`/usr/lib/rediwm-native`. It owns no production binary, system login file,
+portal configuration or display manager. It does not provide a replacement
+for the production package. Use a fresh output directory for each revision.
+
+Run the archive check from the repository root, substituting the exact
+local filename if the directory contains multiple versions.
+
+```sh
+python3 tests/native_scene/clean_build.py --archive packaging/arch/native/rediwm-native-preview-*.pkg.tar.zst
+```
+
+The check uses the local pacman database to inspect the required package
+closure, then mounts the extracted private prefix read-only in a disposable
+namespace. It validates launcher paths, the executable manifest, and each
+ELF dependency closure. It runs the packaged Calculator and Editor under
+the packaged desktop with a native headless parent. The host filesystem
+receives no installation.
+
 ## Rootless Xwayland handoff
 
 `-Dnative-xwayland=true` adds libxcb and XCB Composite to the independent
@@ -557,7 +581,7 @@ feedback again after boot. Commands and prerequisites are in
 
 | Path | Observed result | Remaining evidence |
 | --- | --- | --- |
-| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 34 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
+| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 34 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. The isolated Arch preview also passed 17 ELF checks and a 272-package required dependency closure on the build machine. |
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
 | Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
