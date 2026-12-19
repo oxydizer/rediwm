@@ -501,9 +501,6 @@ pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State)
         .color = foreground,
         .mnemonic_offset = parsed.byte_offset,
     };
-    // A left-aligned label starts at the edge, so a long one would otherwise
-    // run under the trailing glyph.
-    const trailing_room: f32 = if (opts.alignment == .left and opts.trailing_icon != null) sizes.icon + sizes.pad_x + iconGap(sizes) else 0;
     if (opts.stacked) {
         const icon = stackedIcon(sizes);
         const line = label_style.font_size * 1.4;
@@ -512,6 +509,11 @@ pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State)
         renderer.drawTextCentered(box.x, top + icon + stack_gap, box.w, line, label_style);
         return;
     }
+    const trailing = if (opts.trailing_icon != null)
+        @import("widget_toolkit").trailing_icon.layout(box, sizes.icon, sizes.pad_x, iconGap(sizes), opts.alignment == .left)
+    else
+        null;
+    const trailing_room = if (trailing) |slot| slot.label_inset else 0;
     if (opts.leading_icon) |id| {
         // Icon and label share a line.
         const label_w = renderer.textWidth(label_style);
@@ -527,8 +529,9 @@ pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State)
     } else {
         renderer.drawTextCentered(box.x, box.y, box.w, box.h, label_style);
     }
-    if (opts.trailing_icon) |id| {
-        renderer.drawIcon(box.x + box.w - sizes.pad_x - sizes.icon, box.y + (box.h - sizes.icon) / 2, sizes.icon, sizes.icon, .{ .id = id, .color = foreground });
+    if (trailing) |slot| {
+        const icon = slot.icon;
+        renderer.drawIcon(icon.x, icon.y, icon.w, icon.h, .{ .id = opts.trailing_icon.?, .color = foreground });
     }
 }
 
