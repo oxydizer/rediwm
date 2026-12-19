@@ -1,5 +1,6 @@
 """Exercise the nested executable under an isolated RediWM headless session."""
 from contextlib import ExitStack
+from seat import Observer, exercise
 import os
 from pathlib import Path
 import select
@@ -40,9 +41,13 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
-    client = launch([out / "client", "inset"], WAYLAND_DISPLAY=child)
-    assert select.select([client.stdout], [], [], 5)[0]
-    assert client.stdout.readline().strip() == "mapped"
+    def observe(mode):
+        observer = Observer(launch([out / "client", mode], WAYLAND_DISPLAY=child))
+        observer.expect("mapped")
+        assert "keymap" in observer.events and "repeat" in observer.events, observer.events
+        return observer
+
+    client = observe("inset")
 
     def capture():
         ipc.wait_for("window_geometry_settled", window_id=identity)
@@ -55,6 +60,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         return box["width"], box["height"]
 
     assert capture() == (320, 240)
+    exercise(ipc, identity, client, observe("hole"))
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
     assert capture() != (320, 240)

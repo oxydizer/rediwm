@@ -214,6 +214,9 @@ After `zig build`, run `make -C tests/native_scene outer` for an additional
 RediWM headless GLES2 parent (requires a render node). It uses a disposable
 HOME and runtime, samples an independent client's pixels through parent IPC
 before and after maximize, then asks the parent to close the nested window.
+Two clients also check picking through a region hole, pointer grabs, axis
+delivery, keymap and repeat events, child serials, Shift and focus recovery
+after a focused client disconnects. Input comes from the isolated parent IPC.
 Only this additional test uses the desktop build.
 
 Production keeps wlroots transforms, buffer lifetime, damage and pacing.

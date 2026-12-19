@@ -1,0 +1,393 @@
+// One parent seat, one child seat. Parent serials never cross displays.
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include <wayland-server-protocol.h>
+#include "seat.h"
+
+enum { CHILD_VERSION = 5, PARENT_VERSION = 4 };
+
+struct seat {
+  struct server *server;
+  struct wl_seat *parent;
+  struct wl_pointer *pointer;
+  struct wl_keyboard *keyboard;
+  uint32_t name, capabilities, observed;
+  struct wl_list bindings, pointers, keyboards;
+  struct surface *hover, *focus;
+  bool inside, active;
+  wl_fixed_t x, y;
+  unsigned buttons;
+  int keymap;
+  uint32_t format, size, depressed, latched, locked, group;
+  int32_t rate, delay;
+  struct wl_array keys;
+};
+
+static bool owns(struct wl_resource *device, struct surface *target) {
+  return target && target->base && wl_resource_get_client(device) == wl_resource_get_client(target->base);
+}
+
+static uint32_t serial(struct seat *seat) {
+  return wl_display_next_serial(seat->server->display);
+}
+
+static bool mapped(struct surface *surface) {
+  return surface && surface->top && surface->image && surface->base;
+}
+
+static struct surface *pick(struct seat *seat) {
+  if (!seat->inside) return NULL;
+  double x = wl_fixed_to_double(seat->x), y = wl_fixed_to_double(seat->y);
+  if (x < 0 || y < 0 || x >= pixman_image_get_width(seat->server->output) ||
+      y >= pixman_image_get_height(seat->server->output)) return NULL;
+  struct surface *surface;
+  wl_list_for_each_reverse(surface, &seat->server->surfaces, link) {
+    if (!mapped(surface)) continue;
+    int64_t sx = (int)x - surface->x, sy = (int)y - surface->y;
+    if (sx < 0 || sy < 0 || sx >= pixman_image_get_width(surface->image) ||
+        sy >= pixman_image_get_height(surface->image)) continue;
+    if (!surface->limited || pixman_region32_contains_point(&surface->input, sx, sy, NULL))
+      return surface;
+  }
+  return NULL;
+}
+
+static void frame(struct wl_resource *resource) {
+  if (wl_resource_get_version(resource) >= WL_POINTER_FRAME_SINCE_VERSION)
+    wl_pointer_send_frame(resource);
+}
+
+static void pointer_enter(struct seat *seat, struct wl_resource *resource, uint32_t event) {
+  wl_pointer_send_enter(resource, event, seat->hover->base,
+      seat->x - seat->hover->x * 256, seat->y - seat->hover->y * 256);
+  frame(resource);
+}
+
+static void hover(struct seat *seat, struct surface *target) {
+  if (seat->hover == target) return;
+  struct wl_resource *resource;
+  uint32_t leave = serial(seat), enter = serial(seat);
+  wl_resource_for_each(resource, &seat->pointers) {
+    if (!owns(resource, seat->hover)) continue;
+    wl_pointer_send_leave(resource, leave, seat->hover->base);
+    frame(resource);
+  }
+  seat->hover = target;
+  wl_resource_for_each(resource, &seat->pointers)
+    if (owns(resource, target)) pointer_enter(seat, resource, enter);
+}
+
+static void send_modifiers(struct seat *seat, struct wl_resource *resource, uint32_t event) {
+  wl_keyboard_send_modifiers(resource, event, seat->depressed, seat->latched, seat->locked, seat->group);
+}
+
+static void keyboard_enter(struct seat *seat, struct wl_resource *resource, uint32_t event) {
+  wl_keyboard_send_enter(resource, event, seat->focus->base, &seat->keys);
+  send_modifiers(seat, resource, event);
+}
+
+static void focus(struct seat *seat, struct surface *target) {
+  if (seat->focus == target) return;
+  struct wl_resource *resource;
+  uint32_t leave = serial(seat), enter = serial(seat);
+  wl_resource_for_each(resource, &seat->keyboards)
+    if (owns(resource, seat->focus)) wl_keyboard_send_leave(resource, leave, seat->focus->base);
+  seat->focus = target;
+  wl_resource_for_each(resource, &seat->keyboards)
+    if (owns(resource, target)) keyboard_enter(seat, resource, enter);
+}
+
+static void sync_focus(struct seat *seat) {
+  // A disappearing grab owner must not redirect its releases to a sibling.
+  if (!seat->buttons) hover(seat, pick(seat));
+  else if (!mapped(seat->hover)) hover(seat, NULL);
+  if (!seat->active || seat->keymap < 0 || mapped(seat->focus)) return;
+  struct surface *surface;
+  wl_list_for_each_reverse(surface, &seat->server->surfaces, link) {
+    if (mapped(surface)) return focus(seat, surface);
+  }
+  focus(seat, NULL);
+}
+
+static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
+                  struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
+  struct seat *seat = data;
+  seat->inside = true;
+  seat->x = x;
+  seat->y = y;
+  sync_focus(seat);
+}
+
+static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
+                  struct wl_surface *surface) {
+  struct seat *seat = data;
+  seat->inside = false;
+  seat->buttons = 0;
+  hover(seat, NULL);
+}
+
+static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+  struct seat *seat = data;
+  seat->x = x;
+  seat->y = y;
+  struct surface *previous = seat->hover;
+  sync_focus(seat);
+  if (!previous || previous != seat->hover) return;
+  struct wl_resource *resource;
+  wl_resource_for_each(resource, &seat->pointers) {
+    if (!owns(resource, previous)) continue;
+    wl_pointer_send_motion(resource, time, x - previous->x * 256, y - previous->y * 256);
+    frame(resource);
+  }
+}
+
+static void button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
+                   uint32_t time, uint32_t code, uint32_t state) {
+  struct seat *seat = data;
+  if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+    if (!seat->buttons && seat->active && seat->keymap >= 0 && seat->hover) focus(seat, seat->hover);
+    seat->buttons++;
+  } else if (seat->buttons) seat->buttons--;
+  else return;
+  struct wl_resource *resource;
+  uint32_t event = serial(seat);
+  wl_resource_for_each(resource, &seat->pointers) {
+    if (!owns(resource, seat->hover)) continue;
+    wl_pointer_send_button(resource, event, time, code, state);
+    frame(resource);
+  }
+  sync_focus(seat);
+}
+
+static void axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
+  struct seat *seat = data;
+  struct wl_resource *resource;
+  wl_resource_for_each(resource, &seat->pointers) {
+    if (!owns(resource, seat->hover)) continue;
+    wl_pointer_send_axis(resource, time, axis, value);
+    frame(resource);
+  }
+}
+
+static void keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int fd, uint32_t size) {
+  struct seat *seat = data;
+  if (seat->keymap >= 0) close(seat->keymap);
+  seat->keymap = fd;
+  seat->format = format;
+  seat->size = size;
+  struct wl_resource *resource;
+  wl_resource_for_each(resource, &seat->keyboards)
+    wl_keyboard_send_keymap(resource, format, fd, size);
+  sync_focus(seat);
+}
+
+static void keyboard_in(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial,
+                        struct wl_surface *surface, struct wl_array *keys) {
+  struct seat *seat = data;
+  if (wl_array_copy(&seat->keys, keys) < 0) return;
+  seat->active = true;
+  sync_focus(seat);
+}
+
+static void keyboard_out(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial,
+                         struct wl_surface *surface) {
+  struct seat *seat = data;
+  seat->active = false;
+  seat->keys.size = 0;
+  seat->depressed = seat->latched = seat->locked = seat->group = 0;
+  focus(seat, NULL);
+}
+
+static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial,
+                uint32_t time, uint32_t code, uint32_t state) {
+  struct seat *seat = data;
+  if (!seat->active) return;
+  uint32_t *held;
+  if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+    held = wl_array_add(&seat->keys, sizeof *held);
+    if (!held) return;
+    *held = code;
+  } else {
+    wl_array_for_each(held, &seat->keys) {
+      if (*held != code) continue;
+      seat->keys.size -= sizeof *held;
+      *held = ((uint32_t *)seat->keys.data)[seat->keys.size / sizeof *held];
+      break;
+    }
+  }
+  struct wl_resource *resource;
+  uint32_t event = serial(seat);
+  wl_resource_for_each(resource, &seat->keyboards)
+    if (owns(resource, seat->focus)) wl_keyboard_send_key(resource, event, time, code, state);
+}
+
+static void modifiers(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial,
+                      uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
+  struct seat *seat = data;
+  seat->depressed = depressed;
+  seat->latched = latched;
+  seat->locked = locked;
+  seat->group = group;
+  struct wl_resource *resource;
+  uint32_t event = serial(seat);
+  wl_resource_for_each(resource, &seat->keyboards)
+    if (owns(resource, seat->focus)) send_modifiers(seat, resource, event);
+}
+
+static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay) {
+  struct seat *seat = data;
+  seat->rate = rate;
+  seat->delay = delay;
+  struct wl_resource *resource;
+  wl_resource_for_each(resource, &seat->keyboards)
+    if (wl_resource_get_version(resource) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
+      wl_keyboard_send_repeat_info(resource, rate, delay);
+}
+
+static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
+  static const struct wl_pointer_listener pointer = {
+    .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis};
+  static const struct wl_keyboard_listener keyboard = {
+    .keymap = keymap, .enter = keyboard_in, .leave = keyboard_out,
+    .key = key, .modifiers = modifiers, .repeat_info = repeat};
+  struct seat *seat = data;
+  if (flags & WL_SEAT_CAPABILITY_POINTER) {
+    if (!seat->pointer) {
+      seat->pointer = wl_seat_get_pointer(parent);
+      if (seat->pointer) wl_pointer_add_listener(seat->pointer, &pointer, seat);
+    }
+  } else if (seat->pointer) {
+    leave(seat, seat->pointer, 0, NULL);
+    if (wl_pointer_get_version(seat->pointer) >= WL_POINTER_RELEASE_SINCE_VERSION)
+      wl_pointer_release(seat->pointer);
+    else wl_pointer_destroy(seat->pointer);
+    seat->pointer = NULL;
+  }
+  if (flags & WL_SEAT_CAPABILITY_KEYBOARD) {
+    if (!seat->keyboard) {
+      seat->keyboard = wl_seat_get_keyboard(parent);
+      if (seat->keyboard) wl_keyboard_add_listener(seat->keyboard, &keyboard, seat);
+    }
+  } else if (seat->keyboard) {
+    keyboard_out(seat, seat->keyboard, 0, NULL);
+    if (wl_keyboard_get_version(seat->keyboard) >= WL_KEYBOARD_RELEASE_SINCE_VERSION)
+      wl_keyboard_release(seat->keyboard);
+    else wl_keyboard_destroy(seat->keyboard);
+    seat->keyboard = NULL;
+    if (seat->keymap >= 0) close(seat->keymap);
+    seat->keymap = -1;
+    seat->rate = seat->delay = 0;
+  }
+  seat->capabilities = (seat->pointer ? WL_SEAT_CAPABILITY_POINTER : 0) |
+                       (seat->keyboard ? WL_SEAT_CAPABILITY_KEYBOARD : 0);
+  seat->observed |= seat->capabilities;
+  struct wl_resource *resource;
+  wl_resource_for_each(resource, &seat->bindings)
+    wl_seat_send_capabilities(resource, seat->capabilities);
+}
+
+static void parent_name(void *data, struct wl_seat *parent, const char *name) {}
+
+void seat_bind_parent(struct seat *seat, struct wl_registry *registry, uint32_t name, uint32_t version) {
+  static const struct wl_seat_listener listener = {.capabilities = capabilities, .name = parent_name};
+  if (seat->parent) return;
+  seat->name = name;
+  seat->parent = wl_registry_bind(registry, name, &wl_seat_interface,
+      version < PARENT_VERSION ? version : PARENT_VERSION);
+  if (seat->parent) wl_seat_add_listener(seat->parent, &listener, seat);
+}
+
+void seat_remove_parent(struct seat *seat, uint32_t name) {
+  if (!seat->parent || seat->name != name) return;
+  capabilities(seat, seat->parent, 0);
+  wl_seat_destroy(seat->parent);
+  seat->parent = NULL;
+}
+
+static void release(struct wl_client *client, struct wl_resource *resource) {
+  wl_resource_destroy(resource);
+}
+
+static void unbind(struct wl_resource *resource) {
+  wl_list_remove(wl_resource_get_link(resource));
+}
+
+static struct wl_resource *bind_resource(struct wl_client *client, uint32_t id, uint32_t version,
+    const struct wl_interface *interface, const void *requests, struct seat *seat, struct wl_list *list) {
+  struct wl_resource *resource = wl_resource_create(client, interface, version, id);
+  if (!resource) {
+    wl_client_post_no_memory(client);
+    return NULL;
+  }
+  wl_resource_set_implementation(resource, requests, seat, unbind);
+  wl_list_insert(list, wl_resource_get_link(resource));
+  return resource;
+}
+
+// Cursor surfaces are not yet presented to the parent.
+static void cursor(struct wl_client *client, struct wl_resource *resource, uint32_t event,
+                   struct wl_resource *surface, int32_t x, int32_t y) {}
+
+static void get_pointer(struct wl_client *client, struct wl_resource *binding, uint32_t id) {
+  static const struct wl_pointer_interface requests = {.set_cursor = cursor, .release = release};
+  struct seat *seat = wl_resource_get_user_data(binding);
+  if (!(seat->observed & WL_SEAT_CAPABILITY_POINTER))
+    return wl_resource_post_error(binding, WL_SEAT_ERROR_MISSING_CAPABILITY, "no pointer device");
+  struct wl_resource *resource = bind_resource(client, id, wl_resource_get_version(binding),
+      &wl_pointer_interface, &requests, seat, &seat->pointers);
+  if (resource && owns(resource, seat->hover)) pointer_enter(seat, resource, serial(seat));
+}
+
+static void get_keyboard(struct wl_client *client, struct wl_resource *binding, uint32_t id) {
+  static const struct wl_keyboard_interface requests = {.release = release};
+  struct seat *seat = wl_resource_get_user_data(binding);
+  if (!(seat->observed & WL_SEAT_CAPABILITY_KEYBOARD))
+    return wl_resource_post_error(binding, WL_SEAT_ERROR_MISSING_CAPABILITY, "no keyboard device");
+  struct wl_resource *resource = bind_resource(client, id, wl_resource_get_version(binding),
+      &wl_keyboard_interface, &requests, seat, &seat->keyboards);
+  if (!resource) return;
+  if (wl_resource_get_version(resource) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
+    wl_keyboard_send_repeat_info(resource, seat->rate, seat->delay);
+  if (seat->keymap >= 0)
+    wl_keyboard_send_keymap(resource, seat->format, seat->keymap, seat->size);
+  if (owns(resource, seat->focus)) keyboard_enter(seat, resource, serial(seat));
+}
+
+static void get_touch(struct wl_client *client, struct wl_resource *binding, uint32_t id) {
+  wl_resource_post_error(binding, WL_SEAT_ERROR_MISSING_CAPABILITY, "no touch device");
+}
+
+static void bind_seat(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+  static const struct wl_seat_interface requests = {
+    .get_pointer = get_pointer, .get_keyboard = get_keyboard, .get_touch = get_touch, .release = release};
+  struct seat *seat = data;
+  struct wl_resource *binding = bind_resource(client, id, version, &wl_seat_interface,
+      &requests, seat, &seat->bindings);
+  if (!binding) return;
+  if (version >= WL_SEAT_NAME_SINCE_VERSION) wl_seat_send_name(binding, "native");
+  wl_seat_send_capabilities(binding, seat->capabilities);
+}
+
+bool seat_init(struct server *server) {
+  struct seat *seat = calloc(1, sizeof *seat);
+  if (!seat) return false;
+  seat->server = server;
+  seat->keymap = -1;
+  wl_array_init(&seat->keys);
+  wl_list_init(&seat->bindings);
+  wl_list_init(&seat->pointers);
+  wl_list_init(&seat->keyboards);
+  server->seat = seat;
+  server->sync_focus = sync_focus;
+  return wl_global_create(server->display, &wl_seat_interface, CHILD_VERSION, seat, bind_seat) != NULL;
+}
+
+void seat_finish(struct seat *seat) {
+  if (!seat) return;
+  seat->hover = seat->focus = NULL; // Child resources have already been destroyed.
+  seat_remove_parent(seat, seat->name);
+  wl_array_release(&seat->keys);
+  free(seat);
+}

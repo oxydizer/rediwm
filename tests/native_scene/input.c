@@ -1,0 +1,78 @@
+// Protocol observer for the independent SHM client.
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include "input.h"
+
+static void enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface,
+                  wl_fixed_t x, wl_fixed_t y) {
+  assert(surface && serial);
+  printf("enter %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
+static void leave(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface) {
+  assert(surface && serial);
+  puts("leave");
+}
+static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+  printf("motion %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
+static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
+                   uint32_t code, uint32_t state) {
+  printf("button %u %u %u\n", code, state, serial);
+}
+static void axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
+  printf("axis %u %d\n", axis, wl_fixed_to_int(value));
+}
+static void frame(void *data, struct wl_pointer *pointer) { puts("frame"); }
+
+static void keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int fd, uint32_t size) {
+  char header[11];
+  assert(format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > sizeof header);
+  assert(pread(fd, header, sizeof header, 0) == sizeof header);
+  assert(!memcmp(header, "xkb_keymap ", sizeof header));
+  close(fd);
+  puts("keymap");
+}
+static void focus(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                  struct wl_surface *surface, struct wl_array *keys) {
+  assert(surface && serial);
+  printf("focus %zu\n", keys->size / sizeof(uint32_t));
+}
+static void blur(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface) {
+  assert(surface && serial);
+  puts("blur");
+}
+static void key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
+                uint32_t code, uint32_t state) {
+  printf("key %u %u %u\n", code, state, serial);
+}
+static void modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                      uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
+  printf("mods %u\n", depressed);
+}
+static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay) {
+  assert(rate >= 0 && delay >= 0);
+  puts("repeat");
+}
+static void capabilities(void *data, struct wl_seat *seat, uint32_t flags) {
+  static const struct wl_pointer_listener pointer = {
+    .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis, .frame = frame};
+  static const struct wl_keyboard_listener keyboard = {
+    .keymap = keymap, .enter = focus, .leave = blur, .key = key,
+    .modifiers = modifiers, .repeat_info = repeat};
+  if (flags & WL_SEAT_CAPABILITY_POINTER)
+    wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer, NULL);
+  if (flags & WL_SEAT_CAPABILITY_KEYBOARD)
+    wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &keyboard, NULL);
+}
+static void name(void *data, struct wl_seat *seat, const char *name) {}
+
+void observe_input(struct wl_registry *registry, uint32_t global, uint32_t version) {
+  static const struct wl_seat_listener listener = {.capabilities = capabilities, .name = name};
+  assert(version >= 5);
+  struct wl_seat *seat = wl_registry_bind(registry, global, &wl_seat_interface, 5);
+  wl_seat_add_listener(seat, &listener, NULL);
+}

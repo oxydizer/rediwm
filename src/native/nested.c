@@ -7,7 +7,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include "server.h"
+#include "seat.h"
 #include "xdg-client.h"
 
 struct slot {
@@ -20,6 +20,7 @@ struct slot {
 
 struct nested {
   const char *parent;
+  struct seat *seat;
   struct wl_display *display;
   struct wl_event_source *source;
   struct wl_registry *registry;
@@ -161,6 +162,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
                    const char *interface, uint32_t version) {
   struct nested *nested = data;
   static const struct xdg_wm_base_listener listener = {.ping = ping};
+  if (!strcmp(interface, "wl_seat")) seat_bind_parent(nested->seat, registry, name, version);
   if (!nested->compositor && !strcmp(interface, "wl_compositor"))
     nested->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
   if (!nested->shm && !strcmp(interface, "wl_shm"))
@@ -171,7 +173,10 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   }
 }
 
-static void removed(void *data, struct wl_registry *registry, uint32_t name) {}
+static void removed(void *data, struct wl_registry *registry, uint32_t name) {
+  struct nested *nested = data;
+  seat_remove_parent(nested->seat, name);
+}
 
 static void create_window(void *data, struct wl_callback *sync, uint32_t serial) {
   struct server *server = data;
@@ -221,6 +226,9 @@ static int dispatch(int fd, uint32_t mask, void *data) {
 static bool start(struct server *server) {
   struct nested *nested = server->nested;
   server->publish = present;
+  bool initialized = seat_init(server);
+  nested->seat = server->seat;
+  if (!initialized) return false;
   // The server has changed into the validated private runtime directory.
   struct stat info;
   if (lstat(nested->parent, &info) || !S_ISSOCK(info.st_mode)) return false;
@@ -240,6 +248,7 @@ static bool start(struct server *server) {
 
 static void finish(struct nested *nested) {
   if (nested->source) wl_event_source_remove(nested->source);
+  seat_finish(nested->seat);
   if (nested->sync) wl_callback_destroy(nested->sync);
   if (nested->top) xdg_toplevel_destroy(nested->top);
   if (nested->role) xdg_surface_destroy(nested->role);

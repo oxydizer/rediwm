@@ -25,8 +25,9 @@ $(out)/xdg.c: $(xml) | $(out)
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../platform/clock.zig $(out)/nested.o $(out)/server.o $(out)/xdg.o Makefile
-	zig build-exe ../native_nested.zig $(out)/nested.o $(out)/server.o $(out)/xdg.o -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+$(out)/rediwm-native-nested: ../native_nested.zig ../native_headless.zig ../platform/clock.zig $(out)/nested.o $(out)/seat.o $(out)/server.o $(out)/xdg.o Makefile
+	zig build-exe ../native_nested.zig $(out)/nested.o $(out)/seat.o $(out)/server.o $(out)/xdg.o -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
-$(out)/nested.o: nested.c server.h $(out)/xdg-client.h Makefile
+$(out)/nested.o: $(out)/xdg-client.h
+$(out)/nested.o $(out)/seat.o: $(out)/%.o: %.c server.h seat.h Makefile
 	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@

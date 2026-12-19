@@ -74,8 +74,17 @@ cleanly. Loss of the parent connection exits with an error.
 
 * wl_compositor v1, wl_surface v1 and wl_region v1. Creation order stacks
   newer surfaces above older ones at the origin. Attach offsets move the
-  content. Full repaint ignores damage and region hints. There is no
-  wl_output global, scale, transform, subsurface, input or frame pacing.
+  content. Full repaint ignores damage and opaque hints. There is no
+  wl_output global, scale, transform, subsurface or frame pacing.
+* Nested only, wl_seat v5. One parent seat supplies pointer and keyboard
+  capabilities. Without a seat the parent can still display frames. Picking
+  follows committed input regions in reverse paint order. A pressed button
+  holds pointer focus through release. Keyboard focus starts on the topmost
+  mapped child, moves on click and falls back on unmap. Parent keyboard
+  leave clears it. Clients receive child serials, parent XKB keymaps, repeat
+  settings, held keys and modifiers. Parent v4 provides basic axis values
+  only. Cursor images, touch, IME, selection and interactive moves remain
+  unsupported.
 * The local libwayland advertises wl_shm v2 here. Clients can bind v1.
   XRGB8888 and premultiplied ARGB8888 up to 4096 pixels per side are copied
   at commit, then released. Replaced or destroyed pending buffers are
@@ -94,10 +103,10 @@ cleanly. Loss of the parent connection exits with an error.
    release counts, unmap, disconnect and reuse. Audit dependencies. See
    [testing](../../TESTING.md). The production adapter and native output
    share surface layout only.
-2. **Nested output (this milestone).** Check parent pixels, buffer reuse,
-   resize, close and disconnect with independent clients. Scale changes,
-   incremental damage and the seat remain future work. Verify pointer and
-   keyboard focus, serials and keymaps before claiming input support.
+2. **Nested output and seat.** Check parent pixels, buffer reuse,
+   resize, close and disconnect with independent clients. Exercise input through the
+   isolated parent, then qualify real app behavior and device changes.
+   Incremental damage and parent scale changes remain future work.
 3. **Native rendering and DMA-BUF.** Share the production scene pass.
    Compare SHM and GPU pixels, formats, modifiers, synchronization,
    delayed releases, failed frames and software fallback under load.

@@ -6,11 +6,13 @@
 #include <string.h>
 #include <unistd.h>
 #include "xdg-client.h"
+#include "input.h"
 
 struct client {
   struct wl_compositor *compositor;
   struct wl_shm *shm;
   struct xdg_wm_base *shell;
+  bool observe;
   int sizes, configs, releases, frames;
 };
 
@@ -20,6 +22,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   struct client *client = data;
   if (!strcmp(interface, "wl_compositor"))
     client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
+  if (client->observe && !strcmp(interface, "wl_seat")) observe_input(registry, name, version);
   if (!strcmp(interface, "wl_shm"))
     client->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
   if (!strcmp(interface, "xdg_wm_base"))
@@ -55,7 +58,9 @@ int main(int argc, char **argv) {
   assert(argc == 2 && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
   bool overlay = !strcmp(argv[1], "overlay");
   bool inset = !strcmp(argv[1], "inset");
-  struct client client = {0};
+  bool hole = !strcmp(argv[1], "hole");
+  struct client client = {.observe = inset || hole};
+  if (client.observe) setbuf(stdout, NULL);
   struct wl_display *display = wl_display_connect(getenv("WAYLAND_DISPLAY"));
   assert(display);
   struct wl_registry *registry = wl_display_get_registry(display);
@@ -77,7 +82,7 @@ int main(int argc, char **argv) {
   struct wl_region *region = wl_compositor_create_region(client.compositor);
   wl_region_add(region, 0, 0, 4, 3);
   wl_region_subtract(region, 0, 0, 1, 1);
-  wl_surface_set_input_region(surface, region);
+  wl_surface_set_input_region(surface, inset ? NULL : region);
   wl_surface_set_opaque_region(surface, overlay ? NULL : region);
   wl_region_destroy(region);
 
@@ -107,7 +112,7 @@ int main(int argc, char **argv) {
                                                            WL_SHM_FORMAT_XRGB8888);
     wl_buffer_add_listener(unused, &release, &client);
     wl_surface_attach(surface, unused, 0, 0);
-    int offset = inset ? 40 : overlay ? 1 : -1;
+    int offset = (inset || hole) ? 40 : overlay ? 1 : -1;
     wl_surface_attach(surface, buffer, offset, offset);
     wl_buffer_destroy(unused);
     wl_surface_damage(surface, 0, 0, 4, 3);
@@ -120,6 +125,10 @@ int main(int argc, char **argv) {
     assert(wl_display_roundtrip(display) >= 0);
     puts("mapped");
     fflush(stdout);
+    if (client.observe) {
+      while (wl_display_dispatch(display) >= 0) {}
+      return 0;
+    }
     int command = getchar();
     if (command == 'd') {
       // Exit with live resources and an uncommitted frame request.
