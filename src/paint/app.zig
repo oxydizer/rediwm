@@ -273,7 +273,7 @@ pub const App = struct {
         defer allocator.free(bytes);
         var name: [64]u8 = undefined;
         for (1..100) |i| {
-            const path = std.fmt.bufPrintZ(&name, "rediwm-paint-{d}.png", .{i}) catch unreachable;
+            const path = std.fmt.bufPrintSentinel(&name, "rediwm-paint-{d}.png", .{i}, 0) catch unreachable;
             // Exclusive creation: saving never overwrites an existing file.
             const file = fopen(path, "wbx") orelse continue;
             const written = fwrite(bytes.ptr, 1, bytes.len, file);
