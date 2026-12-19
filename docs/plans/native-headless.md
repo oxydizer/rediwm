@@ -321,6 +321,26 @@ cursor-inclusive requests and DMA-BUF destinations remain unsupported.
 There is no portal consent UI on this experimental target. Use a private
 runtime with trusted clients.
 
+## Supervised nested sessions
+
+Build `zig build -Dnative-desktop=pixman -Dnative-session=true -Dnative-auth=true
+--prefix zig-out/native-session` and use
+`zig-out/native-session/bin/rediwm-native-session PARENT` in the private
+environment described above. The executable starts its sibling native
+desktop. It reuses the production supervisor, signal handling, child
+cleanup, crash limits, lock replay and readiness handshake. It skips
+login verification and global activation publication. It cannot launch
+a physical output. The default session still selects the production
+compositor.
+
+Each generation uses a distinct `native-session-PID` socket. The child
+reports readiness after its initial output submission. The acknowledged
+socket name appears in the private state's `rediwm-native/session.log`.
+After a crash the old socket inode may remain until the disposable
+runtime is removed. The new generation never unlinks another socket.
+The parent name and supervisor descriptor stay out of the application
+launch environment.
+
 ## Native client lock
 
 On the desktop, ext-session-lock-v1 requires presentation feedback. The
@@ -505,7 +525,7 @@ feedback again after boot. Commands and prerequisites are in
 
 | Path | Observed result | Remaining evidence |
 | --- | --- | --- |
-| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 28 ELF files, including the KMS, Xwayland and PAM variants and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
+| Clean build | Pixman and GLES variants built in a disposable Bubblewrap root containing the compiler toolchain, selected system libraries and protocol data, without wlroots or the desktop build. Both smoke modes passed. The driverless GLES build fell back to Pixman. The loader checked 30 ELF files, including KMS, Xwayland, PAM and the nested supervisor and the application bundle. No direct or transitive wlroots dependency was found. The bundled Editor saved keyboard input on both simulated KMS variants. | Repeat with a hardware vendor driver installed in a wlroots-free distribution image. Audit package dependencies once the independent session package exists. |
 | Scene sharing | The production GLES2, HDR and Vulkan scene gates passed on renderD128 before and after extracting shader setup. The texture comparison covered 128 cases with maximum difference zero. | The production comparison failed before these changes on renderD129 when the reference renderer could not create an EGLImage framebuffer. Investigate that device separately. |
 | Native EGL | The NVIDIA renderer reported renderD129 and 48 RGB format/modifier pairs. An EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The 48 advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
@@ -556,9 +576,9 @@ modesetting device was used.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with supervised startup, lock-before-sleep, X11 session startup and
+wlroots. Continue with lock-before-sleep, X11 session startup and
 selections, and per-output scale and presentation. Compare desktop workloads in isolated
-sessions before enabling native session launch. Keep the default and
+sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.
 
 ### Physical checks still required

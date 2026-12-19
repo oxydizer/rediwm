@@ -93,6 +93,7 @@ const Host = struct {
     target: KeyTarget = undefined,
     keys: Keys = undefined,
     guard: ?*Guard = null,
+    readiness: session_activation.Readiness = .{},
 
     fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
@@ -129,6 +130,20 @@ const Host = struct {
         defer a.free(path);
         std.Io.Dir.cwd().access(self.io, path, .{}) catch return null;
         return config.loader.load(path, a, self.io, self.env) catch null;
+    }
+
+    fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
+        const self = from(context);
+        var map = self.app.?.worker.cloneChildEnv() catch return false;
+        defer map.deinit();
+        self.readiness.start(a, self.io, self.env, &map, self.loop, self, acknowledged) catch return false;
+        return true;
+    }
+
+    fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Failure!void) void {
+        const self = from(context);
+        result catch return native.desktop_session_failed(self.server);
+        std.log.info("native session ready on {s}", .{self.socket});
     }
 
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
@@ -197,6 +212,7 @@ const Host = struct {
             .app_scopes = self.app_scopes != null,
         });
         _ = child_env.swapRemove("REDIWM_SOCKET");
+        _ = child_env.swapRemove("REDIWM_NATIVE_PARENT");
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         self.target = .{ .model = &self.app.?, .bar = &self.bar };
@@ -401,6 +417,7 @@ const Host = struct {
     fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
+        self.readiness.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
         self.bar.deinit();
@@ -437,16 +454,28 @@ pub fn main(init: std.process.Init) u8 {
         }
         args = args[4..];
     }
+    const env = init.minimal.environ;
+    const parent = if (args.len == 1 and session_activation.sessionFd(env) != null)
+        env.getPosix("REDIWM_NATIVE_PARENT")
+    else
+        null;
     const kms = @import("native_options").kms;
     const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
     const managed = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card");
-    if (!inherited and !managed and args.len != 3) {
+    if (parent == null and !inherited and !managed and args.len != 3) {
         std.debug.print("usage: rediwm-native-desktop PARENT native-NAME\n", .{});
         if (kms) std.debug.print("       rediwm-native-desktop (--drm-fd FD | --seat-card PATH) native-NAME\n", .{});
         return 2;
     }
     if (std.c.getuid() == 0 or std.c.geteuid() == 0) return 1;
-    var host = Host{ .io = init.io, .env = init.minimal.environ, .socket = std.mem.span(args[args.len - 1]) };
+    // A crashed process can leave its socket inode behind. Give each
+    // supervisor generation a distinct name instead of unlinking a peer.
+    var name: [48]u8 = undefined;
+    const socket = if (parent != null)
+        std.fmt.bufPrintSentinel(&name, "native-session-{d}", .{@import("c").getpid()}, 0) catch return 1
+    else
+        std.mem.span(args[args.len - 1]);
+    var host = Host{ .io = init.io, .env = env, .socket = socket };
     defer Host.deinit();
     const callbacks = native.struct_desktop_host{
         .context = &host,
@@ -454,6 +483,7 @@ pub fn main(init: std.process.Init) u8 {
         .wm_fd = sockets[1],
         .ready_fd = sockets[2],
         .startup_locked = session_activation.takeLockRequest(host.env),
+        .session_ready = if (parent != null) Host.sessionReady else null,
         .announce_lock = Host.announceLock,
         .guard_paint = if (auth_enabled) Host.guardPaint else null,
         .guard_key = if (auth_enabled) Host.guardKey else null,
@@ -488,5 +518,5 @@ pub fn main(init: std.process.Init) u8 {
         const fd = std.fmt.parseInt(c_int, std.mem.span(args[2]), 10) catch return 2;
         return @intCast(native.run_kms(fd, null, args[3], &callbacks));
     }
-    return @intCast(native.run_nested(args[1], args[2], &callbacks));
+    return @intCast(native.run_nested(if (parent) |display| display.ptr else args[1], socket.ptr, &callbacks));
 }

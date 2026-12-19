@@ -52,7 +52,7 @@ $(out)/presentation.o: $(out)/presentation-protocol-server.h
 $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
 $(out)/dialog.o: $(out)/xdg-dialog-server.h
 $(out)/server.o $(out)/window.o $(out)/popup.o $(out)/dialog.o: $(out)/xdg-server.h
-$(out)/nested.o $(out)/seat.o $(out)/desktop.o: desktop.h
+$(out)/nested.o $(out)/seat.o $(out)/desktop.o $(out)/server.o: desktop.h
 $(out)/gles.o: ../surface_transform.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
 $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile

@@ -250,6 +250,8 @@ pub fn build(b: *std.Build) void {
             data.wallpapers(b);
             installThemes(b);
         }
+        if (b.option(bool, "native-session", "Include the opt-in nested session supervisor") orelse false)
+            b.installArtifact(session_build.supervisor(ctx, true));
         const run_native = runCommand(b);
         run_native.addFileArg(support.installed(.bin, "rediwm-native-desktop"));
         run_native.addPassthruArgs();
@@ -474,7 +476,6 @@ pub fn build(b: *std.Build) void {
 
     const session = session_build.add(ctx);
     session.ws_mod.addImport("key_file", key_file_mod);
-    const session_supervisor = session.session_supervisor;
 
     const zig_tests = tests.addZig(ctx, session, backend);
     const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
@@ -505,10 +506,10 @@ pub fn build(b: *std.Build) void {
 
     inline for (.{ files_tests, images_tests, editor_tests, pdf_tests, clock_tests }) |suite| ctx.appImports(suite.root_module);
     ctx.clockImports(clock_tests.root_module);
-    inline for (.{ compositor.root_module, ui_tests_module, ipc_tests_module, protocol_mod, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, dbus_tests.root_module }) |module| {
+    inline for (.{ compositor.root_module, ui_tests_module, ipc_tests_module, protocol_mod, session_tests.root_module, share_picker_tests.root_module, dbus_tests.root_module }) |module| {
         ctx.commonImports(module);
     }
-    inline for (.{ compositor.root_module, ui_tests_module, dbus_tests.root_module, dbus_service.root_module, polkit_service.root_module, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, files_tests.root_module }) |module| {
+    inline for (.{ compositor.root_module, ui_tests_module, dbus_tests.root_module, dbus_service.root_module, polkit_service.root_module, session_tests.root_module, share_picker_tests.root_module, files_tests.root_module }) |module| {
         module.addImport("dbus", dbus_mod);
     }
 

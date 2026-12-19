@@ -32,6 +32,7 @@ struct desktop_host {
   void *context;
   int xwayland_fd, wm_fd, ready_fd;
   bool startup_locked;
+  bool (*session_ready)(void *context);
   void (*guard_key)(void *context, uint32_t code);
   bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
   void (*guard_clear)(void *context);
@@ -66,6 +67,7 @@ struct desktop_host {
 int run_kms(int fd, const char *path, const char *socket, const struct desktop_host *host);
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
+void desktop_session_failed(void *server);
 void desktop_guard_changed(void *server);
 void desktop_guard_authenticated(void *server);
 bool desktop_capturing(void *server);

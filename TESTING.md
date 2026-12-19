@@ -211,7 +211,7 @@ ldd zig-out/native-scene/rediwm-native-headless
 On Arch Linux with the native development packages, Bubblewrap, enabled
 user namespaces and the Zig dependencies already in `zig-pkg`, run
 `make -C tests/native_scene clean-build`. This test reads local package
-manifests with `pacman -Qlq`. It builds twelve independent variants and
+manifests with `pacman -Qlq`. It builds fourteen independent variants and
 exercises the eight base variants in an empty filesystem with fresh build
 caches and no wlroots
 headers, libraries or pkg-config files. The ELF interpreter checks the
@@ -336,6 +336,12 @@ window pixels. The taskbar control is checked under contrasting themes.
 A held capture flip verifies lock revocation before client publication.
 The KMS fixture holds one controller's flip and checks that
 `locked` waits for it, then checks every pixel after the lock client exits.
+
+Run `make -C tests/native_scene supervised` on Linux after a Debug build.
+It runs the actual nested supervisor, waits for readiness, locks the
+desktop and delivers SIGABRT through a pidfd for that isolated child.
+It checks the restarted desktop with an application behind the guard,
+then closes the window normally. No credentials are submitted.
 
 Run `make -C tests/native_scene auth` with PAM development headers and
 `nm` for local recovery on both renderers. The test checks that the

@@ -110,9 +110,14 @@ apps: nested apps-build
 
 .PHONY: auth auth-build
 auth-build:
-	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-auth=true --prefix zig-out/native-auth-pixman
-	cd ../.. && zig build -Dnative-desktop=gles -Dnative-auth=true --prefix zig-out/native-auth-gles
+	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-auth=true -Dnative-session=true --prefix zig-out/native-auth-pixman
+	cd ../.. && zig build -Dnative-desktop=gles -Dnative-auth=true -Dnative-session=true --prefix zig-out/native-auth-gles
 
 auth: nested auth-build
 	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-auth=true test-native-auth
 	cd ../.. && zig build -Dnative-desktop=gles -Dnative-auth=true test-native-auth
+
+.PHONY: supervised
+supervised: nested auth-build
+	python3 outer.py $(out) --desktop ../../zig-out/native-auth-pixman/bin/rediwm-native-desktop --supervised
+	python3 outer.py $(out) --desktop ../../zig-out/native-auth-gles/bin/rediwm-native-desktop --supervised

@@ -9,6 +9,7 @@
 #include <time.h>
 #include "xdg-server.h"
 #include "server.h"
+#include "desktop.h"
 #ifdef REDIWM_NATIVE_GLES
 #include "gles.h"
 #include "dmabuf.h"
@@ -503,7 +504,18 @@ static int stop(int signal_number, void *data) {
   return 0;
 }
 
+void desktop_session_failed(void *data) {
+  struct server *server = data;
+  server->failed = 1;
+  wl_display_terminate(server->display);
+}
+
 void ready(struct server *server) {
+  const struct desktop_host *host = server->desktop_input;
+  if (host && host->session_ready) {
+    if (!host->session_ready(host->context)) desktop_session_failed(server);
+    return;
+  }
   printf("ready %s\n", server->socket);
   fflush(stdout);
 }

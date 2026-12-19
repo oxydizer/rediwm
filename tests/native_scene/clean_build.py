@@ -114,6 +114,7 @@ def verify():
         for binary in (f"{directory}/rediwm-native-headless", f"{directory}/rediwm-native-nested",
                        f"native-desktop-{renderer}/bin/rediwm-native-desktop",
                        f"native-auth-{renderer}/bin/rediwm-native-desktop",
+                       f"native-auth-{renderer}/bin/rediwm-native-session",
                        f"native-x11-{renderer}/bin/rediwm-native-desktop",
                        f"native-kms-{renderer}/bin/rediwm-native-desktop"):
             artifact = Path("zig-out") / binary
