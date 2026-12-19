@@ -4,6 +4,7 @@
 Commands and the PTY probe write files. Color swatches are checked by pixel
 value, so no OCR or font-specific goldens are needed.
 """
+import argparse
 import os
 import re
 import shlex
@@ -23,7 +24,7 @@ from terminal_desktop import check_desktop_integration
 from terminal_drop import check_file_drop
 from terminal_font import check_font_zoom
 from terminal_sync import check_sync_output
-from terminal_tabs import check_new_windows, check_tab_transfer
+from terminal_tabs import check_new_windows, check_tab_progress, check_tab_transfer
 from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
 from terminal_osc52 import check_osc52
@@ -392,7 +393,7 @@ def check_reflow(ipc, work, launch, windows, title):
     assert app.wait(timeout=5) == 0
 
 
-def main():
+def main(*, progress_only=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-terminal-") as directory:
         tmp = Path(directory)
         work = tmp / "work"
@@ -548,43 +549,9 @@ def main():
                 assert read("tab-value.txt") == "unset", read("tab-value.txt")
                 wait_for(lambda: (work / "drained").exists(), "the hidden PTY stopped draining")
 
-                # The inactive shell reports progress while the second tab stays selected.
-                # Compare only the tab label area, with the pointer outside the strip.
-                debug = ipc.get_window_debug(win["id"])
-                client = debug["client_box"]
-                ipc.move_cursor(client["x"] + 45, client["y"] + 45)
-                ipc.wait_for_frame()
-                wait_for(lambda: tab_widget("tab/1")["label"] == "first tab drained",
-                         "the background tab title did not settle")
-                progress_boxes = [tab_widget(f"tab/{i}")["global_box"] for i in (1, 2)]
-                logical_width = ipc.get_outputs()[0]["logical_width"]
-                progress_shot = tmp / "terminal-progress.png"
-
-                def tab_labels():
-                    progress_shot.unlink(missing_ok=True)
-                    ipc.screenshot(path=str(progress_shot))
-                    labels = []
-                    with Image.open(progress_shot) as image:
-                        scale = image.width / logical_width
-                        for box in progress_boxes:
-                            bounds = (box["x"] + 8, box["y"] + 4, box["x"] + 48, box["y"] + box["height"] - 4)
-                            labels.append(image.crop(tuple(round(coord * scale) for coord in bounds)).tobytes())
-                    return labels
-
-                idle_label, second_label = tab_labels()
-
-                def changed_label(previous):
-                    first, second = tab_labels()
-                    assert second == second_label, "background progress changed the selected tab"
-                    return first if first != previous else None
-
-                (work / "progress-1;25").touch()
-                quarter = wait_for(lambda: changed_label(idle_label), "background tab did not show progress")
-                (work / "progress-1;75").touch()
-                wait_for(lambda: changed_label(quarter), "background tab progress did not fill")
-                (work / "progress-0").touch()
-                wait_for(lambda: tab_labels()[0] == idle_label, "background tab progress did not clear")
-                title("second tab")
+                check_tab_progress(ipc, tmp, work, win, tab_widget, title)
+                if progress_only:
+                    return
 
                 click_tab_widget("tab_new")
                 title("RediTerm")
@@ -811,4 +778,10 @@ def main():
 
 if __name__ == "__main__":
     os.umask(0o077)
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--progress-only", action="store_true",
+                        help="stop after checking background tab progress and the selected tab")
+    args = parser.parse_args()
+    main(progress_only=args.progress_only)
+    if args.progress_only:
+        print("PASS: RediTerm background tab progress arc (25%, 75%, clear)")
