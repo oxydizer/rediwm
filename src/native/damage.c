@@ -25,21 +25,32 @@ struct rediwm_snap output_damage(const uint32_t *previous, pixman_image_t *image
   int stride = pixman_image_get_stride(image) / 4;
   const uint32_t *pixels = pixman_image_get_data(image) + box.y * stride + box.x;
   int end = dirty.x + dirty.width;
-  int left = end, right = dirty.x, top = dirty.y + dirty.height, bottom = 0;
-  for (int y = dirty.y; y < dirty.y + dirty.height; y++) {
+  int top = dirty.y, bottom = dirty.y + dirty.height;
+  size_t bytes = dirty.width * sizeof *pixels;
+  while (top < bottom && !memcmp(previous + top * box.width + dirty.x,
+                                 pixels + top * stride + dirty.x, bytes)) top++;
+  if (top == bottom) return (struct rediwm_snap){0};
+  while (bottom > top + 1 && !memcmp(previous + (bottom - 1) * box.width + dirty.x,
+                                     pixels + (bottom - 1) * stride + dirty.x, bytes)) bottom--;
+
+  // Once an edge is known, pixels inside it cannot expand the bounds.
+  // A moved opaque window often establishes both edges on its first row.
+  int left = end, right = dirty.x;
+  for (int y = top; y < bottom; y++) {
     const uint32_t *old = previous + y * box.width;
     const uint32_t *next = pixels + y * stride;
-    if (!memcmp(old + dirty.x, next + dirty.x, dirty.width * sizeof *old)) continue;
-    if (!bottom) top = y;
-    bottom = y + 1;
-    int x = dirty.x;
-    while (x < left && old[x] == next[x]) x++;
-    left = x;
-    x = end;
-    while (x > right && old[x - 1] == next[x - 1]) x--;
-    right = x;
+    if (left > dirty.x && (y == top || memcmp(old + dirty.x, next + dirty.x, (left - dirty.x) * sizeof *old))) {
+      int x = dirty.x;
+      while (x < left && old[x] == next[x]) x++;
+      left = x;
+    }
+    if (right < end && (y == top || memcmp(old + right, next + right, (end - right) * sizeof *old))) {
+      int x = end;
+      while (x > right && old[x - 1] == next[x - 1]) x--;
+      right = x;
+    }
+    if (left == dirty.x && right == end) break;
   }
-  if (!bottom) return (struct rediwm_snap){0};
   return (struct rediwm_snap){left, top, right - left, bottom - top};
 }
 

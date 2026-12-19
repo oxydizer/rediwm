@@ -309,17 +309,21 @@ static bool present(struct server *server) {
     // Only update metadata while the parent owns a slot. A busy slot may
     // miss several frames even if the other slot is reused on every one.
     struct slot *slot = &nested->slots[i];
-    if (nested->layout_changed) slot->repair = full_frame(server);
+    if (nested->layout_changed || (server->damage.width == width && server->damage.height == height))
+      slot->repair = full_frame(server);
     else damage_include(&slot->repair, server->damage);
   }
   for (size_t i = 0; i < count; i++) {
-    struct slot *slot = &nested->slots[i];
+    // A released last submission already has the parent's pixels.
+    // Reuse it first so only the exact visible difference needs copying.
+    struct slot *slot = nested->submitted && !nested->submitted->busy ? nested->submitted : &nested->slots[i];
     if (slot->busy) continue;
     // Compare with the last parent commit, independent of the free slot.
     const struct slot *previous = nested->submitted;
     struct rediwm_snap damage = {0, 0, width, height};
     if (!nested->layout_changed && previous && previous->width == width && previous->height == height)
       damage = output_damage(previous->pixels, server->output, damage, previous->repair);
+    if (slot == previous) slot->repair = damage;
     if (!damage.width) {
       // A feedback request still needs a presentation opportunity even
       // when the client attached a new buffer with identical pixels.

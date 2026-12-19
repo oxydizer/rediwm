@@ -92,6 +92,17 @@ int main(void) {
   assert(changed.x == 0 && changed.y == 5 && changed.width == 12 && changed.height == 8);
   assert(!damage_local(head, (struct rediwm_snap){0, 0, 160, 240}).width);
 
+  // The two horizontal extremes can both be in interior rows. Equal
+  // rows above and below must stay outside the returned rectangle.
+  pixels[7 * 320 + 164] = pixels[9 * 320 + 162] = pixels[10 * 320 + 169] = 1;
+  pixels[11 * 320 + 165] = 1;
+  changed = output_damage(previous, server.output, head, (struct rediwm_snap){0, 6, 12, 6});
+  assert(changed.x == 2 && changed.y == 7 && changed.width == 8 && changed.height == 5);
+  changed = output_damage(previous, server.output, head, (struct rediwm_snap){2, 8, 8, 1});
+  assert(!changed.width);
+  changed = output_damage(previous, server.output, head, (struct rediwm_snap){4, 7, 1, 1});
+  assert(changed.x == 4 && changed.y == 7 && changed.width == 1 && changed.height == 1);
+
   struct surface client = {0};
   struct scene_view wallpaper = {0}, panel = {0};
   client.visual.surface = &client;
