@@ -230,6 +230,13 @@ synchronization, child updates after parent commit, negative offsets,
 restacking, switching to desynchronized updates and teardown. The outer test
 also delivers a click to a subsurface extending beyond its parent's bounds.
 
+Run `make -C tests/native_scene interop` with the outer prerequisites,
+Pillow, FFmpeg with libx264 and the production single-pixel fixture's
+protocol XML. This runs the same fixture against the native socket and
+checks colors after switching buffer types, changing opacity and resizing.
+It also drives RediWM Video with a silent generated clip and compares paused
+frames before and after seeking with FFmpeg's reference pixels.
+
 On Linux with Bubblewrap, readelf, ldd and user namespaces available, run
 `make -C tests/native_scene isolated` to repeat the outer test with the
 nested executable in an empty filesystem. The test rejects missing libraries

@@ -19,3 +19,7 @@ outer: nested
 .PHONY: isolated
 isolated: nested
 	python3 outer.py $(out) --isolated
+
+.PHONY: interop
+interop: nested
+	python3 outer.py $(out) --interop

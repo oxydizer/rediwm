@@ -7,7 +7,8 @@ uses wlroots. There is no production backend selector or new DRM path.
 
 Build from the repository root with `make -C src/native`. This invokes Zig
 0.17 for the entry point and shared platform clock, a C11 compiler, pkg-config
-and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell and viewporter XML.
+and wayland-scanner. Stock wayland-protocols supplies stable xdg-shell
+and viewporter XML plus staging single-pixel-buffer and alpha-modifier XML.
 Stock libwayland-server supplies transport, resource dispatch and SHM. Pixman
 composites the output. No desktop configuration, wlroots headers, libraries
 or source checkout are needed. Only clients and the opt-in nested executable need libwayland-client.
@@ -105,6 +106,10 @@ cleanly. Loss of the parent connection exits with an error.
   XRGB8888 and premultiplied ARGB8888 up to 4096 pixels per side are copied
   at commit, then released. Replaced or destroyed pending buffers are
   discarded. Mapped updates complete queued callbacks when applied.
+* wp_single_pixel_buffer_manager_v1 supplies premultiplied RGBA buffers.
+  Pixman uses eight bits per channel. wp_alpha_modifier_v1 applies an
+  additional opacity multiplier to both single-pixel and SHM surfaces on
+  commit. The multiplier also follows synchronized child commits.
 * Stable xdg_wm_base v1 with an xdg_toplevel subset. Empty initial commit,
   client-chosen size, configure acknowledgment, null-buffer unmap and fresh
   configure on remap. Maximize and fullscreen requests receive unchanged
@@ -122,7 +127,8 @@ cleanly. Loss of the parent connection exits with an error.
 2. **Nested output and seat.** Check parent pixels, buffer reuse,
    resize, close and disconnect with independent clients. Exercise input through the
    isolated parent. Calculator covers app kit startup, editing and exit.
-   Test more apps and device changes before claiming parity.
+   Video covers software decode and seeking with a separate video
+   subsurface. Test more apps and device changes before claiming parity.
    Incremental damage and parent scale changes remain future work.
 3. **Native rendering and DMA-BUF.** Share the production scene pass.
    Compare SHM and GPU pixels, formats, modifiers, synchronization,

@@ -31,6 +31,7 @@ struct update {
   pixman_transform_t matrix;
   pixman_region32_t input;
   int width, height;
+  uint32_t opacity;
   bool limited, dirty;
 };
 
@@ -53,7 +54,9 @@ struct surface {
   pixman_image_t *image, *latest;
   int width, height; // Logical extents shared by drawing and picking.
   int32_t pending_scale, pending_transform;
-  struct wl_resource *viewport;
+  struct wl_resource *viewport, *alpha_modifier;
+  uint32_t opacity, pending_opacity;
+  pixman_image_t *mask;
   struct surface_layout view;
   bool geometry_dirty;
   pixman_region32_t input, pending_input;
@@ -68,3 +71,11 @@ void tree_destroy(struct surface *surface);
 void tree_commit(struct surface *surface, bool dirty);
 void tree_stack(struct server *server);
 void finish_frames(struct wl_list *frames, bool presented);
+
+struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
+                                    const struct wl_interface *interface,
+                                    const void *requests, void *data, wl_resource_destroy_func_t gone);
+void destroy_request(struct wl_client *client, struct wl_resource *resource);
+bool init_pixels(struct server *server);
+pixman_image_t *snapshot(struct wl_client *client, struct wl_resource *resource);
+void apply_opacity(struct surface *surface, uint32_t opacity);

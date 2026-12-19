@@ -120,6 +120,8 @@ static bool apply(struct surface *surface, struct update *update) {
   surface->height = update->height;
   if (surface->image && !pixman_image_set_transform(surface->image, &update->matrix))
     wl_resource_post_no_memory(surface->base);
+  dirty |= surface->opacity != update->opacity;
+  apply_opacity(surface, update->opacity);
   surface->limited = update->limited;
   pixman_region32_fini(&surface->input);
   surface->input = update->input;
@@ -158,6 +160,7 @@ void tree_commit(struct surface *surface, bool dirty) {
   wl_list_init(&update->frames);
   wl_list_init(&update->placements);
   pixman_region32_init(&update->input);
+  update->opacity = surface->pending_opacity;
   update->limited = surface->pending_limited;
   update->dirty = dirty || surface->children_dirty;
   surface->children_dirty = false;
@@ -224,10 +227,6 @@ static void role_gone(struct wl_resource *resource) {
   repaint(surface->server);
 }
 
-static void destroy(struct wl_client *client, struct wl_resource *resource) {
-  wl_resource_destroy(resource);
-}
-
 static void set_position(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (!surface || !surface->parent) return;
@@ -284,7 +283,7 @@ static void set_desync(struct wl_client *client, struct wl_resource *resource) {
 static void get_subsurface(struct wl_client *client, struct wl_resource *manager, uint32_t id,
                            struct wl_resource *base, struct wl_resource *parent_base) {
   static const struct wl_subsurface_interface requests = {
-    .destroy = destroy, .set_position = set_position, .place_above = place_above,
+    .destroy = destroy_request, .set_position = set_position, .place_above = place_above,
     .place_below = place_below, .set_sync = set_sync, .set_desync = set_desync};
   struct surface *surface = wl_resource_get_user_data(base);
   struct surface *parent = wl_resource_get_user_data(parent_base);
@@ -293,9 +292,8 @@ static void get_subsurface(struct wl_client *client, struct wl_resource *manager
   for (struct surface *ancestor = parent; ancestor; ancestor = ancestor->parent)
     if (ancestor == surface)
       return wl_resource_post_error(manager, WL_SUBCOMPOSITOR_ERROR_BAD_PARENT, "cycle in surface tree");
-  surface->subsurface = wl_resource_create(client, &wl_subsurface_interface, 1, id);
-  if (!surface->subsurface) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(surface->subsurface, &requests, surface, role_gone);
+  surface->subsurface = create_resource(client, id, &wl_subsurface_interface, &requests, surface, role_gone);
+  if (!surface->subsurface) return;
   surface->parent = parent;
   parent->children_dirty = true;
   surface->was_child = true;
@@ -306,10 +304,8 @@ static void get_subsurface(struct wl_client *client, struct wl_resource *manager
 
 static void bind_manager(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
   static const struct wl_subcompositor_interface requests = {
-    .destroy = destroy, .get_subsurface = get_subsurface};
-  struct wl_resource *manager = wl_resource_create(client, &wl_subcompositor_interface, 1, id);
-  if (!manager) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(manager, &requests, NULL, NULL);
+    .destroy = destroy_request, .get_subsurface = get_subsurface};
+  create_resource(client, id, &wl_subcompositor_interface, &requests, NULL, NULL);
 }
 
 bool init_subcompositor(struct server *server) {

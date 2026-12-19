@@ -1,36 +1,42 @@
 # Independent of the desktop build graph and its dependency discovery.
 out := ../../zig-out/native-scene
-stable := $(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable
+protocols := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
+stable := $(protocols)/stable
 xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-common := $(out)/server.o $(out)/tree.o $(out)/viewport.o $(out)/xdg.o $(out)/viewporter.o
+native_objects := $(addprefix $(out)/,server.o tree.o pixels.o viewport.o)
+protocol_objects := $(addprefix $(out)/,xdg.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+common := $(native_objects) $(protocol_objects)
 .PHONY: all
 all: $(server)
 
 $(server): ../native_headless.zig ../platform/clock.zig $(common) Makefile
 	zig build-exe ../native_headless.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
+$(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
 $(out)/server.o: $(out)/xdg-server.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
-$(out)/server.o $(out)/tree.o $(out)/viewport.o: $(out)/%.o: %.c server.h ../surface_layout.h Makefile
+$(native_objects): $(out)/%.o: %.c server.h ../surface_layout.h Makefile
 	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
-$(out)/xdg.o $(out)/viewporter.o: $(out)/%.o: $(out)/%.c
+$(protocol_objects): $(out)/%.o: $(out)/%.c
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags wayland-server) -c $< -o $@
 
 $(out):
 	mkdir -p $@
-$(out)/xdg-%.h: $(xdg) | $(out)
-	wayland-scanner $*-header $< $@
-$(out)/xdg.c: $(xdg) | $(out)
-	wayland-scanner private-code $< $@
 
-$(out)/viewporter-%.h: $(viewporter) | $(out)
-	wayland-scanner $*-header $< $@
-$(out)/viewporter.c: $(viewporter) | $(out)
-	wayland-scanner private-code $< $@
+define protocol
+$(out)/$(1)-%.h: $(2) | $(out)
+	wayland-scanner $$*-header $$< $$@
+$(out)/$(1).c: $(2) | $(out)
+	wayland-scanner private-code $$< $$@
+endef
+$(eval $(call protocol,xdg,$(xdg)))
+$(eval $(call protocol,viewporter,$(viewporter)))
+$(eval $(call protocol,single-pixel-buffer,$(protocols)/staging/single-pixel-buffer/single-pixel-buffer-v1.xml))
+$(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-modifier-v1.xml))
 
 .PHONY: nested
 nested: $(out)/rediwm-native-nested

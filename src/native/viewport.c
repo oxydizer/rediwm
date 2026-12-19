@@ -3,10 +3,6 @@
 #include "surface_transform.h"
 #include "viewporter-server.h"
 
-static void destroy(struct wl_client *client, struct wl_resource *resource) {
-  wl_resource_destroy(resource);
-}
-
 static struct surface *owner(struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (!surface) wl_resource_post_error(resource, WP_VIEWPORT_ERROR_NO_SURFACE, "surface destroyed");
@@ -51,20 +47,16 @@ static void viewport_gone(struct wl_resource *resource) {
 static void get_viewport(struct wl_client *client, struct wl_resource *manager, uint32_t id,
                          struct wl_resource *base) {
   static const struct wp_viewport_interface requests = {
-    .destroy = destroy, .set_source = source, .set_destination = destination};
+    .destroy = destroy_request, .set_source = source, .set_destination = destination};
   struct surface *surface = wl_resource_get_user_data(base);
   if (surface->viewport)
     return wl_resource_post_error(manager, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS, "duplicate viewport");
-  surface->viewport = wl_resource_create(client, &wp_viewport_interface, 1, id);
-  if (!surface->viewport) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(surface->viewport, &requests, surface, viewport_gone);
+  surface->viewport = create_resource(client, id, &wp_viewport_interface, &requests, surface, viewport_gone);
 }
 
 static void bind_viewporter(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
-  static const struct wp_viewporter_interface requests = {.destroy = destroy, .get_viewport = get_viewport};
-  struct wl_resource *manager = wl_resource_create(client, &wp_viewporter_interface, 1, id);
-  if (!manager) return wl_client_post_no_memory(client);
-  wl_resource_set_implementation(manager, &requests, NULL, NULL);
+  static const struct wp_viewporter_interface requests = {.destroy = destroy_request, .get_viewport = get_viewport};
+  create_resource(client, id, &wp_viewporter_interface, &requests, NULL, NULL);
 }
 
 bool init_viewporter(struct server *server) {

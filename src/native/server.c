@@ -27,10 +27,8 @@ static void output_gone(struct wl_resource *resource) {
   wl_list_remove(wl_resource_get_link(resource));
 }
 
-static void destroy(struct wl_client *client, struct wl_resource *resource);
-
 static void bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
-  static const struct wl_output_interface requests = {.release = destroy};
+  static const struct wl_output_interface requests = {.release = destroy_request};
   struct server *server = data;
   struct wl_resource *output = wl_resource_create(client, &wl_output_interface, version, id);
   if (!output) return wl_client_post_no_memory(client);
@@ -79,8 +77,8 @@ static void draw(struct surface *surface) {
   struct surface_layout layout = {0, 0, width, height, width, height};
   pixman_region32_t opaque;
   pixman_region32_init(&opaque);
-  if (surface_layout_apply(&layout, crop, &opaque))
-    pixman_image_composite32(PIXMAN_OP_OVER, surface->image, NULL, surface->server->output,
+  if (surface->opacity && surface_layout_apply(&layout, crop, &opaque))
+    pixman_image_composite32(PIXMAN_OP_OVER, surface->image, surface->mask, surface->server->output,
                              layout.x, layout.y, 0, 0, x + crop.x, y + crop.y,
                              layout.dest_width, layout.dest_height);
   pixman_region32_fini(&opaque);
@@ -151,37 +149,6 @@ static void attach(struct wl_client *client, struct wl_resource *resource,
   surface->dy = y;
   surface->pending = buffer;
   if (buffer) wl_resource_add_destroy_listener(buffer, &surface->buffer_destroy);
-}
-
-// Retain owned pixels, never client storage. Copy byte rows so offsets and
-// padding need not satisfy Pixman's alignment requirements.
-static pixman_image_t *snapshot(struct wl_client *client, struct wl_resource *resource) {
-  struct wl_shm_buffer *buffer = wl_shm_buffer_get(resource);
-  if (!buffer) {
-    wl_client_post_implementation_error(client, "only SHM buffers are supported");
-    return NULL;
-  }
-  int width = wl_shm_buffer_get_width(buffer), height = wl_shm_buffer_get_height(buffer);
-  int stride = wl_shm_buffer_get_stride(buffer);
-  uint32_t format = wl_shm_buffer_get_format(buffer);
-  if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE ||
-      stride < width * 4 || (format != WL_SHM_FORMAT_XRGB8888 && format != WL_SHM_FORMAT_ARGB8888)) {
-    wl_client_post_implementation_error(client, "unsupported SHM dimensions, stride or format");
-    return NULL;
-  }
-  pixman_image_t *image = pixman_image_create_bits(
-      format == WL_SHM_FORMAT_XRGB8888 ? PIXMAN_x8r8g8b8 : PIXMAN_a8r8g8b8,
-      width, height, NULL, 0);
-  if (!image) {
-    wl_client_post_no_memory(client);
-    return NULL;
-  }
-  wl_shm_buffer_begin_access(buffer);
-  const unsigned char *source = wl_shm_buffer_get_data(buffer);
-  for (int y = 0; y < height; y++)
-    memcpy(pixman_image_get_data(image) + y * width, source + (size_t)y * stride, width * 4);
-  wl_shm_buffer_end_access(buffer);
-  return image;
 }
 
 static void unlink_frame(struct wl_resource *resource) {
@@ -265,6 +232,9 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
 static void resource_gone(struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (resource == surface->base) {
+    if (surface->alpha_modifier) wl_resource_set_user_data(surface->alpha_modifier, NULL);
+    if (surface->mask) pixman_image_unref(surface->mask);
+    surface->mask = NULL;
     if (surface->viewport) wl_resource_set_user_data(surface->viewport, NULL);
     surface->viewport = NULL;
     surface->base = NULL;
@@ -296,13 +266,13 @@ static struct wl_resource *create_version(struct wl_client *client, uint32_t id,
   return resource;
 }
 
-static struct wl_resource *create(struct wl_client *client, uint32_t id,
+struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
                                   const struct wl_interface *interface,
                                   const void *requests, void *data, wl_resource_destroy_func_t gone) {
   return create_version(client, id, 1, interface, requests, data, gone);
 }
 
-static void destroy(struct wl_client *client, struct wl_resource *resource) {
+void destroy_request(struct wl_client *client, struct wl_resource *resource) {
   wl_resource_destroy(resource);
 }
 
@@ -350,10 +320,10 @@ static void region_gone(struct wl_resource *resource) {
 
 static void create_region(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
   static const struct wl_region_interface requests = {
-    .destroy = destroy, .add = region_add, .subtract = region_subtract};
+    .destroy = destroy_request, .add = region_add, .subtract = region_subtract};
   pixman_region32_t *region = malloc(sizeof *region);
   if (!region) return wl_client_post_no_memory(client);
-  if (!create(client, id, &wl_region_interface, &requests, region, region_gone)) return free(region);
+  if (!create_resource(client, id, &wl_region_interface, &requests, region, region_gone)) return free(region);
   pixman_region32_init(region);
 }
 
@@ -364,6 +334,7 @@ static void create_surface(struct wl_client *client, struct wl_resource *resourc
       .set_opaque_region = hint, .set_input_region = input_region, .commit = commit};
   struct surface *surface = calloc(1, sizeof *surface);
   if (!surface) return wl_client_post_no_memory(client);
+  surface->opacity = surface->pending_opacity = UINT32_MAX;
   surface->pending_scale = 1;
   surface->base = create_version(client, id, wl_resource_get_version(resource),
                                  &wl_surface_interface, &requests, surface, resource_gone);
@@ -407,14 +378,14 @@ static void menu(struct wl_client *client, struct wl_resource *resource,
 
 static void get_toplevel(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
   static const struct xdg_toplevel_interface requests = {
-      .destroy = destroy, .set_parent = hint, .set_title = text_hint, .set_app_id = text_hint,
+      .destroy = destroy_request, .set_parent = hint, .set_title = text_hint, .set_app_id = text_hint,
       .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = size_hint,
       .set_min_size = size_hint, .set_maximized = state_hint, .unset_maximized = state_hint,
       .set_fullscreen = fullscreen, .unset_fullscreen = state_hint, .set_minimized = minimize};
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->constructed)
     return wl_resource_post_error(resource, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "already constructed");
-  surface->top = create(client, id, &xdg_toplevel_interface, &requests, surface, resource_gone);
+  surface->top = create_resource(client, id, &xdg_toplevel_interface, &requests, surface, resource_gone);
   surface->constructed = true;
 }
 
@@ -449,7 +420,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
   struct surface *surface = wl_resource_get_user_data(base);
   if (surface->role || surface->was_child || surface->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
-  surface->role = create(client, id, &xdg_surface_interface, &requests, surface, resource_gone);
+  surface->role = create_resource(client, id, &xdg_surface_interface, &requests, surface, resource_gone);
   surface->shell = resource;
   surface->constructed = false;
 }
@@ -466,7 +437,7 @@ static void destroy_shell(struct wl_client *client, struct wl_resource *resource
 static void bind_shell(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
   static const struct xdg_wm_base_interface requests = {
       .destroy = destroy_shell, .get_xdg_surface = get_role, .create_positioner = positioner, .pong = pong};
-  create(client, id, &xdg_wm_base_interface, &requests, data, NULL);
+  create_resource(client, id, &xdg_wm_base_interface, &requests, data, NULL);
 }
 
 static int stop(int signal_number, void *data) {
@@ -509,7 +480,7 @@ int run_server(const char *socket, struct nested *nested,
   struct wl_event_source *interrupt = wl_event_loop_add_signal(loop, SIGINT, stop, server.display);
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
   if (!term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
-      !init_viewporter(&server) || !init_subcompositor(&server) ||
+      !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 1, &server, bind_shell) ||

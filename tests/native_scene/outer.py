@@ -113,6 +113,10 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.key(29, False)
     assert calculator.wait(timeout=5) == 0
     print("Calculator passed: paint, digit, clear and Ctrl+Q")
+    if "--interop" in sys.argv[2:]:
+        import interop
+        interop.pixels(launch, root, child, ipc, box)
+        interop.video(launch, root, child, ipc, box, out.parent / "bin/rediwm-video")
     ipc.close_window(identity)
     assert server.wait(timeout=5) == 0
     assert not (root / child).exists()
