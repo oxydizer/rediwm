@@ -424,8 +424,11 @@ This suite uses SHM with GLX disabled.
 
 For direct GLX, run `make -C tests/native_scene glx render=/dev/dri/renderD128`
 with the appropriate Mesa render node, Xlib and GL development headers.
-The namespace exposes only that render node. Both the native desktop and
-supervisor launch Xwayland with `--xwayland-gl`. Start opens a GLX client
+To expose a second render node in the isolated namespace, add
+`peer=/dev/dri/renderD129` with the other GPU's path. The selected
+node must match the compositor's DMA-BUF feedback. The GLX client
+checks its Mesa renderer's PCI vendor and device against that node.
+Both the native desktop and supervisor launch Xwayland with `--xwayland-gl`. Start opens a GLX client
 that requires direct rendering and a positive Mesa acceleration query.
 The parent samples its red frame and verifies a keypress turns it green,
 then closes the client with Alt+F4. No physical display is used.

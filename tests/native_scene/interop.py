@@ -323,19 +323,32 @@ def pacing(launch, runtime, child):
     print("Native pacing passed: FIFO, deadlines, synchronized children and timer lifetime")
 
 
+def render_node(launch, child, expected=None):
+    info = launch(["wayland-info"], WAYLAND_DISPLAY=child)
+    registry = info.communicate(timeout=5)[0]
+    assert info.returncode == 0
+    if expected == "missing":
+        assert "zwp_linux_dmabuf_v1" not in registry and "wp_linux_drm_syncobj_manager_v1" not in registry
+        return None
+    nodes = set(re.findall(r"main device:.*?(/dev/dri/renderD\d+)", registry))
+    assert len(nodes) == 1, nodes
+    node, = nodes
+    if expected is not None:
+        assert node == expected, (node, expected)
+    else:
+        assert "wp_linux_drm_syncobj_manager_v1" in registry
+    return node
+
+
 def timelines(launch, runtime, child, out):
     from fifo import build_client as build_timeline
 
-    info = launch(["wayland-info"], WAYLAND_DISPLAY=child)
-    registry = info.communicate(timeout=5)[0]
-    assert info.returncode == 0 and "wp_linux_drm_syncobj_manager_v1" in registry
-    node = re.search(r"main device:.*?(/dev/dri/renderD\d+)", registry)
-    assert node, registry
+    node = render_node(launch, child)
     directory = runtime / "timeline"
     directory.mkdir()
     build_timeline(directory)
     fixture = Observer(launch([directory / "client", "--sync-only"],
-                              WAYLAND_DISPLAY=child, FIFO_RENDER_NODE=node[1]))
+                              WAYLAND_DISPLAY=child, FIFO_RENDER_NODE=node))
     fixture.expect("waiting")
     assert "unresolved-before-signal 1" in fixture.events, fixture.events
     # A separate client still maps and receives a frame during the wait.

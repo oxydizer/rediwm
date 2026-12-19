@@ -123,8 +123,8 @@ xwayland: nested xwayland-build
 
 .PHONY: glx
 glx: nested xwayland-build
-	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --glx-render "$(render)"
-	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --glx-render "$(render)" --supervised
+	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --glx-render "$(render)" $(if $(peer),--glx-peer "$(peer)")
+	python3 outer.py $(out) --desktop ../../zig-out/native-x11-gles/bin/rediwm-native-desktop --owned-xwayland --glx-render "$(render)" $(if $(peer),--glx-peer "$(peer)") --supervised
 
 .PHONY: apps-build apps
 apps-build:

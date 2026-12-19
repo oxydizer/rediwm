@@ -88,7 +88,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if "--owned-xwayland" in sys.argv:
         import rootless
         render = sys.argv[sys.argv.index("--glx-render") + 1] if "--glx-render" in sys.argv else None
-        rootless.owned(root, launch, command, ipc, app, child, out, "--supervised" in sys.argv, render)
+        peer = sys.argv[sys.argv.index("--glx-peer") + 1] if "--glx-peer" in sys.argv else None
+        rootless.owned(root, launch, command, ipc, app, child, out, "--supervised" in sys.argv, render, peer)
         sys.exit(0)
     if "--xwayland" in sys.argv:
         import rootless
@@ -127,14 +128,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     identity = window["id"]
 
     if "--render-node" in sys.argv:
-        info = launch(["wayland-info"], WAYLAND_DISPLAY=child)
-        registry = info.communicate(timeout=5)[0]
-        assert info.returncode == 0
-        if requested == "missing":
-            assert "zwp_linux_dmabuf_v1" not in registry and "wp_linux_drm_syncobj_manager_v1" not in registry
-        else:
-            nodes = [line for line in registry.splitlines() if "main device:" in line]
-            assert nodes and all(requested in line for line in nodes), nodes
+        import interop
+        interop.render_node(launch, child, requested)
         print(f"Native render node passed: {requested}")
 
     if "--density" in sys.argv:

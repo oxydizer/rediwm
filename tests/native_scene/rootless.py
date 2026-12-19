@@ -111,11 +111,13 @@ def exercise(root, launch, command, ipc, app, child, out):
     assert server.wait(timeout=5) == 0
     print("Native Xwayland passed: rootless mapping, configure, keyboard, clicks, registry, remap, close and disconnect")
 
-def check_glx(ipc, identity, listener, mapped):
-    from desktop_zoom import wait_for
+def check_glx(ipc, identity, listener, mapped, render):
+    device = Path("/sys/class/drm") / Path(render).name / "device"
+    pci_id = tuple(int((device / field).read_text(), 16) for field in ("vendor", "device"))
 
     def painted(line, expected):
-        _, _, _, _, x, y = line.split()
+        _, _, _, _, x, y, vendor, model = line.split()
+        assert (int(vendor), int(model)) == pci_id, (line, pci_id)
         ipc.wait_for("window_geometry_settled", window_id=identity)
         box = ipc.get_window_debug(identity)["client_box"]
         # Probe inside the solid GL viewport at the client's reported origin.
@@ -132,13 +134,19 @@ def check_glx(ipc, identity, listener, mapped):
     print("Accelerated GLX passed: direct Mesa rendering, keyboard and swapped pixels")
 
 
-def owned(root, launch, command, ipc, app, child, out, supervised, render=None):
+def owned(root, launch, command, ipc, app, child, out, supervised, render=None, other=None):
     from desktop import launch_from_start
+    if other is not None and render is None:
+        raise ValueError("a second render node requires --glx-render")
     if render is not None:
         import re
         import stat
-        if not re.fullmatch(r"/dev/dri/renderD[0-9]+", render) or not stat.S_ISCHR(os.lstat(render).st_mode):
-            raise ValueError("provide a Mesa DRM render node with render=/dev/dri/renderD...")
+        devices = [render] if other is None else [other, render]
+        if len(set(devices)) != len(devices):
+            raise ValueError("the second GPU needs a distinct render node")
+        for node in devices:
+            if not re.fullmatch(r"/dev/dri/renderD[0-9]+", node) or not stat.S_ISCHR(os.lstat(node).st_mode):
+                raise ValueError("provide DRM render nodes under /dev/dri/renderD...")
         client = root / "glx-client"
         subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", Path(__file__).with_name("glx.c"),
                         "-o", client, "-lX11", "-lGL"], check=True)
@@ -159,7 +167,9 @@ def owned(root, launch, command, ipc, app, child, out, supervised, render=None):
                "--ro-bind", binary, "/bin-private/rediwm-native-desktop", "--chdir", root]
     flag = "--xwayland-gl" if render else "--xwayland"
     if render:
-        wrapper += ["--ro-bind", "/sys", "/sys", "--dev-bind", render, render]
+        wrapper += ["--ro-bind", "/sys", "/sys", "--setenv", "REDIWM_RENDER_DRM_DEVICE", render]
+        for node in devices:
+            wrapper += ["--dev-bind", node, node]
     if supervised:
         wrapper += ["--ro-bind", binary.with_name("rediwm-native-session"), "/bin-private/rediwm-native-session",
                     "/bin-private/rediwm-native-session", flag, parent]
@@ -178,6 +188,9 @@ def owned(root, launch, command, ipc, app, child, out, supervised, render=None):
                          "no supervised Xwayland readiness", timeout=12)
     else:
         peer.expect("ready " + child)
+    if render:
+        from interop import render_node
+        render_node(launch, child, render)
     auth, = list(root.glob("native-xauth-*"))
     assert auth.stat().st_mode & 0o777 == 0o600
     ipc.wait_for("window_mapped", app_id=app)
@@ -192,7 +205,7 @@ def owned(root, launch, command, ipc, app, child, out, supervised, render=None):
         peer.expect("created")
         peer.expect("mapped")
     if render:
-        check_glx(ipc, identity, listener, mapped)
+        check_glx(ipc, identity, listener, mapped, render)
     ipc.key(56, True)
     ipc.key_down_up(62)
     ipc.key(56, False)

@@ -236,12 +236,12 @@ capacity. It does not persist content. Arbitrary
 MIME types and cross-protocol drags, transient and override-redirect policy,
 high DPI and broader driver coverage remain open.
 
-The separate accelerated check used one Intel render node and no physical
-display. Both supervised and direct launches started a GLX application
+The accelerated check selected the Intel render node both alone and
+with a second NVIDIA render node visible, without physical display access. Both supervised and direct launches started a GLX application
 from Start. The application confirmed direct hardware rendering. The parent
 sampled red pixels before keyboard input and green after the next swap.
-This leaves mixed-GPU selection, sustained workloads and NVIDIA GLX
-unqualified.
+DMA-BUF feedback named the requested node and the GLX renderer matched
+its PCI vendor and device. Sustained workloads and NVIDIA GLX remain open.
 
 ## Opt-in EGL/GLES rendering
 
@@ -766,7 +766,7 @@ device access, PAM, packaging or a running FreeBSD session.
 
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
-wlroots. Continue with physical login qualification, multi-GPU X11 and
+wlroots. Continue with physical login qualification, NVIDIA GLX and
 incremental scene composition. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.
