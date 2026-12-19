@@ -208,6 +208,12 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   and MIME types on a per-target offer. Release hands the offer to the
   destination until finish. Escape and parent focus loss cancel the grab.
   Direct touch drags and drops on shell controls remain outstanding.
+* xdg-activation-v1 in the nested session authorizes a focus transfer
+  from a focused surface with a child input serial. The seat keeps at
+  most 32 grants. Each lasts ten seconds, works once and must target a
+  mapped toplevel. Returning to an existing window raises its group and
+  restores its owners. The desktop also reports xdg_toplevel activation
+  changes alongside outstanding size and state requests.
 * The local libwayland advertises wl_shm v2 here. Clients can bind v1.
   XRGB8888 and premultiplied ARGB8888 up to 4096 pixels per side are copied
   at commit, then released. Replaced or destroyed pending buffers are

@@ -320,7 +320,7 @@ void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed
   }
 }
 
-static void activate_window(struct seat *seat, struct surface *surface) {
+void seat_activate_window(struct seat *seat, struct surface *surface) {
   for (struct surface *owner = surface; owner; owner = owner->owner) owner->minimized = false;
   window_refresh(seat->server);
   surface = window_modal(surface);
@@ -344,9 +344,9 @@ static void toggle_window(struct seat *seat, uint64_t id) {
     struct surface *member;
     wl_list_for_each(member, &seat->server->surfaces, link) {
       if (member->map_id == surface->last_active && has_window(member) &&
-          !member->minimized && window_owner(member) == surface) return activate_window(seat, member);
+          !member->minimized && window_owner(member) == surface) return seat_activate_window(seat, member);
     }
-    return activate_window(seat, surface);
+    return seat_activate_window(seat, surface);
   }
 }
 
@@ -362,7 +362,7 @@ static void cycle_windows(struct seat *seat, int direction) {
     previous = surface;
   }
   if (!target) target = direction > 0 ? first : previous;
-  if (target && target != seat->selected) activate_window(seat, target);
+  if (target && target != seat->selected) seat_activate_window(seat, target);
 }
 
 void seat_button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
@@ -771,7 +771,7 @@ bool seat_init(struct server *server) {
   server->sync_focus = sync_focus;
   server->begin_grab = begin_grab;
   server->allow_popup = allow_popup;
-  return clipboard_init(&seat->clipboard, seat, server->display) &&
+  return activation_init(seat) && clipboard_init(&seat->clipboard, seat, server->display) &&
       wl_global_create(server->display, &wl_seat_interface, SEAT_VERSION, seat, bind_seat) != NULL;
 }
 

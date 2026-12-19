@@ -17,6 +17,16 @@ pub fn main(init: std.process.Init) u8 {
     return @intCast(run_nested(args[1], args[2], null));
 }
 
+pub export fn native_activation_token(name: [*]u8, capacity: usize) bool {
+    var random: [16]u8 = undefined;
+    @import("platform").login_io.random(&random) catch return false;
+    const encoded = std.fmt.bytesToHex(random, .lower);
+    if (capacity != encoded.len + 1) return false;
+    @memcpy(name[0..encoded.len], &encoded);
+    name[encoded.len] = 0;
+    return true;
+}
+
 const Limits = extern struct { min_width: i32, min_height: i32, max_width: i32, max_height: i32 };
 const Box = extern struct { x: i32, y: i32, width: i32, height: i32 };
 

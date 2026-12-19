@@ -4,6 +4,7 @@
 #include "cursor.h"
 #include "touch.h"
 #include "clipboard.h"
+#include "activation.h"
 
 enum { INPUT_HISTORY = 32 };
 struct grab {
@@ -33,6 +34,7 @@ struct seat {
   int32_t rate, delay;
   struct wl_array keys;
   struct clipboard clipboard;
+  struct activation activation;
   struct cursor cursor;
   struct touch touch;
   uint32_t input_serials[INPUT_HISTORY];
@@ -41,6 +43,7 @@ struct seat {
   int32_t wheel_remainder[2];
 };
 
+void seat_activate_window(struct seat *, struct surface *);
 void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
 void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
 bool seat_take_serial(struct seat *seat, struct wl_client *client, uint32_t serial);

@@ -302,3 +302,42 @@ def exercise_clipboard(ipc, identity, root, launch, child, binary):
     assert receiver.wait(timeout=5) == 0
     wait_for(lambda: not window_ids(ui, identity), "clipboard receiver did not unmap")
     print("Native clipboard passed: two Editors, UTF-8 pipe, owner exit and saved bytes")
+
+
+def exercise_activation(ipc, identity, root, launch, child, binaries):
+    """Files passes the input-authorized activation token to the Editor singleton."""
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    directory = root / "Documents"
+    directory.mkdir()
+    document = directory / "handoff.txt"
+    document.write_text("opened from Files")
+    trace = root / "editor-protocol.log"
+    with trace.open("w") as log:
+        editor = launch([binaries / "rediwm-editor"], WAYLAND_DISPLAY=child, WAYLAND_DEBUG="client", stderr=log)
+        wait_for(lambda: len(window_ids(ui, identity)) == 1, "initial Editor did not map", timeout=5)
+        original = window_ids(ui, identity)
+        files = launch([binaries / "rediwm-files", directory], WAYLAND_DISPLAY=child, GIO_USE_VFS="local", REDIWM_FILES_DEVICES="0", XDG_DATA_DIRS="/usr/share")
+        added = wait_for(lambda: window_ids(ui, identity) - original, "Files did not map", timeout=5)
+        files_chip, = added
+        ui.client_click(identity, files_chip)
+        ipc.key_down_up(102)  # Home gives the sole document keyboard focus.
+        ipc.key_down_up(57)  # Open the selected text document with the bundled editor.
+
+        def activated():
+            events = trace.read_text()
+            return ('set_title("handoff.txt' in events and '.activate(' in events and
+                    sum('wl_keyboard' in line and '.enter(' in line for line in events.splitlines()) >= 2)
+
+        wait_for(activated, "Files did not activate the existing Editor", timeout=7)
+        assert window_ids(ui, identity) == original | added, "opening the document created another window"
+        control(ipc, 30)
+        ipc.key_down_up(48)  # b
+        control(ipc, 31)
+        wait_for(lambda: document.read_text() == "b", "the reactivated Editor did not save keyboard input")
+        files.terminate()
+        editor.terminate()
+        files.wait(timeout=5)
+        editor.wait(timeout=5)
+    wait_for(lambda: not window_ids(ui, identity), "Files or Editor stayed mapped")
+    print("Native activation passed: Files to running Editor, raised focus and saved typing")
