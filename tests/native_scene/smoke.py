@@ -33,7 +33,7 @@ def stop(process):
     process.wait()
 
 
-def check(path, base=False, overlay=False, disconnect=False, transformed=None, cropped=False):
+def check(path, base=False, overlay=False, disconnect=False, transformed=None, cropped=False, tree=()):
     pixels = array("I", [0xff000000]) * (320 * 240)
     if base:
         for y in range(2):
@@ -53,6 +53,10 @@ def check(path, base=False, overlay=False, disconnect=False, transformed=None, c
         for y in range(2):
             for x in range(3):
                 pixels[y * 320 + x] = 0xff0000ff
+    colors = {"R": 0xffff0000, "G": 0xff00ff00, "B": 0xff0000ff, ".": 0xff000000}
+    for y, row in enumerate(tree):
+        for x, color in enumerate(row):
+            pixels[320 * y + x] = colors[color]
     expected = pixels.tobytes()
     deadline = time.monotonic() + 2
     while (actual := path.read_bytes()) != expected:
@@ -148,6 +152,22 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     check(path, transformed=(320, 0))
     send(geometry, "d")
     assert geometry.wait(timeout=5) == 0
+    check(path, disconnect=True)
+    branch = launch("client", "cached", "tree")
+    check(path, tree=("RR", "RR"))
+    for command, event, rows in [
+        ("a", "applied", ("RR", "RBG", ".BB")),
+        ("b", "behind", ("RR", "RRB", ".BB")),
+        ("c", "moved", ("BR", "BR")),
+        ("d", "hidden", ("RR", "RR")),
+        ("e", "immediate", ("BR", "BR")),
+        ("f", "detached", ("RR", "RR")),
+    ]:
+        send(branch, command)
+        expect(branch, event)
+        check(path, tree=rows)
+    send(branch, "q")
+    assert branch.wait(timeout=5) == 0
     check(path, disconnect=True)
     server.terminate()
     assert server.wait(timeout=5) == 0

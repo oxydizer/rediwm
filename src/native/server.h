@@ -6,7 +6,7 @@
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server {
   struct wl_display *display;
-  struct wl_list surfaces, output_bindings;
+  struct wl_list surfaces, stack, output_bindings;
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];
@@ -23,9 +23,26 @@ void repaint(struct server *server);
 int run_server(const char *socket, struct nested *nested,
                bool (*start)(struct server *), void (*finish)(struct nested *));
 
+// A synchronized commit owns all the state it captured, including the
+// child updates that were queued at the time of that commit.
+struct update {
+  struct wl_list frames, placements;
+  pixman_image_t *image;
+  pixman_transform_t matrix;
+  pixman_region32_t input;
+  int width, height;
+  bool limited, dirty;
+};
+
 struct surface {
   struct server *server;
-  struct wl_list link, frames;
+  struct wl_list link, frames, committed_frames, stack_link;
+  struct wl_list children, pending_link, placements, below, above, applied_link;
+  struct surface *parent, *root;
+  struct wl_resource *subsurface;
+  struct update *cached;
+  int32_t pending_x, pending_y, relative_x, relative_y;
+  bool synchronized, pending_above, was_child, children_dirty;
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
   bool attached, constructed, on_output;
@@ -33,7 +50,7 @@ struct surface {
   struct wl_array serials;
   int32_t dx, dy;
   int64_t x, y;
-  pixman_image_t *image;
+  pixman_image_t *image, *latest;
   int width, height; // Logical extents shared by drawing and picking.
   int32_t pending_scale, pending_transform;
   struct wl_resource *viewport;
@@ -44,4 +61,10 @@ struct surface {
 };
 
 bool init_viewporter(struct server *server);
-bool apply_geometry(struct surface *surface);
+bool resolve_geometry(struct surface *surface, struct update *update);
+bool init_subcompositor(struct server *server);
+void tree_init(struct surface *surface);
+void tree_destroy(struct surface *surface);
+void tree_commit(struct surface *surface, bool dirty);
+void tree_stack(struct server *server);
+void finish_frames(struct wl_list *frames, bool presented);

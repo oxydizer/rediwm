@@ -5,7 +5,7 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-common := $(out)/server.o $(out)/viewport.o $(out)/xdg.o $(out)/viewporter.o
+common := $(out)/server.o $(out)/tree.o $(out)/viewport.o $(out)/xdg.o $(out)/viewporter.o
 .PHONY: all
 all: $(server)
 
@@ -14,7 +14,7 @@ $(server): ../native_headless.zig ../platform/clock.zig $(common) Makefile
 
 $(out)/server.o: $(out)/xdg-server.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
-$(out)/server.o $(out)/viewport.o: $(out)/%.o: %.c server.h ../surface_layout.h Makefile
+$(out)/server.o $(out)/tree.o $(out)/viewport.o: $(out)/%.o: %.c server.h ../surface_layout.h Makefile
 	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
 
 $(out)/xdg.o $(out)/viewporter.o: $(out)/%.o: $(out)/%.c

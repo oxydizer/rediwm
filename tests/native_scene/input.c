@@ -10,7 +10,9 @@
 static void enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface,
                   wl_fixed_t x, wl_fixed_t y) {
   assert(surface && serial);
-  printf("enter %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
+  // Only the root registered the output membership listener.
+  printf("%s %d %d\n", wl_surface_get_user_data(surface) ? "enter" : "child-enter",
+         wl_fixed_to_int(x), wl_fixed_to_int(y));
 }
 static void leave(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface) {
   assert(surface && serial);
@@ -39,6 +41,7 @@ static void keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, in
 static void focus(void *data, struct wl_keyboard *keyboard, uint32_t serial,
                   struct wl_surface *surface, struct wl_array *keys) {
   assert(surface && serial);
+  assert(wl_surface_get_user_data(surface));
   printf("focus %zu\n", keys->size / sizeof(uint32_t));
 }
 static void blur(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface) {

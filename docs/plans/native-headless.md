@@ -77,13 +77,20 @@ cleanly. Loss of the parent connection exits with an error.
   content. Integer buffer scales and all eight buffer transforms apply
   at commit, including commits without a new buffer. Drawing and picking
   use logical surface dimensions. Full repaint ignores damage and opaque
-  hints. Subsurfaces and frame pacing remain unsupported.
+  hints. Frame pacing remains unsupported.
+* wl_subcompositor v1 supports nested surface trees. Position and stacking
+  take effect on parent commit. A synchronized child commit is captured by
+  its parent's next commit, including its frame callbacks and any earlier
+  dependent commits. Desynchronized branches update independently unless
+  synchronization is inherited. Drawing and picking use the same applied
+  stack. Pointer coordinates belong to the picked surface and keyboard
+  focus belongs to its toplevel.
 * wp_viewporter v1 supports fractional source rectangles and integer
   destinations. Cropping follows buffer transformation and scaling. A
   viewport change or removal takes effect on the next surface commit.
 * wl_output v4 publishes one virtual output named NATIVE-1 at scale 1.
   Its current mode follows the framebuffer size. Physical size and refresh
-  are unknown. Mapped toplevels enter and leave on intersection changes.
+  are unknown. Mapped surfaces enter and leave on intersection changes.
 * Nested only, wl_seat v5. One parent seat supplies pointer and keyboard
   capabilities. Without a seat the parent can still display frames. Picking
   follows committed input regions in reverse paint order. A pressed button
@@ -97,7 +104,7 @@ cleanly. Loss of the parent connection exits with an error.
 * The local libwayland advertises wl_shm v2 here. Clients can bind v1.
   XRGB8888 and premultiplied ARGB8888 up to 4096 pixels per side are copied
   at commit, then released. Replaced or destroyed pending buffers are
-  discarded. Mapped commits complete queued callbacks synchronously.
+  discarded. Mapped updates complete queued callbacks when applied.
 * Stable xdg_wm_base v1 with an xdg_toplevel subset. Empty initial commit,
   client-chosen size, configure acknowledgment, null-buffer unmap and fresh
   configure on remap. Maximize and fullscreen requests receive unchanged

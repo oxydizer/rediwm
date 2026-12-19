@@ -38,6 +38,14 @@ def exercise(ipc, identity, bottom, top):
     ipc.wait_for("window_geometry_settled", window_id=identity)
     box = ipc.get_window_debug(identity)["client_box"]
     x, y = box["x"] + 40, box["y"] + 40
+    # The bottom client owns a one-pixel subsurface beyond its right edge.
+    ipc.move_cursor(x + 5, y)
+    bottom.expect("child-enter 0 0")
+    ipc.click()
+    bottom.expect("button 272 1")
+    bottom.expect("button 272 0")
+    assert not any(line.startswith("key ") for line in bottom.events)
+    after_click = len(bottom.events)
     ipc.move_cursor(x, y)
     bottom.expect("enter 0 0")
     ipc.move_cursor(x + 1, y + 1)
@@ -72,7 +80,7 @@ def exercise(ipc, identity, bottom, top):
     top.process.terminate()
     top.process.wait(timeout=5)
     bottom.expect("focus 0")
-    delivered = [line.split()[:3] for line in bottom.events if line.startswith(("button ", "key ", "axis "))]
+    delivered = [line.split()[:3] for line in bottom.events[after_click:] if line.startswith(("button ", "key ", "axis "))]
     assert delivered == [["key", "30", "1"]], delivered
     ipc.key_down_up(48)
     bottom.expect("key 48 1")

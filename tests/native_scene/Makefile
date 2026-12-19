@@ -3,7 +3,7 @@ out := ../../zig-out/native-scene
 .PHONY: smoke
 smoke:
 	$(MAKE) -C ../../src/native all $(out)/xdg-client.h $(out)/viewporter-client.h
-	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c $(out)/xdg.c $(out)/viewporter.c \
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c tree.c $(out)/xdg.c $(out)/viewporter.c \
 		$(shell pkg-config --cflags --libs wayland-client) -o $(out)/client
 	python3 smoke.py $(out)
 

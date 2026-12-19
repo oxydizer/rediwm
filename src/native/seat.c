@@ -34,7 +34,7 @@ static uint32_t serial(struct seat *seat) {
 }
 
 static bool mapped(struct surface *surface) {
-  return surface && surface->top && surface->image && surface->base;
+  return surface && surface->root && surface->base;
 }
 
 static struct surface *pick(struct seat *seat) {
@@ -43,7 +43,7 @@ static struct surface *pick(struct seat *seat) {
   if (x < 0 || y < 0 || x >= pixman_image_get_width(seat->server->output) ||
       y >= pixman_image_get_height(seat->server->output)) return NULL;
   struct surface *surface;
-  wl_list_for_each_reverse(surface, &seat->server->surfaces, link) {
+  wl_list_for_each_reverse(surface, &seat->server->stack, stack_link) {
     if (!mapped(surface)) continue;
     int64_t sx = (int)x - surface->x, sy = (int)y - surface->y;
     if (sx < 0 || sy < 0 || sx >= surface->width ||
@@ -109,7 +109,7 @@ static void sync_focus(struct seat *seat) {
   if (!seat->selected) {
     struct surface *surface;
     wl_list_for_each_reverse(surface, &seat->server->surfaces, link) {
-      if (!mapped(surface)) continue;
+      if (!surface->top || !mapped(surface)) continue;
       seat->selected = surface;
       break;
     }
@@ -154,7 +154,7 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t parent_seria
   struct seat *seat = data;
   if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
     if (!seat->buttons && seat->hover) {
-      seat->selected = seat->hover;
+      seat->selected = seat->hover->root;
       sync_focus(seat);
     }
     seat->buttons++;

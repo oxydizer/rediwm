@@ -72,16 +72,16 @@ bool init_viewporter(struct server *server) {
 }
 
 // Keep the owned pixels unchanged so state-only commits can reinterpret them.
-bool apply_geometry(struct surface *surface) {
+bool resolve_geometry(struct surface *surface, struct update *update) {
   struct surface_layout view = surface->view;
   if (!view.dest_width && (view.width != (int)view.width || view.height != (int)view.height)) {
     wl_resource_post_error(surface->viewport, WP_VIEWPORT_ERROR_BAD_SIZE, "fractional surface size");
     return false;
   }
   surface->geometry_dirty = false;
-  if (!surface->image) return true;
-  int width = pixman_image_get_width(surface->image);
-  int height = pixman_image_get_height(surface->image);
+  if (!update->image) return true;
+  int width = pixman_image_get_width(update->image);
+  int height = pixman_image_get_height(update->image);
   int scale = surface->pending_scale;
   if (width % scale || height % scale) {
     wl_resource_post_error(surface->base, WL_SURFACE_ERROR_INVALID_SIZE, "buffer is not divisible by scale");
@@ -98,10 +98,10 @@ bool apply_geometry(struct surface *surface) {
     wl_resource_post_error(surface->viewport, WP_VIEWPORT_ERROR_OUT_OF_BUFFER, "source outside buffer");
     return false;
   }
-  surface->width = view.dest_width ? view.dest_width : (int)view.width;
-  surface->height = view.dest_height ? view.dest_height : (int)view.height;
-  double dx = view.width * scale / surface->width;
-  double dy = view.height * scale / surface->height;
+  update->width = view.dest_width ? view.dest_width : (int)view.width;
+  update->height = view.dest_height ? view.dest_height : (int)view.height;
+  double dx = view.width * scale / update->width;
+  double dy = view.height * scale / update->height;
   double x = view.x * scale, y = view.y * scale;
   // As in scene_output_draw, undo the client's buffer transform before
   // mapping the destination basis back to source pixels.
@@ -115,14 +115,10 @@ bool apply_geometry(struct surface *surface) {
     wl_resource_post_error(surface->base, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid transform");
     return false;
   }
-  pixman_transform_t matrix = {{{
+  update->matrix = (pixman_transform_t){{{
       pixman_double_to_fixed((ux - u) * dx), pixman_double_to_fixed((uy - u) * dy),
       pixman_double_to_fixed(u * width + (ux - u) * x + (uy - u) * y)}, {
       pixman_double_to_fixed((vx - v) * dx), pixman_double_to_fixed((vy - v) * dy),
       pixman_double_to_fixed(v * height + (vx - v) * x + (vy - v) * y)}, {0, 0, pixman_fixed_1}}};
-  if (!pixman_image_set_transform(surface->image, &matrix)) {
-    wl_resource_post_no_memory(surface->base);
-    return false;
-  }
   return true;
 }

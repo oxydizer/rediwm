@@ -69,7 +69,7 @@ static void draw(struct surface *surface) {
   int width = surface->width, height = surface->height;
   int right = pixman_image_get_width(surface->server->output);
   int bottom = pixman_image_get_height(surface->server->output);
-  bool visible = surface->top && surface->image && surface->x > -width && surface->x < right &&
+  bool visible = surface->x > -width && surface->x < right &&
                  surface->y > -height && surface->y < bottom;
   membership(surface, visible);
   if (!visible) return;
@@ -102,7 +102,10 @@ void repaint(struct server *server) {
   int count = pixman_image_get_width(server->output) * pixman_image_get_height(server->output);
   for (int i = 0; i < count; i++) pixels[i] = 0xff000000;
   struct surface *surface;
-  wl_list_for_each(surface, &server->surfaces, link) draw(surface);
+  tree_stack(server);
+  wl_list_for_each(surface, &server->surfaces, link)
+    if (!surface->root) membership(surface, false);
+  wl_list_for_each(surface, &server->stack, stack_link) draw(surface);
   if (server->sync_focus) server->sync_focus(server->seat);
   if (!server->publish(server)) {
     perror("publish native output");
@@ -111,11 +114,17 @@ void repaint(struct server *server) {
   }
 }
 
-static void unmap(struct surface *surface) {
+static void reset_role(struct surface *surface) {
   wl_array_release(&surface->serials);
   wl_array_init(&surface->serials);
   surface->phase = INITIAL;
   surface->x = surface->y = 0;
+}
+
+static void unmap(struct surface *surface) {
+  reset_role(surface);
+  if (surface->latest) pixman_image_unref(surface->latest);
+  surface->latest = NULL;
   if (!surface->image) return;
   pixman_image_unref(surface->image);
   surface->image = NULL;
@@ -187,10 +196,10 @@ static void frame(struct wl_client *client, struct wl_resource *resource, uint32
   wl_list_insert(surface->frames.prev, wl_resource_get_link(callback));
 }
 
-static void finish_frames(struct surface *surface, bool presented) {
+void finish_frames(struct wl_list *frames, bool presented) {
   uint32_t time = frame_time_ms();
-  while (!wl_list_empty(&surface->frames)) {
-    struct wl_resource *callback = wl_resource_from_link(surface->frames.next);
+  while (!wl_list_empty(frames)) {
+    struct wl_resource *callback = wl_resource_from_link(frames->next);
     if (presented) wl_callback_send_done(callback, time);
     wl_resource_destroy(callback);
   }
@@ -227,34 +236,29 @@ static void commit(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->role && !surface->top)
     return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "missing role");
-  if (!surface->pending && !surface->image && !apply_geometry(surface)) return;
-  surface->limited = surface->pending_limited;
-  if (surface->limited && !pixman_region32_copy(&surface->input, &surface->pending_input))
-    return wl_client_post_no_memory(client);
-  if (surface->pending) {
-    if (surface->role && surface->phase != ACKED)
+  bool dirty = surface->attached || surface->geometry_dirty;
+  if (surface->attached) {
+    if (surface->pending && surface->role && surface->phase != ACKED)
       return wl_resource_post_error(surface->role, XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER, "configure first");
-    pixman_image_t *image = snapshot(client, surface->pending);
-    if (!image) return;
-    if (surface->image) pixman_image_unref(surface->image);
-    surface->image = image;
-    if (!apply_geometry(surface)) return;
-    surface->x += surface->dx;
-    surface->y += surface->dy;
-    wl_buffer_send_release(surface->pending);
-    if (surface->top) repaint(surface->server);
-  } else if (surface->attached && surface->image) {
-    unmap(surface);
-  } else if (surface->image && surface->geometry_dirty) {
-    if (!apply_geometry(surface)) return;
-    if (surface->top) repaint(surface->server);
-  } else if (surface->top && surface->image) {
-    if (surface->server->sync_focus) surface->server->sync_focus(surface->server->seat);
+    pixman_image_t *image = NULL;
+    if (surface->pending) {
+      image = snapshot(client, surface->pending);
+      if (!image) return;
+      wl_buffer_send_release(surface->pending);
+      if (!surface->subsurface) {
+        surface->x += surface->dx;
+        surface->y += surface->dy;
+      }
+    } else if (surface->top && surface->image) {
+      reset_role(surface);
+    }
+    if (surface->latest) pixman_image_unref(surface->latest);
+    surface->latest = image;
   } else if (surface->top && surface->phase == INITIAL) {
     configure(surface);
   }
   clear_pending(surface);
-  if (surface->top && surface->image && !surface->server->failed) finish_frames(surface, true);
+  tree_commit(surface, dirty);
 }
 
 // On disconnect libwayland may destroy the three resources in any order.
@@ -265,7 +269,9 @@ static void resource_gone(struct wl_resource *resource) {
     surface->viewport = NULL;
     surface->base = NULL;
     clear_pending(surface);
-    finish_frames(surface, false);
+    finish_frames(&surface->frames, false);
+    finish_frames(&surface->committed_frames, false);
+    tree_destroy(surface);
   }
   if (resource == surface->top) surface->top = NULL;
   if (resource == surface->role) {
@@ -368,6 +374,7 @@ static void create_surface(struct wl_client *client, struct wl_resource *resourc
   surface->buffer_destroy.notify = buffer_gone;
   wl_array_init(&surface->serials);
   wl_list_init(&surface->frames);
+  tree_init(surface);
   wl_list_insert(surface->server->surfaces.prev, &surface->link);
 }
 
@@ -440,7 +447,7 @@ static void get_role(struct wl_client *client, struct wl_resource *resource,
       .destroy = destroy_surface, .get_toplevel = get_toplevel, .get_popup = popup,
       .set_window_geometry = rectangle, .ack_configure = ack};
   struct surface *surface = wl_resource_get_user_data(base);
-  if (surface->role || surface->image || surface->pending)
+  if (surface->role || surface->was_child || surface->image || surface->pending)
     return wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already in use");
   surface->role = create(client, id, &xdg_surface_interface, &requests, surface, resource_gone);
   surface->shell = resource;
@@ -493,6 +500,7 @@ int run_server(const char *socket, struct nested *nested,
   snprintf(server.temporary, sizeof server.temporary, "%s.tmp", socket);
   if (!nested && !lstat(server.path, &info)) return 1;
   wl_list_init(&server.surfaces);
+  wl_list_init(&server.stack);
   wl_list_init(&server.output_bindings);
   server.display = wl_display_create();
   if (!server.display) return 1;
@@ -501,7 +509,7 @@ int run_server(const char *socket, struct nested *nested,
   struct wl_event_source *interrupt = wl_event_loop_add_signal(loop, SIGINT, stop, server.display);
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
   if (!term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
-      !init_viewporter(&server) ||
+      !init_viewporter(&server) || !init_subcompositor(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 1, &server, bind_shell) ||
