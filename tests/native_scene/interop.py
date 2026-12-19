@@ -289,8 +289,9 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
     directory = runtime / "popup"
     directory.mkdir()
     build_zoom(directory)
-    observer = Observer(launch([directory / "client"], WAYLAND_DISPLAY=child,
-                               REDIWM_TEST_COMMANDS="1", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_HIDE_CURSOR="1",
+    marker = directory / "confirm"
+    observer = Observer(launch([directory / "client", "--app-id", "native.popup"], WAYLAND_DISPLAY=child,
+                               REDIWM_TEST_CLOSE_MARKER=str(marker), REDIWM_TEST_COMMANDS="1", REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_HIDE_CURSOR="1",
                                REDIWM_TEST_FILL="ff304050", REDIWM_TEST_POPUP_SLIDE="1", REDIWM_TEST_XDG_VERSION="6"))
     _, width, height = observer.expect("configure").split()
     width, height = int(width), int(height)
@@ -332,8 +333,39 @@ def popups(launch, runtime, child, ipc, box, desktop_id=None):
     command("unmap")
     wait_for(lambda: pixel(0, 0) not in (0xff304050, 0xffffff00), "parent unmap left a popup behind")
     wait_for(lambda: ipc.get_input_state()["cursor_source"] != "hidden", "cursor stayed hidden after unmap")
-    observer.process.terminate()
-    observer.process.wait(timeout=5)
+    if desktop_id is not None:
+        command("remap")
+        observer.expect("configure")
+        wait_for(lambda: pixel(x, y) == 0xff304050, "parent did not remap")
+        marker.touch()
+
+        def close_focused():
+            ipc.key(56, True)
+            ipc.key_down_up(62)  # Alt+F4
+            ipc.key(56, False)
+
+        close_focused()
+        # The close fixture creates a 240x120 transient. Verify centering
+        # from the live parent dimensions and both edges of the dialog.
+        left, top = (width - 240) // 2, (height - 120) // 2
+        wait_for(lambda: pixel(left, top) == 0xffeeeeee, "close dialog did not center", timeout=5)
+        assert pixel(left - 1, top) == 0xff304050 and pixel(left + 239, top + 119) == 0xffeeeeee
+        from desktop import window_ids
+        ui = UIDriver(ipc)
+        chip, = window_ids(ui, desktop_id)
+        ui.client_click(desktop_id, chip)
+        wait_for(lambda: pixel(left, top) not in (0xff304050, 0xffeeeeee), "owner hid without dialog")
+        ui.client_click(desktop_id, chip)
+        wait_for(lambda: pixel(left, top) == 0xffeeeeee, "dialog did not return above owner")
+        close_focused()
+        wait_for(lambda: pixel(left, top) == 0xff304050, "Alt+F4 did not close the transient", timeout=5)
+        marker.unlink()
+        close_focused()
+        assert observer.process.wait(timeout=5) == 0
+        print("Native dialogs passed: close confirmation, owner minimize, stacking and focus restoration")
+    else:
+        observer.process.terminate()
+        observer.process.wait(timeout=5)
     print("Native popups passed: overhang, nested picking, slide, unmap and dismissal")
 
 

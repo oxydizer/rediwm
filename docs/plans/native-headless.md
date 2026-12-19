@@ -233,7 +233,12 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   fullscreen follow the virtual output and preserve the floating box.
   The initial configure advertises the usable bounds, maximize and
   fullscreen. The desktop also advertises and implements minimization.
-  Toplevel parent hints still lack policy.
+  Transient windows initially center over the owner, stack above it and
+  share one taskbar entry. Minimizing an owner hides its descendants.
+  Restoring the group returns focus to its last active member. The
+  xdg-dialog-v1 modal hint directs keyboard focus to the active dialog.
+  Alt+F4 in the desktop sends close to the focused toplevel if the
+  containing session passes the shortcut through.
 * xdg_positioner and xdg_popup v6 use the parent window geometry for
   placement. The positioner applies flip, slide and resize constraints
   against the work area. Child scene trees can extend beyond the owner.
@@ -307,7 +312,9 @@ the software playback check. The parent inspected native taskbar bounds,
 minimized and restored a window by its chip, repeated restoration with
 Alt+Tab and checked Start filtering and dismissal. A private catalog
 launched Calculator by keyboard over a focused client and by pointer
-from the desktop. These tests cover a single virtual output.
+from the desktop. A client that answers close with a transient verified
+centering, group minimization, restoration, dialog close and focus return.
+These tests cover a single virtual output.
 
 ### Next integration work
 

@@ -23,7 +23,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, gles: bool, use_llvm: bool)
         "node.c",                "node_core.h",
         "node_attachment.h",     "scene_graph.h",
         "scene_sector.h",        "surface_layout.h",
-        "surface_transform.h",
+        "surface_transform.h",   "native/dialog.c",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
     if (gles) {
         for ([_][]const u8{

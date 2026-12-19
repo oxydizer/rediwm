@@ -96,11 +96,13 @@ static void map_content(struct surface *surface) {
   // even when its own buffer has already been applied in desync mode.
   bool attached = surface->top || surface->server->drag_icon == surface || surface->tree->node.parent != &surface->server->scene->tree;
   bool enabled = surface->base && surface->visual.buffer->image && attached && !surface->minimized;
-  if (enabled && !surface->tree->node.enabled && surface->top) {
+  if (enabled && !surface->map_id && surface->top) {
     surface->map_id = ++surface->server->newest_window;
+    if (surface->owner) window_place_dialog(surface);
     desktop_windows_changed(surface->server);
     surface->server->desktop_selected = false;
   }
+  if (surface->owner && !window_visible(surface->owner)) enabled = false;
   rediwm_node_set_enabled(&surface->tree->node, enabled);
 }
 

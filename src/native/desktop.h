@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE };
+
 struct panel_box {
   int x, y, width, height;
   int menu_x, menu_y, menu_width, menu_height;
@@ -27,7 +29,7 @@ struct desktop_host {
   void (*keymap)(void *context, int fd, uint32_t size);
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
-  int (*cycle_direction)(void *context, uint32_t key);
+  int (*shortcut)(void *context, uint32_t key);
   void (*key)(void *context, uint32_t key, bool pressed);
   void (*blur)(void *context);
   bool (*panel_step)(void *context, int width, int height, uint64_t revision,

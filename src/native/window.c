@@ -121,7 +121,10 @@ static void resize(struct wl_client *client, struct wl_resource *resource,
   }
 }
 
-static void parent_hint(struct wl_client *client, struct wl_resource *resource, struct wl_resource *parent) {}
+void window_close(struct surface *surface) {
+  if (surface && surface->top && surface->root) xdg_toplevel_send_close(surface->top);
+}
+
 static void set_title(struct wl_client *client, struct wl_resource *resource, const char *text) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if (surface->title && !strcmp(surface->title, text)) return;
@@ -144,11 +147,11 @@ bool window_fullscreen(const struct surface *surface) {
 }
 
 void window_minimize(struct surface *surface) {
+  while (surface->modal && surface->owner) surface = surface->owner;
   if (!surface->server->desktop_input || !surface->root || surface->minimized) return;
   popup_close_children(surface);
   surface->minimized = true;
-  rediwm_node_set_enabled(&surface->tree->node, false);
-  desktop_windows_changed(surface->server);
+  window_refresh(surface->server);
   repaint(surface->server);
 }
 
@@ -214,7 +217,7 @@ static void menu(struct wl_client *client, struct wl_resource *resource,
                  struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y) {}
 
 const struct xdg_toplevel_interface window_requests = {
-      .destroy = destroy_request, .set_parent = parent_hint, .set_title = set_title, .set_app_id = set_app_id,
+      .destroy = destroy_request, .set_parent = window_parent, .set_title = set_title, .set_app_id = set_app_id,
       .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum,
       .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize,
       .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize};

@@ -168,7 +168,7 @@ bool desktop_window_appeared(void *data, int32_t pid, const uint8_t *app_id, siz
     // Only a direct child can take focus from a running client. App IDs
     // are self-reported and only complete launch feedback.
     if (pid > 0 && owner == pid) {
-      server->launched_window = surface->map_id;
+      server->pending_focus = surface->map_id;
       return true;
     }
     if (length && surface->app_id && strlen(surface->app_id) == length &&
@@ -186,12 +186,18 @@ void desktop_windows_changed(struct server *server) {
 size_t desktop_windows(void *data, struct desktop_window *out, size_t capacity) {
   struct server *server = data;
   size_t count = 0;
+  uint64_t active = server->focused_window;
   struct surface *surface;
   wl_list_for_each(surface, &server->surfaces, link) {
-    if (!surface->base || !surface->top || !surface->map_id || !surface->visual.buffer->image) continue;
+    if (!active || surface->map_id != active) continue;
+    active = window_owner(surface)->map_id;
+    break;
+  }
+  wl_list_for_each(surface, &server->surfaces, link) {
+    if (!surface->base || !surface->top || surface->owner || !surface->map_id || !surface->visual.buffer->image) continue;
     if (count < capacity) {
       out[count] = (struct desktop_window){
-        .id = surface->map_id, .active = surface->map_id == server->focused_window,
+        .id = surface->map_id, .active = surface->map_id == active,
         .minimized = surface->minimized, .title = surface->title ? surface->title : "",
         .app_id = surface->app_id ? surface->app_id : ""};
     }
@@ -210,7 +216,7 @@ void desktop_order(struct server *server) {
     if (node->type != REDIWM_NODE_TREE || !node->enabled) continue;
     struct surface *surface = node->data;
     if (surface && surface->drag_role) continue;
-    if (surface && surface->top && window_fullscreen(surface)) visible = false;
+    if (surface && surface->top && window_fullscreen(window_owner(surface))) visible = false;
     break;
   }
   desktop->host->panel_visibility(desktop->host->context, visible);

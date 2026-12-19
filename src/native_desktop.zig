@@ -232,13 +232,15 @@ const Host = struct {
         from(context).keys.key_repeat.setInfo(rate, delay);
     }
 
-    fn cycleDirection(context: ?*anyopaque, code: u32) callconv(.c) c_int {
+    fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
         const self = from(context);
-        const state = self.keys.xkb_state orelse return 0;
-        if (!self.target.alt or self.target.ctrl) return 0;
-        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
-        if (sym != c.XKB_KEY_Tab and sym != c.XKB_KEY_ISO_Left_Tab) return 0;
-        return if (self.target.shift) -1 else 1;
+        const state = self.keys.xkb_state orelse return native.SHORTCUT_NONE;
+        if (!self.target.alt or self.target.ctrl) return native.SHORTCUT_NONE;
+        return switch (c.xkb_state_key_get_one_sym(state, code + 8)) {
+            c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => if (self.target.shift) native.SHORTCUT_PREVIOUS else native.SHORTCUT_NEXT,
+            c.XKB_KEY_F4 => native.SHORTCUT_CLOSE,
+            else => native.SHORTCUT_NONE,
+        };
     }
 
     fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
@@ -345,7 +347,7 @@ pub fn main(init: std.process.Init) u8 {
         .keymap = Host.keymap,
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
-        .cycle_direction = Host.cycleDirection,
+        .shortcut = Host.shortcut,
         .key = Host.key,
         .blur = Host.blur,
         .panel_step = Host.panelStep,

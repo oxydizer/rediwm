@@ -4,6 +4,7 @@
 #include "../scene_graph.h"
 
 struct surface;
+struct server;
 struct update;
 
 struct size_limits {
@@ -21,6 +22,16 @@ struct window_state {
   struct window_configure ack;
 };
 
+bool init_dialogs(struct server *);
+struct surface *window_owner(struct surface *);
+struct surface *window_modal(struct surface *);
+bool window_visible(struct surface *);
+void window_parent(struct wl_client *, struct wl_resource *, struct wl_resource *);
+void window_unparent(struct surface *);
+void window_place_dialog(struct surface *);
+void window_refresh(struct server *);
+void window_raise(struct surface *);
+void window_close(struct surface *);
 bool window_fullscreen(const struct surface *surface);
 void window_configure(struct surface *surface);
 void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial);

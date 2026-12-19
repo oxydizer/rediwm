@@ -18,7 +18,7 @@ struct server {
   struct desktop *desktop;
   const struct desktop_host *desktop_input;
   bool desktop_selected;
-  uint64_t newest_window, windows_revision, focused_window, launched_window;
+  uint64_t newest_window, windows_revision, focused_window, pending_focus;
   struct rediwm_snap work_area;
   struct seat *seat;
   struct surface *drag_icon;
@@ -76,7 +76,9 @@ struct surface {
   struct wl_list pending_feedback, feedback;
   struct wl_list children, pending_link, placements;
   struct rediwm_tree *tree;
-  struct surface *parent, *root;
+  struct surface *parent, *root, *owner;
+  struct wl_resource *dialog;
+  bool modal;
   struct popup popup;
   struct wl_resource *subsurface;
   struct sync_surface *sync;
@@ -86,7 +88,7 @@ struct surface {
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
   char *app_id, *title;
-  uint64_t map_id;
+  uint64_t map_id, last_active;
   bool attached, constructed, blocked, cursor_role, drag_role;
   void (*cursor_commit)(struct surface *, int32_t dx, int32_t dy);
   enum { INITIAL, CONFIGURED, ACKED } phase;

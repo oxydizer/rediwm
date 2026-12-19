@@ -11,8 +11,8 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o window.o popup.o desktop.o tree.o pixels.o viewport.o presentation.o)
-protocol_objects := $(addprefix $(out)/,xdg.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
+native_objects := $(addprefix $(out)/,server.o window.o dialog.o popup.o desktop.o tree.o pixels.o viewport.o presentation.o)
+protocol_objects := $(addprefix $(out)/,xdg.o xdg-dialog.o presentation-protocol.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(renderer),gles)
 libs += egl glesv2 libdrm
 shader_dir ?= ../shaders
@@ -38,7 +38,8 @@ $(server): ../native_headless.zig ../platform/mod.zig ../resize.zig ../platform/
 
 $(out)/presentation.o: $(out)/presentation-protocol-server.h
 $(out)/pixels.o: $(out)/single-pixel-buffer-server.h $(out)/alpha-modifier-server.h
-$(out)/server.o $(out)/window.o $(out)/popup.o: $(out)/xdg-server.h
+$(out)/dialog.o: $(out)/xdg-dialog-server.h
+$(out)/server.o $(out)/window.o $(out)/popup.o $(out)/dialog.o: $(out)/xdg-server.h
 $(out)/nested.o $(out)/seat.o $(out)/desktop.o: desktop.h
 $(out)/gles.o: ../surface_transform.h
 $(out)/viewport.o: ../surface_transform.h $(out)/viewporter-server.h
@@ -60,6 +61,7 @@ endef
 $(eval $(call protocol,syncobj,$(protocols)/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml))
 $(eval $(call protocol,linux-dmabuf,$(stable)/linux-dmabuf/linux-dmabuf-v1.xml))
 $(eval $(call protocol,xdg,$(xdg)))
+$(eval $(call protocol,xdg-dialog,$(protocols)/staging/xdg-dialog/xdg-dialog-v1.xml))
 $(eval $(call protocol,cursor-shape,$(protocols)/staging/cursor-shape/cursor-shape-v1.xml))
 $(eval $(call protocol,tablet,$(stable)/tablet/tablet-v2.xml))
 $(eval $(call protocol,presentation-protocol,$(stable)/presentation-time/presentation-time.xml))

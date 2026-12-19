@@ -136,6 +136,7 @@ static void focus(struct seat *seat, struct surface *target) {
   seat->input_count = seat->input_next = 0;
   clipboard_focus(&seat->clipboard, target ? wl_resource_get_client(target->base) : NULL);
   seat->server->focused_window = target ? target->root->map_id : 0;
+  if (target) window_owner(target->root)->last_active = target->root->map_id;
   desktop_windows_changed(seat->server);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);
@@ -161,16 +162,16 @@ static void sync_focus(struct seat *seat) {
   // Selection survives parent keyboard leave, but never child unmap.
   if (!mapped(seat->selected)) seat->selected = NULL;
   if (!seat->active || seat->keymap < 0) return;
-  if (seat->server->launched_window) {
+  if (seat->server->pending_focus) {
     struct surface *surface;
     wl_list_for_each(surface, &seat->server->surfaces, link) {
-      if (surface->map_id == seat->server->launched_window && mapped(surface)) {
+      if (surface->map_id == seat->server->pending_focus && mapped(surface)) {
         seat->selected = surface;
         seat->server->desktop_selected = false;
         break;
       }
     }
-    seat->server->launched_window = 0;
+    seat->server->pending_focus = 0;
   }
   if (!seat->selected && !seat->server->desktop_selected) {
     struct scene_view *view;
@@ -182,6 +183,7 @@ static void sync_focus(struct seat *seat) {
     }
   }
   const struct desktop_host *host = seat->server->desktop_input;
+  if (seat->selected) seat->selected = window_modal(seat->selected);
   struct surface *target = mapped(popup) ? popup : seat->selected;
   focus(seat, host && host->menu_open(host->context) ? NULL : target);
 }
@@ -256,7 +258,7 @@ static void begin_grab(struct surface *surface, struct wl_resource *binding, uin
   seat->press_serial = 0;
   seat->grab = (struct grab){.target = surface, .initial = box, .edges = edges};
   hover(seat, NULL);
-  rediwm_node_raise_to_top(&surface->tree->node);
+  window_raise(surface);
   if (edges) repaint(surface->server);
   drag(seat);
 }
@@ -321,12 +323,12 @@ void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed
 }
 
 static void activate_window(struct seat *seat, struct surface *surface) {
-  surface->minimized = false;
-  rediwm_node_set_enabled(&surface->tree->node, true);
-  rediwm_node_raise_to_top(&surface->tree->node);
+  for (struct surface *owner = surface; owner; owner = owner->owner) owner->minimized = false;
+  window_refresh(seat->server);
+  surface = window_modal(surface);
+  window_raise(surface);
   seat->server->desktop_selected = false;
   seat->selected = surface;
-  desktop_windows_changed(seat->server);
   repaint(seat->server);
 }
 
@@ -338,7 +340,14 @@ static void toggle_window(struct seat *seat, uint64_t id) {
   struct surface *surface;
   wl_list_for_each(surface, &seat->server->surfaces, link) {
     if (surface->map_id != id || !has_window(surface)) continue;
-    if (seat->focus == surface && !surface->minimized) return window_minimize(surface);
+    if (seat->focus && window_owner(seat->focus->root) == surface && !surface->minimized) return window_minimize(surface);
+    // A taskbar entry represents the whole owner group. Restore its
+    // most recently focused member if that mapping still exists.
+    struct surface *member;
+    wl_list_for_each(member, &seat->server->surfaces, link) {
+      if (member->map_id == surface->last_active && has_window(member) &&
+          !member->minimized && window_owner(member) == surface) return activate_window(seat, member);
+    }
     return activate_window(seat, surface);
   }
 }
@@ -556,8 +565,12 @@ static void key(void *data, struct wl_keyboard *keyboard, uint32_t parent_serial
     return;
   }
   if (pressed && host && !seat->buttons && !popup_grab(seat->server)) {
-    int direction = host->cycle_direction(host->context, code);
-    if (direction) return cycle_windows(seat, direction);
+    switch (host->shortcut(host->context, code)) {
+      case SHORTCUT_NEXT: return cycle_windows(seat, 1);
+      case SHORTCUT_PREVIOUS: return cycle_windows(seat, -1);
+      case SHORTCUT_CLOSE: return window_close(seat->selected);
+      default: break;
+    }
   }
   uint32_t *held;
   if (pressed) {

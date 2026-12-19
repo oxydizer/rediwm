@@ -170,6 +170,7 @@ void repaint(struct server *server) {
 
 static void reset_role(struct surface *surface) {
   popup_close_children(surface);
+  window_unparent(surface);
   wl_array_release(&surface->serials);
   wl_array_init(&surface->serials);
   surface->phase = INITIAL;
@@ -177,7 +178,7 @@ static void reset_role(struct surface *surface) {
   surface->restore = (struct rediwm_snap){0};
   surface->maximized = surface->fullscreen = surface->minimized = false;
   if (surface->map_id) desktop_windows_changed(surface->server);
-  surface->map_id = 0;
+  surface->map_id = surface->last_active = 0;
   free(surface->title);
   surface->title = NULL;
   free(surface->app_id);
@@ -357,6 +358,9 @@ void resource_gone(struct wl_resource *resource) {
     surface->popup = (struct popup){0};
   }
   if (resource == surface->top) {
+    if (surface->dialog) wl_resource_set_user_data(surface->dialog, NULL);
+    surface->dialog = NULL;
+    surface->modal = false;
     tree_cancel(surface);
     surface->top = NULL;
   }
@@ -566,7 +570,7 @@ int run_server(const char *socket, struct nested *nested,
   server.output = pixman_image_create_bits(PIXMAN_a8r8g8b8, WIDTH, HEIGHT, NULL, 0);
   if (!server.scene || (!nested && !server.frame_timer) || !term || !interrupt || !server.output || wl_display_init_shm(server.display) ||
       (!nested && !init_presentation(&server, CLOCK_MONOTONIC)) ||
-      !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
+      !init_dialogs(&server) || !init_viewporter(&server) || !init_subcompositor(&server) || !init_pixels(&server) ||
       !wl_global_create(server.display, &wl_output_interface, 4, &server, bind_output) ||
       !wl_global_create(server.display, &wl_compositor_interface, 4, &server, bind_compositor) ||
       !wl_global_create(server.display, &xdg_wm_base_interface, 6, &server, bind_shell) ||
