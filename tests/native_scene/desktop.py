@@ -10,6 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop_zoom import wait_for
 
 
+def disable_clock(root, env):
+    # Disable the clock so the idle check can cross a minute boundary.
+    settings = root / "bar.toml"
+    settings.write_text('[compositor]\ntaskbar_items = ["left:start","left:windows","right:tray","right:battery","right:wifi","right:volume","-right:clock"]\n')
+    env["REDIWM_CONFIG"] = str(settings)
+
+
 def check(binary, path, env, launch, send, expect):
     root = path.parent
     desktop = root / "Desktop"
@@ -23,14 +30,11 @@ def check(binary, path, env, launch, send, expect):
     (config / "config.toml").write_text(f'wallpaper = "{wallpaper}"\nbottom_exclusion = 0\n')
     env.update(XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
                XDG_CACHE_HOME=str(root / "cache"), REDIWM_DESKTOP_BUILTINS="0")
-    # Disable the clock so the idle check can cross a minute boundary.
-    settings = root / "bar.toml"
-    settings.write_text('[compositor]\ntaskbar_items = ["left:start","left:windows","right:tray","right:battery","right:wifi","right:volume","-right:clock"]\n')
-    env["REDIWM_CONFIG"] = str(settings)
+    disable_clock(root, env)
     child = env["WAYLAND_DISPLAY"]
     server = launch(str(binary), "ready " + child, path.stem, child)
     # The default bar occupies a bottom strip. Compare the entire exposed
-    # desktop and account for the real clock and window chip below it.
+    # desktop and account for the window chip below it.
     def background_rows():
         frame = array("I", path.read_bytes())
         return next((i // width for i, pixel in enumerate(frame) if pixel != background), height)

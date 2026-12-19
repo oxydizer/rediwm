@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from seat import Observer
+from desktop import disable_clock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -260,6 +261,8 @@ def run(binary, directory, scenario, driver):
                    XDG_STATE_HOME=str(root / "state"), XDG_CACHE_HOME=str(root / "cache"),
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/no-bus", REDIWM_DESKTOP_BUILTINS="0",
                    TMPDIR=str(root), WAYLAND_DISPLAY=child)
+
+        disable_clock(root, env)
 
         def launch(command, **options):
             process = stack.enter_context(subprocess.Popen(command, stdin=subprocess.PIPE,

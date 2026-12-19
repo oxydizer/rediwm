@@ -111,4 +111,4 @@ if __name__ == "__main__":
         verify()
     else:
         with tempfile.TemporaryDirectory() as directory:
-            subprocess.run(sandbox(Path(directory)), check=True)
+            raise SystemExit(subprocess.run(sandbox(Path(directory))).returncode)
