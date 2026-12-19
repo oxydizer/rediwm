@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ipc_client import IPCClient, stop_process
+from ui_driver import UIDriver
 import touch_mapping as mapping
 
 
@@ -45,7 +46,8 @@ def run(binary, hook, root):
         ipc.action("set_touch_mapping", {"id": device, "output": name})
         fixture.wait_mapped(0, name)
         peer = mapping.TouchPeer(root, child)
-        stack.callback(peer.close)
+        peers = stack.enter_context(ExitStack())
+        peers.callback(peer.close)
         peer.wait("touch-bound")
         peer.wait("ready")
 
@@ -85,8 +87,36 @@ def run(binary, hook, root):
         touch(mapping.DOWN, 4)
         touch(mapping.UP, 4)
         count("touch-up", 3)
+        peers.close()
+        peer = mapping.TouchPeer(root, child, no_touch=True)
+        peers.callback(peer.close)
+        peer.wait("ready")
+        touch(mapping.DOWN, 5)
+        peer.wait("pointer-button 272 press")
+        touch(mapping.MOTION, 5, 20, 12)
+        peer.wait("pointer-motion")
+        touch(mapping.UP, 5)
+        peer.wait("pointer-button 272 release")
+        assert not events("touch-down")
+        touch(mapping.DOWN, 6)
+        count("pointer-button 272 press", 2)
+        fixture.command(mapping.DISCONNECT, 0)
+        count("pointer-button 272 release", 2)
+        peers.close()
+        if binary.name == "rediwm-native-desktop":
+            fixture.command(mapping.CONNECT, 0)
+            fixture.wait_mapped(0, name)
+            ui = UIDriver(ipc)
+            mapping.wait(lambda: ui.client_snapshot(identity)["toolbar"], "desktop bar did not return")
+            for opened in (True, False):
+                button = ui.client_locate(identity, "taskbar/start")
+                px, py = ui.client_point(identity, button)
+                touch(mapping.DOWN, 7, px - x, py - y)
+                touch(mapping.UP, 7, px - x, py - y)
+                mapping.wait(lambda: bool(ui.client_snapshot(identity).get("menu")) == opened,
+                             "touch did not toggle Start")
         assert server.poll() is None
-        print(f"{binary.parent.parent.name}: touch focus, two contacts, coordinates, cancel and reconnect passed")
+        print(f"{binary}: touch contacts, coordinates, hotplug and pointer fallback passed")
 
 
 if __name__ == "__main__":

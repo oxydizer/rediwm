@@ -1,7 +1,47 @@
 #pragma once
 #include "server.h"
 
-struct wl_registry;
+#include "cursor.h"
+#include "touch.h"
+#include "clipboard.h"
+
+enum { INPUT_HISTORY = 32 };
+struct grab {
+  struct surface *target;
+  struct rediwm_snap initial, requested;
+  uint32_t edges;
+};
+
+struct seat {
+  struct server *server;
+  struct wl_seat *parent;
+  struct wl_pointer *pointer;
+  struct wl_keyboard *keyboard;
+  uint32_t name, capabilities, observed;
+  struct wl_list bindings, pointers, keyboards;
+  struct surface *hover, *focus, *selected;
+  bool inside, active, desktop_grab, desktop_focus, panel_hover, panel_grab;
+  wl_fixed_t x, y, sx, sy;
+  unsigned buttons;
+  uint32_t press_serial;
+  wl_fixed_t press_x, press_y;
+  struct grab grab;
+  bool consumed_escape;
+  int keymap;
+  uint32_t format, size, depressed, latched, locked, group;
+  int32_t rate, delay;
+  struct wl_array keys;
+  struct clipboard clipboard;
+  struct cursor cursor;
+  struct touch touch;
+  uint32_t input_serials[INPUT_HISTORY];
+  unsigned input_next, input_count;
+  bool dismiss_grab, scrolling;
+  int32_t wheel_remainder[2];
+};
+
+void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
+void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
 bool seat_take_serial(struct seat *seat, struct wl_client *client, uint32_t serial);
 bool seat_init(struct server *server);
 void seat_bind_parent(struct seat *seat, struct wl_registry *registry, uint32_t name, uint32_t version);

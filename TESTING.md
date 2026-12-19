@@ -300,7 +300,9 @@ Run `make -C tests/native_scene touch` after a Debug build with the
 `touch_mapping.py` prerequisites. Only the private production headless
 parent loads the simulated input device. The standalone nested compositor
 and both desktop variants deliver two contacts to the fullscreen Wayland
-peer, then exercise cancellation and hotplug recovery.
+peer, then exercise cancellation and hotplug recovery. A second peer
+without wl_touch checks primary-button emulation and release on unplug.
+The two desktops also open and close Start by tapping its live button.
 
 Production keeps its wlroots output and buffer adapter.
 Run `zig build`, `zig build test` and `python3 tests/single_pixel.py`

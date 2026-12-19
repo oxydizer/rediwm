@@ -3,7 +3,8 @@
 #include <stdlib.h>
 #include <wayland-client.h>
 #include <wayland-server-protocol.h>
-#include "touch.h"
+#include "seat.h"
+#include "desktop.h"
 
 struct device {
   struct wl_list link, points;
@@ -56,12 +57,60 @@ void touch_sync(struct touch *touch) {
   }
 }
 
+// One contact emulates a primary button for shell controls and clients
+// without wl_touch. A physical pointer event ends the emulated grab.
+enum { PRIMARY_BUTTON = 0x110 };
+
+static void emulate(struct touch *touch, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+  struct seat *seat = touch->server->seat;
+  if (touch->emulating || seat->buttons) return;
+  touch->emulating = true;
+  touch->pointer_id = id;
+  touch->time = time;
+  touch->pointer_inside = seat->inside;
+  touch->pointer_x = seat->x;
+  touch->pointer_y = seat->y;
+  seat->inside = true;
+  seat->cursor.inside = false;
+  seat_motion(seat, NULL, time, x, y);
+  seat_button(seat, NULL, 0, time, PRIMARY_BUTTON, WL_POINTER_BUTTON_STATE_PRESSED);
+}
+
+static void release_pointer(struct touch *touch, uint32_t time) {
+  struct seat *seat = touch->server->seat;
+  touch->emulating = false;
+  if (!touch->server->publish) return;
+  seat_button(seat, NULL, 0, time, PRIMARY_BUTTON, WL_POINTER_BUTTON_STATE_RELEASED);
+  seat->inside = seat->cursor.inside = touch->pointer_inside;
+  seat_motion(seat, NULL, time, touch->pointer_x, touch->pointer_y);
+}
+
+void touch_interrupt(struct touch *touch) {
+  if (!touch->emulating) return;
+  if (touch->server->publish) {
+    desktop_panel_motion(touch->server, 0, 0, false);
+    desktop_motion(touch->server, 0, 0, false);
+  }
+  release_pointer(touch, touch->time);
+}
+
+static bool accepts_touch(struct touch *touch, struct surface *target) {
+  if (!target) return false;
+  const struct desktop_host *host = touch->server->desktop_input;
+  if (host && host->menu_open(host->context)) return false;
+  struct device *device;
+  wl_list_for_each(device, &touch->devices, link)
+    if (wl_resource_get_client(device->resource) == wl_resource_get_client(target->base)) return true;
+  return false;
+}
+
 static void down(void *data, struct wl_touch *parent, uint32_t parent_serial, uint32_t time,
                  struct wl_surface *window, int32_t id, wl_fixed_t x, wl_fixed_t y) {
   struct touch *touch = data;
   struct server *server = touch->server;
   wl_fixed_t sx, sy;
   struct surface *target = surface_at(server, x, y, &sx, &sy);
+  if (!accepts_touch(touch, target)) return emulate(touch, time, id, x, y);
   if (!seat_touch_focus(server->seat, target)) return;
   uint32_t serial = wl_display_next_serial(server->display);
   struct device *device;
@@ -84,6 +133,10 @@ static void down(void *data, struct wl_touch *parent, uint32_t parent_serial, ui
 static void motion(void *data, struct wl_touch *parent, uint32_t time, int32_t id,
                    wl_fixed_t x, wl_fixed_t y) {
   struct touch *touch = data;
+  if (touch->emulating && touch->pointer_id == id) {
+    touch->time = time;
+    return seat_motion(touch->server->seat, NULL, time, x, y);
+  }
   struct device *device;
   wl_list_for_each(device, &touch->devices, link) {
     struct point *point = find(device, id);
@@ -100,6 +153,7 @@ static void motion(void *data, struct wl_touch *parent, uint32_t time, int32_t i
 
 static void up(void *data, struct wl_touch *parent, uint32_t parent_serial, uint32_t time, int32_t id) {
   struct touch *touch = data;
+  if (touch->emulating && touch->pointer_id == id) return release_pointer(touch, time);
   uint32_t serial = wl_display_next_serial(touch->server->display);
   struct device *device;
   wl_list_for_each(device, &touch->devices, link) {
@@ -123,6 +177,7 @@ static void frame(void *data, struct wl_touch *parent) {
 
 static void cancel(void *data, struct wl_touch *parent) {
   struct touch *touch = data;
+  touch_interrupt(touch);
   struct device *device;
   wl_list_for_each(device, &touch->devices, link) clear(device, true);
 }

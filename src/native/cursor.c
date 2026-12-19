@@ -2,7 +2,7 @@
 // The corresponding parent request always uses the parent's enter serial.
 #include <stdlib.h>
 #include <wayland-client.h>
-#include "cursor.h"
+#include "seat.h"
 #include "cursor-shape-server.h"
 #include "cursor-shape-client.h"
 
@@ -32,7 +32,7 @@ static void destroyed(struct wl_listener *listener, void *data) {
 }
 
 static void committed(struct surface *surface, int32_t dx, int32_t dy) {
-  struct cursor *cursor = seat_cursor(surface->server->seat);
+  struct cursor *cursor = &surface->server->seat->cursor;
   cursor->x = rediwm_node_coordinate((int64_t)cursor->x - dx);
   cursor->y = rediwm_node_coordinate((int64_t)cursor->y - dy);
   nested_cursor(cursor);
@@ -44,7 +44,8 @@ static bool authorized(struct cursor *cursor, struct wl_client *client, uint32_t
 
 void cursor_set(struct wl_client *client, struct wl_resource *pointer, uint32_t serial,
                 struct wl_resource *resource, int32_t x, int32_t y) {
-  struct cursor *cursor = seat_cursor(wl_resource_get_user_data(pointer));
+  struct seat *seat = wl_resource_get_user_data(pointer);
+  struct cursor *cursor = &seat->cursor;
   if (!authorized(cursor, client, serial)) return;
   struct surface *surface = resource ? wl_resource_get_user_data(resource) : NULL;
   if (surface && (surface->role || surface->constructed || surface->was_child))

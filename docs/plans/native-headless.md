@@ -188,7 +188,9 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
   High-resolution wheel deltas accumulate into detents for older clients.
   Touch contacts retain the surface picked on down. Per-client frames and
   cancel events follow device removal, parent cancellation or target loss.
-  IME remains unsupported.
+  Over shell controls and clients without a wl_touch resource, the first
+  contact emulates a primary-button drag. A physical pointer event ends
+  emulation. IME remains unsupported.
 * The nested seat forwards wl_pointer cursor images and hidden cursors.
   A focused client uses its child enter serial. The parent receives its
   own enter serial and a separate ARGB buffer with the committed hotspot.

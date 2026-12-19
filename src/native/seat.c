@@ -5,55 +5,14 @@
 #include <wayland-client.h>
 #include <wayland-server-protocol.h>
 #include "seat.h"
-#include "clipboard.h"
-#include "cursor.h"
-#include "touch.h"
 #include "desktop.h"
 #include "xdg-client.h"
 #include <math.h>
 
-enum { SEAT_VERSION = 9, INPUT_HISTORY = 32, WHEEL_STEP = 120 };
+enum { SEAT_VERSION = 9, WHEEL_STEP = 120 };
 
 extern void native_resize(int width, int height, double dx, double dy, bool top, bool bottom,
                           bool left, bool right, const struct size_limits *limits, struct rediwm_snap *result);
-
-struct grab {
-  struct surface *target;
-  struct rediwm_snap initial, requested;
-  uint32_t edges;
-};
-
-struct seat {
-  struct server *server;
-  struct wl_seat *parent;
-  struct wl_pointer *pointer;
-  struct wl_keyboard *keyboard;
-  uint32_t name, capabilities, observed;
-  struct wl_list bindings, pointers, keyboards;
-  struct surface *hover, *focus, *selected;
-  bool inside, active, desktop_grab, desktop_focus, panel_hover, panel_grab;
-  wl_fixed_t x, y, sx, sy;
-  unsigned buttons;
-  uint32_t press_serial;
-  wl_fixed_t press_x, press_y;
-  struct grab grab;
-  bool consumed_escape;
-  int keymap;
-  uint32_t format, size, depressed, latched, locked, group;
-  int32_t rate, delay;
-  struct wl_array keys;
-  struct clipboard clipboard;
-  struct cursor cursor;
-  struct touch touch;
-  uint32_t input_serials[INPUT_HISTORY];
-  unsigned input_next, input_count;
-  bool dismiss_grab, scrolling;
-  int32_t wheel_remainder[2];
-};
-
-struct cursor *seat_cursor(struct seat *seat) {
-  return &seat->cursor;
-}
 
 static bool owns(struct wl_resource *device, struct surface *target) {
   return target && target->base && wl_resource_get_client(device) == wl_resource_get_client(target->base);
@@ -298,6 +257,7 @@ static void begin_grab(struct surface *surface, struct wl_resource *binding, uin
 static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                   struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
+  if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
   seat->cursor.parent_serial = parent_serial;
   seat->cursor.inside = true;
   seat->inside = true;
@@ -309,6 +269,7 @@ static void enter(void *data, struct wl_pointer *pointer, uint32_t parent_serial
 static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                   struct wl_surface *surface) {
   struct seat *seat = data;
+  if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
   seat->cursor.inside = false;
   seat->inside = false;
   end_grab(seat, true);
@@ -322,8 +283,9 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t parent_serial
   desktop_motion(seat->server, 0, 0, false);
 }
 
-static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+void seat_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
   struct seat *seat = data;
+  if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
   seat->x = x;
   seat->y = y;
   if (seat->grab.target) return drag(seat);
@@ -376,9 +338,10 @@ static void cycle_windows(struct seat *seat, int direction) {
   if (target && target != seat->selected) activate_window(seat, target);
 }
 
-static void button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
+void seat_button(void *data, struct wl_pointer *pointer, uint32_t parent_serial,
                    uint32_t time, uint32_t code, uint32_t state) {
   struct seat *seat = data;
+  if (pointer && seat->touch.emulating) touch_interrupt(&seat->touch);
   bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
   struct surface *popup = grab_root(seat);
   if (seat->dismiss_grab || (popup && pressed && !seat->buttons && !seat->hover)) {
@@ -623,7 +586,7 @@ static void repeat(void *data, struct wl_keyboard *keyboard, int32_t rate, int32
 
 static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
   static const struct wl_pointer_listener pointer = {
-    .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis,
+    .enter = enter, .leave = leave, .motion = seat_motion, .button = seat_button, .axis = axis,
     .frame = pointer_frame, .axis_source = axis_source, .axis_stop = axis_stop, .axis_discrete = axis_discrete,
     .axis_value120 = axis_value120, .axis_relative_direction = axis_direction};
   static const struct wl_keyboard_listener keyboard = {
@@ -660,7 +623,7 @@ static void capabilities(void *data, struct wl_seat *parent, uint32_t flags) {
     seat->rate = seat->delay = 0;
   }
   touch_capability(&seat->touch, parent, flags & WL_SEAT_CAPABILITY_TOUCH);
-  seat->capabilities = (seat->touch.parent ? WL_SEAT_CAPABILITY_TOUCH : 0) |
+  seat->capabilities = (seat->touch.parent ? WL_SEAT_CAPABILITY_TOUCH | WL_SEAT_CAPABILITY_POINTER : 0) |
                        (seat->pointer ? WL_SEAT_CAPABILITY_POINTER : 0) |
                        (seat->keyboard ? WL_SEAT_CAPABILITY_KEYBOARD : 0);
   seat->observed |= seat->capabilities;
