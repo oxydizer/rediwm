@@ -24,6 +24,7 @@ pub const checkbox = @import("checkbox.zig");
 pub const dialog_footer = @import("dialog_footer.zig");
 pub const splitter = @import("splitter.zig");
 pub const field = @import("field.zig");
+pub const MenuPage = @import("menu_page.zig").MenuPage;
 pub const menu_row = @import("menu_row.zig");
 pub const scrollbar = @import("scrollbar.zig");
 
@@ -64,6 +65,7 @@ test {
     _ = dialog_footer;
     _ = splitter;
     _ = @import("geometry.zig");
+    _ = MenuPage;
     _ = menu_row;
     _ = tooltip;
     _ = trailing_icon;

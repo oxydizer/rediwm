@@ -99,58 +99,12 @@ fn advance(value: []const u8, size: f32, scale: f32) f64 {
 const menu_highlight = @import("widget_toolkit").menu_highlight;
 pub const Rect = menu_highlight.Rect;
 
-/// One page of a menu that may be too tall to show whole: where each of its
-/// rows sits, from the menu's top left corner. It is laid out once, and the
-/// paging, the menu's height, drawing and hit testing all read it, so a click
-/// lands on what was drawn.
-pub const Page = struct {
-    pub const capacity = 256;
-    pub const Slot = struct {
-        top: i32,
-        /// A separator line is drawn above this row.
-        separator: bool,
-    };
-
-    /// The menu's index of the page's first row.
-    first: usize = 0,
-    len: usize = 0,
-    slots: [capacity]Slot = undefined,
-    bottom: i32 = padding,
-
-    /// Places the next row, unless the menu would then be taller than
-    /// `max_height`; the first row always goes on. A separator at the top of a
-    /// page would divide nothing, so the first row never has one.
-    pub fn add(page: *Page, separator: bool, max_height: i32) bool {
-        const divided = separator and page.len > 0;
-        const top = page.bottom + @as(i32, if (divided) separator_space else 0);
-        if (page.len == capacity or (page.len > 0 and top + row_height + padding > max_height)) return false;
-        page.slots[page.len] = .{ .top = top, .separator = divided };
-        page.len += 1;
-        page.bottom = top + row_height;
-        return true;
-    }
-
-    /// The menu's height with these rows.
-    pub fn height(page: *const Page) i32 {
-        return page.bottom + padding;
-    }
-
-    /// The menu's index one past the page's last row.
-    pub fn end(page: *const Page) usize {
-        return page.first + page.len;
-    }
-
-    /// The box of the page's `i`th row in a menu `menu_width` wide.
-    pub fn rowBox(page: *const Page, i: usize, menu_width: i32) Rect {
-        return .{ .x = padding, .y = @floatFromInt(page.slots[i].top), .w = @floatFromInt(menu_width - 2 * padding), .h = row_height };
-    }
-
-    /// The menu's index of the row under a point.
-    pub fn rowAt(page: *const Page, x: f64, y: f64, menu_width: i32) ?usize {
-        for (0..page.len) |i| if (page.rowBox(i, menu_width).contains(x, y)) return page.first + i;
-        return null;
-    }
-};
+pub const Page = @import("widget_toolkit").MenuPage(.{
+    .capacity = 256,
+    .padding = padding,
+    .row_height = row_height,
+    .separator_space = separator_space,
+});
 
 fn rounded(cr: *c.cairo_t, rect: Rect, radius: f64) void {
     ui.roundedPath(cr, rect.x, rect.y, rect.w, rect.h, radius);

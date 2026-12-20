@@ -45,6 +45,12 @@ The host handles input dispatch, focus, painting, and callbacks. Pin a revision:
 the API is not stable. RediWM's existing `ui.widgets.dialog_footer` still
 supplies the configured order preference and exposes the same footer types.
 
+`MenuPage` takes a fixed row capacity, padding, row height, and separator
+spacing. Set `first` to the first menu index and call `add` until a row
+does not fit. The first row always fits on a nonempty-capacity page and
+drops its leading separator. Draw with page-local `rowBox` indices.
+`rowAt` returns the original menu index. The host handles paging and actions.
+
 `splitter` supplies painted bounds, pointer hit testing, and clamped drag
 math for vertical and horizontal pane dividers. The host paints the line
 and supplies its colors. `axisFraction` maps a pointer position to a fraction
