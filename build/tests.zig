@@ -367,24 +367,22 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     chooser_integration.step.dependOn(b.getInstallStep());
     b.step("test-file-chooser", "Test Open/Save dialogs and portal preferences on a private bus").dependOn(&chooser_integration.step);
 
-    const gtk_controls_fixture = b.addExecutable(.{
-        .name = "gtk-window-controls-fixture",
+    const settings_helper = b.addExecutable(.{
+        .name = "rediwm-gsettings",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/gtk_window_controls_fixture.zig"),
+            .root_source_file = b.path("src/gsettings_main.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "gtk_window_controls", .module = b.createModule(.{
-                .root_source_file = b.path("src/config_runtime/gtk_window_controls.zig"),
-                .target = target,
-                .optimize = optimize,
-            }) }},
         }),
     });
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| gtk_controls_fixture.root_module.linkSystemLibrary(lib, .{});
+    settings_helper.root_module.addImport("platform", ctx.platform_mod);
+    settings_helper.root_module.addImport("dbus", dbus_mod);
+    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| settings_helper.root_module.linkSystemLibrary(lib, .{});
+    if (b.option(bool, "gsettings", "Install GTK window control and proxy integration") orelse true) b.installArtifact(settings_helper);
     const gtk_controls_integration = b.addSystemCommand(&.{"python3"});
     gtk_controls_integration.addFileArg(b.path("tests/gtk_window_controls.py"));
-    gtk_controls_integration.addArtifactArg(gtk_controls_fixture);
+    gtk_controls_integration.addArtifactArg(settings_helper);
     b.step("test-gtk-window-controls", "Verify GTK window controls with an isolated GSettings backend").dependOn(&gtk_controls_integration.step);
 
     const settings_portal_integration = b.addSystemCommand(&.{"python3"});
