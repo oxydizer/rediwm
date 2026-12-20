@@ -27,7 +27,10 @@ struct graphics {
   PFNEGLDUPNATIVEFENCEFDANDROIDPROC export_fence;
   EGLContext context;
   EGLSurface pbuffer;
-  struct program shaped, converted;
+  struct program shaped, converted, linear, linear_color, encode;
+  GLuint linear_texture;
+  int linear_width, linear_height;
+  float hdr_white;
   struct dma_formats *formats;
   GLuint framebuffer, color;
   uint32_t *readback;
@@ -49,6 +52,10 @@ void gles_finish(struct graphics *graphics) {
       if (eglGetCurrentContext() == graphics->context) {
         glDeleteProgram(graphics->shaped.id);
         glDeleteProgram(graphics->converted.id);
+        glDeleteProgram(graphics->linear.id);
+        glDeleteProgram(graphics->linear_color.id);
+        glDeleteProgram(graphics->encode.id);
+        glDeleteTextures(1, &graphics->linear_texture);
         glDeleteFramebuffers(1, &graphics->framebuffer);
         glDeleteTextures(1, &graphics->color);
         eglMakeCurrent(graphics->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -162,7 +169,11 @@ static void gles_sampling(void) {
 }
 
 struct gpu_image *gpu_import(struct graphics *gpu, const struct dma_layout *params, bool target) {
-  EGLImageKHR image = scene_dma_image(gpu->create, gpu->display, params->width, params->height, params->format,
+  // Some GLES drivers cannot attach an X2R10G10B10 texture. The encode
+  // writes opaque alpha, so expose the two unused bits as alpha to EGL.
+  uint32_t format = target && params->format == DRM_FORMAT_XRGB2101010 ?
+                    DRM_FORMAT_ARGB2101010 : params->format;
+  EGLImageKHR image = scene_dma_image(gpu->create, gpu->display, params->width, params->height, format,
       params->modifier, params->planes, params->fd, params->offset, params->stride, EGL_NONE, EGL_NONE);
   if (image == EGL_NO_IMAGE_KHR) return 0;
   GLuint texture;
@@ -261,9 +272,14 @@ static bool bind_image(pixman_image_t *image, bool *inverted) {
 static bool paint(struct graphics *graphics, const struct scene_draw *draw) {
   const struct scene_view *view = draw->view;
   float color[4];
-  bool convert = color_uniforms(view, color);
+  bool convert = color_uniforms(view, color, graphics->hdr_white);
   struct program *program = convert ? &graphics->converted : &graphics->shaped;
-  if (!program->id && !scene_program_build(program, 0, SHADER_SHAPED, SHADER_CLIENT_COLOR, false, report))
+  unsigned flags = convert ? SHADER_CLIENT_COLOR : 0;
+  if (graphics->hdr_white) {
+    program = convert ? &graphics->linear_color : &graphics->linear;
+    flags |= SHADER_LINEAR;
+  }
+  if (!program->id && !scene_program_build(program, 0, SHADER_SHAPED, flags, false, report))
     return false;
   glUseProgram(program->id);
   uniform_2f(program, program->loc.target, graphics->width, graphics->height);
@@ -399,7 +415,42 @@ static bool publish_fence(struct server *server, struct gpu_image *target) {
   return dma_publish(server, target->fd, fd);
 }
 
-bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, struct rediwm_snap repair) {
+// Blend in the same FP16 BT.2020 space as the production pass. The
+// separate encode pass maps one unit of linear white to the configured nits.
+static bool hdr_frame(struct server *server, unsigned head, GLuint destination) {
+  struct graphics *gpu = server->graphics;
+  struct program *encode = &gpu->encode;
+  if (!encode->id && !scene_program_build(encode, 0, SHADER_ENCODE, 0, false, report)) return false;
+  if (!gpu->linear_texture) glGenTextures(1, &gpu->linear_texture);
+  glBindTexture(GL_TEXTURE_2D, gpu->linear_texture);
+  if (gpu->linear_width != gpu->width || gpu->linear_height != gpu->height) {
+    gles_sampling();
+    enum { half_float = 0x140b };
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F_EXT, gpu->width, gpu->height, 0, GL_RGBA, half_float, NULL);
+    if (glGetError() != GL_NO_ERROR) return false;
+    gpu->linear_width = gpu->width;
+    gpu->linear_height = gpu->height;
+  }
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gpu->linear_texture, 0);
+  struct rediwm_snap extent = {0, 0, gpu->width, gpu->height};
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE ||
+      !draw_area(server, extent, &server->heads[head])) return false;
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, destination, 0);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+  static const float identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  glDisable(GL_BLEND);
+  glUseProgram(encode->id);
+  glBindTexture(GL_TEXTURE_2D, gpu->linear_texture);
+  uniform_2f(encode, encode->loc.target, gpu->width, gpu->height);
+  uniform_mat3(encode, encode->loc.adjust, identity);
+  uniform_1f(encode, encode->loc.mode, 1);
+  uniform_1f(encode, encode->loc.white, gpu->hdr_white / 10000.f);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  glEnable(GL_BLEND);
+  return glGetError() == GL_NO_ERROR;
+}
+
+bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, struct rediwm_snap repair, float hdr_white) {
   GLuint texture = target->name;
   struct graphics *graphics = server->graphics;
   if (!gpu_formats(graphics)) return false;
@@ -408,8 +459,10 @@ bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, 
   graphics->width = server->heads[head].pixels.width;
   graphics->height = server->heads[head].pixels.height;
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+  graphics->hdr_white = hdr_white;
   bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
-            draw_area(server, repair, &server->heads[head]);
+            (hdr_white ? hdr_frame(server, head, texture) : draw_area(server, repair, &server->heads[head]));
+  graphics->hdr_white = 0;
   if (!ok || !publish_fence(server, target)) glFinish();
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
   graphics->width = graphics->height = 0;

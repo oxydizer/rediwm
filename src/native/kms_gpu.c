@@ -20,6 +20,7 @@ struct kms_gpu {
   int fd;
   unsigned head;
   uint32_t crtc;
+  float hdr_white;
   struct gbm_device *device;
   struct scan_image targets[2], clients[2];
   struct gbm_bo *cursor;
@@ -84,12 +85,13 @@ struct kms_gpu *kms_gpu_create(struct server *server, int fd, const struct kms_p
   gpu->fd = fd;
   gpu->crtc = path->crtc;
   gpu->head = head;
+  gpu->hdr_white = path->hdr_white;
   gpu->device = gbm_create_device(fd);
   if (!gpu->device) goto failed;
   for (unsigned i = 0; i < 2; i++) {
     struct scan_image *target = &gpu->targets[i];
     target->bo = gbm_bo_create(gpu->device, path->mode.width, path->mode.height,
-        DRM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+        path->hdr_white ? DRM_FORMAT_XRGB2101010 : DRM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
     if (!target->bo || !register_fb(gpu, target)) goto failed;
     struct dma_layout layout;
     if (!dma_export(target->bo, &layout)) goto failed;
@@ -154,8 +156,8 @@ static pixman_image_t *fullscreen(struct kms_gpu *gpu) {
   const struct rediwm_content *content = &view->item.content;
   const struct rediwm_source_box source = content->src_box;
   float conversion[4];
-  if (!surface || !surface->fullscreen || content->opacity != 1 || content->transform ||
-      color_uniforms(view, conversion) || only->source.x || only->source.y ||
+  if (!surface || !surface->fullscreen || view->mask || content->opacity != 1 || content->transform ||
+      color_uniforms(view, conversion, 0) || only->source.x || only->source.y ||
       only->source.width != view->item.width || only->source.height != view->item.height ||
       source.x || source.y || source.width != box.width || source.height != box.height) return NULL;
   pixman_image_t *pixels = view->buffer->image;
@@ -215,7 +217,7 @@ uint32_t kms_gpu_frame(struct kms_gpu *gpu, unsigned slot, const struct direct_c
     *draw = (struct scene_draw){.view = &view, .head = gpu->head, .target = box,
         .source = {0, 0, box.width, box.height, box.width, box.height}};
   }
-  bool ok = gpu_render(gpu->server, target->image, gpu->head, area);
+  bool ok = gpu_render(gpu->server, target->image, gpu->head, area, gpu->hdr_white);
   draws->size = original;
   if (buffer.image) pixman_image_unref(buffer.image);
   return ok ? target->fb : 0;

@@ -64,6 +64,39 @@ static bool select_device(struct graphics *gpu, VkPhysicalDevice physical) {
   return true;
 }
 
+static bool render_pass(struct graphics *gpu, VkFormat pixel, bool linear, VkRenderPass *pass) {
+  const VkAttachmentDescription attachment = {.format = pixel, .samples = VK_SAMPLE_COUNT_1_BIT,
+      .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+      .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = linear ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
+  const VkAttachmentReference color = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+  const VkSubpassDescription subpass = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+      .colorAttachmentCount = 1, .pColorAttachments = &color};
+  const VkSubpassDependency transfer = {.srcSubpass = 0, .dstSubpass = VK_SUBPASS_EXTERNAL,
+      .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, .dstStageMask = linear ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+      .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, .dstAccessMask = linear ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_TRANSFER_READ_BIT};
+  const VkRenderPassCreateInfo render = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+      .attachmentCount = 1, .pAttachments = &attachment, .subpassCount = 1, .pSubpasses = &subpass,
+      .dependencyCount = 1, .pDependencies = &transfer};
+  CHECK(vkCreateRenderPass(gpu->device, &render, NULL, pass));
+  return true;
+}
+
+bool vk_hdr_init(struct graphics *gpu) {
+  if (gpu->encode) return true;
+  VkFormatProperties properties;
+  vkGetPhysicalDeviceFormatProperties(gpu->physical, VK_FORMAT_R16G16B16A16_SFLOAT, &properties);
+  VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+      VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+  if ((properties.optimalTilingFeatures & required) != required) return false;
+  if (!gpu->linear_pass && !render_pass(gpu, VK_FORMAT_R16G16B16A16_SFLOAT, true, &gpu->linear_pass)) return false;
+  if (!gpu->hdr_pass && !render_pass(gpu, VK_FORMAT_A2R10G10B10_UNORM_PACK32, false, &gpu->hdr_pass)) return false;
+  const char *operation;
+  CHECK(scene_build_pipeline(gpu->device, VK_NULL_HANDLE, gpu->hdr_pass, gpu->layout,
+                              SHADER_ENCODE, 0, false, &gpu->encode, &operation));
+  return true;
+}
+
 static bool initialize(struct graphics *gpu) {
   const VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "RediWM",
       .apiVersion = VK_API_VERSION_1_1};
@@ -101,20 +134,7 @@ static bool initialize(struct graphics *gpu) {
       .setLayoutCount = 2, .pSetLayouts = gpu->sets};
   CHECK(vkCreatePipelineLayout(device, &layout, NULL, &gpu->layout));
 
-  const VkAttachmentDescription attachment = {.format = format, .samples = VK_SAMPLE_COUNT_1_BIT,
-      .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-      .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
-  const VkAttachmentReference color = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-  const VkSubpassDescription subpass = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
-      .colorAttachmentCount = 1, .pColorAttachments = &color};
-  const VkSubpassDependency transfer = {.srcSubpass = 0, .dstSubpass = VK_SUBPASS_EXTERNAL,
-      .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, .dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT,
-      .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
-  const VkRenderPassCreateInfo render = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-      .attachmentCount = 1, .pAttachments = &attachment, .subpassCount = 1, .pSubpasses = &subpass,
-      .dependencyCount = 1, .pDependencies = &transfer};
-  CHECK(vkCreateRenderPass(device, &render, NULL, &gpu->pass));
+  if (!render_pass(gpu, format, false, &gpu->pass)) return false;
   const char *operation;
   VkResult result = scene_build_pipeline(device, VK_NULL_HANDLE, gpu->pass, gpu->layout,
                                          SHADER_SHAPED, 0, true, &gpu->pipeline, &operation);
@@ -158,6 +178,13 @@ void vulkan_finish(struct graphics *gpu) {
     vkDestroyFence(device, gpu->completion, NULL);
     vkDestroyCommandPool(device, gpu->pool, NULL);
     vkDestroyFramebuffer(device, gpu->framebuffer, NULL);
+    vkDestroyFramebuffer(device, gpu->linear_frame, NULL);
+    drop_image(device, &gpu->fp16);
+    vkDestroyPipeline(device, gpu->linear, NULL);
+    vkDestroyPipeline(device, gpu->linear_color, NULL);
+    vkDestroyPipeline(device, gpu->encode, NULL);
+    vkDestroyRenderPass(device, gpu->linear_pass, NULL);
+    vkDestroyRenderPass(device, gpu->hdr_pass, NULL);
     vkDestroyDescriptorPool(device, gpu->descriptors, NULL);
     for (unsigned i = 0; i < gpu->slots; i++) drop_draw(device, &gpu->draws[i]);
     drop_image(device, &gpu->target);
@@ -203,6 +230,9 @@ static bool allocate(struct graphics *gpu, VkMemoryRequirements requirements,
 static const VkImageSubresourceRange color_range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
 static bool resize(struct graphics *gpu, struct image *image, uint32_t width, uint32_t height, bool output) {
+  bool linear = image == &gpu->fp16;
+  VkFormat pixel = linear ? VK_FORMAT_R16G16B16A16_SFLOAT : format;
+  VkFramebuffer *frame = linear ? &gpu->linear_frame : &gpu->framebuffer;
   if (width == image->width && height == image->height) return true;
   if (!width || !height || width > gpu->limits.maxImageDimension2D || height > gpu->limits.maxImageDimension2D)
     return false;
@@ -210,14 +240,15 @@ static bool resize(struct graphics *gpu, struct image *image, uint32_t width, ui
   if (output) {
     if (width > gpu->limits.maxFramebufferWidth || height > gpu->limits.maxFramebufferHeight ||
         width > gpu->limits.maxViewportDimensions[0] || height > gpu->limits.maxViewportDimensions[1]) return false;
-    vkDestroyFramebuffer(device, gpu->framebuffer, NULL);
-    gpu->framebuffer = VK_NULL_HANDLE;
+    vkDestroyFramebuffer(device, *frame, NULL);
+    *frame = VK_NULL_HANDLE;
   }
   drop_image(device, image);
   const VkImageCreateInfo info = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-      .format = format, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
+      .format = pixel, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
       .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-      .usage = output ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT :
+      .usage = linear ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT :
+               output ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT :
                         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
   CHECK(vkCreateImage(device, &info, NULL, &image->handle));
   VkMemoryRequirements requirements;
@@ -225,15 +256,15 @@ static bool resize(struct graphics *gpu, struct image *image, uint32_t width, ui
   if (!allocate(gpu, requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &image->memory)) return false;
   CHECK(vkBindImageMemory(device, image->handle, image->memory, 0));
   const VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-      .image = image->handle, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format, .subresourceRange = color_range};
+      .image = image->handle, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = pixel, .subresourceRange = color_range};
   CHECK(vkCreateImageView(device, &view, NULL, &image->view));
   image->width = width;
   image->height = height;
   if (output) {
     const VkFramebufferCreateInfo framebuffer = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-        .renderPass = gpu->pass, .attachmentCount = 1, .pAttachments = &image->view,
+        .renderPass = linear ? gpu->linear_pass : gpu->pass, .attachmentCount = 1, .pAttachments = &image->view,
         .width = width, .height = height, .layers = 1};
-    CHECK(vkCreateFramebuffer(device, &framebuffer, NULL, &gpu->framebuffer));
+    CHECK(vkCreateFramebuffer(device, &framebuffer, NULL, frame));
   }
   return true;
 }
@@ -324,6 +355,24 @@ static bool upload(struct graphics *gpu, struct draw *draw, pixman_image_t *pixe
   return true;
 }
 
+static bool bind_sets(struct graphics *gpu, struct draw *draw, VkImageView image, VkDeviceSize uniforms, size_t length) {
+  const VkDescriptorSetAllocateInfo sets = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+      .descriptorPool = gpu->descriptors, .descriptorSetCount = 2, .pSetLayouts = gpu->sets};
+  CHECK(vkAllocateDescriptorSets(gpu->device, &sets, draw->sets));
+  const VkDescriptorImageInfo texture = {gpu->sampler, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  const VkDescriptorBufferInfo buffer = {gpu->staging, uniforms, length};
+  VkWriteDescriptorSet writes[3];
+  for (unsigned i = 0; i < 2; i++)
+    writes[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = draw->sets[0], .dstBinding = i, .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &texture};
+  writes[2] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+      .dstSet = draw->sets[1], .descriptorCount = 1,
+      .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &buffer};
+  vkUpdateDescriptorSets(gpu->device, 3, writes, 0, NULL);
+  return true;
+}
+
 static bool bind_draw(struct graphics *gpu, struct draw *draw, const struct scene_draw *item,
                       VkDeviceSize uniforms, VkDeviceSize *offset, uint32_t width, uint32_t height) {
   const struct scene_view *view = item->view;
@@ -338,33 +387,26 @@ static bool bind_draw(struct graphics *gpu, struct draw *draw, const struct scen
   } else if (!upload(gpu, draw, pixels, offset)) return false;
   struct shaped_uniforms params = {.target = {width, height},
       .alpha = view->item.content.opacity, .opaque = pixman_image_get_format(pixels) == PIXMAN_x8r8g8b8};
-  bool convert = color_uniforms(view, params.source_color);
-  if (convert && !gpu->converted) {
+  bool convert = color_uniforms(view, params.source_color, gpu->hdr_white);
+  VkPipeline *pipeline = convert ? &gpu->converted : &gpu->pipeline;
+  unsigned flags = convert ? SHADER_CLIENT_COLOR : 0;
+  if (gpu->hdr_white) {
+    pipeline = convert ? &gpu->linear_color : &gpu->linear;
+    flags |= SHADER_LINEAR;
+  }
+  if (!*pipeline) {
     const char *operation;
-    VkResult result = scene_build_pipeline(gpu->device, VK_NULL_HANDLE, gpu->pass, gpu->layout,
-                                           SHADER_SHAPED, SHADER_CLIENT_COLOR, true, &gpu->converted, &operation);
+    VkRenderPass pass = gpu->hdr_white ? gpu->linear_pass : gpu->pass;
+    VkResult result = scene_build_pipeline(gpu->device, VK_NULL_HANDLE, pass, gpu->layout,
+                                            SHADER_SHAPED, flags, true, pipeline, &operation);
     if (!success(result, operation)) return false;
   }
-  draw->pipeline = convert ? gpu->converted : gpu->pipeline;
+  draw->pipeline = *pipeline;
   float uv[8];
   if (!texture_mapping(item, imported && imported->inverted, uv, params.dst)) return false;
   memcpy(params.coords, uv, sizeof uv);
   memcpy(gpu->mapped + uniforms, &params, sizeof params);
-  const VkDescriptorSetAllocateInfo sets = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-      .descriptorPool = gpu->descriptors, .descriptorSetCount = 2, .pSetLayouts = gpu->sets};
-  CHECK(vkAllocateDescriptorSets(gpu->device, &sets, draw->sets));
-  const VkDescriptorImageInfo texture = {gpu->sampler, imported ? imported->image->image.view : draw->texture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-  const VkDescriptorBufferInfo buffer = {gpu->staging, uniforms, sizeof params};
-  VkWriteDescriptorSet writes[3];
-  for (unsigned i = 0; i < 2; i++)
-    writes[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = draw->sets[0], .dstBinding = i, .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &texture};
-  writes[2] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-      .dstSet = draw->sets[1], .descriptorCount = 1,
-      .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &buffer};
-  vkUpdateDescriptorSets(gpu->device, 3, writes, 0, NULL);
-  return true;
+  return bind_sets(gpu, draw, imported ? imported->image->image.view : draw->texture.view, uniforms, sizeof params);
 }
 
 static VkDeviceSize aligned(VkDeviceSize bytes, VkDeviceSize alignment) {
@@ -376,11 +418,14 @@ static bool compose(struct graphics *gpu, struct server *server, struct gpu_imag
   struct rediwm_snap box = output ? server->heads[head].pixels : full_frame(server);
   const uint32_t width = box.width, height = box.height;
   if (!output && !resize(gpu, &gpu->target, width, height, true)) return false;
+  bool hdr = gpu->hdr_white > 0;
+  if (hdr && !resize(gpu, &gpu->fp16, width, height, true)) return false;
   const VkDeviceSize alignment = gpu->limits.minUniformBufferOffsetAlignment;
   const VkDeviceSize stride = aligned(sizeof(struct shaped_uniforms), alignment);
   const VkDeviceSize start = aligned(sizeof positions, alignment);
   const struct rediwm_snap damage = output ? box : server->damage;
-  VkDeviceSize bytes = start;
+  VkDeviceSize base = start + (hdr ? aligned(sizeof(struct encode_uniforms), alignment) : 0);
+  VkDeviceSize bytes = base;
   unsigned count = 0;
   struct scene_draw *item;
   wl_array_for_each(item, &server->draws) {
@@ -394,21 +439,21 @@ static bool compose(struct graphics *gpu, struct server *server, struct gpu_imag
     count++;
   }
   const VkDeviceSize readback = output ? 0 : (VkDeviceSize)damage.width * damage.height * 4;
-  if (!reserve(gpu, count ? count : 1, bytes + readback)) return false;
+  if (!reserve(gpu, count + 1, bytes + readback)) return false;
   memcpy(gpu->mapped, positions, sizeof positions);
   VkCommandBuffer commands = gpu->commands;
   const VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
   CHECK(vkBeginCommandBuffer(commands, &begin));
   unsigned index = 0;
-  VkDeviceSize offset = start + count * stride;
+  VkDeviceSize offset = base + count * stride;
   wl_array_for_each(item, &server->draws) {
     struct draw *draw = &gpu->draws[index];
     if (draw_intersects(item, damage)) {
       struct scene_draw local = *item;
       local.target.x -= box.x;
       local.target.y -= box.y;
-      if (!bind_draw(gpu, draw, &local, start + index * stride, &offset, width, height)) return false;
+      if (!bind_draw(gpu, draw, &local, base + index * stride, &offset, width, height)) return false;
     } else {
       // An insertion can move an unrelated snapshot into this slot.
       if (draw->source && draw->source != item->view->buffer->image) drop_draw(gpu->device, draw);
@@ -422,8 +467,9 @@ static bool compose(struct graphics *gpu, struct server *server, struct gpu_imag
   if (output) vk_foreign(gpu, output, true, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
   const VkRect2D area = {.offset = {damage.x - box.x, damage.y - box.y}, .extent = {damage.width, damage.height}};
   const VkClearValue clear = {.color.float32 = {0, 0, 0, 1}};
-  const VkRenderPassBeginInfo render = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-      .renderPass = gpu->pass, .framebuffer = output ? output->framebuffer : gpu->framebuffer, .renderArea = area,
+  VkRenderPassBeginInfo render = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+      .renderPass = hdr ? gpu->linear_pass : gpu->pass, .renderArea = area,
+      .framebuffer = hdr ? gpu->linear_frame : output ? output->framebuffer : gpu->framebuffer,
       .clearValueCount = 1, .pClearValues = &clear};
   vkCmdBeginRenderPass(commands, &render, VK_SUBPASS_CONTENTS_INLINE);
   VkPipeline bound = VK_NULL_HANDLE;
@@ -440,6 +486,20 @@ static bool compose(struct graphics *gpu, struct server *server, struct gpu_imag
     vkCmdDraw(commands, 4, 1, 0, 0);
   }
   vkCmdEndRenderPass(commands);
+  if (hdr) {
+    struct encode_uniforms params = {.target = {width, height}, .mode = 1, .white = gpu->hdr_white / 10000.f,
+        .adjust = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    memcpy(gpu->mapped + start, &params, sizeof params);
+    struct draw encode = {0};
+    if (!bind_sets(gpu, &encode, gpu->fp16.view, start, sizeof params)) return false;
+    render.renderPass = gpu->hdr_pass;
+    render.framebuffer = output->framebuffer;
+    vkCmdBeginRenderPass(commands, &render, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, gpu->encode);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, gpu->layout, 0, 2, encode.sets, 0, NULL);
+    vkCmdDraw(commands, 4, 1, 0, 0);
+    vkCmdEndRenderPass(commands);
+  }
   for (unsigned i = 0; i < gpu->read_count; i++)
     vk_foreign(gpu, gpu->reads[i], false, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
   if (output) {
@@ -473,8 +533,13 @@ bool vulkan_frame(struct server *server) {
   return false;
 }
 
-bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, struct rediwm_snap repair) {
-  return gpu_formats(server->graphics) && compose(server->graphics, server, target, head);
+bool gpu_render(struct server *server, struct gpu_image *target, unsigned head, struct rediwm_snap repair, float hdr_white) {
+  struct graphics *gpu = server->graphics;
+  if (!gpu_formats(gpu)) return false;
+  gpu->hdr_white = hdr_white;
+  bool ok = compose(gpu, server, target, head);
+  gpu->hdr_white = 0;
+  return ok;
 }
 
 // Software fallback and CPU capture can outlive the last GPU draw.

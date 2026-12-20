@@ -43,7 +43,11 @@ struct graphics {
   VkDescriptorSetLayout sets[2];
   VkPipelineLayout layout;
   VkSampler sampler;
-  VkRenderPass pass;
+  VkRenderPass pass, linear_pass, hdr_pass;
+  VkPipeline linear, linear_color, encode;
+  struct image fp16;
+  VkFramebuffer linear_frame;
+  float hdr_white;
   VkPipeline pipeline, converted;
   struct image target;
   VkFramebuffer framebuffer;
@@ -63,6 +67,7 @@ struct gpu_image {
   int fd;
 };
 
+bool vk_hdr_init(struct graphics *);
 bool vk_dma_configure(struct graphics *, VkPhysicalDevice, VkDeviceCreateInfo *);
 bool vk_dma_init(struct graphics *);
 void vk_clear_waits(struct graphics *);

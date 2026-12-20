@@ -187,6 +187,7 @@ struct surface {
   uint32_t preferred_scale;
   struct wl_resource *color_control;
   struct wl_list color_feedback;
+  uint64_t preferred_color_id;
   pixman_image_t *converted;
   pixman_transform_t source_matrix;
   struct wl_resource *xrole;

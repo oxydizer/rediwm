@@ -100,7 +100,7 @@ int kms_discover(int fd, bool require_idle, const struct desktop_host *host, str
     mode.positioned = settings.positioned;
     mode.x = settings.x;
     mode.y = settings.y;
-    struct kms_path path = {.mode = mode, .connector = connector->connector_id};
+    struct kms_path path = {.mode = mode, .connector = connector->connector_id, .hdr_white = settings.hdr_white};
     if (count == MAX_HEADS || !choose(&path, connector, &settings)) {
       drmModeFreeConnector(connector);
       goto failed;
@@ -116,7 +116,10 @@ int kms_discover(int fd, bool require_idle, const struct desktop_host *host, str
     count++;
   }
   for (int i = 0; i < resources->count_crtcs; i++)
-    if (routing.owner[i] >= 0) paths[routing.owner[i]].crtc = resources->crtcs[i];
+    if (routing.owner[i] >= 0) {
+      paths[routing.owner[i]].crtc = resources->crtcs[i];
+      paths[routing.owner[i]].crtc_index = i;
+    }
   // Keep the matching graph indexed by connector until assignment is
   // complete. The first head owns the native taskbar and local prompt.
   if (primary && primary < count) {

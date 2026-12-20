@@ -1,4 +1,4 @@
-"""Drive the opt-in desktop entry point with a socketpair, never a DRM node."""
+"""Simulate KMS with a socketpair. Optional GPU tests use only a render node."""
 from contextlib import ExitStack
 import argparse
 import os
@@ -608,7 +608,7 @@ def run(binary, directory, scenario, driver, editor):
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
-        if rotation or scenario in ("input", "hotplug", "stacked", "capture"):
+        if rotation or scenario in ("input", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
             theme = icons / "default/cursors"
@@ -616,7 +616,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "input", "hotplug", "stacked", "capture", "sleep", "login"):
+        if rotation or scenario in ("seat", "input", "hotplug", "stacked", "capture", "sleep", "login", "plane"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -640,7 +640,10 @@ def run(binary, directory, scenario, driver, editor):
         if scenario in ("sleep", "login"):
             import sleep
             lines, reports = sleep.prepare(root, launch, env, driver_env, stack, descriptors, scenario)
-        if scenario == "gpu":
+        if scenario.startswith("hdr"):
+            with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+                settings.write('[[outputs]]\nname = "NATIVE-1"\nhdr = "on"\nsdr_white = 240\n')
+        if scenario in ("gpu", "bypass", "plane") or scenario.startswith("hdr"):
             node = str(args.gpu.resolve(strict=True))
             assert node.startswith("/dev/dri/renderD")
             driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
@@ -685,6 +688,26 @@ def run(binary, directory, scenario, driver, editor):
             display.settle(front)
             server.terminate()
             assert server.wait(timeout=6) == 0
+        elif scenario == "plane":
+            display.settle(front)
+            # The fake seat starts at the center of its single 320x240 mode.
+            # Cursor plane motion must not require a primary-plane flip.
+            for command, dx in (("a", 0), ("m", 4)):
+                source.sendall(struct.pack("=iii", ord(command), dx, 0))
+                assert display.event("cursor") == 120 * 320 + 160 + dx
+                assert not select.select([control], [], [], .1)[0], "cursor motion queued a page flip"
+            server.terminate()
+            assert server.wait(timeout=6) == 0
+        elif scenario == "bypass":
+            import hdr_scanout
+            hdr_scanout.fullscreen(display, launch, env, driver, front)
+            server.terminate()
+            assert server.wait(timeout=6) == 0
+        elif scenario.startswith("hdr"):
+            import hdr_scanout
+            hdr_scanout.check(display, launch, env, driver, front, scenario == "hdr")
+            server.terminate()
+            assert server.wait(timeout=6) == 0
         elif scenario == "capture":
             display.check_capture(launch, env, driver, front, source, arrow_color)
             server.terminate()
@@ -712,7 +735,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        build_client(tmp)
+        build_client(tmp, scanout=bool(args.gpu))
         from layer_lifecycle import build_layer_client
         build_layer_client(tmp)
         from pointer_constraints import compile_client
@@ -730,13 +753,15 @@ if __name__ == "__main__":
         driver = tmp / "kms_fixture.so"
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
-                        HERE / "kms_fixture.c", HERE / "input_fixture.c", "-o", driver, "-ldl", "-lgbm"], check=True)
+                        HERE / "kms_fixture.c", HERE / "input_fixture.c", *([HERE / "hdr_fixture.c"] if args.gpu else []),
+                        "-o", driver, "-ldl", "-lgbm"], check=True)
         for name in args.binaries:
             binary = Path(name).resolve(strict=True)
             suite = tmp / binary.parent.parent.name
             suite.mkdir()
             if args.gpu:
-                run(binary, suite, "gpu", driver, None)
+                for scenario in ("plane", "gpu", "hdr", "hdr-refused", "hdr-rollback", "bypass"):
+                    run(binary, suite, scenario, driver, None)
                 print(f"{binary}: GPU-backed delayed page flips and pixel checks passed")
                 continue
             if args.power:

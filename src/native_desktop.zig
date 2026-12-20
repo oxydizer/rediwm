@@ -226,6 +226,7 @@ const Host = struct {
             .width = output.width orelse 0,
             .height = output.height orelse 0,
             .refresh_mhz = output.refresh_mhz orelse 0,
+            .hdr_white = if (output.hdr == .on) output.sdr_white else 0,
             .primary = output.primary,
             .transform = switch (output.transform) {
                 inline else => |value| @intCast(@backingInt(@field(wl.Output.Transform, @tagName(value)))),
@@ -636,4 +637,13 @@ pub fn main(init: std.process.Init) u8 {
         return @intCast(native.run_kms(fd, null, args[3], &callbacks));
     }
     return @intCast(native.run_nested(if (parent) |display| display.ptr else args[1], socket.ptr, &callbacks));
+}
+
+pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.struct_hdr_limits) bool {
+    const caps = @import("output/edid_hdr.zig").hdr10(data[0..len]) orelse return false;
+    if (caps.max_nits) |nits| limits.white = @min(limits.white, @as(f32, @floatCast(nits)));
+    limits.peak = @intFromFloat(@round(caps.max_nits orelse 0));
+    limits.minimum = @intFromFloat(@min(65535, @round((caps.min_nits orelse 0) * 10000)));
+    limits.average = @intFromFloat(@round(caps.max_fall_nits orelse 0));
+    return true;
 }

@@ -1,4 +1,4 @@
-// The output remains SDR. Both GPU renderers use client_color.glsl.
+// Both GPU renderers use client_color.glsl for SDR and linear HDR passes.
 // Pixman and cursorless window capture need the same mapping in CPU memory.
 #include <math.h>
 #include "server.h"
@@ -25,12 +25,12 @@ static bool converts(const struct surface *surface) {
   return surface && (surface->color.transfer != TRANSFER_GAMMA22 || surface->color.wide);
 }
 
-bool color_uniforms(const struct scene_view *view, float params[4]) {
+bool color_uniforms(const struct scene_view *view, float params[4], float hdr_white) {
   if (!converts(view->surface)) return false;
   params[0] = view->surface->color.transfer;
   params[1] = view->surface->color.wide;
-  params[2] = pq_peak / sdr_white;
-  params[3] = 1;
+  params[2] = pq_peak / (hdr_white > 0 ? hdr_white : sdr_white);
+  params[3] = hdr_white > 0 ? 0 : 1;
   return true;
 }
 

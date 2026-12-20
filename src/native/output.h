@@ -24,6 +24,9 @@ struct output_head {
   unsigned index;
   struct rediwm_snap box, usable, pixels;
   struct output_mode mode;
+  float hdr_white;
+  uint16_t hdr_peak;
+  uint64_t color_id;
 };
 
 bool scale_init(struct server *);

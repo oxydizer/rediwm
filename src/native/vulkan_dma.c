@@ -189,8 +189,10 @@ struct gpu_image *gpu_import(struct graphics *gpu, const struct dma_layout *dma,
   target->image.width = dma->width;
   target->image.height = dma->height;
   if (output) {
+    bool hdr = dma->format == DRM_FORMAT_XRGB2101010;
+    if (hdr && !vk_hdr_init(gpu)) goto failed;
     VkFramebufferCreateInfo framebuffer = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-        .renderPass = gpu->pass, .attachmentCount = 1, .pAttachments = &target->image.view,
+        .renderPass = hdr ? gpu->hdr_pass : gpu->pass, .attachmentCount = 1, .pAttachments = &target->image.view,
         .width = dma->width, .height = dma->height, .layers = 1};
     if (vkCreateFramebuffer(gpu->device, &framebuffer, NULL, &target->framebuffer) != VK_SUCCESS) goto failed;
   }

@@ -5,7 +5,8 @@
 
 struct desktop_host;
 struct kms_path {
-  uint32_t connector, crtc;
+  uint32_t connector, crtc, crtc_index;
+  float hdr_white;
   drmModeModeInfo timing;
   struct output_mode mode;
 };

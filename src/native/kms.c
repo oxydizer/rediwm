@@ -18,6 +18,7 @@
 #include "kms_connectors.h"
 #ifdef REDIWM_NATIVE_GPU
 #include "kms_gpu.h"
+#include "kms_hdr.h"
 #endif
 #include "seat.h"
 #include "presentation-protocol-server.h"
@@ -36,7 +37,9 @@ struct controller {
   struct kms_path path;
   struct scanout buffers[2];
   struct kms_gpu *gpu;
-  bool gpu_front, gpu_pending, bypass, disabled;
+  struct kms_hdr *hdr;
+  struct hdr_limits limits;
+  bool gpu_front, gpu_pending, bypass, disabled, hardware_cursor;
   pixman_image_t *previous, *rotated;
   pixman_transform_t to_device;
   struct rediwm_snap repair, pending_damage;
@@ -172,7 +175,7 @@ static bool prepare_scanout(struct controller *output, struct scanout *buffer,
 
 #ifdef REDIWM_NATIVE_GPU
 static bool use_gpu(struct controller *output) {
-  return output->gpu && !output->disabled && !output->kms->server->locker;
+  return output->gpu && !output->disabled && (output->hdr || !output->kms->server->locker);
 }
 
 static bool render_direct(struct server *server) {
@@ -187,6 +190,11 @@ static bool render_direct(struct server *server) {
 
 static bool submit_fb(struct controller *output, uint32_t fb) {
   if (!fb) return false;
+  if (output->hdr) {
+    if (!kms_hdr_submit(output->hdr, fb, output->enabled ? output : NULL)) return false;
+    color_output_hdr(&output->kms->server->heads[output->index], output->limits.white, output->limits.peak);
+    return true;
+  }
   struct kms_path *path = &output->path;
   int fd = output->kms->fd;
   if (!output->enabled)
@@ -197,8 +205,12 @@ static bool submit_fb(struct controller *output, uint32_t fb) {
 static bool try_gpu(struct controller *output, const struct direct_cursor *cursor) {
   struct server *server = output->kms->server;
   unsigned slot = 1 - output->front;
-  bool hardware = kms_cursor_update(output->gpu, cursor);
-  if (!hardware && !kms_cursor_hide(output->gpu)) return false;
+  bool hardware = !output->hdr && kms_cursor_update(output->gpu, cursor);
+  if (!hardware && !kms_cursor_hide(output->gpu)) {
+    server->failed = 1;
+    return false;
+  }
+  output->hardware_cursor = hardware;
   if (hardware && output->enabled && !capture_requested(server, output->index)) {
     uint32_t client = kms_client_frame(output->gpu, slot);
     if (submit_fb(output, client)) {
@@ -210,6 +222,10 @@ static bool try_gpu(struct controller *output, const struct direct_cursor *curso
   uint32_t fb = kms_gpu_frame(output->gpu, slot, hardware ? NULL : cursor);
   if (submit_fb(output, fb)) return true;
   output->disabled = true;
+  if (output->hdr && !output->enabled) {
+    kms_hdr_destroy(output->hdr);
+    output->hdr = NULL;
+  }
   if (output->kms->cpu_stale) {
     server->damage = full_frame(server);
     software_frame(server);
@@ -234,10 +250,20 @@ static bool submit_output(struct controller *output) {
     else damage = output_damage(pixman_image_get_data(output->previous), server->output, box, output->pending_damage);
     output->pending_damage = (struct rediwm_snap){0};
     uint64_t epoch = lock_ticket(server);
-    if (!damage.width && same_cursor(output->buffers[output->front].cursor, cursor.stamp) &&
-        wl_list_empty(&output->feedback) && !(server->frame_pending & (1u << output->index)) &&
+    if (!damage.width && wl_list_empty(&output->feedback) && !(server->frame_pending & (1u << output->index)) &&
         (!epoch || epoch == output->covered_epoch) && !pacing_ticket(server, output->index) &&
-        !capture_requested(server, output->index)) return true;
+        !capture_requested(server, output->index)) {
+      struct cursor_stamp *previous = &output->buffers[output->front].cursor;
+      if (same_cursor(*previous, cursor.stamp)) return true;
+#ifdef REDIWM_NATIVE_GPU
+      // Moving a hardware cursor does not consume a primary-plane slot.
+      if (output->gpu_front && output->hardware_cursor && use_gpu(output) &&
+          kms_cursor_update(output->gpu, &cursor)) {
+        *previous = cursor.stamp;
+        return true;
+      }
+#endif
+    }
   }
 
   output->bypass = false;
@@ -252,6 +278,14 @@ static bool submit_output(struct controller *output) {
     // Neither CPU slot tracks damage while GPU buffers are on screen.
     if (output->gpu_front) damage = (struct rediwm_snap){0, 0, box.width, box.height};
     if (!prepare_scanout(output, buffer, &cursor, damage)) return false;
+#ifdef REDIWM_NATIVE_GPU
+    if (output->hdr && output->enabled) {
+      if (!kms_hdr_restore(output->hdr, buffer->fb, output)) return false;
+      color_output_hdr(&server->heads[output->index], 0, 0);
+      kms_hdr_destroy(output->hdr);
+      output->hdr = NULL;
+    } else
+#endif
     if (!output->enabled) {
       if (drmModeSetCrtc(kms->fd, path->crtc, buffer->fb, 0, 0, &path->connector, 1, &path->timing)) return false;
     } else if (drmModePageFlip(kms->fd, path->crtc, buffer->fb, DRM_MODE_PAGE_FLIP_EVENT, output)) {
@@ -383,7 +417,15 @@ static bool enable_output(struct kms *kms) {
   for (unsigned i = 0; i < count; i++) {
     struct controller *output = &kms->outputs[i];
 #ifdef REDIWM_NATIVE_GPU
+    output->hdr = kms_hdr_create(kms->fd, &output->path, &output->limits);
+    output->path.hdr_white = output->hdr ? output->limits.white : 0;
     output->gpu = kms_gpu_create(server, kms->fd, &output->path, i);
+    if (!output->gpu && output->hdr) {
+      kms_hdr_destroy(output->hdr);
+      output->hdr = NULL;
+      output->path.hdr_white = 0;
+      output->gpu = kms_gpu_create(server, kms->fd, &output->path, i);
+    }
     server->render_direct = render_direct;
 #endif
     if (!prepare_image(output, server->heads[i].pixels) ||
@@ -436,6 +478,15 @@ static void disable_output(struct kms *kms) {
     struct controller *output = &kms->outputs[i];
     complete_frames(kms->server, i, false);
     discard_samples(&output->feedback, false);
+#ifdef REDIWM_NATIVE_GPU
+    if (output->hdr) {
+      if (output->enabled && !kms_hdr_restore(output->hdr, 0, NULL)) kms->server->failed = 1;
+      if (output->enabled) color_output_hdr(&kms->server->heads[i], 0, 0);
+      kms_hdr_destroy(output->hdr);
+      output->hdr = NULL;
+      continue;
+    }
+#endif
     if (output->enabled && drmModeSetCrtc(kms->fd, output->path.crtc, 0, 0, 0, NULL, 0, NULL))
       kms->server->failed = 1;
   }

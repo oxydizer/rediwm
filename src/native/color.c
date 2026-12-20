@@ -1,4 +1,4 @@
-// Named color descriptions for SDR outputs. The surface stores values
+// Named color descriptions for SDR and HDR10 outputs. The surface stores values
 // independently of the description proxy and latches them at commit.
 #include <stdlib.h>
 #include "server.h"
@@ -7,6 +7,7 @@
 struct description {
   struct color_signal signal;
   bool information;
+  unsigned white, peak;
 };
 
 struct parameters {
@@ -26,23 +27,27 @@ static void information(struct wl_client *client, struct wl_resource *image, uin
   struct wl_resource *info = create_version(client, id, wl_resource_get_version(image),
       &wp_image_description_info_v1_interface, NULL, NULL, NULL);
   if (!info) return;
-  // IEC 61966-2-1 primaries and D65, in protocol millionths. The default
-  // relative SDR volume uses the protocol's 0.2 to 80 cd/m² range.
-  const int red_x = 640000, red_y = 330000, green_x = 300000, green_y = 600000;
-  const int blue_x = 150000, blue_y = 60000, white_x = 312700, white_y = 329000;
-  const unsigned minimum = 2000, white = 80;
+  // Named RGB primary coordinates and D65 in protocol millionths.
+  bool hdr = description->signal.transfer == TRANSFER_PQ;
+  const int red_x = hdr ? 708000 : 640000, red_y = hdr ? 292000 : 330000;
+  const int green_x = hdr ? 170000 : 300000, green_y = hdr ? 797000 : 600000;
+  const int blue_x = hdr ? 131000 : 150000, blue_y = hdr ? 46000 : 60000;
+  const int white_x = 312700, white_y = 329000;
+  const unsigned minimum = hdr ? 0 : 2000, white = hdr ? description->white : 80;
   wp_image_description_info_v1_send_primaries(info, red_x, red_y, green_x, green_y, blue_x, blue_y, white_x, white_y);
-  wp_image_description_info_v1_send_primaries_named(info, WP_COLOR_MANAGER_V1_PRIMARIES_SRGB);
-  wp_image_description_info_v1_send_tf_named(info, WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22);
-  wp_image_description_info_v1_send_luminances(info, minimum, white, white);
+  wp_image_description_info_v1_send_primaries_named(info, hdr ? WP_COLOR_MANAGER_V1_PRIMARIES_BT2020 :
+                                                           WP_COLOR_MANAGER_V1_PRIMARIES_SRGB);
+  wp_image_description_info_v1_send_tf_named(info, hdr ? WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ :
+                                                     WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22);
+  wp_image_description_info_v1_send_luminances(info, minimum, hdr ? 10000 : white, white);
   wp_image_description_info_v1_send_target_primaries(info, red_x, red_y, green_x, green_y, blue_x, blue_y, white_x, white_y);
-  wp_image_description_info_v1_send_target_luminance(info, minimum, white);
+  wp_image_description_info_v1_send_target_luminance(info, minimum, hdr ? description->peak : white);
   wp_image_description_info_v1_send_done(info);
   wl_resource_destroy(info);
 }
 
 static void describe(struct wl_client *client, struct wl_resource *resource, uint32_t id,
-                     const struct color_signal *signal, uint64_t identity, bool allow_info) {
+                     const struct color_signal *signal, uint64_t identity, bool allow_info, const struct output_head *head) {
   static const struct wp_image_description_v1_interface requests = {
     .destroy = destroy_request, .get_information = information};
   int version = wl_resource_get_version(resource);
@@ -53,7 +58,11 @@ static void describe(struct wl_client *client, struct wl_resource *resource, uin
                                                          "output disconnected");
   struct description *data = malloc(sizeof *data);
   if (!data) return wl_client_post_no_memory(client);
-  *data = (struct description){*signal, allow_info};
+  *data = (struct description){.signal = *signal, .information = allow_info};
+  if (head && head->hdr_white) {
+    data->white = head->hdr_white + .5f;
+    data->peak = head->hdr_peak ? head->hdr_peak : 10000;
+  }
   wl_resource_set_user_data(image, data);
   if (version >= WP_IMAGE_DESCRIPTION_V1_READY2_SINCE_VERSION)
     wp_image_description_v1_send_ready2(image, identity >> 32, (uint32_t)identity);
@@ -81,11 +90,11 @@ static void create(struct wl_client *client, struct wl_resource *creator, uint32
         (params->has_fall && (!params->fall || params->fall > maximum)))))
     return wl_resource_post_error(creator, WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INVALID_LUMINANCE,
                                   "invalid content light levels");
-  // Identity 1 always denotes the preferred output description.
+  // Identity 1 is reserved for the default SDR description.
   uint64_t identity = ++params->server->description_id;
   if (identity > UINT32_MAX && wl_resource_get_version(creator) == 1)
     return wl_client_post_no_memory(client);
-  describe(client, creator, id, &signal, identity, false);
+  describe(client, creator, id, &signal, identity, false, NULL);
   wl_resource_destroy(creator);
 }
 
@@ -201,10 +210,50 @@ static void get_surface(struct wl_client *client, struct wl_resource *manager, u
                                          &wp_color_management_surface_v1_interface, &requests, surface, control_gone);
 }
 
-static const struct color_signal preferred = {TRANSFER_GAMMA22, false};
+static const struct color_signal sdr = {TRANSFER_GAMMA22, false}, pq = {TRANSFER_PQ, true};
+
+static struct output_head *preferred_head(struct surface *surface) {
+  struct scene_view *view = &surface->visual;
+  if (!view->outputs) return NULL;
+  unsigned index = view->primary;
+  if (!(view->outputs & (1u << index))) index = __builtin_ctz(view->outputs);
+  return &surface->server->heads[index];
+}
+
+static uint64_t identity_for(struct output_head *head) {
+  return head && head->hdr_white ? head->color_id : 1;
+}
+
+void color_membership(struct surface *surface) {
+  uint64_t identity = identity_for(preferred_head(surface));
+  if (surface->preferred_color_id == identity) return;
+  surface->preferred_color_id = identity;
+  struct wl_resource *resource;
+  wl_resource_for_each(resource, &surface->color_feedback) {
+    if (wl_resource_get_version(resource) >= WP_COLOR_MANAGEMENT_SURFACE_FEEDBACK_V1_PREFERRED_CHANGED2_SINCE_VERSION)
+      wp_color_management_surface_feedback_v1_send_preferred_changed2(resource, identity >> 32, identity);
+    else wp_color_management_surface_feedback_v1_send_preferred_changed(resource, identity);
+  }
+}
+
+void color_output_hdr(struct output_head *head, float white, uint16_t peak) {
+  if (head->hdr_white == white && head->hdr_peak == peak) return;
+  head->hdr_white = white;
+  head->hdr_peak = peak;
+  head->color_id = white ? ++head->server->description_id : 1;
+  struct wl_resource *resource;
+  wl_resource_for_each(resource, &head->color_outputs)
+    wp_color_management_output_v1_send_image_description_changed(resource);
+  wl_resource_for_each(resource, &head->server->output_bindings)
+    if (wl_resource_get_user_data(resource) == head &&
+        wl_resource_get_version(resource) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(resource);
+  struct surface *surface;
+  wl_list_for_each(surface, &head->server->surfaces, link) color_membership(surface);
+}
 
 static void output_image(struct wl_client *client, struct wl_resource *output, uint32_t id) {
-  describe(client, output, id, wl_resource_get_user_data(output) ? &preferred : NULL, 1, true);
+  struct output_head *head = wl_resource_get_user_data(output);
+  describe(client, output, id, !head ? NULL : head->hdr_white ? &pq : &sdr, identity_for(head), true, head);
 }
 
 static void resource_gone_color(struct wl_resource *resource) {
@@ -225,7 +274,8 @@ static void get_output(struct wl_client *client, struct wl_resource *manager, ui
 static void get_preferred(struct wl_client *client, struct wl_resource *feedback, uint32_t id) {
   if (!wl_resource_get_user_data(feedback))
     return wl_resource_post_error(feedback, WP_COLOR_MANAGEMENT_SURFACE_FEEDBACK_V1_ERROR_INERT, "surface gone");
-  describe(client, feedback, id, &preferred, 1, true);
+  struct output_head *head = preferred_head(wl_resource_get_user_data(feedback));
+  describe(client, feedback, id, head && head->hdr_white ? &pq : &sdr, identity_for(head), true, head);
 }
 
 static void get_feedback(struct wl_client *client, struct wl_resource *manager, uint32_t id, struct wl_resource *base) {
@@ -234,7 +284,10 @@ static void get_feedback(struct wl_client *client, struct wl_resource *manager, 
   struct surface *surface = wl_resource_get_user_data(base);
   struct wl_resource *resource = create_version(client, id, wl_resource_get_version(manager),
       &wp_color_management_surface_feedback_v1_interface, &requests, surface, resource_gone_color);
-  if (resource) wl_list_insert(&surface->color_feedback, wl_resource_get_link(resource));
+  if (resource) {
+    surface->preferred_color_id = identity_for(preferred_head(surface));
+    wl_list_insert(&surface->color_feedback, wl_resource_get_link(resource));
+  }
 }
 
 static void disconnect_targets(struct wl_list *resources) {

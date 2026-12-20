@@ -17,8 +17,10 @@ struct color_signal {
 };
 
 bool color_init(struct server *);
+void color_output_hdr(struct output_head *, float white, uint16_t peak);
+void color_membership(struct surface *);
 void color_output_gone(struct output_head *);
 void color_forget(struct surface *);
 bool color_apply(struct surface *, const struct update *);
-bool color_uniforms(const struct scene_view *, float params[4]);
+bool color_uniforms(const struct scene_view *, float params[4], float hdr_white);
 pixman_image_t *color_software(struct scene_view *);

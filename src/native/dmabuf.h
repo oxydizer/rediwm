@@ -43,4 +43,4 @@ const char *gpu_enumerate(struct graphics *, struct dma_formats *);
 struct gpu_image *gpu_import(struct graphics *, const struct dma_layout *, bool target);
 void gpu_drop(struct gpu_image *);
 bool gpu_materialize(pixman_image_t *);
-bool gpu_render(struct server *, struct gpu_image *, unsigned head, struct rediwm_snap repair);
+bool gpu_render(struct server *, struct gpu_image *, unsigned head, struct rediwm_snap repair, float hdr_white);

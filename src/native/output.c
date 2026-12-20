@@ -58,7 +58,9 @@ void output_membership(struct scene_view *view, uint32_t mask) {
   view->outputs = mask;
   struct surface *surface = view->surface;
   scale_membership(surface, mask);
-  if (!changed || !surface || !surface->base) return;
+  if (!surface || !surface->base) return;
+  color_membership(surface);
+  if (!changed) return;
   struct wl_resource *resource;
   wl_resource_for_each(resource, &surface->server->output_bindings) {
     struct output_head *head = wl_resource_get_user_data(resource);

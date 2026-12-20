@@ -92,6 +92,14 @@ vulkan-dma: vulkan-build
 	python3 outer.py ../../zig-out/native-vulkan --desktop ../../zig-out/native-desktop-vulkan/bin/rediwm-native-desktop --vk-driver "$(driver)" --render-node "$(render)" --dmabuf --timelines
 	python3 kms.py --gpu "$(render)" ../../zig-out/native-kms-vulkan/bin/rediwm-native-desktop
 
+# Render into real GBM targets on a render node. KMS itself is a private fixture.
+.PHONY: gpu-output
+gpu-output: smoke
+	cd ../.. && zig build -Dnative-desktop=gles -Dnative-kms=true --prefix zig-out/native-kms-gles
+	cd ../.. && zig build -Dnative-desktop=vulkan -Dnative-kms=true --prefix zig-out/native-kms-vulkan
+	python3 kms.py --gpu "$(render)" ../../zig-out/native-kms-gles/bin/rediwm-native-desktop \
+		../../zig-out/native-kms-vulkan/bin/rediwm-native-desktop
+
 .PHONY: vulkan-fifo
 vulkan-fifo: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop --pacing --vkcube --render-node "$(render)" --vk-driver "$(driver)"

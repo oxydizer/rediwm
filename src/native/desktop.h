@@ -17,11 +17,17 @@ struct desktop_window {
   bool active, minimized;
 };
 
+struct hdr_limits {
+  float white;
+  uint16_t peak, minimum, average;
+};
+
 struct monitor_settings {
   int width, height, refresh_mhz;
   int x, y;
   uint32_t transform;
   bool enabled, primary, positioned;
+  float hdr_white;
 };
 
 // The input adapter receives a keymap reference and borrows the arrow pixels.
