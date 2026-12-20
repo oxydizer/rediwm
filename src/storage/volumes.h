@@ -1,6 +1,6 @@
 /* Mountable volumes from UDisks2, for Files' sidebar.
  *
- * A GLib thread owns a D-Bus object-manager client for the system bus and
+ * A worker thread owns a D-Bus object-manager client for the system bus and
  * publishes a flat list of every block device that has a filesystem. It says
  * nothing about which of them a user wants to see: that policy lives in
  * volumes.zig. Changes arrive coalesced and only when the list really changed,
@@ -10,8 +10,7 @@
  *
  * The thread finds the daemon through DBUS_SYSTEM_BUS_ADDRESS like any D-Bus
  * client, which is how tests substitute a private bus. Without a bus or
- * UDisks2 the list stays empty. No GLib headers here: see AGENTS.md, "Build
- * and platform gotchas". */
+ * UDisks2 the list stays empty. */
 #ifndef REDIWM_VOLUMES_H
 #define REDIWM_VOLUMES_H
 

@@ -67,8 +67,16 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         }),
     });
     volume_monitor_test.root_module.addCSourceFile(.{ .file = b.path("tests/desktop_volume_monitor.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    addVolumes(b, volume_monitor_test.root_module);
+    volume_monitor_test.root_module.addCSourceFile(.{ .file = b.path("tests/volumes_dbus.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    volume_monitor_test.root_module.linkSystemLibrary("gio-2.0", .{});
+    addVolumes(b, volume_monitor_test.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     b.step("test-desktop-volume-monitor", "Test storage discovery on a private D-Bus").dependOn(&b.addRunArtifact(volume_monitor_test).step);
+    const storage_tests = b.step("test-storage-transport", "Test shared volume transport and private D-Bus lifecycle");
+    const transport = b.addTest(.{ .root_module = volume_monitor_test.root_module.import_table.get("volume_bus").? });
+    transport.root_module.linkSystemLibrary("wayland-server", .{});
+    storage_tests.dependOn(&b.addRunArtifact(transport).step);
+    storage_tests.dependOn(&b.addRunArtifact(volume_monitor_test).step);
+
     // The UI layout engine (src/ui/) isn't wired into the compositor's
     // render loop yet, but its files reach into the rest of src/ (chrome.zig
     // for its SDF primitives, text.zig for glyph metrics, ...), so its test
@@ -97,7 +105,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     ui_tests_module.linkSystemLibrary("png16", .{});
     ui_tests_module.linkSystemLibrary("libarchive", .{});
     support.addWallpaperCodec(b, ui_tests_module);
-    addVolumes(b, ui_tests_module);
+    addVolumes(b, ui_tests_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     ui_tests_module.linkSystemLibrary("libpulse", .{});
     inline for (.{ .{ "c_pulse", ctx.c.pulse }, .{ "c_libinput", ctx.c.libinput }, .{ "c_png", ctx.c.png }, .{ "c_archive", ctx.c.archive } }) |entry| ui_tests_module.addImport(entry[0], entry[1]);
     ui_tests_module.linkSystemLibrary("xcb", .{});
@@ -126,6 +134,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    test_step.dependOn(storage_tests);
     test_step.dependOn(&run_state_write_tests.step);
     const hover_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/preview_hover.zig"), .target = target, .optimize = optimize }) });
     const run_hover_tests = b.addRunArtifact(hover_tests);
@@ -516,7 +525,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     files_tests.root_module.addImport("c_archive", ctx.c.archive);
     files_tests.root_module.addImport("dbus", dbus_mod);
     addThumbCodec(b, files_tests.root_module);
-    addVolumes(b, files_tests.root_module);
+    addVolumes(b, files_tests.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     addPlayerLink(b, files_tests.root_module);
     addFilesTerminal(b, files_tests.root_module, true);
     const run_files_tests = b.addSystemCommand(&.{"env"});
@@ -601,19 +610,6 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
-    const storage_tests = b.step("test-storage-transport", "Test shared volume transport and private D-Bus lifecycle");
-    inline for (.{ .{ "volumes-transport-test", "tests/volumes_transport.c" }, .{ "volumes-dbus-test", "tests/volumes_dbus.c" } }) |fixture| {
-        const exe = b.addExecutable(.{
-            .name = fixture[0],
-            .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
-        });
-        exe.root_module.addCSourceFile(.{ .file = b.path(fixture[1]), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-        inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| exe.root_module.linkSystemLibrary(lib, .{});
-        const run = b.addRunArtifact(exe);
-        storage_tests.dependOn(&run.step);
-    }
-    test_step.dependOn(storage_tests);
-
     const gpu_timing_tests = b.addExecutable(.{
         .name = "gpu-timing-tests",
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),

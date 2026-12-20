@@ -297,7 +297,8 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("libudev", .{});
     compositor.root_module.linkSystemLibrary("png16", .{});
     support.addWallpaperCodec(b, compositor.root_module);
-    support.addVolumes(b, compositor.root_module);
+    compositor.root_module.linkSystemLibrary("gio-2.0", .{});
+    support.addVolumes(b, compositor.root_module, dbus_mod, wayland, platform_mod);
     // PipeWire's PulseAudio-compat client library — see src/audio/pipewire.zig.
     compositor.root_module.linkSystemLibrary("libpulse", .{});
     addBass(b, compositor.root_module);
