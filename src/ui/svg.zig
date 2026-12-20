@@ -86,3 +86,20 @@ test "a local image reference cannot supply pixels to an SVG" {
     try std.testing.expectEqual(@as(u32, 0xff000000), pixels[0]);
     try std.testing.expectEqual(@as(u32, 0), pixels[4 * 8 + 4]);
 }
+
+test "UTF-16 SVG renders in either byte order" {
+    const a = std.testing.allocator;
+    const source = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>" ++
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><rect width=\"8\" height=\"8\" fill=\"red\"/></svg>";
+    inline for (.{ .little, .big }) |endian| {
+        var encoded: [2 * (source.len + 1)]u8 = undefined;
+        std.mem.writeInt(u16, encoded[0..2], 0xfeff, endian);
+        for (source, 0..) |ch, i| {
+            std.mem.writeInt(u16, encoded[2 * (i + 1) ..][0..2], ch, endian);
+        }
+        const pixels = try rasterize(a, &encoded, 8);
+        defer a.free(pixels);
+        try std.testing.expectEqual(@as(u32, 0xffff0000), pixels[4 * 8 + 4]);
+        try std.testing.expectError(error.BadImage, rasterize(a, encoded[0 .. encoded.len - 1], 8));
+    }
+}

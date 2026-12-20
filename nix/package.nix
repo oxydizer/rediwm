@@ -22,6 +22,7 @@
   rustc,
   rustPlatform,
   gdk-pixbuf,
+  librsvg,
   pango,
   libinput,
   pam,
@@ -61,6 +62,10 @@
 let
   wlroots = callPackage ./wlroots.nix { };
   pname = "rediwm";
+  # The pinned gdk-pixbuf disables glycin. Images and Files still use the
+  # merged SVG loader cache from librsvg; neither the compositor nor its
+  # build/link inputs should have that dependency.
+  svgPixbufLoaders = "${lib.getLib librsvg}/${gdk-pixbuf.binaryDir}/loaders.cache";
   version = builtins.head (
     builtins.match ''.*\.version = "([^"]+)".*'' (builtins.readFile ../build.zig.zon)
   );
@@ -180,6 +185,7 @@ stdenv.mkDerivation {
     runHook preBuild
     zig build -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
       -Dinstall-prefix="$out" --prefix "$out"
+    zig build test-svg -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
     runHook postBuild
@@ -199,6 +205,12 @@ stdenv.mkDerivation {
     # Keep executables in bin/: the supervisor and clients find siblings and
     # ../share relative to /proc/self/exe, including when behind a wrapper.
     for program in "$out"/bin/*; do
+      svgLoaderArgs=()
+      case "''${program##*/}" in
+        rediwm-files|rediwm-images)
+          svgLoaderArgs=(--set GDK_PIXBUF_MODULE_FILE "${svgPixbufLoaders}")
+          ;;
+      esac
       wrapProgram "$program" \
         "''${gappsWrapperArgs[@]}" \
         --prefix PATH : ${
@@ -217,7 +229,8 @@ stdenv.mkDerivation {
             dejavu_fonts
           ]
         }" \
-        --set-default TZDIR ${tzdata}/share/zoneinfo
+        --set-default TZDIR ${tzdata}/share/zoneinfo \
+        "''${svgLoaderArgs[@]}"
     done
   '';
   doInstallCheck = true;
@@ -233,6 +246,16 @@ stdenv.mkDerivation {
     test -x ${lib.getExe' systemd "systemctl"}
     test -x ${lib.getBin glibc}/bin/locale
     test -r ${tzdata}/share/zoneinfo/zone.tab
+    grep -F "${svgPixbufLoaders}" "$out/bin/rediwm-files" > /dev/null
+    grep -F "${svgPixbufLoaders}" "$out/bin/rediwm-images" > /dev/null
+    if grep -F "${svgPixbufLoaders}" "$out/bin/rediwm" > /dev/null; then
+      echo "The compositor wrapper must not use the librsvg loader cache." >&2
+      exit 1
+    fi
+    GDK_PIXBUF_MODULE_FILE="${svgPixbufLoaders}" \
+      ${lib.getBin gdk-pixbuf}/bin/gdk-pixbuf-thumbnailer -s 32 \
+        assets/cursors/dark/default_24.svg "$TMPDIR/rediwm-svg-thumbnail.png"
+    test -s "$TMPDIR/rediwm-svg-thumbnail.png"
     for theme in phinger-cursors-neumorph-light phinger-cursors-neumorph-dark phinger-cursors-neumorph-light-left phinger-neumorph-dark-left-inverted-hybrid; do
       test -r "$out/share/icons/$theme/manifest.hl"
       test -r "$out/share/icons/$theme/LICENSE"

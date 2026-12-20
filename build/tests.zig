@@ -146,6 +146,16 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const theme_policy_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/theme_helper/syscall_policy.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
     theme_policy_tests.root_module.addImport("platform", ctx.platform_mod);
     test_step.dependOn(&b.addRunArtifact(theme_policy_tests).step);
+    const svg_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/ui/svg.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    support.linkSvg(svg_tests.root_module, ctx.host_svg);
+    const run_svg_tests = b.addRunArtifact(svg_tests);
+    b.step("test-svg", "Test SVG compatibility and raster output").dependOn(&run_svg_tests.step);
+    test_step.dependOn(&run_svg_tests.step);
     // The Plymouth splash generator (build/data.zig) runs on the build host.
     const splash_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/splash_theme_gen.zig"), .target = b.graph.host, .optimize = optimize, .link_libc = true }) });
     support.linkSvg(splash_tests.root_module, ctx.host_svg);

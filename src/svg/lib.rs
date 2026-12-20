@@ -2,12 +2,39 @@
 //! resolution. Never let an icon, cursor or theme open a file by reference.
 use resvg::{tiny_skia, usvg};
 use std::{
+    borrow::Cow,
     ffi::CStr,
     io::Read,
     os::raw::c_char,
     panic::{catch_unwind, AssertUnwindSafe},
     ptr, slice,
 };
+
+fn xml_text(bytes: &[u8]) -> Option<Cow<'_, str>> {
+    let (bytes, little_endian) = match bytes {
+        [0xff, 0xfe, rest @ ..] => (rest, true),
+        [0xfe, 0xff, rest @ ..] => (rest, false),
+        _ => return std::str::from_utf8(bytes).ok().map(Cow::Borrowed),
+    };
+    let units = bytes.chunks_exact(2);
+    if !units.remainder().is_empty() {
+        return None;
+    }
+
+    // librsvg accepted both XML-defined UTF-16 byte orders. Normalize them
+    // before handing the document to the UTF-8-only XML parser.
+    let utf16: Vec<_> = units
+        .map(|pair| {
+            let pair = [pair[0], pair[1]];
+            if little_endian {
+                u16::from_le_bytes(pair)
+            } else {
+                u16::from_be_bytes(pair)
+            }
+        })
+        .collect();
+    String::from_utf16(&utf16).ok().map(Cow::Owned)
+}
 
 fn parse(bytes: &[u8]) -> Option<usvg::Tree> {
     // A compressed SVG must respect the same size limit as a regular icon.
@@ -30,9 +57,11 @@ fn parse(bytes: &[u8]) -> Option<usvg::Tree> {
         allow_dtd: true,
         ..Default::default()
     };
-    let document =
-        usvg::roxmltree::Document::parse_with_options(std::str::from_utf8(xml).ok()?, parsing)
-            .ok()?;
+    let xml = xml_text(xml)?;
+    if xml.len() > MAX_SVG_BYTES {
+        return None;
+    }
+    let document = usvg::roxmltree::Document::parse_with_options(xml.as_ref(), parsing).ok()?;
     let mut options = usvg::Options::default();
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     // Use the same face in sandboxed and unsandboxed clients. Avoid
