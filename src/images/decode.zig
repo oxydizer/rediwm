@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("c_gfx");
 const png = @import("../png.zig");
+const tiff = @import("tiff.zig");
 const a = std.heap.c_allocator;
 const Pixbuf = opaque {};
 const GError = opaque {};
@@ -117,6 +118,15 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
         } else |err| {
             if (err == error.ImageTooLarge) return error.ImageTooLarge;
             // Fall back to GdkPixbuf for palette or interlaced PNG
+        }
+    }
+
+    if (@import("builtin").os.tag == .linux) {
+        const tiff_box: ?tiff.Box = if (options.box) |box| .{ .w = box.w, .h = box.h } else null;
+        if (try tiff.load(bytes, tiff_box, options.max_pixels)) |image| {
+            if (options.meta) |meta| meta.* = .{ .src_w = image.src_w, .src_h = image.src_h };
+            const count = @as(usize, @intCast(image.w)) * @as(usize, @intCast(image.h));
+            return .{ .pixels = image.pixels.?[0..count], .w = image.w, .h = image.h };
         }
     }
 

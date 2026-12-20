@@ -28,6 +28,7 @@ depends=(
   'libjpeg-turbo'
   'libpng'
   'libwebp'
+  'libtiff'
   'readline'
   'glib2'
   'json-glib'
