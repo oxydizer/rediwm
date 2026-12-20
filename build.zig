@@ -184,6 +184,12 @@ pub fn build(b: *std.Build) void {
         });
         paint_tests.addImport("dbus", dbus_mod);
         paint_tests.addImport("wayland", wayland);
+        // Raster exports use the same packaged codecs as the desktop.
+        for ([_]*std.Build.Module{ paint.root_module, paint_tests }) |module| {
+            module.addCSourceFile(.{ .file = b.path("src/paint/export_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+            module.linkSystemLibrary("libjpeg", .{});
+            module.linkSystemLibrary("libwebp", .{});
+        }
         const test_paint = b.step("test-paint", "Test Paint strokes, editing history, and PNG export");
         test_paint.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = paint_tests })).step);
         if (paint_only) {
