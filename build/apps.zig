@@ -45,6 +45,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files.root_module.linkSystemLibrary("libarchive", .{});
     files.root_module.addImport("c_archive", ctx.c.archive);
     addThumbCodec(b, files.root_module);
+    support.addHeicCodec(b, files.root_module);
     addVolumes(b, files.root_module);
     addPlayerLink(b, files.root_module);
     addFilesTerminal(b, files.root_module, false);
@@ -141,6 +142,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     });
     images.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| images.root_module.linkSystemLibrary(lib, .{});
+    support.addHeicCodec(b, images.root_module);
     const install_images = b.addInstallArtifact(images, .{});
     const images_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-images.desktop"), .prefix, "share/applications/rediwm-images.desktop");
     b.getInstallStep().dependOn(&install_images.step);

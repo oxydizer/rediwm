@@ -163,7 +163,15 @@ The build requires **Zig 0.17**, **wlroots 0.20**, Python 3 and the libraries li
 <details>
 <summary><b>Full dependency list</b></summary>
 
-Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
+Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, libheif (Linux), FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
+
+**Experimental HEIC decoder (Linux):** Set `REDIWM_NATIVE_HEIC=1` in the
+Images or Files process environment to test the bounded, in-process
+libheif path for 8-bit SDR HEVC stills. It needs libheif 1.22 or later
+and a working HEVC decoder (for example libde265). Older libraries,
+unavailable decoder plugins, and unsupported image variants keep the
+existing loader. The default and FreeBSD behavior do not change. Keep it
+opt-in until an isolated decoder worker can replace the in-process path.
 
 </details>
 

@@ -2,6 +2,7 @@
 //! Pure functions over a path: no globals beyond the allocator, so any thread
 //! may call them (each call owns its own pixbuf loader).
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c_gfx");
 const png = @import("../png.zig");
 const a = std.heap.c_allocator;
@@ -105,6 +106,21 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     defer _ = c.munmap(map, file_size);
     const data: [*]const u8 = @ptrCast(map);
     const bytes = data[0..file_size];
+
+    if (builtin.os.tag == .linux) {
+        // Keep the existing, potentially isolated loader by default. This
+        // prototype runs libheif in the app; a worker is needed before rollout.
+        if (c.getenv("REDIWM_NATIVE_HEIC")) |enabled| {
+            if (enabled[0] == '1' and enabled[1] == 0) {
+                const heic = @import("heic.zig");
+                const box = options.box orelse Box{ .w = 0, .h = 0 };
+                if (try heic.decode(bytes, options.max_pixels, box.w, box.h)) |decoded| {
+                    if (options.meta) |meta| meta.* = .{ .src_w = decoded.src_w, .src_h = decoded.src_h };
+                    return .{ .pixels = decoded.pixels, .w = decoded.w, .h = decoded.h };
+                }
+            }
+        }
+    }
 
     // Try fast native Zig decoder for PNG truecolor images
     if (options.box == null and plainPng(bytes)) {

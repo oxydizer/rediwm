@@ -20,6 +20,7 @@ depends=(
   'fontconfig'
   'librsvg'
   'gdk-pixbuf2'
+  'libheif'
   'libinput'
   'libpulse'
   'pipewire'

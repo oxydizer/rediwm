@@ -119,6 +119,13 @@ pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool
     module.addCSourceFiles(.{ .files = &.{ "src/extra_protocols.c", "src/surface_feedback.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
+/// Prototype Linux HEVC still decoding, shared by Images and Files.
+pub fn addHeicCodec(build: *std.Build, module: *std.Build.Module) void {
+    if (module.resolved_target.?.result.os.tag != .linux) return;
+    module.addCSourceFile(.{ .file = build.path("src/images/heic_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.linkSystemLibrary("libheif", .{ .use_pkg_config = .force });
+}
+
 // ui/ and text.zig for the Cairo clients (Files, Images, the share picker):
 // bundled fonts and glyphs, and what text.zig and shell_icons.zig link.
 // Files' thumbnails decode JPEG and PNG with libjpeg and libpng directly:
