@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "xdg-shell-client-protocol.h"
+#include "viewporter-client-protocol.h"
 #include "xdg-system-bell-v1-client-protocol.h"
 #include "xdg-toplevel-tag-v1-client-protocol.h"
 #include "content-type-v1-client-protocol.h"
@@ -53,6 +54,7 @@ static int foreign_version;
 static bool dialog_mode;
 static bool extras_mode;
 static const char *hdr_output_name;
+static struct wp_viewporter *hdr_viewporter;
 static struct wl_output *hdr_output;
 static int hdr_output_event(const void *data, void *proxy, uint32_t opcode,
                             const struct wl_message *message, union wl_argument *args) {
@@ -478,6 +480,9 @@ static bool bind_extra(struct wl_registry *r, uint32_t name, const char *iface) 
   }
   else BIND(representation_manager, wp_color_representation_manager_v1) wp_color_representation_manager_v1_add_listener(representation_manager, &representation_listener, NULL); }
   // The HDR probe does not exercise workspaces and must run in any desktop mode.
+  else if (hdr_output_name && !strcmp(iface, "wp_viewporter")) {
+    hdr_viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+  }
   else if (hdr_output_name && !strcmp(iface, "ext_workspace_manager_v1")) return false;
   else BIND(workspace_manager, ext_workspace_manager_v1) ext_workspace_manager_v1_add_listener(workspace_manager, &workspace_listener, NULL); }
   else return false;

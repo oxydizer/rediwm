@@ -53,7 +53,7 @@ def expected(bar, description, white, hdr):
     return tuple(round(255 * min(1, max(0, v)) ** (1/2.2)) for v in c)
 
 
-def check_bars(ipc, output, description, white, bars):
+def check_bars(ipc, output, description, white, bars, *, lower=False):
     for raw in (True, False):
         signal = "raw output buffer" if raw else "SDR capture"
         pq = output["hdr_active"] and raw
@@ -61,7 +61,8 @@ def check_bars(ipc, output, description, white, bars):
             want = expected(bar, description, white, pq)
             px = ipc.action("sample_pixels", {
                 "output": output["name"], "raw": raw,
-                "x": (2*i+1)*output["buffer_width"]//(2*len(bars)), "y": output["buffer_height"]//3,
+                "x": (2*i+1)*output["buffer_width"]//(2*len(bars)),
+                "y": output["buffer_height"] * 5 // 6 if lower else output["buffer_height"] // 3,
             })["pixels"][0]
             got = tuple((px >> bit) & 255 for bit in (16, 8, 0))
             # Rounding in the linear BT.2020 FP16 buffer can leave a tiny
@@ -149,12 +150,19 @@ def probe(tmp, ipc, env, name, live, effective_white):
                 check_bars(ipc, out, desc, white, SIGNAL_BARS)
             print(f"PASS: {name} hdr={mode}, PQ signal={hdr}, white={white} nits, "
                   f"preferred description and {len(SIGNAL_BARS)} raw output and SDR capture samples per description")
-        command("pq-child", "pq-child")
+        width, height = out["buffer_width"], out["buffer_height"]
+        scaled = (width, height) != (out["logical_width"], out["logical_height"])
+        child_command = f"pq-scaled-child {width} {height}" if scaled else "pq-child"
+        command(child_command, child_command)
         ipc.wait_for_frame(output=name)
         colors = ipc.query("get_window_debug", {"id": window["id"]})["surface_colors"]
         assert [(c["root"], c["transfer"], c["primaries"]) for c in colors] == [
             (True, None, None), (False, "st2084_pq", "bt2020")], colors
         check_bars(ipc, out, "pq", white, SIGNAL_BARS)
+        if scaled:
+            assert (colors[1]["buffer_width"], colors[1]["buffer_height"]) == (width, height), colors
+            check_bars(ipc, out, "pq", white, SIGNAL_BARS[::-1], lower=True)
+            print(f"PASS: {width}x{height} PQ child fits the logical fullscreen box")
     finally:
         if client.poll() is None:
             client.stdin.write("exit\n")
