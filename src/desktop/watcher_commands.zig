@@ -4,7 +4,7 @@ const std = @import("std");
 const c = @import("c_gfx");
 const platform = @import("platform");
 const applications = @import("../start_menu/applications.zig");
-const associations = @import("../files/associations.zig");
+const handlers = @import("handlers.zig");
 const grid = @import("grid.zig");
 const a = std.heap.c_allocator;
 const watcher_mod = @import("watcher.zig");
@@ -21,30 +21,9 @@ const trash = @import("../files/trash.zig");
 const mounted_volumes = @import("mounted_volumes.zig");
 const VolumeCapacityResult = watcher_mod.VolumeCapacityResult;
 
-const AssociationLaunch = struct {
-    worker: *Worker,
-    token: u64,
-    name: []const u8,
-    pid: i32 = 0,
-
-    fn observed(_: *anyopaque, pid: c_int, data: ?*anyopaque) callconv(.c) void {
-        const launch: *AssociationLaunch = @ptrCast(@alignCast(data orelse return));
-        launch.pid = pid;
-        // GIO owns the child. A full placement queue must not kill it.
-        launch.worker.adoptStarted(pid, launch.name) catch {};
-    }
-};
-
-pub fn launchAssociated(self: *Worker, cmd: Command, mem: std.mem.Allocator) !void {
-    const filename = try mem.dupeSentinel(u8, cmd.path, 0);
-    var app = try associations.DefaultApplication.resolve(filename);
-    defer app.deinit();
-    var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = app.id() };
-    var why: associations.Why = .{};
-    app.launchObserved(filename, AssociationLaunch.observed, &launch, &why) catch |err| {
-        std.log.warn("Desktop association launch failed for {s} ({s}): {s}", .{ cmd.path, launch.name, why.text() });
-        return err;
-    };
+pub fn launchAssociated(self: *Worker, cmd: Command, mem: std.mem.Allocator, app: *const applications.AppEntry) !void {
+    var launch: handlers.Started = .{};
+    try handlers.open(self, mem, app, &.{cmd.path}, &launch);
     if (cmd.token != 0) {
         var result = Launched{ .token = cmd.token, .pid = launch.pid };
         result.setApp(launch.name);
@@ -222,7 +201,7 @@ fn executable(env: std.process.Environ, name: []const u8) bool {
 fn discover(self: *Worker, cmd: Command) !void {
     const selected = cmd.paths orelse return error.MissingOpenWithPaths;
     var result = OpenWithResult{ .token = cmd.token };
-    result.apps = associations.Applications.init(a, selected.items, "") catch |err| {
+    result.apps = handlers.discover(self, selected.items) catch |err| {
         const message = @errorName(err);
         result.error_len = @min(message.len, result.error_buf.len);
         @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
@@ -248,12 +227,13 @@ fn discover(self: *Worker, cmd: Command) !void {
 
 fn launchIntent(self: *Worker, cmd: Command) !void {
     const intent = cmd.launch_intent orelse return error.MissingLaunchIntent;
-    var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = intent.appId() };
-    var why: associations.Why = .{};
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    var launch: handlers.Started = .{};
     var result = OpenWithLaunchResult{ .token = cmd.token };
-    intent.executeObserved(AssociationLaunch.observed, &launch, &why) catch |err| {
+    handlers.chosen(self, arena.allocator(), intent, &launch) catch |err| {
         result.default_failed = err == error.DefaultFailed;
-        const message = if (why.text().len > 0) why.text() else @errorName(err);
+        const message = @errorName(err);
         result.error_len = @min(message.len, result.error_buf.len);
         @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -378,16 +358,20 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const mem = arena.allocator();
-    const policy = @import("../files/opening_policy.zig");
-    const bundled: ?[]const u8 = if (cmd.folder or cmd.value.len != 0)
-        null
-    else if (policy.prefersEditor(cmd.path))
-        "rediwm-editor"
-    else if (policy.prefersPdf(cmd.path))
-        "rediwm-pdf"
-    else
-        null;
-    if (cmd.volume == null and !cmd.folder and cmd.value.len == 0 and bundled == null) return self.launchAssociated(cmd, mem);
+    var bundled: ?[]const u8 = null;
+    if (cmd.volume == null and !cmd.folder and cmd.value.len == 0) {
+        const choices = try handlers.preferred(self, mem, cmd.path);
+        const app = choices.first();
+        if (@import("../editor/formats.zig").opensByDefault(cmd.path) and
+            (!choices.explicit or std.mem.eql(u8, app.?.id, "rediwm-editor.desktop")))
+        {
+            bundled = "rediwm-editor";
+        } else if (@import("../files/opening_policy.zig").isPdf(cmd.path) and
+            (app == null or std.mem.eql(u8, app.?.id, "rediwm-pdf.desktop")))
+        {
+            bundled = "rediwm-pdf";
+        } else return self.launchAssociated(cmd, mem, app orelse return error.NoDefaultApplication);
+    }
     var sibling: [platform.exe.max_path]u8 = undefined;
     var args: std.ArrayList([]const u8) = .empty;
     const defaults = @import("../config_runtime/default_apps.zig");
@@ -396,7 +380,6 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         (try applications.scanAll(mem, self.io, self.environ)).entries
     else
         &.{};
-    var cwd: std.process.Child.Cwd = .inherit;
     if (cmd.volume != null) {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
     } else if (bundled) |program| {
@@ -407,20 +390,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         try args.appendSlice(mem, parsed);
         if (cmd.launch_file) try args.append(mem, cmd.path);
     } else if (if (cmd.folder) defaults.find(entries, preferences.file_manager) else null) |entry| {
-        if (entry.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(entries, preferences.terminal), self.environ));
-        const uris = try @import("dnd.zig").uriList(mem, &.{cmd.path});
-        const uri = std.mem.trimEnd(u8, uris, "\r\n");
-        const parsed = if (entry.exec.len == 0 and entry.dbus_activatable)
-            try mem.dupe([]const u8, &.{ "gio", "launch", entry.desktop_file_path, uri })
-        else
-            try @import("../start_menu/launch.zig").parseExecUris(mem, entry.exec, entry, &.{uri});
-        try args.appendSlice(mem, parsed);
-        // Entries without file field codes still need the requested folder.
-        const without = try @import("../start_menu/launch.zig").parseExec(mem, entry.exec, entry);
-        if (without.len == parsed.len) try args.append(mem, cmd.path);
-        if (entry.path) |path| {
-            if (path.len > 0) cwd = .{ .path = path };
-        }
+        return self.launchAssociated(cmd, mem, entry);
     } else {
         try args.appendSlice(mem, &.{ if (cmd.folder and executable(self.environ, "rediwm-files")) "rediwm-files" else "xdg-open", cmd.path });
     }
@@ -438,7 +408,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path))
             return error.VolumeGone;
     }
-    var child = try std.process.spawn(self.io, .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
+    var child = try std.process.spawn(self.io, .{ .argv = themed, .environ_map = &self.child_env });
     var launched = Launched{ .token = cmd.token, .pid = child.id orelse 0 };
     launched.setApp(std.fs.path.stem(std.fs.path.basename(cmd.path)));
     // A launcher names its scope; an opened file names it after the program.

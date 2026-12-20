@@ -25,6 +25,21 @@ pub const LaunchError = error{
     EntryNoLongerAvailable,
 };
 
+/// Ignore literal percent signs and unrelated fields such as %i and %c.
+pub fn fileArguments(exec: []const u8) enum { none, single, multiple } {
+    var index: usize = 0;
+    while (index + 1 < exec.len) : (index += 1) {
+        if (exec[index] != '%') continue;
+        index += 1;
+        switch (exec[index]) {
+            'f', 'u' => return .single,
+            'F', 'U' => return .multiple,
+            else => {},
+        }
+    }
+    return .none;
+}
+
 /// Parses an Exec string into an argument vector according to the Desktop Entry Specification.
 pub fn parseExec(
     allocator: Allocator,
@@ -191,7 +206,7 @@ pub fn buildLaunchArgv(
     return buildLaunchArgvUris(allocator, entry, environ, &.{}, null);
 }
 
-fn buildLaunchArgvUris(allocator: Allocator, entry: *const AppEntry, environ: std.process.Environ, uris: []const []const u8, terminal: ?*const AppEntry) ![]const []const u8 {
+pub fn buildLaunchArgvUris(allocator: Allocator, entry: *const AppEntry, environ: std.process.Environ, uris: []const []const u8, terminal: ?*const AppEntry) ![]const []const u8 {
     const raw_argv = try parseExecUris(allocator, entry.exec, entry, uris);
     errdefer {
         for (raw_argv) |arg| allocator.free(arg);
@@ -379,13 +394,7 @@ pub const Pending = struct {
     }
 
     fn activate(self: *Pending) !void {
-        const allocator = self.arena.allocator();
-        const name = trimDesktopSuffix(self.entry.id);
-        const path = try makeObjectPath(allocator, name);
-        var body = wire.Writer{ .allocator = allocator };
-        defer body.deinit();
-        try writeActivationBody(&body, self.uris, self.token);
-        _ = try self.conn.call(name, path, "org.freedesktop.Application", if (self.uris.len == 0) "Activate" else "Open", if (self.uris.len == 0) "a{sv}" else "asa{sv}", &body, self, reply, 5000);
+        try activateApplication(self.arena.allocator(), self.conn, self.entry.id, self.uris, self.token, self, reply);
     }
 
     fn reply(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -451,6 +460,16 @@ fn launchDbusActivatable(server: *Server, entry: *const AppEntry, uris: []const 
     _ = try conn.hello(self, Pending.hello);
     server.launch_feedback.begin(.{ .token = token_name, .desktop_id = owned.id, .startup_wm_class = owned.startup_wm_class });
     if (server.ipc) |ipc| events.onLaunchStarted(ipc, entry.id, null, null);
+}
+
+pub fn activateApplication(allocator: Allocator, conn: *dbus.Connection, id: []const u8, uris: []const []const u8, token: ?[]const u8, owner: ?*anyopaque, callback: dbus.Connection.Callback) !void {
+    const name = trimDesktopSuffix(id);
+    const path = try makeObjectPath(allocator, name);
+    defer allocator.free(path);
+    var body = wire.Writer{ .allocator = allocator };
+    defer body.deinit();
+    try writeActivationBody(&body, uris, token);
+    _ = try conn.call(name, path, "org.freedesktop.Application", if (uris.len == 0) "Activate" else "Open", if (uris.len == 0) "a{sv}" else "asa{sv}", &body, owner, callback, 5000);
 }
 
 fn writeActivationBody(body: *wire.Writer, uris: []const []const u8, token: ?[]const u8) !void {

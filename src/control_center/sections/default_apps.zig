@@ -77,23 +77,6 @@ fn save(owner: ?*anyopaque, comptime kind: defaults.Kind, index: usize) void {
     save_jobs.queueWith(server, @import("config").setting_save.saveCompositor, .{ key, value }, .{}, value, Completion.done) catch |err|
         Completion.done(server, value, err);
 }
-extern fn g_desktop_app_info_new(id: [*:0]const u8) ?*anyopaque;
-extern fn g_app_info_set_as_default_for_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
-extern fn g_app_info_reset_type_associations(content_type: [*:0]const u8) void;
-extern fn g_object_unref(object: *anyopaque) void;
-
-fn setDirectoryDefault(id: []const u8) !void {
-    const terminated = try gpa.dupeSentinel(u8, if (id.len == 0) "rediwm-files.desktop" else id, 0);
-    defer gpa.free(terminated);
-    const app = g_desktop_app_info_new(terminated) orelse return error.ApplicationUnavailable;
-    defer g_object_unref(app);
-    if (g_app_info_set_as_default_for_type(app, "inode/directory", null) == 0) return error.AssociationFailed;
-    // GIO checks the file: scheme before the path's MIME type. An old file
-    // manager registered here overrides inode/directory (and regular files).
-    // Let local URIs resolve through their individual MIME associations.
-    g_app_info_reset_type_associations("x-scheme-handler/file");
-}
-
 fn fileChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     save(owner, .file_manager, index);
 }
@@ -108,8 +91,8 @@ fn appSaveMessage(server: *Server, message: []const u8) void {
     }
 }
 
-fn associationWorker(_: std.mem.Allocator, _: std.Io, _: []const u8, id: []const u8) !void {
-    try setDirectoryDefault(id);
+fn associationWorker(_: std.mem.Allocator, io: std.Io, _: []const u8, id: []const u8) !void {
+    try @import("../../mime_handlers.zig").save(io, if (id.len == 0) "rediwm-files.desktop" else id, &.{"inode/directory"});
 }
 
 fn associationSaved(server: *Server, result: anyerror!void) void {
