@@ -10,87 +10,31 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const layout = @import("../layout.zig");
 const Widget = layout.Widget;
+const TextCaret = @import("widget_toolkit").TextCaret;
 
-fn prevBoundary(bytes: []const u8, pos: usize) usize {
-    if (pos == 0) return 0;
-    var i = pos - 1;
-    while (i > 0 and (bytes[i] & 0xc0) == 0x80) : (i -= 1) {}
-    return i;
-}
-
-fn nextBoundary(bytes: []const u8, pos: usize) usize {
-    if (pos >= bytes.len) return bytes.len;
-    var i = pos + 1;
-    while (i < bytes.len and (bytes[i] & 0xc0) == 0x80) : (i += 1) {}
-    return i;
-}
-
-/// Prepares `data` for a cursor move: `extend` starts (or keeps) a selection
-/// anchored where the caret was, anything else drops the selection. Called by
-/// every motion below so the two behaviors stay in one place.
-fn beginMove(data: *layout.TextInputData, extend: bool) void {
-    if (extend) {
-        if (data.selection_anchor == null) data.selection_anchor = data.cursor_pos;
-    } else {
-        data.selection_anchor = null;
-    }
+fn move(widget: *Widget, motion: TextCaret.Motion, extend: bool) void {
+    if (widget.kind != .text_input) return;
+    const data = &widget.kind.text_input;
+    var caret = data.caret();
+    caret.move(data.value, motion, extend);
+    data.cursor_pos = caret.cursor;
+    data.selection_anchor = caret.anchor;
 }
 
 pub fn moveCursorLeft(widget: *Widget, extend: bool) void {
-    switch (widget.kind) {
-        .text_input => |*data| {
-            // Plain Left with a selection collapses to its left edge rather
-            // than stepping back one more character — what every editor does,
-            // and the thing that makes "select, then arrow away" feel right.
-            if (!extend) {
-                if (data.selection()) |range| {
-                    data.selection_anchor = null;
-                    data.cursor_pos = range.start;
-                    return;
-                }
-            }
-            beginMove(data, extend);
-            data.cursor_pos = prevBoundary(data.value, data.cursor_pos);
-        },
-        else => {},
-    }
+    move(widget, .left, extend);
 }
 
 pub fn moveCursorRight(widget: *Widget, extend: bool) void {
-    switch (widget.kind) {
-        .text_input => |*data| {
-            if (!extend) {
-                if (data.selection()) |range| {
-                    data.selection_anchor = null;
-                    data.cursor_pos = range.end;
-                    return;
-                }
-            }
-            beginMove(data, extend);
-            data.cursor_pos = nextBoundary(data.value, data.cursor_pos);
-        },
-        else => {},
-    }
+    move(widget, .right, extend);
 }
 
 pub fn moveCursorHome(widget: *Widget, extend: bool) void {
-    switch (widget.kind) {
-        .text_input => |*data| {
-            beginMove(data, extend);
-            data.cursor_pos = 0;
-        },
-        else => {},
-    }
+    move(widget, .home, extend);
 }
 
 pub fn moveCursorEnd(widget: *Widget, extend: bool) void {
-    switch (widget.kind) {
-        .text_input => |*data| {
-            beginMove(data, extend);
-            data.cursor_pos = data.value.len;
-        },
-        else => {},
-    }
+    move(widget, .end, extend);
 }
 
 pub fn selectAll(widget: *Widget) void {
@@ -113,13 +57,7 @@ pub fn selectNone(widget: *Widget) void {
 /// Moves the caret to `pos`, extending the selection if `extend` (a
 /// shift-click or a drag) and dropping it otherwise (a plain click).
 pub fn setCursor(widget: *Widget, pos: usize, extend: bool) void {
-    switch (widget.kind) {
-        .text_input => |*data| {
-            beginMove(data, extend);
-            data.cursor_pos = alignBoundary(data.value, @min(pos, data.value.len));
-        },
-        else => {},
-    }
+    move(widget, .{ .hit = pos }, extend);
 }
 
 /// Selects the word around `pos` — a double-click. Falls back to selecting
@@ -151,12 +89,6 @@ pub fn applySelection(widget: *Widget, decision: @import("../text_selection.zig"
     }
     const after = widget.kind.text_input;
     if (before.cursor_pos != after.cursor_pos or before.selection_anchor != after.selection_anchor) widget.markDirty();
-}
-
-fn alignBoundary(bytes: []const u8, pos: usize) usize {
-    var i = @min(pos, bytes.len);
-    while (i > 0 and i < bytes.len and (bytes[i] & 0xc0) == 0x80) : (i -= 1) {}
-    return i;
 }
 
 /// Deletes the selection if there is one and reports whether it did, so
@@ -222,7 +154,7 @@ pub fn backspace(allocator: Allocator, widget: *Widget) !void {
     switch (widget.kind) {
         .text_input => |*data| {
             if (data.cursor_pos == 0) return;
-            const start = prevBoundary(data.value, data.cursor_pos);
+            const start = TextCaret.previous(data.value, data.cursor_pos);
             const end = data.cursor_pos;
             try removeRange(allocator, widget, start, end);
             widget.kind.text_input.cursor_pos = start;
@@ -236,7 +168,7 @@ pub fn deleteForward(allocator: Allocator, widget: *Widget) !void {
     switch (widget.kind) {
         .text_input => |*data| {
             if (data.cursor_pos >= data.value.len) return;
-            const end = nextBoundary(data.value, data.cursor_pos);
+            const end = TextCaret.next(data.value, data.cursor_pos);
             try removeRange(allocator, widget, data.cursor_pos, end);
         },
         else => {},

@@ -50,6 +50,12 @@ math for vertical and horizontal pane dividers. The host paints the line
 and supplies its colors. `axisFraction` maps a pointer position to a fraction
 along an axis. Theme Editor uses it for color-picker drags.
 
+`TextCaret` tracks a cursor and an optional selection anchor as UTF-8 byte
+offsets. Call `move(text, motion, extend)` for arrows, Home, End, or a
+`.hit` offset supplied by the host. Arrows step by code point. Use
+`selection(text.len)` for the ordered byte range. The host owns the buffer,
+key bindings, hit testing, composition, clipboard, and painting.
+
 The `toggle` module places an on/off switch thumb for flat and shaded
 controls. The host supplies the track box and animation position; it keeps
 its own colors, focus, timing, and reduced-motion policy.

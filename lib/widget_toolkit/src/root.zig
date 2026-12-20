@@ -146,3 +146,9 @@ pub const WheelRate = @import("wheel.zig").WheelRate;
 test {
     _ = WheelRate;
 }
+
+pub const TextCaret = @import("text_caret.zig").TextCaret;
+
+test {
+    _ = TextCaret;
+}

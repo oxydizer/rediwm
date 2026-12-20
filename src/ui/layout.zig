@@ -336,16 +336,15 @@ pub const TextInputData = struct {
     selection_anchor: ?usize = null,
     on_change: *const fn (?*anyopaque, usize, []const u8) void,
 
-    pub const Range = struct { start: usize, end: usize };
+    const TextCaret = @import("widget_toolkit").TextCaret;
+    pub const Range = TextCaret.Range;
 
-    /// The selected byte range, ordered, or null when nothing is selected.
-    /// An anchor equal to the cursor is *not* a selection.
+    pub fn caret(data: TextInputData) TextCaret {
+        return .{ .cursor = data.cursor_pos, .anchor = data.selection_anchor };
+    }
+
     pub fn selection(data: TextInputData) ?Range {
-        const anchor = data.selection_anchor orelse return null;
-        const cursor = @min(data.cursor_pos, data.value.len);
-        const other = @min(anchor, data.value.len);
-        if (anchor == cursor) return null;
-        return .{ .start = @min(other, cursor), .end = @max(other, cursor) };
+        return data.caret().selection(data.value.len);
     }
 
     pub fn selectedText(data: TextInputData) []const u8 {

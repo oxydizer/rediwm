@@ -72,11 +72,7 @@ pub const Range = struct { start: usize, end: usize };
 pub const multi_click_ms: i64 = 400;
 pub const multi_click_slop: f64 = 4;
 
-pub fn boundary(value: []const u8, pos: usize) usize {
-    var i = @min(pos, value.len);
-    while (i > 0 and i < value.len and (value[i] & 0xc0) == 0x80) : (i -= 1) {}
-    return i;
-}
+pub const boundary = @import("widget_toolkit").TextCaret.boundary;
 
 fn wordByte(byte: u8) bool {
     return std.ascii.isAlphanumeric(byte) or byte == '_' or byte >= 0x80;
