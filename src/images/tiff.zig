@@ -9,6 +9,7 @@ pub const Raster = extern struct {
     src_w: c_int,
     src_h: c_int,
 };
+extern fn rediwm_has_native_tiff() c_int;
 extern fn rediwm_decode_tiff([*]const u8, usize, c_int, c_int, i64, *Raster) c_int;
 
 pub fn load(bytes: []const u8, box: ?Box, max_pixels: i64) !?Raster {
@@ -60,6 +61,7 @@ pub const test_first_page = [_]u8{
 };
 
 test "TIFF first page rotates and premultiplies straight alpha" {
+    if (rediwm_has_native_tiff() == 0) return error.SkipZigTest;
     const result = (try load(&test_first_page, null, 2)).?;
     const pixels = result.pixels.?[0..2];
     defer std.heap.c_allocator.free(pixels);
@@ -71,6 +73,7 @@ test "TIFF first page rotates and premultiplies straight alpha" {
 }
 
 test "TIFF applies source budget before thumbnail scaling" {
+    if (rediwm_has_native_tiff() == 0) return error.SkipZigTest;
     try std.testing.expectError(error.ImageTooLarge, load(&test_first_page, .{ .w = 1, .h = 1 }, 1));
     const result = (try load(&test_first_page, .{ .w = 1, .h = 1 }, 2)).?;
     defer std.heap.c_allocator.free(result.pixels.?[0..1]);

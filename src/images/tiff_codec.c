@@ -4,10 +4,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <tiffio.h>
+#include <tiffvers.h>
 
-typedef struct { const uint8_t *data; size_t len, pos; } source;
 typedef struct { uint32_t *pixels; int w, h, src_w, src_h; } raster;
 enum { OK, FALLBACK, TOO_LARGE, INVALID, NOMEM };
+
+/* 4.5 introduced TIFFClientOpenExt and per-open allocation limits. */
+#if TIFFLIB_VERSION >= 20221213
+int rediwm_has_native_tiff(void) { return 1; }
+typedef struct { const uint8_t *data; size_t len, pos; } source;
 
 static tmsize_t read_bytes(thandle_t arg, void *out, tmsize_t size) {
     source *s = arg;
@@ -181,3 +186,13 @@ done:
     TIFFClose(tif);
     return result;
 }
+#else
+int rediwm_has_native_tiff(void) { return 0; }
+
+int rediwm_decode_tiff(const uint8_t *data, size_t len, int box_w, int box_h,
+                       int64_t budget, raster *out) {
+    (void)data; (void)len; (void)box_w; (void)box_h; (void)budget;
+    memset(out, 0, sizeof *out);
+    return FALLBACK;
+}
+#endif
