@@ -41,6 +41,9 @@ pub const App = struct {
     drag: enum { none, stroke, size, opacity, red, green, blue } = .none,
     pressed: ?view.Button = null,
     file_menu: ?view.Button = null,
+    titlebar_menu_available: bool = false,
+    titlebar_menu: bool = false,
+    menu_anchor_x: f64 = 9,
     status: [160]u8 = undefined,
     status_len: usize = 0,
 
@@ -95,8 +98,45 @@ pub const App = struct {
     }
 
     pub fn geometry(self: *const App) view.Layout {
-        return view.Layout.init(self.w, self.h, self.canvas.width, self.canvas.height);
+        var layout = view.Layout.init(self.w, self.h, self.canvas.width, self.canvas.height);
+        layout.titlebar_menu = self.titlebar_menu;
+        layout.menu_x = std.math.clamp(self.menu_anchor_x, 6, @max(6, layout.w - view.menu_width - 6));
+        return layout;
     }
+
+    pub fn titlebarTabHandler(self: *App) kit.ui.client_tabs.Handler {
+        return kit.ui.client_tabs.handlerFor(self, TitlebarMenu);
+    }
+
+    pub fn setTitlebarTabs(self: *App, available: bool) void {
+        self.titlebar_menu_available = available;
+    }
+
+    pub fn publishTitlebarTabs(self: *App, tabs: *kit.ui.client_tabs) void {
+        const show = self.titlebar_menu_available and tabs.supportsStandaloneMenu();
+        if (show != self.titlebar_menu) {
+            self.titlebar_menu = show;
+            self.file_menu = null;
+            self.menu_anchor_x = 9;
+            self.dirty = true;
+        }
+        tabs.publish(&.{}, 0, show);
+    }
+
+    const TitlebarMenu = struct {
+        pub fn select(_: *App, _: u32) void {}
+        pub fn close(_: *App, _: u32) void {}
+        pub fn newTab(_: *App) void {}
+        pub fn move(_: *App, _: u32, _: u32) void {}
+
+        pub fn leading(self: *App, x: f64) void {
+            if (!self.titlebar_menu or self.chooser != null) return;
+            self.cancelDrag();
+            self.hex_edit = null;
+            self.menu_anchor_x = x;
+            self.activate(.file_menu);
+        }
+    };
 
     pub fn cursorName(self: *App) [*:0]const u8 {
         const l = self.geometry();
@@ -224,6 +264,7 @@ pub const App = struct {
     fn activate(self: *App, button: view.Button) void {
         switch (button) {
             .file_menu => if (self.chooser == null) {
+                if (!self.titlebar_menu) self.menu_anchor_x = 9;
                 self.file_menu = if (self.file_menu == null) .open else null;
             },
             .pencil => self.tool = .pencil,
@@ -342,10 +383,11 @@ pub const App = struct {
         const inspection = kit.ui.client_inspection;
         const title: f64 = @floatFromInt(titlebar_height);
         const l = self.geometry();
-        const regular_controls = 1 + view.buttons.len + 6 + view.swatches.len;
+        const buttons = l.toolbarButtons();
+        const regular_controls = 1 + buttons.len + 6 + view.swatches.len;
         const controls = try arena.alloc(inspection.Control, regular_controls + if (self.file_menu == null) @as(usize, 0) else view.file_items.len);
         controls[0] = .{ .id = "canvas", .rect = inspectRect(l.canvas, title) };
-        for (view.buttons, 1..) |button, i| controls[i] = .{
+        for (buttons, 1..) |button, i| controls[i] = .{
             .id = @tagName(button),
             .rect = inspectRect(l.button(button), title),
             .enabled = switch (button) {
@@ -355,7 +397,7 @@ pub const App = struct {
                 else => true,
             },
         };
-        const start = 1 + view.buttons.len;
+        const start = 1 + buttons.len;
         controls[start] = .{ .id = "size", .rect = inspectRect(l.size, title) };
         controls[start + 1] = .{ .id = "opacity", .rect = inspectRect(l.opacity, title) };
         for ([_][]const u8{ "red", "green", "blue" }, 0..) |id, i| controls[start + 2 + i] = .{
@@ -377,7 +419,12 @@ pub const App = struct {
             .folder = "",
             .list_view = false,
             .location_field = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
-            .toolbar = if (self.closed or self.suspended) &.{} else controls,
+            .toolbar = if (self.closed or self.suspended)
+                &.{}
+            else if (self.file_menu != null)
+                controls[regular_controls..]
+            else
+                controls,
             .breadcrumbs = &.{},
             .sidebar_rows = &.{},
             .viewport = inspectRect(l.canvas, title),

@@ -106,7 +106,7 @@ fn addClientProtocols(build: *std.Build, scanner: *Scanner) void {
     scanner.generate("zwp_tablet_manager_v2", 1);
     scanner.generate("wp_cursor_shape_manager_v1", 2);
     scanner.generate("zxdg_decoration_manager_v1", 1);
-    scanner.generate("rediwm_titlebar_tabs_manager_v1", 5);
+    scanner.generate("rediwm_titlebar_tabs_manager_v1", 6);
     scanner.generate("rediwm_client_inspection_v1", 1);
     scanner.generate("zxdg_output_manager_v1", 3);
 }

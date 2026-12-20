@@ -114,13 +114,18 @@ always_on_top: ?bool = null,
 
 pub fn bind(self: *Self, registry: *wl.Registry, name: u32, interface: []const u8, version: u32) void {
     if (std.mem.eql(u8, interface, "rediwm_titlebar_tabs_manager_v1") and self.manager == null) {
-        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 5)) catch null;
+        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 6)) catch null;
     }
 }
 
 /// Whether the compositor offers the strip.
 pub fn available(self: *const Self) bool {
     return self.manager != null;
+}
+
+pub fn supportsStandaloneMenu(self: *const Self) bool {
+    const strip = self.strip orelse return false;
+    return strip.getVersion() >= 6;
 }
 
 /// Creates the strip for `surface`. Call once, before or after the xdg role.
@@ -158,7 +163,8 @@ pub fn reserveCycleShortcut(self: *Self, enabled: bool) void {
 }
 
 /// Replaces the strip. Sends nothing when it equals the last one published.
-/// An empty `tabs` removes the strip. `selected` must be one of the ids.
+/// An empty `tabs` removes the strip. In v6, `leading` still enables the app icon.
+/// With tabs, `selected` must be one of the ids.
 pub fn publish(self: *Self, tabs: []const Tab, selected: u32, leading: bool) void {
     const strip = self.strip orelse return;
     const digest = signature(tabs, selected, leading);

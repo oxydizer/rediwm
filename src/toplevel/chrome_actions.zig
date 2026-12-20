@@ -72,12 +72,23 @@ pub fn chromeHitAt(toplevel: *Toplevel, sx: f64, sy: f64) ChromeHit {
     return .frame;
 }
 
+fn windowIconRect(toplevel: *Toplevel) ?chrome.Rect {
+    if (!toplevel.hasServerDecorations() or toplevel.hasTabStrip() or
+        @import("chrome_metrics.zig").borderOnlyChrome(toplevel)) return null;
+    if (toplevel.verticalChrome()) return toplevel.railLayout().icon();
+    return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics());
+}
+
 /// Whether (`sx`, `sy`) is on the app icon of a titlebar without tabs.
 pub fn iconAt(toplevel: *Toplevel, sx: f64, sy: f64) bool {
-    if (!toplevel.hasServerDecorations() or toplevel.hasTabStrip() or
-        @import("chrome_metrics.zig").borderOnlyChrome(toplevel)) return false;
-    if (toplevel.verticalChrome()) return toplevel.railLayout().icon().contains(sx, sy);
-    return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics()).contains(sx, sy);
+    const rect = windowIconRect(toplevel) orelse return false;
+    return rect.contains(sx, sy);
+}
+
+pub fn standaloneAppMenuRect(toplevel: *Toplevel) ?chrome.Rect {
+    const published = toplevel.titlebar_tabs orelse return null;
+    if (!published.hasStandaloneMenu()) return null;
+    return windowIconRect(toplevel);
 }
 
 /// Where a press opens the window menu, in frame coordinates: a left or
@@ -123,6 +134,21 @@ pub fn openWindowMenu(toplevel: *Toplevel, slot: chrome.Rect) void {
 
 pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) void {
     if (!toplevel.onTitle(sx, sy)) return;
+    if (button == Input.btn_left) {
+        if (standaloneAppMenuRect(toplevel)) |slot| {
+            if (slot.contains(sx, sy)) {
+                toplevel.titlebar_tabs.?.sendLeadingActivated(
+                    @floatFromInt(slot.x),
+                    @floatFromInt(slot.y),
+                    @floatFromInt(slot.w),
+                    @floatFromInt(slot.h),
+                    toplevel.clientLeft(),
+                    toplevel.titlebarHeight(),
+                );
+                return;
+            }
+        }
+    }
     if (toplevel.windowMenuAt(sx, sy, button)) |slot| return toplevel.openWindowMenu(slot);
 
     // Tabs the client published: it owns them, so a click is a request. (A

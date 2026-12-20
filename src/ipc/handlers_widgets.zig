@@ -473,6 +473,15 @@ pub fn buildWindowWidgetTree(
         .is_disabled = false,
     });
 
+    if (@import("../toplevel/chrome_actions.zig").standaloneAppMenuRect(toplevel)) |rect| {
+        try appendTabWidget(toplevel, widgets, allocator, "app_menu", "App menu", .{
+            .x = @floatFromInt(rect.x),
+            .y = @floatFromInt(rect.y),
+            .w = @floatFromInt(rect.w),
+            .h = @floatFromInt(rect.h),
+        }, is_visible, false, false);
+    }
+
     // 2, 3, 4: Controls (close, maximize, minimize)
     const controls = [_]struct { name: []const u8, kind: chrome.ControlKind }{
         .{ .name = "close", .kind = .close },

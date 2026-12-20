@@ -73,7 +73,7 @@ pub const Manager = struct {
     strips: wl.list.Head(TitlebarTabs, .link) = undefined,
 
     pub fn init(self: *Manager, server: *Server) !void {
-        self.* = .{ .global = try wl.Global.create(server.wl_server, ManagerResource, 5, *Manager, self, bind) };
+        self.* = .{ .global = try wl.Global.create(server.wl_server, ManagerResource, 6, *Manager, self, bind) };
         self.strips.init();
     }
 
@@ -170,6 +170,11 @@ pub const Manager = struct {
 /// Whether a strip is shown (a committed list with at least one tab).
 pub fn active(self: *const TitlebarTabs) bool {
     return self.items.items.len > 0;
+}
+
+/// A v6 client can use the normal titlebar icon without a tab strip.
+pub fn hasStandaloneMenu(self: *const TitlebarTabs) bool {
+    return !self.active() and self.leading and self.resource.getVersion() >= 6;
 }
 
 /// Whether the committed strip has a tab with this id.

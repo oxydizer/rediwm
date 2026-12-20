@@ -11,7 +11,7 @@
     Private to rediwm and its bundled applications.
   </description>
 
-  <interface name="rediwm_titlebar_tabs_manager_v1" version="5">
+  <interface name="rediwm_titlebar_tabs_manager_v1" version="6">
     <description summary="titlebar tabs factory"/>
 
     <request name="destroy" type="destructor">
@@ -36,7 +36,7 @@
     </enum>
   </interface>
 
-  <interface name="rediwm_titlebar_tabs_v1" version="5">
+  <interface name="rediwm_titlebar_tabs_v1" version="6">
     <description summary="a toplevel's titlebar tab strip">
       State is double-buffered: add_tab, set_selected and the like build a
       pending strip that replaces the shown one on commit. The pending state
@@ -91,7 +91,10 @@
         The button shows the application's own icon. Pressing it sends
         leading_activated, typically to open the application's menu. Part of
         the pending state like the tabs, so it takes effect on commit; it
-        stays off until set.
+        stays off until set. Since version 6, committing no tabs with this
+        flag enabled makes the regular titlebar app icon the leading button,
+        without replacing the window title or adding tab controls. Left
+        click goes to the application; right click keeps the window menu.
       </description>
       <arg name="enabled" type="uint" summary="0 hides the button, anything else shows it"/>
     </request>
@@ -113,7 +116,8 @@
     <request name="commit">
       <description summary="show the pending strip">
         Replaces the shown strip. A commit with no tabs removes the strip and
-        the titlebar goes back to showing the window's title.
+        the titlebar goes back to showing the window's title. Since version 6,
+        set_leading_button can still opt into app-menu clicks on its app icon.
       </description>
     </request>
 

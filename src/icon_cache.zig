@@ -110,14 +110,7 @@ pub fn lookup(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i3
 
 fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool) !?Entry {
     if (!pack_only and std.mem.eql(u8, icon_name, "builtin:redi-logo")) {
-        const bytes = ui.shell_icons.redi_logo;
-        var err: ?*GError = null;
-        const handle = rsvg_handle_new_from_data(bytes.ptr, bytes.len, &err) orelse {
-            if (err) |failure| g_error_free(failure);
-            return null;
-        };
-        defer g_object_unref(handle);
-        return Entry{ .pixels = renderSvg(handle, size_px) orelse return null, .size = size_px };
+        return builtinSvg(ui.shell_icons.redi_logo, size_px);
     }
     if (!pack_only and std.mem.startsWith(u8, icon_name, "/")) {
         const is_svg = std.mem.endsWith(u8, icon_name, ".svg");
@@ -155,6 +148,7 @@ fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: 
 
     const found = (if (pack_only) try icon_theme.findPack(gpa, io, cfg, icon_name) else try icon_theme.find(gpa, io, cfg, icon_name, size_px)) orelse {
         if (!pack_only and std.mem.eql(u8, icon_name, ui.shell_icons.settings_icon_name)) return builtinPng(ui.shell_icons.settings_icon_png, size_px);
+        if (!pack_only and std.mem.eql(u8, icon_name, ui.shell_icons.paint_icon_name)) return builtinSvg(ui.shell_icons.paint_icon_svg, size_px);
         return null;
     };
     defer gpa.free(found.path);
@@ -168,6 +162,16 @@ fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: 
         return Entry{ .pixels = pixels, .size = size_px };
     }
     return null;
+}
+
+fn builtinSvg(bytes: []const u8, size_px: i32) ?Entry {
+    var err: ?*GError = null;
+    const handle = rsvg_handle_new_from_data(bytes.ptr, bytes.len, &err) orelse {
+        if (err) |failure| g_error_free(failure);
+        return null;
+    };
+    defer g_object_unref(handle);
+    return .{ .pixels = renderSvg(handle, size_px) orelse return null, .size = size_px };
 }
 
 fn builtinPng(bytes: []const u8, size_px: i32) ?Entry {

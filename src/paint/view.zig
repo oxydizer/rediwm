@@ -8,6 +8,7 @@ pub const Tool = enum { pencil, eraser, picker };
 pub const Button = enum { file_menu, pencil, eraser, picker, undo, redo, open, save };
 pub const buttons = [_]Button{ .file_menu, .pencil, .eraser, .picker, .undo, .redo };
 pub const file_items = [_]Button{ .open, .save };
+pub const menu_width: f64 = 238;
 // Document colors, not interface colors. The interface follows the theme.
 pub const swatches = [_]u32{
     0xff22272e, 0xff475266, 0xffaab6c0, 0xffffffff,
@@ -34,6 +35,8 @@ pub const Layout = struct {
     canvas: Rect,
     size: Rect,
     opacity: Rect,
+    titlebar_menu: bool = false,
+    menu_x: f64 = 9,
     const rail = 58;
     const top = 58;
     const footer = 30;
@@ -67,17 +70,27 @@ pub const Layout = struct {
             .picker => .{ .x = 9, .y = 173, .w = 40, .h = 40 },
             .undo => .{ .x = l.w - 102, .y = 11, .w = 40, .h = 36 },
             .redo => .{ .x = l.w - 54, .y = 11, .w = 40, .h = 36 },
-            .open => .{ .x = 15, .y = 55, .w = 226, .h = 32 },
-            .save => .{ .x = 15, .y = 87, .w = 226, .h = 32 },
+            .open, .save => blk: {
+                const frame = l.fileMenuBox();
+                break :blk .{ .x = frame.x + 6, .y = frame.y + 6 + @as(f64, if (which == .save) 32 else 0), .w = frame.w - 12, .h = 32 };
+            },
         };
+    }
+
+    pub fn toolbarButtons(l: Layout) []const Button {
+        return if (l.titlebar_menu) buttons[1..] else &buttons;
+    }
+
+    pub fn fileMenuBox(l: Layout) Rect {
+        return .{ .x = l.menu_x, .y = if (l.titlebar_menu) 6 else 49, .w = menu_width, .h = 76 };
     }
 
     pub fn buttonAt(l: Layout, x: f64, y: f64, menu_open: bool) ?Button {
         if (menu_open) {
             for (file_items) |which| if (l.button(which).contains(x, y)) return which;
-            return if (l.button(.file_menu).contains(x, y)) .file_menu else null;
+            return if (!l.titlebar_menu and l.button(.file_menu).contains(x, y)) .file_menu else null;
         }
-        for (buttons) |which| if (l.button(which).contains(x, y)) return which;
+        for (l.toolbarButtons()) |which| if (l.button(which).contains(x, y)) return which;
         return null;
     }
 
@@ -275,7 +288,7 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
     slider(cr, l.size, @floatFromInt(app.canvas.brush_size), 1, 64);
     slider(cr, l.opacity, @floatFromInt(app.canvas.brush_opacity), 0, 255);
 
-    for (buttons) |which| {
+    for (l.toolbarButtons()) |which| {
         const rect = l.button(which);
         const selected = switch (which) {
             .pencil => app.tool == .pencil,
@@ -368,12 +381,14 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
     label(cr, dimensions, l.w - 140, l.h - 10, 12, dim, false);
     if (app.file_menu) |selected| {
         const menu = ui.context_menu;
-        menu.frame(cr, .{ .x = 9, .y = 49, .w = 238, .h = 76 }, true);
+        const box = l.fileMenuBox();
+        menu.frame(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, true);
         for (file_items) |item| {
             const rect = l.button(item);
             menu.row(cr, .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h }, .{
                 .label = if (item == .open) "Open…" else "Save As…",
                 .shortcut = if (item == .open) "Ctrl+O" else "Ctrl+Shift+S",
+                .icon = if (item == .open) .open else .save,
                 .selected = item == selected,
             }, true);
         }

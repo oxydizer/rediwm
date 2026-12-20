@@ -88,8 +88,17 @@ def run(scale):
                     return {item["id"] for item in ui.client_snapshot(win)["toolbar"]}
 
                 assert {"open", "save"}.isdisjoint(toolbar_ids())
-                ui.client_click(win, "file_menu")
-                wait_for(lambda: {"open", "save"} <= toolbar_ids(), "Paint file menu did not expose Open and Save As")
+                def titlebar_menu():
+                    nodes = ipc.get_widget_tree(f"window/{win['id']}")["widgets"]
+                    matches = [node for node in nodes if node["name"] == "app_menu" and node["visible"]]
+                    assert len(matches) <= 1, matches
+                    return matches[0] if matches else None
+
+                app_icon = wait_for(titlebar_menu, "Paint did not expose its titlebar app icon")
+                assert "file_menu" not in toolbar_ids(), "Paint also had a redundant toolbar menu"
+                box = app_icon["global_box"]
+                ipc.click_at(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+                wait_for(lambda: {"open", "save"} <= toolbar_ids(), "The titlebar icon did not open Paint's file menu")
                 ipc.key_press("Escape")
                 wait_for(lambda: {"open", "save"}.isdisjoint(toolbar_ids()), "Escape did not dismiss Paint's menu")
                 ui.client_click(win, "swatch_4")
