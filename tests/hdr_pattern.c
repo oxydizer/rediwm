@@ -9,6 +9,15 @@ static int preferred_event(const void *data, void *proxy, uint32_t opcode,
   return 0;
 }
 
+static void fractional_preferred(void *data, struct wp_fractional_scale_v1 *scale, uint32_t preferred) {
+  (void)scale;
+  *(uint32_t *)data = preferred;
+}
+
+static const struct wp_fractional_scale_v1_listener fractional_listener = {
+  .preferred_scale = fractional_preferred,
+};
+
 static int run_hdr_pattern(void) {
   assert(wl_display_roundtrip(display) >= 0 && hdr_output && parametric_supported);
   struct wl_surface *surface = wl_compositor_create_surface(compositor);
@@ -20,6 +29,13 @@ static int run_hdr_pattern(void) {
   xdg_toplevel_add_listener(top, &top_listener, NULL);
   xdg_toplevel_set_app_id(top, "rediwm.hdr-pattern");
   xdg_toplevel_set_fullscreen(top, hdr_output);
+  uint32_t preferred_scale = 0;
+  if (hdr_covered_scale) {
+    assert(hdr_fractional_manager && subcompositor);
+    struct wp_fractional_scale_v1 *scale =
+        wp_fractional_scale_manager_v1_get_fractional_scale(hdr_fractional_manager, surface);
+    wp_fractional_scale_v1_add_listener(scale, &fractional_listener, &preferred_scale);
+  }
   wl_surface_commit(surface);
   dispatch_until(&configured);
   assert(hdr_width > 0 && hdr_height > 0);
@@ -33,6 +49,14 @@ static int run_hdr_pattern(void) {
   uint32_t *pixels = mapping;
   for (int y = 0; y < hdr_height; y++) for (int x = 0; x < hdr_width; x++)
     pixels[y*hdr_width+x] = colors[count*x/hdr_width];
+  if (hdr_covered_scale) {
+    // Map an opaque, same-size child in the very first parent commit.
+    struct wl_surface *child = wl_compositor_create_surface(compositor);
+    wl_subcompositor_get_subsurface(subcompositor, child, surface);
+    wl_surface_attach(child, buffer, 0, 0);
+    wl_surface_damage(child, 0, 0, hdr_width, hdr_height);
+    wl_surface_commit(child);
+  }
   wl_surface_attach(surface, buffer, 0, 0);
   wl_surface_damage(surface, 0, 0, hdr_width, hdr_height);
   wl_surface_commit(surface);
@@ -42,6 +66,12 @@ static int run_hdr_pattern(void) {
   while (fgets(command, sizeof(command), stdin)) {
     command[strcspn(command, "\n")] = 0;
     if (!strcmp(command, "exit")) break;
+    if (!strcmp(command, "parent-scale")) {
+      assert(wl_display_roundtrip(display) >= 0);
+      printf("parent-scale %u\\n", preferred_scale);
+      fflush(stdout);
+      continue;
+    }
     int child_width = 0, child_height = 0;
     char extra;
     const bool scaled = sscanf(command, "pq-scaled-child %d %d %c", &child_width, &child_height, &extra) == 2;

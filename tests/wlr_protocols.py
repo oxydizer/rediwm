@@ -31,7 +31,8 @@ def compile_fixture(tmp):
             subprocess.run(["wayland-scanner", mode, str(path), str(tmp / f"{name}-{suffix}")], check=True)
         sources.append(str(tmp / f"{name}-protocol.c"))
     for name, relative in [("xdg-shell", "stable/xdg-shell/xdg-shell.xml"),
-                           ("viewporter", "stable/viewporter/viewporter.xml")] + [
+                           ("viewporter", "stable/viewporter/viewporter.xml"),
+                           ("fractional-scale-v1", "staging/fractional-scale/fractional-scale-v1.xml")] + [
             (name + "-v1", f"staging/{name}/{name}-v1.xml") for name in
             ("xdg-toplevel-tag", "xdg-system-bell", "xdg-dialog", "content-type", "tearing-control", "color-management",
              "color-representation", "ext-workspace")]:
