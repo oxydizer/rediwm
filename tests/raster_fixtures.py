@@ -76,6 +76,20 @@ def offset_gif(path, later):
     path.write_bytes(data[:-1] + last[start:])
 
 
+def is_heic(path):
+    if not path.is_file():
+        return False
+    with path.open("rb") as file:
+        header = file.read(4096)
+    if len(header) < 16 or header[4:8] != b"ftyp":
+        return False
+    length = int.from_bytes(header[0:4], "big")
+    if length < 16 or length > len(header):
+        return False
+    brands = [header[8:12], *(header[i:i + 4] for i in range(16, length, 4))]
+    return any(brand in (b"heic", b"heix", b"hevc", b"hevx") for brand in brands)
+
+
 def generate(directory):
     rgba = Image.new("RGBA", (320, 160))
     for box, color in (
@@ -136,11 +150,15 @@ def generate(directory):
          append_images=[later], duration=[500, 700], loop=0, disposal=2)
     offset_gif(directory / "offset-first.gif", later)
     note("offset-first.gif", "animated GIF first frame has transparent pixels and a nonzero canvas offset")
+    exif[274] = 6
     for name, image, kwargs, purpose in (
         ("alpha.webp", rgba, {"lossless": True}, "lossless WebP with alpha"),
         ("animated.webp", rgba, {"lossless": True, "save_all": True, "append_images": [later],
                                 "duration": [500, 700], "loop": 0}, "static preview of animated WebP"),
         ("alpha.avif", rgba, {}, "optional AVIF loader with alpha"),
+        ("oriented.avif", rgba, {"exif": exif}, "AVIF with EXIF orientation metadata"),
+        ("animated.avif", rgba, {"save_all": True, "append_images": [later],
+                                 "duration": [500, 700]}, "AVIF sequence for legacy fallback"),
     ):
         try:
             save(image, name, purpose, **kwargs)
@@ -148,14 +166,25 @@ def generate(directory):
             (directory / name).unlink(missing_ok=True)
             note(name, purpose, "encoder-unavailable")
     magick = shutil.which("magick") or shutil.which("convert")
+    heif_enc = shutil.which("heif-enc")
     heic = directory / "still.heic"
-    if magick and subprocess.run([magick, str(directory / "opaque.png"), str(heic)],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0 and heic.is_file():
+    png = str(directory / "opaque.png")
+    encoders = []
+    if heif_enc:
+        encoders.append([heif_enc, png, "-o", str(heic)])
+    if magick:
+        encoders.append([magick, png, "HEIC:" + str(heic)])
+    for encoder in encoders:
+        code = subprocess.run(encoder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        if code == 0 and is_heic(heic):
+            break
+        # Some decode-only builds return success and write PNG instead.
+        heic.unlink(missing_ok=True)
+    if is_heic(heic):
         note("still.heic", "optional HEIC loader")
         shutil.copyfile(heic, directory / "still.heif")
         note("still.heif", "same HEIC container with .heif suffix")
     else:
-        heic.unlink(missing_ok=True)
         note("still.heic", "optional HEIC loader", "encoder-unavailable")
         note("still.heif", "same container with .heif suffix", "encoder-unavailable")
     # A valid, highly compressed 18 Mi-pixel image crosses the Files PNG source
