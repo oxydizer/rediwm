@@ -2,6 +2,7 @@
 //! This package is experimental. Keep consumers pinned to a commit.
 pub const menu_highlight = @import("menu_highlight.zig");
 pub const Rect = @import("geometry.zig").Rect;
+pub const axisFraction = @import("geometry.zig").axisFraction;
 pub const SelectRows = @import("select.zig").SelectRows;
 pub const Grid = @import("grid.zig").Grid;
 pub const CardGrid = @import("grid.zig").CardGrid;
@@ -20,6 +21,7 @@ pub const avatar = @import("avatar.zig");
 pub const button = @import("button.zig");
 pub const checkbox = @import("checkbox.zig");
 pub const dialog_footer = @import("dialog_footer.zig");
+pub const splitter = @import("splitter.zig");
 pub const field = @import("field.zig");
 pub const menu_row = @import("menu_row.zig");
 pub const scrollbar = @import("scrollbar.zig");
@@ -57,6 +59,8 @@ test {
     _ = slider;
     _ = stepper;
     _ = dialog_footer;
+    _ = splitter;
+    _ = @import("geometry.zig");
     _ = menu_row;
     _ = tooltip;
     _ = trailing_icon;

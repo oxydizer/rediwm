@@ -61,3 +61,16 @@ RediWM dependency exposes the window host, widgets and assets without
 configuring the compositor or installing its programs. The counter checks
 mouse activation, keyboard focus, and press cancellation through the same
 button dispatcher used by the built-in apps.
+
+## Shared UI inventory
+
+At this milestone, `ui.widgets` exports 29 named modules.
+`layout.WidgetKind` has 20 tree node types: 15 share names with those modules,
+and five are tree primitives (rectangle, text, icon, image, container).
+That is 34 distinct names across the two lists, not a count of every control
+in RediWM. Some modules are helpers, and app-specific controls are outside
+both lists.
+
+The next extraction moves pane-divider geometry and drag math into
+`widget_toolkit.splitter`. RediWM keeps the original theme colors, drawing,
+and input dispatch. Files and the compositor still call the same divider API.
