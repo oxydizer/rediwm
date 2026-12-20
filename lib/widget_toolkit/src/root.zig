@@ -5,6 +5,7 @@ pub const Rect = @import("geometry.zig").Rect;
 pub const axisFraction = @import("geometry.zig").axisFraction;
 pub const SelectRows = @import("select.zig").SelectRows;
 pub const ScrollViewport = @import("scroll_viewport.zig").ScrollViewport;
+pub const ArrangementView = @import("arrangement_view.zig").ArrangementView;
 pub const Grid = @import("grid.zig").Grid;
 pub const CardGrid = @import("grid.zig").CardGrid;
 pub const trackpad_navigation = @import("trackpad_navigation.zig");
@@ -71,6 +72,7 @@ test {
     _ = SelectRows;
     _ = scrollbar;
     _ = ScrollViewport;
+    _ = ArrangementView;
     _ = @import("grid.zig");
     _ = menu_highlight;
 }
