@@ -81,3 +81,21 @@ test "streaming decoder enforces dimensions before full raster allocation" {
     try std.testing.expectEqual(@as(isize, raster.len), c.write(fd, &raster, raster.len));
     try std.testing.expectError(error.ImageTooLarge, loader.load(std.mem.sliceTo(&path, 0), false));
 }
+
+test "viewer reads an ordinary BMP and reports the unscaled source dimensions" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const decode = @import("images/decode.zig");
+    var path = "/tmp/rediwm-viewer-bmp-XXXXXX".*;
+    const fd = c.mkstemp(&path);
+    try std.testing.expect(fd >= 0);
+    defer _ = c.close(fd);
+    defer _ = c.unlink(&path);
+    const bytes = @import("images/bmp.zig").testFixture(true);
+    try std.testing.expectEqual(@as(isize, bytes.len), c.write(fd, &bytes, bytes.len));
+    var meta: decode.Meta = .{};
+    const image = try decode.loadWith(std.mem.sliceTo(&path, 0), .{ .box = .{ .w = 2, .h = 1 }, .meta = &meta });
+    defer image.deinit();
+    try std.testing.expectEqual(@as(i32, 3), meta.src_w);
+    try std.testing.expectEqual(@as(i32, 2), meta.src_h);
+    try std.testing.expectEqualSlices(u32, &.{ 0xff808040, 0xff808080 }, image.pixels);
+}

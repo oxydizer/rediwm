@@ -501,6 +501,11 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const test_images_step = b.step("test-images", "Test image viewer geometry and loading");
     test_images_step.dependOn(&run_images_tests.step);
 
+    const bmp_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/images/bmp.zig"), .target = target, .optimize = optimize }) });
+    const run_bmp_tests = b.addRunArtifact(bmp_tests);
+    b.step("test-bmp-decode", "Test native 24-bit BMP decoding").dependOn(&run_bmp_tests.step);
+    test_step.dependOn(&run_bmp_tests.step);
+
     const pdf_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/pdf_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
     inline for (.{ "poppler-glib", "cairo", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| pdf_tests.root_module.linkSystemLibrary(lib, .{});
     const run_pdf_tests = b.addRunArtifact(pdf_tests);

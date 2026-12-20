@@ -707,3 +707,24 @@ test "orientation covers all eight EXIF cases" {
         try std.testing.expectEqualSlices(u32, &want.px, got.pixels);
     }
 }
+
+test "Files generates a bounded ordinary BMP thumbnail with the shared decoder" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const bytes = @import("../images/bmp.zig").testFixture(false);
+    try tmp.dir.writeFile(io, .{ .sub_path = "thumb.bmp", .data = &bytes });
+    const path = try tmp.dir.realPathFileAlloc(io, "thumb.bmp", a);
+    defer a.free(path);
+    var stat: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.stat(path.ptr, &stat));
+    const tile = switch (generate(.{}, path, stat.st_mtim.tv_sec, stat.st_size, false, 2)) {
+        .ok => |decoded| decoded,
+        else => return error.ExpectedDecodedThumbnail,
+    };
+    defer tile.deinit();
+    try std.testing.expectEqual(@as(i32, 2), tile.w);
+    try std.testing.expectEqual(@as(i32, 1), tile.h);
+    try std.testing.expectEqualSlices(u32, &.{ 0xff808040, 0xff808080 }, tile.pixels);
+}
