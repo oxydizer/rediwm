@@ -2,6 +2,7 @@
 //! Pure functions over a path: no globals beyond the allocator, so any thread
 //! may call them (each call owns its own pixbuf loader).
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c_gfx");
 const png = @import("../png.zig");
 const svg = @import("svg_client.zig");
@@ -19,7 +20,7 @@ extern fn g_signal_connect_data(*PixbufLoader, [*:0]const u8, *const fn (*Pixbuf
 /// and SVG decode straight to a fraction of their size; the rest are scaled
 /// once decoded), so a thumbnail never holds the full raster for long.
 pub const Options = struct {
-    /// Process I/O for the isolated SVG decoder; absent keeps the legacy loader.
+    /// Process I/O required for SVG decoding on Linux.
     io: ?std.Io = null,
     /// Fit inside this many pixels; null decodes at full size.
     box: ?Box = null,
@@ -91,10 +92,6 @@ fn plainPng(bytes: []const u8) bool {
 /// The viewer's filmstrip tile fits this box.
 pub const tile_box: Box = .{ .w = 240, .h = 160 };
 
-pub fn load(path: [:0]const u8, thumbnail: bool) !Image {
-    return loadWith(path, .{ .box = if (thumbnail) tile_box else null });
-}
-
 pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     const fd = c.open(path, c.O_RDONLY | c.O_CLOEXEC | c.O_NONBLOCK);
     if (fd < 0) return error.UnsupportedImage;
@@ -102,29 +99,26 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     var stat: c.struct_stat = undefined;
     if (c.fstat(fd, &stat) != 0 or (stat.st_mode & c.S_IFMT) != c.S_IFREG) return error.UnsupportedImage;
     if (stat.st_size <= 0) return error.UnsupportedImage;
-    if (options.io) |io| {
-        if (svg.isSvg(path)) {
-            const box: ?svg.Size = if (options.box) |bounds| block: {
-                if (bounds.w <= 0 or bounds.h <= 0) return error.InvalidImage;
-                break :block .{ .width = @as(u32, @intCast(bounds.w)), .height = @as(u32, @intCast(bounds.h)) };
-            } else null;
-            const limit: usize = @intCast(std.math.clamp(options.max_pixels, 1, 32 * 1024 * 1024));
-            if (svg.load(io, fd, box, limit)) |result| {
-                if (options.meta) |meta| meta.* = .{
-                    .src_w = @intCast(result.header.source.width),
-                    .src_h = @intCast(result.header.source.height),
-                };
-                return .{
-                    .pixels = result.pixels,
-                    .w = @intCast(result.header.raster.width),
-                    .h = @intCast(result.header.raster.height),
-                };
-            } else |err| {
-                // Keep the existing loader during rollout on unsupported
-                // platforms or builds that do not yet ship the helper.
-                if (err != error.Unavailable) return err;
-            }
-        }
+    // Linux ships the isolated SVG decoder. Do not retry an unavailable
+    // worker with a legacy loader in the application process. FreeBSD keeps
+    // its existing decoder until the worker has a qualified sandbox there.
+    if (builtin.os.tag == .linux and svg.isSvg(path)) {
+        const io = options.io orelse return error.Unavailable;
+        const box: ?svg.Size = if (options.box) |bounds| block: {
+            if (bounds.w <= 0 or bounds.h <= 0) return error.InvalidImage;
+            break :block .{ .width = @as(u32, @intCast(bounds.w)), .height = @as(u32, @intCast(bounds.h)) };
+        } else null;
+        const limit: usize = @intCast(std.math.clamp(options.max_pixels, 1, 32 * 1024 * 1024));
+        const result = try svg.load(io, fd, box, limit);
+        if (options.meta) |meta| meta.* = .{
+            .src_w = @intCast(result.header.source.width),
+            .src_h = @intCast(result.header.source.height),
+        };
+        return .{
+            .pixels = result.pixels,
+            .w = @intCast(result.header.raster.width),
+            .h = @intCast(result.header.raster.height),
+        };
     }
     const file_size: usize = @intCast(stat.st_size);
     const map = c.mmap(null, file_size, c.PROT_READ, c.MAP_PRIVATE, fd, 0);

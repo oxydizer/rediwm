@@ -5,7 +5,6 @@ const Stamp = @import("cache.zig").Stamp;
 const decode = @import("decode.zig");
 const a = std.heap.c_allocator;
 pub const Image = decode.Image;
-pub const load = decode.load;
 pub const makeThumbnail = decode.makeThumbnail;
 
 pub const Job = struct { index: usize, thumbnail: bool = false };

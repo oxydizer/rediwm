@@ -36,6 +36,12 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   are allowed. The adapter fits artwork into a centered square and converts
   premultiplied RGBA bytes to native ARGB32 once. SVG text uses bundled
   Manrope so sandboxed clients do not need to scan system fonts.
+  On Linux, Images and Files open regular SVG files and hand the descriptor
+  to the sibling `rediwm-svg-decode` worker. The worker uses a syscall
+  allowlist and returns bounded premultiplied pixels. A missing or unavailable
+  worker does not fall back to GdkPixbuf on Linux. FreeBSD keeps the existing
+  SVG loader until its worker sandbox is qualified; other formats keep their
+  existing decoders on both platforms.
 
 * **The compositor never calls GdkPixbuf.** Current gdk-pixbuf starts a
   sandboxed glycin loader process per decode. Wallpapers (the loader, the
