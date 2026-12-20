@@ -20,6 +20,13 @@ GIF, and TIFF variants also keep the existing loader. The TIFF source
 dimensions in the response reflect orientation, so both callers agree
 on the fit before accepting the pixel buffer.
 
+Still AVIF is opt-in with `REDIWM_IMAGES_NATIVE_AVIF=1`. Only files with
+the `avif` major brand use this route. Metadata, animation, and unsupported
+variants keep the established loader. AVIF uses libavif 1.2 or newer, linked
+only into the helper. HEIC is not dispatched by this worker: the tested
+libde265 plugin tries to create threads from inside image decode, which
+the existing filter does not permit.
+
 Before wiring in another codec:
 
 - Keep the codec library linked to the worker, not to Images or Files.

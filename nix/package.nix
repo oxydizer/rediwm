@@ -36,6 +36,7 @@
   libwebp,
   giflib,
   libtiff,
+  libavif,
   readline,
   libtorrent-rasterbar,
   boost,
@@ -145,6 +146,7 @@ stdenv.mkDerivation {
     libwebp
     giflib
     libtiff
+    libavif
     readline
     libtorrent-rasterbar
     boost

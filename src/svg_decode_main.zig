@@ -4,6 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("platform");
 const svg = @import("ui/svg.zig");
+const avif = @import("images/avif.zig");
 const bmp = @import("images/bmp.zig");
 const gif = @import("images/gif.zig");
 const tiff = @import("images/tiff.zig");
@@ -53,7 +54,7 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     return switch (format) {
         .svg => decodeSvg(input.items, box, limit),
         .webp => decodeWebp(input.items, box, limit),
-        .bmp, .gif, .tiff => decodeRaster(format, input.items, box, limit),
+        .bmp, .gif, .tiff, .avif => decodeRaster(format, input.items, box, limit),
     };
 }
 
@@ -89,6 +90,12 @@ fn decodeRaster(format: wire.Format, input: []const u8, box: ?wire.Size, limit: 
     const h: i32 = if (box) |bounds| @intCast(bounds.height) else 0;
     const budget: i64 = @intCast(limit);
     switch (format) {
+        .avif => {
+            const decoded = avif.load(input, if (box != null) .{ .w = w, .h = h } else null, budget) catch |err| return rasterError(err);
+            const image = decoded orelse return .unsupported_format;
+            defer image.deinit();
+            return emitRaster(image.src_w, image.src_h, image.w, image.h, box, image.pixels);
+        },
         .bmp => {
             const decoded = bmp.load(a, input, if (box != null) .{ .w = w, .h = h } else null, budget) catch |err| return rasterError(err);
             const image = decoded orelse return .unsupported_format;

@@ -126,10 +126,46 @@ def test_rasters(helper):
         print(f"PASS: isolated {kind.upper()} pixels, thumbnail, bounds and fallback")
 
 
+def test_avif(helper):
+    still = base64.b64decode(
+        "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUEAAAGGbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAACxpbG9jAAAAAEQAAAIAAQAAAAEAAAHWAAAAOgACAAAAAQAAAa4AAAAoAAAAQmlpbmYAAAAAAAIAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAABppbmZlAgAAAAACAABhdjAxQWxwaGEAAAAAGmlyZWYAAAAAAAAADmF1eGwAAgABAAEAAADDaXBycAAAAJ1pcGNvAAAAFGlzcGUAAAAAAAAABAAAAAIAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBIAAAAAAAE2NvbHJuY2x4AAEADQAGgAAAAA5waXhpAAAAAAEIAAAADGF2MUOBABwAAAAAOGF1eEMAAAAAdXJuOm1wZWc6bXBlZ0I6Y2ljcDpzeXN0ZW1zOmF1eGlsaWFyeTphbHBoYQAAAAAeaXBtYQAAAAAAAAACAAEEAQKDBAACBAEFhgcAAABqbWRhdBIACgUYBDsKgDIdEABuAR////w/fCc3ssP1d9oCRPE8P19X1fV9ZsASAAoIOAQ7CAhoNIAyLBAAAPzJ+hhP///8N9P1ds9GPMENsWMNtiB2CpM9hP032dYHqurOpce4zyuA"
+    )
+
+    def run(data, width=0, height=0, limit=8):
+        return subprocess.run(
+            [helper, str(width), str(height), str(limit), "avif"],
+            input=data, capture_output=True, timeout=7,
+        )
+
+    full = run(still)
+    assert full.returncode == 0, full
+    assert struct.unpack_from("<4sIIII", full.stdout) == (b"RSV1", 4, 2, 4, 2)
+    red, transparent = struct.unpack_from("=II", full.stdout, 20)
+    assert abs((red >> 24) - 128) <= 1
+    assert 108 <= (red >> 16) & 255 <= 122
+    assert transparent == 0
+    small = run(still, 3, 3)
+    assert small.returncode == 0, small
+    assert struct.unpack_from("<4sIIII", small.stdout) == (b"RSV1", 4, 2, 3, 2)
+    assert len(small.stdout) == 44
+    fallback = run(b"not AVIF")
+    assert fallback.returncode == 5 and not fallback.stdout, fallback
+    limited = run(still, limit=1)
+    assert limited.returncode in (1, 4) and not limited.stdout, limited
+    truncated = run(still[:32])
+    assert truncated.returncode == 1 and not truncated.stdout, truncated
+    print("PASS: isolated AVIF alpha, thumbnail, bounds and fallback")
+
+
 if __name__ == "__main__":
+    if "--avif-only" in sys.argv[2:]:
+        test_avif(sys.argv[1])
+        sys.exit(0)
     if "--raster-only" not in sys.argv[2:]:
         if "--webp-only" not in sys.argv[2:]:
             main(sys.argv[1])
         test_webp(sys.argv[1])
     if "--webp-only" not in sys.argv[2:]:
         test_rasters(sys.argv[1])
+        if "--no-avif" not in sys.argv[2:]:
+            test_avif(sys.argv[1])

@@ -105,6 +105,10 @@ fn workerFormat(fd: c_int, path: []const u8) ?worker.Format {
     if (count >= 4 and (std.mem.eql(u8, header[0..4], "II*\x00") or
         std.mem.eql(u8, header[0..4], "MM\x00*"))) return .tiff;
     if (count >= 2 and std.mem.eql(u8, header[0..2], "BM")) return .bmp;
+    if (count == header.len and std.mem.eql(u8, header[4..12], "ftypavif")) {
+        const opt_in = c.getenv("REDIWM_IMAGES_NATIVE_AVIF");
+        if (opt_in != null and c.strcmp(opt_in, "1") == 0) return .avif;
+    }
     return if (worker.isSvg(path)) .svg else null;
 }
 

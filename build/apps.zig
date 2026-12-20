@@ -165,7 +165,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         });
         image_worker.root_module.addImport("platform", ctx.platform_mod);
         support.linkSvg(image_worker.root_module, ctx.target_svg);
-        inline for (.{ "webp", "gif", "tiff" }, .{ "libwebp", "gif", "libtiff-4" }) |codec, lib| {
+        inline for (.{ "webp", "gif", "tiff", "avif" }, .{ "libwebp", "gif", "libtiff-4", "libavif" }) |codec, lib| {
             image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/" ++ codec ++ "_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
             image_worker.root_module.linkSystemLibrary(lib, .{});
         }
