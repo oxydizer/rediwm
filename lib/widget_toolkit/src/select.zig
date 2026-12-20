@@ -42,8 +42,10 @@ pub const SelectRows = struct {
     pub fn optionAt(self: SelectRows, first_visible: usize, option_count: usize, x: f32, y: f32) ?usize {
         const bounds = self.bounds;
         if (x < bounds.x + self.padding or x >= bounds.x + bounds.w - self.padding) return null;
-        if (y < bounds.y + self.padding or y >= bounds.y + bounds.h - self.padding) return null;
-        const row: usize = @intFromFloat(@floor((y - bounds.y - self.padding) / self.row_height));
+        const top = bounds.y + self.padding;
+        if (y < top or y >= bounds.y + bounds.h - self.padding) return null;
+        // Subtract the same rounded edge that accepted the hit.
+        const row: usize = @intFromFloat(@floor((y - top) / self.row_height));
         if (row >= self.visibleCount() or row >= option_count -| first_visible) return null;
         return first_visible + row;
     }
@@ -82,4 +84,16 @@ test "equal cramped sides keep a padding-only popup below within the root width"
     const rows = SelectRows.place(.{ .x = -2, .y = 0, .w = 80, .h = 40 }, .{ .x = -10, .y = 10, .w = 100, .h = 20 }, 2, .{ .gap = 6, .padding = 5, .row_height = 32 });
     try std.testing.expectEqual(Rect{ .x = -2, .y = 36, .w = 80, .h = 10 }, rows.bounds);
     try std.testing.expectEqual(0, rows.visibleCount());
+}
+
+test "a fractional popup accepts the exact top edge of its first visible row" {
+    const rows: SelectRows = .{
+        .bounds = .{ .x = 10, .y = 27.002, .w = 100, .h = 75 },
+        .padding = 5,
+        .row_height = 32.5,
+    };
+    const top = rows.bounds.y + rows.padding;
+    try std.testing.expectEqual(null, rows.optionAt(3, 5, 20, top - 0.001));
+    try std.testing.expectEqual(@as(?usize, 3), rows.optionAt(3, 5, 20, top));
+    try std.testing.expectEqual(@as(?usize, 4), rows.optionAt(3, 5, 20, top + rows.row_height * 1.5));
 }
