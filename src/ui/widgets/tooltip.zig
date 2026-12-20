@@ -49,30 +49,7 @@ pub fn paint(renderer: *Renderer, box: Rect, lines: []const []const u8, style: L
     }
 }
 
-/// Breaks `text` (a name, so anywhere between characters) into lines that
-/// `measure` says fit in `max_width`. Text past the last line is dropped.
-pub fn wrap(text: []const u8, max_width: f64, lines: [][]const u8, context: anytype, measure: fn (@TypeOf(context), []const u8) f64) [][]const u8 {
-    var count: usize = 0;
-    var start: usize = 0;
-    while (start < text.len and count < lines.len) {
-        var end = nextCharacter(text, start);
-        while (end < text.len) {
-            const next = nextCharacter(text, end);
-            if (measure(context, text[start..next]) > max_width) break;
-            end = next;
-        }
-        lines[count] = text[start..end];
-        count += 1;
-        start = end;
-    }
-    return lines[0..count];
-}
-
-fn nextCharacter(text: []const u8, position: usize) usize {
-    var at = @min(text.len, position + 1);
-    while (at < text.len and text[at] & 0xc0 == 0x80) at += 1;
-    return at;
-}
+pub const wrap = @import("widget_toolkit").tooltip.wrap;
 
 pub const BlurRect = struct { x: i32, y: i32, w: i32, h: i32 };
 

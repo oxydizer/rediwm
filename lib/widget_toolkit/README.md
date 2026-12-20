@@ -59,8 +59,10 @@ visible part of a button in logical pixels. A fully clipped button returns
 infinite distance. Coordinates stay relative to the original box.
 
 `tooltip.Metrics` sizes a card from measured text width and line count. The
-host supplies padding, line height, and rounding slack, wraps text using
-`textWidth`, and paints each line in its `lineRect`.
+host supplies padding, line height, and rounding slack. Pass `textWidth`,
+line storage, and a measurement callback to `tooltip.wrap` for names that
+can break between UTF-8 code points. Each line borrows the original text.
+Paint each line in its `lineRect`.
 
 `ScrollViewport` clamps an offset and reveals a content-relative interval.
 The host owns the offset, input routing, and animation.
