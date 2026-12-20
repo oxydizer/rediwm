@@ -219,6 +219,15 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     send(geometry, "r")
     expect(geometry, "reset")
     check(path, transformed=(320, 0))
+    send(geometry, "p")
+    expect(geometry, "popup")
+    check(path, tree=("BG", "R"))
+    # The visible window stays at the origin as its top margin changes.
+    # The green popup stays anchored to the visible top right corner.
+    for rows in (("RG",), ("BG", "R")):
+        send(geometry, "g")
+        expect(geometry, "geometry")
+        check(path, tree=rows)
     send(geometry, "d")
     assert geometry.wait(timeout=5) == 0
     check(path, disconnect=True)

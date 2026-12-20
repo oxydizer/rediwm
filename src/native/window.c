@@ -82,6 +82,9 @@ void window_geometry(struct wl_client *client, struct wl_resource *resource,
   struct surface *surface = wl_resource_get_user_data(resource);
   if (width <= 0 || height <= 0)
     return wl_resource_post_error(resource, XDG_SURFACE_ERROR_INVALID_SIZE, "empty window geometry");
+  struct rediwm_snap previous = surface->pending_window.geometry;
+  surface->geometry_dirty |= previous.x != x || previous.y != y ||
+                             previous.width != width || previous.height != height;
   surface->pending_window.geometry = (struct rediwm_snap){x, y, width, height};
 }
 
@@ -93,12 +96,30 @@ struct rediwm_snap window_bounds(struct surface *surface) {
   return box;
 }
 
+static void shift_origin(struct surface *surface, int64_t dx, int64_t dy) {
+  struct rediwm_node *node = &surface->tree->node;
+  rediwm_node_set_position(node, rediwm_node_coordinate(node->x + dx), rediwm_node_coordinate(node->y + dy));
+}
+
 void window_apply(struct surface *surface, struct update *update) {
+  const struct rediwm_snap previous = surface->window.geometry;
   // Retain the last applied mode across ordinary commits without an ack.
   if (!update->window.ack.serial) update->window.ack.state = surface->window.ack.state;
   surface->window = update->window;
   const struct window_configure *ack = &update->window.ack;
-  if (!update->image || !ack->box.width) return;
+  if (!update->image) return;
+  int64_t dx = (int64_t)surface->window.geometry.x - previous.x;
+  int64_t dy = (int64_t)surface->window.geometry.y - previous.y;
+  if (dx || dy) {
+    // Popup coordinates are relative to the visible window, but their
+    // scene nodes are relative to the parent surface's buffer origin.
+    struct popup *popup;
+    wl_list_for_each(popup, &surface->server->popups, link)
+      if (popup->parent == surface) shift_origin(wl_resource_get_user_data(popup->resource), dx, dy);
+    // A sized configure below already places the visible window explicitly.
+    if (!ack->box.width && (surface->map_id || surface->popup.parent)) shift_origin(surface, -dx, -dy);
+  }
+  if (!ack->box.width) return;
   if (!ack->state && !ack->edges && !surface->maximized && !surface->fullscreen)
     surface->restore = (struct rediwm_snap){0};
   struct rediwm_snap actual = window_bounds(surface);

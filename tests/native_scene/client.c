@@ -188,8 +188,57 @@ static void wait_frames(struct client *client, struct wl_display *display) {
   assert(client->frames == client->expected_frames);
 }
 
+static void popup_configure(void *data, struct xdg_surface *role, uint32_t serial) {
+  xdg_surface_ack_configure(role, serial);
+}
+
+static int margin_commands(struct client *client, struct wl_display *display,
+                            struct wl_surface *surface, struct xdg_surface *role) {
+  assert(getchar() == 'p');
+  static const struct xdg_surface_listener listener = {.configure = popup_configure};
+  struct wl_surface *child = wl_compositor_create_surface(client->compositor);
+  struct xdg_surface *child_role = xdg_wm_base_get_xdg_surface(client->shell, child);
+  xdg_surface_add_listener(child_role, &listener, NULL);
+  struct xdg_positioner *position = xdg_wm_base_create_positioner(client->shell);
+  xdg_positioner_set_size(position, 1, 1);
+  xdg_positioner_set_anchor_rect(position, 0, 0, 1, 1);
+  xdg_positioner_set_anchor(position, XDG_POSITIONER_ANCHOR_TOP_RIGHT);
+  xdg_positioner_set_gravity(position, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+  struct xdg_popup *popup = xdg_surface_get_popup(child_role, role, position);
+  xdg_positioner_destroy(position);
+  wl_surface_commit(child);
+  assert(wl_display_roundtrip(display) >= 0);
+  // Commit the ack before the first buffer. The popup still belongs at (1, 0).
+  wl_surface_commit(child);
+  const uint32_t green = 0xff00ff00;
+  struct wl_shm_pool *pool = pool_from_pixels(client, &green, sizeof green);
+  struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, 1, 1, sizeof green, WL_SHM_FORMAT_XRGB8888);
+  wl_shm_pool_destroy(pool);
+  wl_surface_attach(child, buffer, 0, 0);
+  wl_surface_commit(child);
+  assert(wl_display_roundtrip(display) >= 0);
+  puts("popup");
+  fflush(stdout);
+
+  // Treat the top row as a decoration margin, then remove the margin.
+  for (int margin = 1; margin >= 0; margin--) {
+    assert(getchar() == 'g');
+    xdg_surface_set_window_geometry(role, 0, margin, 1, 2 - margin);
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0);
+    puts("geometry");
+    fflush(stdout);
+  }
+  int command = getchar();
+  wl_buffer_destroy(buffer);
+  xdg_popup_destroy(popup);
+  xdg_surface_destroy(child_role);
+  wl_surface_destroy(child);
+  return command;
+}
+
 static int geometry_commands(struct client *client, struct wl_display *display,
-                             struct wl_surface *surface, int command) {
+                             struct wl_surface *surface, struct xdg_surface *role, int command) {
   assert(client->viewporter);
   struct wp_viewport *viewport = wp_viewporter_get_viewport(client->viewporter, surface);
   wp_viewporter_destroy(client->viewporter);
@@ -219,7 +268,7 @@ static int geometry_commands(struct client *client, struct wl_display *display,
     assert(wl_display_roundtrip(display) >= 0);
     puts("reset");
     fflush(stdout);
-    command = getchar();
+    return margin_commands(client, display, surface, role);
   }
   return command;
 }
@@ -448,7 +497,7 @@ int main(int argc, char **argv) {
     }
     int command = frame_commands(&client, display, surface, &frame);
     if (command == 'p') command = patch_commands(&client, display, surface, role, pool);
-    if (client.geometry) command = geometry_commands(&client, display, surface, command);
+    if (client.geometry) command = geometry_commands(&client, display, surface, role, command);
     if (command == 'd') {
       // Exit with live resources and an uncommitted frame request.
       wl_surface_frame(surface);

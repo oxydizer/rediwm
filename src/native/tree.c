@@ -366,7 +366,9 @@ void tree_commit(struct surface *surface, bool dirty) {
   update->window = surface->pending_window;
   update->xserial = surface->pending_xserial;
   surface->pending_xserial = 0;
-  surface->pending_window.ack = (struct window_configure){0};
+  // A client may acknowledge the initial configure in a bufferless commit.
+  // Keep its placement until a buffer can use it or a newer ack replaces it.
+  if (surface->latest) surface->pending_window.ack = (struct window_configure){0};
   update->attached = surface->attached;
   update->dx = surface->dx;
   update->dy = surface->dy;
