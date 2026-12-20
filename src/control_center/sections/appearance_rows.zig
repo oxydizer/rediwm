@@ -517,7 +517,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
     };
     const prefs = out.cc.server.config.compositor.buttonUnderglow();
     out.button_underglow_row_children = .{
-        labelWidget(i18n.tr("Button underglow")),
+        labelWidget(i18n.tr("Underglow")),
         .{ .name = "button_underglow_enabled", .kind = .{ .toggle = .{
             .on = prefs.enabled,
             .owner = out,

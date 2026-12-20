@@ -530,6 +530,11 @@ pub fn paintSelect(widget: *const Widget, data: layout.SelectData, renderer: *Re
     const h = widget.computed_height;
     renderer.maskProjection(x, y, w, h, palette.radius);
     renderer.fillRect(x, y, w, h, .{ .relief = if (data.disabled) .flat else if (data.open) palette.button_pressed_relief else palette.select_relief, .color = if (hovered and !data.disabled) palette.surface_hover else palette.surface, .radius = palette.radius, .border_width = 1, .border_color = if (focused or data.open) palette.accent else if (hovered and !data.disabled) palette.border_hover else palette.border });
+    @import("widgets/button_underglow.zig").paintInteractive(renderer, .{ .x = x, .y = y, .w = w, .h = h }, palette.radius, &palette, .{
+        .disabled = data.disabled,
+        .hovered = hovered,
+        .focused = focused,
+    });
     const valid = if (data.selected) |i| i < data.labels.len else false;
     const icon_width: f32 = if (valid and data.selected.? < data.icons.len) 24 else 0;
     if (icon_width > 0) renderer.drawIcon(x + 12, y + (h - 16) / 2, 16, 16, .{ .id = data.icons[data.selected.?], .color = if (data.disabled) palette.faint else palette.dim });
@@ -568,4 +573,41 @@ pub fn paintOverlays(widget: *const Widget, r: *Renderer) void {
         paintSelectPopupProximity(widget, r);
     }
     for (widget.children) |*child| paintOverlays(child, r);
+}
+
+test "dropdown underglow is opt-in, responds to input, and excludes disabled controls" {
+    const saved = theme.button_underglow;
+    defer theme.button_underglow = saved;
+    const previous_dispatcher = ui_input.active_dispatcher;
+    defer ui_input.active_dispatcher = previous_dispatcher;
+    var widget: Widget = .{ .kind = .{ .select = .{ .labels = &.{}, .placeholder = "" } } };
+    widget.computed_x = 12;
+    widget.computed_y = 8;
+    widget.computed_width = 76;
+    widget.computed_height = 28;
+    var dispatcher: ui_input.Dispatcher = .{};
+    ui_input.active_dispatcher = &dispatcher;
+
+    const cases = [_]struct { enabled: bool, hover: bool = false, focus: bool = false, disabled: bool = false, keyboard: bool = true, visible: bool = false }{
+        .{ .enabled = false, .hover = true },
+        .{ .enabled = true },
+        .{ .enabled = true, .hover = true, .visible = true },
+        .{ .enabled = true, .focus = true, .visible = true },
+        .{ .enabled = true, .focus = true, .keyboard = false },
+        .{ .enabled = true, .hover = true, .focus = true, .disabled = true },
+    };
+    for (cases) |case| {
+        theme.button_underglow = .{ .enabled = case.enabled, .style = .rainbow };
+        widget.kind.select.disabled = case.disabled;
+        dispatcher.hovered = if (case.hover) &widget else null;
+        dispatcher.focused = if (case.focus) &widget else null;
+        var pixels: [125 * 64]u32 = @splat(0);
+        var renderer = Renderer.init(&pixels, 125, 64, 1.25);
+        renderer.keyboard_focus_active = case.keyboard;
+        paintSelect(&widget, widget.kind.select, &renderer);
+
+        // Below the trigger, not on the fill, border, text or chevron.
+        try std.testing.expectEqual(case.visible, pixels[47 * 125 + 62] >> 24 > 0);
+        if (case.visible) try std.testing.expect(widget.paintBounds().h >= 28 + 8);
+    }
 }

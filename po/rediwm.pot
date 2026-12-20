@@ -1300,10 +1300,6 @@ msgstr ""
 msgid "Button"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Button underglow"
-msgstr ""
-
 #: src/control_center/sections/appearance_rows.zig
 msgid "Buttons"
 msgstr ""
@@ -10871,6 +10867,10 @@ msgstr ""
 
 #: src/control_center/sections/default_apps.zig
 msgid "Unavailable: {name}"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Underglow"
 msgstr ""
 
 #: src/control_center/search_index.zig

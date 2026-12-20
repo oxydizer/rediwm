@@ -1,4 +1,4 @@
-//! Stationary light at the foot of a shared button. The host's renderer
+//! Stationary light at the foot of a shared control. The host's renderer
 //! supplies clipping, palette, and device scale. Nothing owns a timer.
 const std = @import("std");
 const theme = @import("../theme.zig");
@@ -6,7 +6,7 @@ const paint_mod = @import("../paint.zig");
 const Renderer = paint_mod.Renderer;
 const Rect = paint_mod.ClipRect;
 
-/// Logical pixels outside the button; also used for retained paint damage.
+/// Logical pixels outside the control; also used for retained paint damage.
 pub const reach: f32 = 8;
 const inner_reach: f32 = 3;
 
@@ -36,6 +36,21 @@ fn color(palette: *const theme.Theme, style: theme.ButtonUnderglowStyle, t: f32)
             break :blk paint_mod.lerp4(stops[before], stops[after], index - @as(f32, @floatFromInt(before)));
         },
     };
+}
+
+pub const Interaction = struct {
+    disabled: bool = false,
+    hovered: bool = false,
+    pressed: bool = false,
+    focused: bool = false,
+};
+
+pub fn paintInteractive(renderer: *Renderer, box: Rect, radius: f32, palette: *const theme.Theme, state: Interaction) void {
+    const preference = theme.button_underglow;
+    if (!preference.enabled or state.disabled or
+        !(state.hovered or state.pressed or (state.focused and renderer.keyboard_focus_active))) return;
+    const strength: f32 = if (state.pressed) 0.72 else if (state.hovered) 1 else 0.8;
+    paint(renderer, box, radius, palette, preference.style, strength);
 }
 
 pub fn paint(renderer: *Renderer, box: Rect, radius: f32, palette: *const theme.Theme, style: theme.ButtonUnderglowStyle, strength: f32) void {

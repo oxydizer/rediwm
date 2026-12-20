@@ -199,9 +199,9 @@ For any code that turns key presses into text, here or in an app client.
   `window_text_input.zig` does all of this for an App with `composition`
   (RediTerm, `tests/terminal_ime.py`).
 
-* **Button underglow** is a separate, default-off Appearance preference. The
-  shared button painter applies the local palette to a static falloff on
-  hover, press or keyboard focus. Tight Cairo layers show the inner rim;
-  full canvases also show the soft exterior band. Widget and hand-laid
-  button damage includes that band's reach, without expanding hit areas.
-  Neither Rainbow nor any other style requests animation frames.
+* **Underglow** is a separate, default-off Appearance preference. Shared
+  buttons and dropdown triggers apply the local palette on hover or keyboard
+  focus (buttons also show it while pressed). Dropdown menu rows keep their
+  own highlight. Tight Cairo layers show the inner rim; full canvases also
+  show the exterior band. Paint bounds include the band's reach without
+  expanding hit areas. No style requests animation frames.
