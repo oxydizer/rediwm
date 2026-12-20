@@ -109,6 +109,7 @@ pub fn sortSources(sources: []SourceIdent) void {
 
 pub fn statPath(io: Io, path: []const u8) ?SourceIdent {
     const stat = Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    if (stat.kind != .file) return null;
     const ns = stat.mtime.nanoseconds;
     return .{
         .path = path,

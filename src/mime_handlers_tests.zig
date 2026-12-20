@@ -20,7 +20,8 @@ test "native preferences skip masked defaults and preserve unrelated association
     const launcher = "[Desktop Entry]\nType=Application\nName=Example\nExec=/bin/true %F\nMimeType=text/plain;\n";
     try tmp.dir.writeFile(io, .{ .sub_path = "user/applications/masked.desktop", .data = launcher ++ "Hidden=true\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "system/applications/masked.desktop", .data = launcher });
-    try tmp.dir.writeFile(io, .{ .sub_path = "system/applications/editor.desktop", .data = launcher });
+    try tmp.dir.writeFile(io, .{ .sub_path = "exported.desktop", .data = launcher });
+    try tmp.dir.symLink(io, "../../exported.desktop", "system/applications/editor.desktop", .{});
     try tmp.dir.writeFile(io, .{ .sub_path = "system/applications/other.desktop", .data = launcher });
     try tmp.dir.writeFile(io, .{ .sub_path = "mimeapps.list", .data = "[Default Applications]\ntext/plain=masked.desktop;editor.desktop;\nimage/png=viewer.desktop;\n[Removed Associations]\ntext/plain=other.desktop;\n" });
     const catalog = try handlers.Catalog.load(a, io, env);
