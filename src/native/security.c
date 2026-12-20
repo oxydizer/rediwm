@@ -86,7 +86,11 @@ static int accept_client(int fd, uint32_t mask, void *data) {
   struct context *context = data;
   // Give closure priority if both descriptors became ready together.
   struct pollfd end = {.fd = context->close_fd};
-  if ((mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) || poll(&end, 1, 0) != 0) {
+  int ready;
+  do {
+    ready = poll(&end, 1, 0);
+  } while (ready < 0 && errno == EINTR);
+  if ((mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) || ready != 0) {
     retire(context);
     return 0;
   }

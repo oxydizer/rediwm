@@ -1,19 +1,7 @@
-// The compositor's own scene nodes (stage 7 of the scene-graph work).
-//
-// What wlr_scene gave the compositor as a data model (and the compositor no longer links
-// it): a tree of nodes with a
-// position, an enabled flag and an owner pointer, whose leaves are buffers or
-// rectangles. It does no drawing, damage or picking here; the projection resolves
-// the tree into items and the output pass draws them. Every mutator that can change
-// what the tree shows reports it through the scene's `changed` hook, which asks for
-// a frame; the projection then finds what moved by comparing items, as it does for
-// the world today.
-//
-// Field names follow wlr_scene on purpose: the projection and the pass read the
-// same members under the same names, and the Zig wrapper keeps wlr_scene's method
-// names, so a call site changes by type, not by shape.
-//
-// Single-threaded, like the rest of the compositor.
+// Single-threaded scene tree. Keep node layouts in sync with node.zig.
+// Every mutation that can affect visible content must notify the scene's
+// changed hook so the owner can schedule a frame. Projection resolves the
+// tree into items for the output pass to draw.
 #pragma once
 #include <limits.h>
 #include <pixman.h>
