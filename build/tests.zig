@@ -496,6 +496,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
 
     const images_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/images_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
     inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| images_tests.root_module.linkSystemLibrary(lib, .{});
+    support.addGifCodec(b, images_tests.root_module);
     const run_images_tests = b.addRunArtifact(images_tests);
     test_step.dependOn(&run_images_tests.step);
     const test_images_step = b.step("test-images", "Test image viewer geometry and loading");
@@ -516,6 +517,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     files_tests.root_module.addImport("c_archive", ctx.c.archive);
     files_tests.root_module.addImport("dbus", dbus_mod);
     addThumbCodec(b, files_tests.root_module);
+    support.addGifCodec(b, files_tests.root_module);
     addVolumes(b, files_tests.root_module);
     addPlayerLink(b, files_tests.root_module);
     addFilesTerminal(b, files_tests.root_module, true);
