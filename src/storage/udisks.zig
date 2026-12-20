@@ -169,6 +169,10 @@ pub const Cache = struct {
         while (names.offset < names.bytes.len) {
             const name = try names.string();
             if (equal(name, filesystem)) {
+                // A replacement filesystem on the same block object must
+                // invalidate commands queued for its predecessor.
+                self.incarnation = try std.math.add(u64, self.incarnation, 1);
+                item.data.object_incarnation = self.incarnation;
                 item.has_filesystem = false;
                 item.data.mount_state = 0;
                 copy(&item.data.mount, "");

@@ -77,8 +77,8 @@ pub const Monitor = struct {
     timer: *wl.EventSource = undefined,
     scheduled: bool = false,
     loading: bool = true,
-    snapshot_serial: u32 = 0,
     quit: bool = false,
+    const Snapshot = struct { monitor: *Monitor, generation: u64 };
 
     fn lock(self: *Monitor) void {
         self.mutex.lockUncancelable(io.io());
@@ -166,7 +166,18 @@ pub const Monitor = struct {
         var body = wire.Writer{ .allocator = a };
         defer body.deinit();
         try body.string(ud.service);
-        _ = try conn.call(bus, dbus.connection.bus_path, bus, "GetNameOwner", "s", &body, self, ownerReply, 5000);
+        // Asking the bus to start UDisks also covers installations where it
+        // activates on demand. The owner signal may arrive before the reply.
+        try body.uint32(0);
+        _ = try conn.call(bus, dbus.connection.bus_path, bus, "StartServiceByName", "su", &body, self, started, 25000);
+    }
+    fn started(ptr: ?*anyopaque, conn: *Connection, _: Connection.Failure!wire.Message) void {
+        const self = from(ptr);
+        if (self.cache.generation != 0 or conn.closed) return;
+        var body = wire.Writer{ .allocator = a };
+        defer body.deinit();
+        body.string(ud.service) catch return self.offline();
+        _ = conn.call(bus, dbus.connection.bus_path, bus, "GetNameOwner", "s", &body, self, ownerReply, 5000) catch self.offline();
     }
     fn ownerReply(ptr: ?*anyopaque, conn: *Connection, result: Connection.Failure!wire.Message) void {
         const self = from(ptr);
@@ -178,7 +189,7 @@ pub const Monitor = struct {
     }
     fn offline(self: *Monitor) void {
         self.cache.clear();
-        self.snapshot_serial = 0;
+
         self.loading = false;
         self.owner[0] = 0;
         _ = self.publish();
@@ -192,15 +203,19 @@ pub const Monitor = struct {
         self.loading = true;
         _ = self.publish();
         const body = wire.Writer{ .allocator = a };
-        self.snapshot_serial = conn.call(name, ud.root, ud.manager, "GetManagedObjects", "", &body, self, snapshot, 25000) catch return self.offline();
-    }
-    fn snapshot(ptr: ?*anyopaque, _: *Connection, result: Connection.Failure!wire.Message) void {
-        const self = from(ptr);
-        const msg = result catch {
-            if (self.loading and self.connection != null) self.offline();
-            return;
+        const request = a.create(Snapshot) catch return self.offline();
+        request.* = .{ .monitor = self, .generation = self.cache.generation };
+        _ = conn.call(name, ud.root, ud.manager, "GetManagedObjects", "", &body, request, snapshot, 25000) catch {
+            a.destroy(request);
+            self.offline();
         };
-        if (msg.headers.reply_serial != self.snapshot_serial) return;
+    }
+    fn snapshot(ptr: ?*anyopaque, conn: *Connection, result: Connection.Failure!wire.Message) void {
+        const request: *Snapshot = @ptrCast(@alignCast(ptr.?));
+        defer a.destroy(request);
+        const self = request.monitor;
+        if (conn.closed or request.generation != self.cache.generation) return;
+        const msg = result catch return self.offline();
         if (msg.kind != .method_return or !ud.equal(msg.headers.sender orelse "", ud.text(&self.owner)) or !ud.equal(msg.headers.signature, "a{oa{sa{sv}}}")) return self.offline();
         var reader = msg.body;
         self.cache.snapshot(&reader) catch return self.offline();
