@@ -81,3 +81,22 @@ test "streaming decoder enforces dimensions before full raster allocation" {
     try std.testing.expectEqual(@as(isize, raster.len), c.write(fd, &raster, raster.len));
     try std.testing.expectError(error.ImageTooLarge, loader.load(std.mem.sliceTo(&path, 0), false));
 }
+
+test "viewer opens still WebP and keeps original dimensions for filmstrip scaling" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const decode = @import("images/decode.zig");
+    var path = "/tmp/rediwm-viewer-webp-XXXXXX".*;
+    const fd = c.mkstemp(&path);
+    try std.testing.expect(fd >= 0);
+    defer _ = c.close(fd);
+    defer _ = c.unlink(&path);
+    const bytes = &@import("images/webp.zig").test_still;
+    try std.testing.expectEqual(@as(isize, bytes.len), c.write(fd, bytes, bytes.len));
+    var meta: decode.Meta = .{};
+    const image = try decode.loadWith(std.mem.sliceTo(&path, 0), .{ .box = .{ .w = 2, .h = 2 }, .meta = &meta });
+    defer image.deinit();
+    try std.testing.expectEqual(@as(i32, 2), image.w);
+    try std.testing.expectEqual(@as(i32, 1), image.h);
+    try std.testing.expectEqual(@as(i32, 4), meta.src_w);
+    try std.testing.expectEqual(@as(i32, 2), meta.src_h);
+}

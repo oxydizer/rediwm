@@ -1,9 +1,10 @@
-//! GdkPixbuf-backed image decoding shared by the viewer and Files' thumbnails.
+//! Image decoding shared by the viewer and Files' thumbnails.
 //! Pure functions over a path: no globals beyond the allocator, so any thread
 //! may call them (each call owns its own pixbuf loader).
 const std = @import("std");
 const c = @import("c_gfx");
 const png = @import("../png.zig");
+const webp = @import("webp.zig");
 const a = std.heap.c_allocator;
 const Pixbuf = opaque {};
 const GError = opaque {};
@@ -105,6 +106,14 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     defer _ = c.munmap(map, file_size);
     const data: [*]const u8 = @ptrCast(map);
     const bytes = data[0..file_size];
+
+    if (@import("builtin").os.tag == .linux) {
+        const webp_box: ?webp.Box = if (options.box) |box| .{ .w = box.w, .h = box.h } else null;
+        if (try webp.load(bytes, webp_box, options.max_pixels)) |image| {
+            if (options.meta) |meta| meta.* = .{ .src_w = image.src_w, .src_h = image.src_h };
+            return .{ .pixels = image.pixels, .w = image.w, .h = image.h };
+        }
+    }
 
     // Try fast native Zig decoder for PNG truecolor images
     if (options.box == null and plainPng(bytes)) {
@@ -262,4 +271,3 @@ fn lerpPixel(first: u32, second: u32, w: u32) u32 {
     const b = ((first & 0xff) * inv_w + (second & 0xff) * w + 128) >> 8;
     return (@as(u32, @intCast(a_val)) << 24) | (@as(u32, @intCast(r)) << 16) | (@as(u32, @intCast(g)) << 8) | @as(u32, @intCast(b));
 }
-
