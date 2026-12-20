@@ -2,6 +2,7 @@ const std = @import("std");
 const kit = @import("app_kit");
 const c = kit.c;
 const model = @import("model.zig");
+const HexEdit = @import("hex.zig").HexEdit;
 const portal = @import("chooser.zig");
 const bus = @import("dbus");
 const png = @import("png.zig");
@@ -32,10 +33,14 @@ pub const App = struct {
     chooser: ?portal.Chooser = null,
     tool: view.Tool = .pencil,
     color: u32 = view.swatches[0],
+    hex_edit: ?HexEdit = null,
+    clipboard_revision: u64 = 0,
+    paste_requested: bool = false,
     x: f64 = -1,
     y: f64 = -1,
     drag: enum { none, stroke, size, opacity, red, green, blue } = .none,
     pressed: ?view.Button = null,
+    file_menu: ?view.Button = null,
     status: [160]u8 = undefined,
     status_len: usize = 0,
 
@@ -60,8 +65,17 @@ pub const App = struct {
 
     pub fn setSuspended(self: *App, suspended: bool) void {
         self.suspended = suspended;
-        if (suspended) self.cancelDrag();
+        if (suspended) {
+            self.hex_edit = null;
+            self.file_menu = null;
+            self.cancelDrag();
+        }
         self.dirty = true;
+    }
+
+    pub fn keyboardLeave(self: *App) void {
+        self.hex_edit = null;
+        self.file_menu = null;
     }
 
     pub fn resize(self: *App, width: i32, height: i32) void {
@@ -86,8 +100,10 @@ pub const App = struct {
 
     pub fn cursorName(self: *App) [*:0]const u8 {
         const l = self.geometry();
+        if (self.file_menu != null) return if (l.buttonAt(self.x, self.y, true) != null) "pointer" else "default";
+        if (l.hexField().contains(self.x, self.y)) return "text";
         if (l.canvas.contains(self.x, self.y)) return "crosshair";
-        if (l.buttonAt(self.x, self.y) != null or l.swatchAt(self.x, self.y) != null or
+        if (l.buttonAt(self.x, self.y, false) != null or l.swatchAt(self.x, self.y) != null or
             l.size.contains(self.x, self.y) or l.opacity.contains(self.x, self.y)) return "pointer";
         for (0..3) |i| if (l.channel(i).contains(self.x, self.y)) return "pointer";
         return "default";
@@ -106,7 +122,12 @@ pub const App = struct {
     pub fn handleMotion(self: *App, x: f64, y: f64) void {
         self.x = x;
         self.y = y;
-        self.updateDrag(self.geometry());
+        const l = self.geometry();
+        if (self.file_menu != null) {
+            if (l.buttonAt(x, y, true)) |item| {
+                if (item == .open or item == .save) self.file_menu = item;
+            }
+        } else self.updateDrag(l);
         self.dirty = true;
     }
 
@@ -137,18 +158,35 @@ pub const App = struct {
         if (code != 0x110) return;
         const l = self.geometry();
         self.dirty = true;
+        const button_at_pointer = l.buttonAt(self.x, self.y, self.file_menu != null);
         if (!down) {
             if (self.drag == .stroke) self.canvas.endStroke();
             self.drag = .none;
             if (self.pressed) |button| {
-                if (l.buttonAt(self.x, self.y) == button) self.activate(button);
+                if (button_at_pointer == button) self.activate(button);
             }
             self.pressed = null;
             return;
         }
-        if (l.buttonAt(self.x, self.y)) |button| {
+        if (self.file_menu != null and button_at_pointer == null) {
+            self.file_menu = null;
+            self.pressed = null;
+            return;
+        }
+        if (self.file_menu == null and l.hexField().contains(self.x, self.y)) {
+            var edit: HexEdit = .{};
+            const initial = std.fmt.bufPrint(&edit.bytes, "#{X:0>6}", .{self.color & 0xffffff}) catch unreachable;
+            edit.len = initial.len;
+            edit.cursor = initial.len;
+            self.hex_edit = edit;
+            self.pressed = null;
+            return;
+        }
+        self.hex_edit = null;
+        if (button_at_pointer) |button| {
             if ((button == .undo and !self.canvas.canUndo()) or
-                (button == .redo and !self.canvas.canRedo())) return;
+                (button == .redo and !self.canvas.canRedo()) or
+                (button == .file_menu and self.chooser != null)) return;
             self.pressed = button;
             return;
         }
@@ -185,6 +223,9 @@ pub const App = struct {
 
     fn activate(self: *App, button: view.Button) void {
         switch (button) {
+            .file_menu => if (self.chooser == null) {
+                self.file_menu = if (self.file_menu == null) .open else null;
+            },
             .pencil => self.tool = .pencil,
             .eraser => self.tool = .eraser,
             .picker => self.tool = .picker,
@@ -196,8 +237,26 @@ pub const App = struct {
         self.dirty = true;
     }
 
-    pub fn handleKey(self: *App, symbol: u32, _: []const u8) void {
+    pub fn handleKey(self: *App, symbol: u32, utf8: []const u8) void {
         if (!self.focused or self.alt or self.drag != .none) return;
+        if (self.hex_edit != null) {
+            self.handleHexKey(symbol, utf8);
+            return;
+        }
+        if (self.file_menu) |selected| {
+            self.dirty = true;
+            switch (symbol) {
+                c.XKB_KEY_Escape, c.XKB_KEY_F10 => self.file_menu = null,
+                c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Tab => self.file_menu = if (selected == .open) .save else .open,
+                c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_space => self.activate(selected),
+                else => {},
+            }
+            if (!self.ctrl or symbol == c.XKB_KEY_F10) return;
+        }
+        if (symbol == c.XKB_KEY_F10) {
+            self.activate(.file_menu);
+            return;
+        }
         if (self.ctrl) {
             switch (symbol) {
                 c.XKB_KEY_z, c.XKB_KEY_Z => self.activate(if (self.shift) .redo else .undo),
@@ -221,6 +280,60 @@ pub const App = struct {
         }
     }
 
+    fn handleHexKey(self: *App, symbol: u32, utf8: []const u8) void {
+        const edit = if (self.hex_edit) |*value| value else return;
+        self.dirty = true;
+        if (self.ctrl) {
+            switch (symbol) {
+                c.XKB_KEY_a, c.XKB_KEY_A => edit.select_all = true,
+                c.XKB_KEY_v, c.XKB_KEY_V => self.paste_requested = true,
+                else => {},
+            }
+            return;
+        }
+        switch (symbol) {
+            c.XKB_KEY_Escape => self.hex_edit = null,
+            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
+                self.color = edit.color() catch {
+                    edit.invalid = true;
+                    return;
+                };
+                self.hex_edit = null;
+            },
+            c.XKB_KEY_BackSpace, c.XKB_KEY_Delete => {
+                if (edit.select_all) {
+                    edit.len = 0;
+                    edit.cursor = 0;
+                } else if (symbol == c.XKB_KEY_BackSpace and edit.cursor > 0) {
+                    edit.cursor -= 1;
+                    edit.erase(edit.cursor);
+                } else if (symbol == c.XKB_KEY_Delete) edit.erase(edit.cursor);
+                edit.select_all = false;
+                edit.invalid = false;
+            },
+            c.XKB_KEY_Left, c.XKB_KEY_Home => {
+                edit.cursor = if (edit.select_all or symbol == c.XKB_KEY_Home) 0 else edit.cursor -| 1;
+                edit.select_all = false;
+            },
+            c.XKB_KEY_Right, c.XKB_KEY_End => {
+                edit.cursor = if (edit.select_all or symbol == c.XKB_KEY_End) edit.len else @min(edit.len, edit.cursor + 1);
+                edit.select_all = false;
+            },
+            else => edit.insert(utf8),
+        }
+    }
+
+    pub fn clipboardText(_: *App) []const u8 {
+        return "";
+    }
+
+    pub fn pasteText(self: *App, text: []const u8) void {
+        if (self.hex_edit) |*edit| {
+            edit.insert(std.mem.trim(u8, text, " \t\r\n"));
+            self.dirty = true;
+        }
+    }
+
     pub fn keyRepeats(_: *App, _: u32, _: []const u8) bool {
         return false;
     }
@@ -229,7 +342,8 @@ pub const App = struct {
         const inspection = kit.ui.client_inspection;
         const title: f64 = @floatFromInt(titlebar_height);
         const l = self.geometry();
-        const controls = try arena.alloc(inspection.Control, 1 + view.buttons.len + 5 + view.swatches.len);
+        const regular_controls = 1 + view.buttons.len + 6 + view.swatches.len;
+        const controls = try arena.alloc(inspection.Control, regular_controls + if (self.file_menu == null) @as(usize, 0) else view.file_items.len);
         controls[0] = .{ .id = "canvas", .rect = inspectRect(l.canvas, title) };
         for (view.buttons, 1..) |button, i| controls[i] = .{
             .id = @tagName(button),
@@ -237,7 +351,7 @@ pub const App = struct {
             .enabled = switch (button) {
                 .undo => self.canvas.canUndo(),
                 .redo => self.canvas.canRedo(),
-                .open, .save => self.chooser == null,
+                .file_menu => self.chooser == null,
                 else => true,
             },
         };
@@ -251,6 +365,10 @@ pub const App = struct {
         for (0..view.swatches.len) |i| controls[start + 5 + i] = .{
             .id = try std.fmt.allocPrint(arena, "swatch_{d}", .{i}),
             .rect = inspectRect(l.swatch(i), title),
+        };
+        controls[regular_controls - 1] = .{ .id = "hex_color", .rect = inspectRect(l.hexField(), title) };
+        if (self.file_menu != null) for (view.file_items, controls[regular_controls..]) |item, *control| {
+            control.* = .{ .id = @tagName(item), .rect = inspectRect(l.button(item), title) };
         };
         return .{
             .width = self.w,
@@ -279,6 +397,7 @@ pub const App = struct {
     }
 
     fn choose(self: *App, kind: portal.Kind) void {
+        self.file_menu = null;
         if (self.chooser != null) return;
         if (self.session_bus.len == 0) {
             self.setStatus("System file chooser is unavailable", .{});

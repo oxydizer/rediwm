@@ -5,8 +5,9 @@ const ui = kit.ui;
 const Color = [4]f32;
 
 pub const Tool = enum { pencil, eraser, picker };
-pub const Button = enum { pencil, eraser, picker, open, undo, redo, save };
-pub const buttons = std.enums.values(Button);
+pub const Button = enum { file_menu, pencil, eraser, picker, undo, redo, open, save };
+pub const buttons = [_]Button{ .file_menu, .pencil, .eraser, .picker, .undo, .redo };
+pub const file_items = [_]Button{ .open, .save };
 // Document colors, not interface colors. The interface follows the theme.
 pub const swatches = [_]u32{
     0xff22272e, 0xff475266, 0xffaab6c0, 0xffffffff,
@@ -60,17 +61,22 @@ pub const Layout = struct {
 
     pub fn button(l: Layout, which: Button) Rect {
         return switch (which) {
+            .file_menu => .{ .x = 9, .y = 11, .w = 40, .h = 36 },
             .pencil => .{ .x = 9, .y = 77, .w = 40, .h = 40 },
             .eraser => .{ .x = 9, .y = 125, .w = 40, .h = 40 },
             .picker => .{ .x = 9, .y = 173, .w = 40, .h = 40 },
-            .open => .{ .x = 8, .y = 221, .w = 42, .h = 36 },
-            .undo => .{ .x = l.w - 249, .y = 11, .w = 66, .h = 36 },
-            .redo => .{ .x = l.w - 175, .y = 11, .w = 66, .h = 36 },
-            .save => .{ .x = l.w - 101, .y = 11, .w = 87, .h = 36 },
+            .undo => .{ .x = l.w - 102, .y = 11, .w = 40, .h = 36 },
+            .redo => .{ .x = l.w - 54, .y = 11, .w = 40, .h = 36 },
+            .open => .{ .x = 15, .y = 55, .w = 226, .h = 32 },
+            .save => .{ .x = 15, .y = 87, .w = 226, .h = 32 },
         };
     }
 
-    pub fn buttonAt(l: Layout, x: f64, y: f64) ?Button {
+    pub fn buttonAt(l: Layout, x: f64, y: f64, menu_open: bool) ?Button {
+        if (menu_open) {
+            for (file_items) |which| if (l.button(which).contains(x, y)) return which;
+            return if (l.button(.file_menu).contains(x, y)) .file_menu else null;
+        }
         for (buttons) |which| if (l.button(which).contains(x, y)) return which;
         return null;
     }
@@ -84,6 +90,10 @@ pub const Layout = struct {
     pub fn swatchAt(l: Layout, x: f64, y: f64) ?usize {
         for (0..swatches.len) |i| if (l.swatch(i).contains(x, y)) return i;
         return null;
+    }
+
+    pub fn hexField(l: Layout) Rect {
+        return .{ .x = l.right + 14, .y = 382, .w = 144, .h = 30 };
     }
 
     pub fn channel(l: Layout, i: usize) Rect {
@@ -172,6 +182,31 @@ fn glyph(cr: *c.cairo_t, r: Rect, which: Button, fg: Color) void {
     c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
     c.cairo_set_line_join(cr, c.CAIRO_LINE_JOIN_ROUND);
     switch (which) {
+        .file_menu => {
+            c.cairo_move_to(cr, 9, 0);
+            c.cairo_curve_to(cr, 9, -7, 3, -10, -2, -9);
+            c.cairo_curve_to(cr, -9, -8, -11, -2, -8, 4);
+            c.cairo_curve_to(cr, -6, 8, 0, 10, 3, 7);
+            c.cairo_curve_to(cr, 5, 5, 1, 3, 4, 1);
+            c.cairo_curve_to(cr, 6, -1, 8, 2, 9, 0);
+            c.cairo_close_path(cr);
+            c.cairo_stroke(cr);
+            for ([_][2]f64{ .{ -5, -2 }, .{ -1, -5 }, .{ 4, -5 } }) |dot| {
+                c.cairo_new_sub_path(cr);
+                c.cairo_arc(cr, dot[0], dot[1], 1.15, 0, 2 * std.math.pi);
+            }
+            c.cairo_fill(cr);
+            return;
+        },
+        .undo, .redo => {
+            if (which == .redo) c.cairo_scale(cr, -1, 1);
+            c.cairo_move_to(cr, -3, -7);
+            c.cairo_line_to(cr, -8, -2);
+            c.cairo_line_to(cr, -3, 3);
+            c.cairo_move_to(cr, -8, -2);
+            c.cairo_line_to(cr, 1, -2);
+            c.cairo_curve_to(cr, 10, -2, 10, 8, 2, 8);
+        },
         .pencil => {
             c.cairo_move_to(cr, -8, 8);
             c.cairo_line_to(cr, -6, 2);
@@ -231,7 +266,6 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
     fill(cr, .{ .x = l.right, .y = Layout.top, .w = l.w - l.right, .h = l.h - Layout.top }, t.app_sidebar, 0);
     fill(cr, .{ .x = 0, .y = l.h - Layout.footer, .w = l.w, .h = Layout.footer }, t.app_bar, 0);
     fill(cr, .{ .x = 0, .y = Layout.top - 1, .w = l.w, .h = 1 }, t.app_divider, 0);
-    label(cr, "Paint", 12, 34, 14, fg, true);
     label(cr, "Colors", l.right + 14, 89, 17, fg, true);
 
     var b: [32]u8 = undefined;
@@ -247,35 +281,23 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
             .pencil => app.tool == .pencil,
             .eraser => app.tool == .eraser,
             .picker => app.tool == .picker,
+            .file_menu => app.file_menu != null,
             else => false,
         };
         const enabled = switch (which) {
             .undo => app.canvas.canUndo(),
             .redo => app.canvas.canRedo(),
-            .open, .save => app.chooser == null,
+            .file_menu => app.chooser == null,
             else => true,
         };
         const hovered = enabled and rect.contains(app.x, app.y);
-        const name: []const u8 = switch (which) {
-            .undo => "Undo",
-            .redo => "Redo",
-            .open => "Open",
-            .save => "Save As",
-            else => "",
-        };
-        sharedButton(cr, rect, .{
-            .variant = if (which == .save) .primary else .secondary,
-            .size = .sm,
-            .label = name,
-            .font_size = 12,
-        }, .{
+        sharedButton(cr, rect, .{ .size = .sm }, .{
             .selected = selected,
             .pointer = if (!enabled) .disabled else if (hovered and app.pressed == which) .press else if (hovered) .hover else .idle,
         }, fg);
-        switch (which) {
-            .pencil, .eraser, .picker => glyph(cr, rect, which, if (selected) t.accent else fg),
-            else => {},
-        }
+        var icon_color = if (selected) t.accent else fg;
+        if (!enabled) icon_color[3] *= 0.35;
+        glyph(cr, rect, which, icon_color);
     }
 
     const selected_color: Rect = .{ .x = l.right + 14, .y = 103, .w = 144, .h = 36 };
@@ -293,7 +315,30 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
         label(cr, name, l.right + 15, rect.y + 15, 12, fg, true);
         slider(cr, rect, @floatFromInt(value), 0, 255);
     }
-    label(cr, std.fmt.bufPrint(&b, "#{X:0>6}", .{app.color & 0xffffff}) catch "", l.right + 14, 402, 13, dim, false);
+    const hex = l.hexField();
+    const field_focused = app.focused and app.hex_edit != null;
+    if (ui.cairo.Layer.begin(cr, .{ .x = @floatCast(hex.x), .y = @floatCast(hex.y), .w = @floatCast(hex.w), .h = @floatCast(hex.h) })) |layer_value| {
+        var layer = layer_value;
+        layer.renderer.palette = ui.theme.shellPalette();
+        _ = ui.widgets.field.paintFrame(&layer.renderer, layer.local(), .{}, .{
+            .focused = field_focused,
+            .invalid = if (app.hex_edit) |edit| edit.invalid else false,
+        });
+        layer.finish();
+    }
+    const hex_size: f64 = 13;
+    const hex_x = hex.x + 12;
+    const hex_y = hex.y + 20;
+    const hex_text = if (app.hex_edit) |*edit| edit.text() else std.fmt.bufPrint(&b, "#{X:0>6}", .{app.color & 0xffffff}) catch "";
+    if (field_focused) if (app.hex_edit) |edit| {
+        if (edit.select_all and hex_text.len != 0) {
+            fill(cr, .{ .x = hex_x - 2, .y = hex.y + 5, .w = ui.cairo.measureText(cr, hex_text, hex_size, false) + 4, .h = 20 }, t.surface_hover, 3);
+        } else {
+            const caret_x = hex_x + ui.cairo.measureText(cr, hex_text[0..edit.cursor], hex_size, false);
+            fill(cr, .{ .x = caret_x, .y = hex.y + 6, .w = 1, .h = 18 }, t.accent, 0);
+        }
+    };
+    label(cr, hex_text, hex_x, hex_y, hex_size, fg, false);
 
     if (surface(&app.canvas)) |image| {
         defer c.cairo_surface_destroy(image);
@@ -321,4 +366,16 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
     ui.cairo.drawEllipsis(cr, status, 14, l.h - 10, l.w - 180, 12, false);
     const dimensions = std.fmt.bufPrint(&b, "{d} x {d} px", .{ app.canvas.width, app.canvas.height }) catch "";
     label(cr, dimensions, l.w - 140, l.h - 10, 12, dim, false);
+    if (app.file_menu) |selected| {
+        const menu = ui.context_menu;
+        menu.frame(cr, .{ .x = 9, .y = 49, .w = 238, .h = 76 }, true);
+        for (file_items) |item| {
+            const rect = l.button(item);
+            menu.row(cr, .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h }, .{
+                .label = if (item == .open) "Open…" else "Save As…",
+                .shortcut = if (item == .open) "Ctrl+O" else "Ctrl+Shift+S",
+                .selected = item == selected,
+            }, true);
+        }
+    }
 }

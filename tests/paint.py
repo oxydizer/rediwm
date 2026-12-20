@@ -83,6 +83,15 @@ def run(scale):
 
                 app = launch()
                 win = mapped()
+
+                def toolbar_ids():
+                    return {item["id"] for item in ui.client_snapshot(win)["toolbar"]}
+
+                assert {"open", "save"}.isdisjoint(toolbar_ids())
+                ui.client_click(win, "file_menu")
+                wait_for(lambda: {"open", "save"} <= toolbar_ids(), "Paint file menu did not expose Open and Save As")
+                ipc.key_press("Escape")
+                wait_for(lambda: {"open", "save"}.isdisjoint(toolbar_ids()), "Escape did not dismiss Paint's menu")
                 ui.client_click(win, "swatch_4")
                 start = canvas_point(win, 0.25, 0.5)
                 end = canvas_point(win, 0.75, 0.5)
@@ -122,10 +131,26 @@ def run(scale):
                 reopened = exported(win)
                 assert reopened.size == painted.size
                 assert ImageChops.difference(reopened, painted).getbbox() is None
+
+                ui.client_click(win, "hex_color")
+                for key in "1a2b3c":
+                    ipc.key_press(key)
+                ipc.key_press("Return")
+                hex_dot = canvas_point(win, 0.5, 0.8)
+                ui.client_click(win, "canvas", at={"x": 0.5, "y": 0.8})
+                assert exported(win).getpixel(raster_target(win, hex_dot, painted.size)) == (26, 43, 60)
+
+                ui.client_click(win, "hex_color")
+                for key in "abcdef":
+                    ipc.key_press(key)
+                ipc.key_press("Escape")
+                canceled_dot = canvas_point(win, 0.5, 0.9)
+                ui.client_click(win, "canvas", at={"x": 0.5, "y": 0.9})
+                assert exported(win).getpixel(raster_target(win, canceled_dot, painted.size)) == (26, 43, 60)
                 ipc.close_window(win["id"])
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
-                print(f"PASS: Paint alignment, history, eyedropper, eraser, and PNG round-trip at {scale}x")
+                print(f"PASS: Paint file menu, editable hex, alignment, history, tools, and PNG round-trip at {scale}x")
         finally:
             if app is not None and app.poll() is None:
                 stop_process(app)
