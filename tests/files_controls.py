@@ -304,37 +304,21 @@ def run():
                     sort_menu_row("show_hidden_files")
                     search("needle-")
 
-                    def open_row(index):
-                        marker.unlink(missing_ok=True)
-                        key(102)  # Home: first result row.
-                        for _ in range(index):
-                            key(108)  # Down
-                        key(28)
-                        return marker.read_text() if marker.exists() else None
-
-                    def result_paths():
-                        # List view has one item per Down press. Opening each
-                        # item is observable through the isolated gio opener.
-                        # Down at the end repeats the final item.
-                        paths = []
-                        key(102)
-                        for index in range(10):
-                            path = open_row(index)
-                            if path is None or path in paths:
-                                break
-                            paths.append(path)
-                        return set(paths)
-
                     def expect_paths(expected):
-                        target = {str(p) for p in expected}
-                        def exact_results():
-                            if ui.client_snapshot(win)["entries_total"] != len(target):
-                                return False
-                            return result_paths() == target
+                        target = sorted(str(p) for p in expected)
+                        observed = {}
 
-                        wait_for(exact_results,
-                                 "recursive search did not show each expected path exactly once: "
-                                 + str(sorted(target)), timeout=15)
+                        def exact_results():
+                            snapshot = ui.client_snapshot(win, entry_offset=0, entry_count=len(target) + 1)
+                            observed.update(total=snapshot["entries_total"],
+                                            paths=sorted(row["path"] for row in snapshot["entries"]))
+                            return observed == {"total": len(target), "paths": target}
+
+                        try:
+                            wait_for(exact_results, "recursive search did not show each expected path exactly once",
+                                     timeout=15)
+                        except TimeoutError as error:
+                            raise AssertionError(f"expected {target!r}; observed {observed!r}") from error
 
                     root_added = home / "needle-20-root.txt"
                     nested_added = nested / "needle-30-nested.txt"
