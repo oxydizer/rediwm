@@ -87,6 +87,12 @@ static void discard(struct target *target) {
   *target = (struct target){0};
 }
 
+// An attachment replaced before wl_surface.commit never gets a release.
+void nested_dma_cancel(struct nested_dma *output, struct wl_buffer *buffer) {
+  for (size_t i = 0; i < sizeof output->targets / sizeof *output->targets; i++)
+    if (output->targets[i].buffer == buffer) output->targets[i].busy = false;
+}
+
 void nested_dma_finish(struct nested_dma *output) {
   if (!output) return;
   for (size_t i = 0; i < sizeof output->targets / sizeof *output->targets; i++)

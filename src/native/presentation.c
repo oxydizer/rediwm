@@ -136,9 +136,9 @@ void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi,
       if (wl_resource_get_user_data(output) == &server->heads[sample->head] &&
           wl_resource_get_client(output) == wl_resource_get_client(resource))
         wp_presentation_feedback_send_sync_output(resource, output);
-    // Both output paths still copy the composed image.
+    // Only the backend knows whether this client buffer reached scanout unchanged.
     wp_presentation_feedback_send_presented(resource, seconds_hi, seconds_lo, ns, refresh,
-        seq_hi, seq_lo, flags & ~WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY);
+        seq_hi, seq_lo, flags);
     wl_resource_destroy(resource);
   }
 }

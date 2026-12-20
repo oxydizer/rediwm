@@ -52,7 +52,8 @@ struct nested {
   struct xdg_toplevel *top;
   struct slot slots[2], *submitted;
   struct nested_dma *dma;
-  struct wl_buffer *direct;
+  struct wl_buffer *direct, *queued;
+  bool redraw;
   bool gpu_current;
   int width, height;
   bool configured, dirty, closed, deferred, rendering_tick;
@@ -114,6 +115,10 @@ static bool interactive(struct nested *nested) {
 
 static bool defer_render(struct server *server) {
   struct nested *nested = server->backend->data;
+  if (server->gpu_pending) {
+    nested->redraw = true;
+    return true;
+  }
   nested->deferred = nested->frame && interactive(nested) && !nested->layout_changed &&
       !server->locker && !capture_requested(server, 0) && !pacing_ticket(server, 0);
   return nested->deferred;
@@ -149,7 +154,7 @@ static bool arm_frame(struct server *server) {
 
 static bool request_frame(struct server *server) {
   struct nested *nested = server->backend->data;
-  if (!nested->configured || nested->dirty || nested->closed || nested->frame) return true;
+  if (!nested->configured || nested->dirty || nested->closed || nested->frame || server->gpu_pending) return true;
   nested->rendering_tick = false;
   if (!arm_frame(server)) return false;
   wl_surface_commit(nested->surface);
@@ -183,7 +188,7 @@ static void parent_presented(void *data, struct wp_presentation_feedback *feedba
   lock_presented(submission->server, submission->lock_epoch);
   pacing_latched(submission->server, 0, submission->barrier_serial);
   presented(submission->server, &submission->feedback, seconds_hi, seconds_lo, ns,
-            refresh, seq_hi, seq_lo, flags);
+            refresh, seq_hi, seq_lo, flags & ~WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY);
   finish_submission(submission);
 }
 
@@ -238,6 +243,40 @@ static bool pending_feedback(struct server *server) {
   return false;
 }
 
+static void publish_buffer(struct server *server) {
+  struct nested *nested = server->backend->data;
+  wl_surface_commit(nested->surface);
+  // A deferred render used this parent tick already. Waiting for another
+  // one before waking the client would halve its animation rate.
+  if (nested->rendering_tick) complete_frames(server, 0, true);
+  nested->rendering_tick = false;
+}
+
+#ifdef REDIWM_NATIVE_GPU
+// Some parent drivers sample a newly attached image before honoring
+// implicit fences. Stage only one transaction and commit it on readiness.
+// Continue dispatching input, layout changes and acquire points meanwhile.
+static void gpu_ready(struct server *server) {
+  struct nested *nested = server->backend->data;
+  if (nested->closed || !nested->queued) return;
+  if (server->locker || nested->layout_changed) {
+    // Replace this pending attachment before committing a new size or
+    // lock guard. The parent has never owned it.
+    nested_dma_cancel(nested->dma, nested->queued);
+    wl_surface_attach(nested->surface, NULL, 0, 0);
+    nested->dirty = true;
+    nested->redraw = true;
+    server->full_repaint = true;
+  } else publish_buffer(server);
+  nested->queued = NULL;
+  if (nested->redraw) {
+    nested->redraw = false;
+    repaint(server);
+  } else schedule_callbacks(server);
+  nested_flush(server);
+}
+#endif
+
 static bool commit_buffer(struct server *server, struct wl_buffer *buffer, struct rediwm_snap damage) {
   struct nested *nested = server->backend->data;
   if ((server->frame_pending || interactive(nested)) && !nested->frame && !arm_frame(server)) return false;
@@ -252,11 +291,8 @@ static bool commit_buffer(struct server *server, struct wl_buffer *buffer, struc
     wl_surface_damage(nested->surface, damage.x, damage.y, damage.width, damage.height);
   else
     wl_surface_damage(nested->surface, 0, 0, server->logical.width, server->logical.height);
-  wl_surface_commit(nested->surface);
-  // A deferred render used this parent tick already. Waiting for another
-  // one before waking the client would halve its animation rate.
-  if (nested->rendering_tick) complete_frames(server, 0, true);
-  nested->rendering_tick = false;
+  if (server->gpu_pending) nested->queued = buffer;
+  else publish_buffer(server);
   return true;
 }
 
@@ -301,6 +337,7 @@ static bool render_direct(struct server *server) {
 static bool present(struct server *server) {
   struct nested *nested = server->backend->data;
   if (nested->closed || !nested->configured) return true;
+  if (nested->queued) return flush(nested);
   nested->dirty = true;
   // Register callbacks on this submission. A second empty commit can
   // supersede the parent's pending presentation feedback.
@@ -602,6 +639,7 @@ static bool start(struct server *server) {
   server->defer_render = defer_render;
 #ifdef REDIWM_NATIVE_GPU
   server->render_direct = render_direct;
+  server->gpu_ready = gpu_ready;
 #endif
   bool initialized = seat_init(server);
   nested->seat = server->seat;

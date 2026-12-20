@@ -333,6 +333,7 @@ static bool init_formats(struct dma_formats *formats, struct server *server) {
 // sampling finishes. The parent or display waits on the target's write
 // fence. A driver without sync-file support uses a synchronous finish.
 struct pending_reads {
+  struct server *server;
   struct wl_list link;
   struct wl_event_source *source;
   int fd;
@@ -345,6 +346,15 @@ static int retire_reads(int fd, uint32_t mask, void *data) {
   wl_event_source_remove(reads->source);
   wl_list_remove(&reads->link);
   close(reads->fd);
+  struct server *server = reads->server;
+  if (server->gpu_ready && server->publish && !server->failed) {
+    server->gpu_pending = false;
+    if (mask & WL_EVENT_READABLE) server->gpu_ready(server);
+    else {
+      server->failed = 1;
+      wl_display_terminate(server->display);
+    }
+  }
   for (size_t i = 0; i < reads->count; i++) pixman_image_unref(reads->images[i]);
   free(reads);
   return 0;
@@ -363,7 +373,9 @@ bool dma_publish(struct server *server, int target, int fence) {
     free(reads);
     goto failed;
   }
+  reads->server = server;
   reads->fd = fence;
+  if (server->gpu_ready) server->gpu_pending = true;
   wl_list_insert(&formats->reads, &reads->link);
   struct scene_draw *draw;
   wl_array_for_each(draw, &server->draws) {

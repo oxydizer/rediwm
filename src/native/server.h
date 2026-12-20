@@ -66,6 +66,8 @@ struct server {
   bool (*request_frame)(struct server *);
   bool (*defer_render)(struct server *);
   bool (*render_direct)(struct server *);
+  void (*gpu_ready)(struct server *);
+  bool gpu_pending;
   struct wl_event_source *frame_timer, *render_idle;
   bool (*sample_ready)(pixman_image_t *image);
   uint32_t frame_pending; // Output bits awaiting callback pacing.
