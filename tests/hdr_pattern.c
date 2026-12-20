@@ -68,7 +68,7 @@ static int run_hdr_pattern(void) {
     if (!strcmp(command, "exit")) break;
     if (!strcmp(command, "parent-scale")) {
       assert(wl_display_roundtrip(display) >= 0);
-      printf("parent-scale %u\\n", preferred_scale);
+      printf("parent-scale %u\n", preferred_scale);
       fflush(stdout);
       continue;
     }
