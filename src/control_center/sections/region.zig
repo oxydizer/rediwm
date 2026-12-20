@@ -237,8 +237,7 @@ fn localeLabel(a: std.mem.Allocator, name: []const u8, item: c.nl_item) ![]const
 fn timezone(a: std.mem.Allocator, cc: *panel.ControlCenter) ![]const u8 {
     if (cc.server.environ.getPosix("TZ")) |value| return if (value.len == 0) "UTC" else value;
     var path: [4096]u8 = undefined;
-    const len = std.Io.Dir.readLinkAbsolute(cc.server.io, "/etc/localtime", &path) catch 0;
-    if (std.mem.indexOf(u8, path[0..len], "zoneinfo/")) |start| return a.dupe(u8, path[start + "zoneinfo/".len .. len]);
+    if (config.zones.systemId(cc.server.io, &path)) |id| return a.dupe(u8, id);
     var raw = c.time(null);
     var local: c.struct_tm = std.mem.zeroes(c.struct_tm);
     if (c.localtime_r(&raw, &local) == null) return tr("Unavailable");

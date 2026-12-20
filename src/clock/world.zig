@@ -214,7 +214,7 @@ pub const World = struct {
         for (self.selected.places[0..self.selected.len], 0..) |place, i| {
             const row = &self.display[i];
             const local = place.zone.len == 0;
-            row.* = .{ .city = place.city, .country = if (local) self.local.identifier() else place.country, .time = tr("Unavailable") };
+            row.* = .{ .city = place.city, .country = if (local) self.local.displayName() else place.country, .time = tr("Unavailable") };
             const zone = if (local) self.local else self.handles[i] orelse continue;
             var civil = zone.civil(unix_seconds) orelse continue;
             const storage = &self.strings[i];

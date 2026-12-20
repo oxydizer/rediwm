@@ -137,7 +137,7 @@ pub const Zone = struct {
         var path: [zones.directory.len + 1 + zones.max_id_len]u8 = undefined;
         return load(id, std.fmt.bufPrint(&path, zones.directory ++ "/{s}", .{id}) catch return null);
     }
-    fn load(id: []const u8, path: []const u8) ?Zone {
+    fn load(id: ?[]const u8, path: []const u8) ?Zone {
         var threaded: std.Io.Threaded = .init_single_threaded;
         const bytes = std.Io.Dir.cwd().readFileAlloc(threaded.io(), path, a, .limited(1 << 20)) catch return null;
         const first = Block.parse(bytes, 4) orelse {
@@ -148,7 +148,11 @@ pub const Zone = struct {
             a.free(bytes);
             return null;
         };
-        const name = a.dupe(u8, id) catch {
+        // Alarm restore and settings reload compare identifiers. A copied
+        // localtime file has no IANA name, so identify it by its rules.
+        var buffer: [32]u8 = undefined;
+        const key = id orelse std.fmt.bufPrint(&buffer, "Local:{x}", .{std.hash.Wyhash.hash(0, bytes)}) catch unreachable;
+        const name = a.dupe(u8, key) catch {
             a.free(bytes);
             return null;
         };
@@ -161,7 +165,9 @@ pub const Zone = struct {
             if (id.len == 0) return .{};
             if (init(id)) |zone| return zone;
         }
-        return load("Local", "/etc/localtime") orelse .{};
+        var path: [std.posix.PATH_MAX]u8 = undefined;
+        const id = zones.systemId(std.Io.Threaded.global_single_threaded.io(), &path);
+        return load(id, "/etc/localtime") orelse .{};
     }
     pub fn deinit(self: Zone) void {
         if (self.block != null) {
@@ -182,6 +188,9 @@ pub const Zone = struct {
             if (block.instant(middle) <= instant) low = middle + 1 else high = middle;
         }
         return block.info(if (low == 0) 0 else block.indices[low - 1]);
+    }
+    pub fn displayName(self: Zone) []const u8 {
+        return if (std.mem.startsWith(u8, self.id, "Local:")) "Local" else self.id;
     }
     pub fn offset(self: Zone, instant: i64) i32 {
         return self.at(instant).seconds;
@@ -211,3 +220,15 @@ pub const Zone = struct {
         return low;
     }
 };
+
+test "copied system zones have stable, distinct alarm identifiers" {
+    const first = Zone.load(null, zones.directory ++ "/Pacific/Auckland").?;
+    defer first.deinit();
+    const same = Zone.load(null, zones.directory ++ "/Pacific/Auckland").?;
+    defer same.deinit();
+    const changed = Zone.load(null, zones.directory ++ "/America/New_York").?;
+    defer changed.deinit();
+    try std.testing.expectEqualStrings(first.identifier(), same.identifier());
+    try std.testing.expect(!std.mem.eql(u8, first.identifier(), changed.identifier()));
+    try std.testing.expectEqualStrings("Local", changed.displayName());
+}
