@@ -163,7 +163,9 @@ The build requires **Zig 0.17**, **wlroots 0.20**, Python 3 and the libraries li
 <details>
 <summary><b>Full dependency list</b></summary>
 
-Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
+Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, libtiff development files (Linux), FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
+
+On Linux the native TIFF path requires libtiff 4.5 or newer. Builds with older libtiff (for example Ubuntu 22.04) retain the existing GdkPixbuf TIFF path. The native decoder handles the first page of ordinary 8-bit striped RGB/RGBA TIFFs; larger individual strips, unusual pixel formats, and ICC profiles retain the legacy path.
 
 </details>
 

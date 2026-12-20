@@ -29,6 +29,7 @@ depends=(
   'libpng'
   'libwebp'
   'giflib'
+  'libtiff'
   'readline'
   'glib2'
   'json-glib'

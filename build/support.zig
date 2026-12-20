@@ -119,6 +119,13 @@ pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool
     module.addCSourceFiles(.{ .files = &.{ "src/extra_protocols.c", "src/surface_feedback.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
+/// Bound native Linux still TIFF decoding without changing the remaining loaders.
+pub fn addTiffCodec(build: *std.Build, module: *std.Build.Module) void {
+    if (module.resolved_target.?.result.os.tag != .linux) return;
+    module.addCSourceFile(.{ .file = build.path("src/images/tiff_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.linkSystemLibrary("libtiff-4", .{});
+}
+
 // ui/ and text.zig for the Cairo clients (Files, Images, the share picker):
 // bundled fonts and glyphs, and what text.zig and shell_icons.zig link.
 // Files' thumbnails decode JPEG and PNG with libjpeg and libpng directly:

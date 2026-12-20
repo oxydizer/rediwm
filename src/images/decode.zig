@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("c_gfx");
 const png = @import("../png.zig");
 const gif = @import("gif.zig");
+const tiff = @import("tiff.zig");
 const a = std.heap.c_allocator;
 const Pixbuf = opaque {};
 const GError = opaque {};
@@ -126,6 +127,12 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
         if (try gif.load(bytes, shape.w, shape.h, options.max_pixels)) |image| {
             if (options.meta) |meta| meta.* = .{ .src_w = image.src_w, .src_h = image.src_h };
             return .{ .pixels = image.pixels, .w = image.w, .h = image.h };
+        }
+        const tiff_box: ?tiff.Box = if (options.box) |box| .{ .w = box.w, .h = box.h } else null;
+        if (try tiff.load(bytes, tiff_box, options.max_pixels)) |image| {
+            if (options.meta) |meta| meta.* = .{ .src_w = image.src_w, .src_h = image.src_h };
+            const count = @as(usize, @intCast(image.w)) * @as(usize, @intCast(image.h));
+            return .{ .pixels = image.pixels.?[0..count], .w = image.w, .h = image.h };
         }
     }
 
