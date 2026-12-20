@@ -132,6 +132,9 @@ def run(scale):
                 erased = exported(win)
                 assert erased.getpixel(sample) == WHITE
                 ipc.close_window(win["id"])
+                wait_for(lambda: "confirm_close" in toolbar_ids(),
+                         "Raster export must not silently discard editable layers")
+                ui.client_click(win, "confirm_close")
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
 
@@ -157,6 +160,9 @@ def run(scale):
                 ui.client_click(win, "canvas", at={"x": 0.5, "y": 0.9})
                 assert exported(win).getpixel(raster_target(win, canceled_dot, painted.size)) == (26, 43, 60)
                 ipc.close_window(win["id"])
+                wait_for(lambda: "confirm_close" in toolbar_ids(),
+                         "Raster export must not silently discard editable layers")
+                ui.client_click(win, "confirm_close")
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
                 print(f"PASS: Paint file menu, editable hex, alignment, history, tools, and PNG round-trip at {scale}x")

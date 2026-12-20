@@ -183,8 +183,8 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         });
         paint_tests.addImport("dbus", dbus_mod);
+        paint_tests.addImport("app_kit", app_kit_mod);
         paint_tests.addImport("wayland", wayland);
-        // Raster exports use the same packaged codecs as the desktop.
         for ([_]*std.Build.Module{ paint.root_module, paint_tests }) |module| {
             module.addCSourceFile(.{ .file = b.path("src/paint/export_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
             module.linkSystemLibrary("libjpeg", .{});

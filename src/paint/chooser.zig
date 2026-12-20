@@ -12,7 +12,7 @@ const request_interface = "org.freedesktop.portal.Request";
 const request_prefix = "/org/freedesktop/portal/desktop/request/";
 const response_rule = "type='signal',sender='" ++ destination ++ "',interface='" ++ request_interface ++ "',member='Response'";
 
-pub const Kind = enum { open, save_as };
+pub const Kind = enum { open, open_layer, save_as, save_project, save_jpeg, save_webp };
 pub const Selection = union(enum) { canceled, failed, path: [:0]u8 };
 
 pub const Chooser = struct {
@@ -123,36 +123,8 @@ pub const Chooser = struct {
 
         var body: wire.Writer = .{ .allocator = a };
         defer body.deinit();
-        // No desktop-specific window identifier is required by the portal.
-        try body.string("");
-        try body.string(if (self.kind == .open) "Open PNG" else "Save PNG As");
-        const options = try body.beginArray(8);
-        try body.alignTo(8);
-        try body.string("handle_token");
-        try body.variant("s");
-        var token_buf: [38]u8 = undefined;
-        const token = try std.fmt.bufPrint(&token_buf, "paint_{s}", .{&self.token});
-        try body.string(token);
-        if (self.kind == .save_as) {
-            try body.alignTo(8);
-            try body.string("current_name");
-            try body.variant("s");
-            try body.string("drawing.png");
-        }
-        try body.alignTo(8);
-        try body.string("filters");
-        try body.variant("a(sa(us))");
-        const filters = try body.beginArray(8);
-        try body.alignTo(8);
-        try body.string("PNG images");
-        const rules = try body.beginArray(8);
-        try body.alignTo(8);
-        try body.uint32(1);
-        try body.string("image/png");
-        try body.endArray(rules);
-        try body.endArray(filters);
-        try body.endArray(options);
-        _ = try conn.call(destination, portal_path, "org.freedesktop.portal.FileChooser", if (self.kind == .open) "OpenFile" else "SaveFile", "ssa{sv}", &body, self, requestDone, 10000);
+        try requestBody(&body, self.kind, &self.token);
+        _ = try conn.call(destination, portal_path, "org.freedesktop.portal.FileChooser", if (self.kind == .open or self.kind == .open_layer) "OpenFile" else "SaveFile", "ssa{sv}", &body, self, requestDone, 10000);
     }
 
     fn requestDone(ctx: ?*anyopaque, _: *Connection, reply: Connection.Failure!wire.Message) void {
@@ -188,6 +160,72 @@ pub const Chooser = struct {
         }
     }
 };
+
+/// FileChooser wire body (ssa{sv}). Keep both supported formats visible when
+/// opening. Saving a layered project and exporting a flattened PNG are
+/// separate operations with unambiguous default names and filters.
+fn requestBody(body: *wire.Writer, kind: Kind, token: *const [32]u8) !void {
+    // No desktop-specific window identifier is required by the portal.
+    try body.string("");
+    try body.string(switch (kind) {
+        .open => "Open Image or Project",
+        .open_layer => "Import PNG into a layer",
+        .save_as => "Export PNG",
+        .save_jpeg => "Export JPEG",
+        .save_webp => "Export WebP",
+        .save_project => "Save Paint Project",
+    });
+    const options = try body.beginArray(8);
+    try body.alignTo(8);
+    try body.string("handle_token");
+    try body.variant("s");
+    var token_buf: [38]u8 = undefined;
+    try body.string(try std.fmt.bufPrint(&token_buf, "paint_{s}", .{token}));
+    if (kind != .open and kind != .open_layer) {
+        try body.alignTo(8);
+        try body.string("current_name");
+        try body.variant("s");
+        try body.string(switch (kind) {
+            .open, .open_layer => unreachable,
+            .save_as => "drawing.png",
+            .save_project => "drawing.rpaint",
+            .save_jpeg => "drawing.jpg",
+            .save_webp => "drawing.webp",
+        });
+    }
+    try body.alignTo(8);
+    try body.string("filters");
+    try body.variant("a(sa(us))");
+    const filters = try body.beginArray(8);
+    try body.alignTo(8);
+    try body.string(switch (kind) {
+        .open => "Paint projects and PNG images",
+        .open_layer, .save_as => "PNG images",
+        .save_jpeg => "JPEG images",
+        .save_webp => "WebP images",
+        .save_project => "Paint projects",
+    });
+    const rules = try body.beginArray(8);
+    if (kind != .save_project) {
+        try body.alignTo(8);
+        try body.uint32(1); // MIME type.
+        try body.string(switch (kind) {
+            .open, .open_layer, .save_as => "image/png",
+            .save_project => unreachable,
+            .save_jpeg => "image/jpeg",
+            .save_webp => "image/webp",
+        });
+    }
+    if (kind == .open or kind == .save_project) {
+        // This native extension has no registered MIME type yet.
+        try body.alignTo(8);
+        try body.uint32(0); // Glob pattern.
+        try body.string("*.rpaint");
+    }
+    try body.endArray(rules);
+    try body.endArray(filters);
+    try body.endArray(options);
+}
 
 pub fn freeSelection(selection: Selection) void {
     if (selection == .path) a.free(selection.path);
@@ -254,4 +292,73 @@ test "one local URI preserves encoded spaces and rejects remote or multiple file
     try std.testing.expectError(error.NotLocalFile, parseResponse(try responseBody(&writer, 0, &.{"file://remote/drawing.png"})));
     writer.bytes.clearRetainingCapacity();
     try std.testing.expectError(error.InvalidMessage, parseResponse(try responseBody(&writer, 0, &.{ "file:///tmp/a.png", "file:///tmp/b.png" })));
+}
+
+test "portal open and save requests advertise the correct formats and names" {
+    const t = std.testing;
+    const token = "0123456789abcdef0123456789abcdef";
+    for ([_]Kind{ .open, .open_layer, .save_as, .save_project, .save_jpeg, .save_webp }) |kind| {
+        var writer: wire.Writer = .{ .allocator = t.allocator };
+        defer writer.deinit();
+        try requestBody(&writer, kind, token);
+        var body: wire.Reader = .{ .bytes = writer.bytes.items };
+        try t.expectEqualStrings("", try body.string());
+        try t.expectEqualStrings(switch (kind) {
+            .open => "Open Image or Project",
+            .open_layer => "Import PNG into a layer",
+            .save_as => "Export PNG",
+            .save_jpeg => "Export JPEG",
+            .save_webp => "Export WebP",
+            .save_project => "Save Paint Project",
+        }, try body.string());
+        var options = try body.array(8);
+        try body.done();
+        try options.alignTo(8);
+        try t.expectEqualStrings("handle_token", try options.string());
+        try t.expectEqualStrings("s", try options.variant());
+        try t.expectEqualStrings("paint_" ++ token, try options.string());
+        if (kind != .open and kind != .open_layer) {
+            try options.alignTo(8);
+            try t.expectEqualStrings("current_name", try options.string());
+            try t.expectEqualStrings("s", try options.variant());
+            try t.expectEqualStrings(switch (kind) {
+                .open, .open_layer => unreachable,
+                .save_as => "drawing.png",
+                .save_project => "drawing.rpaint",
+                .save_jpeg => "drawing.jpg",
+                .save_webp => "drawing.webp",
+            }, try options.string());
+        }
+        try options.alignTo(8);
+        try t.expectEqualStrings("filters", try options.string());
+        try t.expectEqualStrings("a(sa(us))", try options.variant());
+        var filters = try options.array(8);
+        try options.done();
+        try filters.alignTo(8);
+        try t.expectEqualStrings(switch (kind) {
+            .open => "Paint projects and PNG images",
+            .open_layer, .save_as => "PNG images",
+            .save_jpeg => "JPEG images",
+            .save_webp => "WebP images",
+            .save_project => "Paint projects",
+        }, try filters.string());
+        var rules = try filters.array(8);
+        try filters.done();
+        if (kind != .save_project) {
+            try rules.alignTo(8);
+            try t.expectEqual(@as(u32, 1), try rules.uint32());
+            try t.expectEqualStrings(switch (kind) {
+                .open, .open_layer, .save_as => "image/png",
+                .save_project => unreachable,
+                .save_jpeg => "image/jpeg",
+                .save_webp => "image/webp",
+            }, try rules.string());
+        }
+        if (kind == .open or kind == .save_project) {
+            try rules.alignTo(8);
+            try t.expectEqual(@as(u32, 0), try rules.uint32());
+            try t.expectEqualStrings("*.rpaint", try rules.string());
+        }
+        try rules.done();
+    }
 }
