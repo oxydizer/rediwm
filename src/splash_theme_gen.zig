@@ -20,12 +20,7 @@ const c = @import("c_gfx");
 const relief = @import("ui/relief.zig");
 const sdf = @import("ui/sdf.zig");
 
-const Handle = opaque {};
-const GError = opaque {};
-const Rectangle = extern struct { x: f64 = 0, y: f64 = 0, width: f64, height: f64 };
-extern fn rsvg_handle_new_from_data([*]const u8, usize, *?*GError) ?*Handle;
-extern fn rsvg_handle_render_document(*Handle, *c.cairo_t, *const Rectangle, *?*GError) c_int;
-extern fn g_object_unref(*anyopaque) void;
+const renderer = @import("ui/svg.zig");
 
 /// Screen height the images are drawn for (4K); the script scales by
 /// `Window.GetHeight() / reference_height`, so 1440p and 1080p only shrink.
@@ -194,25 +189,18 @@ const Canvas = struct {
     }
 };
 
-const LogoDraw = struct { svg: []const u8, x: f64, y: f64, size: f64, color: [4]f32 };
+const LogoDraw = struct { svg: []const u8, x: f64, y: f64, color: [4]f32 };
 
 fn drawLogo(cr: *c.cairo_t, context: ?*const anyopaque) anyerror!void {
     const logo: *const LogoDraw = @ptrCast(@alignCast(context.?));
-    var err: ?*GError = null;
-    const handle = rsvg_handle_new_from_data(logo.svg.ptr, logo.svg.len, &err) orelse return error.SvgParseFailed;
-    defer g_object_unref(handle);
-    const viewport = Rectangle{ .x = logo.x, .y = logo.y, .width = logo.size, .height = logo.size };
-    // The logo's shape only, in the theme's text color: its own white
-    // vanishes on a light surface.
-    c.cairo_push_group(cr);
-    if (rsvg_handle_render_document(handle, cr, &viewport, &err) == 0) {
-        c.cairo_pattern_destroy(c.cairo_pop_group(cr));
-        return error.SvgRenderFailed;
-    }
-    const shape = c.cairo_pop_group(cr) orelse return error.CairoFailed;
-    defer c.cairo_pattern_destroy(shape);
+    const pixels = try renderer.rasterize(std.heap.c_allocator, logo.svg, logo_size);
+    defer std.heap.c_allocator.free(pixels);
+    const shape = c.cairo_image_surface_create_for_data(@ptrCast(pixels.ptr), c.CAIRO_FORMAT_ARGB32, logo_size, logo_size, logo_size * 4) orelse return error.CairoFailed;
+    defer c.cairo_surface_destroy(shape);
+    if (c.cairo_surface_status(shape) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
+    // Tint the logo mask with the theme's text color.
     c.cairo_set_source_rgba(cr, logo.color[0], logo.color[1], logo.color[2], logo.color[3]);
-    c.cairo_mask(cr, shape);
+    c.cairo_mask_surface(cr, shape, logo.x, logo.y);
 }
 
 fn ceilPx(v: f32) usize {
@@ -232,7 +220,7 @@ fn renderImages(a: std.mem.Allocator, dir: []const u8, tokens: Tokens, logo_svg:
         defer canvas.deinit(a);
         canvas.shape(.{ .x = margin, .y = margin, .w = disc_diameter, .h = disc_diameter, .radius = disc_diameter / 2 }, tokens.surface, disc_spec, true);
         const center = @as(f64, @floatFromInt(side)) / 2;
-        const logo: LogoDraw = .{ .svg = logo_svg, .x = center - logo_size / 2, .y = center - logo_size / 2, .size = logo_size, .color = tokens.text };
+        const logo: LogoDraw = .{ .svg = logo_svg, .x = center - logo_size / 2, .y = center - logo_size / 2, .color = tokens.text };
         try canvas.writePng(try path(a, dir, "disc.png"), drawLogo, &logo);
     }
 

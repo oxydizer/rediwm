@@ -29,6 +29,14 @@ wlroots bindings in `src/wlr/AGENTS.md`.
 
 ## Image decoding
 
+* **SVGs** go through `ui/svg.zig`. Zig builds the small static library in
+  `src/svg` with `cargo build --locked` and shares it with the host cursor and
+  splash generators on native builds. Keep the local file resolver disabled,
+  including for theme validation. Embedded image data and local fragment IDs
+  are allowed. The adapter fits artwork into a centered square and converts
+  premultiplied RGBA bytes to native ARGB32 once. SVG text uses bundled
+  Manrope so sandboxed clients do not need to scan system fonts.
+
 * **The compositor never calls GdkPixbuf.** Current gdk-pixbuf starts a
   sandboxed glycin loader process per decode. Wallpapers (the loader, the
   Appearance strip, the desktop's own) decode in-process through

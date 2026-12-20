@@ -62,9 +62,8 @@ pub fn add(ctx: Context) void {
         .use_llvm = use_llvm,
         .use_lld = use_llvm,
     });
-    cursorgen.root_module.linkSystemLibrary("librsvg-2.0", .{});
-    cursorgen.root_module.linkSystemLibrary("cairo", .{});
-    cursorgen.root_module.addImport("c_gfx", support.cHeader(b, b.graph.host, .safe, b.path("src/c/gfx.h"), &support.gfx_libs));
+    support.linkSvg(cursorgen.root_module, ctx.host_svg);
+    cursorgen.root_module.addImport("c", support.cHeader(b, b.graph.host, .safe, b.path("src/c/libc.h"), &.{}));
     const cursorgen_run = b.addRunArtifact(cursorgen);
     cursorgen_run.addDirectoryArg(b.path("assets/cursors"));
     const cursor_themes = cursorgen_run.addOutputDirectoryArg("icons");
@@ -90,7 +89,7 @@ pub fn add(ctx: Context) void {
         .use_llvm = use_llvm,
         .use_lld = use_llvm,
     });
-    splashgen.root_module.linkSystemLibrary("librsvg-2.0", .{});
+    support.linkSvg(splashgen.root_module, ctx.host_svg);
     splashgen.root_module.linkSystemLibrary("cairo", .{});
     splashgen.root_module.addImport("c_gfx", support.cHeader(b, b.graph.host, .safe, b.path("src/c/gfx.h"), &support.gfx_libs));
     const splashgen_run = b.addRunArtifact(splashgen);

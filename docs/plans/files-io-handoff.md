@@ -113,7 +113,7 @@ longer have a Runtime, a Manager or an executor of their own.
   pip install --break-system-packages ziglang==0.17.1   # link its zig into PATH
   apt-get install pkg-config libcairo2-dev libglib2.0-dev libwayland-dev \
     libxkbcommon-dev libarchive-dev libjpeg-dev libpng-dev libwebp-dev \
-    libgdk-pixbuf-2.0-dev librsvg2-dev libpango1.0-dev libpoppler-glib-dev \
+    libgdk-pixbuf-2.0-dev cargo rustc libpango1.0-dev libpoppler-glib-dev \
     libpulse-dev libpipewire-0.3-dev libinput-dev libudev-dev libdrm-dev \
     libegl-dev libgles-dev libpixman-1-dev libcups2-dev libpam0g-dev \
     libreadline-dev libxcb1-dev libtorrent-rasterbar-dev libjson-glib-dev \

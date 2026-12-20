@@ -1,0 +1,20 @@
+[package]
+name = "rediwm-svg"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+# Keep the renderer small when it is linked into multiple applications.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+resvg = { version = "=0.45.1", default-features = false, features = ["text", "raster-images"] }

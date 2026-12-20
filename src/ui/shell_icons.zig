@@ -2,21 +2,13 @@
 //! tinting happens at paint time, so hover/selection never rerasterizes SVGs.
 const std = @import("std");
 const IconId = @import("layout.zig").IconId;
-const c = @import("c_gfx");
+const renderer = @import("svg.zig");
 /// The start-button logo; not an `IconId` glyph because it keeps its own colors.
 pub const redi_logo = @embedFile("redi-logo");
 /// The Settings app's color icon (`settings_icon_name`), for when neither the
 /// active pack nor an installed icon theme has one.
 pub const settings_icon_png = @embedFile("rediwm-settings-icon");
 pub const settings_icon_name = "rediwm-settings";
-
-const Handle = opaque {};
-const GError = opaque {};
-const Rectangle = extern struct { x: f64 = 0, y: f64 = 0, width: f64, height: f64 };
-extern fn rsvg_handle_new_from_data([*]const u8, usize, *?*GError) ?*Handle;
-extern fn rsvg_handle_render_document(*Handle, *c.cairo_t, *const Rectangle, *?*GError) c_int;
-extern fn g_object_unref(*anyopaque) void;
-extern fn g_error_free(*GError) void;
 
 pub const Mask = struct {
     alpha: []u8,
@@ -268,27 +260,12 @@ pub fn deinit() void {
 }
 
 fn rasterize(svg: []const u8, size: i32) ?Mask {
-    var err: ?*GError = null;
-    defer if (err) |failure| g_error_free(failure);
-    const handle = rsvg_handle_new_from_data(svg.ptr, svg.len, &err) orelse return null;
-    defer g_object_unref(handle);
-    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, size, size);
-    defer c.cairo_surface_destroy(surface);
-    if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return null;
-    const cr = c.cairo_create(surface) orelse return null;
-    defer c.cairo_destroy(cr);
-    if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return null;
-    const viewport = Rectangle{ .width = @floatFromInt(size), .height = @floatFromInt(size) };
-    if (rsvg_handle_render_document(handle, cr, &viewport, &err) == 0) return null;
-    c.cairo_surface_flush(surface);
-    const data = c.cairo_image_surface_get_data(surface) orelse return null;
-    const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
-    const w: usize = @intCast(size);
-    const alpha = std.heap.c_allocator.alloc(u8, w * w) catch return null;
-    for (0..w) |y| {
-        const row: [*]align(4) const u32 = @ptrCast(@alignCast(data + y * stride));
-        for (0..w) |x| alpha[y * w + x] = @intCast(row[x] >> 24);
-    }
+    if (size <= 0) return null;
+    const a = std.heap.c_allocator;
+    const pixels = renderer.rasterize(a, svg, @intCast(size)) catch return null;
+    defer a.free(pixels);
+    const alpha = a.alloc(u8, pixels.len) catch return null;
+    for (pixels, alpha) |pixel, *coverage| coverage.* = @intCast(pixel >> 24);
     return .{ .alpha = alpha, .size = size };
 }
 

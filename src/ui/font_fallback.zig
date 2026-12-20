@@ -1,8 +1,6 @@
 // Fontconfig discovery for compositor-drawn text. Bundled faces stay in
 // text.zig; this module answers "which installed file covers this character
 // or family?" so fallback does not hardcode paths.
-//
-// fontconfig.h is a clean C API (no glib), so it is translated, unlike rsvg.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 

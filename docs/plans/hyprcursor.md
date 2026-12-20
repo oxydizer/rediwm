@@ -63,7 +63,7 @@ cursor_size = 32
   companion throughout. [Upstream packed-theme loader](https://github.com/hyprwm/hyprcursor/blob/main/libhyprcursor/hyprcursor.cpp)
 * Keep the Zig parser independent of the compositor and Settings. Use the
   upstream tool for reference fixtures during development. Production uses
-  the Zig standard library and RediWM's existing Cairo, PNG and librsvg
+  the Zig standard library and RediWM's shared Cairo, PNG and resvg
   infrastructure.
 
 ## 2. Render and resolve shapes
@@ -75,8 +75,8 @@ cursor_size = 32
   launch feedback wherever either theme supplies it.
 * Compute the requested pixel size by rounding the configured logical size
   times output scale divided by the shape's `nominal_size`. Render SVG at
-  that pixel size using the Cairo and librsvg pattern in
-  [`cursor_theme_gen.zig`](../../src/cursor_theme_gen.zig).
+  that pixel size through [`ui/svg.zig`](../../src/ui/svg.zig), the same
+  renderer as [`cursor_theme_gen.zig`](../../src/cursor_theme_gen.zig).
   Decode PNG through the shared image path with coverage for indexed and
   alpha PNGs. Select and resample PNG size groups according to the theme's
   resize mode. Preserve frame order, frame delays and hotspot placement.

@@ -192,12 +192,37 @@ pub fn addPlayerLink(build: *std.Build, module: *std.Build.Module) void {
     inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 
+/// Share one locked Cargo build between the host generators and native UI.
+pub fn svgLibrary(b: *std.Build, target: std.Build.ResolvedTarget) std.Build.LazyPath {
+    const cargo = b.addSystemCommand(&.{ "cargo", "build", "--locked", "--release", "--quiet", "--manifest-path" });
+    cargo.addFileArg(b.path("src/svg/Cargo.toml"));
+    cargo.addFileInput(b.path("src/svg/Cargo.lock"));
+    cargo.addFileInput(b.path("src/svg/lib.rs"));
+    cargo.addFileInput(b.path("assets/fonts/Manrope-VariableFont_wght.ttf"));
+    cargo.addArg("--target-dir");
+    const artifacts = cargo.addOutputDirectoryArg("svg");
+    const library = "release/librediwm_svg.a";
+    if (target.query.isNative()) return artifacts.path(b, library);
+    const triple = switch (target.result.os.tag) {
+        .freebsd => b.fmt("{s}-unknown-freebsd", .{@tagName(target.result.cpu.arch)}),
+        .linux => b.fmt("{s}-unknown-linux-{s}", .{ @tagName(target.result.cpu.arch), @tagName(target.result.abi) }),
+        else => @panic("unsupported SVG target"),
+    };
+    cargo.addArgs(&.{ "--target", triple });
+    return artifacts.path(b, b.pathJoin(&.{ triple, library }));
+}
+
+pub fn linkSvg(module: *std.Build.Module, library: std.Build.LazyPath) void {
+    module.addObjectFile(library);
+    module.linkSystemLibrary("gcc_s", .{}); // Rust panic unwinding.
+}
+
 pub fn addShellUi(build: *std.Build, module: *std.Build.Module) void {
     addShellIcons(build, module);
     module.addAnonymousImport("manrope", .{ .root_source_file = build.path("assets/fonts/Manrope-VariableFont_wght.ttf") });
     module.addAnonymousImport("jetbrains_mono_regular", .{ .root_source_file = build.path("assets/fonts/JetBrainsMono-Regular.ttf") });
     module.addAnonymousImport("jetbrains_mono_bold", .{ .root_source_file = build.path("assets/fonts/JetBrainsMono-Bold.ttf") });
-    inline for (.{ "cairo", "librsvg-2.0", "freetype2", "harfbuzz", "fontconfig" }) |lib| module.linkSystemLibrary(lib, .{});
+    inline for (.{ "cairo", "freetype2", "harfbuzz", "fontconfig" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 
 // Bundle shell glyphs so installed binaries never depend on the checkout.

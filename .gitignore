@@ -1,6 +1,7 @@
 .zig-cache/
 zig-out/
 zig-pkg/
+/src/svg/target/
 __pycache__/
 *.pyc
 /release/

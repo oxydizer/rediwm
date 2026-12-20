@@ -25,10 +25,10 @@ the installer adds all three.
 
 ## Build and run
 
-Building needs Zig 0.16 and wlroots 0.20 (`scripts/install.sh --build` builds it
+Building needs Zig 0.17, Rust and Cargo 1.85 or newer, and wlroots 0.20 (`scripts/install.sh --build` builds it
 into a private prefix on Debian/Ubuntu; `REDIWM_PRIVATE_WLROOTS=1` does the same
 on Arch and Fedora), plus dev files for Wayland, wayland-protocols, xkbcommon,
-pixman, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput,
+pixman, FreeType, HarfBuzz, Fontconfig, GdkPixbuf, PangoCairo, libinput,
 PAM, libpulse, libpipewire-0.3, Poppler GLib, libjpeg and libpng.
 
 ```sh
