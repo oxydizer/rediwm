@@ -130,6 +130,12 @@ pub fn addThumbCodec(build: *std.Build, module: *std.Build.Module) void {
     inline for (.{ "libjpeg", "libpng16" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 
+pub fn addAvifCodec(build: *std.Build, module: *std.Build.Module) void {
+    if (module.resolved_target.?.result.os.tag != .linux) return;
+    module.addCSourceFile(.{ .file = build.path("src/images/avif_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.linkSystemLibrary("libavif", .{});
+}
+
 // Wallpapers decode in-process too (src/wallpaper_codec.c): the compositor never
 // calls GdkPixbuf, which would start a sandboxed glycin loader per image.
 pub fn addWallpaperCodec(build: *std.Build, module: *std.Build.Module) void {

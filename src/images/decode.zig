@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("c_gfx");
 const png = @import("../png.zig");
+const avif = @import("avif.zig");
 const a = std.heap.c_allocator;
 const Pixbuf = opaque {};
 const GError = opaque {};
@@ -117,6 +118,19 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
         } else |err| {
             if (err == error.ImageTooLarge) return error.ImageTooLarge;
             // Fall back to GdkPixbuf for palette or interlaced PNG
+        }
+    }
+
+    if (@import("builtin").os.tag == .linux) {
+        // Keep the established loader as the default until the native parser
+        // can run in isolation. This opt-in lets both apps test the same path.
+        const native_avif = c.getenv("REDIWM_IMAGES_NATIVE_AVIF");
+        if (native_avif != null and c.strcmp(native_avif, "1") == 0) {
+            const shape = options.box orelse Box{ .w = 0, .h = 0 };
+            if (try avif.load(bytes, shape.w, shape.h, options.max_pixels)) |image| {
+                if (options.meta) |meta| meta.* = .{ .src_w = image.src_w, .src_h = image.src_h };
+                return .{ .pixels = image.pixels, .w = image.w, .h = image.h };
+            }
         }
     }
 

@@ -39,6 +39,11 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   `python3 tests/wallpaper_codec.py` checks that and every variant against
   Pillow (`--sanitize` adds ASan/UBSan). The Files and Images apps still fall
   back to GdkPixbuf for formats their codecs lack (`src/files/AGENTS.md`).
+  Linux can opt in to experimental native still AVIF in Images and Files
+  with `REDIWM_IMAGES_NATIVE_AVIF=1` and libavif 1.2 or newer. The native
+  path limits compressed input and decoded pixels; sequences, HDR, embedded
+  profiles, orientation metadata and other unsupported inputs use the old
+  loader. FreeBSD keeps the existing path.
 * `png.zig` reads only 8-bpc non-interlaced truecolor(+alpha).
 
 ## Memory
