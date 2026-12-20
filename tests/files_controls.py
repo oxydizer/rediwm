@@ -327,9 +327,14 @@ def run():
 
                     def expect_paths(expected):
                         target = {str(p) for p in expected}
-                        wait_for(lambda: result_paths() == target,
-                                 "visible recursive search results did not become " + str(sorted(target)),
-                                 timeout=15)
+                        def exact_results():
+                            if ui.client_snapshot(win)["entries_total"] != len(target):
+                                return False
+                            return result_paths() == target
+
+                        wait_for(exact_results,
+                                 "recursive search did not show each expected path exactly once: "
+                                 + str(sorted(target)), timeout=15)
 
                     root_added = home / "needle-20-root.txt"
                     nested_added = nested / "needle-30-nested.txt"
