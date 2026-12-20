@@ -90,25 +90,18 @@ pub fn rowHeight() f32 {
     return @max(32, @import("../theme.zig").global.font_size * 1.2 + 14);
 }
 pub fn popupBounds(w: *const Widget) Widget.PaintBounds {
-    var root = w;
-    while (root.parent) |parent| root = parent;
-    const below = @max(0, root.computed_y + root.computed_height - (w.computed_y + w.computed_height) - 6);
-    const above = @max(0, w.computed_y - root.computed_y - 6);
-    const desired = @as(f32, @floatFromInt(w.kind.select.labels.len)) * rowHeight() + padding * 2;
-    const up = below < desired and above > below;
-    const available = if (up) above else below;
-    const rows = @max(0, @floor((available - padding * 2) / rowHeight()));
-    const h = @min(desired, rows * rowHeight() + padding * 2);
-    const width = @min(w.computed_width, root.computed_width);
-    return .{ .x = std.math.clamp(w.computed_x, root.computed_x, root.computed_x + root.computed_width - width), .y = if (up) w.computed_y - 6 - h else w.computed_y + w.computed_height + 6, .w = width, .h = h };
+    const bounds = optionRows(w).bounds;
+    return .{ .x = bounds.x, .y = bounds.y, .w = bounds.w, .h = bounds.h };
 }
 fn optionRows(w: *const Widget) @import("widget_toolkit").SelectRows {
-    const bounds = popupBounds(w);
-    return .{
-        .bounds = .{ .x = bounds.x, .y = bounds.y, .w = bounds.w, .h = bounds.h },
-        .padding = padding,
-        .row_height = rowHeight(),
-    };
+    var root = w;
+    while (root.parent) |parent| root = parent;
+    return @import("widget_toolkit").SelectRows.place(
+        .{ .x = root.computed_x, .y = root.computed_y, .w = root.computed_width, .h = root.computed_height },
+        .{ .x = w.computed_x, .y = w.computed_y, .w = w.computed_width, .h = w.computed_height },
+        w.kind.select.labels.len,
+        .{ .padding = padding, .row_height = rowHeight(), .gap = 6 },
+    );
 }
 pub fn visibleCount(w: *const Widget) usize {
     return optionRows(w).visibleCount();
