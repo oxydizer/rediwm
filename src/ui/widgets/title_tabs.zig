@@ -5,10 +5,12 @@
 //! uses the same strip through `ui/tab_strip.zig`.
 //! Tab ids are non-zero: `Strip.hover` and `Drag.id` use 0 for "none".
 const std = @import("std");
+const TabViewport = @import("widget_toolkit").TabViewport;
 const theme = @import("../theme.zig");
 const window_chrome = @import("../window_chrome.zig");
 const button = @import("button.zig");
 const Rect = button.Rect;
+const TabCells = @import("widget_toolkit").TabCells;
 const ring = @import("progress_ring.zig");
 
 pub const Attention = enum { none, neutral, success, failure };
@@ -169,21 +171,26 @@ pub const Geometry = struct {
     previous: ?Rect,
     next: ?Rect,
     leading: ?Rect = null,
+
+    fn cells(layout: Geometry) TabCells {
+        return .{
+            .first = .{ .x = layout.x, .y = layout.y, .w = layout.width, .h = layout.height },
+            .vertical = layout.vertical,
+            .gap = 4,
+            .close_button = if (layout.compact) null else .{ .max_size = 22, .padding_y = 2, .inset_right = 3 },
+        };
+    }
     pub fn pitch(layout: Geometry) f32 {
-        return (if (layout.vertical) layout.height else layout.width) + 4;
+        return layout.cells().pitch();
     }
     pub fn start(layout: Geometry) f32 {
         return if (layout.vertical) layout.y else layout.x;
     }
     pub fn tab(layout: Geometry, i: usize) Rect {
-        if (layout.vertical) return .{ .x = layout.x, .y = layout.y + @as(f32, @floatFromInt(i)) * layout.pitch(), .w = layout.width, .h = layout.height };
-        return .{ .x = layout.x + @as(f32, @floatFromInt(i)) * (layout.width + 4), .y = layout.y, .w = layout.width, .h = layout.height };
+        return layout.cells().tab(i);
     }
     pub fn close(layout: Geometry, i: usize) Rect {
-        if (layout.compact) return .{ .x = 0, .y = 0, .w = 0, .h = 0 };
-        const bounds = layout.tab(i);
-        const size = @max(0, @min(22, layout.height - 4));
-        return .{ .x = bounds.x + bounds.w - size - 3, .y = bounds.y + (bounds.h - size) / 2, .w = size, .h = size };
+        return layout.cells().close(i);
     }
 };
 
@@ -211,19 +218,15 @@ pub fn geometry(width: i32, density: f32, strip: Strip) Geometry {
     const plus_y = (height - plus_size) / 2;
     const available = @max(0, right - left - plus_size - 8);
     if (available < 50 * density) return .{ .x = left, .y = y, .height = h, .width = 0, .first = 0, .count = 0, .plus = .{ .x = left, .y = plus_y, .w = @max(0, @min(plus_size, right - left)), .h = plus_size }, .previous = null, .next = null, .leading = leading };
-    const min_width = 85 * density;
-    const max_width = 170 * density;
-    const overflow = @as(f32, @floatFromInt(strip.tabs.len)) * (min_width + 4) > available;
+    const sizing: TabViewport.Sizing = .{ .min_width = 85 * density, .max_width = 170 * density, .gap = 4 };
+    const overflow = @as(f32, @floatFromInt(strip.tabs.len)) * (sizing.min_width + sizing.gap) > available;
     const arrow_size = if (overflow) @min(22 * density, h) else 0;
-    const space = @max(1, available - 2 * arrow_size);
-    const count = @min(strip.tabs.len, @max(1, @as(usize, @intFromFloat(@floor(space / @max(1, min_width + 4))))));
-    const first = @min(strip.first, strip.tabs.len -| count);
-    const tab_width = @max(1, @min(max_width, space / @as(f32, @floatFromInt(@max(1, count))) - 4));
+    const viewport = TabViewport.fit(available - 2 * arrow_size, strip.tabs.len, strip.first, sizing);
     const previous: ?Rect = if (overflow) .{ .x = left, .y = y, .w = arrow_size, .h = h } else null;
     left += arrow_size;
-    const end = left + @as(f32, @floatFromInt(count)) * (tab_width + 4);
+    const end = left + @as(f32, @floatFromInt(viewport.count)) * (viewport.width + sizing.gap);
     const plus_x = end + arrow_size;
-    return .{ .x = left, .y = y, .height = h, .width = tab_width, .first = first, .count = count, .previous = previous, .next = if (overflow) .{ .x = end, .y = y, .w = arrow_size, .h = h } else null, .plus = .{ .x = plus_x, .y = plus_y, .w = plus_size, .h = plus_size }, .leading = leading };
+    return .{ .x = left, .y = y, .height = h, .width = viewport.width, .first = viewport.first, .count = viewport.count, .previous = previous, .next = if (overflow) .{ .x = end, .y = y, .w = arrow_size, .h = h } else null, .plus = .{ .x = plus_x, .y = plus_y, .w = plus_size, .h = plus_size }, .leading = leading };
 }
 fn contains(area: Rect, x: f64, y: f64) bool {
     return x >= area.x and x < area.x + area.w and y >= area.y and y < area.y + area.h;
@@ -235,11 +238,12 @@ pub fn hit(width: i32, density: f32, strip: Strip, x: f64, y: f64) Hit {
     if (contains(layout.plus, x, y)) return .plus;
     if (layout.previous) |bounds| if (contains(bounds, x, y)) return .previous;
     if (layout.next) |bounds| if (contains(bounds, x, y)) return .next;
-    for (strip.tabs[layout.first..][0..layout.count], 0..) |entry, i| {
-        if (contains(layout.close(i), x, y)) return .{ .close = entry.id };
-        if (contains(layout.tab(i), x, y)) return .{ .tab = entry.id };
-    }
-    return .none;
+    const visible = strip.tabs[layout.first..][0..layout.count];
+    const target = layout.cells().hit(visible.len, x, y) orelse return .none;
+    return switch (target) {
+        .close => |i| .{ .close = visible[i].id },
+        .tab => |i| .{ .tab = visible[i].id },
+    };
 }
 
 /// Where a tab dropped at `x` would be inserted: an index among all tabs,

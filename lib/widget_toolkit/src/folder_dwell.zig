@@ -69,3 +69,27 @@ test "folder dwell is stable across motion and fires only once" {
     try std.testing.expect(d.target(a, null, 1_500));
     try std.testing.expect(!d.advance(3_000));
 }
+
+test "listing refresh keeps an owned target and switching folders restarts the deadline" {
+    const a = std.testing.allocator;
+    var d: Dwell = .{};
+    defer d.clear(a);
+
+    var listing = "/one".*;
+    try std.testing.expect(d.target(a, &listing, 100));
+    listing[1] = 'x';
+    try std.testing.expect(!d.target(a, "/one", 500));
+    try std.testing.expect(!d.advance(700));
+    try std.testing.expectEqual(@as(?f64, 0.5), d.fraction("/one"));
+
+    try std.testing.expect(d.target(a, "/two", 900));
+    try std.testing.expectEqual(@as(?f64, null), d.fraction("/one"));
+    try std.testing.expect(!d.advance(100 + delay_ms));
+    try std.testing.expectEqual(@as(?f64, 0.33), d.fraction("/two"));
+    try std.testing.expect(d.advance(900 + delay_ms));
+    try std.testing.expectEqual(@as(?f64, null), d.fraction("/two"));
+    try std.testing.expect(d.matches("/two"));
+    try std.testing.expect(d.target(a, null, 2_200));
+    try std.testing.expect(d.target(a, "/two", 2_300));
+    try std.testing.expect(d.advance(2_300 + delay_ms));
+}

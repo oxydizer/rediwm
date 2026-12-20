@@ -3,6 +3,7 @@
 // size; this pass is authoritative for the final `computed_*` rect,
 // including resolving `.flex` (which measure.zig treats as `.auto`).
 const std = @import("std");
+const ScrollViewport = @import("widget_toolkit").ScrollViewport;
 
 const layout = @import("layout.zig");
 const Widget = layout.Widget;
@@ -157,7 +158,8 @@ fn arrangeScrollChildren(widget: *Widget, inner_x: f32, inner_y: f32, inner_w: f
     const cross_size = if (dir == .row) inner_h else inner_w;
 
     const state = &widget.kind.scroll_container;
-    state.scroll_offset = std.math.clamp(state.scroll_offset, 0, @max(0, state.content_size - main_visible));
+    const viewport = ScrollViewport{ .content = state.content_size, .visible = main_visible };
+    state.scroll_offset = viewport.clampOffset(state.scroll_offset);
 
     var pen: f32 = -state.scroll_offset;
     for (widget.children) |*child| {

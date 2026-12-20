@@ -1,6 +1,7 @@
 // Scroll mechanics of a `.scroll_container` widget, and its scrollbar: the
 // shared one from `scrollbar.zig`, laid along the container's edge.
 const std = @import("std");
+const ScrollViewport = @import("widget_toolkit").ScrollViewport;
 const layout = @import("../layout.zig");
 const Widget = layout.Widget;
 const arrange = @import("../arrange.zig");
@@ -46,12 +47,13 @@ pub fn hitTestThumb(widget: *const Widget, x: f32, y: f32) bool {
     return geo.overThumb(x, y);
 }
 
-fn visibleMain(widget: *const Widget) f32 {
+fn viewport(widget: *const Widget, content_size: f32) ScrollViewport {
     const pad = widget.padding;
-    return if (widget.direction == .row)
+    const visible = if (widget.direction == .row)
         @max(0, widget.computed_width - pad.left - pad.right)
     else
         @max(0, widget.computed_height - pad.top - pad.bottom);
+    return .{ .content = content_size, .visible = visible };
 }
 
 pub fn canScroll(widget: *const Widget, delta: f32) bool {
@@ -60,15 +62,14 @@ pub fn canScroll(widget: *const Widget, delta: f32) bool {
         else => return false,
     };
     const offset = restingOffset(widget);
-    return if (delta < 0) offset > 0 else if (delta > 0) offset < maxOffset(widget, state.content_size) else false;
-}
-
-fn maxOffset(widget: *const Widget, content_size: f32) f32 {
-    return @max(0, content_size - visibleMain(widget));
+    return if (delta < 0) offset > 0 else if (delta > 0) offset < viewport(widget, state.content_size).maxOffset() else false;
 }
 
 fn setOffset(widget: *Widget, state: *layout.ScrollState, offset: f32) void {
-    const clamped = std.math.clamp(offset, 0, maxOffset(widget, state.content_size));
+    applyOffset(widget, state, viewport(widget, state.content_size).clampOffset(offset));
+}
+
+fn applyOffset(widget: *Widget, state: *layout.ScrollState, clamped: f32) void {
     if (clamped == state.scroll_offset) return;
     state.scroll_offset = clamped;
     arrange.rearrange(widget);
@@ -114,7 +115,7 @@ pub fn glideBy(widget: *Widget, delta_px: f32, now_ms: i64) bool {
             const now = state.glide.value(now_ms);
             if ((state.glide.to - now) * delta_px < 0) state.glide.cancel(now);
             const step = delta_px * state.wheel.multiplier(delta_px / wheel_step_px, now_ms);
-            const target = std.math.clamp(state.glide.to + step, 0, maxOffset(widget, state.content_size));
+            const target = viewport(widget, state.content_size).clampOffset(state.glide.to + step);
             state.glide.retargetTo(now_ms, target, anim.curveFor(.wheel_scroll));
             if (!state.glide.settled(now_ms)) return true;
             state.glide.cancel(target);
@@ -416,16 +417,9 @@ test "an open dropdown keeps frames while its highlight glides" {
 pub fn ensureVisible(widget: *Widget, target_start: f32, target_extent: f32) void {
     switch (widget.kind) {
         .scroll_container => |*state| {
-            const viewport_extent = visibleMain(widget);
-            const target_end = target_start + target_extent;
             state.glide.cancel(state.scroll_offset);
-            var new_offset = state.scroll_offset;
-            if (target_start < new_offset) {
-                new_offset = target_start;
-            } else if (target_end > new_offset + viewport_extent) {
-                new_offset = target_end - viewport_extent;
-            }
-            setOffset(widget, state, new_offset);
+            const view = viewport(widget, state.content_size);
+            applyOffset(widget, state, view.reveal(state.scroll_offset, target_start, target_extent));
         },
         else => {},
     }

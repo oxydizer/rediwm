@@ -300,6 +300,7 @@ pub fn build(b: *std.Build) void {
     });
     compositor.root_module.addImport("protocol", protocol_mod);
     compositor.root_module.addImport("media", media_mod);
+    compositor.root_module.addImport("widget_toolkit", widget_toolkit);
     compositor.root_module.addImport("wayland", wayland);
     compositor.root_module.addImport("xkbcommon", xkbcommon);
     compositor.root_module.addImport("wlroots", wlroots);
@@ -472,6 +473,7 @@ pub fn build(b: *std.Build) void {
     @import("build/printing.zig").add(ctx);
     const ui_tests_module = zig_tests.ui_tests_module;
     ui_tests_module.addImport("media", media_mod);
+    ui_tests_module.addImport("widget_toolkit", widget_toolkit);
     const ipc_tests_module = zig_tests.ipc_tests_module;
     const files_tests = zig_tests.files_tests;
     const images_tests = zig_tests.images_tests;

@@ -6,6 +6,7 @@ const std = @import("std");
 const paint = @import("ui").paint;
 const theme = @import("ui").theme;
 const button = @import("ui").widgets.button;
+const progressFillWidth = @import("ui").widgets.progressFillWidth;
 const interaction_surface = @import("ui").interaction_surface;
 const row_widget = @import("ui").widgets.row;
 const Rect = @import("ui").widgets.field.Rect;
@@ -176,7 +177,8 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
             .completed, .completed_with_errors => success(),
             else => palette.accent,
         };
-        if (done > 0) renderer.fillRect(text_x, y + 60, @max(4, bar_w * done), 4, .{ .color = fill, .radius = 2 });
+        const filled = progressFillWidth(bar_w, done, 4);
+        if (filled > 0) renderer.fillRect(text_x, y + 60, filled, 4, .{ .color = fill, .radius = 2 });
         var pct_buf: [8]u8 = undefined;
         rightText(renderer, right, y + 53, std.fmt.bufPrint(&pct_buf, "{d}%", .{@as(u32, @intFromFloat(@floor(done * 100)))}) catch "", 11, palette.window_dim, .mono);
     }
@@ -191,8 +193,8 @@ fn paintShare(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32,
     renderer.fillRect(text_x, y + 60, bar_w, 4, .{ .color = inset(palette), .radius = 2 });
     const shared = job.ratio() orelse 0;
     const goal: f32 = if (job.ratio_limit > 0) @floatFromInt(job.ratio_limit) else 1;
-    const done = @min(1, shared / goal);
-    if (done > 0) renderer.fillRect(text_x, y + 60, @max(4, bar_w * done), 4, .{ .color = info(), .radius = 2 });
+    const filled = progressFillWidth(bar_w, shared / goal, 4);
+    if (filled > 0) renderer.fillRect(text_x, y + 60, filled, 4, .{ .color = info(), .radius = 2 });
     var ratio_buf: [16]u8 = undefined;
     rightText(renderer, right, y + 53, std.fmt.bufPrint(&ratio_buf, "{d:.2}", .{shared}) catch "", 11, palette.window_dim, .mono);
     if (expanded) paintDrawer(popup, renderer, job, y + row_height);
