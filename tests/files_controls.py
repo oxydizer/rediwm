@@ -293,15 +293,20 @@ def run():
                     # are sorted after every refresh, so assert membership,
                     # not an assumed traversal or insertion order.
                     stable = home / "needle-00-stable.txt"
-                    removed = home / "needle-10-remove.txt"
+                    nested = home / "Documents"
+                    nested.mkdir(exist_ok=True)
+                    # An initial nested match proves that this really is recursive.
+                    removed = nested / "needle-10-remove.txt"
                     stable.write_text("stable")
                     removed.write_text("remove")
-                    nested = home / "Documents"
                     # Down advances by a grid row in grid view. Use list
                     # view so keyboard enumeration visits every result.
                     ui.client_click(win, "list")
                     ui.wait_client(win, lambda s: s["list_view"] is True, what="list view")
                     sort_menu_row("show_hidden_files")
+                    ui.client_click(win, "search_chevron")
+                    wait_menu("search_scope", "the search scope menu")
+                    menu_row("recursive")
                     search("needle-")
 
                     def expect_paths(expected):
