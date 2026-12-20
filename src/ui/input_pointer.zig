@@ -77,6 +77,9 @@ pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
     const target = findInteractive(result.widget);
     const change = self.surface.pointerMotion(input_mod.interactionHit(root, target, x, y));
     if (change.hover_changed or self.hovered != target) self.setHovered(target);
+    if (target) |w| {
+        if (w.kind == .segmented) segmented_widget.setHover(w, x);
+    }
 
     // Safer than `.?` on `scroll_ancestor`: over_thumb is only true when
     // that pointer is non-null, but a hit-test race must not crash.
@@ -309,6 +312,7 @@ pub fn setHovered(self: *Dispatcher, next: ?*Widget) void {
     syncAncestorHover(next, self.hovered, true);
     if (self.hovered) |prev| {
         if (prev.kind == .select) prev.markPaintDirty();
+        if (prev.kind == .segmented) segmented_widget.setHover(prev, null);
         if (prev.kind == .slider) slider_widget.setHovered(prev, false);
         if (isInteractiveButtonOrRow(prev) and prev != self.pressed) setButtonOrRowState(prev, .idle);
     }

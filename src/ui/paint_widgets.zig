@@ -388,9 +388,19 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
     });
     if (data.labels.len == 0) return;
     const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
+    const focus_segment = if (data.selected < data.labels.len) data.selected else 0;
     for (data.labels, 0..) |label, i| {
         const cell_x = widget.computed_x + cell_w * @as(f32, @floatFromInt(i));
         const selected = i == data.selected;
+        @import("widgets/button_underglow.zig").paintInteractive(renderer, .{
+            .x = cell_x + 2,
+            .y = widget.computed_y,
+            .w = cell_w - 4,
+            .h = widget.computed_height,
+        }, palette.radius, &palette, .{
+            .hovered = data.hovered == i,
+            .focused = data.hovered == null and focus_segment == i and ui_input.isFocused(widget),
+        });
         if (selected) {
             const accent_wash: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.segmented_selected_alpha * palette.accent[3] };
             renderer.fillRect(cell_x + 2, widget.computed_y + 2, cell_w - 4, widget.computed_height - 4, .{
@@ -609,5 +619,48 @@ test "dropdown underglow is opt-in, responds to input, and excludes disabled con
         // Below the trigger, not on the fill, border, text or chevron.
         try std.testing.expectEqual(case.visible, pixels[47 * 125 + 62] >> 24 > 0);
         if (case.visible) try std.testing.expect(widget.paintBounds().h >= 28 + 8);
+    }
+}
+
+test "segmented underglow follows one cell without changing the selection" {
+    const Noop = struct {
+        fn changed(_: ?*anyopaque, _: usize, _: usize) void {}
+    };
+    const saved = theme.button_underglow;
+    defer theme.button_underglow = saved;
+    const previous_dispatcher = ui_input.active_dispatcher;
+    defer ui_input.active_dispatcher = previous_dispatcher;
+    var widget: Widget = .{ .kind = .{ .segmented = .{
+        .labels = &.{ "", "", "" },
+        .selected = 1,
+        .on_change = &Noop.changed,
+    } } };
+    widget.computed_x = 8;
+    widget.computed_y = 8;
+    widget.computed_width = 84;
+    widget.computed_height = 28;
+    var dispatcher: ui_input.Dispatcher = .{};
+    ui_input.active_dispatcher = &dispatcher;
+
+    const cases = [_]struct { enabled: bool = true, pointer: ?f32 = null, focus: bool = false, keyboard: bool = true, lit: ?usize = null }{
+        .{ .enabled = false, .pointer = 22 },
+        .{ .pointer = 22, .lit = 0 },
+        .{ .pointer = 78, .focus = true, .lit = 2 },
+        .{ .focus = true, .lit = 1 },
+        .{ .focus = true, .keyboard = false },
+        .{},
+    };
+    for (cases) |case| {
+        theme.button_underglow = .{ .enabled = case.enabled, .style = .rainbow };
+        dispatcher.focus(&widget, if (case.focus) &widget else null);
+        if (case.pointer) |x| dispatcher.pointerMotion(&widget, x, 18) else dispatcher.pointerLeave(&widget);
+        var pixels: [125 * 64]u32 = @splat(0);
+        var renderer = Renderer.init(&pixels, 125, 64, 1.25);
+        renderer.keyboard_focus_active = case.keyboard;
+        paintSegmented(&widget, widget.kind.segmented, &renderer);
+        for ([_]usize{ 27, 62, 97 }, 0..) |column, i| {
+            try std.testing.expectEqual(case.lit == i, pixels[47 * 125 + column] >> 24 > 0);
+        }
+        try std.testing.expectEqual(@as(usize, 1), widget.kind.segmented.selected);
     }
 }

@@ -567,9 +567,13 @@ pub const Dispatcher = struct {
         self.thumb_hover = null;
         // A slider is only lit while the pointer is over it; forgetting it as
         // hovered lets the pointer coming back light it again.
-        if (self.hovered) |prev| if (prev.kind == .slider) {
-            slider_widget.setHovered(prev, false);
-            self.hovered = null;
+        if (self.hovered) |prev| switch (prev.kind) {
+            .slider => {
+                slider_widget.setHovered(prev, false);
+                self.hovered = null;
+            },
+            .segmented => self.setHovered(null),
+            else => {},
         };
     }
 

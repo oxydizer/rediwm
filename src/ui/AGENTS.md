@@ -1,5 +1,10 @@
 # Shared widget internals
 
+* **Segmented Underglow** follows one cell: the pointer's cell while over
+  the control, otherwise the selected cell when keyboard-focused (the first
+  cell for a custom value). The selected outline is painted separately.
+  Crossing a cell or leaving clears the old light through retained damage.
+
 The rules every caller follows (callback owners, one look per control, app
 text and colors, secrets) are in the root `AGENTS.md` ("Shared UI").
 

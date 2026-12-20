@@ -451,6 +451,7 @@ pub const SegmentedData = struct {
     labels: []const []const u8,
     /// An index outside `labels` leaves custom values without a preset.
     selected: usize,
+    hovered: ?usize = null,
     on_change: *const fn (?*anyopaque, usize, usize) void,
 };
 
@@ -621,7 +622,7 @@ pub const Widget = struct {
     pub const PaintBounds = struct { x: f32, y: f32, w: f32, h: f32 };
 
     pub fn paintBounds(widget: *const Widget) PaintBounds {
-        const glow: f32 = if ((widget.kind == .button or widget.kind == .select) and
+        const glow: f32 = if ((widget.kind == .button or widget.kind == .select or widget.kind == .segmented) and
             @import("theme.zig").button_underglow.enabled)
             @import("widgets/button_underglow.zig").reach
         else
