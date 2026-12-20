@@ -36,3 +36,12 @@ Before wiring in another codec:
 Use `zig build test-image-decode` for the isolated helper, then run the
 native Images and Files tests. The old `test-svg-decode` target continues
 to exercise the same helper.
+
+For Linux app qualification, build an unwrapped Debug prefix and run
+`REDIWM_TEST_RENDERER=gles2 python3 tests/image_worker_apps.py`. This test
+uses disposable copies of Images and Files. A wrapper marks pixels only
+after the real isolated helper succeeds, so the old loader cannot
+produce a false pass. It verifies a full-size view, a cold thumbnail and
+its metadata, then a warm thumbnail without another decode. Use
+`--allow-old-tiff` only when qualifying a platform without supported
+libtiff. Nix package checks exercise the installed helper separately.
