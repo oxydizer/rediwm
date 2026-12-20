@@ -52,7 +52,14 @@ def run(scale):
                     nonlocal index
                     index += 1
                     dest = tmp / f"rediwm-paint-{index}.png"
-                    ui.client_click(win, "save")
+                    ui.client_focus(win)
+                    ipc.key(29, True)  # Left Ctrl
+                    ipc.key(42, True)  # Left Shift
+                    try:
+                        ipc.key_down_up(18)  # E
+                    finally:
+                        ipc.key(42, False)
+                        ipc.key(29, False)
 
                     def open_if_ready():
                         try:

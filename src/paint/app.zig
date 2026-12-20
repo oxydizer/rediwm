@@ -2,6 +2,8 @@ const std = @import("std");
 const kit = @import("app_kit");
 const c = kit.c;
 const model = @import("model.zig");
+const portal = @import("chooser.zig");
+const bus = @import("dbus");
 const png = @import("png.zig");
 const view = @import("view.zig");
 const allocator = std.heap.c_allocator;
@@ -25,6 +27,9 @@ pub const App = struct {
     shift: bool = false,
     alt: bool = false,
     canvas: model.Canvas,
+    session_bus: []const u8,
+    io: std.Io,
+    chooser: ?portal.Chooser = null,
     tool: view.Tool = .pencil,
     color: u32 = view.swatches[0],
     x: f64 = -1,
@@ -34,13 +39,14 @@ pub const App = struct {
     status: [160]u8 = undefined,
     status_len: usize = 0,
 
-    pub fn init(input: ?[:0]const u8) !App {
+    pub fn init(input: ?[:0]const u8, environ: std.process.Environ, io: std.Io) !App {
         var canvas = if (input) |path| try loadPng(path) else try model.Canvas.init(allocator, 720, 480);
         canvas.brush_size = 6;
-        return .{ .canvas = canvas };
+        return .{ .canvas = canvas, .session_bus = environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse "", .io = io };
     }
 
     pub fn deinit(self: *App) void {
+        if (self.chooser) |*chooser| chooser.deinit();
         self.canvas.deinit();
     }
 
@@ -184,7 +190,8 @@ pub const App = struct {
             .picker => self.tool = .picker,
             .undo => _ = self.canvas.undo(),
             .redo => _ = self.canvas.redo(),
-            .save => self.save(),
+            .open => self.choose(.open),
+            .save => self.choose(.save_as),
         }
         self.dirty = true;
     }
@@ -195,7 +202,12 @@ pub const App = struct {
             switch (symbol) {
                 c.XKB_KEY_z, c.XKB_KEY_Z => self.activate(if (self.shift) .redo else .undo),
                 c.XKB_KEY_y, c.XKB_KEY_Y => self.activate(.redo),
+                c.XKB_KEY_o, c.XKB_KEY_O => self.activate(.open),
                 c.XKB_KEY_s, c.XKB_KEY_S => self.activate(.save),
+                c.XKB_KEY_e, c.XKB_KEY_E => if (self.shift and self.chooser == null) {
+                    self.save();
+                    self.dirty = true;
+                },
                 c.XKB_KEY_q, c.XKB_KEY_Q => self.requestClose(),
                 else => {},
             }
@@ -225,6 +237,7 @@ pub const App = struct {
             .enabled = switch (button) {
                 .undo => self.canvas.canUndo(),
                 .redo => self.canvas.canRedo(),
+                .open, .save => self.chooser == null,
                 else => true,
             },
         };
@@ -263,6 +276,98 @@ pub const App = struct {
     fn setStatus(self: *App, comptime fmt: []const u8, args: anytype) void {
         const result = std.fmt.bufPrint(&self.status, fmt, args) catch "";
         self.status_len = result.len;
+    }
+
+    fn choose(self: *App, kind: portal.Kind) void {
+        if (self.chooser != null) return;
+        if (self.session_bus.len == 0) {
+            self.setStatus("System file chooser is unavailable", .{});
+            return;
+        }
+        // The opener keeps a pointer to the chooser, so start it in place.
+        self.chooser = .{ .kind = kind, .loop = undefined, .started_at = 0 };
+        if (self.chooser) |*chooser| chooser.start(kind, self.session_bus, self.io, bus.connection.nowMs()) catch {
+            self.chooser = null;
+            self.setStatus("Could not contact the system file chooser", .{});
+            return;
+        };
+        self.setStatus("Waiting for the system file chooser", .{});
+    }
+
+    pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
+        const chooser = if (self.chooser) |*active| active else return 0;
+        if (fds.len == 0) return 0;
+        fds[0] = .{ .fd = chooser.fd(), .events = c.POLLIN, .revents = 0 };
+        return 1;
+    }
+
+    pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
+        if (fds.len != 0 and fds[0].revents != 0) {
+            if (self.chooser) |*chooser| chooser.dispatch();
+        }
+    }
+
+    pub fn timeoutMs(self: *App, now: i64) ?i64 {
+        const chooser = if (self.chooser) |*active| active else return null;
+        if (chooser.conn != null) return null;
+        return @max(0, chooser.started_at + 5000 - now);
+    }
+
+    pub fn onLoop(self: *App, now: i64) void {
+        const chooser = if (self.chooser) |*active| active else return;
+        const result = chooser.result orelse if (chooser.conn == null and now >= chooser.started_at + 5000)
+            portal.Selection.failed
+        else
+            return;
+        if (chooser.result != null) chooser.result = .canceled;
+        defer portal.freeSelection(result);
+        const kind = chooser.kind;
+        chooser.deinit();
+        self.chooser = null;
+        self.dirty = true;
+        switch (result) {
+            .canceled => self.setStatus("", .{}),
+            .failed => self.setStatus("System file chooser failed or is unavailable", .{}),
+            .path => |path| switch (kind) {
+                .open => self.openChosen(path),
+                .save_as => self.saveChosen(path),
+            },
+        }
+    }
+
+    fn openChosen(self: *App, path: [:0]const u8) void {
+        var canvas = loadPng(path) catch {
+            self.setStatus("Could not open this PNG", .{});
+            return;
+        };
+        self.cancelDrag();
+        canvas.brush_size = self.canvas.brush_size;
+        canvas.brush_opacity = self.canvas.brush_opacity;
+        self.canvas.deinit();
+        self.canvas = canvas;
+        self.setStatus("Opened {s}", .{std.fs.path.basename(path)});
+    }
+
+    fn saveChosen(self: *App, path: [:0]const u8) void {
+        const bytes = png.encode(allocator, self.canvas.width, self.canvas.height, self.canvas.pixels) catch {
+            self.setStatus("Could not encode the PNG", .{});
+            return;
+        };
+        defer allocator.free(bytes);
+        var file = std.Io.Dir.cwd().createFileAtomic(self.io, path, .{ .replace = true }) catch {
+            self.setStatus("Could not open the selected save location", .{});
+            return;
+        };
+        defer file.deinit(self.io);
+        file.file.writeStreamingAll(self.io, bytes) catch {
+            self.setStatus("Could not finish writing the PNG", .{});
+            return;
+        };
+        file.replace(self.io) catch {
+            self.setStatus("Could not replace the selected PNG", .{});
+            return;
+        };
+        self.setStatus("Saved {s}", .{std.fs.path.basename(path)});
     }
 
     fn save(self: *App) void {

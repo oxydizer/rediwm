@@ -168,14 +168,22 @@ pub fn build(b: *std.Build) void {
     app_kit_mod.addImport("c_gfx", c_gfx);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
 
+    const dbus_mod = b.createModule(.{ .root_source_file = b.path("src/dbus/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    dbus_mod.addImport("wayland", wayland);
+    dbus_mod.addImport("platform", platform_mod);
+    dbus_mod.linkSystemLibrary("wayland-server", .{});
+
     if (paint_only or build_compositor) {
         const paint = apps.utility(b, target, optimize, use_llvm, wayland, i18n_tool, layout.prefix, "paint", "paint", "Paint");
         paint.root_module.addImport("app_kit", app_kit_mod);
+        paint.root_module.addImport("dbus", dbus_mod);
         const paint_tests = b.createModule(.{
-            .root_source_file = b.path("src/paint/png.zig"),
+            .root_source_file = b.path("src/paint_tests.zig"),
             .target = target,
             .optimize = optimize,
         });
+        paint_tests.addImport("dbus", dbus_mod);
+        paint_tests.addImport("wayland", wayland);
         const test_paint = b.step("test-paint", "Test Paint strokes, editing history, and PNG export");
         test_paint.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = paint_tests })).step);
         if (paint_only) {
@@ -245,10 +253,6 @@ pub fn build(b: *std.Build) void {
         .install_subdir = "share/rediwm/themes/" ++ id,
     }).step);
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/wallpapers/wallpaper-gold.png"), .prefix, "share/rediwm/themes/gold/wallpapers/wallpaper-gold.png").step);
-    const dbus_mod = b.createModule(.{ .root_source_file = b.path("src/dbus/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    dbus_mod.addImport("wayland", wayland);
-    dbus_mod.addImport("platform", platform_mod);
-    dbus_mod.linkSystemLibrary("wayland-server", .{});
     // Compile and run the nonblocking D-Bus authentication driver tests.
     // Separate from media tests: media itself still uses synchronous startup.
     const dbus_auth_tests_module = b.createModule(.{ .root_source_file = b.path("src/dbus/opener.zig"), .target = target, .optimize = optimize, .link_libc = true });

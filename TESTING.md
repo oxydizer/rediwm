@@ -775,3 +775,19 @@ saturation, unavailable connections and unconfirmed delivery. It never
 replays a call already accepted by the transport. Files gives queued
 notices a short best-effort drain at process exit, after its coordinator
 has ended. RediTerm is outside #283's migration.
+
+### Paint
+
+Run `zig build -Dpaint-only=true -Doptimize=Debug test install` to build
+Paint and check the PNG encoder, drawing history and portal response codec.
+With a full Debug build, run `REDIWM_TEST_RENDERER=gles2 python3 tests/paint.py`
+for fractional-scale drawing and PNG round-trips in a private session.
+
+For the system picker, launch `./zig-out/bin/rediwm-paint` from a terminal
+inside a normal Wayland session with a working XDG FileChooser portal.
+Open a PNG whose name contains spaces, then choose **Save As** and save to
+a new name. Reopen the result and check its dimensions and colors. Cancel
+both the Open and Save As dialogs and check that the canvas is unchanged
+and no file is created. Run the picker checks on RediWM and on a second
+Wayland desktop. The private headless drawing test does not use your
+desktop's portal. Its Ctrl+Shift+E quick export never overwrites a file.

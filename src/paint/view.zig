@@ -5,7 +5,7 @@ const ui = kit.ui;
 const Color = [4]f32;
 
 pub const Tool = enum { pencil, eraser, picker };
-pub const Button = enum { pencil, eraser, picker, undo, redo, save };
+pub const Button = enum { pencil, eraser, picker, open, undo, redo, save };
 pub const buttons = std.enums.values(Button);
 // Document colors, not interface colors. The interface follows the theme.
 pub const swatches = [_]u32{
@@ -63,6 +63,7 @@ pub const Layout = struct {
             .pencil => .{ .x = 9, .y = 77, .w = 40, .h = 40 },
             .eraser => .{ .x = 9, .y = 125, .w = 40, .h = 40 },
             .picker => .{ .x = 9, .y = 173, .w = 40, .h = 40 },
+            .open => .{ .x = 8, .y = 221, .w = 42, .h = 36 },
             .undo => .{ .x = l.w - 249, .y = 11, .w = 66, .h = 36 },
             .redo => .{ .x = l.w - 175, .y = 11, .w = 66, .h = 36 },
             .save => .{ .x = l.w - 101, .y = 11, .w = 87, .h = 36 },
@@ -251,13 +252,15 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
         const enabled = switch (which) {
             .undo => app.canvas.canUndo(),
             .redo => app.canvas.canRedo(),
+            .open, .save => app.chooser == null,
             else => true,
         };
         const hovered = enabled and rect.contains(app.x, app.y);
         const name: []const u8 = switch (which) {
             .undo => "Undo",
             .redo => "Redo",
-            .save => "Save PNG",
+            .open => "Open",
+            .save => "Save As",
             else => "",
         };
         sharedButton(cr, rect, .{
