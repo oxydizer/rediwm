@@ -84,7 +84,52 @@ def test_webp(helper):
     print("PASS: isolated WebP alpha, exact fit, source metadata, fallback and rejection")
 
 
+def test_rasters(helper):
+    # A two-color row with four-byte alignment, stored bottom-up.
+    dib = struct.pack("<IiiHHIIiiII", 40, 2, 1, 1, 24, 0, 8, 0, 0, 0, 0)
+    bmp = b"BM" + struct.pack("<III", 62, 0, 54) + dib + bytes([0, 0, 255, 0, 255, 0, 0, 0])
+    gif = base64.b64decode(
+        "R0lGODlhBAACAIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJCgAAACwAAAAABAACAAAICAABBABAsGBAACH5BAgKAAAALAAAAAAEAAIAgQD/AAAAAAAAAAAAAAgHAAEIHCgwIAA7"
+    )
+    # Two pages; Orientation 6 rotates the translucent red/green first page.
+    tiff = base64.b64decode(
+        "SUkqAAgAAAAMAAABBAABAAAAAgAAAAEBBAABAAAAAQAAAAIBAwAEAAAANAEAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAAPAEAABIBAwABAAAABgAAABUBAwABAAAABAAAABYBBAABAAAAAQAAABcBBAABAAAACAAAABwBAwABAAAAAQAAAFIBAwABAAAAAgAAAJ4AAAAMAAABBAABAAAAAgAAAAEBBAABAAAAAQAAAAIBAwAEAAAANAEAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAARAEAABIBAwABAAAAAQAAABUBAwABAAAABAAAABYBBAABAAAAAQAAABcBBAABAAAACAAAABwBAwABAAAAAQAAAFIBAwABAAAAAgAAAAAAAAAIAAgACAAIAP8AAIAA/wD/AAAAAAAA"
+    )
+
+    def run(kind, data, box=(0, 0), limit=8):
+        return subprocess.run(
+            [helper, str(box[0]), str(box[1]), str(limit), kind],
+            input=data, capture_output=True, timeout=7,
+        )
+
+    for kind, data, physical, expected in [
+        ("bmp", bmp, (2, 1), (0xffff0000, 0xff00ff00)),
+        ("gif", gif, (4, 2), (0, 0xffff0000, 0, 0, 0, 0, 0, 0)),
+        ("tiff", tiff, (1, 2), (0x80800000, 0xff00ff00)),
+    ]:
+        full = run(kind, data)
+        # libtiff < 4.5 is deliberately a fallback, not a weakened decoder.
+        if kind == "tiff" and full.returncode == 5 and "--allow-old-tiff" in sys.argv:
+            print("SKIP: libtiff does not support the isolated first-page decoder")
+            continue
+        assert full.returncode == 0, (kind, full)
+        assert struct.unpack_from("<4sIIII", full.stdout) == (b"RSV1", *physical, *physical)
+        assert tuple(x for (x,) in struct.iter_unpack("=I", full.stdout[20:])) == expected
+        small = run(kind, data, (1, 1))
+        assert small.returncode == 0, (kind, small)
+        assert struct.unpack_from("<4sIIII", small.stdout) == (b"RSV1", *physical, 1, 1)
+        assert len(small.stdout) == 24
+        over = run(kind, data, limit=1)
+        assert over.returncode == 4 and not over.stdout, (kind, over)
+        wrong = run(kind, b"not an image")
+        assert wrong.returncode == 5 and not wrong.stdout, (kind, wrong)
+        print(f"PASS: isolated {kind.upper()} pixels, thumbnail, bounds and fallback")
+
+
 if __name__ == "__main__":
+    if "--raster-only" not in sys.argv[2:]:
+        if "--webp-only" not in sys.argv[2:]:
+            main(sys.argv[1])
+        test_webp(sys.argv[1])
     if "--webp-only" not in sys.argv[2:]:
-        main(sys.argv[1])
-    test_webp(sys.argv[1])
+        test_rasters(sys.argv[1])

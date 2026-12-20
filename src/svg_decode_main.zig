@@ -4,6 +4,9 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("platform");
 const svg = @import("ui/svg.zig");
+const bmp = @import("images/bmp.zig");
+const gif = @import("images/gif.zig");
+const tiff = @import("images/tiff.zig");
 const webp = @import("images/webp.zig");
 const wire = @import("images/svg_protocol.zig");
 const a = std.heap.c_allocator;
@@ -50,6 +53,7 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     return switch (format) {
         .svg => decodeSvg(input.items, box, limit),
         .webp => decodeWebp(input.items, box, limit),
+        .bmp, .gif, .tiff => decodeRaster(format, input.items, box, limit),
     };
 }
 
@@ -78,6 +82,53 @@ fn decodeWebp(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
         .{ .width = @intCast(image.w), .height = @intCast(image.h) },
         image.pixels,
     );
+}
+
+fn decodeRaster(format: wire.Format, input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
+    const w: i32 = if (box) |bounds| @intCast(bounds.width) else 0;
+    const h: i32 = if (box) |bounds| @intCast(bounds.height) else 0;
+    const budget: i64 = @intCast(limit);
+    switch (format) {
+        .bmp => {
+            const decoded = bmp.load(a, input, if (box != null) .{ .w = w, .h = h } else null, budget) catch |err| return rasterError(err);
+            const image = decoded orelse return .unsupported_format;
+            defer a.free(image.pixels);
+            return emitRaster(image.src_w, image.src_h, image.w, image.h, box, image.pixels);
+        },
+        .gif => {
+            const decoded = gif.load(input, w, h, budget) catch |err| return rasterError(err);
+            const image = decoded orelse return .unsupported_format;
+            defer a.free(image.pixels);
+            return emitRaster(image.src_w, image.src_h, image.w, image.h, box, image.pixels);
+        },
+        .tiff => {
+            const decoded = tiff.load(input, if (box != null) .{ .w = w, .h = h } else null, budget) catch |err| return rasterError(err);
+            const image = decoded orelse return .unsupported_format;
+            if (image.w <= 0 or image.h <= 0) return .bad_image;
+            const image_size = (wire.Size{ .width = @intCast(image.w), .height = @intCast(image.h) }).pixelCount() orelse return .bad_image;
+            const pixels = (image.pixels orelse return .bad_image)[0..image_size];
+            defer a.free(pixels);
+            return emitRaster(image.src_w, image.src_h, image.w, image.h, box, pixels);
+        },
+        else => unreachable,
+    }
+}
+
+fn rasterError(err: anyerror) wire.Exit {
+    return switch (err) {
+        error.ImageTooLarge, error.OutOfMemory => .too_large,
+        else => .bad_image,
+    };
+}
+
+fn emitRaster(sw: i32, sh: i32, w: i32, h: i32, box: ?wire.Size, pixels: []const u32) wire.Exit {
+    if (sw <= 0 or sh <= 0 or w <= 0 or h <= 0) return .bad_image;
+    const source: wire.Size = .{ .width = @intCast(sw), .height = @intCast(sh) };
+    const raster: wire.Size = .{ .width = @intCast(w), .height = @intCast(h) };
+    const fit = wire.fit(source, box);
+    if (raster.width != fit.width or raster.height != fit.height or
+        pixels.len != (raster.pixelCount() orelse return .bad_image)) return .bad_image;
+    return emit(source, raster, pixels);
 }
 
 fn emit(source: wire.Size, raster: wire.Size, pixels: []const u32) wire.Exit {

@@ -95,10 +95,17 @@ pub fn load(path: [:0]const u8, thumbnail: bool) !Image {
     return loadWith(path, .{ .box = if (thumbnail) tile_box else null });
 }
 
-fn isWebp(fd: c_int) bool {
+fn workerFormat(fd: c_int, path: []const u8) ?worker.Format {
     var header: [12]u8 = undefined;
-    if (c.pread(fd, &header, header.len, 0) != @as(isize, header.len)) return false;
-    return std.mem.eql(u8, header[0..4], "RIFF") and std.mem.eql(u8, header[8..12], "WEBP");
+    const count = c.pread(fd, &header, header.len, 0);
+    if (count == header.len and std.mem.eql(u8, header[0..4], "RIFF") and
+        std.mem.eql(u8, header[8..12], "WEBP")) return .webp;
+    if (count >= 6 and (std.mem.eql(u8, header[0..6], "GIF87a") or
+        std.mem.eql(u8, header[0..6], "GIF89a"))) return .gif;
+    if (count >= 4 and (std.mem.eql(u8, header[0..4], "II*\x00") or
+        std.mem.eql(u8, header[0..4], "MM\x00*"))) return .tiff;
+    if (count >= 2 and std.mem.eql(u8, header[0..2], "BM")) return .bmp;
+    return if (worker.isSvg(path)) .svg else null;
 }
 
 pub fn loadWith(path: [:0]const u8, options: Options) !Image {
@@ -109,8 +116,7 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     if (c.fstat(fd, &stat) != 0 or (stat.st_mode & c.S_IFMT) != c.S_IFREG) return error.UnsupportedImage;
     if (stat.st_size <= 0) return error.UnsupportedImage;
     if (options.io) |io| {
-        const format: ?worker.Format = if (isWebp(fd)) .webp else if (worker.isSvg(path)) .svg else null;
-        if (format) |selected| {
+        if (workerFormat(fd, path)) |selected| {
             const box: ?worker.Size = if (options.box) |bounds| block: {
                 if (bounds.w <= 0 or bounds.h <= 0) return error.InvalidImage;
                 break :block .{ .width = @as(u32, @intCast(bounds.w)), .height = @as(u32, @intCast(bounds.h)) };
@@ -129,7 +135,7 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
             } else |err| {
                 // Keep the existing loader during rollout on unsupported
                 // platforms or builds that do not yet ship the helper.
-                if (err != error.Unavailable and !(selected == .webp and err == error.LegacyFormat)) return err;
+                if (err != error.Unavailable and err != error.LegacyFormat) return err;
             }
         }
     }

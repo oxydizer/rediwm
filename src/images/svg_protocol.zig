@@ -19,7 +19,7 @@ pub const Size = struct {
 };
 pub const max_input_bytes = 16 << 20;
 pub const header_len = 20;
-pub const Format = enum { svg, webp };
+pub const Format = enum { svg, webp, bmp, gif, tiff };
 pub const Exit = enum(u8) { success = 0, bad_image = 1, unavailable = 3, too_large = 4, unsupported_format = 5 };
 
 pub const Header = struct {

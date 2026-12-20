@@ -165,8 +165,10 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         });
         image_worker.root_module.addImport("platform", ctx.platform_mod);
         support.linkSvg(image_worker.root_module, ctx.target_svg);
-        image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/webp_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-        image_worker.root_module.linkSystemLibrary("libwebp", .{});
+        inline for (.{ "webp", "gif", "tiff" }, .{ "libwebp", "gif", "libtiff-4" }) |codec, lib| {
+            image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/" ++ codec ++ "_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+            image_worker.root_module.linkSystemLibrary(lib, .{});
+        }
         const install_image_worker = b.addInstallArtifact(image_worker, .{});
         b.getInstallStep().dependOn(&install_image_worker.step);
         files_step.dependOn(&install_image_worker.step);
@@ -174,8 +176,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         const svg_decode_tests = b.addSystemCommand(&.{"python3"});
         svg_decode_tests.addFileArg(b.path("tests/svg_decode.py"));
         svg_decode_tests.addArtifactArg(image_worker);
-        b.step("test-image-decode", "Exercise the isolated SVG and WebP image decoder").dependOn(&svg_decode_tests.step);
-        b.step("test-svg-decode", "Exercise the isolated SVG and WebP image decoder").dependOn(&svg_decode_tests.step);
+        b.step("test-image-decode", "Exercise the isolated image decoder").dependOn(&svg_decode_tests.step);
+        b.step("test-svg-decode", "Exercise the isolated image decoder").dependOn(&svg_decode_tests.step);
     }
 
     const monitor = utility(ctx, "monitor", "system_monitor", "System Monitor");
