@@ -3,7 +3,8 @@
 //
 //   frame_probe_client paced|event|drag|paced-drag SECONDS OUTPUT_FILE
 // drag: a static green surface that requests a move on primary press.
-// paced-drag: request the next frame throughout an interactive move.
+// paced-drag: request the next frame until the driver closes stdin.
+// The duration is a fail-safe that also covers setup and geometry checks.
 //
 // paced: animates, one commit per frame callback (a game or video player).
 // event: commits on every pointer motion over its window (drawing, dragging, a
@@ -238,9 +239,14 @@ int main(int argc, char **argv) {
   while (true) {
     while (wl_display_prepare_read(display) != 0) wl_display_dispatch_pending(display);
     wl_display_flush(display);
-    struct pollfd pfd = {wl_display_get_fd(display), POLLIN, 0};
-    poll(&pfd, 1, 20);
-    if (pfd.revents & POLLIN) wl_display_read_events(display);
+    enum { display_slot, stop_slot, poll_slots };
+    struct pollfd events[poll_slots] = {
+      [display_slot] = {wl_display_get_fd(display), POLLIN, 0},
+      [stop_slot] = {paced && dragging && running ? STDIN_FILENO : -1, POLLIN, 0},
+    };
+    poll(events, poll_slots, 20);
+    if (events[stop_slot].revents) running = false;
+    if (events[display_slot].revents & POLLIN) wl_display_read_events(display);
     else wl_display_cancel_read(display);
     wl_display_dispatch_pending(display);
     uint64_t now = now_ns();

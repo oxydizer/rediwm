@@ -383,12 +383,15 @@ python3 tests/native_scene/drag_perf.py --normal zig-out/normal/bin/rediwm \
 ```
 
 The default sweep moves a static 640×400 surface at 60, 120, 240 and
-1000 motions per second on 1080p and 4K outputs. Use `--rates 120` and
+1000 motions per second on 1080p and 4K outputs. Add `--warmup 8` to report the first
+eight seconds of motion separately from the timed sample. This helps
+distinguish delayed driver compilation from recurring CPU cost. The
+default includes first-use work. Use `--rates 120` and
 `--sizes 1280x720` for a short run. CPU percentages count one core as
 100%. Check elapsed time against the requested duration plus 80 ms of
-drain time and compare parent commits alongside CPU. For GLES with a
+drain time and compare parent commits alongside CPU. For GLES or Vulkan with a
 compatible parent, add `--require-direct` to verify that DMA-BUF output
-starts and the drag causes no GLES readback. A second drag with a paced
+starts and the drag causes no GPU readback. A second drag with a paced
 client checks callback progress and reports discarded commits and p95 commit-to-presentation time
 with `--presentation`. Headless timings measure the nested pipeline only.
 Repeat runs on an otherwise idle system before comparing results.
@@ -429,6 +432,21 @@ native desktop under a private headless parent, app input, lock, capture,
 layer surfaces, SHM pixels and simulated KMS. Pass `driver=/path/to/icd.json`
 to select a driver for the desktop interoperability and security runs.
 The private app catalog exposes Vulkan manifests separately from launchers.
+
+Run `make -C tests/native_scene gpu-output render=/dev/dri/renderD128`
+on a machine with a GBM render node supporting linear XR24 and XR30.
+The fixture uses a private socketpair for KMS. It reads real GPU targets
+after their fences signal, holds a page flip and checks client buffer
+lifetimes, cursor-plane motion and fullscreen EGL zero-copy feedback.
+A simulated CTA HDR10 connector verifies test-only and committed atomic
+state, tagged color bars, SDR capture, rejected HDR modesets, recovery
+after a failed active HDR flip and cleanup.
+The connector and cursor plane are simulated. No physical display changes.
+
+For the Vulkan import and timeline checks, run
+`make -C tests/native_scene vulkan-dma render=/dev/dri/renderD128 driver=/usr/share/vulkan/icd.d/intel_icd.json`
+with the matching render node and ICD on your system. These checks need
+the production desktop and EGL client prerequisites from `timelines`.
 
 Run `make -C tests/native_scene auth` with PAM development headers and
 `nm` for local recovery on both renderers. The test checks that the

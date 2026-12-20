@@ -83,7 +83,7 @@ surface's preferred density. A viewport preserves logical size and input
 coordinates. The backing image uses at least 1× and at most 4096 pixels
 per side. A parent without either protocol gets 1×. During a
 nested dispatch every applied commit updates geometry, input and membership,
-then one idle callback renders the final scene. The output compares its
+then one idle callback renders the final scene. The SHM path compares its
 pixels to the previous parent submission. A resize replaces the whole
 image. Each SHM slot accumulates its own repair bounds across missed
 frames. Reuse copies those bounds from the latest composed image. Parent
@@ -323,8 +323,11 @@ that device. Supported layouts are the driver's 2D texture modifiers for
 ARGB8888, XRGB8888, ABGR8888 and XBGR8888. A DMA-BUF is imported as an
 EGLImage and retained as a texture. Unlike copied SHM buffers, it is
 released only after the applied and cached surface states stop using it.
-Readback or a GLES finish on direct output completes sampling before reuse. The renderer
-makes no direct scanout claim.
+With native fence support the compositor exports the GPU completion
+fence, imports it into the target buffer and retains sampled attachments
+until the fence signals. The event loop delays the nested commit until
+then, including on parents that do not wait on implicit fences. The
+synchronous finish remains a fallback for unavailable fence exchange.
 
 With DRM timeline and eventfd support on the same render node, the server
 also advertises wp_linux_drm_syncobj_manager_v1. Each explicit attachment
@@ -338,18 +341,26 @@ and wl_buffer.release. SHM and single-pixel buffers use implicit mode only.
 
 `zig build -Dnative-desktop=vulkan` adds Vulkan 1.1 to the native desktop.
 For the standalone executables use `make -C src/native renderer=vulkan all nested`.
-This path requires Vulkan development files and the loader. It uses the
+This path requires Vulkan development files, the loader, libdrm and GBM. It uses the
 committed scene shader modules and the same graphics pipeline construction
 as the production pass. It does not create a host Vulkan window or swapchain.
 
-Every visible scene leaf uses the source crop and transformed coordinates
-shared with GLES. The renderer keeps device textures for unchanged snapshots,
-updates geometry and opacity per draw and composites into a BGRA8 image.
-It waits for the transfer back to host-visible memory before publication.
-If setup or a frame fails it falls back to Pixman. The native Vulkan path
-currently handles SHM, with synchronous readback. DMA-BUF import and
-explicit sync remain on the GLES variant. This does not qualify direct
-scanout or HDR modesetting.
+Vulkan shares the DMA-BUF protocol, GBM outputs, client timelines and
+release tracking with GLES. It queries the selected device's DRM render
+node, modifier support, external memory and sync-file capabilities. It
+imports RGB images with a single backing allocation, including auxiliary
+modifier planes. Queue ownership transfers bracket GPU access. Explicit
+acquires use the Wayland timeline path. Implicit acquires import a sync
+file as a temporary semaphore payload. A submission fence guards command
+and staging storage reuse. The renderer exports a signal semaphore for
+direct targets. If the allocator chooses a layout that the renderer cannot
+import, nested output tries the remaining parent modifiers.
+
+SHM snapshots retain textures across frames. Snapshot output, capture and
+software fallback still need CPU pixels. A direct Vulkan frame redraws
+the selected head and leaves the shared CPU image stale. Capture and
+fallback reconstruct it before use. Select an ICD with `VK_DRIVER_FILES`
+and optionally select a matching render node with `REDIWM_RENDER_DRM_DEVICE`.
 
 ## Client color on SDR outputs
 
@@ -362,9 +373,24 @@ Destroying an image description does not invalidate the pending copy.
 
 GLES and Vulkan use the production client color shader. Pixman and
 window capture use a CPU conversion with the same BT.2020 matrix and
-SDR highlight mapping. PQ uses the 203 nit reference white. All outputs
-remain eight-bit SDR. The native backend does not yet drive HDR output
-metadata, load ICC profiles or accept custom primaries and luminances.
+SDR highlight mapping. PQ uses a 203 nit reference white for SDR capture
+and output. Custom primaries, ICC profiles and HDR recording are unsupported.
+
+## Native KMS HDR10
+
+Set `hdr = "on"` for the desired connector in `[[outputs]]`. Optional
+`sdr_white` sets the SDR reference in nits. Each unrotated KMS output
+requires CTA PQ, type 1 static metadata, BT.2020 RGB and an XRGB2101010
+primary plane. The display's advertised peak caps the requested white.
+GLES and Vulkan composite into FP16 linear BT.2020, including the cursor,
+then encode to PQ using the production shaders. The first atomic test
+includes the framebuffer, mode, plane, 10 bpc, colorspace and metadata.
+A rejected setup stays in SDR. An active HDR output restores its connector
+state on teardown or a failed GPU submission. Color-management descriptions
+track each output and the surface's preferred head. Capture and recording
+consume a separate SDR rendering, keeping raw PQ samples out of SDR clients.
+Nested and headless outputs remain SDR. Test mixed displays and physical
+signal transitions on a dedicated seat before deploying this path.
 
 ## Experimental Linux KMS output
 
@@ -416,8 +442,14 @@ and scale. Compose upright and apply the transform during the final copy
 into a free scanout buffer. Its inverse maps the damage and cursor bounds.
 Monitor capture stays upright. This path does not require a rotation plane.
 Standalone headless output stays at scale 1. Nested output follows the parent.
-Each monitor has a wl_output, two XRGB8888 scanout buffers with the
-kernel's row pitch, a flip sequence and a refresh interval. The desktop
+Each monitor has a wl_output, a flip sequence and a refresh interval.
+With GBM and modifier support an unrotated head can scan out directly
+from GPU targets. A matching opaque fullscreen client with no conversion,
+crop, overlay or transform can supply the framebuffer itself. The reference
+survives until the replacement flip. Only these frames report zero-copy
+presentation. Where supported, hardware cursor motion avoids primary
+flips. Otherwise the renderer composites the cursor. Two XRGB8888 buffers
+with the kernel's row pitch provide software fallback. The desktop
 uses one shared scene and the primary monitor hosts the taskbar. Fullscreen
 requests can select an output. The largest visible intersection determines
 the default output and presentation feedback. The layout has at most 16
@@ -431,9 +463,9 @@ coordinates. The cursor maps to each scanout independently. Monitor capture
 uses physical pixels and individual window capture uses logical geometry.
 Desktop and taskbar rasters still originate at logical resolution.
 
-Each controller has two scanout buffers and at most one outstanding flip.
+Each controller has at most one outstanding flip.
 A busy controller skips intermediate updates and checks the latest scene
-on completion. Each head retains a cursor-free copy in CPU memory (four
+on completion. The software path retains a cursor-free copy in CPU memory (four
 bytes per physical pixel). Compare only the accumulated damage on that
 head, avoiding reads from mapped device memory. Repair the changed rectangle, the update missed by the
 reused slot and its previous cursor footprint before painting the cursor.
@@ -750,7 +782,7 @@ builds, devices, protocols and remaining evidence.
 The shared scene core now handles native image ownership, tree order and
 projection geometry. The production output and client adapters still use
 wlroots. Continue with physical login qualification, NVIDIA GLX and
-GPU-native scanout. Compare desktop workloads in isolated
+hardware validation of GPU scanout and HDR. Compare desktop workloads in isolated
 sessions before enabling physical session launch. Keep the default and
 fallback in place until physical sign-off.
 

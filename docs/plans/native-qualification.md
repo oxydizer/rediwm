@@ -12,7 +12,64 @@ feedback again after boot. Commands and prerequisites are in
 | Native EGL | Explicit EGL selection reported Intel renderD128 with 20 RGB layouts and NVIDIA renderD129 with 48. On both devices an EGL client imported three buffers and reused them over six checked swaps. The delayed timeline case held two updates while a second client received a frame. | Exercise other drivers, imported multi-plane video, context loss with live imports and long-running release pressure. The advertised pairs were not all individually exercised. |
 | Teardown | AddressSanitizer and UndefinedBehaviorSanitizer passed with system D-Bus isolated. A minimal EGL-only program reproduced the same 1,401-byte libdbus leak seen with the host system bus reachable. | Recheck with other EGL stacks. The isolated run does not resolve the external leak. |
 
-## Nested window dragging
+## GPU scanout and HDR10
+
+The opt-in native desktop at `07ee162d` used Intel Iris Xe render-node
+allocations with a private simulated KMS controller. GLES and Vulkan
+both passed the delayed-flip pixel checks. A client EGL swapchain supplied
+fullscreen scanout buffers. Its presentation feedback reported zero-copy
+and the fixture rejected framebuffer removal while a flip or the display
+still referenced it. The simulated hardware cursor moved without primary
+plane flips. These checks used an unrotated 320 × 240 output.
+
+The HDR fixture provided a CTA EDID with an 800 nit peak and 400 nit
+frame average. It checked atomic test and commit state, 10 bpc, BT.2020
+RGB, type 1 metadata and SDR restoration. Both renderers produced the
+expected signal for gamma, sRGB, linear and PQ sources with SDR white at
+240 nits. Early and late preferred-description queries agreed. A separate
+capture client received tone-mapped SDR pixels while scanout stayed PQ.
+A refused initial test and a rejected subsequent flip both recovered to
+SDR. No display connector, mode, hardware cursor plane or physical panel
+was driven. Mixed HDR and SDR output still needs hardware qualification.
+
+Vulkan imported EGL client buffers on the Intel and NVIDIA render nodes,
+including delayed timeline acquires and final releases. On NVIDIA, a
+nested app test exposed stale pixels when the parent received a buffer
+before the completion fence signaled. The nested adapter now stages the
+transaction and commits it on the event loop's fence notification.
+
+## Nested GPU comparison after fence changes
+
+ReleaseSafe binaries on an NVIDIA GeForce RTX 3070 Ti Laptop GPU used
+the same 640 × 400 static client, private headless parent and 120 motions
+per second. The benchmark reported each child's CPU as a percentage of
+one core with `--warmup 8 --seconds 8 --idle 2 --require-direct`. The
+first eight seconds and the following eight seconds are separate samples
+from one run per renderer and resolution.
+
+| Output | Renderer | Initial CPU | Following CPU | Parent commits in second sample |
+| --- | --- | ---: | ---: | ---: |
+| 1080p | wlroots GLES | 11.87% | 12.13% | 483 |
+| 1080p | Native GLES | 4.37% | 4.08% | 494 |
+| 1080p | Native Vulkan | 17.25% | 5.57% | 494 |
+| 4K | wlroots GLES | 10.12% | 9.90% | 484 |
+| 4K | Native GLES | 4.37% | 4.33% | 493 |
+| 4K | Native Vulkan | 18.25% | 7.67% | 494 |
+
+Both native renderers passed the no-readback check. Vulkan's initial
+cost varied. In a separate four-second 4K run it reached 51.96% CPU.
+A six-second profile recorded a burst of about one second in NVIDIA's
+GPU compiler and SPIR-V libraries on a worker thread. The benchmark uses
+a fresh home directory on every run. These results do not predict a
+particular user's shader cache behavior.
+
+In a separate four-second paced drag at 4K, wlroots, native GLES and
+native Vulkan recorded 242, 247 and 247 commits respectively, with no
+discarded feedback and p95 latency of 31.95, 30.58 and 30.19 ms.
+The headless parent measures nested feedback only. Use the physical
+qualification procedure for end-to-end latency.
+
+## Earlier nested window dragging
 
 At `93d18f3d`, the ReleaseSafe native GLES desktop and the wlroots GLES
 desktop ran under the same private 60 Hz headless parent on an NVIDIA

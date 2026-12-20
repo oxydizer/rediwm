@@ -28,7 +28,8 @@ def run(args, probe, hook, binary, size, rate, root, stack):
 
     def start(command, name, folder, **env):
         log = stack.enter_context((root / name).open("w"))
-        process = subprocess.Popen(command, stdout=log, stderr=log, env=dict(
+        process = subprocess.Popen(command, stdin=subprocess.PIPE if name == "paced" else subprocess.DEVNULL,
+                                   stdout=log, stderr=log, env=dict(
             PATH=os.environ["PATH"], HOME=folder, XDG_CONFIG_HOME=folder, XDG_DATA_DIRS=folder,
             XDG_RUNTIME_DIR=folder, DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/no-bus",
             REDIWM_CONFIG=config, REDIWM_SCALE="1", REDIWM_IPC_AUTOMATION="1",
@@ -69,7 +70,7 @@ def run(args, probe, hook, binary, size, rate, root, stack):
     time.sleep(args.idle)
     idle_cpu = (cpu_seconds(child) - idle) * 100 / args.idle
     report = root / "presentation"
-    client = start([probe, "drag", str(args.seconds + 30), report], "client", inner,
+    client = start([probe, "drag", str(args.seconds + args.warmup + 60), report], "client", inner,
                    WAYLAND_DISPLAY=socket.name)
 
     # This raw xdg surface is the geometry under test. Find its full bounds
@@ -104,6 +105,16 @@ def run(args, probe, hook, binary, size, rate, root, stack):
     wait_for(lambda: bounds() == warmup, "Probe did not follow the initial move")
     initial = move(0)
     wait_for(lambda: bounds() == initial, "Move request ignored")
+    # Keep first-use shader compilation visible when comparing a cold
+    # workload with steady-state motion in the same desktop process.
+    warmup_cpu = None
+    if args.warmup:
+        warm_start = time.monotonic()
+        warm_cpu = cpu_seconds(child)
+        for index in range(1, rate * args.warmup + 1):
+            time.sleep(max(0, warm_start + index / rate - time.monotonic()))
+            move(index)
+        warmup_cpu = round((cpu_seconds(child) - warm_cpu) * 100 / (time.monotonic() - warm_start), 2)
     ipc.action("reset_performance_stats")
     trace = root / "child"
     offset = trace.stat().st_size
@@ -128,11 +139,14 @@ def run(args, probe, hook, binary, size, rate, root, stack):
     ipc.pointer_button(0x110, False)
     result = dict(binary=str(binary), output=size, rate_hz=rate, elapsed=round(elapsed, 3),
                   idle_cpu=round(idle_cpu, 2), cpu=round(cpu, 2), parent_cpu=round(parent_cpu, 2),
+                  warmup_seconds=args.warmup, warmup_cpu=warmup_cpu,
                   parent_commits=stats["output_commits"])
     if args.presentation:
         stop_process(client)
         wait_for(lambda: bounds() is None, "Static probe still visible")
-        animated = start([probe, "paced-drag", str(args.seconds + 4), report], "paced", inner,
+        # Full-resolution screenshots used to locate the probe can take
+        # longer than the drag itself. End sampling explicitly after release.
+        animated = start([probe, "paced-drag", str(args.seconds + 60), report], "paced", inner,
                          WAYLAND_DISPLAY=socket.name)
         grab()
         move(0)
@@ -143,6 +157,7 @@ def run(args, probe, hook, binary, size, rate, root, stack):
             move(index + rate // 4)
         end = time.monotonic_ns()
         ipc.pointer_button(0x110, False)
+        animated.stdin.close()
         assert animated.wait(timeout=6) == 0
         # Both compositors share the private parent's monotonic clock.
         records = [line for line in report.read_text().splitlines() if begin <= int(line.split()[0]) < end]
@@ -169,11 +184,14 @@ def main():
     parser.add_argument("--rates", type=int, nargs="+", default=[60, 120, 240, 1000])
     parser.add_argument("--seconds", type=int, default=5)
     parser.add_argument("--idle", type=int, default=3)
+    parser.add_argument("--warmup", type=int, default=0, help="Report this many initial drag seconds separately")
     parser.add_argument("--presentation", action="store_true")
     parser.add_argument("--vk-driver", type=Path, help="Vulkan ICD manifest for the private desktop")
     parser.add_argument("--require-direct", action="store_true",
                         help="Require native DMA-BUF output and no readback during the drag")
     args = parser.parse_args()
+    if args.warmup < 0:
+        parser.error("Warmup cannot be negative")
     if min(args.seconds, args.idle, *args.rates) <= 0:
         parser.error("Durations and motion rates must be positive")
     with tempfile.TemporaryDirectory() as directory:
