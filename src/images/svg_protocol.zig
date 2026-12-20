@@ -2,9 +2,21 @@
 //! Headers are little-endian. Pixel words are native premultiplied ARGB32;
 //! the worker and the receiving app always run on the same machine.
 const std = @import("std");
-const svg = @import("../ui/svg.zig");
-pub const Size = svg.Size;
-pub const max_pixels = svg.max_pixels;
+pub const max_edge = 32768;
+pub const max_pixels = 32 * 1024 * 1024;
+
+// Keep the wire format independent of the renderer module: apps already
+// import that module through shared UI, but the decode client needs no SVG ABI.
+pub const Size = struct {
+    width: u32,
+    height: u32,
+
+    pub fn pixelCount(self: Size) ?usize {
+        if (self.width == 0 or self.height == 0 or self.width > max_edge or self.height > max_edge) return null;
+        const count = @as(u64, self.width) * self.height;
+        return if (count <= max_pixels) @intCast(count) else null;
+    }
+};
 pub const max_input_bytes = 16 << 20;
 pub const header_len = 20;
 pub const Exit = enum(u8) { success = 0, bad_image = 1, unavailable = 3, too_large = 4 };

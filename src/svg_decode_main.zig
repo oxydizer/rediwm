@@ -19,8 +19,8 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     const width = std.fmt.parseInt(u32, args.next() orelse return .bad_image, 10) catch return .bad_image;
     const height = std.fmt.parseInt(u32, args.next() orelse return .bad_image, 10) catch return .bad_image;
     const limit = std.fmt.parseInt(usize, args.next() orelse return .bad_image, 10) catch return .bad_image;
-    if (args.next() != null or width > svg.max_edge or height > svg.max_edge or
-        (width == 0) != (height == 0) or limit == 0 or limit > svg.max_pixels)
+    if (args.next() != null or width > wire.max_edge or height > wire.max_edge or
+        (width == 0) != (height == 0) or limit == 0 or limit > wire.max_pixels)
         return .bad_image;
 
     const memory_limit = 768 * 1024 * 1024;
@@ -43,10 +43,11 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
 
     const tree = svg.Tree.parse(input.items) catch return .bad_image;
     defer tree.deinit();
-    const source = tree.dimensions();
+    const natural_size = tree.dimensions();
+    const source: wire.Size = .{ .width = natural_size.width, .height = natural_size.height };
     if ((source.pixelCount() orelse return .too_large) > limit) return .too_large;
     const raster = wire.fit(source, if (width == 0) null else .{ .width = width, .height = height });
-    const pixels = tree.renderSize(a, raster) catch return .bad_image;
+    const pixels = tree.renderSize(a, .{ .width = raster.width, .height = raster.height }) catch return .bad_image;
     defer a.free(pixels);
     const header = (wire.Header{ .source = source, .raster = raster }).encode();
     if (!writeAll(&header) or !writeAll(std.mem.sliceAsBytes(pixels))) return .bad_image;
