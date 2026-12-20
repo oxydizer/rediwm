@@ -29,7 +29,7 @@ pub const ZigTests = struct {
 
 /// The unit test binaries and the `test` step, and the integration suites
 /// (tests/*.py) with their `test-*` steps.
-pub fn addZig(ctx: Context, session: Session) ZigTests {
+pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.Compile) ZigTests {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -105,6 +105,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     ui_tests_module.linkSystemLibrary("png16", .{});
     ui_tests_module.linkSystemLibrary("libarchive", .{});
     support.addWallpaperCodec(b, ui_tests_module);
+    // The shared opening-policy tests still exercise Files’ GIO backend.
+    ui_tests_module.linkSystemLibrary("gio-2.0", .{});
     addVolumes(b, ui_tests_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     ui_tests_module.linkSystemLibrary("libpulse", .{});
     inline for (.{ .{ "c_pulse", ctx.c.pulse }, .{ "c_libinput", ctx.c.libinput }, .{ "c_png", ctx.c.png }, .{ "c_archive", ctx.c.archive } }) |entry| ui_tests_module.addImport(entry[0], entry[1]);
@@ -367,19 +369,6 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     chooser_integration.step.dependOn(b.getInstallStep());
     b.step("test-file-chooser", "Test Open/Save dialogs and portal preferences on a private bus").dependOn(&chooser_integration.step);
 
-    const settings_helper = b.addExecutable(.{
-        .name = "rediwm-gsettings",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/gsettings_main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    settings_helper.root_module.addImport("platform", ctx.platform_mod);
-    settings_helper.root_module.addImport("dbus", dbus_mod);
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| settings_helper.root_module.linkSystemLibrary(lib, .{});
-    if (b.option(bool, "gsettings", "Install GTK window control and proxy integration") orelse true) b.installArtifact(settings_helper);
     const gtk_controls_integration = b.addSystemCommand(&.{"python3"});
     gtk_controls_integration.addFileArg(b.path("tests/gtk_window_controls.py"));
     gtk_controls_integration.addArtifactArg(settings_helper);

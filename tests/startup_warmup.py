@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check bounded startup icon preparation before the launcher is opened."""
+import argparse
 from pathlib import Path
 import tempfile
 import time
@@ -7,7 +8,7 @@ import time
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 
-def run(scale):
+def run(scale, binary=None):
     with tempfile.TemporaryDirectory(prefix="rediwm-warmup-test-") as directory:
         tmp = Path(directory)
         data = tmp / "data"
@@ -20,7 +21,7 @@ def run(scale):
             (apps / f"app-{index:02}.desktop").write_text(
                 f"[Desktop Entry]\nType=Application\nName=App {index:02}\n"
                 f"Exec=/usr/bin/true\nIcon={icon}\n")
-        process, log = spawn_compositor(tmp, scale=scale, outputs="2", env_extra={
+        process, log = spawn_compositor(tmp, binary=binary, scale=scale, outputs="2", env_extra={
             "XDG_DATA_HOME": str(data), "XDG_DATA_DIRS": str(tmp / "empty"),
         })
         try:
@@ -61,5 +62,8 @@ def run(scale):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--binary", type=Path)
+    args = parser.parse_args()
     for scale in ("1", "1.5"):
-        run(scale)
+        run(scale, args.binary)
