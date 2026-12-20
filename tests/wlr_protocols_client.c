@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include "xdg-shell-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
 #include "xdg-system-bell-v1-client-protocol.h"
 #include "xdg-toplevel-tag-v1-client-protocol.h"
 #include "content-type-v1-client-protocol.h"
@@ -53,6 +55,9 @@ static int foreign_version;
 static bool dialog_mode;
 static bool extras_mode;
 static const char *hdr_output_name;
+static struct wp_viewporter *hdr_viewporter;
+static struct wp_fractional_scale_manager_v1 *hdr_fractional_manager;
+static bool hdr_covered_scale;
 static struct wl_output *hdr_output;
 static int hdr_output_event(const void *data, void *proxy, uint32_t opcode,
                             const struct wl_message *message, union wl_argument *args) {
@@ -477,6 +482,14 @@ static bool bind_extra(struct wl_registry *r, uint32_t name, const char *iface) 
     wp_color_manager_v1_add_listener(color_manager, &color_listener, NULL);
   }
   else BIND(representation_manager, wp_color_representation_manager_v1) wp_color_representation_manager_v1_add_listener(representation_manager, &representation_listener, NULL); }
+  // The HDR probe does not exercise workspaces and must run in any desktop mode.
+  else if (hdr_output_name && !strcmp(iface, "wp_viewporter")) {
+    hdr_viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+  }
+  else if (hdr_covered_scale && !strcmp(iface, "wp_fractional_scale_manager_v1")) {
+    hdr_fractional_manager = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
+  }
+  else if (hdr_output_name && !strcmp(iface, "ext_workspace_manager_v1")) return false;
   else BIND(workspace_manager, ext_workspace_manager_v1) ext_workspace_manager_v1_add_listener(workspace_manager, &workspace_listener, NULL); }
   else return false;
 #undef BIND
@@ -590,7 +603,8 @@ int main(int argc, char **argv) {
     classic_workspace_test = strcmp(argv[2], "classic") == 0;
     if (!classic_workspace_test) activate_workspace_id = (unsigned)atoi(argv[2]);
   }
-  if (argc == 3 && !strcmp(argv[1], "hdr-pattern")) hdr_output_name = argv[2];
+  hdr_covered_scale = !strcmp(argv[1], "hdr-covered-scale");
+  if (argc == 3 && (!strcmp(argv[1], "hdr-pattern") || hdr_covered_scale)) hdr_output_name = argv[2];
   extras_mode = strcmp(argv[1], "extras") == 0 || workspace_test_mode || hdr_output_name;
   display = wl_display_connect(NULL);
   assert(display);
