@@ -117,6 +117,8 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Corner radius"), .target = "radius", .keywords = i18n.msg("rounded windows") },
     .{ .page = .appearance, .title = i18n.msg("Window shadow"), .target = "shadow", .keywords = i18n.msg("shadows") },
     .{ .page = .appearance, .title = i18n.msg("Border glow"), .target = "border_glow", .keywords = i18n.msg("window borders") },
+    .{ .page = .appearance, .title = i18n.msg("Underglow"), .target = "button_underglow_enabled", .keywords = i18n.msg("hover keyboard focus light") },
+    .{ .page = .appearance, .title = i18n.msg("Underglow style"), .target = "button_underglow_style", .keywords = i18n.msg("button glow rainbow accent warm cool soft white") },
     .{ .page = .appearance, .title = i18n.msg("Titlebar opacity"), .target = "chrome_opacity", .keywords = i18n.msg("window transparency chrome") },
     .{ .page = .appearance, .title = i18n.msg("Titlebar visibility"), .target = "titlebar_visibility", .keywords = i18n.msg("window chrome top bar side always visible on hover hidden") },
     .{ .page = .appearance, .title = i18n.msg("Other applications"), .target = "other_app_chrome", .keywords = i18n.msg("window chrome decorations title bars client server automatic always never") },

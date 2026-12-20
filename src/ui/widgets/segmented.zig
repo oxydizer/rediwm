@@ -5,13 +5,24 @@ const std = @import("std");
 const layout = @import("../layout.zig");
 const Widget = layout.Widget;
 
-pub fn selectAt(widget: *Widget, pointer_x: f32) void {
+fn indexAt(widget: *const Widget, pointer_x: f32) ?usize {
     const data = widget.kind.segmented;
-    if (data.labels.len == 0 or widget.computed_width <= 0) return;
+    if (data.labels.len == 0 or widget.computed_width <= 0) return null;
     const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
     const rel = pointer_x - widget.computed_x;
     const index = std.math.clamp(@divFloor(rel, cell_w), 0, @as(f32, @floatFromInt(data.labels.len - 1)));
-    select(widget, @intFromFloat(index));
+    return @intFromFloat(index);
+}
+
+pub fn selectAt(widget: *Widget, pointer_x: f32) void {
+    select(widget, indexAt(widget, pointer_x) orelse return);
+}
+
+pub fn setHover(widget: *Widget, pointer_x: ?f32) void {
+    const next = if (pointer_x) |x| indexAt(widget, x) else null;
+    if (widget.kind.segmented.hovered == next) return;
+    widget.kind.segmented.hovered = next;
+    if (@import("../theme.zig").button_underglow.enabled) widget.markPaintDirty();
 }
 
 pub fn select(widget: *Widget, index: usize) void {

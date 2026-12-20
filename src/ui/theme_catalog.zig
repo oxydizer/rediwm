@@ -178,6 +178,7 @@ const prefixes = [_]struct { []const u8, Group }{
     .{ "shadow_", .window_frame },
     .{ "relief_", .lighting },
     .{ "border_glow", .lighting },
+    .{ "button_underglow_", .lighting },
     .{ "start_menu_", .start_menu },
     .{ "start_button_", .taskbar },
     .{ "taskbar_", .taskbar },

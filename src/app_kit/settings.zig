@@ -31,6 +31,7 @@ pub const ThemeUpdate = struct {
     terminal_opacity: ?f32 = null,
     dialog_button_order: dialog_footer.Order = .trailing,
     text_field_focus_trace: bool = (config.CompositorConfig{}).text_field_focus_trace,
+    button_underglow: theme.ButtonUnderglow = .{},
 
     fn init(a: std.mem.Allocator, source: theme.Theme, prefs: config.RegionConfig, root: []const u8, icon_name: []const u8, io: std.Io) !ThemeUpdate {
         var value = source;
@@ -68,6 +69,7 @@ pub const ThemeUpdate = struct {
     pub fn apply(self: ThemeUpdate) void {
         @import("ui").shell_icons.configure(self.io, self.pack_root);
         theme.global = self.value.forApp();
+        theme.button_underglow = self.button_underglow;
         region = self.region;
         @import("ui").value_format.time_format = region.timeFormat();
         dialog_footer.preferred = self.dialog_button_order;
@@ -104,6 +106,7 @@ pub fn dnd() bool {
 pub fn deinitTheme() void {
     @import("ui").shell_icons.deinitPack();
     theme.global = .{};
+    theme.button_underglow = .{};
     region = .{};
     @import("ui").value_format.time_format = region.timeFormat();
     dialog_footer.preferred = .trailing;
@@ -189,6 +192,7 @@ pub const Settings = struct {
         var terminal_opacity: ?f32 = null;
         var dialog_button_order: dialog_footer.Order = .trailing;
         var text_field_focus_trace = (config.CompositorConfig{}).text_field_focus_trace;
+        var button_underglow: theme.ButtonUnderglow = .{};
         self.animations = .{};
         self.caret_motion_ms = (config.InputConfig{}).caret_motion_ms;
         self.region = .{};
@@ -215,6 +219,7 @@ pub const Settings = struct {
                     terminal_opacity = value.compositor.terminal_opacity;
                     dialog_button_order = value.compositor.dialog_button_order;
                     text_field_focus_trace = value.compositor.text_field_focus_trace;
+                    button_underglow = value.compositor.buttonUnderglow();
                     if (value.theme_pack) |pack| root = arena.allocator().dupe(u8, pack.root) catch return null;
                     inline for (.{ "font", "mono_font", "start_button_icon" }) |field| @field(result, field) = arena.allocator().dupe(u8, @field(result, field)) catch return null;
                     prefs = value.region;
@@ -239,6 +244,7 @@ pub const Settings = struct {
         update.terminal_opacity = terminal_opacity;
         update.dialog_button_order = dialog_button_order;
         update.text_field_focus_trace = text_field_focus_trace;
+        update.button_underglow = button_underglow;
         return update;
     }
 };

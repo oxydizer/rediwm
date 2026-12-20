@@ -388,9 +388,19 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
     });
     if (data.labels.len == 0) return;
     const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
+    const focus_segment = if (data.selected < data.labels.len) data.selected else 0;
     for (data.labels, 0..) |label, i| {
         const cell_x = widget.computed_x + cell_w * @as(f32, @floatFromInt(i));
         const selected = i == data.selected;
+        @import("widgets/button_underglow.zig").paintInteractive(renderer, .{
+            .x = cell_x + 2,
+            .y = widget.computed_y,
+            .w = cell_w - 4,
+            .h = widget.computed_height,
+        }, palette.radius, &palette, .{
+            .hovered = data.hovered == i,
+            .focused = data.hovered == null and focus_segment == i and ui_input.isFocused(widget),
+        });
         if (selected) {
             const accent_wash: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.segmented_selected_alpha * palette.accent[3] };
             renderer.fillRect(cell_x + 2, widget.computed_y + 2, cell_w - 4, widget.computed_height - 4, .{
@@ -530,6 +540,11 @@ pub fn paintSelect(widget: *const Widget, data: layout.SelectData, renderer: *Re
     const h = widget.computed_height;
     renderer.maskProjection(x, y, w, h, palette.radius);
     renderer.fillRect(x, y, w, h, .{ .relief = if (data.disabled) .flat else if (data.open) palette.button_pressed_relief else palette.select_relief, .color = if (hovered and !data.disabled) palette.surface_hover else palette.surface, .radius = palette.radius, .border_width = 1, .border_color = if (focused or data.open) palette.accent else if (hovered and !data.disabled) palette.border_hover else palette.border });
+    @import("widgets/button_underglow.zig").paintInteractive(renderer, .{ .x = x, .y = y, .w = w, .h = h }, palette.radius, &palette, .{
+        .disabled = data.disabled,
+        .hovered = hovered,
+        .focused = focused,
+    });
     const valid = if (data.selected) |i| i < data.labels.len else false;
     const icon_width: f32 = if (valid and data.selected.? < data.icons.len) 24 else 0;
     if (icon_width > 0) renderer.drawIcon(x + 12, y + (h - 16) / 2, 16, 16, .{ .id = data.icons[data.selected.?], .color = if (data.disabled) palette.faint else palette.dim });
@@ -568,4 +583,84 @@ pub fn paintOverlays(widget: *const Widget, r: *Renderer) void {
         paintSelectPopupProximity(widget, r);
     }
     for (widget.children) |*child| paintOverlays(child, r);
+}
+
+test "dropdown underglow is opt-in, responds to input, and excludes disabled controls" {
+    const saved = theme.button_underglow;
+    defer theme.button_underglow = saved;
+    const previous_dispatcher = ui_input.active_dispatcher;
+    defer ui_input.active_dispatcher = previous_dispatcher;
+    var widget: Widget = .{ .kind = .{ .select = .{ .labels = &.{}, .placeholder = "" } } };
+    widget.computed_x = 12;
+    widget.computed_y = 8;
+    widget.computed_width = 76;
+    widget.computed_height = 28;
+    var dispatcher: ui_input.Dispatcher = .{};
+    ui_input.active_dispatcher = &dispatcher;
+
+    const cases = [_]struct { enabled: bool, hover: bool = false, focus: bool = false, disabled: bool = false, keyboard: bool = true, visible: bool = false }{
+        .{ .enabled = false, .hover = true },
+        .{ .enabled = true },
+        .{ .enabled = true, .hover = true, .visible = true },
+        .{ .enabled = true, .focus = true, .visible = true },
+        .{ .enabled = true, .focus = true, .keyboard = false },
+        .{ .enabled = true, .hover = true, .focus = true, .disabled = true },
+    };
+    for (cases) |case| {
+        theme.button_underglow = .{ .enabled = case.enabled, .style = .rainbow };
+        widget.kind.select.disabled = case.disabled;
+        dispatcher.hovered = if (case.hover) &widget else null;
+        dispatcher.focused = if (case.focus) &widget else null;
+        var pixels: [125 * 64]u32 = @splat(0);
+        var renderer = Renderer.init(&pixels, 125, 64, 1.25);
+        renderer.keyboard_focus_active = case.keyboard;
+        paintSelect(&widget, widget.kind.select, &renderer);
+
+        // Below the trigger, not on the fill, border, text or chevron.
+        try std.testing.expectEqual(case.visible, pixels[47 * 125 + 62] >> 24 > 0);
+        if (case.visible) try std.testing.expect(widget.paintBounds().h >= 28 + 8);
+    }
+}
+
+test "segmented underglow follows one cell without changing the selection" {
+    const Noop = struct {
+        fn changed(_: ?*anyopaque, _: usize, _: usize) void {}
+    };
+    const saved = theme.button_underglow;
+    defer theme.button_underglow = saved;
+    const previous_dispatcher = ui_input.active_dispatcher;
+    defer ui_input.active_dispatcher = previous_dispatcher;
+    var widget: Widget = .{ .kind = .{ .segmented = .{
+        .labels = &.{ "", "", "" },
+        .selected = 1,
+        .on_change = &Noop.changed,
+    } } };
+    widget.computed_x = 8;
+    widget.computed_y = 8;
+    widget.computed_width = 84;
+    widget.computed_height = 28;
+    var dispatcher: ui_input.Dispatcher = .{};
+    ui_input.active_dispatcher = &dispatcher;
+
+    const cases = [_]struct { enabled: bool = true, pointer: ?f32 = null, focus: bool = false, keyboard: bool = true, lit: ?usize = null }{
+        .{ .enabled = false, .pointer = 22 },
+        .{ .pointer = 22, .lit = 0 },
+        .{ .pointer = 78, .focus = true, .lit = 2 },
+        .{ .focus = true, .lit = 1 },
+        .{ .focus = true, .keyboard = false },
+        .{},
+    };
+    for (cases) |case| {
+        theme.button_underglow = .{ .enabled = case.enabled, .style = .rainbow };
+        dispatcher.focus(&widget, if (case.focus) &widget else null);
+        if (case.pointer) |x| dispatcher.pointerMotion(&widget, x, 18) else dispatcher.pointerLeave(&widget);
+        var pixels: [125 * 64]u32 = @splat(0);
+        var renderer = Renderer.init(&pixels, 125, 64, 1.25);
+        renderer.keyboard_focus_active = case.keyboard;
+        paintSegmented(&widget, widget.kind.segmented, &renderer);
+        for ([_]usize{ 27, 62, 97 }, 0..) |column, i| {
+            try std.testing.expectEqual(case.lit == i, pixels[47 * 125 + column] >> 24 > 0);
+        }
+        try std.testing.expectEqual(@as(usize, 1), widget.kind.segmented.selected);
+    }
 }

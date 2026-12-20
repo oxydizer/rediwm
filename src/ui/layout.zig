@@ -451,6 +451,7 @@ pub const SegmentedData = struct {
     labels: []const []const u8,
     /// An index outside `labels` leaves custom values without a preset.
     selected: usize,
+    hovered: ?usize = null,
     on_change: *const fn (?*anyopaque, usize, usize) void,
 };
 
@@ -621,13 +622,19 @@ pub const Widget = struct {
     pub const PaintBounds = struct { x: f32, y: f32, w: f32, h: f32 };
 
     pub fn paintBounds(widget: *const Widget) PaintBounds {
+        const glow: f32 = if ((widget.kind == .button or widget.kind == .select or widget.kind == .segmented) and
+            @import("theme.zig").button_underglow.enabled)
+            @import("widgets/button_underglow.zig").reach
+        else
+            0;
         if (widget.kind == .select and widget.kind.select.open) {
             const popup = @import("widgets/select.zig").popupBounds(widget);
             const x = @min(widget.computed_x, popup.x);
             const y = @min(widget.computed_y, popup.y);
-            return .{ .x = x, .y = y, .w = @max(widget.computed_x + widget.computed_width, popup.x + popup.w) - x, .h = @max(widget.computed_y + widget.computed_height, popup.y + popup.h) - y };
+            const bottom = @max(widget.computed_y + widget.computed_height + glow, popup.y + popup.h);
+            return .{ .x = x, .y = y, .w = @max(widget.computed_x + widget.computed_width, popup.x + popup.w) - x, .h = bottom - y };
         }
-        return .{ .x = widget.computed_x, .y = widget.computed_y, .w = widget.computed_width, .h = widget.computed_height };
+        return .{ .x = widget.computed_x, .y = widget.computed_y, .w = widget.computed_width, .h = widget.computed_height + glow };
     }
 
     /// Walks the tree once, pointing every child's `parent` back at this

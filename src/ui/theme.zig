@@ -52,6 +52,16 @@ pub const settings = struct {
     pub const sidebar_narrow_breakpoint = 660;
 };
 
+pub const ButtonUnderglowStyle = enum { theme_accent, rainbow, warm, cool, soft_white };
+
+/// Per-session preference, not a theme-pack value. App clients apply it
+/// alongside their theme update; local palettes still supply the colors.
+pub const ButtonUnderglow = struct {
+    enabled: bool = false,
+    style: ButtonUnderglowStyle = .theme_accent,
+};
+pub var button_underglow: ButtonUnderglow = .{};
+
 pub const Theme = struct {
     font: []const u8 = "Manrope",
     font_rendering: FontRendering = .balanced,
@@ -338,6 +348,13 @@ pub const Theme = struct {
     /// widget surfaces. The legacy key name is retained for theme compatibility.
     /// Color and reach/length/depth are shared with the window-edge glow.
     button_hover_glow_enabled: bool = true,
+    // Preset colors for the separate, opt-in underglow. The default accent
+    // style uses the effective palette's accent instead of any of these.
+    button_underglow_warm: [4]f32 = .{ 1, 0.55, 0.23, 1 },
+    button_underglow_cool: [4]f32 = .{ 0.32, 0.72, 1, 1 },
+    button_underglow_white: [4]f32 = .{ 1, 0.96, 0.88, 1 },
+    button_underglow_green: [4]f32 = .{ 0.31, 0.88, 0.47, 1 },
+    button_underglow_violet: [4]f32 = .{ 0.66, 0.39, 1, 1 },
     border_glow: [4]f32 = .{ 237.0 / 255.0, 27.0 / 255.0, 46.0 / 255.0, 0.60 },
     border_glow_length: f32 = 72.0, // along the edge, logical px; fades out smoothly
     border_glow_reach: f32 = 56.0, // pointer distance from the edge where it appears

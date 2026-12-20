@@ -366,6 +366,12 @@ pub fn paintBackground(renderer: *Renderer, box: Rect, opts: Options, state: Sta
     }
 
     paintProximityGlow(renderer, box, radius, state);
+    @import("button_underglow.zig").paintInteractive(renderer, box, radius, &palette, .{
+        .disabled = disabled,
+        .hovered = hovered,
+        .pressed = state.pointer == .press,
+        .focused = ring,
+    });
 }
 
 /// A 1 px highlight just inside each edge that faces the light and a dark
@@ -692,4 +698,8 @@ test "ghost and chrome buttons draw nothing until hovered" {
     paint(&r, box, .{ .variant = .chrome, .icon = .close, .icon_scale = 0.01 }, .{ .pointer = .hover });
     try std.testing.expectEqual(@as(u32, 0), pixels[2 * 40 + 2]);
     try std.testing.expectEqual(@as(u32, 217), pixels[5 * 40 + 20] >> 24);
+}
+
+test {
+    _ = @import("button_underglow.zig");
 }
