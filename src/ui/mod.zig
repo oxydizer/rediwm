@@ -18,6 +18,7 @@ pub const trackpad_navigation = @import("widget_toolkit").trackpad_navigation;
 pub const folder_dwell = @import("widget_toolkit").FolderDwell;
 
 pub const widgets = struct {
+    pub const SegmentedMeter = @import("widget_toolkit").SegmentedMeter;
     pub const progressFillWidth = @import("widget_toolkit").progressFillWidth;
     pub const radio_list = @import("widgets/radio_list.zig");
     pub const highlight = @import("widgets/highlight.zig");

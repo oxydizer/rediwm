@@ -223,11 +223,14 @@ fn utf8Prefix(text: []const u8, limit: usize) usize {
 }
 
 fn paintSegments(renderer: *ui.paint.Renderer, bar_width: f32, filled: u32, count: u32, accent: [4]f32, track: [4]f32) void {
-    const gap = 4;
-    const segment = (bar_width - gap * @as(f32, @floatFromInt(count - 1))) / @as(f32, @floatFromInt(count));
-    for (0..count) |i| {
-        const x = 54 + @as(f32, @floatFromInt(i)) * (segment + gap);
-        renderer.fillRect(x, 37, segment, 6, .{ .color = if (i < filled) accent else track, .radius = 3 });
+    const meter: ui.widgets.SegmentedMeter = .{
+        .bounds = .{ .x = 54, .y = 37, .w = bar_width, .h = 6 },
+        .count = count,
+        .gap = 4,
+    };
+    for (0..meter.count) |i| {
+        const segment = meter.segment(.right, i);
+        renderer.fillRect(segment.x, segment.y, segment.w, segment.h, .{ .color = if (i < filled) accent else track, .radius = 3 });
     }
 }
 

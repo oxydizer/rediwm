@@ -28,6 +28,7 @@ pub const menu_row = @import("menu_row.zig");
 pub const scrollbar = @import("scrollbar.zig");
 
 pub const segmented = @import("segmented.zig");
+pub const SegmentedMeter = @import("segmented_meter.zig").SegmentedMeter;
 pub const slider = @import("slider.zig");
 pub const stepper = @import("stepper.zig");
 pub const tooltip = @import("tooltip.zig");
@@ -57,6 +58,7 @@ test {
     _ = toggle;
     _ = checkbox;
     _ = segmented;
+    _ = @import("segmented_meter.zig");
     _ = slider;
     _ = stepper;
     _ = dialog_footer;
