@@ -242,6 +242,28 @@ def run(scale):
                 wait_for(lambda: not target.exists(), "permanent delete did not remove fixture")
                 deleting.wait(timeout=5)
                 assert deleting.returncode == 0
+                # A separate folder leaves existing navigation and counts intact.
+                svg_path = tmp / "wide.svg"
+                svg_path.write_text(
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240">'
+                    '<rect width="480" height="240" fill="#ff8000"/></svg>'
+                )
+                svg_window = start("rediwm-images", str(svg_path), WAYLAND_DISPLAY=display,
+                                   GDK_PIXBUF_MODULE_FILE=str(tmp / "no-loaders.cache"))
+                win = expect_title("wide.svg")
+                def svg_pixels():
+                    shown = capture("svg")
+                    mask = ImageChops.multiply(
+                        shown.getchannel(0).point(lambda v: 255 if v > 245 else 0),
+                        shown.getchannel(1).point(lambda v: 255 if 120 < v < 137 else 0),
+                    )
+                    mask = ImageChops.multiply(mask, shown.getchannel(2).point(lambda v: 255 if v < 10 else 0))
+                    return mask.histogram()[255] > 1000
+                wait_for(svg_pixels, "SVG did not render without the GdkPixbuf SVG loader")
+                ipc.focus_window(win["id"])
+                key(1)
+                svg_window.wait(timeout=5)
+                assert svg_window.returncode == 0
                 assert files.poll() is None
                 print(f"Image preview, navigation, alpha, palette PNG, corrupt file, input focus, standalone and idle checks passed at {scale}x. Preview: {preview}")
         except Exception:

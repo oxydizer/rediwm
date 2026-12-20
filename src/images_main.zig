@@ -89,9 +89,8 @@ fn run(init: std.process.Init) !void {
         }
     }
     if (paths.items.len == 0 or selected >= paths.items.len) return error.InvalidSelection;
-    var app = try App.init(paths.items, selected);
+    var app = try App.init(init.io, paths.items, selected);
     defer app.deinit();
-    app.io = init.io;
     // Files passes its list on stdin when it opens a preview.
     app.return_focus = std.mem.eql(u8, std.mem.span(args[1]), "--list-stdin");
     try @import("app_kit").window.run(App, &app, init, .{

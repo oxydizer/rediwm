@@ -96,6 +96,15 @@ pub unsafe extern "C" fn rediwm_svg_destroy(tree: *mut usvg::Tree) {
 }
 
 /// # Safety
+/// The tree is live and both output pointers are valid and distinct.
+#[no_mangle]
+pub unsafe extern "C" fn rediwm_svg_dimensions(tree: &usvg::Tree, w: &mut u32, h: &mut u32) {
+    let size = tree.size().to_int_size();
+    *w = size.width();
+    *h = size.height();
+}
+
+/// # Safety
 /// The tree must be live. The caller exclusively owns a zeroed, tightly
 /// packed RGBA buffer of `len` bytes for the duration of this call.
 #[no_mangle]
@@ -103,18 +112,20 @@ pub unsafe extern "C" fn rediwm_svg_render(
     tree: &usvg::Tree,
     pixels: *mut u8,
     len: usize,
-    side: u32,
+    w: u32,
+    h: u32,
 ) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
         let bytes = slice::from_raw_parts_mut(pixels, len);
-        let Some(mut output) = tiny_skia::PixmapMut::from_bytes(bytes, side, side) else {
+        let Some(mut output) = tiny_skia::PixmapMut::from_bytes(bytes, w, h) else {
             return false;
         };
         let size = tree.size();
-        let width = side as f32;
-        let scale = width / size.width().max(size.height());
-        let x = (width - size.width() * scale) / 2.0;
-        let y = (width - size.height() * scale) / 2.0;
+        let w = w as f32;
+        let h = h as f32;
+        let scale = (w / size.width()).min(h / size.height());
+        let x = (w - size.width() * scale) / 2.0;
+        let y = (h - size.height() * scale) / 2.0;
         let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, x, y);
         resvg::render(tree, transform, &mut output);
         true

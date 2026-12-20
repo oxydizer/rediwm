@@ -30,6 +30,7 @@ YELLOW = (255, 255, 0)
 MAGENTA = (255, 0, 255)
 CYAN = (0, 255, 255)
 LIME = (128, 255, 0)
+ORANGE = (255, 128, 0)
 
 
 def near(image, color, tolerance=40):
@@ -75,6 +76,10 @@ def make_pictures(pics):
     # A picture whose shared-cache entry (cyan) is seeded below, so showing
     # cyan proves the entry was found by name and validated.
     Image.new("RGB", (900, 900), RED).save(pics / "g_seeded.png")
+    (pics / "h_wide.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320">'
+        '<rect width="640" height="320" fill="#ff8000"/></svg>'
+    )
 
 
 def seed_cache(cache, picture, color):
@@ -213,6 +218,7 @@ def run():
                 wait_blob(GREEN, (54, 40), "800x600 PNG thumbnail (54x40)")
                 wait_blob(BLUE, (18, 54), "300x900 PNG thumbnail keeps its shape (18x54)")
                 wait_blob(RED, (54, 40), "1600x1200 JPEG thumbnail (54x40)")
+                wait_blob(ORANGE, (54, 27), "wide SVG thumbnail keeps its shape (54x27)")
                 image = wait_blob(CYAN, (54, 54), "seeded shared-cache entry (54x54)")
                 # The seeded entry replaced the real picture: no 900x900 red square
                 # in that cell, only the JPEG's 54x40 red one counted above.
@@ -234,8 +240,8 @@ def run():
                     return sorted((cache / "thumbnails" / "normal").glob("*.png"))
                 # The original pictures are bigger than a thumbnail, so each
                 # got an entry (the seeded one was already there).
-                wait_for(lambda: len(written()) == 5, "shared cache write-back")
-                for name in ("a_red.jpg", "b_green.png", "c_blue_tall.png", "f_rotated.jpg"):
+                wait_for(lambda: len(written()) == 6, "shared cache write-back")
+                for name in ("a_red.jpg", "b_green.png", "c_blue_tall.png", "f_rotated.jpg", "h_wide.svg"):
                     picture = pics / name
                     uri = file_uri(picture)
                     entry = cache / "thumbnails" / "normal" / (hashlib.md5(uri.encode()).hexdigest() + ".png")

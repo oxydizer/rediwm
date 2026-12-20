@@ -99,12 +99,12 @@ pub const App = struct {
     operation: ?*edit.Operation = null,
     trash_stamp: ?cache_mod.Stamp = null,
 
-    pub fn init(paths: []const [:0]const u8, selected: usize) !App {
-        const loader = try decoder.Loader.init(paths);
+    pub fn init(io: std.Io, paths: []const [:0]const u8, selected: usize) !App {
+        const loader = try decoder.Loader.init(io, paths);
         errdefer loader.deinit();
-        const thumbnail_loader = try decoder.Loader.init(paths);
+        const thumbnail_loader = try decoder.Loader.init(io, paths);
         errdefer thumbnail_loader.deinit();
-        var self: App = .{ .paths = paths, .selected = selected, .loader = loader, .thumbnail_loader = thumbnail_loader };
+        var self: App = .{ .paths = paths, .selected = selected, .io = io, .loader = loader, .thumbnail_loader = thumbnail_loader };
         try self.order.ensureTotalCapacity(a, paths.len);
         for (0..paths.len) |i| self.order.appendAssumeCapacity(i);
         self.select(selected);

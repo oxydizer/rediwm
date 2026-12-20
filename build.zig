@@ -170,7 +170,8 @@ pub fn build(b: *std.Build) void {
     const host_svg = support.svgLibrary(b, b.graph.host);
     const host = b.graph.host.result;
     const same_abi = target.result.cpu.arch == host.cpu.arch and target.result.os.tag == host.os.tag and target.result.abi == host.abi;
-    support.linkSvg(ui_mod, if (same_abi) host_svg else support.svgLibrary(b, target));
+    const target_svg = if (same_abi) host_svg else support.svgLibrary(b, target);
+    support.linkSvg(ui_mod, target_svg);
     // RediWM Dark and Light are compiled in as the fallback; every other
     // theme is an installed pack (theme_pack.zig finds share/rediwm/themes).
     inline for (embedded_themes) |id| ui_mod.addAnonymousImport("theme-" ++ id, .{ .root_source_file = b.path("assets/themes/" ++ id ++ ".toml") });
@@ -377,6 +378,7 @@ pub fn build(b: *std.Build) void {
         .wlroots = wlroots,
         .i18n_mod = i18n_mod,
         .host_svg = host_svg,
+        .target_svg = target_svg,
         .ui_mod = ui_mod,
         .app_kit_mod = app_kit_mod,
         .dbus_mod = dbus_mod,
