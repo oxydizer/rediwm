@@ -6,6 +6,7 @@ import csv
 import ctypes as C
 import ctypes.util
 import json
+from io import BytesIO
 import os
 from pathlib import Path
 import platform
@@ -14,7 +15,7 @@ import struct
 import subprocess
 import zlib
 
-from PIL import Image, PngImagePlugin
+from PIL import Image, PngImagePlugin, TiffImagePlugin
 
 
 def png_chunk(kind, data):
@@ -33,6 +34,46 @@ def adam7(path, image):
     header = struct.pack(">IIBBBBB", image.width, image.height, 8, 6, 0, 0, 1)
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header)
                      + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
+
+
+def offset_gif(path, later):
+    """Write a valid animation whose first frame occupies only part of the canvas."""
+    buffer = BytesIO()
+    first = Image.new("RGBA", (48, 32), (220, 30, 40, 255))
+    first.paste((0, 0, 0, 0), (0, 0, 8, 8))
+    first.save(buffer, "GIF", duration=500, disposal=2)
+    data = bytearray(buffer.getvalue())
+    colors = 3 * (2 << (data[10] & 7)) if data[10] & 0x80 else 0
+    def image_descriptor(gif, start):
+        # Pillow writes an ordinary Graphic Control Extension before this frame.
+        while gif[start] == 0x21:
+            cursor = start + 2
+            while gif[cursor]:
+                cursor += gif[cursor] + 1
+            start = cursor + 1
+        return start
+
+    descriptor = image_descriptor(data, 13 + colors)
+    if data[descriptor] != 0x2C or data[-1] != 0x3B:
+        raise ValueError("unexpected GIF frame layout")
+    struct.pack_into("<HH", data, 6, later.width, later.height)
+    struct.pack_into("<HH", data, descriptor + 1, 32, 24)
+
+    buffer = BytesIO()
+    later.save(buffer, "GIF", duration=700, disposal=2, include_color_table=True)
+    last = bytearray(buffer.getvalue())
+    color_bytes = 3 * (2 << (last[10] & 7)) if last[10] & 0x80 else 0
+    start = 13 + color_bytes
+    second = image_descriptor(last, start)
+    if last[second] != 0x2C:
+        raise ValueError("unexpected GIF image descriptor")
+    if not last[second + 9] & 0x80:
+        # The standalone encoder used a global table. Carry it with the appended frame.
+        if not color_bytes:
+            raise ValueError("GIF frame has no color table")
+        last[second + 9] = (last[second + 9] & 0x78) | 0x80 | (last[10] & 7)
+        last[second + 10:second + 10] = last[13:start]
+    path.write_bytes(data[:-1] + last[start:])
 
 
 def generate(directory):
@@ -77,6 +118,12 @@ def generate(directory):
     save(rgba.resize((128, 64)), "cache-metadata.png", "freedesktop cache PNG text fields", pnginfo=cache_meta)
     save(rgb, "legacy.bmp", "legacy RGB bitmap")
     save(rgba, "alpha.tiff", "TIFF with alpha")
+    tiff_orientation = TiffImagePlugin.ImageFileDirectory_v2()
+    tiff_orientation[274] = 6
+    save(rgb, "oriented.tiff", "TIFF orientation swaps dimensions", tiffinfo=tiff_orientation)
+    page_two = Image.new("RGBA", (75, 53), (120, 20, 140, 255))
+    save(rgba, "multi-page.tiff", "TIFF preview shows page one, not the added page",
+         save_all=True, append_images=[page_two], compression="tiff_deflate")
     icon = rgba.crop((0, 0, 160, 160))
     save(icon, "multi-size.ico", "PNG-backed ICO with several embedded dimensions", sizes=[(16, 16), (32, 32), (48, 48)])
     save(icon, "dib.ico", "bitmap-backed ICO", sizes=[(32, 32)], bitmap_format="bmp")
@@ -87,6 +134,8 @@ def generate(directory):
     later = Image.new("RGBA", rgba.size, (110, 20, 130, 255))
     save(rgba, "animated.gif", "static preview of an animated GIF", save_all=True,
          append_images=[later], duration=[500, 700], loop=0, disposal=2)
+    offset_gif(directory / "offset-first.gif", later)
+    note("offset-first.gif", "animated GIF first frame has transparent pixels and a nonzero canvas offset")
     for name, image, kwargs, purpose in (
         ("alpha.webp", rgba, {"lossless": True}, "lossless WebP with alpha"),
         ("animated.webp", rgba, {"lossless": True, "save_all": True, "append_images": [later],
