@@ -11,7 +11,7 @@ Check these package names against the FreeBSD 15.1 catalog with `pkg rquery`,
 which compares the name alone:
 
     for p in wayland wayland-protocols wlroots020 libxkbcommon cups pixman \
-        freetype2 harfbuzz fontconfig cairo pango librsvg2-rust gdk-pixbuf2 \
+        freetype2 harfbuzz fontconfig cairo pango rust gdk-pixbuf2 \
         glib webp libarchive libinput libudev-devd png jpeg-turbo pulseaudio \
         pipewire libxcb poppler-glib readline libglvnd mesa-dri libdrm ffmpeg libva \
         pkgconf python3 py312-pillow seatd dbus xwayland dejavu; do
@@ -20,7 +20,7 @@ which compares the name alone:
 
 What each is for:
 
-* **Toolchain:** Zig 0.17, `pkgconf`, a C and C++ compiler (base clang),
+* **Toolchain:** Zig 0.17, `rust` (Rust and Cargo 1.85 or newer), `pkgconf`, a C and C++ compiler (base clang),
   `python3` for assembling scene shaders, and `py312-pillow` for the integration tests (they import PIL;
   without it every one of them fails on its first line).
 * **Graphics stack:** `wlroots020` (0.20 exactly; it pulls in most of this
@@ -28,7 +28,7 @@ What each is for:
   `wayland-scanner`), `wayland-protocols`, `libxkbcommon`, `pixman`,
   `libglvnd` and `mesa-dri` (EGL, GLESv2), `libxcb`.
 * **Drawing and files:** `cairo`, `pango`, `freetype2`, `harfbuzz`,
-  `fontconfig`, `librsvg2-rust`, `gdk-pixbuf2`, `glib` (gio and gobject),
+  `fontconfig`, `gdk-pixbuf2`, `glib` (gio and gobject),
   `png`, `jpeg-turbo`, `webp`, `libarchive`, `poppler-glib` (the PDF viewer),
   `readline` (the Files terminal's shell hook).
 * The **video player** uses headers and shared libraries from `ffmpeg`,

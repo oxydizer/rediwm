@@ -32,7 +32,8 @@ def run(scale):
                     return result.get("PerformanceStats", result)
 
                 deadline = time.monotonic() + 5
-                # The taskbar also requests its one shared 42px start logo.
+                # Both taskbars share one raster of the theme's Start logo.
+                logo_size = client.action("get_theme")["tokens"]["start_button_icon_size"]
                 while stats()["icon_decode_count"] < 9:
                     assert time.monotonic() < deadline, "startup icons did not finish"
                     time.sleep(.01)
@@ -42,8 +43,8 @@ def run(scale):
                 before = stats()
                 assert before["icon_decode_count"] == 9, before
                 size = round(38 * float(scale))
-                logo_size = round(42 * float(scale))
-                assert before["icon_decoded_bytes"] == (8 * size * size + logo_size * logo_size) * 4, before
+                logo_px = round(logo_size * float(scale))
+                assert before["icon_decoded_bytes"] == (8 * size * size + logo_px * logo_px) * 4, before
                 started = time.monotonic()
                 client.open_start_menu()
                 client.wait_for("menu_opened", timeout_ms=5000)

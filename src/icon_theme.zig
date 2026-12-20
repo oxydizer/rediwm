@@ -71,8 +71,7 @@ pub fn resolveConfig(allocator: Allocator, environ: std.process.Environ) !Config
 }
 
 pub const Found = struct {
-    // Null-terminated: librsvg's C API wants a plain C string, and a slice
-    // coerces fine everywhere else (readFileAlloc, allocator.free, ...).
+    // Cairo's fallback PNG loader needs a null-terminated path.
     path: [:0]u8,
     svg: bool,
     pack: bool = false,

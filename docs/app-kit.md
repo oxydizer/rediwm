@@ -109,8 +109,9 @@ pub fn main(init: std.process.Init) !void {
 - **Pin a commit.** The kit has no stable API yet. Widgets and theme tokens
   change with RediWM, so update the pin on purpose and rebuild.
 - **System libraries:** building needs what RediWM's UI links (cairo,
-  librsvg, freetype, harfbuzz, fontconfig, xkbcommon and wayland-client)
-  and wayland-protocols. The rest of RediWM's build is configured but
+  freetype, harfbuzz, fontconfig, xkbcommon and wayland-client)
+  and wayland-protocols. Zig also runs Cargo to build the pinned resvg
+  adapter. Use Rust and Cargo 1.85 or newer. The rest of RediWM's build is configured but
   not compiled.
 - **Translations:** `i18n.tr` looks up RediWM's catalog, so the app's own
   strings show untranslated.

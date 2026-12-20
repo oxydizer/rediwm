@@ -14,14 +14,6 @@ const theme = @import("theme.zig");
 
 pub const max_decoded_side: u32 = 512;
 
-const Handle = opaque {};
-const GError = opaque {};
-const Rectangle = extern struct { x: f64 = 0, y: f64 = 0, width: f64, height: f64 };
-extern fn rsvg_handle_new_from_data([*]const u8, usize, *?*GError) ?*Handle;
-extern fn rsvg_handle_render_document(*Handle, *c.cairo_t, *const Rectangle, *?*GError) c_int;
-extern fn g_object_unref(*anyopaque) void;
-extern fn g_error_free(*GError) void;
-
 pub const Frame = struct {
     side: u32,
     delay_ms: u32,
@@ -101,7 +93,7 @@ pub fn render(allocator: std.mem.Allocator, shape: theme.Shape, logical: u32, sc
     }
     if (shape.kind == .svg) {
         for (shape.images) |image| {
-            const pixels = try renderSvg(allocator, image.bytes, target);
+            const pixels = try @import("ui").svg.rasterize(allocator, image.bytes, target);
             frames.append(allocator, .{
                 .side = target,
                 .delay_ms = image.delay_ms,
@@ -146,31 +138,6 @@ pub fn render(allocator: std.mem.Allocator, shape: theme.Shape, logical: u32, sc
     }
     if (frames.items.len == 0) return error.NoImage;
     return frames.toOwnedSlice(allocator);
-}
-
-fn renderSvg(allocator: std.mem.Allocator, svg: []const u8, side: u32) ![]u32 {
-    const px: i32 = @intCast(side);
-    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, px, px) orelse return error.CairoFailed;
-    defer c.cairo_surface_destroy(surface);
-    const cr = c.cairo_create(surface) orelse return error.CairoFailed;
-    defer c.cairo_destroy(cr);
-    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_CLEAR);
-    c.cairo_paint(cr);
-    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
-
-    var error_value: ?*GError = null;
-    const handle = rsvg_handle_new_from_data(svg.ptr, svg.len, &error_value) orelse {
-        if (error_value) |gerror| g_error_free(gerror);
-        return error.BadImage;
-    };
-    defer g_object_unref(handle);
-    const rect = Rectangle{ .width = @floatFromInt(side), .height = @floatFromInt(side) };
-    if (rsvg_handle_render_document(handle, cr, &rect, &error_value) == 0) {
-        if (error_value) |gerror| g_error_free(gerror);
-        return error.BadImage;
-    }
-    c.cairo_surface_flush(surface);
-    return copySurface(allocator, surface, side);
 }
 
 fn scaleImage(allocator: std.mem.Allocator, pixels: []const u32, src_side: u32, dst_side: u32, nearest: bool) ![]u32 {

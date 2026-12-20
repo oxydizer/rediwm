@@ -16,6 +16,7 @@ pub const Context = struct {
     login_session: bool,
     display_manager: bool,
     wlroots_prefix: ?[]const u8,
+    host_svg: std.Build.LazyPath,
     i18n_tool: *std.Build.Step.Compile,
     wayland: *std.Build.Module,
     xkbcommon: *std.Build.Module,

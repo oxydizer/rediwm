@@ -1,8 +1,7 @@
 #define _GNU_SOURCE
 #include <archive.h>
 #include <archive_entry.h>
-#include <cairo.h>
-#include <librsvg/rsvg.h>
+#include <glib.h>
 #include "thumb_codec.h"
 #include <webp/decode.h>
 #include <png.h>
@@ -22,7 +21,6 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
-#include <time.h>
 #include <unistd.h>
 
 #define MAX_ENTRIES 4000
@@ -181,6 +179,7 @@ static int png_stream_validate(const char *file,int *width,int *height) {
     for(int pass=0;pass<passes;pass++)for(int y=0;y<*height;y++)png_read_row(png,(png_bytep)row,NULL);
     png_read_end(png,NULL);free((void*)row);png_destroy_read_struct(&png,&info,NULL);fclose(input);return 1;
 }
+extern int rediwm_theme_validate_svg(const char *data, size_t size, uint64_t *render_ns);
 static int validate_file(const char *file,const char *rel,off_t bytes) {
     if(!strncmp(rel,"cursors/cursors/",16)) {
         return rediwm_theme_validate_cursor(file)?0:fail(rel,"invalid or oversized Xcursor file");
@@ -190,15 +189,10 @@ static int validate_file(const char *file,const char *rel,off_t bytes) {
         if(bytes<0||(uint64_t)bytes>limit)return fail(rel,"SVG byte limit exceeded");
         gchar *data=NULL;gsize size=0;GError *error=NULL;
         if(!g_file_get_contents(file,&data,&size,&error)){if(error)g_error_free(error);return fail(rel,"SVG read failed");}
-        // No base URI: SVG references cannot read external resources.
-        RsvgHandle *handle=rsvg_handle_new_from_data((guint8*)data,size,&error);g_free(data);
-        if(!handle){if(error)g_error_free(error);return fail(rel,"invalid SVG");}
-        cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,256,256);cairo_t *cr=cairo_create(surface);
-        RsvgRectangle viewport={0,0,256,256};struct timespec before,after;
-        clock_gettime(CLOCK_MONOTONIC,&before);gboolean ok=rsvg_handle_render_document(handle,cr,&viewport,&error);clock_gettime(CLOCK_MONOTONIC,&after);
-        int64_t ns=(after.tv_sec-before.tv_sec)*1000000000ll+after.tv_nsec-before.tv_nsec;
-        cairo_destroy(cr);cairo_surface_destroy(surface);g_object_unref(handle);if(error)g_error_free(error);
-        if(!ok)return fail(rel,"SVG render failed");
+        uint64_t ns=0;
+        int ok=rediwm_theme_validate_svg(data,size,&ns);
+        g_free(data);
+        if(!ok)return fail(rel,"invalid SVG");
         if(!strncmp(rel,"glyphs/",7)&&ns>10000000)return fail(rel,"glyph render exceeded 10 ms");
     } else if(suffix(rel,".png")||suffix(rel,".jpg")||suffix(rel,".jpeg")||suffix(rel,".webp")) {
         gchar *data=NULL;gsize size=0;GError *error=NULL;

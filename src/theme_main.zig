@@ -19,6 +19,18 @@ extern fn mkdtemp([*:0]u8) ?[*:0]u8;
 extern fn execvp([*:0]const u8, [*:null]const ?[*:0]const u8) c_int;
 const a = std.heap.c_allocator;
 
+// Time only rasterization, matching the pack's glyph budget.
+export fn rediwm_theme_validate_svg(data: [*]const u8, size: usize, render_ns: *u64) c_int {
+    const clock = @import("platform").clock;
+    const tree = @import("ui").svg.Tree.parse(data[0..size]) catch return 0;
+    defer tree.deinit();
+    const start = clock.monotonicNs();
+    const pixels = tree.render(a, 256) catch return 0;
+    render_ns.* = clock.monotonicNs() -| start;
+    a.free(pixels);
+    return 1;
+}
+
 // Called by the isolated pack validator. No pixels are loaded.
 export fn rediwm_theme_validate_cursor(path: [*:0]const u8) c_int {
     @import("ui").xcursor.validate(a, path) catch return 0;

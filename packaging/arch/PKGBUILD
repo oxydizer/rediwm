@@ -18,7 +18,6 @@ depends=(
   'freetype2'
   'harfbuzz'
   'fontconfig'
-  'librsvg'
   'gdk-pixbuf2'
   'libinput'
   'libpulse'
@@ -37,6 +36,7 @@ depends=(
   'cups'
 )
 makedepends=(
+  'cargo'
   'python'
   'vulkan-headers'
   'git'

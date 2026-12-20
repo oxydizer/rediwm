@@ -18,7 +18,9 @@
   freetype,
   harfbuzz,
   fontconfig,
-  librsvg,
+  cargo,
+  rustc,
+  rustPlatform,
   gdk-pixbuf,
   pango,
   libinput,
@@ -80,9 +82,8 @@ let
       ../LICENSE-APACHE
     ];
   };
-  # Only this fixed-output fetch may access the network; the build gets the
-  # verified package cache and runs offline. Using nixpkgs' zig.fetchDeps
-  # rather than our own derivation was suggested by SpaceboyRoss.
+  # Zig and Cargo each get a verified package cache for offline builds.
+  # SpaceboyRoss suggested using nixpkgs' zig.fetchDeps.
   # Update this hash whenever the .dependencies in build.zig.zon change (CI's
   # "hash mismatch" error prints the new value as "got").
   zigDeps = zig_0_17.fetchDeps {
@@ -94,8 +95,15 @@ stdenv.mkDerivation {
   inherit pname version src;
 
   strictDeps = true;
+  cargoRoot = "src/svg";
+  cargoDeps = rustPlatform.importCargoLock {
+    lockFile = ../src/svg/Cargo.lock;
+  };
   nativeBuildInputs = [
     zig_0_17
+    cargo
+    rustc
+    rustPlatform.cargoSetupHook
     python3
     pkg-config
     wayland-scanner
@@ -117,7 +125,6 @@ stdenv.mkDerivation {
     freetype
     harfbuzz
     fontconfig
-    librsvg
     gdk-pixbuf
     pango
     libinput
