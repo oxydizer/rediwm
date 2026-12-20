@@ -28,7 +28,7 @@ pub fn beginSpecialty(self: *App, point: raster.Point) void {
 
 pub fn extendSpecialty(self: *App, point: raster.Point) void {
     const image = target(self) orelse return;
-    const color = raster.premultiply(self.color);
+    const color = raster.premultiply(self.paintColor());
     const size: f64 = @floatFromInt(self.canvas.brush_size);
     const opacity = self.canvas.brush_opacity;
     const changed = if (self.tool == .calligraphy)
@@ -48,7 +48,7 @@ pub fn sprayTick(self: *App, now: i64) void {
     self.last_spray_ms = now;
     const image = target(self) orelse return;
     const size: f64 = @floatFromInt(self.canvas.brush_size);
-    if (brush.airbrushDab(image, self.shape_end, raster.premultiply(self.color), self.canvas.brush_opacity, size, self.airbrush_density, &self.brush_seed)) {
+    if (brush.airbrushDab(image, self.shape_end, raster.premultiply(self.paintColor()), self.canvas.brush_opacity, size, self.airbrush_density, &self.brush_seed)) {
         self.canvas.refreshEdit();
         self.dirty = true;
     }
@@ -92,7 +92,7 @@ pub fn commitText(self: *App) void {
         var color = view.toColor(self.color);
         color[3] *= @as(f32, @floatFromInt(self.canvas.brush_opacity)) / 255;
         kit.ui.cairo.setSource(cr, color);
-        const size: f64 = @max(8, @as(f64, @floatFromInt(self.canvas.brush_size)));
+        const size: f64 = @floatFromInt(self.text_size);
         kit.ui.cairo.drawStyledText(cr, self.text_bytes[0..self.text_len], @floatFromInt(point.x), @as(f64, @floatFromInt(point.y)) + size, size, view.textFont(self), self.text_italic);
         c.cairo_surface_flush(surface);
     }

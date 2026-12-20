@@ -85,12 +85,25 @@ pub fn updateDrag(self: *App, l: view.Layout) void {
         .none => {},
         .stroke => {
             const point = self.canvasPoint(l.canvas);
-            self.canvas.extendStroke(point.x, point.y);
+            const stroke_point = if (self.tool == .brush and self.smooth_brush)
+                raster.Point{
+                    .x = @divTrunc(self.last_brush_point.x + point.x, 2),
+                    .y = @divTrunc(self.last_brush_point.y + point.y, 2),
+                }
+            else
+                point;
+            self.canvas.extendStroke(stroke_point.x, stroke_point.y);
+            self.last_brush_point = point;
         },
         .specialty => self.extendSpecialty(self.canvasPoint(l.canvas)),
         .shape => self.updateShape(self.canvasPoint(l.canvas)),
         .select => self.updateSelection(self.canvasPoint(l.canvas)),
-        .size => self.canvas.brush_size = view.sliderValue(l.size, self.x, 1, 64),
+        .move_selection => self.updateSelectionMove(self.canvasPoint(l.canvas)),
+        .size => if (self.tool == .text) {
+            self.text_size = view.sliderValue(l.size, self.x, 8, 128);
+        } else {
+            self.canvas.brush_size = view.sliderValue(l.size, self.x, 1, 64);
+        },
         .opacity => self.canvas.brush_opacity = view.sliderValue(l.opacity, self.x, 0, 255),
         .color_picker => {
             if (self.color_picker.drag(l.pickerLayout(), @floatCast(self.x), @floatCast(self.y)))
@@ -110,12 +123,17 @@ pub fn updateDrag(self: *App, l: view.Layout) void {
 pub fn releasePointer(self: *App, l: view.Layout, button_at_pointer: ?view.Button) void {
     switch (self.drag) {
         .stroke => {
+            if (self.tool == .brush and self.smooth_brush) self.canvas.extendStroke(self.last_brush_point.x, self.last_brush_point.y);
             self.canvas.endStroke();
             self.syncDocument();
         },
         .specialty => self.finishSpecialty(),
         .shape => self.commitShape(),
-        .color_picker => self.color_picker.release(),
+        .move_selection => self.commitSelectionMove(),
+        .color_picker => {
+            self.color_picker.release();
+            self.rememberColor();
+        },
         .layer_opacity => {
             self.layerOpacity(view.sliderValue(l.layerOpacity(), self.x, 0, 255));
             self.pending_layer_opacity = null;
@@ -134,8 +152,24 @@ pub fn releasePointer(self: *App, l: view.Layout, button_at_pointer: ?view.Butto
 }
 
 pub fn handleButton(self: *App, code: u32, down: bool) void {
-    if (code != 0x110) return;
+    if (code != 0x110 and code != 0x111) return;
     const l = self.geometry();
+    if (code == 0x111) {
+        if (down) {
+            if (self.drag != .none or self.palette.visible or self.chooser != null or
+                self.close_confirmation != null or self.resize_state != null or self.export_state != null or
+                self.rename_state != null or self.file_menu != null or
+                !l.canvasViewport().contains(self.x, self.y) or !l.canvas.contains(self.x, self.y)) return;
+            switch (self.tool) {
+                .pencil, .brush, .calligraphy, .airbrush, .eraser, .fill, .line, .arrow, .rect, .rounded_rect, .ellipse, .polygon => {},
+                else => return,
+            }
+            self.secondary_stroke = true;
+        } else if (!self.secondary_stroke) return;
+    } else if (self.secondary_stroke) return;
+    defer if (code == 0x111 and !down) {
+        self.secondary_stroke = false;
+    };
     self.dirty = true;
     if (self.rename_state) |*state| {
         const result = state.pointer(rename_dialog.Geometry.init(self.w, self.h), self.x, self.y, down);
@@ -220,9 +254,9 @@ pub fn handleButton(self: *App, code: u32, down: bool) void {
             return;
         }
         const picker_layout = l.pickerLayout();
-        if (picker_layout.partAt(@floatCast(self.x), @floatCast(self.y), view.suggestions.len) != null) {
+        if (picker_layout.partAt(@floatCast(self.x), @floatCast(self.y), self.recent_colors.len) != null) {
             self.picker_focused = true;
-            if (self.color_picker.press(picker_layout, @floatCast(self.x), @floatCast(self.y), &view.suggestions))
+            if (self.color_picker.press(picker_layout, @floatCast(self.x), @floatCast(self.y), &self.recent_colors))
                 self.setColor(view.fromColor(self.color_picker.color()));
             if (self.color_picker.dragging != null) self.drag = .color_picker;
             return;
@@ -259,24 +293,27 @@ pub fn handleButton(self: *App, code: u32, down: bool) void {
                 const saved_size = self.canvas.brush_size;
                 if (self.tool == .pencil) self.canvas.brush_size = 1;
                 defer self.canvas.brush_size = saved_size;
-                self.canvas.beginStrokeRgba(point.x, point.y, if (self.tool == .eraser) .eraser else .pencil, self.color) catch {
+                self.canvas.beginStrokeRgba(point.x, point.y, if (self.tool == .eraser) .eraser else .pencil, self.paintColor()) catch {
                     self.setStatus("Select an editable layer", .{});
                     return;
                 };
+                self.last_brush_point = point;
                 self.drag = .stroke;
             },
             .fill => self.fillAt(point),
             .select => {
-                self.shape_origin = point;
-                self.updateSelection(point);
-                self.drag = .select;
+                if (!self.beginSelectionMove(point)) {
+                    self.shape_origin = point;
+                    self.updateSelection(point);
+                    self.drag = .select;
+                }
             },
             .pan => {
                 self.pan_last_x = self.x;
                 self.pan_last_y = self.y;
                 self.drag = .pan;
             },
-            .zoom => self.zoomBy(if (self.shift) 0.8 else 1.25),
+            .zoom => self.zoomAt(if (self.shift) 0.8 else 1.25, self.x, self.y),
             .text => {
                 self.commitText();
                 self.text_point = point;
@@ -307,7 +344,7 @@ pub fn handleAxis(self: *App, dx: f64, dy: f64) void {
         if (self.inspector == .layers) self.layer_scroll = if (dy > 0) @min(self.canvas.layers.items.len -| 1, self.layer_scroll + 1) else self.layer_scroll -| 1;
         if (self.inspector == .history) self.history_scroll = if (dy > 0) @min(self.canvas.historyCount() + self.canvas.redoCount(), self.history_scroll + 1) else self.history_scroll -| 1;
     } else if (l.canvasViewport().contains(self.x, self.y)) {
-        if (self.ctrl and dy != 0) self.zoomBy(if (dy < 0) 1.25 else 0.8) else {
+        if (self.ctrl and dy != 0) self.zoomAt(if (dy < 0) 1.25 else 0.8, self.x, self.y) else {
             const doc = self.documents.activeDocument();
             doc.pan_x -= dx;
             doc.pan_y -= dy;
@@ -366,6 +403,7 @@ pub fn activate(self: *App, button: view.Button) void {
         .fill_contiguous => self.fill_contiguous = !self.fill_contiguous,
         .sample_all_layers => self.sample_all_layers = !self.sample_all_layers,
         .brush_angle => self.brush_angle = @mod(self.brush_angle + 15, 180),
+        .brush_smooth => self.smooth_brush = !self.smooth_brush,
         .airbrush_density => self.airbrush_density = if (self.airbrush_density >= 100) 10 else @min(100, self.airbrush_density + 15),
         .text_font => self.text_mono = !self.text_mono,
         .text_bold => self.text_bold = !self.text_bold,

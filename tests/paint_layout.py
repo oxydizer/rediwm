@@ -12,7 +12,7 @@ from ui_driver import UIDriver
 
 
 CONTEXT = {
-    "select": set(), "pan": set(), "pencil": set(), "brush": set(),
+    "select": set(), "pan": set(), "pencil": set(), "brush": {"brush_smooth"},
     "calligraphy": {"brush_angle"}, "airbrush": {"airbrush_density"},
     "eraser": set(), "fill": {"fill_tolerance", "fill_contiguous", "sample_all_layers"},
     "picker": set(), "text": {"text_font", "text_bold", "text_italic"}, "line": {"shape_dashed"}, "arrow": {"shape_dashed"},

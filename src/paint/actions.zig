@@ -14,17 +14,18 @@ pub fn syncDocument(self: *App) void {
     self.documents.activeDocument().syncDirty(self.canvas.state_id);
     self.layer_scroll = @min(self.layer_scroll, self.canvas.layers.items.len -| 1);
     self.history_scroll = @min(self.history_scroll, self.canvas.historyCount() + self.canvas.redoCount());
-    if (self.selection) |*selection| {
+    if (self.selection) |selection| {
         // Document-sized operations, history and resize can change its bounds.
-        const max_x: i32 = @intCast(self.canvas.width);
-        const max_y: i32 = @intCast(self.canvas.height);
-        if (selection.x < 0 or selection.y < 0 or selection.x >= max_x or selection.y >= max_y) {
-            self.selection = null;
-        } else {
-            selection.w = @min(selection.w, @as(u32, @intCast(max_x - selection.x)));
-            selection.h = @min(selection.h, @as(u32, @intCast(max_y - selection.y)));
-            if (selection.w == 0 or selection.h == 0) self.selection = null;
-        }
+        const x = @max(0, @as(i64, selection.x));
+        const y = @max(0, @as(i64, selection.y));
+        const right = @min(@as(i64, self.canvas.width), @as(i64, selection.x) + selection.w);
+        const bottom = @min(@as(i64, self.canvas.height), @as(i64, selection.y) + selection.h);
+        self.selection = if (right > x and bottom > y) .{
+            .x = @intCast(x),
+            .y = @intCast(y),
+            .w = @intCast(right - x),
+            .h = @intCast(bottom - y),
+        } else null;
     }
     self.dirty = true;
 }
@@ -157,10 +158,30 @@ pub fn activeColor(self: *const App) u32 {
     return if (self.color_slot == .foreground) self.color else self.background_color;
 }
 
+pub fn paintColor(self: *const App) u32 {
+    return if (self.secondary_stroke) self.background_color else self.color;
+}
+
 pub fn setColor(self: *App, color: u32) void {
     if (self.color_slot == .foreground) self.color = color else self.background_color = color;
     self.color_picker.set(view.toColor(color));
+    if (self.color_picker.dragging == null) self.rememberColor();
     self.dirty = true;
+}
+
+/// Keep a small MRU palette. Picker suggestions retain the active alpha.
+pub fn rememberColor(self: *App) void {
+    const rgb = self.activeColor() | 0xff000000;
+    var previous: usize = self.recent_colors.len - 1;
+    for (self.recent_colors, 0..) |other, index| {
+        if ((view.fromColor(other) | 0xff000000) == rgb) {
+            previous = index;
+            break;
+        }
+    }
+    while (previous > 0) : (previous -= 1)
+        self.recent_colors[previous] = self.recent_colors[previous - 1];
+    self.recent_colors[0] = view.toColor(rgb);
 }
 
 pub fn chooseColorSlot(self: *App, slot: view.ColorSlot) void {
@@ -194,8 +215,8 @@ pub fn shapeOf(tool: view.Tool) ?raster.Shape {
 
 fn shapeOptions(self: *const App) raster.ShapeOptions {
     return .{
-        .stroke_color = raster.premultiply(self.color),
-        .fill_color = raster.premultiply(self.background_color),
+        .stroke_color = raster.premultiply(self.paintColor()),
+        .fill_color = raster.premultiply(if (self.secondary_stroke) self.color else self.background_color),
         .opacity = self.canvas.brush_opacity,
         .stroke_width = @floatFromInt(self.canvas.brush_size),
         .mode = self.shape_mode,
@@ -265,7 +286,7 @@ pub fn fillAt(self: *App, point: raster.Point) void {
         self.setStatus("Could not edit this layer", .{});
         return;
     };
-    const color = raster.premultiply(self.color);
+    const color = raster.premultiply(self.paintColor());
     const tolerance: u8 = @intCast((@as(u16, self.fill_tolerance) * 255 + 50) / 100);
     const result = if (self.sample_all_layers)
         raster.floodFillSampled(a, target(self, pixels), self.canvas.pixels, point, color, self.canvas.brush_opacity, tolerance, self.fill_contiguous)
@@ -357,6 +378,19 @@ pub fn historySelect(self: *App, slot: usize) void {
 pub fn zoomBy(self: *App, multiplier: f64) void {
     const doc = self.documents.activeDocument();
     doc.zoom = std.math.clamp(doc.zoom * multiplier, 0.125, 16);
+    self.dirty = true;
+}
+
+pub fn zoomAt(self: *App, multiplier: f64, x: f64, y: f64) void {
+    const before = self.geometry().canvas;
+    const doc = self.documents.activeDocument();
+    const previous = doc.zoom;
+    doc.zoom = std.math.clamp(previous * multiplier, 0.125, 16);
+    const ratio = doc.zoom / previous;
+    const center_x = before.x + before.w / 2;
+    const center_y = before.y + before.h / 2;
+    doc.pan_x += (x - center_x) * (1 - ratio);
+    doc.pan_y += (y - center_y) * (1 - ratio);
     self.dirty = true;
 }
 

@@ -186,6 +186,7 @@ fn selectedFor(app: anytype, which: Button) bool {
         .fill_contiguous => app.fill_contiguous,
         .sample_all_layers => app.sample_all_layers,
         .text_bold => app.text_bold,
+        .brush_smooth => app.smooth_brush,
         .text_italic => app.text_italic,
         else => false,
     };
@@ -252,6 +253,7 @@ fn regularButton(app: anytype, cr: *c.cairo_t, l: Layout, which: Button, fg: Col
         .fill_contiguous => if (app.fill_contiguous) "Adjacent" else "All matches",
         .sample_all_layers => if (app.sample_all_layers) "All layers" else "Layer only",
         .brush_angle => std.fmt.bufPrint(&value, "Angle: {d}°", .{@as(u32, @intFromFloat(app.brush_angle))}) catch "Angle",
+        .brush_smooth => if (app.smooth_brush) "Smooth" else "Raw stroke",
         .airbrush_density => std.fmt.bufPrint(&value, "Density: {d}%", .{app.airbrush_density}) catch "Density",
         .text_font => if (app.text_mono) "Mono" else "Manrope",
         .text_bold => "Bold",
@@ -309,7 +311,7 @@ fn drawHex(app: anytype, cr: *c.cairo_t, l: Layout, fg: Color) void {
 fn paintColor(app: anytype, cr: *c.cairo_t, l: Layout, fg: Color) void {
     const current = if (app.color_slot == .foreground) app.color else app.background_color;
     const picker_focused = app.focused and app.hex_edit == null and app.picker_focused;
-    picker_widget.paint(cr, l.pickerLayout(), app.color_picker, &suggestions, ui.theme.global, picker_focused);
+    picker_widget.paint(cr, l.pickerLayout(), app.color_picker, &app.recent_colors, ui.theme.global, picker_focused);
     drawHex(app, cr, l, fg);
     for (swatches, 0..) |color, i| swatch(cr, l.swatch(i), toColor(color), current == color);
 }
@@ -546,7 +548,7 @@ fn paintCanvas(app: anytype, cr: *c.cairo_t, l: Layout) void {
         c.cairo_clip(cr);
         c.cairo_translate(cr, l.canvas.x, l.canvas.y);
         c.cairo_scale(cr, l.canvas.w / @as(f64, @floatFromInt(app.canvas.width)), l.canvas.h / @as(f64, @floatFromInt(app.canvas.height)));
-        const size: f64 = @max(8, @as(f64, @floatFromInt(app.canvas.brush_size)));
+        const size: f64 = @floatFromInt(app.text_size);
         const x: f64 = @floatFromInt(point.x);
         const y: f64 = @floatFromInt(point.y);
         const text = app.text_bytes[0..app.text_len];
@@ -638,10 +640,10 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
     fill(cr, .{ .x = l.right, .y = l.topY(), .w = 1, .h = l.h - l.topY() - Layout.footer }, t.app_divider, 0);
 
     var b: [64]u8 = undefined;
-    label(cr, std.fmt.bufPrint(&b, "Size: {d} px", .{app.canvas.brush_size}) catch "Size", l.size.x, l.size.y - 6, 12, fg, false);
+    label(cr, std.fmt.bufPrint(&b, "Size: {d} px", .{if (app.tool == .text) app.text_size else app.canvas.brush_size}) catch "Size", l.size.x, l.size.y - 6, 12, fg, false);
     const opacity = (@as(u16, app.canvas.brush_opacity) * 100 + 127) / 255;
     label(cr, std.fmt.bufPrint(&b, "Opacity: {d}%", .{opacity}) catch "Opacity", l.opacity.x, l.opacity.y - 6, 12, fg, false);
-    slider(cr, l.size, @floatFromInt(app.canvas.brush_size), 1, 64);
+    slider(cr, l.size, @floatFromInt(if (app.tool == .text) app.text_size else app.canvas.brush_size), if (app.tool == .text) 8 else 1, if (app.tool == .text) 128 else 64);
     slider(cr, l.opacity, @floatFromInt(app.canvas.brush_opacity), 0, 255);
 
     for ([_]usize{ 2, 8, 10 }) |first| {

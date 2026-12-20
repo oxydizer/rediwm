@@ -151,6 +151,14 @@ test "native paint render handles inspectors and modal geometry without a displa
     app.render(cr);
     try std.testing.expect(c.cairo_status(cr) == c.CAIRO_STATUS_SUCCESS);
     app.resizeAction(.cancel);
+    app.openRename(.layer);
+    app.render(cr);
+    try std.testing.expect(c.cairo_status(cr) == c.CAIRO_STATUS_SUCCESS);
+    app.renameAction(.cancel);
+    app.openExport();
+    app.render(cr);
+    try std.testing.expect(c.cairo_status(cr) == c.CAIRO_STATUS_SUCCESS);
+    app.exportAction(.cancel);
     app.native_tabs = false;
     app.show_grid = true;
     app.show_rulers = true;
@@ -158,4 +166,100 @@ test "native paint render handles inspectors and modal geometry without a displa
     app.h = 430;
     app.render(cr);
     try std.testing.expect(c.cairo_status(cr) == c.CAIRO_STATUS_SUCCESS);
+}
+
+test "layer opacity previews without changing history or exported composite" {
+    var app = try create();
+    defer app.deinit();
+    app.setColor(0xff0000ff);
+    button(&app, .fill);
+    stroke(&app, 20, 20, 20, 20);
+    const history = app.canvas.historyCount();
+    button(&app, .layers_tab);
+    const slider = app.geometry().layerOpacity();
+    app.handleMotion(slider.x + slider.w / 2, slider.y + slider.h / 2);
+    app.handleButton(0x110, true);
+    try std.testing.expect(app.preview_pixels != null);
+    try std.testing.expectEqual(history, app.canvas.historyCount());
+    try std.testing.expectEqual(@as(?u32, 0xff0000ff), app.canvas.sample(20, 20));
+    app.handleButton(0x110, false);
+    try std.testing.expectEqual(history + 1, app.canvas.historyCount());
+    try std.testing.expect(app.preview_pixels == null);
+    try std.testing.expectEqual(@as(u8, 128), app.canvas.activeLayer().opacity);
+    try std.testing.expectEqual(@as(?u32, 0xff7f7fff), app.canvas.sample(20, 20));
+}
+
+test "moving a selection previews a cut, preserves original, and commits one undo" {
+    var app = try create();
+    defer app.deinit();
+    app.setColor(0xffff0000);
+    button(&app, .brush);
+    stroke(&app, 10, 12, 10, 12);
+    try std.testing.expectEqual(@as(?u32, 0xffff0000), app.canvas.sample(10, 12));
+    button(&app, .select);
+    stroke(&app, 5, 5, 16, 19);
+    const history = app.canvas.historyCount();
+    point(&app, 10, 12);
+    app.handleButton(0x110, true);
+    point(&app, 35, 12);
+    try std.testing.expect(app.preview_pixels != null);
+    try std.testing.expectEqual(@as(?u32, 0xffff0000), app.canvas.sample(10, 12));
+    try std.testing.expectEqual(history, app.canvas.historyCount());
+    app.handleButton(0x110, false);
+    try std.testing.expectEqual(history + 1, app.canvas.historyCount());
+    try std.testing.expectEqual(@as(?u32, model.white), app.canvas.sample(10, 12));
+    try std.testing.expectEqual(@as(?u32, 0xffff0000), app.canvas.sample(35, 12));
+    button(&app, .undo);
+    try std.testing.expectEqual(@as(?u32, 0xffff0000), app.canvas.sample(10, 12));
+}
+
+test "text styles, rename and export route through native modal state" {
+    var app = try create();
+    defer app.deinit();
+    app.setColor(0xff222222);
+    button(&app, .text);
+    button(&app, .text_bold);
+    try std.testing.expect(app.text_bold);
+    point(&app, 5, 5);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    app.handleKey(c.XKB_KEY_H, "H");
+    app.handleKey(c.XKB_KEY_i, "i");
+    try std.testing.expectEqual(@as(usize, 0), app.canvas.historyCount());
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expectEqual(@as(usize, 1), app.canvas.historyCount());
+    try std.testing.expect(for (app.canvas.pixels) |pixel| {
+        if (pixel != model.white) break true;
+    } else false);
+    app.openRename(.layer);
+    try std.testing.expect(app.rename_state != null);
+    app.pasteText("Ink");
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expectEqualStrings("Ink", app.canvas.activeLayer().label());
+    app.openRename(.document);
+    app.pasteText("Sketch");
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expectEqualStrings("Sketch", app.documents.activeDocumentConst().title());
+
+    app.openExport();
+    try std.testing.expect(app.export_state != null);
+    try std.testing.expect(!app.export_state.?.enabled(.quality));
+    app.exportAction(.{ .apply = .{ .format = .jpeg, .quality = 71 } });
+    try std.testing.expect(app.export_state == null);
+    try std.testing.expectEqual(@as(u8, 71), app.export_quality);
+    try std.testing.expect(app.documents.activeDocumentConst().dirty);
+}
+
+test "secondary button paints the background color without changing the foreground" {
+    var app = try create();
+    defer app.deinit();
+    app.setColor(0xffff0000);
+    app.background_color = 0xff00ff00;
+    point(&app, 10, 10);
+    app.handleButton(0x111, true);
+    point(&app, 20, 10);
+    app.handleButton(0x111, false);
+    try std.testing.expectEqual(@as(?u32, 0xff00ff00), app.canvas.sample(15, 10));
+    try std.testing.expectEqual(@as(u32, 0xffff0000), app.color);
+    try std.testing.expect(!app.secondary_stroke);
 }

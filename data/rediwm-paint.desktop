@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Paint
-Comment=Draw and edit PNG images
+Comment=Draw and edit layered raster images
 Exec=@BINDIR@/rediwm-paint %f
 Icon=rediwm-paint
 Terminal=false

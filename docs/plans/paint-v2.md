@@ -30,7 +30,11 @@ Native tool rail: selection, pan, pencil, brush, calligraphy, airbrush, eraser,
 fill, eyedropper, text, line, arrow, rectangle, rounded rectangle, ellipse,
 polygon/star, and zoom. Tool-specific controls are contextual. Color, Layers,
 and History occupy one inspector. Ctrl+K opens the application command
-palette for transforms and document/view operations.
+palette for transforms and document/view operations. Selected pixels can be
+moved by dragging inside the selection, with a non-destructive preview and
+one undo step on release. The brush can smooth pointer samples, and the
+secondary mouse button uses the secondary color. The picker retains recent
+colors for the current session.
 
 ## Files
 
@@ -42,7 +46,8 @@ session data and are not saved. PNG is a flattened, alpha-preserving export;
 JPEG exports against white, and WebP preserves alpha. The system file chooser
 provides file selection. Save uses atomic replacement; quick export uses an
 atomic link without replacement. Exporting a raster does not mark a layered
-project saved.
+project saved. Import PNG as Layer centers smaller images and fits larger
+images into the current document without changing existing layers.
 
 ## Qualification
 
@@ -56,3 +61,18 @@ renderer and model tests. Current UI uses the existing RediKit implementation
 rather than requiring new toolkit primitives. Avoid duplicating widgets or
 adding appearance controls local to Paint when the desktop theme already
 defines them.
+
+
+## Deliberate follow-ups
+
+- JPEG/WebP and other raster imports should reuse the shared image decoder
+  after its separately reviewed integration. The current open path supports
+  PNG and native projects; no new image decoding backend is added to Paint.
+- The selection clipboard is internal to the application. Native binary
+  Wayland clipboard and drag/drop image import need a shared AppKit path.
+- Text uses the bundled Manrope and monospace faces, with size, bold and
+  italic settings. A system-font catalog is not duplicated in Paint.
+- The project format does not serialize the undo stack, and recent colors,
+  tool settings, tab view and document history are session-scoped.
+- The prototype's local appearance chrome is intentionally not reproduced;
+  Paint follows the desktop's actual theme and native titlebar policy.

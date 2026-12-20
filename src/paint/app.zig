@@ -42,6 +42,7 @@ pub const App = struct {
     inspector: view.Inspector = .color,
     color_slot: view.ColorSlot = .foreground,
     color_picker: view.Picker = .init(view.toColor(view.swatches[0])),
+    recent_colors: @TypeOf(view.suggestions) = view.suggestions,
     background_color: u32 = 0xffffffff,
     picker_focused: bool = false,
     layer_scroll: usize = 0,
@@ -60,6 +61,7 @@ pub const App = struct {
     fill_contiguous: bool = true,
     sample_all_layers: bool = false,
     selection: ?raster.Rect = null,
+    selection_move: ?@import("selection_move.zig").State = null,
     show_grid: bool = false,
     show_rulers: bool = false,
     snap_to_grid: bool = false,
@@ -70,10 +72,13 @@ pub const App = struct {
     text_point: ?raster.Point = null,
     text_bytes: [512]u8 = undefined,
     text_len: usize = 0,
+    text_size: u8 = 24,
     text_mono: bool = false,
     text_bold: bool = false,
     text_italic: bool = false,
     stroke_pixels: ?[]u32 = null,
+    smooth_brush: bool = true,
+    last_brush_point: raster.Point = .{ .x = 0, .y = 0 },
     brush_angle: f64 = 45,
     airbrush_density: u8 = 35,
     brush_seed: u64 = 0x1d764f783bed17f9,
@@ -83,12 +88,13 @@ pub const App = struct {
     chooser: ?portal.Chooser = null,
     tool: view.Tool = .brush,
     color: u32 = view.swatches[0],
+    secondary_stroke: bool = false,
     hex_edit: ?HexEdit = null,
     clipboard_revision: u64 = 0,
     paste_requested: bool = false,
     x: f64 = -1,
     y: f64 = -1,
-    drag: enum { none, stroke, specialty, size, opacity, color_picker, layer_opacity, shape, select, pan } = .none,
+    drag: enum { none, stroke, specialty, size, opacity, color_picker, layer_opacity, shape, select, move_selection, pan } = .none,
     pressed: ?view.Button = null,
     file_menu: ?view.Button = null,
     titlebar_menu_available: bool = false,
@@ -107,6 +113,7 @@ pub const App = struct {
 
     pub fn deinit(self: *App) void {
         if (self.chooser) |*chooser| chooser.deinit();
+        self.cancelSelectionMove();
         self.clearPreview();
         if (self.copied_pixels) |*pixels| pixels.deinit(allocator);
         self.documents.deinit();
@@ -128,7 +135,9 @@ pub const App = struct {
     pub const confirmClose = actions.confirmClose;
     pub const tabAction = actions.tabAction;
     pub const activeColor = actions.activeColor;
+    pub const paintColor = actions.paintColor;
     pub const setColor = actions.setColor;
+    pub const rememberColor = actions.rememberColor;
     pub const chooseColorSlot = actions.chooseColorSlot;
     pub const clearPreview = actions.clearPreview;
     pub const beginShape = actions.beginShape;
@@ -141,6 +150,7 @@ pub const App = struct {
     pub const selectLayer = actions.selectLayer;
     pub const historySelect = actions.historySelect;
     pub const zoomBy = actions.zoomBy;
+    pub const zoomAt = actions.zoomAt;
     pub const resetView = actions.resetView;
     pub const updateSelection = actions.updateSelection;
     pub const copySelection = actions.copySelection;
@@ -158,6 +168,11 @@ pub const App = struct {
     pub const resizeAction = @import("app_commands.zig").resizeAction;
     pub const selectAll = @import("app_commands.zig").selectAll;
     pub const eraseSelection = @import("app_commands.zig").eraseSelection;
+    pub const containsSelection = @import("app_selection.zig").containsSelection;
+    pub const beginSelectionMove = @import("app_selection.zig").beginSelectionMove;
+    pub const updateSelectionMove = @import("app_selection.zig").updateSelectionMove;
+    pub const cancelSelectionMove = @import("app_selection.zig").cancelSelectionMove;
+    pub const commitSelectionMove = @import("app_selection.zig").commitSelectionMove;
 
     pub fn setSuspended(self: *App, suspended: bool) void {
         self.suspended = suspended;
@@ -185,8 +200,10 @@ pub const App = struct {
         if (self.drag == .stroke) self.canvas.endStroke();
         if (self.drag == .specialty) self.finishSpecialty();
         if (self.drag == .color_picker) self.color_picker.release();
+        if (self.drag == .move_selection) self.cancelSelectionMove();
         self.clearPreview();
         self.pending_layer_opacity = null;
+        self.secondary_stroke = false;
         self.syncDocument();
         self.drag = .none;
         self.pressed = null;
@@ -304,6 +321,7 @@ pub const App = struct {
     }
     pub fn pointerLeave(self: *App) void {
         if (self.drag != .none) self.cancelDrag();
+        self.secondary_stroke = false;
     }
     pub const save = @import("app_io.zig").save;
     pub const beginSpecialty = @import("app_gestures.zig").beginSpecialty;
