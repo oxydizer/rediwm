@@ -138,24 +138,32 @@ pub const Cache = struct {
             try self.add(&items);
         }
     }
+    fn getOrCreate(self: *Cache, path: []const u8) !*Device {
+        if (self.devices.get(path)) |item| return item;
+        const device = try a.create(Device);
+        errdefer a.destroy(device);
+        device.* = .{};
+        self.incarnation = try std.math.add(u64, self.incarnation, 1);
+        device.data.object_incarnation = self.incarnation;
+        device.data.provider_generation = self.generation;
+        copy(&device.data.object, path);
+        try self.devices.put(a, text(&device.data.object), device);
+        return device;
+    }
     pub fn add(self: *Cache, reader: *wire.Reader) !void {
         const path = try reader.objectPath();
         var interfaces = try reader.array(8);
         if (path.len >= 160) return;
-        const item = self.devices.get(path) orelse blk: {
-            const device = try a.create(Device);
-            errdefer a.destroy(device);
-            device.* = .{};
-            self.incarnation = try std.math.add(u64, self.incarnation, 1);
-            device.data.object_incarnation = self.incarnation;
-            device.data.provider_generation = self.generation;
-            copy(&device.data.object, path);
-            try self.devices.put(a, text(&device.data.object), device);
-            break :blk device;
-        };
         while (interfaces.offset < interfaces.bytes.len) {
             try interfaces.alignTo(8);
             const interface = try interfaces.string();
+            // Transient objects such as jobs have unique paths and never
+            // receive a Block or Drive removal. Skip their property maps.
+            if (!equal(interface, block) and !equal(interface, filesystem) and !equal(interface, drive)) {
+                _ = try interfaces.array(8);
+                continue;
+            }
+            const item = try self.getOrCreate(path);
             if (equal(interface, block)) item.has_block = true;
             if (equal(interface, filesystem)) item.has_filesystem = true;
             if (equal(interface, drive)) item.has_drive = true;

@@ -45,3 +45,21 @@ test "rejection, admission failure, revoked automatic mount and allocation-free 
     }
     try testing.expectEqual(0, c.vol_next_result(handle, &result));
 }
+
+test "UDisks jobs do not accumulate in the device cache" {
+    const ud = @import("udisks.zig");
+    var cache: ud.Cache = .{};
+    defer cache.clear();
+    var body = wire.Writer{ .allocator = testing.allocator };
+    defer body.deinit();
+    try body.objectPath(ud.root ++ "/jobs/42");
+    const interfaces = try body.beginArray(8);
+    try body.string(ud.service ++ ".Job");
+    const properties = try body.beginArray(8);
+    try body.endArray(properties);
+    try body.endArray(interfaces);
+    var reader = wire.Reader{ .bytes = body.bytes.items };
+    try cache.add(&reader);
+    try reader.done();
+    try testing.expectEqual(0, cache.devices.count());
+}
