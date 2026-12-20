@@ -152,8 +152,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&images_entry.step);
 
     if (target.result.os.tag == .linux) {
-        const svg_worker = b.addExecutable(.{
-            .name = "rediwm-svg-decode",
+        const image_worker = b.addExecutable(.{
+            .name = "rediwm-image-decode",
             .root_module = b.createModule(.{
                 .root_source_file = b.path("src/svg_decode_main.zig"),
                 .target = target,
@@ -163,16 +163,19 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
             .use_llvm = use_llvm,
             .use_lld = use_llvm,
         });
-        svg_worker.root_module.addImport("platform", ctx.platform_mod);
-        support.linkSvg(svg_worker.root_module, ctx.target_svg);
-        const install_svg_worker = b.addInstallArtifact(svg_worker, .{});
-        b.getInstallStep().dependOn(&install_svg_worker.step);
-        files_step.dependOn(&install_svg_worker.step);
-        images_step.dependOn(&install_svg_worker.step);
+        image_worker.root_module.addImport("platform", ctx.platform_mod);
+        support.linkSvg(image_worker.root_module, ctx.target_svg);
+        image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/webp_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        image_worker.root_module.linkSystemLibrary("libwebp", .{});
+        const install_image_worker = b.addInstallArtifact(image_worker, .{});
+        b.getInstallStep().dependOn(&install_image_worker.step);
+        files_step.dependOn(&install_image_worker.step);
+        images_step.dependOn(&install_image_worker.step);
         const svg_decode_tests = b.addSystemCommand(&.{"python3"});
         svg_decode_tests.addFileArg(b.path("tests/svg_decode.py"));
-        svg_decode_tests.addArtifactArg(svg_worker);
-        b.step("test-svg-decode", "Exercise the isolated SVG viewer and thumbnail decoder").dependOn(&svg_decode_tests.step);
+        svg_decode_tests.addArtifactArg(image_worker);
+        b.step("test-image-decode", "Exercise the isolated SVG and WebP image decoder").dependOn(&svg_decode_tests.step);
+        b.step("test-svg-decode", "Exercise the isolated SVG and WebP image decoder").dependOn(&svg_decode_tests.step);
     }
 
     const monitor = utility(ctx, "monitor", "system_monitor", "System Monitor");

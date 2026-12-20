@@ -1,4 +1,5 @@
-"""Exercise the real isolated SVG helper without a compositor or GdkPixbuf."""
+"""Exercise isolated image decoding without a compositor or GdkPixbuf."""
+import base64
 import gzip
 import struct
 import subprocess
@@ -51,5 +52,39 @@ def main(helper):
     print("PASS: isolated SVG full-size and thumbnail pixels, SVGZ, bounds and errors")
 
 
+def test_webp(helper):
+    still = base64.b64decode("UklGRioAAABXRUJQVlA4TB4AAAAvA0AAEBcwWkKChOj/w864gKDoOdMD7A2vCovofwQ=")
+    animation = base64.b64decode("UklGRpIAAABXRUJQVlA4WAoAAAASAAAAAwAAAQAAQU5JTQYAAAAAAAAAAABBTk1GNgAAAAAAAAAAAAMAAAEAAPoAAAJWUDhMHgAAAC8DQAAQFzBaQoKE6P/DzriAoOg50wPsDa8Ki+h/BEFOTUYoAAAAAAAAAAAAAwAAAQAA+gAAAFZQOEwPAAAALwNAAAAHENH//gciov8BAA==")
+
+    def run(data, width=0, height=0, limit=8, format_name="webp"):
+        return subprocess.run(
+            [helper, str(width), str(height), str(limit), format_name],
+            input=data, capture_output=True, timeout=7,
+        )
+
+    full = run(still)
+    assert full.returncode == 0, full
+    assert struct.unpack_from("<4sIIII", full.stdout) == (b"RSV1", 4, 2, 4, 2)
+    assert len(full.stdout) == 20 + 8 * 4
+    assert struct.unpack_from("=III", full.stdout, 20) == (0x80800000, 0, 0xFF075AE3)
+
+    for width, height, fit in [(2, 2, (2, 1)), (3, 3, (3, 2)), (9, 9, (4, 2))]:
+        sample = run(still, width, height)
+        assert sample.returncode == 0, sample
+        assert struct.unpack_from("<4sIIII", sample.stdout) == (b"RSV1", 4, 2, *fit)
+        assert len(sample.stdout) == 20 + fit[0] * fit[1] * 4
+
+    for result, code in [
+        (run(animation), 5),  # existing app loader retains static animation handling
+        (run(still[:12]), 1),
+        (run(still, limit=7), 4),
+        (run(still, format_name="other"), 1),
+    ]:
+        assert result.returncode == code and not result.stdout, result
+    print("PASS: isolated WebP alpha, exact fit, source metadata, fallback and rejection")
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if "--webp-only" not in sys.argv[2:]:
+        main(sys.argv[1])
+    test_webp(sys.argv[1])

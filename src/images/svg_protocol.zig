@@ -1,4 +1,4 @@
-//! Private, local pipe between the image clients and their SVG decoder.
+//! Private, local pipe between the image clients and their isolated image decoder.
 //! Headers are little-endian. Pixel words are native premultiplied ARGB32;
 //! the worker and the receiving app always run on the same machine.
 const std = @import("std");
@@ -19,7 +19,8 @@ pub const Size = struct {
 };
 pub const max_input_bytes = 16 << 20;
 pub const header_len = 20;
-pub const Exit = enum(u8) { success = 0, bad_image = 1, unavailable = 3, too_large = 4 };
+pub const Format = enum { svg, webp };
+pub const Exit = enum(u8) { success = 0, bad_image = 1, unavailable = 3, too_large = 4, unsupported_format = 5 };
 
 pub const Header = struct {
     source: Size,
@@ -56,12 +57,20 @@ pub const Header = struct {
 
 pub fn fit(source: Size, box: ?Size) Size {
     const bounds = box orelse return source;
-    const sw: f64 = @floatFromInt(source.width);
-    const sh: f64 = @floatFromInt(source.height);
-    const scale = @min(1, @min(@as(f64, @floatFromInt(bounds.width)) / sw, @as(f64, @floatFromInt(bounds.height)) / sh));
+    if (source.width <= bounds.width and source.height <= bounds.height) return source;
+    // Integer round-to-nearest keeps validation identical to the native
+    // raster backends, including aspect ratios that hit a half-pixel.
+    const sw: u64 = source.width;
+    const sh: u64 = source.height;
+    const bw: u64 = bounds.width;
+    const bh: u64 = bounds.height;
+    if (bw * sh <= bh * sw) return .{
+        .width = bounds.width,
+        .height = @max(1, @as(u32, @intCast((sh * bw + sw / 2) / sw))),
+    };
     return .{
-        .width = @max(1, @as(u32, @intFromFloat(@round(sw * scale)))),
-        .height = @max(1, @as(u32, @intFromFloat(@round(sh * scale)))),
+        .width = @max(1, @as(u32, @intCast((sw * bh + sh / 2) / sh))),
+        .height = bounds.height,
     };
 }
 
@@ -75,4 +84,10 @@ test "SVG pipe preserves source size and rejects incomplete pixels" {
     try std.testing.expectError(error.InvalidImage, Header.parse(packet[0 .. packet.len - 1], bounds, max_pixels));
     try std.testing.expectError(error.InvalidImage, Header.parse(&packet, null, max_pixels));
     try std.testing.expectError(error.ImageTooLarge, Header.parse(&packet, bounds, 30));
+}
+
+test "shared image fit rounds half-pixels and never grows a source" {
+    const source = Size{ .width = 4, .height = 2 };
+    try std.testing.expectEqual(Size{ .width = 3, .height = 2 }, fit(source, .{ .width = 3, .height = 3 }));
+    try std.testing.expectEqual(source, fit(source, .{ .width = 10, .height = 10 }));
 }

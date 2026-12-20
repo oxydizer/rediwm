@@ -7,6 +7,7 @@ const wire = @import("svg_protocol.zig");
 const a = std.heap.c_allocator;
 
 pub const Size = wire.Size;
+pub const Format = wire.Format;
 
 pub const Result = struct { pixels: []u32, header: wire.Header };
 
@@ -15,14 +16,14 @@ pub fn isSvg(path: []const u8) bool {
         std.ascii.endsWithIgnoreCase(path, ".svgz") or std.ascii.endsWithIgnoreCase(path, ".svg.gz");
 }
 
-pub fn load(io: std.Io, fd: std.posix.fd_t, box: ?wire.Size, max_pixels: usize) !Result {
+pub fn load(io: std.Io, fd: std.posix.fd_t, format: Format, box: ?wire.Size, max_pixels: usize) !Result {
     if (builtin.os.tag != .linux) return error.Unavailable;
     var exe_buf: [platform.exe.max_path]u8 = undefined;
-    const helper = platform.exe.sibling(&exe_buf, "rediwm-svg-decode") orelse return error.Unavailable;
-    return loadUsing(io, helper, fd, box, max_pixels);
+    const helper = platform.exe.sibling(&exe_buf, "rediwm-image-decode") orelse return error.Unavailable;
+    return loadUsing(io, helper, fd, format, box, max_pixels);
 }
 
-fn loadUsing(io: std.Io, helper: []const u8, fd: std.posix.fd_t, box: ?wire.Size, max_pixels: usize) !Result {
+fn loadUsing(io: std.Io, helper: []const u8, fd: std.posix.fd_t, format: Format, box: ?wire.Size, max_pixels: usize) !Result {
     var width: [12]u8 = undefined;
     var height: [12]u8 = undefined;
     var limit: [24]u8 = undefined;
@@ -34,6 +35,7 @@ fn loadUsing(io: std.Io, helper: []const u8, fd: std.posix.fd_t, box: ?wire.Size
             try std.fmt.bufPrint(&width, "{d}", .{w}),
             try std.fmt.bufPrint(&height, "{d}", .{h}),
             try std.fmt.bufPrint(&limit, "{d}", .{max_pixels}),
+            @tagName(format),
         },
         .stdin = .{ .file = .{ .handle = fd, .flags = .{ .nonblocking = true } } },
         .stdout = .pipe,
@@ -66,6 +68,7 @@ fn loadUsing(io: std.Io, helper: []const u8, fd: std.posix.fd_t, box: ?wire.Size
         @backingInt(wire.Exit.success) => {},
         @backingInt(wire.Exit.unavailable) => return error.Unavailable,
         @backingInt(wire.Exit.too_large) => return error.ImageTooLarge,
+        @backingInt(wire.Exit.unsupported_format) => return error.LegacyFormat,
         else => return error.UnsupportedImage,
     }
 

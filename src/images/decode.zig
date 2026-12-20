@@ -4,7 +4,7 @@
 const std = @import("std");
 const c = @import("c_gfx");
 const png = @import("../png.zig");
-const svg = @import("svg_client.zig");
+const worker = @import("svg_client.zig");
 const a = std.heap.c_allocator;
 const Pixbuf = opaque {};
 const GError = opaque {};
@@ -19,7 +19,7 @@ extern fn g_signal_connect_data(*PixbufLoader, [*:0]const u8, *const fn (*Pixbuf
 /// and SVG decode straight to a fraction of their size; the rest are scaled
 /// once decoded), so a thumbnail never holds the full raster for long.
 pub const Options = struct {
-    /// Process I/O for the isolated SVG decoder; absent keeps the legacy loader.
+    /// Process I/O for the isolated image decoder; absent keeps the legacy loader.
     io: ?std.Io = null,
     /// Fit inside this many pixels; null decodes at full size.
     box: ?Box = null,
@@ -95,6 +95,12 @@ pub fn load(path: [:0]const u8, thumbnail: bool) !Image {
     return loadWith(path, .{ .box = if (thumbnail) tile_box else null });
 }
 
+fn isWebp(fd: c_int) bool {
+    var header: [12]u8 = undefined;
+    if (c.pread(fd, &header, header.len, 0) != @as(isize, header.len)) return false;
+    return std.mem.eql(u8, header[0..4], "RIFF") and std.mem.eql(u8, header[8..12], "WEBP");
+}
+
 pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     const fd = c.open(path, c.O_RDONLY | c.O_CLOEXEC | c.O_NONBLOCK);
     if (fd < 0) return error.UnsupportedImage;
@@ -103,13 +109,14 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     if (c.fstat(fd, &stat) != 0 or (stat.st_mode & c.S_IFMT) != c.S_IFREG) return error.UnsupportedImage;
     if (stat.st_size <= 0) return error.UnsupportedImage;
     if (options.io) |io| {
-        if (svg.isSvg(path)) {
-            const box: ?svg.Size = if (options.box) |bounds| block: {
+        const format: ?worker.Format = if (isWebp(fd)) .webp else if (worker.isSvg(path)) .svg else null;
+        if (format) |selected| {
+            const box: ?worker.Size = if (options.box) |bounds| block: {
                 if (bounds.w <= 0 or bounds.h <= 0) return error.InvalidImage;
                 break :block .{ .width = @as(u32, @intCast(bounds.w)), .height = @as(u32, @intCast(bounds.h)) };
             } else null;
             const limit: usize = @intCast(std.math.clamp(options.max_pixels, 1, 32 * 1024 * 1024));
-            if (svg.load(io, fd, box, limit)) |result| {
+            if (worker.load(io, fd, selected, box, limit)) |result| {
                 if (options.meta) |meta| meta.* = .{
                     .src_w = @intCast(result.header.source.width),
                     .src_h = @intCast(result.header.source.height),
@@ -122,7 +129,7 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
             } else |err| {
                 // Keep the existing loader during rollout on unsupported
                 // platforms or builds that do not yet ship the helper.
-                if (err != error.Unavailable) return err;
+                if (err != error.Unavailable and !(selected == .webp and err == error.LegacyFormat)) return err;
             }
         }
     }
@@ -289,4 +296,3 @@ fn lerpPixel(first: u32, second: u32, w: u32) u32 {
     const b = ((first & 0xff) * inv_w + (second & 0xff) * w + 128) >> 8;
     return (@as(u32, @intCast(a_val)) << 24) | (@as(u32, @intCast(r)) << 16) | (@as(u32, @intCast(g)) << 8) | @as(u32, @intCast(b));
 }
-
