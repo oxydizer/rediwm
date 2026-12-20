@@ -1,4 +1,4 @@
-//! Encode Paint's opaque ARGB pixels as a lossless RGB PNG.
+//! Encode Paint's premultiplied ARGB pixels as lossless RGB or RGBA PNG.
 const std = @import("std");
 const model = @import("model.zig");
 
@@ -10,16 +10,23 @@ const max_block: usize = 65535;
 pub fn encode(a: std.mem.Allocator, width: u32, height: u32, pixels: []const u32) ![]u8 {
     const count = try model.pixelCount(width, height);
     if (pixels.len != count) return error.InvalidPixelCount;
-    const stride = @as(usize, width) * 3 + 1;
+    const has_alpha = for (pixels) |pixel| {
+        if (pixel >> 24 != 255) break true;
+    } else false;
+    const channels: usize = if (has_alpha) 4 else 3;
+    const stride = @as(usize, width) * channels + 1;
     const raw = try a.alloc(u8, stride * height);
     defer a.free(raw);
     for (0..height) |y| {
         const scanline = raw[y * stride ..][0..stride];
         scanline[0] = 0; // PNG filter method None.
         for (pixels[y * width ..][0..width], 0..) |p, x| {
-            scanline[1 + x * 3] = @truncate(p >> 16);
-            scanline[2 + x * 3] = @truncate(p >> 8);
-            scanline[3 + x * 3] = @truncate(p);
+            const dst = scanline[1 + x * channels ..][0..channels];
+            const alpha: u8 = @truncate(p >> 24);
+            dst[0] = unpremultiply(@truncate(p >> 16), alpha);
+            dst[1] = unpremultiply(@truncate(p >> 8), alpha);
+            dst[2] = unpremultiply(@truncate(p), alpha);
+            if (has_alpha) dst[3] = alpha;
         }
     }
     const num_blocks = (raw.len + max_block - 1) / max_block;
@@ -33,7 +40,7 @@ pub fn encode(a: std.mem.Allocator, width: u32, height: u32, pixels: []const u32
     writeBe32(header[0..4], width);
     writeBe32(header[4..8], height);
     header[8] = 8; // Bits per channel.
-    header[9] = 2; // Truecolor without alpha.
+    header[9] = if (has_alpha) 6 else 2; // RGBA or RGB truecolor.
     cursor += writeChunk(png[cursor..], "IHDR", &header);
 
     const zlib = png[cursor + 8 ..][0..compressed_len];
@@ -59,6 +66,16 @@ pub fn encode(a: std.mem.Allocator, width: u32, height: u32, pixels: []const u32
     cursor += writeChunk(png[cursor..], "IEND", &.{});
     std.debug.assert(cursor == png.len);
     return png;
+}
+
+/// PNG stores straight color channels, never premultiplied channels. Round to
+/// nearest so multiplying the exported color by alpha recovers each original
+/// canonical premultiplied byte. Zero alpha has no defined color; write black.
+fn unpremultiply(channel: u8, alpha: u8) u8 {
+    if (alpha == 0) return 0;
+    if (alpha == 255) return channel;
+    const value = (@as(u32, channel) * 255 + @as(u32, alpha) / 2) / alpha;
+    return @intCast(@min(value, 255));
 }
 
 fn writeBe32(out: []u8, value: u32) void {
@@ -127,4 +144,42 @@ test "larger exports split into multiple stored blocks" {
     const remaining: u16 = (width * 3 + 1) * height - max_block;
     const complement = ~remaining;
     try t.expectEqualSlices(u8, &.{ 1, @truncate(remaining), @truncate(remaining >> 8), @truncate(complement), @truncate(complement >> 8) }, png[last..][0..5]);
+}
+
+test "transparent and partially transparent pixels use straight RGBA" {
+    const t = std.testing;
+    const png = try encode(t.allocator, 4, 1, &.{ 0x00123456, 0x80804001, 0x01000100, 0xff123456 });
+    defer t.allocator.free(png);
+    try t.expectEqual(@as(u8, 6), png[25]); // IHDR color type.
+    const first = 8 + 25 + 8 + 2; // Stored block after the zlib header.
+    try t.expectEqualSlices(u8, &.{ 1, 17, 0, 238, 255 }, png[first..][0..5]);
+    try t.expectEqualSlices(u8, &.{
+        0, // Filter.
+        0,
+        0,
+        0,
+        0,
+        255,
+        128,
+        2,
+        128,
+        0,
+        255,
+        0,
+        1,
+        0x12,
+        0x34,
+        0x56,
+        255,
+    }, png[first + 5 ..][0..17]);
+}
+
+test "all canonical premultiplied bytes survive straight alpha conversion" {
+    for (0..256) |alpha| {
+        for (0..alpha + 1) |channel| {
+            const straight = unpremultiply(@intCast(channel), @intCast(alpha));
+            const roundtrip = (@as(u32, straight) * @as(u32, @intCast(alpha)) + 127) / 255;
+            try std.testing.expectEqual(channel, roundtrip);
+        }
+    }
 }

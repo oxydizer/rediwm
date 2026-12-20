@@ -360,6 +360,25 @@ pub fn render(app: anytype, cr: *c.cairo_t) void {
             c.cairo_save(cr);
             c.cairo_rectangle(cr, l.canvas.x, l.canvas.y, l.canvas.w, l.canvas.h);
             c.cairo_clip(cr);
+            // A document checkerboard makes transparent image pixels visible.
+            const cell: f64 = 12;
+            var y = l.canvas.y;
+            var row: usize = 0;
+            while (y < l.canvas.y + l.canvas.h) : ({
+                y += cell;
+                row += 1;
+            }) {
+                var x = l.canvas.x;
+                var col: usize = 0;
+                while (x < l.canvas.x + l.canvas.w) : ({
+                    x += cell;
+                    col += 1;
+                }) {
+                    ui.cairo.setSource(cr, if ((row + col) % 2 == 0) t.app_sidebar else t.app_bg);
+                    c.cairo_rectangle(cr, x, y, cell, cell);
+                    c.cairo_fill(cr);
+                }
+            }
             c.cairo_translate(cr, l.canvas.x, l.canvas.y);
             c.cairo_scale(cr, l.canvas.w / @as(f64, @floatFromInt(app.canvas.width)), l.canvas.h / @as(f64, @floatFromInt(app.canvas.height)));
             c.cairo_set_source_surface(cr, image, 0, 0);
