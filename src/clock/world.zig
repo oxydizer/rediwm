@@ -202,7 +202,7 @@ pub const World = struct {
     /// Schedule from the same instant that supplied the hands and digits.
     /// Otherwise a refresh crossing a minute could leave old digits for 60 s.
     pub fn update(self: *World) i64 {
-        const now_ms = @divFloor(g_get_real_time(), std.time.us_per_ms);
+        const now_ms = std.Io.Timestamp.now(self.io, .real).toMilliseconds();
         if (self.displayed_minute != @divFloor(now_ms, std.time.ms_per_min))
             self.updateAt(@divFloor(now_ms, std.time.ms_per_s));
         return std.time.ms_per_min - @mod(now_ms, std.time.ms_per_min);
@@ -351,8 +351,6 @@ pub const World = struct {
         return removed.index;
     }
 };
-
-extern fn g_get_real_time() i64;
 
 test {
     _ = @import("world_tests.zig");

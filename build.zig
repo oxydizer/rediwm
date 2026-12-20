@@ -290,7 +290,6 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("harfbuzz", .{});
     compositor.root_module.linkSystemLibrary("fontconfig", .{});
     compositor.root_module.linkSystemLibrary("cairo", .{});
-    compositor.root_module.linkSystemLibrary("glib-2.0", .{}); // Calendar world time zones.
     // Pointer/keyboard device config for the control center's Input section
     // (accel speed, natural scroll, tap-to-click).
     compositor.root_module.linkSystemLibrary("libinput", .{});
@@ -471,7 +470,7 @@ pub fn build(b: *std.Build) void {
     }
     inline for (.{ clock.root_module, clock_tests.root_module }) |module| {
         module.addImport("dbus", dbus_mod);
-        inline for (.{ "wayland-server", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
+        module.linkSystemLibrary("wayland-server", .{});
     }
     inline for (app_modules ++ .{ compositor.root_module, ui_tests_module, ipc_tests_module, protocol_mod, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, dbus_tests.root_module }) |module| {
         module.addImport("install_paths", layout.options);
