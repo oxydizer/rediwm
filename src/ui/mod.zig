@@ -1,5 +1,6 @@
 //! Shared UI, rendering and interaction. No compositor imports.
 pub const value_format = @import("value_format.zig");
+pub const ToolbarEnd = @import("widget_toolkit").ToolbarEnd;
 pub const layout = @import("layout.zig");
 pub const measure = @import("measure.zig");
 pub const arrange = @import("arrange.zig");
@@ -14,9 +15,10 @@ pub const button_interaction = @import("button_interaction.zig");
 pub const interaction_surface = @import("interaction_surface.zig");
 pub const trackpad_navigation = @import("widget_toolkit").trackpad_navigation;
 
-pub const folder_dwell = @import("folder_dwell.zig");
+pub const folder_dwell = @import("widget_toolkit").FolderDwell;
 
 pub const widgets = struct {
+    pub const progressFillWidth = @import("widget_toolkit").progressFillWidth;
     pub const radio_list = @import("widgets/radio_list.zig");
     pub const highlight = @import("widgets/highlight.zig");
     pub const row = @import("widgets/row.zig");

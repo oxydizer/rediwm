@@ -155,7 +155,7 @@ text and colors, secrets) are in the root `AGENTS.md` ("Shared UI").
   and byte offsets the host stores (Files' `Editor` with `multiline`). Width
   comes from a `Measure`, so wrapping matches the painter; the frame is the
   caller's `field.paintFrame`. Built for Files' commit dialog and the editor.
-  `zig test src/ui/text_area.zig` runs its tests alone.
+  `zig test lib/widget_toolkit/src/text_area.zig` runs its tests alone.
 * **The titlebar tab strip** (`widgets/title_tabs.zig`): model (`Tab`, `Strip`),
   `geometry`, `hit`, the damage `hash`/`layoutHash` and `Drag` (press, motion,
   release and the preview rectangle for a reorder). No painting: the compositor

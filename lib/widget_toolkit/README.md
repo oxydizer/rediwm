@@ -56,3 +56,17 @@ infinite distance. Coordinates stay relative to the original box.
 `tooltip.Metrics` sizes a card from measured text width and line count. The
 host supplies padding, line height, and rounding slack, wraps text using
 `textWidth`, and paints each line in its `lineRect`.
+
+`ScrollViewport` clamps an offset and reveals a content-relative interval.
+The host owns the offset, input routing, and animation.
+
+The `radio_list` module computes a tab stop, arrow navigation, and indicator
+boxes. The host supplies enabled and selected flags and handles focus and painting.
+
+`ProgressArc.fromFraction` clamps a fraction to 0–1; `fromPercent` accepts a
+host-validated percentage. Both return null for an empty ring. The host
+draws the track and owns styling and animation.
+
+`ToolbarEnd(f32)` or `ToolbarEnd(f64)` packs controls from right to left.
+Initialize `.right` to the inside edge. `take(width, gap)` returns the
+control’s left edge and reserves the gap. The host chooses what fits and clips it.

@@ -130,10 +130,9 @@ fn usage(cr: *c.cairo_t, value: []const u8, box: Rect, fraction: ?f64, sample: [
     roundPath(cr, track, 3);
     cairo.setSource(cr, theme.global.app_divider);
     c.cairo_fill(cr);
-    const amount: f32 = @floatCast(std.math.clamp(fraction.?, 0, 1));
-    if (amount <= 0) return;
     var bar = track;
-    bar.w = @min(track.w, @max(3, track.w * amount));
+    bar.w = ui.widgets.progressFillWidth(track.w, fraction.?, 3);
+    if (bar.w <= 0) return;
     roundPath(cr, bar, @min(3, bar.w / 2));
     cairo.setSource(cr, theme.shellPalette().accent);
     c.cairo_fill(cr);

@@ -255,8 +255,9 @@ pub const Osd = struct {
         self.get(.play).kind.button.radius = play / 2;
         self.place(.mute, pad + play + gap, y, button_w, row);
         const volume_x = pad + play + button_w + 2 * gap;
-        const full_x = width - pad - button_w;
-        const audio_x = full_x - gap - button_w;
+        var end: ui.ToolbarEnd(f32) = .{ .right = width - pad };
+        const full_x = end.take(button_w, gap);
+        const audio_x = end.take(button_w, gap);
         const open = self.get(.open);
         const subs = self.get(.subtitles);
         // Measure translated labels with their leading and trailing glyphs.
@@ -271,9 +272,9 @@ pub const Osd = struct {
         }
         const sub_w = if (labels_fit) subs.computed_width else button_w;
         const open_w = if (labels_fit) open.computed_width else button_w;
-        const sub_x = audio_x - gap - sub_w;
-        const open_x = sub_x - gap - open_w;
-        const available = @max(0, open_x - gap - volume_x);
+        const sub_x = end.take(sub_w, gap);
+        const open_x = end.take(open_w, gap);
+        const available = @max(0, end.right - volume_x);
         const label: f32 = if (available >= 80) ui.cairo.statusSize() * 3.5 else 0;
         const vol_w = @min(120, @max(0, available - label - 4));
         self.place(.volume, volume_x, y, vol_w, row);

@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c_gfx");
 const cairo = @import("../cairo.zig");
 const theme = @import("../theme.zig");
+const clock_dial = @import("widget_toolkit").clock_dial;
 const turn = std.math.pi * 2.0;
 
 pub const Time = struct {
@@ -10,19 +11,7 @@ pub const Time = struct {
     minute: u8,
 };
 
-// Unit vectors from twelve o'clock, clockwise. No per-frame trigonometry for
-// the dial markings or the minute hand, even in a long list of world clocks.
-const ticks = blk: {
-    var points: [60]cairo.Point = undefined;
-    for (&points, 0..) |*point, index| point.* = direction(@as(f64, @floatFromInt(index)) / 60);
-    break :blk points;
-};
-
-fn direction(turns: f64) cairo.Point {
-    return .{ .x = @sin(turns * turn), .y = -@cos(turns * turn) };
-}
-
-fn stroke(cr: *c.cairo_t, vector: cairo.Point, start: f64, end: f64) void {
+fn stroke(cr: *c.cairo_t, vector: clock_dial.Direction, start: f64, end: f64) void {
     c.cairo_move_to(cr, vector.x * start, vector.y * start);
     c.cairo_line_to(cr, vector.x * end, vector.y * end);
 }
@@ -58,7 +47,7 @@ pub fn paint(cr: *c.cairo_t, box: cairo.ItemBox, time: Time) void {
     c.cairo_stroke(cr);
 
     if (radius >= 24) {
-        for (ticks, 0..) |tick, index| {
+        for (clock_dial.ticks, 0..) |tick, index| {
             if (index % 5 != 0) stroke(cr, tick, 0.895, 0.94);
         }
         c.cairo_set_source_rgba(cr, ink[0], ink[1], ink[2], ink[3] * 0.34);
@@ -66,22 +55,20 @@ pub fn paint(cr: *c.cairo_t, box: cairo.ItemBox, time: Time) void {
         c.cairo_stroke(cr);
     }
     c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
-    for (1..12) |hour| stroke(cr, ticks[hour * 5], 0.84, 0.925);
+    for (1..12) |hour| stroke(cr, clock_dial.ticks[hour * 5], 0.84, 0.925);
     c.cairo_set_source_rgba(cr, ink[0], ink[1], ink[2], ink[3] * 0.78);
     c.cairo_set_line_width(cr, 0.039);
     c.cairo_stroke(cr);
-    stroke(cr, ticks[0], 0.83, 0.925);
+    stroke(cr, clock_dial.ticks[0], 0.83, 0.925);
     cairo.setSource(cr, accent);
     c.cairo_set_line_width(cr, 0.058);
     c.cairo_stroke(cr);
 
-    const minutes: f64 = @floatFromInt(time.minute);
-    const hours: f64 = @floatFromInt(time.hour % 12);
     cairo.setSource(cr, ink);
-    stroke(cr, direction((hours + minutes / 60) / 12), 0, 0.57);
+    stroke(cr, clock_dial.hourDirection(time.hour, time.minute), 0, 0.57);
     c.cairo_set_line_width(cr, 0.103);
     c.cairo_stroke(cr);
-    stroke(cr, ticks[time.minute], 0, 0.76);
+    stroke(cr, clock_dial.ticks[time.minute], 0, 0.76);
     c.cairo_set_line_width(cr, 0.074);
     c.cairo_stroke(cr);
     c.cairo_arc(cr, 0, 0, 0.078, 0, turn);

@@ -24,6 +24,9 @@ const material_scene = @import("effects/material_scene.zig");
 const Taskbar = @import("Taskbar.zig");
 const slide_distance: f32 = 20;
 const WorldClocks = @import("calendar_world_clocks.zig");
+const toolkit = @import("widget_toolkit");
+const date_grid: toolkit.Grid = .{ .x = 20, .y = 188, .cell_width = 47, .cell_height = 38, .gap = 0 };
+const day_size: f32 = 37;
 const clock_row_height: f32 = 23;
 const clock_section_height: f32 = 29;
 const calendar_controls = @import("calendar_controls.zig");
@@ -185,7 +188,7 @@ pub const Calendar = struct {
         const first = monthOffset(self.year, self.month, prefs);
         const days = daysInMonth(self.year, self.month);
         const rows = @max(5, @divTrunc(first + days + 6, 7));
-        const month_height: f32 = @floatFromInt(204 + rows * 38);
+        const month_height: f32 = 204 + @as(f32, @floatFromInt(rows)) * date_grid.cell_height;
         const side = self.output.server.config.compositor.taskbar_position.vertical();
         if (side) box = self.output.taskbarPopupBounds();
         const tail: f32 = if (side) 0 else 16;
@@ -290,20 +293,21 @@ pub const Calendar = struct {
         }
         label(&renderer, glyphs, 282, 116, 24, 32, "‹", 26, tokens.text_secondary, false);
         label(&renderer, glyphs, 324, 116, 24, 32, "›", 26, tokens.text_secondary, false);
-        for (0..7) |i| centered(&renderer, glyphs, @floatFromInt(i), 158, weekdayName(locale, (i + start) % 7), 10, tokens.window_dim);
+        var weekdays = date_grid;
+        weekdays.y = 158;
+        for (0..7) |i| centered(&renderer, glyphs, weekdays.cell(i, 0, 1, 1), weekdayName(locale, (i + start) % 7), 10, tokens.window_dim);
         const previous = daysInMonth(if (self.month == 1) self.year - 1 else self.year, if (self.month == 1) 12 else self.month - 1);
         for (0..@intCast(rows * 7)) |i| {
             const day_of_month = @as(i32, @intCast(i)) - first + 1;
             const current = day_of_month >= 1 and day_of_month <= days;
             const day = if (day_of_month < 1) previous + day_of_month else if (day_of_month > days) day_of_month - days else day_of_month;
-            const x: f32 = @floatFromInt(i % 7);
-            const y: f32 = 188 + @as(f32, @floatFromInt(i / 7)) * 38;
+            const cell = date_grid.cell(i % 7, i / 7, 1, 1);
             const today = current and self.year == local.tm_year + 1900 and self.month == local.tm_mon + 1 and day == local.tm_mday;
-            if (today) renderer.fillRect(20 + x * 47 + 5, y, 37, 37, .{ .color = tokens.accent, .radius = 6 });
+            if (today) renderer.fillRect(cell.x + (cell.w - day_size) / 2, cell.y, day_size, day_size, .{ .color = tokens.accent, .radius = 6 });
             var number: [4]u8 = undefined;
             var tone = if (today) tokens.on_accent else if (current) tokens.text_secondary else tokens.faint;
             if (!today and !current and glyphs != null) tone[3] *= 0.65;
-            centered(&renderer, if (today) null else glyphs, x, y, std.fmt.bufPrint(&number, "{d}", .{day}) catch "", 14, tone);
+            centered(&renderer, if (today) null else glyphs, cell, std.fmt.bufPrint(&number, "{d}", .{day}) catch "", 14, tone);
         }
         if (city_count != 0) {
             renderer.fillRect(20, month_height, 328, 1, .{ .color = tokens.app_divider });
@@ -375,9 +379,9 @@ fn label(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, x: f32, y: 
 fn drawLabel(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, x: f32, y: f32, w: f32, h: f32, style: @import("ui").layout.TextStyle) void {
     if (frame) |split| split.draw(renderer, .{ .x = x, .y = y, .w = w, .h = h }, style) else renderer.drawText(x, y, w, h, style);
 }
-fn centered(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, column: f32, y: f32, value: []const u8, size: f32, color: [4]f32) void {
+fn centered(renderer: *paint.Renderer, frame: ?*popup_foreground.Frame, cell: toolkit.Rect, value: []const u8, size: f32, color: [4]f32) void {
     const width = @import("ui").text.measureWidthF(value, .manrope, size, renderer.scale) catch 0;
-    label(renderer, frame, 20 + column * 47 + (47 - width) / 2, y, width + 1, 37, value, size, color, false);
+    label(renderer, frame, cell.x + (cell.w - width) / 2, cell.y, width + 1, day_size, value, size, color, false);
 }
 fn localNow() c.struct_tm {
     return localAt(c.time(null));

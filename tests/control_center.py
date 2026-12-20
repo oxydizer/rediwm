@@ -367,13 +367,17 @@ print(f'fixture,backlight,{value},{value}%,100')
                         assert labels[0]["path"].split("/")[-2:] == [f"renderer_{active}", "active_label"], labels
 
                     check_active_renderer_label()
-                    click(radio)
+                    ui.panel_click("control_center", radio["path"])
                     wait(lambda: ipc.get_runtime()["renderer_setting"] == "gles2", "renderer setting saved")
+                    # Config reload schedules the Settings tree rebuild for a later frame.
+                    ui.wait_settled("control_center")
                     assert ipc.get_runtime()["renderer"] == active
                     assert ui.scroll_into_view("renderer_gles2")["checked"]
                     check_active_renderer_label()
-                    click(ui.scroll_into_view("renderer_auto"))
+                    ui.panel_click("control_center", ui.scroll_into_view("renderer_auto")["path"])
                     wait(lambda: ipc.get_runtime()["renderer_setting"] == "auto", "renderer reset")
+                    ui.wait_settled("control_center")
+                    assert ui.scroll_into_view("renderer_auto")["checked"]
                     # Tearing is off by default; the switch saves and applies it.
                     assert ui.scroll_into_view("allow_tearing")["on"] is False
                     click(ui.scroll_into_view("allow_tearing"))

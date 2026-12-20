@@ -3,6 +3,7 @@
 // follows this one.
 const std = @import("std");
 
+const setting_row = @import("widget_toolkit").setting_row;
 const layout = @import("layout.zig");
 const Widget = layout.Widget;
 const Direction = layout.Direction;
@@ -67,17 +68,18 @@ pub fn measureAtScale(widget: *Widget, available_width: f32, available_height: f
         const control = &widget.children[1];
         // The preferred width stays on `width`. Ordinary resizes keep these
         // widgets, so a narrow row only caps `max_width` and a wider row lifts it.
-        limitFixedWidth(control, inner_available_w);
+        if (control.width == .fixed) {
+            control.max_width = setting_row.controlLimit(control.width.fixed, control.max_width, inner_available_w);
+        }
         measureAtScale(control, inner_available_w, inner_available_h, scale);
-        const control_width = @min(control.computed_width, inner_available_w);
-        const label_width = @max(0, inner_available_w - control_width - widget.gap);
         const desired_label_width = if (label.kind == .text) blk: {
             const style = label.kind.text;
             break :blk @min(theme.settings.label_min_width, textNaturalAtScale(style.content, style.family, style.weight, style.font_size, scale).w);
         } else theme.settings.label_min_width;
-        widget.direction = if (label_width < desired_label_width) .column else .row;
+        const fit = setting_row.fit(inner_available_w, control.computed_width, widget.gap, desired_label_width);
+        widget.direction = if (fit.stacked) .column else .row;
         widget.@"align" = if (widget.direction == .row) .center else .stretch;
-        measureAtScale(label, if (widget.direction == .row) label_width else inner_available_w, inner_available_h, scale);
+        measureAtScale(label, fit.label_width, inner_available_h, scale);
     } else {
         for (widget.children) |*child| measureAtScale(child, inner_available_w, inner_available_h, scale);
     }
@@ -131,19 +133,6 @@ fn crossMax(widget: *const Widget, dir: Direction) f32 {
     var max_v: f32 = 0;
     for (widget.children) |*child| max_v = @max(max_v, child.axisMeasured(dir));
     return max_v;
-}
-
-fn limitFixedWidth(control: *Widget, available: f32) void {
-    if (available <= 0) return;
-    const preferred = switch (control.width) {
-        .fixed => |pixels| pixels,
-        else => return,
-    };
-    if (preferred > available) {
-        control.max_width = available;
-    } else if (control.max_width) |limit| {
-        if (limit < preferred) control.max_width = null;
-    }
 }
 
 fn resolveAxis(constraint: SizeConstraint, available: f32) ?f32 {

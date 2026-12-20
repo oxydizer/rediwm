@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import sys
 
+from PIL import Image
+
 from ipc_client import stop_process
 from screenshot_tool import screenshot_shortcut
 from xwayland_support import wait_for
@@ -79,6 +81,46 @@ with Path("image-keys.bin").open("wb", buffering=0) as keys:
     finally:
         stop_process(app)
     ipc.wait_for("window_closed", window_id=wid)
+
+
+def check_tab_progress(ipc, tmp, work, win, tab_widget, title):
+    # The inactive shell reports progress while the second tab stays selected.
+    # Compare only the tab label area, with the pointer outside the strip.
+    debug = ipc.get_window_debug(win["id"])
+    client = debug["client_box"]
+    ipc.move_cursor(client["x"] + 45, client["y"] + 45)
+    ipc.wait_for_frame()
+    wait_for(lambda: tab_widget("tab/1")["label"] == "first tab drained",
+             "the background tab title did not settle")
+    progress_boxes = [tab_widget(f"tab/{i}")["global_box"] for i in (1, 2)]
+    logical_width = ipc.get_outputs()[0]["logical_width"]
+    progress_shot = tmp / "terminal-progress.png"
+
+    def tab_labels():
+        progress_shot.unlink(missing_ok=True)
+        ipc.screenshot(path=str(progress_shot))
+        labels = []
+        with Image.open(progress_shot) as image:
+            scale = image.width / logical_width
+            for box in progress_boxes:
+                bounds = (box["x"] + 8, box["y"] + 4, box["x"] + 48, box["y"] + box["height"] - 4)
+                labels.append(image.crop(tuple(round(coord * scale) for coord in bounds)).tobytes())
+        return labels
+
+    idle_label, second_label = tab_labels()
+
+    def changed_label(previous):
+        first, second = tab_labels()
+        assert second == second_label, "background progress changed the selected tab"
+        return first if first != previous else None
+
+    (work / "progress-1;25").touch()
+    quarter = wait_for(lambda: changed_label(idle_label), "background tab did not show progress")
+    (work / "progress-1;75").touch()
+    wait_for(lambda: changed_label(quarter), "background tab progress did not fill")
+    (work / "progress-0").touch()
+    wait_for(lambda: tab_labels()[0] == idle_label, "background tab progress did not clear")
+    title("second tab")
 
 
 def check_tab_transfer(ipc, work, launch, windows, chord, run, env):

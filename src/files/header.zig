@@ -97,6 +97,12 @@ pub fn rect(width: i32, trash: bool, action: Action) Rect {
     return layoutRect(width, split_details, trash, action);
 }
 
+const ToolbarEnd = @import("ui").ToolbarEnd(f64);
+
+fn takeButton(end: *ToolbarEnd, width: f64, gap: f64) Rect {
+    return .{ .x = end.take(width, gap), .y = nav_y, .w = width, .h = button_side };
+}
+
 fn layoutRect(width: i32, split: bool, trash: bool, action: ?Action) Rect {
     const w: f64 = @floatFromInt(width);
     const the_band = band(width, trash);
@@ -106,35 +112,30 @@ fn layoutRect(width: i32, split: bool, trash: bool, action: ?Action) Rect {
     const trash_inline = trashInline(width, trash);
     const overflow = overflowShown(width, trash);
 
-    // The controls march right-to-left; `right` is the next item's right
-    // edge, each item followed by a cluster gap. The owner's row order
-    // after the field: New, Sort, then Grid beside Details.
-    var right = w - row_pad;
+    var end: ToolbarEnd = .{ .right = w - row_pad };
     if (overflow) {
-        if (action == .overflow) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
-        right -= button_side + cluster_gap;
+        const button = takeButton(&end, button_side, cluster_gap);
+        if (action == .overflow) return button;
     }
     if (trash_inline) {
-        if (action == .trash) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
-        right -= button_side + cluster_gap;
+        const button = takeButton(&end, button_side, cluster_gap);
+        if (action == .trash) return button;
     }
     if (show_toggle) {
-        const list_width: f64 = if (split) list_w_split else button_side;
-        if (action == .list) return .{ .x = right - list_width, .y = nav_y, .w = list_width, .h = button_side };
+        const list = takeButton(&end, if (split) list_w_split else button_side, if (show_grid) 2 else cluster_gap);
+        if (action == .list) return list;
         if (show_grid) {
-            // The connected group: Grid a button pitch left of Details.
-            right -= list_width + 2;
-            if (action == .grid) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
-            right -= button_side + cluster_gap;
-        } else right -= list_width + cluster_gap;
+            const grid = takeButton(&end, button_side, cluster_gap);
+            if (action == .grid) return grid;
+        }
     }
     if (show_controls) {
-        if (action == .sort) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
-        right -= button_side + cluster_gap;
-        if (action == .new) return .{ .x = right - button_side, .y = nav_y, .w = button_side, .h = button_side };
-        right -= button_side + cluster_gap;
+        const sort = takeButton(&end, button_side, cluster_gap);
+        if (action == .sort) return sort;
+        const new = takeButton(&end, button_side, cluster_gap);
+        if (action == .new) return new;
     }
-    const box: Rect = .{ .x = field_left, .y = row_pad_y, .w = right - field_left, .h = field_height };
+    const box: Rect = .{ .x = field_left, .y = row_pad_y, .w = end.right - field_left, .h = field_height };
     const item = action orelse return box;
     return switch (item) {
         .search => searchControl(box),

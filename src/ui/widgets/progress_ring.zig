@@ -51,11 +51,10 @@ pub fn paintCairo(cr: *c.cairo_t, cx: f64, cy: f64, radius: f64, density: f64, p
     c.cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3] * 0.3);
     c.cairo_arc(cr, cx, cy, radius, 0, turn);
     c.cairo_stroke(cr);
-    if (progress.percent == 0) return;
-    const start = -std.math.pi / 2.0;
-    const fraction = @as(f64, @floatFromInt(progress.percent)) / 100.0;
+    const ProgressArc = @import("widget_toolkit").ProgressArc;
+    const arc = ProgressArc.fromPercent(progress.percent) orelse return;
     c.cairo_set_source_rgba(cr, color[0], color[1], color[2], if (progress.state == .paused) color[3] * 0.65 else color[3]);
-    c.cairo_arc(cr, cx, cy, radius, start, start + fraction * turn);
+    c.cairo_arc(cr, cx, cy, radius, ProgressArc.start, arc.end);
     c.cairo_stroke(cr);
 }
 
