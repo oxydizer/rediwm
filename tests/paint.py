@@ -90,7 +90,10 @@ def run(scale):
                 assert {"open", "save"}.isdisjoint(toolbar_ids())
                 def titlebar_menu():
                     nodes = ipc.get_widget_tree(f"window/{win['id']}")["widgets"]
-                    matches = [node for node in nodes if node["name"] == "app_menu" and node["visible"]]
+                    # Paint v2 publishes document tabs. RediWM identifies the
+                    # leading icon of a populated strip as tab_leading, not
+                    # the standalone app_menu used by Paint v1.
+                    matches = [node for node in nodes if node["name"] == "tab_leading" and node["visible"]]
                     assert len(matches) <= 1, matches
                     return matches[0] if matches else None
 
