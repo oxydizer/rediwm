@@ -13,6 +13,7 @@ const Server = @import("../Server.zig");
 const Toplevel = @import("../Toplevel.zig");
 const events = @import("../ipc/events.zig");
 const dbus = @import("dbus");
+const wire = dbus.wire;
 const log = std.log.scoped(.launch);
 const app_scope = @import("../session/app_scope.zig");
 
