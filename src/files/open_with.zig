@@ -433,14 +433,14 @@ pub const State = struct {
 
     /// Files' existing host path. Desktop uses prepareLaunch and executes the
     /// same request on its worker instead of launching on the compositor thread.
-    pub fn open(self: *State) bool {
+    pub fn open(self: *State, host: @import("../start_menu/open_files.zig").Host) bool {
         var intent = self.prepareLaunch() catch {
             self.message = tr("Could not prepare this application launch.");
             return false;
         } orelse return false;
         defer intent.deinit();
         var why: associations.Why = .{};
-        intent.execute(&why) catch |err| {
+        intent.execute(host, &why) catch |err| {
             self.message = if (err == error.DefaultFailed) tr("Opened, but could not save the default app") else tr("Could not open with this app. Choose another.");
             return err == error.DefaultFailed;
         };

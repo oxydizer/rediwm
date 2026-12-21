@@ -1,19 +1,16 @@
 //! MIME icons and application associations. File types and their icons come
 //! from `mime_db` (shared-mime-info read directly); applications and defaults
 //! use the native MIME catalog and writer shared with Desktop and Settings.
-//! Files still delegates the actual application launch to GIO.
+//! Application activation and process launches use the shared native opener.
 //! Icon candidates run on the directory worker; application snapshots belong
 //! to the Open With dialog. Neither owns the UI icon cache.
 const std = @import("std");
 const mime_db = @import("../mime_db.zig");
 const mime_handlers = @import("../mime_handlers.zig");
 const exec_parser = @import("../start_menu/exec.zig");
+const native_open = @import("../start_menu/open_files.zig");
 const collation = @import("collation.zig");
 const Allocator = std.mem.Allocator;
-
-// Stable GIO ABI only for the remaining application launch path.
-extern fn g_object_unref(object: *anyopaque) void;
-extern fn g_desktop_app_info_new(desktop_id: [*:0]const u8) ?*anyopaque;
 
 pub const Resolver = struct {
     // Candidate lists belong to the listing snapshot. The native application
@@ -115,22 +112,9 @@ pub fn dupeCandidates(a: Allocator, names: []const []const u8) ![]const []const 
     return result;
 }
 
-const List = extern struct {
-    data: *anyopaque,
-    next: ?*List = null,
-    prev: ?*List = null,
-};
-extern fn g_app_info_get_display_name(app: *anyopaque) [*:0]const u8;
-extern fn g_file_new_for_path(path: [*:0]const u8) *anyopaque;
-extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*GError) c_int;
-
-const GError = extern struct { domain: u32, code: c_int, message: ?[*:0]const u8 };
-extern fn g_error_free(err: *GError) void;
-
 const log = std.log.scoped(.files);
 
-/// Why a launch failed, in GLib's words ("Failed to execute child process
-/// …"), for the status bar and the log.
+/// Bounded launch failure detail for the status bar and log.
 pub const Why = struct {
     buf: [240]u8 = undefined,
     len: usize = 0,
@@ -139,14 +123,10 @@ pub const Why = struct {
         return self.buf[0..self.len];
     }
 
-    fn take(self: *Why, err: ?*GError) void {
-        const failure = err orelse return;
-        defer g_error_free(failure);
-        const message = std.mem.span(failure.message orelse return);
-        var length = @min(message.len, self.buf.len);
-        while (length > 0 and length < message.len and message[length] & 0xc0 == 0x80) length -= 1;
-        @memcpy(self.buf[0..length], message[0..length]);
-        self.len = length;
+    fn take(self: *Why, err: anyerror) void {
+        const message = @errorName(err);
+        self.len = @min(message.len, self.buf.len);
+        @memcpy(self.buf[0..self.len], message[0..self.len]);
     }
 };
 
@@ -260,13 +240,6 @@ pub const Applications = struct {
             .remember = remember and self.same_type,
         };
     }
-
-    pub fn launch(self: *Applications, index: usize, remember: bool) !void {
-        var intent = try self.launchIntent(index, remember);
-        defer intent.deinit();
-        var why: Why = .{};
-        try intent.execute(&why);
-    }
 };
 
 /// A self-contained launch request. Its application ID and paths
@@ -289,37 +262,22 @@ pub const LaunchIntent = struct {
 
     /// Runs on the host's worker thread. A successful open followed by a
     /// failed default update returns DefaultFailed, preserving Files semantics.
-    pub fn execute(self: *const LaunchIntent, why: *Why) !void {
-        const id = try self.allocator.dupeSentinel(u8, self.id, 0);
-        defer self.allocator.free(id);
-        const app = g_desktop_app_info_new(id) orelse return error.InvalidApplication;
-        defer g_object_unref(app);
-        const files = try self.allocator.alloc(List, self.paths.len);
-        defer self.allocator.free(files);
-        for (self.paths, 0..) |path, i| files[i] = .{
-            .data = g_file_new_for_path(path),
-            .next = if (i + 1 < files.len) &files[i + 1] else null,
-            .prev = if (i > 0) &files[i - 1] else null,
-        };
-        defer for (files) |file| g_object_unref(file.data);
-        var err: ?*GError = null;
-        if (g_app_info_launch(app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
+    pub fn execute(self: *const LaunchIntent, host: native_open.Host, why: *Why) !void {
+        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const catalog = try mime_handlers.Catalog.load(a, host.io, host.environ);
+        const item = catalog.entries.getPtr(self.id) orelse return error.InvalidApplication;
+        var started: native_open.Started = .{};
+        native_open.open(host, a, &item.app, self.paths, &started) catch |err| {
             why.take(err);
-            log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(app)), why.text() });
+            log.warn("could not open with {s}: {s}", .{ item.app.name, why.text() });
             return error.LaunchFailed;
-        }
+        };
         // Any persistence error after a successful launch is partial success.
-        if (self.remember) saveDefaultForType(self.id, self.content_type) catch return error.DefaultFailed;
+        if (self.remember) mime_handlers.saveOpenWith(host.io, host.environ, self.id, self.content_type) catch return error.DefaultFailed;
     }
 };
-
-fn saveDefaultForType(id: []const u8, content_type: [:0]const u8) !void {
-    if (id.len == 0) return error.DefaultFailed;
-    const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
-    var threaded: std.Io.Threaded = .init_single_threaded;
-    // Native writer updates MIME aliases in one atomic transaction.
-    return mime_handlers.saveOpenWith(threaded.io(), env, id, content_type);
-}
 
 /// An explicit rival for a bundled app must be present and usable in the
 /// user's own MIME configuration, not merely first in the system catalog.
@@ -335,48 +293,20 @@ fn nativeDefaultId(a: Allocator, io: std.Io, env: std.process.Environ, kind: []c
     return (choices.first() orelse return error.NoDefaultApplication).id;
 }
 
-/// Launch through the same MIME default that Open With displays. A URI-based
-/// launch can pick the handler for file:// instead of the file's content type.
-/// A failed launch leaves GLib's reason in `why`.
-pub fn launchDefault(path: []const u8, why: *Why) !void {
-    const filename = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
-    defer std.heap.c_allocator.free(filename);
-    var app = try DefaultApplication.resolve(filename);
-    defer app.deinit();
-    try app.launch(filename, why);
+/// Launch through exactly the same MIME default that Open With displays.
+pub fn launchDefault(host: native_open.Host, path: []const u8, why: *Why) !void {
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const catalog = try mime_handlers.Catalog.load(a, host.io, host.environ);
+    const choices = try catalog.handlers(a, host.io, host.environ, mime_db.guess(path));
+    const app = choices.first() orelse return error.NoDefaultApplication;
+    var started: native_open.Started = .{};
+    native_open.open(host, a, app, &.{path}, &started) catch |err| {
+        why.take(err);
+        return error.LaunchFailed;
+    };
 }
-
-/// Owned MIME default, independent of the host's launch and placement policy.
-pub const DefaultApplication = struct {
-    handle: *anyopaque,
-
-    pub fn resolve(filename: [:0]const u8) !DefaultApplication {
-        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
-        var threaded: std.Io.Threaded = .init_single_threaded;
-        const id = try nativeDefaultId(a, threaded.io(), env, mime_db.guess(filename));
-        const id_z = try a.dupeSentinel(u8, id, 0);
-        return .{ .handle = g_desktop_app_info_new(id_z) orelse return error.NoDefaultApplication };
-    }
-
-    pub fn deinit(self: *DefaultApplication) void {
-        g_object_unref(self.handle);
-        self.* = undefined;
-    }
-
-    pub fn launch(self: *const DefaultApplication, filename: [:0]const u8, why: *Why) !void {
-        const file = g_file_new_for_path(filename);
-        defer g_object_unref(file);
-        var files: List = .{ .data = file };
-        var err: ?*GError = null;
-        if (g_app_info_launch(self.handle, &files, null, &err) == 0) {
-            why.take(err);
-            return error.LaunchFailed;
-        }
-    }
-};
 
 /// Keep the bundled PDF viewer fallback, but honor an explicit alternative.
 pub fn hasAlternativeDefault(path: []const u8, bundled_id: []const u8) bool {

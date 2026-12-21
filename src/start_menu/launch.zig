@@ -13,7 +13,6 @@ const Server = @import("../Server.zig");
 const Toplevel = @import("../Toplevel.zig");
 const events = @import("../ipc/events.zig");
 const dbus = @import("dbus");
-const wire = dbus.wire;
 const log = std.log.scoped(.launch);
 const app_scope = @import("../session/app_scope.zig");
 
@@ -296,53 +295,9 @@ fn launchDbusActivatable(server: *Server, entry: *const AppEntry, uris: []const 
     if (server.ipc) |ipc| events.onLaunchStarted(ipc, entry.id, null, null);
 }
 
-pub fn activateApplication(allocator: Allocator, conn: *dbus.Connection, id: []const u8, uris: []const []const u8, token: ?[]const u8, owner: ?*anyopaque, callback: dbus.Connection.Callback) !void {
-    const name = trimDesktopSuffix(id);
-    const path = try makeObjectPath(allocator, name);
-    defer allocator.free(path);
-    var body = wire.Writer{ .allocator = allocator };
-    defer body.deinit();
-    try writeActivationBody(&body, uris, token);
-    _ = try conn.call(name, path, "org.freedesktop.Application", if (uris.len == 0) "Activate" else "Open", if (uris.len == 0) "a{sv}" else "asa{sv}", &body, owner, callback, 5000);
-}
-
-fn writeActivationBody(body: *wire.Writer, uris: []const []const u8, token: ?[]const u8) !void {
-    if (uris.len != 0) {
-        const list = try body.beginArray(4);
-        for (uris) |uri| try body.string(uri);
-        try body.endArray(list);
-    }
-    const dict = try body.beginArray(8);
-    if (token) |value| {
-        inline for (.{ "activation-token", "desktop-startup-id" }) |key| {
-            try body.alignTo(8);
-            try body.string(key);
-            try body.variant("s");
-            try body.string(value);
-        }
-    }
-    try body.endArray(dict);
-}
-
-fn trimDesktopSuffix(id: []const u8) []const u8 {
-    if (std.mem.endsWith(u8, id, ".desktop")) {
-        return id[0 .. id.len - ".desktop".len];
-    }
-    return id;
-}
-
-fn makeObjectPath(allocator: Allocator, service_name: []const u8) ![]const u8 {
-    const out = try allocator.alloc(u8, service_name.len + 1);
-    out[0] = '/';
-    for (service_name, 0..) |char, i| {
-        out[i + 1] = switch (char) {
-            '.' => '/',
-            '-' => '_',
-            else => char,
-        };
-    }
-    return out;
-}
+const activation_request = @import("activation_request.zig");
+pub const activateApplication = activation_request.activateApplication;
+const trimDesktopSuffix = activation_request.trimDesktopSuffix;
 
 test "buildLaunchArgv wraps terminal application" {
     const entry = AppEntry{
@@ -362,40 +317,4 @@ test "buildLaunchArgv wraps terminal application" {
     try std.testing.expectEqualStrings("rediwm-terminal", std.fs.path.basename(argv[0]));
     try std.testing.expectEqualStrings("-e", argv[1]);
     try std.testing.expectEqualStrings("htop", argv[2]);
-}
-
-test "application object path converts dashes and dots" {
-    const path = try makeObjectPath(std.testing.allocator, "org.example.Photo-Viewer");
-    defer std.testing.allocator.free(path);
-    try std.testing.expectEqualStrings("/org/example/Photo_Viewer", path);
-}
-
-test "application Activate and Open bodies carry activation platform data" {
-    const a = std.testing.allocator;
-    inline for (.{ false, true }) |open| {
-        var body = wire.Writer{ .allocator = a };
-        defer body.deinit();
-        try writeActivationBody(&body, if (open) &.{"file:///tmp/a%20b"} else &.{}, "token");
-        var encoded = try wire.encode(a, .method_call, 0, 1, .{
-            .path = "/org/example/App",
-            .member = if (open) "Open" else "Activate",
-            .signature = if (open) "asa{sv}" else "a{sv}",
-        }, &body);
-        defer encoded.deinit();
-        var reader = (try wire.decode(encoded.bytes.items)).body;
-        if (open) {
-            var uris = try reader.array(4);
-            try std.testing.expectEqualStrings("file:///tmp/a%20b", try uris.string());
-            try uris.done();
-        }
-        var dict = try reader.array(8);
-        inline for (.{ "activation-token", "desktop-startup-id" }) |key| {
-            try dict.alignTo(8);
-            try std.testing.expectEqualStrings(key, try dict.string());
-            try std.testing.expectEqualStrings("s", try dict.signature());
-            try std.testing.expectEqualStrings("token", try dict.string());
-        }
-        try dict.done();
-        try reader.done();
-    }
 }

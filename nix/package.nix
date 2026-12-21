@@ -192,8 +192,15 @@ stdenv.mkDerivation {
     runHook preBuild
     zig build -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
       -Dinstall-prefix="$out" --prefix "$out"
+    for executable in rediwm rediwm-files-terminal; do
+      needed=$(readelf -d "$out/bin/$executable")
+      if printf "%s\n" "$needed" | grep -E "NEEDED.*(libgio-2\.0|libgobject-2\.0|libglib-2\.0|librsvg-2)"; then
+        echo "Unexpected direct GNOME library dependency in $executable" >&2
+        exit 1
+      fi
+    done
     zig build test-svg -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
-    zig build test-storage-transport test-clock test-gtk-window-controls test-terminal-scope test-terminal-scope-bus test-appimage-registration -Doptimize=Debug -j"$NIX_BUILD_CORES"
+    zig build test-storage-transport test-clock test-gtk-window-controls test-terminal-scope test-terminal-scope-bus test-appimage-registration test-native-file-launch build-ui-tests -Doptimize=Debug -j"$NIX_BUILD_CORES"
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
     runHook postBuild

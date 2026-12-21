@@ -461,6 +461,31 @@ pub fn build(b: *std.Build) void {
     const run_appimage_registration = b.addRunArtifact(b.addTest(.{ .root_module = appimage_registration }));
     b.step("test-appimage-registration", "Test native AppImage launcher and MIME registration without executing images").dependOn(&run_appimage_registration.step);
     zig_tests.test_step.dependOn(&run_appimage_registration.step);
+    const native_open_probe = b.addExecutable(.{
+        .name = "native-open-probe",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/native_open_probe.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    inline for (.{ .{ "key_file", key_file_mod }, .{ "i18n", i18n_mod }, .{ "wayland", wayland }, .{ "platform", platform_mod }, .{ "dbus", dbus_mod }, .{ "c", c_headers.libc }, .{ "c_gfx", c_headers.gfx } }) |entry| native_open_probe.root_module.addImport(entry[0], entry[1]);
+    const native_open_fixture = b.addExecutable(.{
+        .name = "native-open-bus-fixture",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    native_open_fixture.root_module.addCSourceFile(.{ .file = b.path("tests/native_open_bus.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    native_open_fixture.root_module.linkSystemLibrary("gio-2.0", .{});
+    const native_open_bus = b.addRunArtifact(native_open_fixture);
+    native_open_bus.addArtifactArg(native_open_probe);
+    const native_open_local = b.addSystemCommand(&.{"python3"});
+    native_open_local.addFileArg(b.path("tests/native_file_launch.py"));
+    native_open_local.addArtifactArg(native_open_probe);
+    const native_open_test = b.step("test-native-file-launch", "Test native local application launch and private-bus delivery");
+    native_open_test.dependOn(&native_open_local.step);
+    native_open_test.dependOn(&native_open_bus.step);
+    zig_tests.test_step.dependOn(&native_open_local.step);
+    zig_tests.test_step.dependOn(&native_open_bus.step);
+    const install_native_open_probe = b.addInstallArtifact(native_open_probe, .{});
+    const build_native_open_fixture = b.step("build-native-file-launch-fixture", "Build native file launcher and private-bus test fixture");
+    build_native_open_fixture.dependOn(&install_native_open_probe.step);
+    build_native_open_fixture.dependOn(&native_open_fixture.step);
     const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
     b.step("test-key-file", "Test INI, desktop entries and MIME associations").dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_key_file_tests.step);

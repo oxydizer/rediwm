@@ -321,7 +321,9 @@ composition silently stops after a window switch.
   most every 5 s by swapping in a new copy; the old one is retired, not freed).
 * **Application discovery and default resolution** use the shared native MIME
   catalog for both Desktop and Files. Open With owns desktop IDs and display
-  data; Files re-resolves the selected ID with GIO only for actual launching.
+  data; Files and Desktop re-resolve the selected ID before native activation
+  or process launch. Each host owns child tracking, environment and terminal
+  preferences. An ambiguous activation timeout never spawns a second copy.
   The native default writer saves remembered defaults and aliases without
   clearing the independent file:// handler. External MIME consumers read the
   same freedesktop files. Use [key_file](../../docs/key-file.md) for parsing
@@ -331,7 +333,7 @@ composition silently stops after a window switch.
   user's own `mimeapps.list` names another app for the type
   (`hasExplicitDefault`: the implicit system default alone is whatever was installed first,
   not a choice). PDFs use the bundled viewer unless the native default is another
-  app (`hasAlternativeDefault`). A failed launch reports GLib's reason
+  app (`hasAlternativeDefault`). A failed launch reports the native error
   (`associations.Why`) in the status bar and the log.
 
 * **AppImages:** `appimage.zig` reads type-2 metadata through bounded,

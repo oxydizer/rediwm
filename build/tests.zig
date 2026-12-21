@@ -105,8 +105,6 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     ui_tests_module.linkSystemLibrary("png16", .{});
     ui_tests_module.linkSystemLibrary("libarchive", .{});
     support.addWallpaperCodec(b, ui_tests_module);
-    // The shared opening-policy tests still exercise Files’ GIO backend.
-    ui_tests_module.linkSystemLibrary("gio-2.0", .{});
     addVolumes(b, ui_tests_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     ui_tests_module.linkSystemLibrary("libpulse", .{});
     inline for (.{ .{ "c_pulse", ctx.c.pulse }, .{ "c_libinput", ctx.c.libinput }, .{ "c_png", ctx.c.png }, .{ "c_archive", ctx.c.archive } }) |entry| ui_tests_module.addImport(entry[0], entry[1]);
@@ -120,6 +118,7 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     addGlass(b, ui_tests_module, false);
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/gpu_timing.c"), .flags = &.{"-std=c11"} });
     const ui_tests = b.addTest(.{ .root_module = ui_tests_module });
+    b.step("build-ui-tests", "Compile shared compositor and Desktop UI tests").dependOn(&ui_tests.step);
     const run_ui_tests = b.addSystemCommand(&.{"env"});
     run_ui_tests.addArtifactArg(ui_tests);
 

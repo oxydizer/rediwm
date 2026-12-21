@@ -240,7 +240,7 @@ pub fn openWithAction(self: *App, action: open_with.Action) void {
         .cancel => self.closeDialog(),
         .open => {
             const archive_paths = self.open_with_archive_paths;
-            if (self.dialog.?.applications.?.open()) {
+            if (self.dialog.?.applications.?.open(@import("app_opening.zig").associationHost(self))) {
                 const message = self.dialog.?.applications.?.message;
                 if (message.len == 0 and !archive_paths) {
                     for (self.dialog.?.applications.?.apps.paths) |path| self.worker.recordOpened(path);
