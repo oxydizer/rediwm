@@ -218,12 +218,14 @@ pub const View = struct {
         self.content_ready = false;
         out.greeter_presented = false;
         self.ui_node.setBuffer(null);
+        // The view tree is already positioned on this output. Match the
+        // desktop's centered cover crop in output-local coordinates.
+        const wallpaper_box: wlr.Box = .{ .x = 0, .y = 0, .width = cached.width, .height = cached.height };
         if (lock.greeter_wallpaper) |image| {
-            self.wallpaper.setBuffer(&image.base);
-            self.wallpaper.setDestSize(cached.width, cached.height);
-            self.wallpaper.setOpaqueRegion(null);
+            const wallpaper: @import("../server/wallpaper.zig").Wallpaper = .{ .buffer = &image.base, .opaque_image = false };
+            wallpaper.attachCover(self.wallpaper, wallpaper_box);
         } else if (out.server.wallpaper) |image| {
-            image.attach(self.wallpaper, cached.width, cached.height);
+            image.attachCover(self.wallpaper, wallpaper_box);
         } else self.wallpaper.setBuffer(null);
         const buf = Buffer.create(cached.width, cached.height, scale) catch {
             self.trace.hide();

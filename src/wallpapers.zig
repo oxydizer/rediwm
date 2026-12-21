@@ -165,6 +165,20 @@ pub fn label(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
     return out;
 }
 
+/// The source rectangle that fills a destination without changing aspect
+/// ratio. Both desktop and login wallpaper nodes use this centered crop.
+/// All dimensions are positive; the destination is in logical pixels.
+pub fn coverSource(src_w: i32, src_h: i32, dst_w: i32, dst_h: i32) struct { x: f64, y: f64, width: f64, height: f64 } {
+    const sw: f64 = @floatFromInt(src_w);
+    const sh: f64 = @floatFromInt(src_h);
+    const dw: f64 = @floatFromInt(dst_w);
+    const dh: f64 = @floatFromInt(dst_h);
+    const scale = @max(dw / sw, dh / sh);
+    const width = @min(dw / scale, sw);
+    const height = @min(dh / scale, sh);
+    return .{ .x = (sw - width) / 2, .y = (sh - height) / 2, .width = width, .height = height };
+}
+
 /// Box-filtered `dst_w`x`dst_h` copy of a premultiplied ARGB raster, cropped
 /// to cover like the output's wallpaper node (Output.syncWallpaper).
 pub fn thumbnail(allocator: std.mem.Allocator, src: []const u32, src_w: i32, src_h: i32, dst_w: i32, dst_h: i32) ![]u32 {
@@ -277,4 +291,36 @@ test "thumbnails average and crop to cover" {
     defer a.free(one);
     // A 1x1 cover crop averages the center 2x2 box.
     try std.testing.expectEqual(@as(u32, 0xff808080), one[0]);
+}
+
+test "login wallpaper crop matches desktop at a different aspect ratio and scale" {
+    // The greeter loads a reduced 1920x1080 copy of a 4K picture. A
+    // 1920x1200 laptop at 125% has a 1536x960 logical output.
+    const desktop = coverSource(3840, 2160, 1536, 960);
+    const greeter = coverSource(1920, 1080, 1536, 960);
+    try std.testing.expectApproxEqAbs(@as(f64, 96), greeter.x, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), greeter.y, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 1728), greeter.width, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 1080), greeter.height, 0.000001);
+    try std.testing.expectApproxEqAbs(desktop.x, greeter.x * 2, 0.000001);
+    try std.testing.expectApproxEqAbs(desktop.y, greeter.y * 2, 0.000001);
+    try std.testing.expectApproxEqAbs(desktop.width, greeter.width * 2, 0.000001);
+    try std.testing.expectApproxEqAbs(desktop.height, greeter.height * 2, 0.000001);
+    // Changing the screen's logical scale must not change the framing.
+    const full = coverSource(1920, 1080, 1920, 1200);
+    try std.testing.expectApproxEqAbs(greeter.x, full.x, 0.000001);
+    try std.testing.expectApproxEqAbs(greeter.width, full.width, 0.000001);
+}
+
+test "wallpaper cover crops either axis and leaves matching ratios intact" {
+    const portrait = coverSource(1080, 1920, 2560, 1440);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), portrait.x, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 656.25), portrait.y, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 1080), portrait.width, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 607.5), portrait.height, 0.000001);
+    const matching = coverSource(1920, 1080, 1280, 720);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), matching.x, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), matching.y, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 1920), matching.width, 0.000001);
+    try std.testing.expectApproxEqAbs(@as(f64, 1080), matching.height, 0.000001);
 }
