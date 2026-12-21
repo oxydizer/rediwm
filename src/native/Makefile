@@ -1,6 +1,7 @@
 # Independent of the desktop build graph and its dependency discovery.
 .DEFAULT_GOAL := all
 renderer ?= pixman
+ZIG_FLAGS ?=
 out := ../../zig-out/native-scene
 ifneq ($(renderer),pixman)
 out := ../../zig-out/native-$(renderer)
@@ -58,7 +59,7 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 all: $(server)
 
 $(server): ../native_headless.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
-	zig build-exe --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
+	zig build-exe $(ZIG_FLAGS) --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
 $(out)/color_pixels.o: ../shaders/matrices.glsl
 $(out)/scale.o: $(out)/fractional-scale-server.h $(out)/xdg-output-server.h
@@ -145,7 +146,7 @@ $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 nested: $(out)/rediwm-native-nested
 
 $(out)/rediwm-native-nested: ../native_nested.zig ../platform/login_io.zig ../native_headless.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
-	zig build-exe --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+	zig build-exe $(ZIG_FLAGS) --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/seat.o $(out)/seat_serial.o $(out)/seat_scroll.o: seat_internal.h
@@ -155,13 +156,13 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 ifeq ($(kms),1)
-kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o
+kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o $(out)/direct_pointer.o $(out)/direct_touch.o
 ifneq ($(renderer),pixman)
 kms_objects += $(out)/kms_gpu.o $(out)/kms_hdr.o
 $(out)/kms_hdr.o $(out)/kms.o: kms_hdr.h
 $(out)/kms_gpu.o $(out)/kms.o: kms_gpu.h dmabuf.h
 endif
-$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
+$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h direct_motion.h direct_touch.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat libinput libudev xkbcommon wayland-client) -c $< -o $@
 endif
 

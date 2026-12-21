@@ -1,0 +1,139 @@
+{
+  stdenv,
+  zig_0_17,
+  python3,
+  pkg-config,
+  wayland-scanner,
+  autoPatchelfHook,
+  xz,
+  wayland,
+  wayland-protocols,
+  pixman,
+  libxkbcommon,
+  cairo,
+  freetype,
+  harfbuzz,
+  fontconfig,
+  librsvg,
+  gdk-pixbuf,
+  glib,
+  libjpeg,
+  libpng,
+  libwebp,
+  libGL,
+  libgbm,
+  libdrm,
+  vulkan-loader,
+  vulkan-headers,
+  libinput,
+  seatd,
+  systemd,
+  source,
+  version,
+  zigDeps,
+}:
+
+# A separate build closure: do not inherit the production package's inputs
+# (in particular wlroots and its private dependencies).
+stdenv.mkDerivation {
+  pname = "rediwm-native-compositor-check";
+  inherit version;
+  src = source;
+  strictDeps = true;
+  nativeBuildInputs = [
+    zig_0_17
+    (python3.withPackages (ps: [ ps.pillow ]))
+    pkg-config
+    wayland-scanner
+    autoPatchelfHook
+    xz
+  ];
+  buildInputs = [
+    wayland
+    wayland-scanner
+    wayland-protocols
+    pixman
+    libxkbcommon
+    cairo
+    freetype
+    harfbuzz
+    fontconfig
+    librsvg
+    gdk-pixbuf
+    glib
+    libjpeg
+    libpng
+    libwebp
+    libGL
+    libgbm
+    libdrm
+    vulkan-loader
+    vulkan-headers
+    libinput
+    seatd
+    systemd
+  ];
+
+  configurePhase = ''
+    runHook preConfigure
+    export HOME="$TMPDIR/home"
+    export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache"
+    mkdir -p "$HOME" "$ZIG_GLOBAL_CACHE_DIR"
+    cp -R ${zigDeps} "$ZIG_GLOBAL_CACHE_DIR/p"
+    chmod -R u+w "$ZIG_GLOBAL_CACHE_DIR"
+    if pkg-config --exists wlroots-0.20; then
+      echo "Unexpected wlroots development dependency"
+      exit 1
+    fi
+    runHook postConfigure
+  '';
+
+  buildPhase = ''
+    runHook preBuild
+    # The standalone Makefile invokes zig build-exe directly. Use the
+    # store's interpreter and preserve the pkg-config library search paths.
+    export ZIG_FLAGS="-feach-lib-rpath --dynamic-linker ${stdenv.cc.bintools.dynamicLinker}"
+    make -j"$NIX_BUILD_CORES" -C tests/native_scene nested input-preferences motion-precision touch-mapping
+    zig test src/config/types.zig
+    for mode in Debug ReleaseSafe; do
+      prefix="zig-out/native-ci-$mode"
+      zig build -Dnative-desktop=pixman -Dnative-kms=true -Doptimize="$mode" -Dcpu=baseline \
+        -j"$NIX_BUILD_CORES" --prefix "$prefix"
+      autoPatchelf "$prefix/bin"
+      python3 tests/native_scene/smoke.py zig-out/native-scene --nested \
+        --desktop "$prefix/bin/rediwm-native-desktop"
+    done
+    # No render nodes or connectors are needed. Run the simulated KMS
+    # mixed-scale cases and compile the hardware-capable renderer variants.
+    python3 tests/native_scene/kms.py --mixed-scale-only \
+      zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
+    python3 tests/native_scene/kms.py --input-only \
+      zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
+    python3 tests/native_scene/kms.py --rotations-only \
+      zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
+    for renderer in gles vulkan; do
+      make -j"$NIX_BUILD_CORES" -C src/native renderer="$renderer" all nested
+      zig build -Dnative-desktop="$renderer" -Dnative-kms=true \
+        -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
+        --prefix "zig-out/native-ci-$renderer"
+      autoPatchelf "zig-out/native-ci-$renderer/bin"
+    done
+    for binary in zig-out/native-{scene,gles,vulkan}/rediwm-native-{headless,nested} \
+      zig-out/native-ci-{Debug,ReleaseSafe,gles,vulkan}/bin/rediwm-native-desktop; do
+      loader="$(readelf -lW "$binary" | sed -n 's/.*Requesting program interpreter: \([^]]*\)\].*/\1/p')"
+      test -x "$loader"
+      linked="$("$loader" --list "$binary")"
+      printf '%s\n' "$linked"
+      if printf '%s\n' "$linked" | grep -Ei 'wlroots|not found'; then
+        echo "Unexpected dependency in $binary"
+        exit 1
+      fi
+    done
+    runHook postBuild
+  '';
+
+  installPhase = ''
+    mkdir -p "$out"
+    echo "Native compositor build, Pixman integration and simulated mixed-scale KMS checks passed" > "$out/result"
+  '';
+}

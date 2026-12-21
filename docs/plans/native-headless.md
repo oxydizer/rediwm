@@ -410,8 +410,26 @@ seat failure exits with an error. Neither entry point is a login session.
 
 The managed path discovers devices on the selected seat with libinput.
 Only libseat opens and closes their device files. It applies the initial
-XKB configuration, key repeat, cursor theme, pointer speed, handedness,
-natural scrolling and tap settings. Physical keyboard, motion, button,
+XKB configuration, key repeat and cursor theme. On device discovery it
+uses the production pointer identity and preference resolver: pointer speed,
+handedness, natural scrolling, tap-to-click, tap drag and disable while
+typing inherit the global mouse or touchpad defaults unless a matching
+`[[input_device]]` record overrides them. A duplicate live identity resets
+all peers to their defaults until disconnect. Unsupported settings are
+ignored. The physical relative-pointer path applies the same configured
+flat or Bezier multiplier as the production backend, preserves raw
+relative deltas and accumulates fixed-point rounding error until motion
+crosses a coordinate step. Absolute input, client warps and pointer
+constraints do not accumulate rejected motion. Nested input is already
+adjusted by the parent and is not accelerated again. Touchscreen records reuse the same dedicated touch identity space as
+the production backend. They resolve the saved connector first, then a
+device-reported connector, the built-in panel or the full layout. A missing
+explicit connector suspends touch delivery until it returns, without
+suppressing idle activity. A touch mapped to one head uses its current
+logical rectangle instead of the whole layout. Hotplug and duplicate IDs
+cancel affected touch sequences. Mapped touches apply scanout's physical-to-
+logical transform, including rotation and reflection. Live settings editing
+and physical touch calibration remain separate work. Physical keyboard, motion, button,
 wheel and touch events use the same seat dispatch as nested input.
 The cursor is composited into the free scanout buffer. The inherited
 descriptor mode provides output only.
@@ -451,7 +469,9 @@ presentation. Where supported, hardware cursor motion avoids primary
 flips. Otherwise the renderer composites the cursor. Two XRGB8888 buffers
 with the kernel's row pitch provide software fallback. The desktop
 uses one shared scene and the primary monitor hosts the taskbar. Fullscreen
-requests can select an output. The largest visible intersection determines
+requests can select an output. An initially fullscreen Wayland client
+receives the selected head's preferred scale before the first size configure,
+without claiming output membership before mapping. The largest visible intersection determines
 the default output and presentation feedback. The layout has at most 16
 heads, up to 4096 pixels per side per head and 33,554,432 pixels total.
 
@@ -485,8 +505,8 @@ the last monitor. Reconnecting restores scanout. Use a canonical card
 path, since matching uses the udev device node.
 
 Physical seat qualification, live monitor configuration,
-per-device preferences, atomic planes and forced revocation recovery
-remain outstanding. The simulated driver cannot establish physical parity.
+live per-device preference editing, physical touchscreen qualification, atomic planes
+and forced revocation recovery remain outstanding. The simulated driver cannot establish physical parity.
 
 ## Layer-shell panels
 
