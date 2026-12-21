@@ -316,10 +316,12 @@ composition silently stops after a window switch.
   case sensitive. Re-run that comparison before changing the matching order.
   Returned strings live for the process (a changed `globs2` is picked up at
   most every 5 s by swapping in a new copy; the old one is retired, not freed).
-* **Applications and defaults stay on GIO** (`associations.zig`: system
-  resolution, Open With, saving defaults and launching), so `xdg-open`,
+* **Application discovery and launching remain on GIO** (`associations.zig`: system
+  resolution and Open With discovery and launching), so `xdg-open`,
   browsers and portals agree with Files. Use [key_file](../../docs/key-file.md)
-  for reading explicit user choices and rewriting AppImage launchers.
+  for reading explicit user choices and rewriting AppImage launchers. Files
+  saves remembered defaults (including MIME aliases) with the native shared
+  writer; it does not clear the independent file:// handler.
   GIO calls take content types as C strings through `TypeZ`.
 * **Bundled apps first.** Enter opens text (`editor/formats.opensByDefault`)
   in the bundled editor and plays audio in the bundled player unless the

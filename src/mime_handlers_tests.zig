@@ -81,3 +81,36 @@ test "registering an AppImage preserves existing defaults and adds one unhandled
     const again = try tmp.dir.readFileAlloc(io, "mimeapps.list", a, .limited(4096));
     try testing.expectEqualStrings(saved, again);
 }
+
+test "Open With persists MIME defaults without rewriting independent URI defaults" {
+    const testing = std.testing;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    var values: [4:null]?[*:0]const u8 = undefined;
+    inline for (.{ "XDG_CONFIG_HOME={s}", "XDG_CONFIG_DIRS={s}/missing", "XDG_DATA_HOME={s}/user", "XDG_DATA_DIRS={s}/system" }, 0..) |pattern, i| {
+        values[i] = (try std.fmt.allocPrintSentinel(a, pattern, .{root}, 0)).ptr;
+    }
+    const env: std.process.Environ = .{ .block = .{ .slice = &values } };
+    try tmp.dir.createDirPath(io, "user/applications");
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/applications/new.desktop", .data = "[Desktop Entry]\nType=Application\nName=New\nExec=/bin/true %U\nMimeType=inode/directory;\n" });
+    const original = "[Default Applications]\ninode/directory=old.desktop;\nx-scheme-handler/file=uri.desktop;\nimage/png=viewer.desktop;\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "mimeapps.list", .data = original });
+    try testing.expectError(error.ApplicationUnavailable, handlers.saveOpenWith(io, env, "missing.desktop", "inode/directory"));
+    const unchanged = try handlers.readUser(a, io, env);
+    try testing.expectEqualStrings(original, unchanged.content);
+    try handlers.saveOpenWith(io, env, "new.desktop", "inode/directory");
+    const file = try handlers.readUser(a, io, env);
+    try testing.expectEqualStrings("new.desktop;", file.ids(.defaults, "inode/directory").raw);
+    try testing.expectEqualStrings("uri.desktop;", file.ids(.defaults, "x-scheme-handler/file").raw);
+    try testing.expectEqualStrings("viewer.desktop;", file.ids(.defaults, "image/png").raw);
+    // Control Center's file-manager selection intentionally keeps its
+    // existing legacy file URI cleanup behavior.
+    try handlers.saveIn(io, env, "new.desktop", &.{"inode/directory"});
+    const settings = try handlers.readUser(a, io, env);
+    try testing.expectEqualStrings("", settings.ids(.defaults, "x-scheme-handler/file").raw);
+}

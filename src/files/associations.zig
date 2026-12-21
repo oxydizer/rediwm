@@ -1,11 +1,13 @@
 //! MIME icons and application associations. File types and their icons come
 //! from `mime_db` (shared-mime-info read directly); applications and defaults
-//! go through the system GIO database so every other program agrees.
+//! use GIO discovery and launch; remembered defaults use the native XDG
+//! writer shared with the desktop and Settings.
 //! Icon candidates run on the directory worker; application snapshots belong
 //! to the Open With dialog. Neither owns the UI icon cache.
 const std = @import("std");
 const key_file = @import("key_file");
 const mime_db = @import("../mime_db.zig");
+const mime_handlers = @import("../mime_handlers.zig");
 const collation = @import("collation.zig");
 const Allocator = std.mem.Allocator;
 
@@ -123,8 +125,6 @@ extern fn g_app_info_should_show(app: *anyopaque) c_int;
 extern fn g_app_info_get_display_name(app: *anyopaque) [*:0]const u8;
 extern fn g_app_info_supports_files(app: *anyopaque) c_int;
 extern fn g_app_info_supports_uris(app: *anyopaque) c_int;
-extern fn g_app_info_set_as_default_for_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
-extern fn g_get_user_config_dir() [*:0]const u8;
 extern fn g_file_new_for_path(path: [*:0]const u8) *anyopaque;
 extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*GError) c_int;
 
@@ -326,35 +326,22 @@ pub const LaunchIntent = struct {
             return error.LaunchFailed;
         }
         // Any persistence error after a successful launch is partial success.
-        if (self.remember) saveDefaultForType(self.allocator, app, self.content_type) catch return error.DefaultFailed;
+        if (self.remember) saveDefaultForType(self.id, self.content_type) catch return error.DefaultFailed;
     }
 };
 
 fn userMimeApps(arena: Allocator) !key_file.MimeApps {
-    const filename = try std.fs.path.join(arena, &.{ std.mem.span(g_get_user_config_dir()), "mimeapps.list" });
+    const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
     var threaded: std.Io.Threaded = .init_single_threaded;
-    const content = std.Io.Dir.cwd().readFileAlloc(threaded.io(), filename, arena, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
-        error.FileNotFound => return .{ .content = "" },
-        else => return err,
-    };
-    if (std.mem.indexOfScalar(u8, content, 0) != null) return error.InvalidMimeApps;
-    return .{ .content = content };
+    return mime_handlers.readUser(arena, threaded.io(), env);
 }
 
-fn saveDefaultForType(allocator: Allocator, app: *anyopaque, content_type: [:0]const u8) !void {
-    // GIO merges aliases in file order when reading defaults, but its setter
-    // updates only the exact key. Update every existing MIME alias as well.
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const file = try userMimeApps(arena.allocator());
-    var defaults = file.entries(.defaults);
-    while (defaults.next()) |pair| {
-        if (std.mem.eql(u8, pair.key, content_type) or !mime_db.equals(pair.key, content_type)) continue;
-        var alias: TypeZ = undefined;
-        const key = alias.set(pair.key) orelse continue;
-        if (g_app_info_set_as_default_for_type(app, key, null) == 0) return error.DefaultFailed;
-    }
-    if (g_app_info_set_as_default_for_type(app, content_type, null) == 0) return error.DefaultFailed;
+fn saveDefaultForType(id: []const u8, content_type: [:0]const u8) !void {
+    if (id.len == 0) return error.DefaultFailed;
+    const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
+    var threaded: std.Io.Threaded = .init_single_threaded;
+    // Native writer updates MIME aliases in one atomic transaction.
+    return mime_handlers.saveOpenWith(threaded.io(), env, id, content_type);
 }
 
 extern fn g_app_info_get_id(app: *anyopaque) ?[*:0]const u8;

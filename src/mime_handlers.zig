@@ -37,6 +37,11 @@ fn read(a: A, io: std.Io, path: []const u8) !ini.MimeApps {
     return .{ .content = data };
 }
 
+pub fn readUser(a: A, io: std.Io, env: std.process.Environ) !ini.MimeApps {
+    const path = try std.fs.path.join(a, &.{ try home(a, env), "mimeapps.list" });
+    return read(a, io, path);
+}
+
 const Preferences = struct {
     defaults: std.ArrayList([]const u8) = .empty,
     added: std.ArrayList([]const u8) = .empty,
@@ -172,6 +177,17 @@ pub fn save(io: std.Io, id: []const u8, kinds: []const []const u8) !void {
 }
 
 pub fn saveIn(io: std.Io, env: std.process.Environ, id: []const u8, kinds: []const []const u8) !void {
+    return saveWithPolicy(io, env, id, kinds, true);
+}
+
+/// Files' Open With remembers the chosen MIME type and aliases only. Unlike
+/// the control center's file-manager selection, it must not rewrite the
+/// independent file:// protocol handler.
+pub fn saveOpenWith(io: std.Io, env: std.process.Environ, id: []const u8, kind: []const u8) !void {
+    return saveWithPolicy(io, env, id, &.{kind}, false);
+}
+
+fn saveWithPolicy(io: std.Io, env: std.process.Environ, id: []const u8, kinds: []const []const u8, clear_file_scheme: bool) !void {
     var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -188,7 +204,7 @@ pub fn saveIn(io: std.Io, env: std.process.Environ, id: []const u8, kinds: []con
             try setOne(a, &file, entry.key, id);
         };
         try setOne(a, &file, kind, id);
-        if (eq(u8, kind, "inode/directory")) {
+        if (clear_file_scheme and eq(u8, kind, "inode/directory")) {
             for ([_]ini.MimeApps.Group{ .defaults, .added, .removed }) |group| file.content = try file.set(a, group, "x-scheme-handler/file", &.{});
         }
     }
