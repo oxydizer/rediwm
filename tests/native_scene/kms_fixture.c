@@ -476,8 +476,10 @@ const char *udev_device_get_devnode(struct udev_device *device) {
 
 const char *udev_device_get_property_value(struct udev_device *device, const char *key) {
   if (device == POINTER) {
-    if (!strcmp(key, "ID_INPUT_TOUCHPAD")) return "1";
-    if (!strcmp(key, "ID_SERIAL_SHORT")) return "fixture-touchpad-1";
+    bool touchscreen = scenario && (!strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked"));
+    if (!strcmp(key, "ID_INPUT_TOUCHPAD")) return touchscreen ? NULL : "1";
+    if (!strcmp(key, "ID_INPUT_TOUCHSCREEN")) return touchscreen ? "1" : NULL;
+    if (!strcmp(key, "ID_SERIAL_SHORT")) return touchscreen ? "fixture-touchscreen-1" : "fixture-touchpad-1";
     if (!strcmp(key, "ID_USB_INTERFACE_NUM")) return "00";
     return NULL;
   }

@@ -98,12 +98,25 @@ static bool touchpad_case(void) {
 
 struct libinput_device *libinput_device_ref(struct libinput_device *device) { assert(device); return device; }
 struct libinput_device *libinput_device_unref(struct libinput_device *device) { assert(device); return NULL; }
+static bool touchscreen_case(void) {
+  const char *scenario = getenv("REDIWM_TEST_KMS_CASE");
+  return scenario && (!strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked") || !strncmp(scenario, "rotation-", 9));
+}
+
 struct udev_device *fixture_pointer_udev(void);
 struct udev_device *libinput_device_get_udev_device(struct libinput_device *device) {
   assert(device);
-  return touchpad_case() ? fixture_pointer_udev() : NULL;
+  return touchpad_case() || touchscreen_case() ? fixture_pointer_udev() : NULL;
 }
-const char *libinput_device_get_name(struct libinput_device *device) { assert(device); return "Fixture touchpad"; }
+const char *libinput_device_get_name(struct libinput_device *device) {
+  assert(device);
+  return touchscreen_case() ? "Fixture touchscreen" : "Fixture touchpad";
+}
+const char *libinput_device_get_output_name(struct libinput_device *device) {
+  assert(device);
+  // A reported output cannot override a saved, explicit assignment.
+  return touchscreen_case() ? "NATIVE-1" : NULL;
+}
 unsigned int libinput_device_get_id_bustype(struct libinput_device *device) { assert(device); return 3; }
 unsigned int libinput_device_get_id_vendor(struct libinput_device *device) { assert(device); return 0x1234; }
 unsigned int libinput_device_get_id_product(struct libinput_device *device) { assert(device); return 0x5678; }

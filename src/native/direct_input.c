@@ -15,6 +15,7 @@
 #include "direct_input.h"
 #include "direct_pointer.h"
 #include "direct_motion.h"
+#include "direct_touch.h"
 #include "desktop.h"
 #include "seat.h"
 #ifdef REDIWM_NATIVE_GPU
@@ -35,6 +36,7 @@ struct direct_input {
   struct input_settings settings;
   struct direct_pointers pointer_settings;
   struct direct_motion motion;
+  struct direct_touches touch_settings;
   struct xkb_state *state;
   pixman_image_t *arrow;
   int keyboards, pointers, touches;
@@ -135,7 +137,19 @@ static bool capabilities(struct direct_input *input) {
 
 static bool change_device(struct direct_input *input, struct libinput_device *device, int delta) {
   if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_KEYBOARD)) input->keyboards += delta;
-  if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH)) input->touches += delta;
+  if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH)) {
+    if (delta > 0) {
+      bool collision;
+      if (!direct_touch_added(&input->touch_settings, device, &collision)) return false;
+      input->touches++;
+      // Cancel active sequences before an ambiguous identity changes their
+      // coordinate space. No finger jumps to another screen mid-gesture.
+      if (collision) seat_touch_events.cancel(&input->seat->touch, NULL);
+    } else if (direct_touch_removed(&input->touch_settings, device)) {
+      input->touches--;
+      seat_touch_events.cancel(&input->seat->touch, NULL);
+    }
+  }
   if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_POINTER)) {
     input->pointers += delta;
     if (delta > 0) {
@@ -216,16 +230,25 @@ static void pointer(struct direct_input *input, struct libinput_event_pointer *e
   repaint(seat->server);
 }
 
-static void touch(struct seat *seat, struct libinput_event_touch *event, enum libinput_event_type type) {
+static void touch(struct direct_input *input, struct libinput_device *device,
+                  struct libinput_event_touch *event, enum libinput_event_type type) {
+  struct seat *seat = input->seat;
   if (type == LIBINPUT_EVENT_TOUCH_FRAME) return seat_touch_events.frame(&seat->touch, NULL);
+  struct touch_mapping mapping;
+  if (!direct_touch_mapping(&input->touch_settings, device, seat->server, &mapping)) {
+    // A preferred connector may be disconnected; the stored preference
+    // survives, but this device must not interact with a different display.
+    idle_activity(seat);
+    return;
+  }
   if (type == LIBINPUT_EVENT_TOUCH_CANCEL) return seat_touch_events.cancel(&seat->touch, NULL);
   uint32_t time = libinput_event_touch_get_time(event);
   int32_t id = libinput_event_touch_get_seat_slot(event);
   if (type == LIBINPUT_EVENT_TOUCH_UP) return seat_touch_events.up(&seat->touch, NULL, 0, time, id);
-  struct rediwm_snap layout = seat->server->logical;
-  double px = layout.x + libinput_event_touch_get_x_transformed(event, layout.width);
-  double py = layout.y + libinput_event_touch_get_y_transformed(event, layout.height);
-  output_clamp(seat->server, &px, &py);
+  double px, py;
+  direct_touch_position(&mapping, libinput_event_touch_get_x_transformed(event, direct_touch_input_width(&mapping)),
+      libinput_event_touch_get_y_transformed(event, direct_touch_input_height(&mapping)), &px, &py);
+  if (!mapping.output) output_clamp(seat->server, &px, &py);
   wl_fixed_t x = wl_fixed_from_double(px), y = wl_fixed_from_double(py);
   if (type == LIBINPUT_EVENT_TOUCH_DOWN) seat_touch_events.down(&seat->touch, NULL, 0, time, NULL, id, x, y);
   else seat_touch_events.motion(&seat->touch, NULL, time, id, x, y);
@@ -256,7 +279,7 @@ static bool process(struct direct_input *input) {
       case LIBINPUT_EVENT_TOUCH_UP:
       case LIBINPUT_EVENT_TOUCH_FRAME:
       case LIBINPUT_EVENT_TOUCH_CANCEL:
-        touch(input->seat, libinput_event_get_touch_event(event), type);
+        touch(input, libinput_event_get_device(event), libinput_event_get_touch_event(event), type);
         break;
       default: break;
     }
@@ -282,6 +305,7 @@ void direct_input_stop(struct direct_input *input) {
   if (input->seat->server->publish) capabilities(input);
   input->seat->cursor.local = false;
   direct_pointers_finish(&input->pointer_settings);
+  direct_touches_finish(&input->touch_settings);
   if (input->context) libinput_unref(input->context);
   while (!wl_list_empty(&input->devices)) {
     struct device *device = wl_container_of(input->devices.next, device, link);
@@ -302,7 +326,9 @@ struct direct_input *direct_input_start(struct server *server, struct libseat *s
   wl_list_init(&input->devices);
   const struct desktop_host *host = server->desktop_input;
   direct_pointers_init(&input->pointer_settings, host);
-  if (!host || !host->pointer_info || !host->pointer_settings || !host->pointer_multiplier || !host->input_settings(host->context, &input->settings)) goto failed;
+  direct_touches_init(&input->touch_settings, host);
+  if (!host || !host->pointer_info || !host->pointer_settings || !host->pointer_multiplier ||
+      !host->touch_info || !host->touch_output || !host->input_settings(host->context, &input->settings)) goto failed;
   struct input_settings *settings = &input->settings;
   input->arrow = pixman_image_create_bits(PIXMAN_a8r8g8b8, settings->width, settings->height,
       (uint32_t *)settings->arrow, settings->width * 4);

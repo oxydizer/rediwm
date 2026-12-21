@@ -26,6 +26,14 @@ PITCH = 320 * 4 + 64
 SEGMENT = 1 << 20
 
 
+def fixture_device_key(prefix, label, serial):
+    # Build the backend's length-framed key independently of the compositor.
+    digest = hashlib.sha256(prefix + struct.pack("<III", 3, 0x1234, 0x5678))
+    for field in (label, b"serial", serial, b"00"):
+        digest.update(struct.pack("<Q", len(field)) + field)
+    return prefix.decode() + digest.hexdigest()
+
+
 class Scanout:
     def __init__(self, control, storage, server, scenario):
         self.control = control
@@ -272,7 +280,10 @@ class Scanout:
         # A touch on the raw pointer-only client temporarily moves the
         # pointer, then releases it back at the previous absolute point.
         def absolute(kind, x, y):
-            source.sendall(struct.pack("=iii", ord(kind), second_x - left + x, second_y - top + y))
+            # The physical absolute pointer still spans the layout, but a
+            # touchscreen's normalized coordinates span its selected output.
+            raw_x, raw_y = (x, y) if kind == "d" else (second_x - left + x, second_y - top + y)
+            source.sendall(struct.pack("=iii", ord(kind), raw_x, raw_y))
             client.expect(f"motion {x} {y}")
         absolute("p", second_w // 4, second_h // 4)
         absolute("d", second_w // 3, second_h // 3)
@@ -311,6 +322,23 @@ class Scanout:
         assert "density 120" in client.events[client.events.index("density 192") + 1:], client.events
         front = self.settle(1)
         assert self.pixel(front, 319, 239) == 0xff081828
+        # The persisted touchscreen points at the disconnected secondary.
+        # The ordinary absolute pointer must still work, but touch cannot
+        # fall through to the now-fullscreen primary window.
+        source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+        client.expect("focus 0")
+        for x in (20, 21):
+            source.sendall(struct.pack("=iii", ord("p"), x, 21))
+        client.expect("motion 21 21")
+        start = len(client.events)
+        source.sendall(struct.pack("=iii", ord("d"), 50, 50))
+        source.sendall(struct.pack("=iii", ord("u"), 0, 0))
+        source.sendall(struct.pack("=iii", ord("p"), 22, 21))
+        client.expect("motion 22 21")
+        assert not any(line.startswith(("button ", "motion 50 ")) for line in client.events[start:]), client.events[start:]
+        source.sendall(struct.pack("=iii", ord("r"), 0, 0))
+        client.expect("blur")
+        drain()
         monitor.sendall(b"0")
         assert self.event("disabled") == self.event("released") == 0
         client.expect("removed NATIVE-1")
@@ -606,13 +634,7 @@ def run(binary, directory, scenario, driver, editor):
                 settings.write('[[outputs]]\nname = "NATIVE-1"\ntransform = "' + scenario.removeprefix("rotation-") + '"\n')
         if scenario == "input":
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
-                # Same documented, length-framed persistent key as the default
-                # backend, built independently from the simulated USB facts.
-                prefix = b"pointer-v1:"
-                digest = hashlib.sha256(prefix + struct.pack("<III", 3, 0x1234, 0x5678))
-                for field in (b"Fixture touchpad", b"serial", b"fixture-touchpad-1", b"00"):
-                    digest.update(struct.pack("<Q", len(field)) + field)
-                key = prefix.decode() + digest.hexdigest()
+                key = fixture_device_key(b"pointer-v1:", b"Fixture touchpad", b"fixture-touchpad-1")
                 settings.write('[input]\naccel_profile = "flat"\npointer_speed_touchpad = 0.35\nleft_handed = false\n'
                                'natural_scroll = true\ntap_to_click = true\ntap_drag = true\n'
                                'disable_while_typing_touchpad = true\n'
@@ -632,6 +654,11 @@ def run(binary, directory, scenario, driver, editor):
         if scenario == "hotplug":
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nscale = 1.6\n')
+
+        if scenario in ("hotplug", "stacked"):
+            key = fixture_device_key(b"touch-v1:", b"Fixture touchscreen", b"fixture-touchscreen-1")
+            with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+                settings.write(f'[[input_device]]\nid = "{key}"\noutput = "NATIVE-2"\n')
 
         def launch(command, **options):
             process = stack.enter_context(subprocess.Popen(command, stdin=subprocess.PIPE,
@@ -814,6 +841,7 @@ if __name__ == "__main__":
     parser.add_argument("--power", action="store_true")
     parser.add_argument("--mixed-scale-only", action="store_true", help="Run the two simulated mixed-scale layouts")
     parser.add_argument("--input-only", action="store_true", help="Run the simulated input preference and input delivery lane")
+    parser.add_argument("--rotations-only", action="store_true", help="Run all simulated output orientation and touch mapping cases")
     parser.add_argument("--gpu", type=Path, help="Allocate scanout on a render node in the simulated KMS fixture")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
@@ -870,6 +898,8 @@ if __name__ == "__main__":
             for transform in orientation.REFERENCE:
                 run(binary, suite, "rotation-" + transform, driver, None)
             print(f"{binary}: all output rotations, reflections, cursor pixels and input passed")
+            if args.rotations_only:
+                continue
             for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "acceleration", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
                 run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")
