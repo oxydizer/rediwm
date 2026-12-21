@@ -450,6 +450,17 @@ pub fn build(b: *std.Build) void {
     if (b.option(bool, "gsettings", "Install GTK window control and proxy integration") orelse true) b.installArtifact(settings_helper);
 
     const zig_tests = tests.addZig(ctx, session, settings_helper);
+    const appimage_registration = b.createModule(.{ .root_source_file = b.path("src/appimage_registration_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    appimage_registration.addImport("key_file", key_file_mod);
+    appimage_registration.addImport("i18n", i18n_mod);
+    appimage_registration.addImport("wayland", wayland);
+    appimage_registration.addImport("platform", platform_mod);
+    appimage_registration.addImport("dbus", dbus_mod);
+    appimage_registration.addImport("c", c_headers.libc);
+    appimage_registration.addImport("c_gfx", c_headers.gfx);
+    const run_appimage_registration = b.addRunArtifact(b.addTest(.{ .root_module = appimage_registration }));
+    b.step("test-appimage-registration", "Test native AppImage launcher and MIME registration without executing images").dependOn(&run_appimage_registration.step);
+    zig_tests.test_step.dependOn(&run_appimage_registration.step);
     const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
     b.step("test-key-file", "Test INI, desktop entries and MIME associations").dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_key_file_tests.step);

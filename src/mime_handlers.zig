@@ -192,12 +192,79 @@ pub fn saveIn(io: std.Io, env: std.process.Environ, id: []const u8, kinds: []con
             for ([_]ini.MimeApps.Group{ .defaults, .added, .removed }) |group| file.content = try file.set(a, group, "x-scheme-handler/file", &.{});
         }
     }
+    try publish(a, io, path, original, file.content);
+}
+
+fn publish(a: A, io: std.Io, path: []const u8, original: []const u8, content: []const u8) !void {
+    if (eq(u8, content, original)) return;
     var temp = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true, .permissions = .fromMode(0o600) });
     defer temp.deinit(io);
-    try temp.file.writeStreamingAll(io, file.content);
+    try temp.file.writeStreamingAll(io, content);
     try temp.file.sync(io);
     if (!eq(u8, original, (try read(a, io, path)).content)) return error.AssociationsChanged;
     try temp.replace(io);
+}
+
+/// Register an installed desktop entry as an additional handler. Preserve
+/// explicit file-type and URL defaults. Claim only an otherwise unhandled URL
+/// scheme; do not make a file type default merely by installing an AppImage.
+pub fn registerIn(io: std.Io, env: std.process.Environ, id: []const u8, kinds: []const []const u8) !void {
+    if (kinds.len == 0) return;
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = try std.fs.path.join(a, &.{ try home(a, env), "mimeapps.list" });
+    writes.lockUncancelable(io);
+    defer writes.unlock(io);
+    var file = try read(a, io, path);
+    const original = file.content;
+    const catalog = try Catalog.load(a, io, env);
+    if (!catalog.entries.contains(id)) return error.ApplicationUnavailable;
+    for (kinds) |kind| {
+        var prefer_existing: ?[]const u8 = null;
+        const choices = try catalog.handlers(a, io, env, kind);
+        var other: ?[]const u8 = null;
+        for (choices.list.keys()) |candidate| {
+            if (!eq(u8, candidate, id)) {
+                other = candidate;
+                break;
+            }
+        }
+        // Preserve usable explicit defaults. If there was an implicit
+        // handler, keep it ahead of this newly added association without
+        // introducing an explicit default that the user did not choose.
+        const prefs = try Preferences.load(a, io, env, kind);
+        var existing_default = false;
+        for (prefs.defaults.items) |candidate| {
+            if (catalog.entries.contains(candidate)) existing_default = true;
+        }
+        if (!existing_default) {
+            if (other) |prior| {
+                prefer_existing = prior;
+            } else if (std.mem.startsWith(u8, kind, "x-scheme-handler/")) {
+                try setOne(a, &file, kind, id);
+            }
+        }
+        for ([_]ini.MimeApps.Group{ .added, .removed }) |group| {
+            var list: std.ArrayList([]const u8) = .empty;
+            var includes_id = false;
+            if (group == .added) if (prefer_existing) |prior| try list.append(a, prior);
+            var ids = file.ids(group, kind);
+            while (try ids.next(a)) |candidate| {
+                if (group == .added) if (prefer_existing) |prior| {
+                    if (eq(u8, candidate, prior)) continue;
+                };
+                if (eq(u8, candidate, id)) {
+                    if (group == .removed or includes_id) continue;
+                    includes_id = true;
+                }
+                try list.append(a, candidate);
+            }
+            if (group == .added and !includes_id) try list.append(a, id);
+            file.content = try file.set(a, group, kind, list.items);
+        }
+    }
+    try publish(a, io, path, original, file.content);
 }
 
 test {

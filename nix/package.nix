@@ -193,7 +193,7 @@ stdenv.mkDerivation {
     zig build -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
       -Dinstall-prefix="$out" --prefix "$out"
     zig build test-svg -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
-    zig build test-storage-transport test-clock test-gtk-window-controls test-terminal-scope test-terminal-scope-bus -Doptimize=Debug -j"$NIX_BUILD_CORES"
+    zig build test-storage-transport test-clock test-gtk-window-controls test-terminal-scope test-terminal-scope-bus test-appimage-registration -Doptimize=Debug -j"$NIX_BUILD_CORES"
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
     runHook postBuild

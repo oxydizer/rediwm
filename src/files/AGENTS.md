@@ -332,7 +332,11 @@ composition silently stops after a window switch.
 * **AppImages:** `appimage.zig` reads type-2 metadata through bounded,
   timed `unsquashfs` calls on the directory worker; never run AppRun or the
   AppImage to inspect it. Publish only the rewritten launcher and icon in
-  XDG data, preserving existing MIME defaults. Registration keeps the image
+  XDG data, preserving existing MIME defaults. Validate the serialized Exec
+  with the shared native desktop-entry parser before making the image
+  executable. Native mime_handlers.registerIn writes only the user
+  mimeapps.list, preserving explicit and implicit existing handlers and
+  claiming only otherwise unhandled URL schemes. Registration keeps the image
   in place, uses its canonical absolute path and drops bundled TryExec,
   working-directory, desktop-action and D-Bus activation references.
 
