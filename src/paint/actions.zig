@@ -235,8 +235,10 @@ fn target(self: *App, pixels: []u32) raster.Raster {
 pub fn clearPreview(self: *App) void {
     if (self.preview_pixels) |pixels| a.free(pixels);
     if (self.preview_active) |pixels| a.free(pixels);
+    if (self.preview_damage) |rows| a.free(rows);
     self.preview_pixels = null;
     self.preview_active = null;
+    self.preview_damage = null;
 }
 
 pub fn beginShape(self: *App, origin: raster.Point) void {
@@ -247,12 +249,19 @@ pub fn beginShape(self: *App, origin: raster.Point) void {
     }
     clearPreview(self);
     const active = a.dupe(u32, layer.pixels) catch return;
-    const composite = a.alloc(u32, active.len) catch {
+    const composite = a.dupe(u32, self.canvas.pixels) catch {
         a.free(active);
         return;
     };
+    const rows = a.alloc(raster.RowSpan, self.canvas.height) catch {
+        a.free(active);
+        a.free(composite);
+        return;
+    };
+    @memset(rows, .{});
     self.preview_active = active;
     self.preview_pixels = composite;
+    self.preview_damage = rows;
     self.shape_origin = origin;
     self.shape_end = origin;
     self.drag = .shape;
@@ -264,9 +273,8 @@ pub fn updateShape(self: *App, endpoint: raster.Point) void {
     const shape = shapeOf(self.tool) orelse return;
     const active = self.preview_active orelse return;
     const composite = self.preview_pixels orelse return;
-    @memcpy(active, self.canvas.activeLayer().pixels);
-    _ = raster.drawShape(target(self, active), shape, self.shape_origin, endpoint, shapeOptions(self));
-    self.canvas.compositeWithActivePixels(composite, active) catch clearPreview(self);
+    const rows = self.preview_damage orelse return;
+    @import("shape_preview.zig").update(&self.canvas, target(self, active), composite, rows, shape, self.shape_origin, endpoint, shapeOptions(self)) catch clearPreview(self);
 }
 
 pub fn commitShape(self: *App) void {
