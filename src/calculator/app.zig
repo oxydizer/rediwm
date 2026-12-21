@@ -236,7 +236,13 @@ pub const App = struct {
         self.py = -1;
         if (self.dispatcher.pressed) |button| ui.widgets.button.setState(button, .idle);
         self.dispatcher.pressed = null;
-        if (self.initialized) self.dispatcher.pointerLeave(&self.root);
+        if (self.initialized) {
+            self.dispatcher.pointerLeave(&self.root);
+            // Pointer leave clears proximity, but retains hovered buttons.
+            // Stop lighting the key until the pointer comes back.
+            if (self.dispatcher.hovered) |button| ui.widgets.button.setState(button, .idle);
+            self.dispatcher.hovered = null;
+        }
         self.dirty = true;
     }
     pub fn cursorName(self: *App) [*:0]const u8 {
@@ -306,6 +312,7 @@ pub const App = struct {
         if (cairo.Layer.begin(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) })) |value| {
             var layer = value;
             layer.renderer.palette = keypadTheme();
+            layer.renderer.keyboard_focus_active = self.focused;
             ui.paint.paint(&self.root, &layer.renderer);
             layer.finish();
         }

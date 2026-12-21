@@ -34,6 +34,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (old.compositor.title_rail_width != new.compositor.title_rail_width) @import("../toplevel/rail.zig").applyWidth(server);
     if (!std.meta.eql(old.region, new.region)) applyRegion(server);
     if (old.compositor.dialog_button_order != new.compositor.dialog_button_order) applyDialogButtonOrder(server);
+    if (!std.meta.eql(old.compositor.buttonUnderglow(), new.compositor.buttonUnderglow())) applyButtonUnderglow(server);
     if (old.compositor.window_controls != new.compositor.window_controls) applyWindowControls(server);
     if (!std.mem.eql(u8, old.compositor.default_file_manager, new.compositor.default_file_manager) or
         !std.mem.eql(u8, old.compositor.default_terminal, new.compositor.default_terminal))
@@ -521,6 +522,22 @@ pub fn applyDialogButtonOrder(server: *Server) void {
     while (outputs.next()) |output| if (output.wifi_popup) |popup| popup.refresh();
     if (server.input.open_control_center) |cc| cc.refresh();
     @import("app_colors.zig").syncDialogOrder(server);
+}
+
+/// Update the shared button painter once, not on every frame.
+pub fn applyButtonUnderglow(server: *Server) void {
+    if (server.greeter_mode) return;
+    const prefs = server.config.compositor.buttonUnderglow();
+    if (std.meta.eql(theme_mod.button_underglow, prefs)) return;
+    theme_mod.button_underglow = prefs;
+    if (server.desktop) |desktop| desktop.themeChanged();
+    server.refreshTaskbars();
+    if (server.input.open_start_menu) |menu| {
+        menu.buildTree();
+        menu.relayout();
+    }
+    if (server.input.open_control_center) |cc| cc.refresh();
+    server.scheduleFrames();
 }
 
 /// Called by both Settings and config reload; no new clock timers.

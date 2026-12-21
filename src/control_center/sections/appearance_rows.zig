@@ -515,6 +515,24 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
         .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &out.button_hover_glow_label_children },
         .{ .name = "button_hover_glow", .kind = .{ .toggle = .{ .on = tokens.button_hover_glow_enabled, .owner = out, .on_change = &onButtonHoverGlowChanged } } },
     };
+    const prefs = out.cc.server.config.compositor.buttonUnderglow();
+    out.button_underglow_row_children = .{
+        labelWidget(i18n.tr("Underglow")),
+        .{ .name = "button_underglow_enabled", .kind = .{ .toggle = .{
+            .on = prefs.enabled,
+            .owner = out,
+            .on_change = &appearance_chrome.onButtonUnderglowChanged,
+        } } },
+    };
+    out.button_underglow_style_children = .{
+        labelWidget(i18n.tr("Underglow style")),
+        .{ .name = "button_underglow_style", .kind = .{ .select = .{
+            .labels = panel.translatedLabels(&.{ i18n.msg("Theme Accent"), i18n.msg("Rainbow"), i18n.msg("Warm"), i18n.msg("Cool"), i18n.msg("Soft White") }),
+            .selected = @backingInt(prefs.style),
+            .owner = out,
+            .on_change = &appearance_chrome.onButtonUnderglowStyleChanged,
+        } }, .width = .{ .fixed = segmented_width } },
+    };
 }
 
 /// Window chrome height, control gap, opacity and darkness.

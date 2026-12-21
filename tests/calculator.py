@@ -130,6 +130,48 @@ def run(scale):
                 wait_for(lambda: same(references["11"], readout()), "repeated Enter failed")
 
                 ui = UIDriver(ipc)
+                # Check every key's outer strip, not its existing hover paint.
+                def glow_strip(key):
+                    bottom = key["y"] + key["h"]
+                    return key["x"], bottom + 1, key["x"] + key["w"], bottom + 6
+
+                def has_underglow(rest, strip):
+                    delta = ImageChops.difference(rest, capture(strip))
+                    area = delta.getbbox()
+                    return area and 0 < area[0] < delta.width // 2 < area[2] < delta.width
+
+                controls = ui.client_snapshot(win)["toolbar"]
+                assert len(controls) == 22, "Calculator keyboard fixture did not expose all 22 keys"
+                strips = {key["id"]: glow_strip(key["rect"]) for key in controls}
+                rest = {identity: capture(strip) for identity, strip in strips.items()}
+                # A fresh configuration leaves the shared effect off.
+                probe = "digit_1"
+                ui.client_hover(win, probe)
+                assert same(rest[probe], capture(strips[probe])), "underglow was enabled by default"
+                ipc.move_cursor(0, 0)
+                config = tmp / "rediwm-config.toml"
+                updated = config.with_suffix(".new")
+                updated.write_text(config.read_text().replace(
+                    "[compositor]", "[compositor]\nbutton_underglow_enabled = true", 1))
+                updated.replace(config)
+                for identity, strip in strips.items():
+                    ui.client_hover(win, identity)
+                    wait_for(lambda: has_underglow(rest[identity], strip), f"{identity} did not glow on hover")
+                    ipc.move_cursor(0, 0)
+                    wait_for(lambda: same(rest[identity], capture(strip)),
+                             f"{identity} underglow stayed on after pointer leave")
+
+                ipc.key_down_up(15)  # Tab to Clear.
+                wait_for(lambda: has_underglow(rest["clear"], strips["clear"]), "Clear did not glow on focus")
+                ipc.key_down_up(15)  # Tab to Open Parenthesis.
+                wait_for(lambda: has_underglow(rest["open_parenthesis"], strips["open_parenthesis"]),
+                         "Open Parenthesis did not glow on focus")
+                wait_for(lambda: same(rest["clear"], capture(strips["clear"])), "Clear glowed after losing focus")
+                updated.write_text(config.read_text().replace(
+                    "button_underglow_enabled = true", "button_underglow_enabled = false", 1))
+                updated.replace(config)
+                wait_for(lambda: same(rest["open_parenthesis"], capture(strips["open_parenthesis"])),
+                         "live Off left the focused Calculator key glowing")
                 clear()
                 for key in ("digit_1", "digit_0", "digit_0", "add", "digit_5", "percent", "equals"):
                     ui.client_click(win, key)  # 100+5%=

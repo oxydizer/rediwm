@@ -172,6 +172,8 @@ pub const Renderer = struct {
     alt_pressed: bool = false,
     /// Enable caret glide and glyph reveal when the host repaints the animation.
     animate_text_caret: bool = false,
+    /// The host can retain its focus position while its window is inactive.
+    keyboard_focus_active: bool = true,
     clip: ?ClipRect = null,
     // Repaint bounds must not change text layout or scroll-container geometry.
     damage_clip: ?ClipRect = null,
@@ -796,8 +798,9 @@ pub fn paintTree(widget: *const Widget, renderer: *Renderer) void {
         const clip = if (widget.grid_breakpoint != null) renderer.effectiveClip() else null;
         for (widget.children) |*child| {
             if (clip) |bounds| {
+                const child_height = if (child.kind == .button) child.paintBounds().h else child.computed_height;
                 if (child.computed_x + child.computed_width <= bounds.x or child.computed_x >= bounds.x + bounds.w or
-                    child.computed_y + child.computed_height <= bounds.y or child.computed_y >= bounds.y + bounds.h) continue;
+                    child.computed_y + child_height <= bounds.y or child.computed_y >= bounds.y + bounds.h) continue;
             }
             paintTree(child, renderer);
         }
