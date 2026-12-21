@@ -643,6 +643,50 @@ fn waitForLiveSize(svc: *Service, owner: *tree.Owner, path: []const u8, bytes: i
     return error.LiveSizeTimedOut;
 }
 
+fn waitForSizeIdle(svc: *Service) !void {
+    const start = tree.nowMs();
+    while (tree.nowMs() - start < 5000) {
+        if (!svc.busy()) return;
+        const delay: c.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 10 * std.time.ns_per_ms };
+        _ = c.nanosleep(&delay, null);
+    }
+    return error.SizeServiceStillBusy;
+}
+
+test "sizetree idle notifications wake the UI only after a change" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(std.testing.io, "nested", .default_dir);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "nested/file", .data = "abc" });
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+    const svc = try Service.create(allocator, 6, auto);
+    defer svc.destroy();
+    svc.enableNotifications();
+    if (svc.watcher == null) return error.SkipZigTest;
+    try expect(svc.notification_thread != null);
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    try expect(svc.requestOwned(&owner, root, .visible, .{}));
+    try waitForLiveSize(svc, &owner, root, 3);
+    try waitForSizeIdle(svc);
+    svc.drainWake();
+
+    var update = c.struct_pollfd{ .fd = svc.wakeFd(), .events = c.POLLIN, .revents = 0 };
+    // An interval longer than the old 250 ms timeout produces no publication.
+    try equal(@as(c_int, 0), c.poll(&update, 1, 600));
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "nested/file", .data = "abcdef" });
+    try equal(@as(c_int, 1), c.poll(&update, 1, 3000));
+    try expect(update.revents & c.POLLIN != 0);
+    svc.drainWake();
+    try waitForLiveSize(svc, &owner, root, 6);
+    try waitForSizeIdle(svc);
+    svc.drainWake();
+    try equal(@as(c_int, 0), c.poll(&update, 1, 600));
+    // The deferred destroy must also interrupt a blocked listener and join it.
+}
+
 test "sizetree notifications update nested sizes without another request" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
