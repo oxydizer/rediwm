@@ -637,5 +637,3 @@ pub fn pasteText(self: *App, text: []const u8) void {
 pub fn keyRepeats(_: *App, _: u32, _: []const u8) bool {
     return false;
 }
-
-pub const inspectionSnapshot = @import("app_inspection.zig").snapshot;

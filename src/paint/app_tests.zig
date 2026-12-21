@@ -263,3 +263,27 @@ test "secondary button paints the background color without changing the foregrou
     try std.testing.expectEqual(@as(u32, 0xffff0000), app.color);
     try std.testing.expect(!app.secondary_stroke);
 }
+
+test "Paint advertises and serializes client inspection" {
+    try std.testing.expect(kit.window.Host(App).has_inspection);
+    var app = try create();
+    defer app.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]view.Inspector{ .color, .layers, .history }, [_][]const u8{ "swatch_4", "add_layer", "history_0" }) |inspector, expected| {
+        app.inspector = inspector;
+        const snapshot = try app.inspectionSnapshot(a, 24, 0, 0);
+        try std.testing.expectEqual(app.w, snapshot.width);
+        try std.testing.expectEqual(app.h + 24, snapshot.height);
+        var found = false;
+        for (snapshot.toolbar) |control| {
+            if (std.mem.eql(u8, control.id, expected)) found = true;
+        }
+        try std.testing.expect(found);
+        var buf: []u8 = undefined;
+        const wire = try kit.ui.client_inspection.serialize(a, &snapshot, &buf);
+        const parsed = try kit.ui.client_inspection.parse(a, wire);
+        try std.testing.expectEqual(snapshot.toolbar.len, parsed.toolbar.len);
+    }
+}

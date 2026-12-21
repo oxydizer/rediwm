@@ -294,6 +294,7 @@ pub const App = struct {
     pub const clipboardText = @import("app_input.zig").clipboardText;
     pub const pasteText = @import("app_input.zig").pasteText;
     pub const keyRepeats = @import("app_input.zig").keyRepeats;
+    pub const inspectionSnapshot = @import("app_inspection.zig").snapshot;
 
     pub fn render(self: *App, cr: *c.cairo_t) void {
         view.render(self, cr);
