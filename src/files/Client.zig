@@ -250,8 +250,6 @@ pub fn pollTimeout(self: *Client) c_int {
         const period = @import("ui").anim.outline_tick_ms;
         deadline = earlier(deadline, now + period - @mod(now, period));
     }
-    // Folder-size notifications can arrive while all other UI work is idle.
-    if (self.app.size_owner != null) deadline = earlier(deadline, app_mod.nowMs() + 250);
     if (self.app.terminal.close_at) |at| deadline = earlier(deadline, at);
     if (self.app.terminal.selection_drag.deadline) |at| deadline = earlier(deadline, at);
     if (self.primary.timeoutMs(now)) |wait| deadline = earlier(deadline, now + wait);
