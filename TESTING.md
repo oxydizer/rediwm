@@ -261,6 +261,15 @@ It verifies both halves of 24 distinct frames through the open output share
 and requires reuse of the EGL client's buffer IDs. Its default renderer
 remains Vulkan.
 
+`zig build test-scene-completion` verifies the GLES completion policy without a
+GPU: failed draws, fence export/import failure, ordering, and retirement of
+retained reads. The physical-device `test-owned-gles` fixture also injects a
+failed draw after an earlier texture draw, native fence export failure, and
+EGLImage binding failures. It checks that a failed pass does not publish a
+success timeline point, buffer locks retire, cached image siblings survive,
+and a subsequent pass succeeds. CI compiles the device fixture but does not
+claim to run it on hardware.
+
 `zig build test-owned-gles-lifetime` creates, draws, reads back and destroys
 50 independent renderers on the selected device. It excludes the reference
 renderer and video fixtures so their separate driver allocations do not

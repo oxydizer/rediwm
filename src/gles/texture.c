@@ -33,7 +33,7 @@ static void texture_destroy(struct wlr_texture *base) {
     struct owned_gles *renderer = owned_gles_from_renderer(base->renderer);
     wl_list_remove(&texture->link);
     struct saved_context saved;
-    if (gles_enter(&renderer->egl, &saved)) {
+    if (texture->gl.tex && gles_enter(&renderer->egl, &saved)) {
         glDeleteTextures(1, &texture->gl.tex);
         gles_leave(&renderer->egl, &saved);
     }
