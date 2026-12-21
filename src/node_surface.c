@@ -49,6 +49,35 @@ struct wlr_output *rediwm_surface_frame_pacing_output(struct wlr_surface *surfac
   return get_surface_frame_pacing_output(surface);
 }
 
+// A root can be completely covered by its own mapped subsurfaces. Clients
+// such as Wine still use the root's scale to size those children. Derive a
+// scale from children with visible outputs, without entering the root on
+// those outputs or giving it frame callbacks.
+static void collect_active_scale(struct wlr_surface *surface, int sx, int sy, void *data) {
+  (void)sx;
+  (void)sy;
+  double *scale = data;
+  struct wlr_surface_output *entry;
+  wl_list_for_each(entry, &surface->current_outputs, link) {
+    if (!entry->private.suspended && entry->output->enabled && entry->output->scale > *scale)
+      *scale = entry->output->scale;
+  }
+}
+
+static void refresh_covered_root_scale(struct wlr_surface *surface) {
+  struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+  if (!root) return;
+
+  double scale = 0;
+  collect_active_scale(root, 0, 0, &scale);
+  if (scale > 0) return;  // The root's own visible output still decides.
+
+  wlr_surface_for_each_surface(root, collect_active_scale, &scale);
+  if (scale <= 0) return;  // A wholly hidden tree retains its last preference.
+  wlr_fractional_scale_v1_notify_scale(root, scale);
+  wlr_surface_set_preferred_buffer_scale(root, ceil(scale));
+}
+
 static void handle_scene_buffer_outputs_update(struct wl_listener *listener, void *data) {
   struct rediwm_surface *surface = wl_container_of(listener, surface, outputs_update);
   struct rediwm_outputs_update_event *event = data;
@@ -87,9 +116,10 @@ static void handle_scene_buffer_outputs_update(struct wl_listener *listener, voi
     }
   }
 
-  // No reason to update the preferred configuration if we aren't sending leave/enter
-  // events.
-  if (suspend) return;
+  if (suspend) {
+    refresh_covered_root_scale(surface->surface);
+    return;
+  }
 
   for (size_t i = 0; i < event->size; i++) {
     // This function internally checks if an enter event was already sent for the output
@@ -100,6 +130,8 @@ static void handle_scene_buffer_outputs_update(struct wl_listener *listener, voi
   double scale = get_surface_preferred_buffer_scale(surface->surface);
   wlr_fractional_scale_v1_notify_scale(surface->surface, scale);
   wlr_surface_set_preferred_buffer_scale(surface->surface, ceil(scale));
+  if (wlr_surface_get_root_surface(surface->surface) != surface->surface)
+    refresh_covered_root_scale(surface->surface);
 
   if (scene && scene->color_manager_v1 && scene->feedback)
     rediwm_color_feedback_set(scene->feedback, surface->surface, event->primary->output->image_description);

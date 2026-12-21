@@ -156,7 +156,12 @@ UI never waits for it.
 Automatic folder sizes use the global `files_auto_folder_sizes` setting
 from Settings and the Files application menu. It defaults to on. Turning it
 off withdraws each window's automatic viewport demand. Explicit size requests
-and Properties keep their own demand.
+and Properties keep their own demand. One process-wide notification listener
+blocks on the watch descriptor and a control wake, then schedules rescans.
+Idle scan workers wait on their condition variable; only actual retry
+deadlines use timed waits. A coalesced update descriptor wakes the Files
+process for idle changes and final results, with the existing bounded UI
+progress cadence retained for active scans.
 
 ## Terminal drawer
 

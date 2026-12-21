@@ -287,3 +287,125 @@ test "finished jobs retire on their own, so the live table never fills" {
         try std.testing.expectEqual(io_service.JobState.completed, final.state);
     }
 }
+
+const ConflictId = @import("io_manager.zig").ConflictId;
+
+const NextConflict = struct {
+    job_id: io_service.JobId,
+    retired_id: ConflictId,
+
+    pub fn matches(self: @This(), record: io_service.JobRecord) bool {
+        return record.id == self.job_id and
+            record.pending_conflict != 0 and
+            record.pending_conflict != self.retired_id;
+    }
+};
+
+fn resolveRename(window: io_service.Handle, id: ConflictId, path: []const u8) !void {
+    var command: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(allocator, id, .rename, path),
+    };
+    defer command.deinitPayload();
+    try support.sendOwned(window, &command);
+}
+
+test "occupied rename suggestion preserves both destinations and asks again" {
+    var f: Fixture = .{};
+    try f.start();
+    defer f.stop();
+
+    const destination_dir = try f.path("destination");
+    defer allocator.free(destination_dir);
+    try support.makeDirectory(destination_dir);
+    const source = try f.path("payload.txt");
+    defer allocator.free(source);
+    try support.writeFile(source, "source contents");
+    const original = try support.join(allocator, destination_dir, "payload.txt");
+    defer allocator.free(original);
+    try support.writeFile(original, "original destination");
+    const suggestion = try support.join(allocator, destination_dir, "payload (1).txt");
+    defer allocator.free(suggestion);
+    const available = try support.join(allocator, destination_dir, "payload (2).txt");
+    defer allocator.free(available);
+
+    try support.submitTransfer(allocator, f.window, .copy, destination_dir, source);
+    const first = try f.view.waitFor(support.PendingConflict{});
+
+    // Model the interval between a successful free-name lookup and its
+    // delayed resolution command: the suggestion is no longer available.
+    try std.testing.expect(!support.pathExists(suggestion));
+    try support.writeFile(suggestion, "independent occupant");
+    try resolveRename(f.window, first.pending_conflict, suggestion);
+
+    const second = try f.view.waitFor(NextConflict{
+        .job_id = first.id,
+        .retired_id = first.pending_conflict,
+    });
+    try support.waitForContents(original, "original destination");
+    try support.waitForContents(suggestion, "independent occupant");
+    try support.waitForContents(source, "source contents");
+    try std.testing.expect(!support.pathExists(available));
+
+    // Positive control: explicit approval of a genuinely free name.
+    try resolveRename(f.window, second.pending_conflict, available);
+    try f.view.waitState(first.id, .completed);
+    try support.waitForContents(available, "source contents");
+    try support.waitForContents(original, "original destination");
+    try support.waitForContents(suggestion, "independent occupant");
+    try support.waitForContents(source, "source contents");
+}
+
+test "occupied directory rename suggestion does not implicitly merge descendants" {
+    var f: Fixture = .{};
+    try f.start();
+    defer f.stop();
+    const source = try f.path("folder");
+    defer allocator.free(source);
+    try support.makeDirectory(source);
+    const child = try support.join(allocator, source, "child.txt");
+    defer allocator.free(child);
+    try support.writeFile(child, "source child");
+    const destination_dir = try f.path("destination");
+    defer allocator.free(destination_dir);
+    try support.makeDirectory(destination_dir);
+    const original = try support.join(allocator, destination_dir, "folder");
+    defer allocator.free(original);
+    try support.makeDirectory(original);
+    const original_child = try support.join(allocator, original, "child.txt");
+    defer allocator.free(original_child);
+    try support.writeFile(original_child, "original child");
+    const suggestion = try support.join(allocator, destination_dir, "folder (1)");
+    defer allocator.free(suggestion);
+    const sentinel = try support.join(allocator, suggestion, "sentinel.txt");
+    defer allocator.free(sentinel);
+    const forbidden_child = try support.join(allocator, suggestion, "child.txt");
+    defer allocator.free(forbidden_child);
+    const available = try support.join(allocator, destination_dir, "folder (2)");
+    defer allocator.free(available);
+    const copied = try support.join(allocator, available, "child.txt");
+    defer allocator.free(copied);
+
+    try support.submitTransfer(allocator, f.window, .copy, destination_dir, source);
+    const first = try f.view.waitFor(support.PendingConflict{});
+
+    try std.testing.expect(!support.pathExists(suggestion));
+    try support.makeDirectory(suggestion);
+    try support.writeFile(sentinel, "independent directory");
+    try resolveRename(f.window, first.pending_conflict, suggestion);
+    const second = try f.view.waitFor(NextConflict{
+        .job_id = first.id,
+        .retired_id = first.pending_conflict,
+    });
+    try support.waitForContents(original_child, "original child");
+    try support.waitForContents(sentinel, "independent directory");
+    try std.testing.expect(!support.pathExists(forbidden_child));
+
+    try resolveRename(f.window, second.pending_conflict, available);
+    try f.view.waitState(first.id, .completed);
+    try support.waitForContents(copied, "source child");
+    try support.waitForContents(child, "source child");
+    try support.waitForContents(original_child, "original child");
+    try support.waitForContents(sentinel, "independent directory");
+    try std.testing.expect(!support.pathExists(forbidden_child));
+}

@@ -397,25 +397,20 @@ pub const Strip = struct {
         last: Key,
     };
 
-    /// Visible windows in the next occupied column, in cross-axis order.
-    /// Never look through an off-screen or covered column to find a swap.
+    /// Eligible windows in the immediate occupied column, in cross-axis order.
+    /// The viewport does not affect adjacency.
     pub fn adjacentWindows(strip: *const Strip, key: Key, side: Side) ?AdjacentWindows {
         const source = strip.getMember(key) orelse return null;
         if (!source.active or source.cover != .none) return null;
         const at = strip.locate(key) orelse return null;
         const index = strip.nextShown(at.column, side) orelse return null;
         const column = &strip.columns.items[index];
-        const axes = Axes.of(strip.direction);
-        const view_start = @as(i64, axes.main(strip.viewport));
-        const view_end = view_start + axes.mainLen(strip.viewport);
         var first: ?Key = null;
         var last: ?Key = null;
         for (column.cells.items) |cell| {
             if (!cell.member.active) continue;
             if (cell.member.cover != .none) return null;
-            const rect = cell.rect orelse continue;
-            const start = @as(i64, axes.main(rect));
-            if (start >= view_end or start + axes.mainLen(rect) <= view_start) continue;
+            if (cell.rect == null) continue;
             if (first == null) first = cell.member.key;
             last = cell.member.key;
         }
