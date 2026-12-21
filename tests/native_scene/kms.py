@@ -77,6 +77,16 @@ class Scanout:
         drain()
         if self.scenario == "lock":
             return self.check_dual_lock(launch, env, driver, queued, drain)
+        if self.scenario in ("hotplug", "stacked"):
+            # A client that starts fullscreen must obtain the secondary
+            # output's density before allocating its first buffer.
+            initial = Observer(launch([OUT / "native-scene/client", "initial-fullscreen"], env=env))
+            initial.expect("initial fullscreen density 192")
+            assert initial.process.wait(timeout=5) == 0
+            trailing = initial.pending.decode() + initial.process.stdout.read()
+            events = initial.events + trailing.splitlines()
+            assert not any(line.startswith("output-enter") for line in events), events
+            drain()
         client = Observer(launch([OUT / "native-scene/client", "dual"], env=env))
         client.expect("mapped")
         modes = [line for line in client.events if line.startswith("mode ")]
@@ -729,9 +739,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--editor", type=Path)
     parser.add_argument("--power", action="store_true")
+    parser.add_argument("--mixed-scale-only", action="store_true", help="Run the two simulated mixed-scale layouts")
     parser.add_argument("--gpu", type=Path, help="Allocate scanout on a render node in the simulated KMS fixture")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
+    if args.mixed_scale_only and (args.gpu or args.power):
+        parser.error("--mixed-scale-only cannot be combined with --gpu or --power")
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
@@ -767,6 +780,11 @@ if __name__ == "__main__":
             if args.power:
                 for scenario in ("sleep", "login"):
                     run(binary, suite, scenario, driver, None)
+                continue
+            if args.mixed_scale_only:
+                for scenario in ("hotplug", "stacked"):
+                    run(binary, suite, scenario, driver, args.editor)
+                print(f"{binary}: simulated mixed-scale layouts and fullscreen density passed")
                 continue
             for transform in orientation.REFERENCE:
                 run(binary, suite, "rotation-" + transform, driver, None)

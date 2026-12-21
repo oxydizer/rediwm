@@ -8,12 +8,8 @@
 static void preferred(struct surface *surface, uint32_t mask) {
   if (!surface->fractional) return;
   struct server *server = surface->server;
-  uint32_t scale = SCALE_UNIT;
-  if (!mask && server->head_count) mask = 1;
-  for (unsigned i = 0; i < server->head_count; i++) {
-    if ((mask & (1u << i)) && server->heads[i].mode.scale > scale)
-      scale = server->heads[i].mode.scale;
-  }
+  uint32_t scale = output_preferred_scale(server->heads, server->head_count, mask,
+      surface->fullscreen ? surface->fullscreen_head : NULL);
   if (scale == surface->preferred_scale) return;
   surface->preferred_scale = scale;
   wp_fractional_scale_v1_send_preferred_scale(surface->fractional, scale);

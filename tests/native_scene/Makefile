@@ -8,6 +8,9 @@ smoke:
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native damage.c $(out)/damage.o $(out)/node.o \
 		$(shell pkg-config --cflags --libs pixman-1 wayland-server) -lm -o $(out)/damage-test
 	$(out)/damage-test
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native scale.c \
+		$(shell pkg-config --cflags --libs pixman-1 wayland-server) -o $(out)/scale-test
+	$(out)/scale-test
 	python3 smoke.py $(out)
 
 .PHONY: nested

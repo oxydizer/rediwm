@@ -451,7 +451,9 @@ presentation. Where supported, hardware cursor motion avoids primary
 flips. Otherwise the renderer composites the cursor. Two XRGB8888 buffers
 with the kernel's row pitch provide software fallback. The desktop
 uses one shared scene and the primary monitor hosts the taskbar. Fullscreen
-requests can select an output. The largest visible intersection determines
+requests can select an output. An initially fullscreen Wayland client
+receives the selected head's preferred scale before the first size configure,
+without claiming output membership before mapping. The largest visible intersection determines
 the default output and presentation feedback. The layout has at most 16
 heads, up to 4096 pixels per side per head and 33,554,432 pixels total.
 

@@ -17,6 +17,12 @@
 #include "dmabuf.h"
 #include "scene_program_build.h"
 
+// GLES2 headers need not define the GLES3 core token. Enable this
+// pixel-store operation only when pack_rows confirms a GLES3 context.
+#ifndef GL_PACK_ROW_LENGTH
+#define GL_PACK_ROW_LENGTH 0x0D02
+#endif
+
 struct gpu_image { GLuint name; int fd; };
 
 struct graphics {
@@ -317,9 +323,9 @@ static bool read_pixels(pixman_image_t *image, struct rediwm_snap area, struct g
     }
     packed = graphics->readback;
   }
-  if (strided) glPixelStorei(GL_PACK_ROW_LENGTH_NV, stride);
+  if (strided) glPixelStorei(GL_PACK_ROW_LENGTH, stride);
   glReadPixels(area.x, area.y, area.width, area.height, bgra ? GL_BGRA_EXT : GL_RGBA, GL_UNSIGNED_BYTE, packed);
-  if (strided) glPixelStorei(GL_PACK_ROW_LENGTH_NV, 0);
+  if (strided) glPixelStorei(GL_PACK_ROW_LENGTH, 0);
   GLenum error = glGetError();
   // Some drivers advertise BGRA but restrict the format/type pair on
   // this attachment. Retry once using the portable GLES pair.

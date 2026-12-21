@@ -29,6 +29,17 @@ struct output_head {
   uint64_t color_id;
 };
 
+// Geometry wins for mapped surfaces. Before the first buffer, an
+// explicitly selected fullscreen head is the best available preference.
+static inline uint32_t output_preferred_scale(const struct output_head *heads, unsigned count,
+                                              uint32_t mask, const struct output_head *requested) {
+  uint32_t scale = SCALE_UNIT;
+  if (!mask && count) mask = requested && requested->index < count ? 1u << requested->index : 1;
+  for (unsigned i = 0; i < count; i++)
+    if ((mask & (1u << i)) && heads[i].mode.scale > scale) scale = heads[i].mode.scale;
+  return scale;
+}
+
 bool scale_init(struct server *);
 void scale_membership(struct surface *, uint32_t mask);
 void logical_outputs_update(struct output_head *);

@@ -213,6 +213,14 @@ readelf -d zig-out/native-scene/rediwm-native-headless | grep NEEDED
 ldd zig-out/native-scene/rediwm-native-headless
 ```
 
+The Nix check `nix build .#checks.x86_64-linux.native-compositor` builds
+standalone, nested and KMS-capable desktop executables for Pixman, GLES
+and Vulkan in a separate closure without wlroots. The Pixman lane runs
+pixel and pacing checks, Debug and ReleaseSafe desktop smoke checks,
+and the two simulated mixed-scale KMS layouts. The GLES and Vulkan
+lanes compile and link without driving a render node. The check inspects
+all executable dependency closures; it is not physical-session qualification.
+
 On Arch Linux with the native development packages, Bubblewrap, enabled
 user namespaces and the Zig dependencies already in `zig-pkg`, run
 `make -C tests/native_scene clean-build`. This test reads local package

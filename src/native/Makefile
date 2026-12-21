@@ -1,6 +1,7 @@
 # Independent of the desktop build graph and its dependency discovery.
 .DEFAULT_GOAL := all
 renderer ?= pixman
+ZIG_FLAGS ?=
 out := ../../zig-out/native-scene
 ifneq ($(renderer),pixman)
 out := ../../zig-out/native-$(renderer)
@@ -58,7 +59,7 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 all: $(server)
 
 $(server): ../native_headless.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
-	zig build-exe --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
+	zig build-exe $(ZIG_FLAGS) --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
 $(out)/color_pixels.o: ../shaders/matrices.glsl
 $(out)/scale.o: $(out)/fractional-scale-server.h $(out)/xdg-output-server.h
@@ -145,7 +146,7 @@ $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 nested: $(out)/rediwm-native-nested
 
 $(out)/rediwm-native-nested: ../native_nested.zig ../platform/login_io.zig ../native_headless.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
-	zig build-exe --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+	zig build-exe $(ZIG_FLAGS) --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/seat.o $(out)/seat_serial.o $(out)/seat_scroll.o: seat_internal.h

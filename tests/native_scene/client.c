@@ -25,7 +25,7 @@ struct client {
   struct wl_output *output;
   struct test_output heads[2];
   int head_count;
-  bool layout, dual, pattern;
+  bool layout, dual, pattern, initial_fullscreen;
   struct wl_buffer *dense_buffer;
   uint32_t density;
   struct xdg_wm_base *shell;
@@ -126,7 +126,14 @@ static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t he
                  struct wl_array *states) {
   (void)top;
   struct client *client = data;
-  if ((client->interactive || client->dual) && client->configs >= 3 && width > 0 && height > 0) {
+  if (client->initial_fullscreen) {
+    // The first configure targets the 1.6x head, before any buffer is
+    // attached. Observe the scale before handling the logical size.
+    assert(client->configs == 0 && width == 160 && height == 120);
+    assert(states->size == sizeof(uint32_t) && *(uint32_t *)states->data == XDG_TOPLEVEL_STATE_FULLSCREEN);
+    assert(client->density == 192);
+    puts("initial fullscreen density 192");
+  } else if ((client->interactive || client->dual) && client->configs >= 3 && width > 0 && height > 0) {
     uint32_t *state;
     const char *mode = "settled";
     wl_array_for_each(state, states) {
@@ -390,7 +397,8 @@ int main(int argc, char **argv) {
   bool inset = scaled || interactive || !strcmp(argv[1], "inset");
   bool hole = !strcmp(argv[1], "hole");
   struct client client = {.interactive = interactive, .observe = inset || hole, .geometry = !strcmp(argv[1], "geometry")};
-  client.dual = !strcmp(argv[1], "dual");
+  client.initial_fullscreen = !strcmp(argv[1], "initial-fullscreen");
+  client.dual = client.initial_fullscreen || !strcmp(argv[1], "dual");
   client.layout = client.dual || scaled;
   client.tree = !strcmp(argv[1], "tree");
   if (client.observe || client.dual) setbuf(stdout, NULL);
@@ -415,6 +423,13 @@ int main(int argc, char **argv) {
   xdg_toplevel_set_title(top, "SHM sample");
   xdg_toplevel_set_app_id(top, "sample");
   xdg_toplevel_set_min_size(top, 1, 1);
+  if (client.initial_fullscreen) {
+    xdg_toplevel_set_fullscreen(top, client.heads[1].output);
+    wl_surface_commit(surface);
+    assert(wl_display_roundtrip(display) >= 0 && client.configs == 1);
+    wl_display_disconnect(display);
+    return 0;
+  }
   if (interactive) {
     assert(client.viewporter && client.window.seat && client.devices);
     observe_drop(&client.target, display, client.window.seat, client.devices);

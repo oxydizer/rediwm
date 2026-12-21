@@ -244,6 +244,9 @@ void window_configure(struct surface *surface) {
                    surface->maximized ? XDG_TOPLEVEL_STATE_MAXIMIZED : 0;
   struct rediwm_snap box = surface->restore;
   if (state) box = output_area(surface, surface->fullscreen);
+  // No geometric membership exists until the initial buffer. The
+  // client needs the selected head's scale to allocate that buffer.
+  if (!surface->visual.outputs) scale_membership(surface, 0);
   configure(surface, box, 0, state);
 }
 
