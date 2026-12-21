@@ -54,6 +54,25 @@ def check(display, launch, env, binary, source, front, arrow_color):
         assert display.pixel(front, px, py) == underneath, transform
         assert display.pixel(front, inside_x, inside_y) == arrow_color, transform
         display.complete()
+    # The same point touched in connector coordinates must reach the upright
+    # client at (42,41), not an unrotated desktop coordinate. These are
+    # physical edge coordinates (not the pixel indices in REFERENCE).
+    physical_touch = {
+        "normal": (42, 41), "90": (41, 198), "180": (278, 199),
+        "270": (279, 42), "flipped": (278, 41), "flipped_90": (41, 42),
+        "flipped_180": (42, 199), "flipped_270": (279, 198),
+    }
+    source.sendall(struct.pack("=iii", ord("p"), 91, 67))
+    client.expect("leave")
+    front = display.settle(front)
+    tx, ty = physical_touch[transform]
+    source.sendall(struct.pack("=iii", ord("d"), tx, ty))
+    client.expect("enter 2 1")
+    client.expect("button 272 1")
+    source.sendall(struct.pack("=iii", ord("u"), 0, 0))
+    client.expect("button 272 0")
+    client.expect("leave")
+    front = display.settle(front)
     source.sendall(struct.pack("=iii", ord("r"), 0, 0))
     client.expect("blur")
     front = display.settle(front)

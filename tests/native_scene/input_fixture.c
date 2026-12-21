@@ -100,7 +100,7 @@ struct libinput_device *libinput_device_ref(struct libinput_device *device) { as
 struct libinput_device *libinput_device_unref(struct libinput_device *device) { assert(device); return NULL; }
 static bool touchscreen_case(void) {
   const char *scenario = getenv("REDIWM_TEST_KMS_CASE");
-  return scenario && (!strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked"));
+  return scenario && (!strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked") || !strncmp(scenario, "rotation-", 9));
 }
 
 struct udev_device *fixture_pointer_udev(void);

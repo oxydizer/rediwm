@@ -841,6 +841,7 @@ if __name__ == "__main__":
     parser.add_argument("--power", action="store_true")
     parser.add_argument("--mixed-scale-only", action="store_true", help="Run the two simulated mixed-scale layouts")
     parser.add_argument("--input-only", action="store_true", help="Run the simulated input preference and input delivery lane")
+    parser.add_argument("--rotations-only", action="store_true", help="Run all simulated output orientation and touch mapping cases")
     parser.add_argument("--gpu", type=Path, help="Allocate scanout on a render node in the simulated KMS fixture")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
@@ -897,6 +898,8 @@ if __name__ == "__main__":
             for transform in orientation.REFERENCE:
                 run(binary, suite, "rotation-" + transform, driver, None)
             print(f"{binary}: all output rotations, reflections, cursor pixels and input passed")
+            if args.rotations_only:
+                continue
             for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "acceleration", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
                 run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")

@@ -427,8 +427,9 @@ device-reported connector, the built-in panel or the full layout. A missing
 explicit connector suspends touch delivery until it returns, without
 suppressing idle activity. A touch mapped to one head uses its current
 logical rectangle instead of the whole layout. Hotplug and duplicate IDs
-cancel affected touch sequences. Live settings editing and physical rotated
-touch calibration remain separate work. Physical keyboard, motion, button,
+cancel affected touch sequences. Mapped touches apply scanout's physical-to-
+logical transform, including rotation and reflection. Live settings editing
+and physical touch calibration remain separate work. Physical keyboard, motion, button,
 wheel and touch events use the same seat dispatch as nested input.
 The cursor is composited into the free scanout buffer. The inherited
 descriptor mode provides output only.
