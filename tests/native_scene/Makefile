@@ -13,6 +13,30 @@ smoke:
 	$(out)/scale-test
 	python3 smoke.py $(out)
 
+# No device, compositor, or private seat is required.
+.PHONY: input-preferences
+input-preferences:
+	mkdir -p $(out)
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
+		input_preferences.c ../../src/native/direct_pointer.c \
+		$(shell pkg-config --cflags libinput wayland-server) $(shell pkg-config --libs wayland-server) -o $(out)/input-preferences-test
+	$(out)/input-preferences-test
+
+.PHONY: motion-precision
+motion-precision:
+	mkdir -p $(out)
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
+		motion_precision.c $(shell pkg-config --cflags wayland-server) -lm -o $(out)/motion-precision-test
+	$(out)/motion-precision-test
+
+.PHONY: touch-mapping
+touch-mapping:
+	mkdir -p $(out)
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
+		touch_mapping.c ../../src/native/direct_touch.c \
+		$(shell pkg-config --cflags libinput pixman-1 wayland-server) $(shell pkg-config --libs wayland-server) -lm -o $(out)/touch-mapping-test
+	$(out)/touch-mapping-test
+
 .PHONY: nested
 nested: smoke
 	$(MAKE) -C ../../src/native nested

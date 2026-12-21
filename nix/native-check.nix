@@ -93,7 +93,8 @@ stdenv.mkDerivation {
     # The standalone Makefile invokes zig build-exe directly. Use the
     # store's interpreter and preserve the pkg-config library search paths.
     export ZIG_FLAGS="-feach-lib-rpath --dynamic-linker ${stdenv.cc.bintools.dynamicLinker}"
-    make -j"$NIX_BUILD_CORES" -C tests/native_scene nested
+    make -j"$NIX_BUILD_CORES" -C tests/native_scene nested input-preferences motion-precision touch-mapping
+    zig test src/config/types.zig
     for mode in Debug ReleaseSafe; do
       prefix="zig-out/native-ci-$mode"
       zig build -Dnative-desktop=pixman -Dnative-kms=true -Doptimize="$mode" -Dcpu=baseline \
@@ -105,6 +106,10 @@ stdenv.mkDerivation {
     # No render nodes or connectors are needed. Run the simulated KMS
     # mixed-scale cases and compile the hardware-capable renderer variants.
     python3 tests/native_scene/kms.py --mixed-scale-only \
+      zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
+    python3 tests/native_scene/kms.py --input-only \
+      zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
+    python3 tests/native_scene/kms.py --rotations-only \
       zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
     for renderer in gles vulkan; do
       make -j"$NIX_BUILD_CORES" -C src/native renderer="$renderer" all nested

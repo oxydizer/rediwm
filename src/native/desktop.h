@@ -34,10 +34,27 @@ struct monitor_settings {
 struct input_settings {
   void *keymap;
   int rate, delay;
-  bool tap, left_handed, natural_scroll;
-  double speed, touchpad_speed;
   const uint32_t *arrow;
   int width, height, hotspot_x, hotspot_y;
+};
+
+// Fixed-size, owned key with room for pointer-v1: and a SHA-256 hex digest.
+// An empty key deliberately inherits the global defaults.
+enum { NATIVE_POINTER_ID_CAPACITY = 80, NATIVE_OUTPUT_NAME_CAPACITY = 48 };
+struct pointer_info {
+  char id[NATIVE_POINTER_ID_CAPACITY];
+  bool touchpad;
+};
+
+struct touch_info {
+  char id[NATIVE_POINTER_ID_CAPACITY];
+  char reported_output[NATIVE_OUTPUT_NAME_CAPACITY];
+  bool reported;
+};
+
+struct pointer_settings {
+  double speed;
+  bool natural_scroll, left_handed, tap, tap_drag, disable_while_typing;
 };
 
 enum { XSERVER_WAYLAND_FD = 3, XSERVER_COOKIE_SIZE = 16 };
@@ -77,6 +94,11 @@ struct desktop_host {
   void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
   uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
   bool (*input_settings)(void *context, struct input_settings *settings);
+  void (*pointer_info)(void *context, void *device, struct pointer_info *info);
+  void (*pointer_settings)(void *context, const char *id, bool touchpad, struct pointer_settings *settings);
+  double (*pointer_multiplier)(void *context, double dx, double dy);
+  void (*touch_info)(void *context, void *device, struct touch_info *info);
+  bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);
