@@ -156,13 +156,13 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 ifeq ($(kms),1)
-kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o $(out)/direct_pointer.o
+kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o $(out)/direct_pointer.o $(out)/direct_touch.o
 ifneq ($(renderer),pixman)
 kms_objects += $(out)/kms_gpu.o $(out)/kms_hdr.o
 $(out)/kms_hdr.o $(out)/kms.o: kms_hdr.h
 $(out)/kms_gpu.o $(out)/kms.o: kms_gpu.h dmabuf.h
 endif
-$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
+$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h direct_motion.h direct_touch.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat libinput libudev xkbcommon wayland-client) -c $< -o $@
 endif
 

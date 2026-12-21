@@ -416,8 +416,20 @@ handedness, natural scrolling, tap-to-click, tap drag and disable while
 typing inherit the global mouse or touchpad defaults unless a matching
 `[[input_device]]` record overrides them. A duplicate live identity resets
 all peers to their defaults until disconnect. Unsupported settings are
-ignored. Live settings editing and touchscreen output assignments remain
-separate work. Physical keyboard, motion, button,
+ignored. The physical relative-pointer path applies the same configured
+flat or Bezier multiplier as the production backend, preserves raw
+relative deltas and accumulates fixed-point rounding error until motion
+crosses a coordinate step. Absolute input, client warps and pointer
+constraints do not accumulate rejected motion. Nested input is already
+adjusted by the parent and is not accelerated again. Touchscreen records reuse the same dedicated touch identity space as
+the production backend. They resolve the saved connector first, then a
+device-reported connector, the built-in panel or the full layout. A missing
+explicit connector suspends touch delivery until it returns, without
+suppressing idle activity. A touch mapped to one head uses its current
+logical rectangle instead of the whole layout. Hotplug and duplicate IDs
+cancel affected touch sequences. Mapped touches apply scanout's physical-to-
+logical transform, including rotation and reflection. Live settings editing
+and physical touch calibration remain separate work. Physical keyboard, motion, button,
 wheel and touch events use the same seat dispatch as nested input.
 The cursor is composited into the free scanout buffer. The inherited
 descriptor mode provides output only.
@@ -493,7 +505,7 @@ the last monitor. Reconnecting restores scanout. Use a canonical card
 path, since matching uses the udev device node.
 
 Physical seat qualification, live monitor configuration,
-live per-device preference editing, touchscreen assignments, atomic planes
+live per-device preference editing, physical touchscreen qualification, atomic planes
 and forced revocation recovery remain outstanding. The simulated driver cannot establish physical parity.
 
 ## Layer-shell panels

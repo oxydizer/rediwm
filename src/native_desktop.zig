@@ -84,6 +84,8 @@ const Bar = @import("taskbar/native.zig");
 const Host = struct {
     bar: Bar = .{},
     preferences: ?config.loader.Config = null,
+    accel_profile: config.types.AccelProfile = .flat,
+    accel_curve: config.types.AccelCurve = undefined,
     cursor_theme: ?ui.xcursor.Theme = null,
     io: std.Io,
     env: std.process.Environ,
@@ -247,6 +249,8 @@ const Host = struct {
     fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_settings) callconv(.c) bool {
         const self = from(context);
         const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        self.accel_profile = input.accel_profile;
+        self.accel_curve = config.types.AccelCurve.init(input.accel_p1, input.accel_p2, input.accel_max_speed);
         const map = if (self.preferences) |*prefs| prefs.keyboard_keymap else null;
         const keyboard_map: *c.xkb_keymap = if (map) |loaded|
             c.xkb_keymap_ref(@ptrCast(loaded)) orelse return false
@@ -301,6 +305,42 @@ const Host = struct {
             .tap_drag = effective.tap_drag,
             .disable_while_typing = effective.disable_while_typing,
         };
+    }
+
+    fn pointerMultiplier(context: ?*anyopaque, dx: f64, dy: f64) callconv(.c) f64 {
+        const self = from(context);
+        return self.accel_curve.multiplier(self.accel_profile, dx, dy);
+    }
+
+    fn touchInfo(_: ?*anyopaque, device: ?*anyopaque, result: [*c]native.struct_touch_info) callconv(.c) void {
+        result.* = std.mem.zeroes(native.struct_touch_info);
+        if (comptime @import("native_options").kms) {
+            const libinput = @import("c_libinput");
+            const backend = @import("libinput_identity.zig");
+            const identity = @import("pointer_identity.zig");
+            const handle: *libinput.libinput_device = @ptrCast(device orelse return);
+            if (libinput.libinput_device_get_output_name(handle)) |name| {
+                const text = std.mem.span(name);
+                result.*.reported = text.len != 0;
+                if (text.len < result.*.reported_output.len) @memcpy(result.*.reported_output[0..text.len], text);
+            }
+            const stable_id = backend.get(handle, identity.touch_prefix) orelse return;
+            const text = stable_id.text();
+            if (text.len < result.*.id.len) @memcpy(result.*.id[0..text.len], text);
+        }
+    }
+
+    fn touchOutput(context: ?*anyopaque, id: [*c]const u8, name: [*c]u8, capacity: usize) callconv(.c) bool {
+        const prefs = if (from(context).preferences) |*settings_config| settings_config else return false;
+        const wanted = config.input_device.findOutput(prefs.input_devices, if (id == null) return false else std.mem.span(id)) orelse return false;
+        // A configured name that cannot fit a DRM connector name must not
+        // silently become an automatic mapping.
+        if (capacity != 0) name[0] = 0;
+        if (wanted.len < capacity) {
+            @memcpy(name[0..wanted.len], wanted);
+            name[wanted.len] = 0;
+        }
+        return true;
     }
 
     fn init(self: *Host) !void {
@@ -637,6 +677,9 @@ pub fn main(init: std.process.Init) u8 {
         .input_settings = Host.inputSettings,
         .pointer_info = if (kms) Host.pointerInfo else null,
         .pointer_settings = if (kms) Host.pointerSettings else null,
+        .pointer_multiplier = if (kms) Host.pointerMultiplier else null,
+        .touch_info = if (kms) Host.touchInfo else null,
+        .touch_output = if (kms) Host.touchOutput else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
