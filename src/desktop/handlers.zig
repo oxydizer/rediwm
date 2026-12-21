@@ -12,26 +12,8 @@ const dbus = @import("dbus");
 const wl = @import("wayland").server.wl;
 const A = std.mem.Allocator;
 
-fn append(result: *associations.Applications, item: *const handlers.Handler, is_default: bool) !void {
-    const a = result.arena.allocator();
-    const app = item.app;
-    if (!app.dbus_activatable and launch.fileArguments(app.exec) == .none) return;
-    const icons = if (app.icon) |icon| try a.dupe([]const u8, &.{icon}) else &.{};
-    try result.entries.append(a, .{ .name = app.name, .id = app.id, .icons = icons, .is_default = is_default });
-}
 pub fn discover(worker: *Worker, paths: []const []const u8) !associations.Applications {
-    var result = try associations.Applications.forPaths(std.heap.c_allocator, paths);
-    errdefer result.deinit();
-    const a = result.arena.allocator();
-    const catalog = try handlers.Catalog.load(a, worker.io, worker.environ);
-    const choices = if (result.same_type) try catalog.handlers(a, worker.io, worker.environ, result.content_type) else handlers.Choices{};
-    for (choices.list.values(), 0..) |item, i| try append(&result, item, i == 0);
-    result.recommended = result.entries.items.len;
-    for (catalog.entries.values()) |*item| {
-        if (item.visible and !choices.list.contains(item.app.id)) try append(&result, item, false);
-    }
-    try result.sortOthers("");
-    return result;
+    return associations.Applications.discover(std.heap.c_allocator, worker.io, worker.environ, paths, "");
 }
 
 const Activation = struct {

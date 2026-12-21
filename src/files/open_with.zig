@@ -575,12 +575,11 @@ test {
 
 test "Open With search filters the current mode and resets the selected row and scroll" {
     const a = std.testing.allocator;
-    const dummy: *anyopaque = @ptrFromInt(1);
     var entries = [_]associations.Applications.Entry{
-        .{ .app = dummy, .name = "Default", .icons = &.{}, .is_default = true },
-        .{ .app = dummy, .name = "Text Éditor", .icons = &.{}, .is_default = false },
-        .{ .app = dummy, .name = "Viewer", .icons = &.{}, .is_default = false },
-        .{ .app = dummy, .name = "Alternate Éditor", .id = "org.example.alt.desktop", .icons = &.{}, .is_default = false },
+        .{ .name = "Default", .icons = &.{}, .is_default = true },
+        .{ .name = "Text Éditor", .icons = &.{}, .is_default = false },
+        .{ .name = "Viewer", .icons = &.{}, .is_default = false },
+        .{ .name = "Alternate Éditor", .id = "org.example.alt.desktop", .icons = &.{}, .is_default = false },
     };
     var picker: State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = 3 }, .focus = .search };
     defer picker.deinit();

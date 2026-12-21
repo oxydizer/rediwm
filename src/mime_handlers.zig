@@ -158,6 +158,29 @@ pub const Choices = struct {
     }
 };
 
+/// Match Files' bundled-app override policy against only the user's own MIME
+/// file. The bundled app remains the fallback even without a desktop entry.
+pub fn hasUserAlternative(io: std.Io, env: std.process.Environ, kind: []const u8, bundled: []const u8) !bool {
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const file = try readUser(a, io, env);
+    var defaults = file.entries(.defaults);
+    var catalog: ?Catalog = null;
+    while (defaults.next()) |pair| {
+        if (!mime.equals(pair.key, kind)) continue;
+        var ids: ini.List = .{ .raw = pair.value };
+        while (try ids.next(a)) |raw| {
+            const id = std.mem.trim(u8, raw, " \t");
+            if (id.len == 0 or std.mem.indexOfScalar(u8, id, 0) != null) continue;
+            if (eq(u8, id, bundled)) break;
+            if (catalog == null) catalog = try Catalog.load(a, io, env);
+            if (catalog.?.entries.contains(id)) return true;
+        }
+    }
+    return false;
+}
+
 fn setOne(a: A, file: *ini.MimeApps, kind: []const u8, id: []const u8) !void {
     file.content = try file.set(a, .defaults, kind, &.{id});
     for ([_]ini.MimeApps.Group{ .added, .removed }) |group| {

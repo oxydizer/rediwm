@@ -57,7 +57,6 @@ test "Open With reserves five list rows in both hosts" {
 
     const a = std.testing.allocator;
     var entries: [1]associations.Applications.Entry = @splat(.{
-        .app = @ptrFromInt(1),
         .name = "Editor",
         .icons = &.{},
         .is_default = true,
@@ -86,7 +85,6 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
     const h = picker.minimumContentHeight();
     const a = std.testing.allocator;
     var entries: [6]associations.Applications.Entry = @splat(.{
-        .app = @ptrFromInt(1),
         .name = "Editor",
         .icons = &.{},
         .is_default = false,
@@ -148,7 +146,6 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
 test "Open With clicks act on the control under the pointer" {
     const a = std.testing.allocator;
     var entries: [3]associations.Applications.Entry = @splat(.{
-        .app = @ptrFromInt(1),
         .name = "Editor",
         .icons = &.{},
         .is_default = false,
@@ -185,7 +182,6 @@ test "Open With clicks act on the control under the pointer" {
 test "Open With search Escape and wheel behavior stay host-neutral" {
     const a = std.testing.allocator;
     var entries: [12]associations.Applications.Entry = @splat(.{
-        .app = @ptrFromInt(1),
         .name = "Browser",
         .id = "browser.desktop",
         .icons = &.{},

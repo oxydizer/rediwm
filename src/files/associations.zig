@@ -1,27 +1,19 @@
 //! MIME icons and application associations. File types and their icons come
 //! from `mime_db` (shared-mime-info read directly); applications and defaults
-//! use GIO discovery and launch; remembered defaults use the native XDG
-//! writer shared with the desktop and Settings.
+//! use the native MIME catalog and writer shared with Desktop and Settings.
+//! Files still delegates the actual application launch to GIO.
 //! Icon candidates run on the directory worker; application snapshots belong
 //! to the Open With dialog. Neither owns the UI icon cache.
 const std = @import("std");
-const key_file = @import("key_file");
 const mime_db = @import("../mime_db.zig");
 const mime_handlers = @import("../mime_handlers.zig");
+const exec_parser = @import("../start_menu/exec.zig");
 const collation = @import("collation.zig");
 const Allocator = std.mem.Allocator;
 
-// GLib headers cannot be translated by Zig; declare the stable GIO ABI only.
-extern fn g_app_info_get_default_for_type(content_type: [*:0]const u8, must_support_uris: c_int) ?*anyopaque;
-extern fn g_app_info_get_icon(app: *anyopaque) ?*anyopaque;
-extern fn g_themed_icon_get_type() usize;
-extern fn g_file_icon_get_type() usize;
-extern fn g_type_check_instance_is_a(instance: *anyopaque, gtype: usize) c_int;
-extern fn g_themed_icon_get_names(icon: *anyopaque) [*:null]const ?[*:0]const u8;
-extern fn g_file_icon_get_file(icon: *anyopaque) *anyopaque;
-extern fn g_file_get_path(file: *anyopaque) ?[*:0]u8;
+// Stable GIO ABI only for the remaining application launch path.
 extern fn g_object_unref(object: *anyopaque) void;
-extern fn g_free(memory: ?*anyopaque) void;
+extern fn g_desktop_app_info_new(desktop_id: [*:0]const u8) ?*anyopaque;
 
 pub const Resolver = struct {
     // Candidate lists belong to the listing snapshot. The native application
@@ -61,17 +53,7 @@ pub const Resolver = struct {
         var names: std.ArrayList([]const u8) = .empty;
         try appendMimeIcons(self.allocator, &names, mime_icons, true);
         if (self.associatedIcon(kind)) |icon| {
-            // Desktop entries provide a themed name or an absolute path.
-            // Preserve a regular/symbolic fallback for a themed icon.
-            try appendName(self.allocator, &names, icon);
-            if (!std.fs.path.isAbsolute(icon)) {
-                if (std.mem.endsWith(u8, icon, "-symbolic")) {
-                    try appendName(self.allocator, &names, icon[0 .. icon.len - "-symbolic".len]);
-                } else {
-                    const symbolic = try std.fmt.allocPrint(self.scratch.allocator(), "{s}-symbolic", .{icon});
-                    try appendName(self.allocator, &names, symbolic);
-                }
-            }
+            try appendApplicationIcon(self.allocator, &names, icon);
         }
         try appendMimeIcons(self.allocator, &names, mime_icons, false);
         const result = try names.toOwnedSlice(self.allocator);
@@ -86,19 +68,6 @@ pub const Resolver = struct {
         if (self.by_type.get(kind)) |cached| return cached;
         var buffer: mime_db.IconBuffer = .{};
         return self.candidatesFor(kind, mime_db.iconNames(kind, &buffer));
-    }
-};
-
-/// A MIME type as a C string for GIO calls; types longer than the buffer
-/// cannot be real and simply have no application lookup.
-const TypeZ = struct {
-    buf: [256]u8,
-
-    fn set(self: *TypeZ, mime: []const u8) ?[*:0]const u8 {
-        if (mime.len >= self.buf.len) return null;
-        @memcpy(self.buf[0..mime.len], mime);
-        self.buf[mime.len] = 0;
-        return @ptrCast(&self.buf);
     }
 };
 
@@ -117,22 +86,6 @@ fn appendMimeIcons(a: Allocator, names: *std.ArrayList([]const u8), mime_icons: 
     }
 }
 
-fn appendIcon(a: Allocator, names: *std.ArrayList([]const u8), icon: *anyopaque, specific_only: bool) !void {
-    if (g_type_check_instance_is_a(icon, g_themed_icon_get_type()) != 0) {
-        const candidates = g_themed_icon_get_names(icon);
-        var i: usize = 0;
-        while (candidates[i]) |candidate| : (i += 1) {
-            const name = std.mem.span(candidate);
-            if (specific_only and genericDocument(name)) continue;
-            try appendName(a, names, name);
-        }
-    } else if (g_type_check_instance_is_a(icon, g_file_icon_get_type()) != 0) {
-        const path = g_file_get_path(g_file_icon_get_file(icon)) orelse return;
-        defer g_free(path);
-        try appendName(a, names, std.mem.span(path));
-    }
-}
-
 fn genericDocument(name: []const u8) bool {
     const base = if (std.mem.endsWith(u8, name, "-symbolic")) name[0 .. name.len - "-symbolic".len] else name;
     return std.mem.eql(u8, base, "text-x-generic") or std.mem.eql(u8, base, "application-x-generic") or std.mem.eql(u8, base, "application-octet-stream");
@@ -141,6 +94,19 @@ fn genericDocument(name: []const u8) bool {
 fn appendName(a: Allocator, names: *std.ArrayList([]const u8), name: []const u8) !void {
     for (names.items) |existing| if (std.mem.eql(u8, existing, name)) return;
     try names.append(a, try a.dupe(u8, name));
+}
+
+fn appendApplicationIcon(a: Allocator, names: *std.ArrayList([]const u8), icon: []const u8) !void {
+    if (icon.len == 0) return;
+    try appendName(a, names, icon);
+    if (std.fs.path.isAbsolute(icon)) return;
+    if (std.mem.endsWith(u8, icon, "-symbolic")) {
+        try appendName(a, names, icon[0 .. icon.len - "-symbolic".len]);
+    } else {
+        const symbolic = try std.fmt.allocPrint(a, "{s}-symbolic", .{icon});
+        defer a.free(symbolic);
+        try appendName(a, names, symbolic);
+    }
 }
 
 pub fn dupeCandidates(a: Allocator, names: []const []const u8) ![]const []const u8 {
@@ -154,15 +120,7 @@ const List = extern struct {
     next: ?*List = null,
     prev: ?*List = null,
 };
-extern fn g_list_free(list: ?*List) void;
-extern fn g_object_ref(object: *anyopaque) *anyopaque;
-extern fn g_app_info_get_all() ?*List;
-extern fn g_app_info_get_all_for_type(content_type: [*:0]const u8) ?*List;
-extern fn g_app_info_equal(a: *anyopaque, b: *anyopaque) c_int;
-extern fn g_app_info_should_show(app: *anyopaque) c_int;
 extern fn g_app_info_get_display_name(app: *anyopaque) [*:0]const u8;
-extern fn g_app_info_supports_files(app: *anyopaque) c_int;
-extern fn g_app_info_supports_uris(app: *anyopaque) c_int;
 extern fn g_file_new_for_path(path: [*:0]const u8) *anyopaque;
 extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*GError) c_int;
 
@@ -200,15 +158,7 @@ pub const Applications = struct {
     content_type: [:0]const u8 = "application/octet-stream",
     same_type: bool = true,
     recommended: usize = 0,
-    // Files retains GIO objects. Desktop owns only arena-backed desktop IDs.
-    refs: ?Refs = null,
-    const Refs = struct {
-        retain: *const fn (*anyopaque) callconv(.c) *anyopaque,
-        release: *const fn (*anyopaque) callconv(.c) void,
-    };
-
     pub const Entry = struct {
-        app: ?*anyopaque = null,
         name: []const u8,
         id: []const u8 = "",
         sort_key: []const u8 = "",
@@ -231,17 +181,42 @@ pub const Applications = struct {
     }
 
     pub fn init(allocator: Allocator, paths: []const []const u8, locale_name: []const u8) !Applications {
+        const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
+        var threaded: std.Io.Threaded = .init_single_threaded;
+        return discover(allocator, threaded.io(), env, paths, locale_name);
+    }
+
+    /// Both hosts use this same native catalog snapshot. Keep only owned
+    /// display data and desktop IDs in the dialog, not discovery scratch.
+    pub fn discover(allocator: Allocator, io: std.Io, env: std.process.Environ, paths: []const []const u8, locale_name: []const u8) !Applications {
         var self = try forPaths(allocator, paths);
         errdefer self.deinit();
-        self.refs = .{ .retain = g_object_ref, .release = g_object_unref };
-        const default = if (self.same_type) g_app_info_get_default_for_type(self.content_type, 0) else null;
-        defer if (default) |app| g_object_unref(app);
-        if (default) |app| try self.append(app, default, false);
-        if (self.same_type) try self.appendList(g_app_info_get_all_for_type(self.content_type), default, false);
+        var scratch = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        const catalog = try mime_handlers.Catalog.load(a, io, env);
+        const choices = if (self.same_type) try catalog.handlers(a, io, env, self.content_type) else mime_handlers.Choices{};
+        for (choices.list.values(), 0..) |item, i| try self.appendNative(item, i == 0);
         self.recommended = self.entries.items.len;
-        try self.appendList(g_app_info_get_all(), default, true);
+        for (catalog.entries.values()) |*item| {
+            if (item.visible and !choices.list.contains(item.app.id)) try self.appendNative(item, false);
+        }
         try self.sortOthers(locale_name);
         return self;
+    }
+
+    fn appendNative(self: *Applications, item: *const mime_handlers.Handler, is_default: bool) !void {
+        const app = item.app;
+        if (!app.dbus_activatable and exec_parser.fileArguments(app.exec) == .none) return;
+        const a = self.arena.allocator();
+        var icons: std.ArrayList([]const u8) = .empty;
+        if (app.icon) |icon| try appendApplicationIcon(a, &icons, icon);
+        try self.entries.append(a, .{
+            .name = try a.dupe(u8, app.name),
+            .id = try a.dupe(u8, app.id),
+            .icons = try icons.toOwnedSlice(a),
+            .is_default = is_default,
+        });
     }
 
     pub fn sortOthers(self: *Applications, locale_name: []const u8) !void {
@@ -256,41 +231,13 @@ pub const Applications = struct {
         }.less);
     }
 
-    fn appendList(self: *Applications, list: ?*List, default: ?*anyopaque, visible_only: bool) !void {
-        defer {
-            var node = list;
-            while (node) |iterator| : (node = iterator.next) g_object_unref(iterator.data);
-            g_list_free(list);
-        }
-        var node = list;
-        while (node) |iterator| : (node = iterator.next) try self.append(iterator.data, default, visible_only);
-    }
-
-    fn append(self: *Applications, app: *anyopaque, default: ?*anyopaque, visible_only: bool) !void {
-        if ((visible_only and g_app_info_should_show(app) == 0) or
-            (g_app_info_supports_files(app) == 0 and g_app_info_supports_uris(app) == 0)) return;
-        for (self.entries.items) |entry| if (g_app_info_equal(app, entry.app.?) != 0) return;
-        const a = self.arena.allocator();
-        var names: std.ArrayList([]const u8) = .empty;
-        if (g_app_info_get_icon(app)) |icon| try appendIcon(a, &names, icon, false);
-        try self.entries.append(a, .{
-            .app = app,
-            .name = try a.dupe(u8, std.mem.span(g_app_info_get_display_name(app))),
-            .id = if (g_app_info_get_id(app)) |id| try a.dupe(u8, std.mem.span(id)) else "",
-            .icons = try names.toOwnedSlice(a),
-            .is_default = if (default) |current| g_app_info_equal(app, current) != 0 else false,
-        });
-        _ = g_object_ref(app);
-    }
-
     pub fn deinit(self: *Applications) void {
-        if (self.refs) |refs| for (self.entries.items) |entry| refs.release(entry.app.?);
         self.arena.deinit();
     }
 
     /// Creates an owned launch request that can safely cross a worker boundary.
-    /// The request owns its application ID, optional GIO reference and paths. It never borrows
-    /// this dialog's snapshot or allocator.
+    /// The request owns its application ID and paths. It never borrows this
+    /// dialog's snapshot or allocator; launch re-resolves the selected ID.
     pub fn launchIntent(self: *const Applications, index: usize, remember: bool) !LaunchIntent {
         if (index >= self.entries.items.len) return error.InvalidApplication;
         const allocator = std.heap.c_allocator;
@@ -307,8 +254,6 @@ pub const Applications = struct {
         return .{
             .allocator = allocator,
             .id = try allocator.dupe(u8, self.entries.items[index].id),
-            .refs = self.refs,
-            .app = if (self.refs) |refs| refs.retain(self.entries.items[index].app.?) else null,
             .paths = paths,
             .content_type = content_type,
             .same_type = self.same_type,
@@ -328,8 +273,6 @@ pub const Applications = struct {
 /// remain valid after the picker or discovery snapshot has been destroyed.
 pub const LaunchIntent = struct {
     allocator: Allocator,
-    app: ?*anyopaque,
-    refs: ?Applications.Refs,
     id: []const u8,
     paths: []const [:0]const u8,
     content_type: [:0]const u8,
@@ -337,7 +280,6 @@ pub const LaunchIntent = struct {
     remember: bool,
 
     pub fn deinit(self: *LaunchIntent) void {
-        if (self.refs) |refs| refs.release(self.app.?);
         self.allocator.free(self.id);
         for (self.paths) |path| self.allocator.free(path);
         self.allocator.free(self.paths);
@@ -348,7 +290,10 @@ pub const LaunchIntent = struct {
     /// Runs on the host's worker thread. A successful open followed by a
     /// failed default update returns DefaultFailed, preserving Files semantics.
     pub fn execute(self: *const LaunchIntent, why: *Why) !void {
-        const app = self.app orelse return error.InvalidApplication;
+        const id = try self.allocator.dupeSentinel(u8, self.id, 0);
+        defer self.allocator.free(id);
+        const app = g_desktop_app_info_new(id) orelse return error.InvalidApplication;
+        defer g_object_unref(app);
         const files = try self.allocator.alloc(List, self.paths.len);
         defer self.allocator.free(files);
         for (self.paths, 0..) |path, i| files[i] = .{
@@ -368,12 +313,6 @@ pub const LaunchIntent = struct {
     }
 };
 
-fn userMimeApps(arena: Allocator) !key_file.MimeApps {
-    const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
-    var threaded: std.Io.Threaded = .init_single_threaded;
-    return mime_handlers.readUser(arena, threaded.io(), env);
-}
-
 fn saveDefaultForType(id: []const u8, content_type: [:0]const u8) !void {
     if (id.len == 0) return error.DefaultFailed;
     const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
@@ -382,34 +321,18 @@ fn saveDefaultForType(id: []const u8, content_type: [:0]const u8) !void {
     return mime_handlers.saveOpenWith(threaded.io(), env, id, content_type);
 }
 
-extern fn g_app_info_get_id(app: *anyopaque) ?[*:0]const u8;
-
-/// Whether the user chose, in their own mimeapps.list, a default application
-/// for this file's type other than `bundled_id`. GIO's own default also names
-/// whatever happens to be installed first, which is not a choice: a bundled
-/// app that has no explicit rival keeps its files.
+/// An explicit rival for a bundled app must be present and usable in the
+/// user's own MIME configuration, not merely first in the system catalog.
 pub fn hasExplicitDefault(path: []const u8, bundled_id: []const u8) bool {
-    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
-    defer arena.deinit();
-    const file = userMimeApps(arena.allocator()) catch return false;
-    const content_type = mime_db.guess(path);
-    var defaults = file.entries(.defaults);
-    while (defaults.next()) |pair| {
-        if (!mime_db.equals(pair.key, content_type)) continue;
-        const chosen = key_file.MimeApps.preferred(arena.allocator(), .{ .raw = pair.value }, bundled_id, installed) catch return false;
-        if (!std.mem.eql(u8, chosen.?, bundled_id)) return true;
-    }
-    return false;
+    const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
+    var threaded: std.Io.Threaded = .init_single_threaded;
+    return mime_handlers.hasUserAlternative(threaded.io(), env, mime_db.guess(path), bundled_id) catch false;
 }
 
-extern fn g_desktop_app_info_new(desktop_id: [*:0]const u8) ?*anyopaque;
-
-fn installed(id: []const u8) bool {
-    const id_z = std.heap.c_allocator.dupeSentinel(u8, id, 0) catch return false;
-    defer std.heap.c_allocator.free(id_z);
-    const app = g_desktop_app_info_new(id_z) orelse return false;
-    g_object_unref(app);
-    return true;
+fn nativeDefaultId(a: Allocator, io: std.Io, env: std.process.Environ, kind: []const u8) ![]const u8 {
+    const catalog = try mime_handlers.Catalog.load(a, io, env);
+    const choices = try catalog.handlers(a, io, env, kind);
+    return (choices.first() orelse return error.NoDefaultApplication).id;
 }
 
 /// Launch through the same MIME default that Open With displays. A URI-based
@@ -428,9 +351,14 @@ pub const DefaultApplication = struct {
     handle: *anyopaque,
 
     pub fn resolve(filename: [:0]const u8) !DefaultApplication {
-        var kind: TypeZ = undefined;
-        const content_type = kind.set(mime_db.guess(filename)) orelse return error.NoDefaultApplication;
-        return .{ .handle = g_app_info_get_default_for_type(content_type, 0) orelse return error.NoDefaultApplication };
+        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
+        var threaded: std.Io.Threaded = .init_single_threaded;
+        const id = try nativeDefaultId(a, threaded.io(), env, mime_db.guess(filename));
+        const id_z = try a.dupeSentinel(u8, id, 0);
+        return .{ .handle = g_desktop_app_info_new(id_z) orelse return error.NoDefaultApplication };
     }
 
     pub fn deinit(self: *DefaultApplication) void {
@@ -452,14 +380,12 @@ pub const DefaultApplication = struct {
 
 /// Keep the bundled PDF viewer fallback, but honor an explicit alternative.
 pub fn hasAlternativeDefault(path: []const u8, bundled_id: []const u8) bool {
-    const filename = std.heap.c_allocator.dupeSentinel(u8, path, 0) catch return false;
-    defer std.heap.c_allocator.free(filename);
-    var kind: TypeZ = undefined;
-    const content_type = kind.set(mime_db.guess(filename)) orelse return false;
-    const app = g_app_info_get_default_for_type(content_type, 0) orelse return false;
-    defer g_object_unref(app);
-    const id = g_app_info_get_id(app) orelse return true;
-    return !std.mem.eql(u8, std.mem.span(id), bundled_id);
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const env: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
+    var threaded: std.Io.Threaded = .init_single_threaded;
+    const id = nativeDefaultId(arena.allocator(), threaded.io(), env, mime_db.guess(path)) catch return false;
+    return !std.mem.eql(u8, id, bundled_id);
 }
 
 test "native listing icons retain MIME and application precedence after catalog retirement" {
@@ -490,4 +416,58 @@ test "native listing icons retain MIME and application precedence after catalog 
     try testing.expectEqual(expected.len, icons.len);
     for (expected, icons) |want, got| try testing.expectEqualStrings(want, got);
     try testing.expectEqualStrings("application-x-generic", fallback[0]);
+}
+
+test "shared Open With discovery keeps recommended and visible others, owns launch intent" {
+    const testing = std.testing;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    var values: [4:null]?[*:0]const u8 = undefined;
+    inline for (.{ "XDG_CONFIG_HOME={s}", "XDG_CONFIG_DIRS={s}/missing", "XDG_DATA_HOME={s}/user", "XDG_DATA_DIRS={s}/system" }, 0..) |pattern, i| {
+        values[i] = (try std.fmt.allocPrintSentinel(a, pattern, .{root}, 0)).ptr;
+    }
+    const env: std.process.Environ = .{ .block = .{ .slice = &values } };
+    try tmp.dir.createDirPath(io, "user/applications");
+    const path = "/tmp/fixture-native-open-with.unknown-extension";
+    const kind = mime_db.guess(path);
+    for ([_]struct { id: []const u8, name: []const u8 }{
+        .{ .id = "chosen", .name = "Chosen" },
+        .{ .id = "second", .name = "Second" },
+    }) |item| {
+        const filename = try std.fmt.allocPrint(a, "user/applications/{s}.desktop", .{item.id});
+        const contents = try std.fmt.allocPrint(a, "[Desktop Entry]\nType=Application\nName={s}\nIcon=tool\nExec=/bin/true %F\nMimeType={s};\n", .{ item.name, kind });
+        try tmp.dir.writeFile(io, .{ .sub_path = filename, .data = contents });
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/applications/other.desktop", .data = "[Desktop Entry]\nType=Application\nName=Other\nExec=/bin/true %U\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/applications/hidden.desktop", .data = "[Desktop Entry]\nType=Application\nName=Hidden\nExec=/bin/true %U\nNoDisplay=true\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/applications/no-args.desktop", .data = "[Desktop Entry]\nType=Application\nName=No Args\nExec=/bin/true\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "mimeapps.list", .data = try std.fmt.allocPrint(a, "[Default Applications]\n{s}=missing.desktop;chosen.desktop;\n", .{kind}) });
+    var picker = try Applications.discover(testing.allocator, io, env, &.{path}, "C");
+    try testing.expectEqual(@as(usize, 2), picker.recommended);
+    try testing.expectEqual(@as(usize, 3), picker.entries.items.len);
+    try testing.expectEqualStrings("chosen.desktop", picker.entries.items[0].id);
+    try testing.expect(picker.entries.items[0].is_default);
+    try testing.expectEqualStrings("other.desktop", picker.entries.items[2].id);
+    var intent = try picker.launchIntent(0, true);
+    picker.deinit();
+    defer intent.deinit();
+    try testing.expectEqualStrings("chosen.desktop", intent.id);
+    try testing.expectEqualStrings(path, intent.paths[0]);
+    try testing.expect(intent.remember);
+    try testing.expectEqualStrings("chosen.desktop", try nativeDefaultId(a, io, env, kind));
+    try testing.expect(try mime_handlers.hasUserAlternative(io, env, kind, "bundled.desktop"));
+    try testing.expect(!try mime_handlers.hasUserAlternative(io, env, kind, "chosen.desktop"));
+
+    var mixed = try Applications.discover(testing.allocator, io, env, &.{ path, "/tmp/fixture-folder/" }, "C");
+    defer mixed.deinit();
+    try testing.expect(!mixed.same_type);
+    try testing.expectEqual(@as(usize, 0), mixed.recommended);
+    var mixed_intent = try mixed.launchIntent(0, true);
+    defer mixed_intent.deinit();
+    try testing.expect(!mixed_intent.remember and mixed_intent.paths.len == 2);
 }

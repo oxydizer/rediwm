@@ -319,18 +319,18 @@ composition silently stops after a window switch.
   icon precedes the selected application icon, then generic MIME fallbacks.
   Returned MIME database strings live for the process (a changed `globs2` is picked up at
   most every 5 s by swapping in a new copy; the old one is retired, not freed).
-* **Application discovery and launching remain on GIO** (`associations.zig`: system
-  resolution and Open With discovery and launching), so `xdg-open`,
-  browsers and portals agree with Files. Use [key_file](../../docs/key-file.md)
-  for reading explicit user choices and rewriting AppImage launchers. Files
-  saves remembered defaults (including MIME aliases) with the native shared
-  writer; it does not clear the independent file:// handler.
-  GIO calls take content types as C strings through `TypeZ`.
+* **Application discovery and default resolution** use the shared native MIME
+  catalog for both Desktop and Files. Open With owns desktop IDs and display
+  data; Files re-resolves the selected ID with GIO only for actual launching.
+  The native default writer saves remembered defaults and aliases without
+  clearing the independent file:// handler. External MIME consumers read the
+  same freedesktop files. Use [key_file](../../docs/key-file.md) for parsing
+  explicit user choices and rewriting AppImage launchers.
 * **Bundled apps first.** Enter opens text (`editor/formats.opensByDefault`)
   in the bundled editor and plays audio in the bundled player unless the
   user's own `mimeapps.list` names another app for the type
-  (`hasExplicitDefault`: GIO's default alone is whatever was installed first,
-  not a choice). PDFs use the bundled viewer unless GIO's default is another
+  (`hasExplicitDefault`: the implicit system default alone is whatever was installed first,
+  not a choice). PDFs use the bundled viewer unless the native default is another
   app (`hasAlternativeDefault`). A failed launch reports GLib's reason
   (`associations.Why`) in the status bar and the log.
 
