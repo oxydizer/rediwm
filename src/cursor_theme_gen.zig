@@ -11,16 +11,8 @@
 //! and libXcursor animate.
 const std = @import("std");
 const Io = std.Io;
-const c = @import("c_gfx");
-
-const Handle = opaque {};
-const GError = opaque {};
-const Rectangle = extern struct { x: f64 = 0, y: f64 = 0, width: f64, height: f64 };
-extern fn rsvg_handle_new_from_data([*]const u8, usize, *?*GError) ?*Handle;
-extern fn rsvg_handle_render_document(*Handle, *c.cairo_t, *const Rectangle, *?*GError) c_int;
-extern fn rsvg_handle_get_geometry_for_layer(*Handle, [*:0]const u8, *const Rectangle, *Rectangle, *Rectangle, *?*GError) c_int;
-extern fn g_object_unref(*anyopaque) void;
-extern fn g_error_free(*GError) void;
+const c = @import("c");
+const renderer = @import("ui/svg.zig");
 
 /// Nominal sizes written into every cursor file, each rendered from the SVG
 /// drawn for the nearest design size (the 24px and 32px artwork differ).
@@ -246,34 +238,14 @@ fn renderFrame(allocator: std.mem.Allocator, svg: []const u8, size: Size, frame:
     const hot = try hotspot(svg);
 
     const source = if (frames == 1) try prepare(allocator, svg, null) else blk: {
-        const center = try spinnerCenter(svg, design);
+        const tree = try renderer.Tree.parse(svg);
+        defer tree.deinit();
+        const center = tree.center("spinner") orelse return error.MissingSpinner;
         const phase = @as(f64, @floatFromInt(frame)) / @as(f64, @floatFromInt(frames));
         break :blk try prepare(allocator, svg, .{ .degrees = spin_degrees * easeInOutCubic(phase), .cx = center.x, .cy = center.y });
     };
 
-    const px: i32 = @intCast(size.nominal);
-    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, px, px) orelse return error.CairoFailed;
-    defer c.cairo_surface_destroy(surface);
-    const cr = c.cairo_create(surface) orelse return error.CairoFailed;
-    defer c.cairo_destroy(cr);
-
-    var err: ?*GError = null;
-    const handle = rsvg_handle_new_from_data(source.ptr, source.len, &err) orelse return error.SvgParseFailed;
-    defer g_object_unref(handle);
-    const viewport = Rectangle{ .width = @floatFromInt(px), .height = @floatFromInt(px) };
-    if (rsvg_handle_render_document(handle, cr, &viewport, &err) == 0) return error.SvgRenderFailed;
-    c.cairo_surface_flush(surface);
-
-    // Cairo ARGB32 is premultiplied native-endian 0xAARRGGBB: exactly the
-    // Xcursor pixel format on little-endian machines.
-    const data = c.cairo_image_surface_get_data(surface) orelse return error.CairoFailed;
-    const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
-    const nominal: usize = size.nominal;
-    const pixels = try allocator.alloc(u32, nominal * nominal);
-    for (0..nominal) |y| {
-        const row: [*]align(4) const u32 = @ptrCast(@alignCast(data + y * stride));
-        @memcpy(pixels[y * nominal ..][0..nominal], row[0..nominal]);
-    }
+    const pixels = try renderer.rasterize(allocator, source, size.nominal);
 
     // Spread 1500 ms across the frames without rounding drift.
     const delay: u32 = if (frames == 1) 0 else @intCast((spin_ms * (frame + 1)) / frames - (spin_ms * frame) / frames);
@@ -286,17 +258,6 @@ fn renderFrame(allocator: std.mem.Allocator, svg: []const u8, size: Size, frame:
         .delay = delay,
         .pixels = pixels,
     };
-}
-
-fn spinnerCenter(svg: []const u8, design: f64) !struct { x: f64, y: f64 } {
-    var err: ?*GError = null;
-    const handle = rsvg_handle_new_from_data(svg.ptr, svg.len, &err) orelse return error.SvgParseFailed;
-    defer g_object_unref(handle);
-    const viewport = Rectangle{ .width = design, .height = design };
-    var ink: Rectangle = .{ .width = 0, .height = 0 };
-    var logical: Rectangle = .{ .width = 0, .height = 0 };
-    if (rsvg_handle_get_geometry_for_layer(handle, "#spinner", &viewport, &ink, &logical, &err) == 0) return error.MissingSpinner;
-    return .{ .x = logical.x + logical.width / 2, .y = logical.y + logical.height / 2 };
 }
 
 fn writeCursor(allocator: std.mem.Allocator, dir: []const u8, name: []const u8, images: []const Image) !void {

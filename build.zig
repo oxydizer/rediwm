@@ -167,6 +167,10 @@ pub fn build(b: *std.Build) void {
     ui_mod.addImport("c_gfx", c_headers.gfx);
     ui_mod.linkSystemLibrary("xkbcommon", .{});
     addShellUi(b, ui_mod);
+    const host_svg = support.svgLibrary(b, b.graph.host);
+    const host = b.graph.host.result;
+    const same_abi = target.result.cpu.arch == host.cpu.arch and target.result.os.tag == host.os.tag and target.result.abi == host.abi;
+    support.linkSvg(ui_mod, if (same_abi) host_svg else support.svgLibrary(b, target));
     // RediWM Dark and Light are compiled in as the fallback; every other
     // theme is an installed pack (theme_pack.zig finds share/rediwm/themes).
     inline for (embedded_themes) |id| ui_mod.addAnonymousImport("theme-" ++ id, .{ .root_source_file = b.path("assets/themes/" ++ id ++ ".toml") });
@@ -246,7 +250,7 @@ pub fn build(b: *std.Build) void {
     theme_helper.root_module.addImport("i18n", i18n_mod);
     theme_helper.root_module.addImport("platform", platform_mod);
     theme_helper.root_module.addCSourceFile(.{ .file = b.path("src/theme_helper/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    inline for (.{ "libarchive", "librsvg-2.0" }) |lib| theme_helper.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "libarchive", "glib-2.0" }) |lib| theme_helper.root_module.linkSystemLibrary(lib, .{});
     addThumbCodec(b, theme_helper.root_module);
     theme_helper.root_module.linkSystemLibrary("libwebp", .{});
     b.installArtifact(theme_helper);
@@ -285,14 +289,10 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("freetype2", .{});
     compositor.root_module.linkSystemLibrary("harfbuzz", .{});
     compositor.root_module.linkSystemLibrary("fontconfig", .{});
-    // Pulls in cairo/gdk-pixbuf/glib/gobject/gio transitively via its own
-    // pkg-config Requires chain. Used by icon_cache.zig to rasterize
-    // XDG-theme SVG icons.
-    compositor.root_module.linkSystemLibrary("librsvg-2.0", .{});
+    compositor.root_module.linkSystemLibrary("cairo", .{});
     compositor.root_module.linkSystemLibrary("glib-2.0", .{}); // Calendar world time zones.
     // Pointer/keyboard device config for the control center's Input section
-    // (accel speed, natural scroll, tap-to-click). Header is a clean, glib-free
-    // C API so it's @cInclude'd directly, unlike librsvg (see AGENTS.md, "Build and platform gotchas").
+    // (accel speed, natural scroll, tap-to-click).
     compositor.root_module.linkSystemLibrary("libinput", .{});
     compositor.root_module.linkSystemLibrary("libudev", .{});
     compositor.root_module.linkSystemLibrary("png16", .{});
@@ -376,6 +376,7 @@ pub fn build(b: *std.Build) void {
         .pixman = pixman,
         .wlroots = wlroots,
         .i18n_mod = i18n_mod,
+        .host_svg = host_svg,
         .ui_mod = ui_mod,
         .app_kit_mod = app_kit_mod,
         .dbus_mod = dbus_mod,
@@ -465,7 +466,7 @@ pub fn build(b: *std.Build) void {
     inline for (app_modules) |module| {
         module.addImport("app_kit", app_kit_mod);
         // Hosts also rasterize app-specific content through their own C imports.
-        inline for (.{ "cairo", "librsvg-2.0", "freetype2", "harfbuzz", "fontconfig" }) |lib| module.linkSystemLibrary(lib, .{});
+        inline for (.{ "cairo", "freetype2", "harfbuzz", "fontconfig" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     inline for (.{ clock.root_module, clock_tests.root_module }) |module| {
         module.addImport("dbus", dbus_mod);

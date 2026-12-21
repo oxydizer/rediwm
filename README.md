@@ -158,12 +158,14 @@ The compositor and shell share a process. Native apps run separately and use the
 <details>
 <summary><b>Build from source and try it nested</b></summary>
 
-The build requires **Zig 0.17**, **wlroots 0.20**, Python 3 and the libraries listed below. To build with optional Vulkan support, install the Vulkan headers and loader and use a Vulkan-enabled build of wlroots. The standard build includes the SPIR-V binaries stored in the repository.
+The build requires **Zig 0.17**, **wlroots 0.20**, Rust and Cargo 1.85 or newer, Python 3 and the libraries listed below. To build with optional Vulkan support, install the Vulkan headers and loader and use a Vulkan-enabled build of wlroots. The standard build includes the SPIR-V binaries stored in the repository.
 
 <details>
 <summary><b>Full dependency list</b></summary>
 
-Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, librsvg/GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
+Zig builds the resvg adapter with Cargo using `src/svg/Cargo.lock`. For an offline build, first run `cargo fetch --locked --manifest-path src/svg/Cargo.toml` while connected.
+
+Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
 
 </details>
 

@@ -67,6 +67,7 @@ pub const key_repeat = @import("key_repeat.zig");
 pub const light = @import("light.zig");
 pub const relief = @import("relief.zig");
 pub const sdf = @import("sdf.zig");
+pub const svg = @import("svg.zig");
 pub const shell_icons = @import("shell_icons.zig");
 pub const text = @import("text.zig");
 pub const text_area = @import("text_area.zig");

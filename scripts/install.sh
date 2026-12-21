@@ -238,7 +238,7 @@ video_deps_rpm="pkgconfig(libavformat) pkgconfig(libavcodec) pkgconfig(libavutil
 case "$FAMILY" in
     arch)
         deps="python vulkan-headers vulkan-icd-loader wayland wayland-protocols pixman libxkbcommon \
-            freetype2 harfbuzz fontconfig librsvg cairo pango libinput poppler-glib \
+            freetype2 harfbuzz fontconfig cargo gdk-pixbuf2 cairo pango libinput poppler-glib \
             libarchive libwebp libpng libjpeg-turbo libpulse pipewire pam libcups mesa pkgconf git readline gcc boost libtorrent-rasterbar json-glib \
             ffmpeg libva \
             xorg-xwayland xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
@@ -255,6 +255,12 @@ case "$FAMILY" in
         fi
         ;;
     debian)
+        # Ubuntu 24.04's unversioned Cargo predates the v4 lock file.
+        rust_deps="cargo rustc"
+        if [ "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}" = noble ]; then
+            rust_deps="cargo-1.85 rustc-1.85"
+            export PATH="/usr/lib/rust-1.85/bin:$PATH"
+        fi
         deps="python3 libvulkan-dev glslang-tools build-essential meson ninja-build pkg-config git curl ca-certificates xz-utils \
             bison libexpat1-dev libffi-dev hwdata patchelf \
             libwayland-dev wayland-protocols libdrm-dev libxkbcommon-dev xkb-data libpixman-1-dev \
@@ -262,14 +268,14 @@ case "$FAMILY" in
             libxcb1-dev libxcb-composite0-dev libxcb-ewmh-dev libxcb-icccm4-dev libxcb-render0-dev \
             libxcb-res0-dev libxcb-xfixes0-dev libxcb-dri3-dev libxcb-present-dev \
             libxcb-render-util0-dev libxcb-shm0-dev libxcb-xinput-dev xwayland \
-            libfreetype-dev libharfbuzz-dev libfontconfig-dev librsvg2-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev $rust_deps libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev \
             libglib2.0-dev libarchive-dev libwebp-dev libpng-dev libjpeg-dev libpulse-dev libpipewire-0.3-dev libpam0g-dev libaudit-dev libcups2-dev libgnutls28-dev libavahi-client-dev libpoppler-glib-dev libreadline-dev libtorrent-rasterbar-dev libjson-glib-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libva-dev \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         ;;
     fedora)
         deps="python3 vulkan-loader-devel vulkan-headers wayland-devel wayland-protocols-devel pixman-devel libxkbcommon-devel \
-            freetype-devel harfbuzz-devel fontconfig-devel librsvg2-devel cairo-devel pango-devel libinput-devel \
+            freetype-devel harfbuzz-devel fontconfig-devel cargo rust gdk-pixbuf2-devel cairo-devel pango-devel libinput-devel \
             libarchive-devel libwebp-devel libpng-devel libjpeg-turbo-devel pulseaudio-libs-devel pipewire-devel pam-devel cups-devel poppler-glib-devel \
             mesa-libEGL-devel mesa-libGLES-devel glibc-devel readline-devel gcc-c++ json-glib-devel \
             pkgconf-pkg-config git rb_libtorrent-devel $video_deps_rpm \
@@ -286,7 +292,7 @@ case "$FAMILY" in
         ;;
     opensuse)
         deps="python3 vulkan-devel wlroots-devel wayland-devel wayland-protocols-devel libpixman-1-0-devel libxkbcommon-devel \
-            freetype2-devel harfbuzz-devel fontconfig-devel librsvg-devel cairo-devel pango-devel libinput-devel \
+            freetype2-devel harfbuzz-devel fontconfig-devel cargo rust gdk-pixbuf-devel cairo-devel pango-devel libinput-devel \
             libarchive-devel libwebp-devel libpng16-devel libjpeg8-devel libpulse-devel pipewire-devel pam-devel cups-devel libpoppler-glib-devel \
             Mesa-libEGL-devel Mesa-libGLESv2-devel glibc-devel readline-devel gcc-c++ json-glib-devel \
             pkg-config git libtorrent-rasterbar-devel $video_deps_rpm \
@@ -295,7 +301,7 @@ case "$FAMILY" in
         ;;
     gentoo)
         deps="dev-lang/python media-libs/vulkan-loader dev-util/vulkan-headers gui-libs/wlroots dev-libs/wayland dev-libs/wayland-protocols x11-libs/pixman x11-libs/libxkbcommon \
-            media-libs/freetype media-libs/harfbuzz media-libs/fontconfig gnome-base/librsvg x11-libs/cairo x11-libs/pango dev-libs/libinput \
+            media-libs/freetype media-libs/harfbuzz media-libs/fontconfig dev-lang/rust x11-libs/gdk-pixbuf x11-libs/cairo x11-libs/pango dev-libs/libinput \
             app-arch/libarchive media-libs/libwebp media-libs/libpng media-libs/libjpeg-turbo media-libs/libpulse media-video/pipewire sys-libs/pam net-print/cups \
             media-libs/mesa sys-libs/readline net-libs/libtorrent-rasterbar dev-libs/json-glib sys-devel/gcc \
             virtual/pkgconfig dev-vcs/git media-video/ffmpeg media-libs/libva \

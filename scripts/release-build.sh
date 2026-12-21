@@ -46,6 +46,10 @@ esac
 
 log "Installing build dependencies"
 sh scripts/install.sh --build-deps-only
+# The dependency installer runs in a subprocess, so select Noble's toolchain here too.
+if [ "$family" = ubuntu ] && [ -x /usr/lib/rust-1.85/bin/cargo ]; then
+    export PATH="/usr/lib/rust-1.85/bin:$PATH"
+fi
 
 [ "$(uname -m)" = x86_64 ] || die "releases are built for x86_64 only"
 ZIG=$(sh scripts/zig-bootstrap.sh)

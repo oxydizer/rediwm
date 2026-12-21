@@ -2,41 +2,11 @@
 // borrow from this process-wide cache. IconService decodes its own rasters
 // through lookup and manages their lifetime independently.
 //
-// SVG goes through librsvg straight into a cairo ARGB32 surface, which is
-// premultiplied, native-endian 0xAARRGGBB — byte-identical to this
-// codebase's own buffer convention (see chrome.zig/Taskbar.BarBuffer), so
-// the rasterized pixels are copied out verbatim, no conversion. PNG reuses
-// the existing (deliberately minimal) png.zig decoder, then gets
-// area-filtered when reduced to the requested size, since hicolor's fixed sizes
-// essentially never match our device-pixel target exactly.
+// SVGs use the shared resvg rasterizer. PNGs use png.zig with a Cairo
+// fallback, then area filtering to fit the requested device-pixel size.
 const std = @import("std");
 const Io = std.Io;
-
-// cairo.h has no glib dependency and translates cleanly. librsvg/rsvg.h
-// (and everything it pulls in transitively — glib, gobject, gio,
-// gdk-pixbuf, pango) does not: glib's headers define
-// G_GNUC_BEGIN_IGNORE_DEPRECATIONS as back-to-back `_Pragma(...)` tokens at
-// file scope, which zig's translate-c cannot parse, and it cascades into
-// thousands of unrelated errors. Since only a handful of stable, ABI-frozen
-// rsvg/glib/gobject symbols are needed, they're hand-declared below instead
-// of translated from their headers.
 const c = @import("c_gfx");
-
-const GError = opaque {};
-const RsvgHandle = opaque {};
-
-const RsvgRectangle = extern struct {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-};
-
-extern fn rsvg_handle_new_from_data(data: [*]const u8, len: usize, err: ?*?*GError) ?*RsvgHandle;
-extern fn rsvg_handle_new_from_file(filename: [*:0]const u8, err: ?*?*GError) ?*RsvgHandle;
-extern fn rsvg_handle_render_document(handle: *RsvgHandle, cr: *c.cairo_t, viewport: *const RsvgRectangle, err: ?*?*GError) c_int;
-extern fn g_object_unref(object: *anyopaque) void;
-extern fn g_error_free(err: *GError) void;
 
 // `pub`: icon_service.zig frees rasters it evicts with this same allocator,
 // since that's what actually produced the pixel buffers below.
@@ -110,23 +80,16 @@ pub fn lookup(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i3
 
 fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool) !?Entry {
     if (!pack_only and std.mem.eql(u8, icon_name, "builtin:redi-logo")) {
-        const bytes = ui.shell_icons.redi_logo;
-        var err: ?*GError = null;
-        const handle = rsvg_handle_new_from_data(bytes.ptr, bytes.len, &err) orelse {
-            if (err) |failure| g_error_free(failure);
-            return null;
-        };
-        defer g_object_unref(handle);
-        return Entry{ .pixels = renderSvg(handle, size_px) orelse return null, .size = size_px };
+        if (size_px <= 0) return null;
+        const pixels = ui.svg.rasterize(gpa, ui.shell_icons.redi_logo, @intCast(size_px)) catch return null;
+        return .{ .pixels = pixels, .size = size_px };
     }
     if (!pack_only and std.mem.startsWith(u8, icon_name, "/")) {
         const is_svg = std.mem.endsWith(u8, icon_name, ".svg");
         const is_png = std.mem.endsWith(u8, icon_name, ".png");
         if (is_svg) {
-            const zpath = gpa.dupeSentinel(u8, icon_name, 0) catch return null;
-            defer gpa.free(zpath);
             const in_pack = cfg.override_root.len > 0 and std.mem.startsWith(u8, icon_name, cfg.override_root) and icon_name.len > cfg.override_root.len and icon_name[cfg.override_root.len] == '/';
-            const pixels = (if (in_pack) rasterizePackSvg(zpath, io, size_px) else rasterizeSvg(zpath, size_px)) orelse return null;
+            const pixels = rasterizeSvg(icon_name, io, size_px, in_pack) orelse return null;
             return Entry{ .pixels = pixels, .size = size_px };
         } else if (is_png) {
             const zpath = gpa.dupeSentinel(u8, icon_name, 0) catch return null;
@@ -138,9 +101,7 @@ fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: 
         } else {
             var buf: [512]u8 = undefined;
             if (std.fmt.bufPrint(&buf, "{s}.svg", .{icon_name})) |svg_path| {
-                const zpath = gpa.dupeSentinel(u8, svg_path, 0) catch return null;
-                defer gpa.free(zpath);
-                if (rasterizeSvg(zpath, size_px)) |pixels| {
+                if (rasterizeSvg(svg_path, io, size_px, false)) |pixels| {
                     return Entry{ .pixels = pixels, .size = size_px };
                 }
             } else |_| {}
@@ -160,7 +121,7 @@ fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: 
     defer gpa.free(found.path);
 
     if (found.svg) {
-        const pixels = (if (found.pack) rasterizePackSvg(found.path, io, size_px) else rasterizeSvg(found.path, size_px)) orelse return null;
+        const pixels = rasterizeSvg(found.path, io, size_px, found.pack) orelse return null;
         return Entry{ .pixels = pixels, .size = size_px };
     }
 
@@ -244,51 +205,12 @@ fn decodePngViaCairo(path: [*:0]const u8) ?struct { pixels: []u32, width: i32, h
     return .{ .pixels = pixels, .width = width, .height = height };
 }
 
-fn rasterizeSvg(path: [:0]const u8, size_px: i32) ?[]u32 {
-    var err: ?*GError = null;
-
-    const handle = rsvg_handle_new_from_file(path.ptr, &err) orelse {
-        if (err) |failure| g_error_free(failure);
-        return null;
-    };
-    defer g_object_unref(handle);
-    return renderSvg(handle, size_px);
-}
-
-fn renderSvg(handle: *RsvgHandle, size_px: i32) ?[]u32 {
-    var err: ?*GError = null;
-    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, size_px, size_px);
-    defer c.cairo_surface_destroy(surface);
-    if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return null;
-
-    const cr = c.cairo_create(surface) orelse return null; // safer than `.?` later: a failed cairo_create must not crash icon lookup
-    defer c.cairo_destroy(cr);
-    if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return null;
-
-    const viewport = RsvgRectangle{
-        .x = 0,
-        .y = 0,
-        .width = @floatFromInt(size_px),
-        .height = @floatFromInt(size_px),
-    };
-    if (rsvg_handle_render_document(handle, cr, &viewport, &err) == 0) {
-        if (err) |failure| g_error_free(failure);
-        return null;
-    }
-    c.cairo_surface_flush(surface);
-
-    const data = c.cairo_image_surface_get_data(surface);
-    if (data == null) return null;
-    const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
-    const w: usize = @intCast(size_px);
-
-    const pixels = gpa.alloc(u32, w * w) catch return null;
-    var y: usize = 0;
-    while (y < w) : (y += 1) {
-        const row: [*]align(4) const u32 = @ptrCast(@alignCast(data + y * stride));
-        @memcpy(pixels[y * w ..][0..w], row[0..w]);
-    }
-    return pixels;
+fn rasterizeSvg(path: []const u8, io: Io, size_px: i32, in_pack: bool) ?[]u32 {
+    if (size_px <= 0) return null;
+    const limit: usize = if (in_pack) 512 * 1024 else 16 << 20;
+    const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(limit)) catch return null;
+    defer gpa.free(bytes);
+    return ui.svg.rasterize(gpa, bytes, @intCast(size_px)) catch null;
 }
 
 fn clampInt(value: i32, low: i32, high: i32) i32 {
@@ -448,16 +370,6 @@ test "decode palette PNG via cairo fallback" {
             }
         }
     }
-}
-
-fn rasterizePackSvg(path: [:0]const u8, io: Io, size: i32) ?[]u32 {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(512 * 1024)) catch return null;
-    defer gpa.free(bytes);
-    var err: ?*GError = null;
-    defer if (err) |failure| g_error_free(failure);
-    const handle = rsvg_handle_new_from_data(bytes.ptr, bytes.len, &err) orelse return null;
-    defer g_object_unref(handle);
-    return renderSvg(handle, size);
 }
 
 pub fn deinit() void {

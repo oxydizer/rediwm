@@ -1,6 +1,5 @@
 // Pointer identity, presentation and the libinput device-config API used by
-// Control Center. libinput.h is a clean, glib-free C API (unlike librsvg, see
-// AGENTS.md, "Build and platform gotchas") so it's translated directly rather than hand-declared.
+// Control Center. The c_libinput module translates libinput.h.
 //
 // `wlr.InputDevice.getLibinputDevice()` returns a pointer to an opaque type
 // from the wlroots facade's C import; since it carries no fields on either
