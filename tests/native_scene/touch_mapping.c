@@ -75,6 +75,35 @@ int main(void) {
   assert(!direct_touch_select(server.heads, 2, server.logical, true, "DP-1", true, "HDMI-A-1", &mapping));
   assert(!direct_touch_select(server.heads, 0, server.logical, false, "", false, "", &mapping));
 
+  // A nonsquare, negative-origin output and asymmetric physical point.
+  // Values are independent of the production UV helper. Even transforms
+  // keep physical dimensions; odd transforms swap them.
+  const struct {
+    enum wl_output_transform transform;
+    double x, y;
+  } rotation[] = {
+      {WL_OUTPUT_TRANSFORM_NORMAL, -120, -30},
+      {WL_OUTPUT_TRANSFORM_90, -120, -90},
+      {WL_OUTPUT_TRANSFORM_180, -40, -90},
+      {WL_OUTPUT_TRANSFORM_270, -40, -30},
+      {WL_OUTPUT_TRANSFORM_FLIPPED, -40, -30},
+      {WL_OUTPUT_TRANSFORM_FLIPPED_90, -40, -90},
+      {WL_OUTPUT_TRANSFORM_FLIPPED_180, -120, -90},
+      {WL_OUTPUT_TRANSFORM_FLIPPED_270, -120, -30},
+  };
+  for (unsigned i = 0; i < sizeof rotation / sizeof rotation[0]; i++) {
+    server.heads[2].mode.transform = rotation[i].transform;
+    assert(direct_touch_select(server.heads, 3, server.logical, true, "DP-1", false, "", &mapping));
+    assert(mapping.transform == rotation[i].transform);
+    const int w = direct_touch_input_width(&mapping), h = direct_touch_input_height(&mapping);
+    assert(w == (i & 1 ? 120 : 160) && h == (i & 1 ? 160 : 120));
+    direct_touch_position(&mapping, w / 4.0, h * 0.75, &x, &y);
+    assert(x == rotation[i].x && y == rotation[i].y);
+    direct_touch_position(&mapping, w, h, &x, &y);
+    assert(x >= -160 && x <= -1 && y >= -120 && y <= -1);
+  }
+  server.heads[2].mode.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+
   struct desktop_host host = {.touch_info = info, .touch_output = configured};
   struct direct_touches touches;
   direct_touches_init(&touches, &host);
@@ -102,5 +131,5 @@ int main(void) {
   expect(mapping, server.heads[2].box, true);
   direct_touches_finish(&touches);
   assert(wl_list_empty(&touches.devices) && !chosen.refs && !duplicate.refs);
-  puts("Native touchscreen mapping passed: stored, reported, builtin, layout, suspended, collision and reconnect");
+  puts("Native touchscreen mapping passed: stored, reported, builtin, layout, suspended, collision, reconnect and all eight output transforms");
 }

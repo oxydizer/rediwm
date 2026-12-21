@@ -109,6 +109,8 @@ stdenv.mkDerivation {
       zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
     python3 tests/native_scene/kms.py --input-only \
       zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
+    python3 tests/native_scene/kms.py --rotations-only \
+      zig-out/native-ci-ReleaseSafe/bin/rediwm-native-desktop
     for renderer in gles vulkan; do
       make -j"$NIX_BUILD_CORES" -C src/native renderer="$renderer" all nested
       zig build -Dnative-desktop="$renderer" -Dnative-kms=true \

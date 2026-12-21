@@ -6,6 +6,7 @@
 #include <string.h>
 #include "desktop.h"
 #include "direct_touch.h"
+#include "../surface_transform.h"
 
 struct direct_touch_device {
   struct wl_list link;
@@ -31,7 +32,7 @@ bool direct_touch_select(const struct output_head *heads, unsigned count, struct
     if (!(name ? name[0] && !strcmp(heads[i].mode.name, name) : builtin(heads[i].mode.name))) continue;
     struct rediwm_snap box = heads[i].box;
     if (box.width <= 0 || box.height <= 0) continue;
-    *result = (struct touch_mapping){.box = box, .output = true};
+    *result = (struct touch_mapping){.box = box, .output = true, .transform = heads[i].mode.transform};
     return true;
   }
   if (configured || layout.width <= 0 || layout.height <= 0) return false;
@@ -42,6 +43,18 @@ bool direct_touch_select(const struct output_head *heads, unsigned count, struct
 void direct_touch_position(const struct touch_mapping *mapping, double local_x, double local_y,
                            double *x, double *y) {
   const struct rediwm_snap box = mapping->box;
+  if (mapping->output && mapping->transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+    // This is exactly the destination-to-source transform used by scanout.
+    // Normalize before swapping axes; the scale and logical origin do not
+    // belong to the physical touch device.
+    double u, v;
+    if (surface_source_uv(mapping->transform,
+        local_x / direct_touch_input_width(mapping),
+        local_y / direct_touch_input_height(mapping), &u, &v)) {
+      local_x = u * box.width;
+      local_y = v * box.height;
+    }
+  }
   *x = box.x + local_x;
   *y = box.y + local_y;
   if (mapping->output) {

@@ -246,8 +246,8 @@ static void touch(struct direct_input *input, struct libinput_device *device,
   int32_t id = libinput_event_touch_get_seat_slot(event);
   if (type == LIBINPUT_EVENT_TOUCH_UP) return seat_touch_events.up(&seat->touch, NULL, 0, time, id);
   double px, py;
-  direct_touch_position(&mapping, libinput_event_touch_get_x_transformed(event, mapping.box.width),
-      libinput_event_touch_get_y_transformed(event, mapping.box.height), &px, &py);
+  direct_touch_position(&mapping, libinput_event_touch_get_x_transformed(event, direct_touch_input_width(&mapping)),
+      libinput_event_touch_get_y_transformed(event, direct_touch_input_height(&mapping)), &px, &py);
   if (!mapping.output) output_clamp(seat->server, &px, &py);
   wl_fixed_t x = wl_fixed_from_double(px), y = wl_fixed_from_double(py);
   if (type == LIBINPUT_EVENT_TOUCH_DOWN) seat_touch_events.down(&seat->touch, NULL, 0, time, NULL, id, x, y);
