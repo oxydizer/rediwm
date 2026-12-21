@@ -1,5 +1,10 @@
 /* Standalone private-bus integration test. No real UDisks or disks. */
-#include "../src/storage/volumes.c"
+#include "volumes.h"
+#include <gio/gio.h>
+#include <string.h>
+#define UD_NAME "org.freedesktop.UDisks2"
+#define UD_ROOT "/org/freedesktop/UDisks2"
+#define UD_FILESYSTEM UD_NAME ".Filesystem"
 #include <assert.h>
 #include <stdio.h>
 #include <poll.h>
@@ -58,7 +63,7 @@ static vol_result wait_result(vol_monitor *m)
     abort();
 }
 
-int main(void)
+void rediwm_test_volume_operations(void)
 {
     GTestDBus *bus = g_test_dbus_new(G_TEST_DBUS_NONE);
     g_test_dbus_up(bus);
@@ -127,5 +132,4 @@ int main(void)
     g_test_dbus_down(bus);
     g_object_unref(bus);
     puts("PASS: private D-Bus success, busy, authorization cancellation, disconnect, retirement");
-    return 0;
 }

@@ -101,6 +101,14 @@ pub fn collectSources(arena: Allocator, io: Io, environ: std.process.Environ) ![
     return sources.toOwnedSlice(arena);
 }
 
+// Exported applications can be symlinks. Follow only the final entry
+// and check that it resolves to a regular file before reading it.
+fn launcherSource(arena: Allocator, io: Io, dir: []const u8, entry: Io.Dir.Entry) !?catalog_cache.SourceIdent {
+    if ((entry.kind != .file and entry.kind != .sym_link) or !std.mem.endsWith(u8, entry.name, ".desktop")) return null;
+    const path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, entry.name });
+    return catalog_cache.statPath(io, path);
+}
+
 pub fn walkSources(
     arena: Allocator,
     io: Io,
@@ -117,18 +125,9 @@ pub fn walkSources(
             walkSources(arena, io, child, sources, seen) catch continue;
             continue;
         }
-        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".desktop")) continue;
-        const full_file_path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, entry.name });
-        if (seen.contains(full_file_path)) continue;
-        try seen.put(arena, full_file_path, {});
-        if (catalog_cache.statPath(io, full_file_path)) |ident| {
-            try sources.append(arena, .{
-                .path = full_file_path,
-                .mtime_sec = ident.mtime_sec,
-                .mtime_nsec = ident.mtime_nsec,
-                .size = ident.size,
-            });
-        }
+        const source = try launcherSource(arena, io, dir, entry) orelse continue;
+        if ((try seen.getOrPut(arena, source.path)).found_existing) continue;
+        try sources.append(arena, source);
     }
 }
 
@@ -165,17 +164,8 @@ pub fn scanDirectory(
             continue;
         }
 
-        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".desktop")) continue;
-
-        const full_file_path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ full_dir, entry.name });
-        if (catalog_cache.statPath(io, full_file_path)) |ident| {
-            try sources.append(arena, .{
-                .path = full_file_path,
-                .mtime_sec = ident.mtime_sec,
-                .mtime_nsec = ident.mtime_nsec,
-                .size = ident.size,
-            });
-        }
+        const source = try launcherSource(arena, io, full_dir, entry) orelse continue;
+        try sources.append(arena, source);
 
         // Form desktop-file ID
         const desktop_id = if (rel_sub.len == 0)
@@ -186,7 +176,7 @@ pub fn scanDirectory(
         if (seen.contains(desktop_id)) continue;
         try seen.put(arena, desktop_id, {});
 
-        const parsed = (applications.readLauncher(arena, io, full_file_path, locale) catch continue) orelse continue;
+        const parsed = (applications.readLauncher(arena, io, source.path, locale) catch continue) orelse continue;
 
         // Visibility rules
         if (!parsed.visibleIn(current_desktop)) continue;
@@ -197,6 +187,6 @@ pub fn scanDirectory(
         }
 
         if (parsed.exec == null) continue;
-        try results.append(arena, AppEntry.fromDesktop(desktop_id, full_file_path, parsed));
+        try results.append(arena, AppEntry.fromDesktop(desktop_id, source.path, parsed));
     }
 }

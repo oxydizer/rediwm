@@ -100,7 +100,7 @@ pub const Job = struct {
         const home = try config.configHome(a, self.env);
         defer a.free(home);
         if (self.action == .gtk_window_controls) {
-            try @import("gtk_window_controls.zig").apply(self.io, home, self.border_controls);
+            try @import("../settings_bridge.zig").apply(self.io, home, self.border_controls);
             return .{};
         }
         const order = @import("config").app_dialog_order;

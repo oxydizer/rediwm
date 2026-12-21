@@ -45,7 +45,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files.root_module.linkSystemLibrary("libarchive", .{});
     files.root_module.addImport("c_archive", ctx.c.archive);
     addThumbCodec(b, files.root_module);
-    addVolumes(b, files.root_module);
+    addVolumes(b, files.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     addPlayerLink(b, files.root_module);
     addFilesTerminal(b, files.root_module, false);
     const terminal_license = b.addInstallFileWithDir(b.dependency("vterm", .{}).path("LICENSE"), .prefix, "share/licenses/rediwm/libvterm-LICENSE");

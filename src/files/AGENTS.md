@@ -475,10 +475,10 @@ configuration is not checked).
 
 ## Devices
 
-* **Transport vs policy.** `src/storage/volumes.c` is a GLib thread holding a GDBus
-  object-manager client for UDisks2 on the system bus (not `src/dbus`, which
-  is tied to the compositor's `wl.EventLoop`). It only publishes raw records
-  and runs Mount/Unmount with interactive polkit authorization. What to list,
+* **Transport vs policy.** The worker in `src/storage/volume_bus.zig` runs
+  `src/dbus` on its own Wayland event loop. It tracks UDisks2 objects by
+  provider and incarnation. Only manual calls allow interactive authorization.
+  What to list,
   the label and the stick/drive icon are `src/storage/volumes.zig`'s `shown`/`kindOf`.
   `HintIgnore` hides EFI partitions; `HintSystem` volumes mounted outside
   `/run/media`, `/media` and `/mnt` (`/`, `/home`, `/boot`) are hidden by the

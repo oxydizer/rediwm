@@ -128,12 +128,6 @@ extern fn g_get_user_config_dir() [*:0]const u8;
 extern fn g_file_new_for_path(path: [*:0]const u8) *anyopaque;
 extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*GError) c_int;
 
-// GIO retains child ownership (no G_SPAWN_DO_NOT_REAP_CHILD).
-pub const LaunchObserver = *const fn (*anyopaque, c_int, ?*anyopaque) callconv(.c) void;
-extern fn g_desktop_app_info_get_type() usize;
-extern fn g_file_get_uri(file: *anyopaque) ?[*:0]u8;
-extern fn g_desktop_app_info_launch_uris_as_manager(app: *anyopaque, uris: ?*List, context: ?*anyopaque, flags: c_uint, child_setup: ?*const fn (?*anyopaque) callconv(.c) void, child_data: ?*anyopaque, observer: ?LaunchObserver, observer_data: ?*anyopaque, err: ?*?*GError) c_int;
-
 const GError = extern struct { domain: u32, code: c_int, message: ?[*:0]const u8 };
 extern fn g_error_free(err: *GError) void;
 
@@ -168,9 +162,15 @@ pub const Applications = struct {
     content_type: [:0]const u8 = "application/octet-stream",
     same_type: bool = true,
     recommended: usize = 0,
+    // Files retains GIO objects. Desktop owns only arena-backed desktop IDs.
+    refs: ?Refs = null,
+    const Refs = struct {
+        retain: *const fn (*anyopaque) callconv(.c) *anyopaque,
+        release: *const fn (*anyopaque) callconv(.c) void,
+    };
 
     pub const Entry = struct {
-        app: *anyopaque,
+        app: ?*anyopaque = null,
         name: []const u8,
         id: []const u8 = "",
         sort_key: []const u8 = "",
@@ -178,7 +178,7 @@ pub const Applications = struct {
         is_default: bool,
     };
 
-    pub fn init(allocator: Allocator, paths: []const []const u8, locale_name: []const u8) !Applications {
+    pub fn forPaths(allocator: Allocator, paths: []const []const u8) !Applications {
         var self: Applications = .{ .arena = std.heap.ArenaAllocator.init(allocator) };
         errdefer self.deinit();
         const a = self.arena.allocator();
@@ -189,12 +189,25 @@ pub const Applications = struct {
             if (i == 0) self.content_type = try a.dupeSentinel(u8, kind, 0) else if (!std.mem.eql(u8, self.content_type, kind)) self.same_type = false;
         }
         self.paths = owned;
+        return self;
+    }
+
+    pub fn init(allocator: Allocator, paths: []const []const u8, locale_name: []const u8) !Applications {
+        var self = try forPaths(allocator, paths);
+        errdefer self.deinit();
+        self.refs = .{ .retain = g_object_ref, .release = g_object_unref };
         const default = if (self.same_type) g_app_info_get_default_for_type(self.content_type, 0) else null;
         defer if (default) |app| g_object_unref(app);
         if (default) |app| try self.append(app, default, false);
         if (self.same_type) try self.appendList(g_app_info_get_all_for_type(self.content_type), default, false);
         self.recommended = self.entries.items.len;
         try self.appendList(g_app_info_get_all(), default, true);
+        try self.sortOthers(locale_name);
+        return self;
+    }
+
+    pub fn sortOthers(self: *Applications, locale_name: []const u8) !void {
+        const a = self.arena.allocator();
         var locale = collation.Locale.init(locale_name) orelse collation.Locale.init("C").?;
         defer locale.deinit();
         for (self.entries.items) |*entry| entry.sort_key = try locale.key(a, entry.name);
@@ -203,7 +216,6 @@ pub const Applications = struct {
                 return collation.order(a_entry.sort_key, b_entry.sort_key, a_entry.name, b_entry.name, "", "") == .lt;
             }
         }.less);
-        return self;
     }
 
     fn appendList(self: *Applications, list: ?*List, default: ?*anyopaque, visible_only: bool) !void {
@@ -219,7 +231,7 @@ pub const Applications = struct {
     fn append(self: *Applications, app: *anyopaque, default: ?*anyopaque, visible_only: bool) !void {
         if ((visible_only and g_app_info_should_show(app) == 0) or
             (g_app_info_supports_files(app) == 0 and g_app_info_supports_uris(app) == 0)) return;
-        for (self.entries.items) |entry| if (g_app_info_equal(app, entry.app) != 0) return;
+        for (self.entries.items) |entry| if (g_app_info_equal(app, entry.app.?) != 0) return;
         const a = self.arena.allocator();
         var names: std.ArrayList([]const u8) = .empty;
         if (g_app_info_get_icon(app)) |icon| try appendIcon(a, &names, icon, false);
@@ -234,12 +246,12 @@ pub const Applications = struct {
     }
 
     pub fn deinit(self: *Applications) void {
-        for (self.entries.items) |entry| g_object_unref(entry.app);
+        if (self.refs) |refs| for (self.entries.items) |entry| refs.release(entry.app.?);
         self.arena.deinit();
     }
 
     /// Creates an owned launch request that can safely cross a worker boundary.
-    /// The request holds its own GIO reference and path copies; it does not borrow
+    /// The request owns its application ID, optional GIO reference and paths. It never borrows
     /// this dialog's snapshot or allocator.
     pub fn launchIntent(self: *const Applications, index: usize, remember: bool) !LaunchIntent {
         if (index >= self.entries.items.len) return error.InvalidApplication;
@@ -256,7 +268,9 @@ pub const Applications = struct {
         errdefer allocator.free(content_type);
         return .{
             .allocator = allocator,
-            .app = g_object_ref(self.entries.items[index].app),
+            .id = try allocator.dupe(u8, self.entries.items[index].id),
+            .refs = self.refs,
+            .app = if (self.refs) |refs| refs.retain(self.entries.items[index].app.?) else null,
             .paths = paths,
             .content_type = content_type,
             .same_type = self.same_type,
@@ -272,38 +286,31 @@ pub const Applications = struct {
     }
 };
 
-/// A self-contained launch request. Its GIO application reference and paths
+/// A self-contained launch request. Its application ID and paths
 /// remain valid after the picker or discovery snapshot has been destroyed.
 pub const LaunchIntent = struct {
     allocator: Allocator,
-    app: *anyopaque,
+    app: ?*anyopaque,
+    refs: ?Applications.Refs,
+    id: []const u8,
     paths: []const [:0]const u8,
     content_type: [:0]const u8,
     same_type: bool,
     remember: bool,
 
     pub fn deinit(self: *LaunchIntent) void {
-        g_object_unref(self.app);
+        if (self.refs) |refs| refs.release(self.app.?);
+        self.allocator.free(self.id);
         for (self.paths) |path| self.allocator.free(path);
         self.allocator.free(self.paths);
         self.allocator.free(self.content_type);
         self.* = undefined;
     }
 
-    pub fn appId(self: *const LaunchIntent) []const u8 {
-        const value = g_app_info_get_id(self.app) orelse return "";
-        return std.fs.path.stem(std.mem.span(value));
-    }
-
     /// Runs on the host's worker thread. A successful open followed by a
     /// failed default update returns DefaultFailed, preserving Files semantics.
     pub fn execute(self: *const LaunchIntent, why: *Why) !void {
-        return self.executeObserved(null, null, why);
-    }
-
-    /// Like execute, but reports child PIDs for Desktop's app-scope placement.
-    /// D-Bus-activated applications may legitimately produce no PID.
-    pub fn executeObserved(self: *const LaunchIntent, observer: ?LaunchObserver, observer_data: ?*anyopaque, why: *Why) !void {
+        const app = self.app orelse return error.InvalidApplication;
         const files = try self.allocator.alloc(List, self.paths.len);
         defer self.allocator.free(files);
         for (self.paths, 0..) |path, i| files[i] = .{
@@ -313,31 +320,13 @@ pub const LaunchIntent = struct {
         };
         defer for (files) |file| g_object_unref(file.data);
         var err: ?*GError = null;
-        if (observer != null and g_type_check_instance_is_a(self.app, g_desktop_app_info_get_type()) != 0) {
-            const uris = try self.allocator.alloc(List, files.len);
-            defer self.allocator.free(uris);
-            var uri_count: usize = 0;
-            defer for (uris[0..uri_count]) |uri| g_free(uri.data);
-            for (files, 0..) |file, i| {
-                const uri = g_file_get_uri(file.data) orelse return error.LaunchFailed;
-                uris[i] = .{
-                    .data = @ptrCast(uri),
-                    .next = if (i + 1 < uris.len) &uris[i + 1] else null,
-                    .prev = if (i > 0) &uris[i - 1] else null,
-                };
-                uri_count += 1;
-            }
-            if (g_desktop_app_info_launch_uris_as_manager(self.app, if (uris.len > 0) &uris[0] else null, null, 0, null, null, observer, observer_data, &err) == 0) {
-                why.take(err);
-                return error.LaunchFailed;
-            }
-        } else if (g_app_info_launch(self.app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
+        if (g_app_info_launch(app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
             why.take(err);
-            log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(self.app)), why.text() });
+            log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(app)), why.text() });
             return error.LaunchFailed;
         }
         // Any persistence error after a successful launch is partial success.
-        if (self.remember) saveDefaultForType(self.allocator, self.app, self.content_type) catch return error.DefaultFailed;
+        if (self.remember) saveDefaultForType(self.allocator, app, self.content_type) catch return error.DefaultFailed;
     }
 };
 
@@ -419,31 +408,9 @@ pub const DefaultApplication = struct {
         return .{ .handle = g_app_info_get_default_for_type(content_type, 0) orelse return error.NoDefaultApplication };
     }
 
-    pub fn id(self: *const DefaultApplication) []const u8 {
-        const value = g_app_info_get_id(self.handle) orelse return "";
-        return std.fs.path.stem(std.mem.span(value));
-    }
-
     pub fn deinit(self: *DefaultApplication) void {
         g_object_unref(self.handle);
         self.* = undefined;
-    }
-
-    /// Observe newly spawned PIDs without acquiring ownership. D-Bus
-    /// activation may succeed without invoking the observer.
-    pub fn launchObserved(self: *const DefaultApplication, filename: [:0]const u8, observer: LaunchObserver, data: ?*anyopaque, why: *Why) !void {
-        if (g_type_check_instance_is_a(self.handle, g_desktop_app_info_get_type()) == 0)
-            return self.launch(filename, why);
-        const file = g_file_new_for_path(filename);
-        defer g_object_unref(file);
-        const uri = g_file_get_uri(file) orelse return error.LaunchFailed;
-        defer g_free(uri);
-        var uris: List = .{ .data = @ptrCast(uri) };
-        var err: ?*GError = null;
-        if (g_desktop_app_info_launch_uris_as_manager(self.handle, &uris, null, 0, null, null, observer, data, &err) == 0) {
-            why.take(err);
-            return error.LaunchFailed;
-        }
     }
 
     pub fn launch(self: *const DefaultApplication, filename: [:0]const u8, why: *Why) !void {

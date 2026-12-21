@@ -123,3 +123,19 @@ test "New York alarms advance through a gap and choose the first occurrence in a
     try testing.expectEqual(-4 * 3600, zone.offset(november_0530_utc));
     try testing.expectEqual(-5 * 3600, zone.offset(november_0530_utc + 3600));
 }
+
+test "world clocks follow recurring DST beyond the final TZif transition" {
+    const new_york = Zone.init("America/New_York").?;
+    defer new_york.deinit();
+    const auckland = Zone.init("Pacific/Auckland").?;
+    defer auckland.deinit();
+    const january_2050 = 2524608000;
+    const july_2050 = 2540246400;
+    try testing.expectEqual(-5 * 3600, new_york.offset(january_2050));
+    try testing.expectEqual(-4 * 3600, new_york.offset(july_2050));
+    try testing.expectEqual(13 * 3600, auckland.offset(january_2050));
+    try testing.expectEqual(12 * 3600, auckland.offset(july_2050));
+    // 02:30 on March 8, 2026 does not exist. Ring at 03:00.
+    const spring_transition = 1772953200;
+    try testing.expectEqual(spring_transition, new_york.resolve(spring_transition - 4 * 3600 - 1800));
+}
