@@ -312,6 +312,37 @@ const Host = struct {
         return self.accel_curve.multiplier(self.accel_profile, dx, dy);
     }
 
+    fn touchInfo(_: ?*anyopaque, device: ?*anyopaque, result: [*c]native.struct_touch_info) callconv(.c) void {
+        result.* = std.mem.zeroes(native.struct_touch_info);
+        if (comptime @import("native_options").kms) {
+            const libinput = @import("c_libinput");
+            const backend = @import("libinput_identity.zig");
+            const identity = @import("pointer_identity.zig");
+            const handle: *libinput.libinput_device = @ptrCast(device orelse return);
+            if (libinput.libinput_device_get_output_name(handle)) |name| {
+                const text = std.mem.span(name);
+                result.*.reported = text.len != 0;
+                if (text.len < result.*.reported_output.len) @memcpy(result.*.reported_output[0..text.len], text);
+            }
+            const stable_id = backend.get(handle, identity.touch_prefix) orelse return;
+            const text = stable_id.text();
+            if (text.len < result.*.id.len) @memcpy(result.*.id[0..text.len], text);
+        }
+    }
+
+    fn touchOutput(context: ?*anyopaque, id: [*c]const u8, name: [*c]u8, capacity: usize) callconv(.c) bool {
+        const prefs = if (from(context).preferences) |*settings_config| settings_config else return false;
+        const wanted = config.input_device.findOutput(prefs.input_devices, if (id == null) return false else std.mem.span(id)) orelse return false;
+        // A configured name that cannot fit a DRM connector name must not
+        // silently become an automatic mapping.
+        if (capacity != 0) name[0] = 0;
+        if (wanted.len < capacity) {
+            @memcpy(name[0..wanted.len], wanted);
+            name[wanted.len] = 0;
+        }
+        return true;
+    }
+
     fn init(self: *Host) !void {
         @import("i18n").init(self.env);
         settings.loadTheme(a, self.io, self.env);
@@ -647,6 +678,8 @@ pub fn main(init: std.process.Init) u8 {
         .pointer_info = if (kms) Host.pointerInfo else null,
         .pointer_settings = if (kms) Host.pointerSettings else null,
         .pointer_multiplier = if (kms) Host.pointerMultiplier else null,
+        .touch_info = if (kms) Host.touchInfo else null,
+        .touch_output = if (kms) Host.touchOutput else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,

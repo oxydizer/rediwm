@@ -29,6 +29,14 @@ motion-precision:
 		motion_precision.c $(shell pkg-config --cflags wayland-server) -o $(out)/motion-precision-test
 	$(out)/motion-precision-test
 
+.PHONY: touch-mapping
+touch-mapping:
+	mkdir -p $(out)
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
+		touch_mapping.c ../../src/native/direct_touch.c \
+		$(shell pkg-config --cflags libinput pixman-1 wayland-server) $(shell pkg-config --libs wayland-server) -lm -o $(out)/touch-mapping-test
+	$(out)/touch-mapping-test
+
 .PHONY: nested
 nested: smoke
 	$(MAKE) -C ../../src/native nested

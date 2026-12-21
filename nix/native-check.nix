@@ -93,7 +93,7 @@ stdenv.mkDerivation {
     # The standalone Makefile invokes zig build-exe directly. Use the
     # store's interpreter and preserve the pkg-config library search paths.
     export ZIG_FLAGS="-feach-lib-rpath --dynamic-linker ${stdenv.cc.bintools.dynamicLinker}"
-    make -j"$NIX_BUILD_CORES" -C tests/native_scene nested input-preferences motion-precision
+    make -j"$NIX_BUILD_CORES" -C tests/native_scene nested input-preferences motion-precision touch-mapping
     zig test src/config/types.zig
     for mode in Debug ReleaseSafe; do
       prefix="zig-out/native-ci-$mode"
