@@ -12,6 +12,7 @@
 #include "scene_pass_color.c"
 #include "scene_pass_yuv.c"
 #include "scene_graph.h"
+#include "gles/internal.h"
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
@@ -122,6 +123,7 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 #include "scene_pass_test_upload.c"
 #include "scene_pass_test_blend.c"
 #include "scene_pass_test_parity.c"
+#include "scene_pass_test_gles_failure.c"
 #include "scene_pass_test_reveal.c"
 #include "scene_pass_test_integration.c"
 #include "scene_pass_test_shapes.c"
@@ -263,6 +265,8 @@ int main(int argc, char **argv) {
     ribbon_gate(r, actual);
     if (!vulkan) external_texture(r, allocator, actual, expected);
     synchronization(r, actual);
+    gles_binding_failure(r, allocator);
+    gles_completion_failure(r, allocator, actual);
     shaped_gates(r, allocator);
     assert(rediwm_scene_renderer_enable_backdrops(r));
     assert(rediwm_scene_renderer_enable_backdrops(r)); // idempotent

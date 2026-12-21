@@ -175,6 +175,8 @@ stdenv.mkDerivation {
       -Dinstall-prefix="$out" --prefix "$out"
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
+    zig build test-scene-completion -Doptimize=ReleaseSafe -j"$NIX_BUILD_CORES"
+    zig build build-scene-pass-tests -Doptimize=Debug -j"$NIX_BUILD_CORES"
     runHook postBuild
   '';
   installPhase = ''

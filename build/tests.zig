@@ -649,14 +649,22 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     const run_pass_spike_tests = b.addRunArtifact(pass_spike_tests);
     run_pass_spike_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
     b.step("test-pass-spike", "Run the owned-pass spike's pixel gates on a headless GLES2 renderer").dependOn(&run_pass_spike_tests.step);
-    addScenePassTests(ctx);
+    addScenePassTests(ctx, test_step);
     const run_glass_damage_tests = b.addRunArtifact(glass_tests);
     b.step("test-glass-damage", "Same as test-glass (kept for scripts)").dependOn(&run_glass_damage_tests.step);
     test_step.dependOn(&run_glass_damage_tests.step);
 }
 
-fn addScenePassTests(ctx: Context) void {
+fn addScenePassTests(ctx: Context, test_step: *std.Build.Step) void {
     const b = ctx.b;
+    const completion_tests = b.addExecutable(.{
+        .name = "scene-completion-tests",
+        .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
+    });
+    completion_tests.root_module.addCSourceFile(.{ .file = b.path("tests/scene_completion.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-UNDEBUG" } });
+    const run_completion = b.addRunArtifact(completion_tests);
+    b.step("test-scene-completion", "Test GLES output publication and failed pass retirement without a GPU").dependOn(&run_completion.step);
+    test_step.dependOn(&run_completion.step);
     const scene_pass_tests = b.addExecutable(.{
         .name = "scene-pass-tests",
         .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
@@ -672,6 +680,7 @@ fn addScenePassTests(ctx: Context) void {
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2" }) |lib| {
         scene_pass_tests.root_module.linkSystemLibrary(lib, .{});
     }
+    b.step("build-scene-pass-tests", "Compile the physical-GPU scene pass fixtures").dependOn(&scene_pass_tests.step);
     const run_scene_pass_tests = b.addRunArtifact(scene_pass_tests);
     run_scene_pass_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
     const run_owned = b.addRunArtifact(scene_pass_tests);
