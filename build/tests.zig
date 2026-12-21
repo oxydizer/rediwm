@@ -520,6 +520,7 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     files_tests.root_module.linkSystemLibrary("libarchive", .{});
     files_tests.root_module.addImport("c_archive", ctx.c.archive);
     files_tests.root_module.addImport("dbus", dbus_mod);
+    files_tests.root_module.addImport("wayland", ctx.wayland);
     addThumbCodec(b, files_tests.root_module);
     addVolumes(b, files_tests.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     addPlayerLink(b, files_tests.root_module);
